@@ -27,6 +27,11 @@ for pass in 1 2 3; do
   [ -z "$(mine)" ] && break
 done
 echo "left with this run's tag and prefix:"
-mine
+left=$(mine)
+echo "$left"
 echo "the group now holds:"
 "$here/list.sh"
+if [ -n "$left" ]; then
+  echo "teardown: resources of this run remain (listed above); run it again" >&2
+  exit 1
+fi

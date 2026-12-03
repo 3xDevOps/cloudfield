@@ -22,14 +22,14 @@ ran). B2 is another runner's (`../b2/`).
 | B1 terminal echo | **Pass** at every delay | Remote p50 is the link's round trip plus 0.4 to 0.9 ms | Nothing |
 | B1 bulk terminal output | No threshold was given: **number only** | 68.7 MiB/s local, 46.6 MiB/s remote, 5.2 MiB/s at a 10.6 ms round trip | The owner's factor |
 | B2 heartbeat under load | Another runner's: `../b2/README.md` | | |
-| B3 cut at the worst moment | **Pass** (48 of 48) after one fix to the primary's judgement | Link cut or agent killed at 6 points of each of create, boot, save, restore: no VM lost or made twice, no saved memory dropped; a cut call is answered by the journal's repeat, a killed one as interrupted, and the primary redoes it | A cut that outlasts the grace period during an operation that outlasts it (the plan's "a freeze stops the clock"): not shown, not built. A checkout on a disk: not in these VMs |
+| B3 cut at the worst moment | **Pass** (48 of 48) after fixes to the primary's judgement of an interrupted call | Link cut or agent killed at 6 points of each of create, boot, save, restore (in 2 of the 24 cuts, boot at 621 ms and restore at 171 ms, the answer had already crossed, so 46 faults hit a call in flight): no VM lost or made twice, no saved memory dropped; a cut call is answered by the journal's repeat, a killed one as interrupted, and the primary redoes it | A cut that outlasts the grace period during an operation that outlasts it (the plan's "a freeze stops the clock"): not shown, not built. A checkout on a disk: not in these VMs |
 | B3 "can a record read exited partway through a restore" | **Yes, shown** | The record reads `exited` for the first 136 to 148 ms of every restore, while the VM's unit is already active | Nothing |
-| B4 the brake, two-machine half | **Pass** | Three 11 GiB VMs filling at up to 1.5 GiB/s on a 31.3 GiB host: the host's own brake froze all three within 0.12 s of the first 200 ms sample under its floor (3.13 GiB), also with the link cut; lowest MemAvailable 2.76 GiB; no OOM kill; the held VM stayed awake (875 echoes through the tunnel, p99 6.6 ms, none missed); heartbeats late at most 2.8 ms | The brake here only freezes; the scheduler's guard, which then saves VMs to free memory, has no host half in the prototype |
+| B4 the brake, two-machine half | **Pass** | Three 11 GiB VMs filling at up to 1.5 GiB/s on a 31.3 GiB host: the host's own brake froze all three 0.12 to 0.39 s after the first 200 ms sample under its floor (3.13 GiB) in the two rounds where the sample came first, and before the first such sample in the third (`raw/b4-run1.txt:17` and `:53`, `raw/b4-run1-mem.txt`, `raw/b4-run2.txt:20`, `raw/b4-run2-mem.txt`), also with the link cut; lowest MemAvailable 2.76 GiB; no OOM kill; the held VM stayed awake (875 echoes through the tunnel, p99 6.6 ms, none missed); heartbeats late at most 2.8 ms | The brake here only freezes; the scheduler's guard, which then saves VMs to free memory, has no host half in the prototype |
 | B5 the primary's cost | **Numbers shown** (no threshold was given) | Idle VM about 0.6 ms CPU a minute, no memory growth; busy terminal 0.32 core; file service 24 to 30 MiB per VM; 1 GiB snapshot 6.4 s at 0.7 ms, 22.8 s at 40.8 ms, about 9.5 CPU s with `index-pack`. Git objects stream in 256 KiB chunks, not one call per 64 KiB: 44.9 MiB/s at 40.8 ms against 1.47 for terminal output | The real server's own per-session cost (store, events, dashboard) |
 | B6 replay gate | **Fail as built, pass with request ids and kept results** | As built, an answer lost after the operation ran made an exclusive create fail with "File exists", an append write twice, and a rename fail with ENOENT. With ids and kept results all three returned what ran once, and a repeat whose result was lost for good failed with EIO and did not run again | Kept results live in the file service process; a restart of it loses them (that is the "lost for good" case) |
 | B6 speed gate | **Fail as built at 20 ms each way, pass with a fix to the helper** | One round trip per file operation (stat 0.30 ms local, 11.1 ms at an 11.3 ms round trip, 41.5 ms at 40.9 ms); the mock agent started from the home and finished turns at 0 and 5 ms; at 20 ms it never started (helper's 10 s start limit) until the exec trampoline ran without async preemption: start 0.36 s, turn stand-in 1.9 s against 0.15 s | A real agent with a real model: no model available |
 | B6 Refresh gate | **Fail** for a login shared by two VMs | Stand-in writers with each agent's locking (track A's A3), 2 × 300 updates across a 3 s cut: Codex-style `flock` kept 141 and 109 of 600 (the lock is per guest kernel); Claude-style `mkdir` lock 590 and 600; readers saw a renamed-in login cut short, even in one VM; the cut itself doubled nothing and left no lock. **The same faults with the home served locally, as main does today** (`flock` kept 293 and 101 of 600): main's home service has no lock calls | Real agents refreshing a real login (A4's spare login) |
-| B7 suspend and return | **Pass as worded, with a stand-in for suspend; two faults** | Hook-frozen from before the "suspend" to the reattach (201 s); the ended VM was stopped and logged nothing after the hook. But the reattach's graceful stop of the frozen ended VM took 2 min 10 s with every VM frozen, and systemd's unit stop set the group's `cgroup.freeze` to 0 for 36 to 51 ms before the primary's thaw. `cgroup.kill` ends it with the group still frozen | A real suspend (monotonic clock stopped): needs a machine whose suspend returns by itself |
+| B7 suspend and return | **Pass as worded, with a stand-in for suspend; two faults** | Hook-frozen from before the "suspend" to the reattach (201 s); the ended VM was stopped and logged nothing after the hook at the clock log's 100 ms resolution. But the reattach's graceful stop of the frozen ended VM took 2 min 10 s with every VM frozen, and systemd's unit stop set the group's `cgroup.freeze` to 0 for 36 to 51 ms before the primary's thaw: the ended VM and every other VM could run then, and a 100 ms clock log cannot show whether any did, so "every VM frozen or stopped" is not shown for those milliseconds. `cgroup.kill` ends it with the group still frozen | A real suspend (monotonic clock stopped): needs a machine whose suspend returns by itself |
 | B8 freeze the group | **Fail as first built, pass after a fix within the design** | The timer froze the group 30.06 to 30.08 s after the last heartbeat answer (8 of 8 with the fix: 3 with the agent killed, 5 with the link cut or stalled); the brake's per-VM thaw left the VM frozen; the firewall fallback cut a running VM's traffic 35.1 s after the last answer. First run: systemd's start limit had failed the timer, which the agent restarts every 2 s, and nothing froze | The fallback was shown with a stand-in for a freeze that cannot be confirmed (the timer writes nothing); a real unfreezable task was not produced |
 
 ## What stood in for what
@@ -305,7 +305,8 @@ clock to `/dev/shm/tick` every 100 ms, and a TCP connection to
 
 `scripts/b6-replay.sh` (on `<primary>`), raw output
 `raw/b6-replay-run2.txt`, the file service's logs
-`raw/b6-replay-service-log-plain.jsonl` and `-kept.jsonl`. A VM whose home
+`raw/b6-replay-service-log-plain.jsonl.head-tail.txt` and
+`-kept.jsonl.head-tail.txt` (the first and last 200 lines of files of 1.2 MB). A VM whose home
 (`/root`) is served by a file service process on the primary, through the
 link. The fault: the file service drops every connection after the
 operation ran and before its answer is written, which is what the guest
@@ -551,8 +552,9 @@ logged its clock every 100 ms.
 
 b7-y was frozen from the hook to the reattach (its clock log has one gap,
 201 s, starting at the hook). b7-x, booted again afterwards to read its
-log on its own disk, wrote nothing after the hook. Every VM ended frozen or
-stopped, as the plan says. Two faults:
+log on its own disk, wrote nothing after the hook at the log's 100 ms resolution. Every VM
+ended frozen or stopped, but not at every instant: see the second fault.
+Two faults:
 
 - The reattach stops an ended VM with the engine's graceful `stop`, which
   signals the guest's main process through the helper. A frozen guest
@@ -597,9 +599,9 @@ run 2).
 
 | Round | Link | Fill rate before the freeze | Froze | Lowest MemAvailable | OOM kills | Held VM | Heartbeats while the link was up |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Run 1, round 1 | up | 0.83 GiB/s | all three, 0.12 s after the first sample under the floor | 2.88 GiB | none (kernel, systemd-oomd) | 875 echoes, p50 1.6 ms, p99 6.6 ms, max 10.7 ms, none missed; never frozen | 34, late at most 2.8 ms |
-| Run 1, round 2 | cut for about 25 s from the fill's start | | all three, 5 s after the link healed: the fill had not reached the floor during the cut | 2.76 GiB | none | the echo stopped with the link (expected: it crosses the link) | 34, late at most 2.3 ms |
-| Run 2, round 2 | cut for about 27 s from the fill's start | 1.48 GiB/s | all three at 04:48:39.26, while the link was cut (healed 04:48:47) | 3.05 GiB | none | as above | 34, late at most 1.9 ms |
+| Run 1, round 1 | up | 0.83 GiB/s | all three, 0.12 s after the first sample under the floor (`raw/b4-run1.txt:17`, `raw/b4-run1-mem.txt`) | 2.88 GiB | none (kernel, systemd-oomd) | 875 echoes, p50 1.6 ms, p99 6.6 ms, max 10.7 ms, none missed; never frozen | 34, late at most 2.8 ms |
+| Run 1, round 2 | cut for about 25 s from the fill's start | | all three, 5 s after the link healed and 0.39 s after the first sample under the floor (`raw/b4-run1.txt:53`, `raw/b4-run1-mem.txt`): the fill had not reached the floor during the cut | 2.76 GiB | none | the echo stopped with the link (expected: it crosses the link) | 34, late at most 2.3 ms |
+| Run 2, round 2 | cut for about 27 s from the fill's start | 1.48 GiB/s | all three at 04:48:39.26, while the link was cut (healed 04:48:47), 75 ms before the 200 ms sampler's first sample under the floor (04:48:39.33; `raw/b4-run2.txt:20`, `raw/b4-run2-mem.txt`) | 3.05 GiB | none | as above | 34, late at most 1.9 ms |
 
 The machine stayed up throughout; the lead's `linkmon` unit stayed
 active. The frozen VMs kept their memory (8.8 to 10.7 GiB each) until

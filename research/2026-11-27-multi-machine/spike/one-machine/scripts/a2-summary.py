@@ -4,7 +4,7 @@
 # under the brake's floor, when each VM's freeze flag and effective frozen
 # state changed, the slowest and failed control calls and sshd banner
 # reads, and the kernel's OOM lines.
-import gzip
+
 import os
 import re
 import sys
@@ -21,7 +21,7 @@ for t, x in ev:
     print("event %+8.1f s  %s" % (float(t) - p1, x))
 
 rows = []
-with gzip.open(os.path.join(d, "mem.log.gz"), "rt") as f:
+with open(os.path.join(d, "mem.log")) as f:
     for line in f:
         parts = line.split()
         t = float(parts[0])

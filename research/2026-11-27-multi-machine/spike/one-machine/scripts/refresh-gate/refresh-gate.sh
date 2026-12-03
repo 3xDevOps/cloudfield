@@ -42,24 +42,32 @@ sudo env CUT_CMD="$CUT_CMD" HEAL_CMD="$HEAL_CMD" CUT_SECONDS="${CUT_SECONDS:-5}"
 cutter=$!
 # shellcheck disable=SC2086
 cloudfield session "$ask" --agent "$AGENT" --mode enhanced ${PLACE_A:-} 2>&1 | tee "$out/launch.A.txt" | sed -n 's/^session \(run-[a-z0-9]*\).*/\1/p' > "$out/id.A" &
+launch_a=$!
 # shellcheck disable=SC2086
 cloudfield session "$ask" --agent "$AGENT" --mode enhanced ${PLACE_B:-} 2>&1 | tee "$out/launch.B.txt" | sed -n 's/^session \(run-[a-z0-9]*\).*/\1/p' > "$out/id.B"
 wait $!
+wait "$launch_a"
 sleep 1
+for n in A B; do
+  [ -s "$out/id.$n" ] || { log "REFRESH GATE: fail, session $n did not start: $(cat "$out/launch.$n.txt")"; exit 1; }
+done
 log "launched A=$(cat "$out/id.A") B=$(cat "$out/id.B")"
 settle() { # name: wait until the session is no longer Working
   w=0
   while cloudfield sessions "$(cat "$out/id.$1")" 2>/dev/null | grep -q '^status *Working'; do
     sleep 5; w=$((w + 5)); [ $w -ge 600 ] && break
   done
-  cloudfield sessions "$(cat "$out/id.$1")" > "$out/status.$1.txt" 2>&1
+  cloudfield sessions "$(cat "$out/id.$1")" > "$out/status.$1.txt" 2>&1 || log "$1: cloudfield sessions failed: $(cat "$out/status.$1.txt")"
+  [ $w -lt 600 ] || log "$1 was still Working after 600 s"
   cloudfield logs "$(cat "$out/id.$1")" > "$out/log.$1.txt" 2>&1
   log "$1 settled: $(sed -n 's/^status *//p' "$out/status.$1.txt") $(sed -n 's/^reason *//p' "$out/status.$1.txt")"
 }
 settle A
 settle B
 wait "$cutter"
+cut_ok=$?
 cat "$out/cut.log"
+grep -q 'cut: .* exit=0$' "$out/cut.log" && grep -q 'healed: .* exit=0$' "$out/cut.log" || cut_ok=1
 sudo python3 -I "$here/check-login.py" "$AGENT" "$MEMBER_HOME" "$before" > "$out/login-after.txt"
 file_ok=$?
 cat "$out/login-after.txt"
@@ -70,4 +78,5 @@ grep -qi '^assistant:.*\bok\b' "$out/log.C.txt" && ! grep -qi "$signin" "$out/st
 ab_ok=0
 for n in A B; do grep -qi "$signin" "$out/status.$n.txt" "$out/log.$n.txt" && ab_ok=1 && log "$n shows a sign-in error"; done
 for n in A B C; do cloudfield kill "$(cat "$out/id.$n")" >> "$out/kill.log" 2>&1; done
-if [ "$file_ok" = 0 ] && [ "$c_ok" = 0 ] && [ "$ab_ok" = 0 ]; then log "REFRESH GATE: pass"; else log "REFRESH GATE: fail (login file ok=$((1 - file_ok)), C answered=$((1 - c_ok)), A and B free of sign-in errors=$((1 - ab_ok)))"; fi
+if [ "$cut_ok" != 0 ]; then log "REFRESH GATE: not run, the cut did not happen (see $out/cut.log)"; exit 1; fi
+if [ "$file_ok" = 0 ] && [ "$c_ok" = 0 ] && [ "$ab_ok" = 0 ]; then log "REFRESH GATE: pass"; else log "REFRESH GATE: fail (login file ok=$((1 - file_ok)), C answered=$((1 - c_ok)), A and B free of sign-in errors=$((1 - ab_ok)))"; exit 1; fi

@@ -125,7 +125,7 @@ so the same bytes took about 2.8 times longer (the stream sizes were fixed from 
   idle, because the load fills the shaped queue (about 100 ms each way) that both connections share.
   ONE worst 402 ms, TWO worst 237 ms. Nothing over 1 s.
 - Profile b (20 Mbit/s): ONE passes the 10 s limit but not comfortably: median 1.04 to 1.06 s,
-  worst 1.78 s, 52 of 100 heartbeats over 1 s. TWO: median 164 ms, worst 217 ms, none over 1 s.
+  worst 1.78 s, 52 of 100 heartbeats over 1 s. TWO: median 164 ms, worst 231 ms (run 1 230.8, run 2 217.3), none over 1 s.
 - Profile c (5 Mbit/s, loss): ONE fails the 10 s limit in run 2 (worst 12.0 s, 9 heartbeats over 10 s) and
   is near it in run 1 (worst 8.5 s); median 6 to 8 s and 92 of 94 and 65 of 67 heartbeats over 1 s. TWO
   stayed at median 101 ms (the round trip), worst 498 ms, none over 1 s.

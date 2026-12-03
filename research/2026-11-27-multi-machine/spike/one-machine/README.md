@@ -24,7 +24,7 @@ Standard and Background."
 | Variant C: server restart, no freeze | **pass** (today's documented behaviour) | restart 1.2 s, recovery 2.3 s; Background over ACP has its turn interrupted and is prompted to continue |
 | Variant R: slice frozen, server restarted, thaw after 300 s | **FAIL for Enhanced and for Background over ACP**; pass for Standard and Background without a bridge | stop took 31.1 s; recovery waited 65 s for each agent's keeper, then `enhanced session failed`; the Enhanced session is `Disconnected` and stays so after the thaw |
 | Variant R with a freeze on each VM's unit | not a 300 s freeze: **the stopping server thawed the VMs itself** after 9 s | shows the plan's point that a per-VM freeze does not hold |
-| Variant R, thaw at 30 s and 60 s (inside recovery's 1-minute wait for the keeper) | **pass**, all four modes | the Enhanced and the Background-over-ACP sessions reattached 17.3 s and 46.8 s into recovery, about 1 s after the thaw; every tick recorded |
+| Variant R, thaw at 30 s and 60 s (inside recovery's 1-minute wait for the keeper) | **pass** at 30 s, all four modes; at 60 s three modes (Standard, Enhanced, Background): the Background-over-ACP launch failed at boot (`raw/a1/R-slice-60/launch.err`) and was not tested | at 30 s the Enhanced and the Background-over-ACP sessions reattached 17.3 s and 17.4 s into recovery, about 1 s after the thaw; at 60 s the Enhanced session reattached at 46.8 s; every tick recorded |
 | Variant R, 300 s: does a person's message revive the `Disconnected` session | **fail** | refused at once: `message ... was not sent: ... the Enhanced agent is not running: reattach to the agent's keeper: ...`; nothing retries; still `Disconnected` 380 s after the thaw, the server's log at tick 39 of 150 |
 | Variant R, 300 s: how Background over ACP ends | **fail** | never ends: `Working` 380 s after the thaw, its conversation stopped at tick 32 of 150 (the agent finished all 150) |
 | **R2**: Variant R 300 s, then one more server restart 30 s after the thaw | **pass**, all four modes | recovery reattached Enhanced in 1.76 s and Background over ACP in 2.33 s; 480 of 480 ticks in each conversation, each once, including those the agents made while no server was attached (from tick 50 for Enhanced, from tick 44 for Background over ACP); the git watch had resumed at the thaw |
@@ -375,6 +375,12 @@ Claude Code and OpenCode through `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`.
 | OpenCode `~/.local/share/opencode/auth.json` (login), refresh | `open O_WRONLY\|O_CREAT` (**no** `O_TRUNC`, no temp file), one `write` (168 B), `ftruncate(168)`, `close`, `chmod` | **none** seen | **Yes**: rewritten in place. Between `open` and `write` a reader sees the old login; between `write` and `ftruncate`, the new bytes followed by the old file's tail when the old one was longer, which is not valid JSON |
 | OpenCode conversation `~/.local/share/opencode/opencode.db` | SQLite WAL: `-wal` writes, `fsync`, checkpoint into the db at exit, `-wal` truncated and removed | `fcntl` locks, `-shm` | as SQLite; not across machines |
 
+**Raw traces.** The syscall table's rows for Claude Code and Codex and
+the Codex and Claude Code refresh claims below rest on `summary-<step>.txt`
+only: the raw trace was lost to a scrub fault. OpenCode's rows rest on its
+traces (`raw/a3/opencode/*.strace*`, long ones as head and tail). The
+`.out` files, `proxy-requests.log` and `model-requests.log` are intact.
+
 Two processes refreshing the same expired login at once
 (`raw/a3/*/proxy-requests.log`, which records the refresh token each
 request carried):
@@ -410,8 +416,9 @@ machines depends on how the home is shared, which this spike did not test.
 
 Scripts: `a3-install.sh`, `a3-trace.sh`, `a3-reset.sh`, `a3-run.sh`,
 `a3-summarize.py`, `a3-mockmodel.py`, `a3-oauthproxy.py`. Raw:
-`raw/a3/<agent>/`: `steps.log`, `<step>.strace.gz`, `summary-<step>.txt`
-(the calls per file), `<step>.out`, the login file before and after,
+`raw/a3/<agent>/`: `steps.log`, `<step>.strace` (OpenCode only: the first
+and last 200 lines for the traces over 300 KiB, in `.head-tail.txt`),
+`summary-<step>.txt` (the calls per file), `<step>.out`, the login file before and after,
 `proxy-requests.log`, `model-requests.log`.
 
 ## A2. The brake
@@ -425,7 +432,7 @@ says the same). Clock: seconds from the start of the fill. Digest:
 
 | Question | Verdict | Numbers |
 | --- | --- | --- |
-| Part 1: three Standard VMs each fill 11.5 GiB. Does the brake stop the host running out? | **pass** | brake froze every VM at +57 s at 3141 MiB available; lowest 2951 MiB; 301 s under the floor; no OOM line in the kernel log |
+| Part 1: three Standard VMs each fill 11.5 GiB. Does the brake stop the host running out? | **pass** | brake froze every VM at +57 s at 3141 MiB available; lowest 2951 MiB; 301 s under the floor; no OOM line in the kernel log (`raw/a2/summary.txt` read the whole log; `raw/a2/kernel.log.head-tail.txt` keeps only its ends) |
 | Does the control plane answer while VMs are frozen? | **pass** | 506 `cloudfield sessions` calls, 0 failed, slowest 0.13 s |
 | Does the guard then save the frozen VMs to disk and let the rest run? | **fail** for the three filling VMs | it saved only a fourth, idle VM (`run-gw74evssyw`, a leftover of an aborted start). The three stayed frozen from +65 s until they were killed at +360 s. Each had a `cloudfield ssh` command in flight, and `saveCandidate` skips a run that `heldAwakeLocked` reports busy ("a delivery, exec or browser operation is in flight": `internal/scheduler/vm_memory.go:427`, `internal/scheduler/sleep.go:579-580`). The `ssh` stream on V1 stopped at the freeze |
 | Does sshd on the host answer? | **not shown** | the probe used `/dev/tcp` under `dash` and failed every time, before the fill too; needs the corrected `bash -c` probe (now in the script) run again |
@@ -512,12 +519,19 @@ The real gate, for a person with a spare login (never a personal one):
   `freeze.log`, `state.log`, `sessions.log`, `control.log`,
   `guestclock.log`, `ssh.*.log`, `attach.S.*.log`, `logs.*.log`,
   `agentlog.*.txt`, `ticks.*.txt`, `timeline.*.jsonl`, `journal.log` (the
-  server), `kernel.log`, `final.log`. `raw/a1/try/` is the first trial
+  server), `kernel.log` (kept as `kernel.log.head-tail.txt`, its first and last
+  200 lines; the sizes are on the first line), `final.log`. `raw/a1/try/` is the first trial
   (30 s, shorter turn). `raw/a1/summary.txt` is the digest. Follow-ups:
   `raw/a1/F1-ba-alone`, `R-slice-30`, `-60`, `-300-long`, `R2-slice-300`,
   `rtime-4`, `rtime-8`, `2e`.
 - `raw/a2/`, `raw/a3/<agent>/`, `raw/a4/<agent>-<scenario>/`: see their
   sections.
-- Raw files are scrubbed of the machine's name, addresses and key
+- The compressed raw traces of Claude Code and Codex and `raw/a2/mem.log.gz`
+  were corrupted by a scrub run over compressed files and are not in this
+  tree. `mem.log` and OpenCode's traces were fetched again from the test
+  machine; `raw/a2/mem.log.head-tail.txt` and the OpenCode `.strace`
+  files are scrubbed text. The test machine no longer holds the final runs
+  of Claude Code or Codex, so only their `summary-<step>.txt` files remain.
+- Raw text files are scrubbed of the machine's name, addresses and key
   fingerprints (`scripts/scrub.sh`). Run ids, the test member id and the
   workspace id are test data.

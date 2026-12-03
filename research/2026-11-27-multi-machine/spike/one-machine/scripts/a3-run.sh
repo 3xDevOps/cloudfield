@@ -27,5 +27,4 @@ for t in "$raw/$a"/*.strace; do
   python3 -I "$here/a3-summarize.py" "$t" "/home/cf/a3/home-$ag" > "$raw/$a/summary-$s.txt"
 done
 sh "$here/scrub.sh" "$raw/$a"
-gzip -f "$raw/$a"/*.strace
 cat "$raw/$a/steps.log"

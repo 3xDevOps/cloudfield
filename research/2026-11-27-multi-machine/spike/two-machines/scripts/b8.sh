@@ -4,7 +4,7 @@
 # freeze. Writes raw/b8-*.txt beside this directory.
 #  1. The agent restarted with norestart; two VMs, each with a ticker that
 #     writes the guest's clock to /dev/shm/tick every 100 ms and a loop that
-#     opens a TCP connection to <external-ip>:443 every second into /dev/shm/net.log.
+#     opens a TCP connection to $PROBE_IP:443 every second into /dev/shm/net.log.
 #  2. SIGKILL the agent; the host watches cgroup.events of the group until
 #     frozen 1 (the timer's freeze), times from the last heartbeat answer.
 #  3. The brake's per-VM thaw on one VM: the VM stays frozen, its helper
@@ -31,7 +31,7 @@ for vm in b8-a b8-b; do
   ctl exec "$vm" 'cat > /tmp/probe.sh <<"EOF"
 while :; do date +%s.%N > /dev/shm/tick; sleep 0.1; done &
 while :; do
-  if timeout 2 bash -c "echo > /dev/tcp/<external-ip>/443" 2>/dev/null; then r=ok; else r=fail; fi
+  if timeout 2 bash -c "echo > /dev/tcp/'"${PROBE_IP:?set PROBE_IP to an external address that accepts TCP 443}"'/443" 2>/dev/null; then r=ok; else r=fail; fi
   echo "$(date +%s) $r" >> /dev/shm/net.log
   sleep 1
 done

@@ -7,5 +7,6 @@
 # Usage: scrub.sh <directory>
 set -eu
 find "$1" -type f | while read -r f; do
-  perl -pi -e 's/mm-[a-z0-9]+-host\d/<host>/g; s/SHA256:[A-Za-z0-9+\/]{43}/SHA256:<fingerprint>/g; s/\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b/<address>/g; s/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$f"
+  grep -Iq . "$f" || continue
+  perl -pi -e 's/mm-[a-z0-9]+(?:-[a-z0-9]+)*/<host>/g; s/SHA256:[A-Za-z0-9+\/]{43}/SHA256:<fingerprint>/g; s/\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:\d{1,3}\.){3}\d{1,3}\b/<address>/g; s/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g' "$f"
 done

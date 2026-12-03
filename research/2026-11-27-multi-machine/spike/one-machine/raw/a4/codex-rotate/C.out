@@ -1,0 +1,24 @@
+Reading additional input from stdin...
+OpenAI Codex v0.173.0
+--------
+workdir: /home/cf/a4/proj
+model: mock-model
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: none
+reasoning summaries: none
+session id: 01a23a85-8ee8-7370-b643-a6829305a90b
+--------
+user
+hello
+warning: Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.
+2026-12-03T06:09:21.139388Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-03T06:09:21.140695Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when UnexpectedServerResponse("HTTP 404: {}")
+2026-12-03T06:09:21.143894Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when UnexpectedServerResponse("HTTP 404: {}")
+warning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.
+codex
+mock answer
+tokens used
+15
+mock answer

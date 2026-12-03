@@ -26,6 +26,10 @@ log() { echo "$(date -Is) $*" | tee -a "$O/steps.log"; }
 id() { cat "$IDS/$1"; }
 line() { cloudfield sessions 2>&1 | grep "^$(id "$1") "; }
 q() { sudo sqlite3 -readonly "$DB" "$@"; }
+fail=0
+finish() { # tag: log the step's end; a failed wait or timing makes the step fail
+  if [ "$fail" = 0 ]; then log "$1"; else log "$1-FAILED: a wait or a timing above did not complete (see TIMEOUT and NOT-FOUND lines)"; exit 1; fi
+}
 
 launch() { # name agent mode task
   out=$(cloudfield session "$4" --agent "$2" --mode "$3" 2>&1)
@@ -41,6 +45,7 @@ wait_line() { # name pattern seconds
     sleep 5; i=$((i + 5))
   done
   log "TIMEOUT $1 did not match [$2] in ${3}s: $(line "$1" | tr -s ' ' | cut -c1-80)"
+  fail=1
   return 1
 }
 
@@ -88,6 +93,7 @@ timed() { # label verb
   i=0
   until timeout 5 cloudfield sessions > /dev/null 2>&1; do sleep 0.1; i=$((i + 1)); [ "$i" -gt 1200 ] && break; done
   t1=$(now)
+  [ "$i" -le 1200 ] || { fail=1; echo "$1 $2 NO-ANSWER: the client got no answer in 120 s" | tee -a "$HOME/verify/out/timings.txt"; }
   rec=""
   i=0
   while [ -z "$rec" ] && [ "$i" -lt 600 ]; do
@@ -95,6 +101,7 @@ timed() { # label verb
     [ -n "$rec" ] || sleep 0.2
     i=$((i + 1))
   done
+  [ -n "$rec" ] || { fail=1; echo "$1 $2 NO-RECOVERY: no 'recovery: sessions done' line in 120 s" | tee -a "$HOME/verify/out/timings.txt"; }
   t2=${rec%% *}
   took=$(echo "$rec" | sed -n 's/.*took=\([^ ]*\).*/\1/p')
   printf '%s %s client_answers=%.2fs recovery_done=%.2fs recovery_took=%s\n' "$1" "$2" \
@@ -154,7 +161,7 @@ baseline)
   wait_line W Working 5; wait_line S '(asleep)' 5
   snap after-restarts
   journal journal-main "$start"
-  log BASELINE-DONE
+  finish BASELINE-DONE
   ;;
 update)
   branch=${1:?branch}
@@ -186,7 +193,7 @@ update)
   sleep 20
   for k in 1 2 3; do timed "branch-restart-$k" restart; sleep 20; done
   snap after-update
-  log UPDATE-DONE
+  finish UPDATE-DONE
   ;;
 drive)
   label=${1:?label}
@@ -221,7 +228,7 @@ drive)
   wait_line N Closed 60
   snap after-drive
   [ "$label" != main-drive ] && journal journal-branch "$(cat "$HOME/verify/out/update.since")"
-  log DRIVE-DONE
+  finish DRIVE-DONE
   ;;
 restore)
   O=$HOME/verify/out/restore; mkdir -p "$O"
@@ -236,6 +243,6 @@ restore)
   sleep 10
   snap after-restore
   log "active: $(systemctl is-active aether-server)"
-  log RESTORE-DONE
+  finish RESTORE-DONE
   ;;
 esac
