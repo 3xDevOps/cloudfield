@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -8,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { type Api, readFileBase64 } from '@/lib/api'
+import { ApiError, type Api, readFileBase64 } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { errorSentence, formatBytes } from '@/lib/format'
 import type { MemberExportResult, MemberImportItem, MemberImportResult, PortableSection } from '@/lib/types'
@@ -18,6 +19,13 @@ import { useStore } from '@/store'
 /** portable.MaxBytes: the server refuses a larger file whole. */
 const maxFileBytes = 4 << 20
 const leaveOut = 'leave'
+const codeConflict = -32003
+/** "Already here" rows past this many fold behind their count. */
+const shownAlready = 3
+
+// The footer stays at the dialog's bottom edge over a long list; the
+// negative offset and margins reach over the dialog's own bottom padding.
+const stickyFooter = 'sticky -bottom-4 z-10 -mx-4 -mb-4 border-t border-seam bg-raised px-4 pt-3 pb-4 max-md:-bottom-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mb-[calc(1rem+env(safe-area-inset-bottom))] max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]'
 
 type Saved = { name: string; size: number; sha256: string }
 
@@ -28,6 +36,11 @@ function counted(n: number, noun: string): string {
 function today(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Text from a file, its format characters such as bidi overrides written as escapes, as the CLI shows it. */
+function visible(text: string): string {
+  return text.replace(/\p{Cf}/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
 }
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -47,6 +60,7 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
         <SettingRow
           label="One file with your preferences and the team-memory notes you typed"
           help="Not a full copy of your data: no sessions, transcripts, files or sign-ins."
+          stackControl
           control={(
             <>
               <Button variant="secondary" size="sm" onClick={() => setExporting(true)}>Export…</Button>
@@ -127,10 +141,11 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
   }
 
   const secrets = plan?.left_out.filter((l) => l.reason.startsWith('secret detected at ')).length ?? 0
+  const empty = plan !== null && plan.preferences + plan.notes === 0
   const count = (section: PortableSection) => {
     if (!counts) return ''
-    if (section === 'preferences') return String(counts.preferences)
-    return counts.notes > 0 ? `${counts.notes} in ${counted(counts.note_workspaces, 'workspace')}` : '0'
+    if (section === 'preferences') return counted(counts.preferences, 'preference')
+    return counts.notes > 0 ? `${counted(counts.notes, 'note')} in ${counted(counts.note_workspaces, 'workspace')}` : '0 notes'
   }
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -151,10 +166,11 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
                 <span className="text-ui font-medium text-text">{label}</span>
                 {help && <span className="text-ui-sm text-muted">{help}</span>}
               </label>
-              <span className="text-ui-sm text-muted tabular-nums">{count(section)}</span>
+              <span className="text-right text-ui-sm text-muted tabular-nums">{count(section)}</span>
             </InsetListItem>
           ))}
         </InsetList>
+        {only.length === 0 && <p className="text-ui-sm text-muted">Choose at least one section.</p>}
         {!plan && !error && only.length > 0 && <Skeleton className="h-10" />}
         {plan && plan.left_out.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1">
@@ -169,10 +185,10 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
           </div>
         )}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <DialogFooter>
+        <DialogFooter className={stickyFooter}>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={busy || !plan} onClick={() => void download()}>
-            {busy ? 'Downloading…' : `Download ${name}${plan ? ` (${formatBytes(plan.size)})` : ''}`}
+          <Button disabled={busy || !plan || empty} className="max-w-full min-w-0" onClick={() => void download()}>
+            <span className="truncate">{busy ? 'Downloading…' : empty ? 'Nothing to export yet' : `Download ${name}${plan ? ` (${formatBytes(plan.size)})` : ''}`}</span>
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -180,30 +196,39 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
   )
 }
 
-const previewWords = { add: 'Add', skip: 'Skip', leave: 'Leave out' }
-const doneWords = { add: 'Added', skip: 'Skipped', leave: 'Left out' }
-const tallyWords = { add: 'to add', skip: 'to skip', leave: 'to leave out' }
+const outcomeWords = {
+  preview: { add: 'New', skip: 'Already here', leave: 'Left out' },
+  done: { add: 'Added', skip: 'Already here', leave: 'Left out' },
+}
+const order = { leave: 0, add: 1, skip: 2 }
+
+function Outcome({ outcome, done }: { outcome: MemberImportItem['outcome']; done: boolean }) {
+  const word = outcomeWords[done ? 'done' : 'preview'][outcome]
+  if (outcome === 'leave') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
+  return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
+}
 
 export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const workspaces = useStore((s) => s.workspaces)
   const [content, setContent] = useState<string | null>(null)
-  const [names, setNames] = useState<Record<string, string> | null>(null)
+  const [unmatched, setUnmatched] = useState<string[] | null>(null)
   const [mapping, setMapping] = useState<Record<string, string>>({})
+  const [attempt, setAttempt] = useState(0)
   const [preview, setPreview] = useState<{ asked: Record<string, string>; result: MemberImportResult } | null>(null)
   const [done, setDone] = useState<MemberImportResult | null>(null)
   const [pinned, setPinned] = useState<Record<string, boolean>>({})
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ text: string; stale?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
   const reached = useMemo(() => Object.values(workspaces).sort((a, b) => a.name.localeCompare(b.name)), [workspaces])
-  const named = (name: string) => reached.filter((w) => w.name === name)
 
   useEffect(() => {
     if (file.size > maxFileBytes) {
-      setError(`${file.name} is ${file.size} bytes, over the ${maxFileBytes}-byte limit of an export file`)
+      setError({ text: `${file.name} is ${formatBytes(file.size)}, over the ${formatBytes(maxFileBytes)} limit of an export file (${maxFileBytes} bytes)` })
       return
     }
     let live = true
-    readFileBase64(file).then((b64) => live && setContent(b64), (err: unknown) => live && setError(errorSentence(err)))
+    readFileBase64(file).then((b64) => live && setContent(b64), (err: unknown) => live && setError({ text: errorSentence(err) }))
     return () => {
       live = false
     }
@@ -218,58 +243,48 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
       (result) => {
         if (!live) return
         setPreview({ asked: workspacesParam, result })
-        // The first preview has no mapping, so its names are the file's own.
-        setNames((first) => first ?? Object.fromEntries(result.items.filter((it) => it.workspace).map((it) => [it.item, it.workspace!])))
+        // The first preview has no mapping, so a name with no workspace id there is the file's own and matched none, or several.
+        setUnmatched((first) => first ?? [...new Set(result.items.filter((it) => it.workspace && !it.workspace_id).map((it) => it.workspace!))])
       },
-      (err: unknown) => live && setError(errorSentence(err)),
+      (err: unknown) => live && setError({ text: errorSentence(err) }),
     )
     return () => {
       live = false
     }
-  }, [client, content, workspacesParam, done])
-
-  const unmatched = useMemo(() => {
-    if (!names || !preview) return []
-    const out = new Set<string>()
-    for (const it of preview.result.items) {
-      const name = names[it.item]
-      if (name && (it.outcome === 'leave' || mapping[name]) && reached.filter((w) => w.name === name).length !== 1) out.add(name)
-    }
-    return [...out]
-  }, [names, preview, mapping, reached])
+  }, [client, content, workspacesParam, done, attempt])
 
   const run = async () => {
-    if (content === null) return
+    if (content === null || !preview) return
     setBusy(true)
     setError(null)
     try {
-      setDone(await client.memberImport({ content_base64: content, workspaces: workspacesParam }))
+      setDone(await client.memberImport({ content_base64: content, workspaces: workspacesParam, plan: preview.result.plan }))
       setContent(null)
       onImported()
     } catch (err) {
-      setError(errorSentence(err))
+      setError({ text: errorSentence(err), stale: err instanceof ApiError && err.code === codeConflict })
     } finally {
       setBusy(false)
     }
   }
 
   const pin = async (it: MemberImportItem) => {
-    const name = names?.[it.item] ?? ''
-    const workspaceID = workspacesParam[name] && workspaces[workspacesParam[name]] ? workspacesParam[name] : named(it.workspace ?? '')[0]?.id
-    if (!workspaceID || !it.id) return
+    if (!it.workspace_id || !it.id) return
     setError(null)
     try {
-      await client.memoryPin(workspaceID, it.id, 'member')
+      await client.memoryPin(it.workspace_id, it.id, 'member')
       setPinned((current) => ({ ...current, [it.item]: true }))
     } catch (err) {
-      setError(errorSentence(err))
+      setError({ text: errorSentence(err) })
     }
   }
 
   const shown = done ?? preview?.result
-  const fresh = preview?.asked === workspacesParam
-  const adds = preview?.result.items.filter((it) => it.outcome === 'add').length ?? 0
-  const words = done ? doneWords : previewWords
+  const fresh = preview?.asked === workspacesParam && !error?.stale
+  const items = preview?.result.items ?? []
+  const adds = items.filter((it) => it.outcome === 'add').length
+  // With a name still to map, mapping it may add something.
+  const nothing = !done && fresh && !error && preview !== null && adds === 0 && (unmatched ?? []).every((name) => mapping[name])
   const groups = shown
     ? [
         { title: 'Preferences', items: shown.items.filter((it) => it.item.startsWith('preference ')) },
@@ -278,7 +293,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     : []
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && !nothing}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported' : 'Import'}</DialogTitle>
           <DialogDescription>
@@ -287,46 +302,40 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           </DialogDescription>
         </DialogHeader>
         {!shown && !error && <Skeleton className="h-24" />}
-        {!done && unmatched.length > 0 && (
+        {!done && unmatched && unmatched.length > 0 && (
           <div className="flex min-w-0 flex-col gap-2">
             <p className="text-ui font-medium text-text">Workspaces in the file</p>
             <InsetList aria-label="Workspaces in the file">
               {unmatched.map((name) => (
-                <WorkspaceChoice key={name} name={name} count={named(name).length} reached={reached} value={mapping[name]} onChange={(to) => setMapping((current) => ({ ...current, [name]: to }))} />
+                <WorkspaceChoice key={name} name={name} reached={reached} value={mapping[name]} onChange={(to) => setMapping((current) => ({ ...current, [name]: to }))} />
               ))}
             </InsetList>
           </div>
         )}
         {groups.map((group) => {
-          const tally = (['add', 'skip', 'leave'] as const)
-            .map((outcome) => [group.items.filter((it) => it.outcome === outcome).length, (done ? doneWords : tallyWords)[outcome].toLowerCase()] as const)
-            .filter(([n], i) => n > 0 || i === 0)
-            .map(([n, word]) => `${n} ${word}`)
+          const sorted = [...group.items].sort((a, b) => order[a.outcome] - order[b.outcome])
+          const already = sorted.filter((it) => it.outcome === 'skip')
+          const folded = already.length > shownAlready && !unfolded[group.title]
+          const tally = (['leave', 'add', 'skip'] as const)
+            .map((outcome) => [group.items.filter((it) => it.outcome === outcome).length, outcomeWords[done ? 'done' : 'preview'][outcome]] as const)
+            .filter(([n]) => n > 0)
+            .map(([n, word]) => `${n} ${word.toLowerCase()}`)
             .join(', ')
           return (
             <div key={group.title} className="flex min-w-0 flex-col gap-2">
-              <p className="flex justify-between gap-2 text-ui font-medium text-text">
+              <p className="flex flex-wrap justify-between gap-x-2 text-ui font-medium text-text">
                 {group.title}
                 <span className="text-ui-sm font-normal text-muted tabular-nums">{tally}</span>
               </p>
               <InsetList aria-label={group.title}>
-                {group.items.map((it) => (
-                  <InsetListItem key={it.item} className="flex-wrap items-start">
-                    <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
-                      <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ?? `${it.item}, text not shown`}</span>
-                      <span className="flex flex-wrap gap-1">
-                        {it.workspace && <Badge>{it.item.startsWith('note ') ? `${it.kind} in ${it.workspace}` : it.workspace}</Badge>}
-                        {it.item.startsWith('preference ') && !it.enabled && <Badge>turned off</Badge>}
-                        {it.pinned_for_me && <Badge>{pinned[it.item] ? 'pinned for you' : 'was pinned for you'}</Badge>}
-                      </span>
-                      {it.reason && <span className="text-ui-sm break-words text-muted">{it.reason}</span>}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {done && it.outcome === 'add' && it.pinned_for_me && !pinned[it.item] && <Button size="sm" variant="secondary" onClick={() => void pin(it)}>Pin for me</Button>}
-                      <Badge tone={it.outcome === 'add' ? 'done' : 'neutral'}>{words[it.outcome]}</Badge>
-                    </div>
-                  </InsetListItem>
+                {(folded ? sorted.filter((it) => it.outcome !== 'skip') : sorted).map((it) => (
+                  <ImportRow key={it.item} it={it} done={done !== null} pinned={pinned[it.item] === true} onPin={() => void pin(it)} />
                 ))}
+                {folded && (
+                  <InsetListItem onOpen={() => setUnfolded((current) => ({ ...current, [group.title]: true }))}>
+                    <span className="text-ui text-muted">Show {already.length} already here</span>
+                  </InsetListItem>
+                )}
               </InsetList>
             </div>
           )
@@ -334,12 +343,23 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {shown && shown.items.some((it) => it.item.startsWith('note ') && it.outcome === 'add') && (
           <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
         )}
-        {shown && shown.left_alone.length > 0 && <p className="text-ui-sm text-muted">Left alone, since this server does not read them: {shown.left_alone.join(', ')}.</p>}
+        {shown && shown.left_alone.length > 0 && <p className="text-ui-sm text-muted">Left alone, since this server does not read them: {shown.left_alone.map(visible).join(', ')}.</p>}
         {shown && shown.items.length === 0 && <p className="text-ui text-muted">The file holds no preferences or notes.</p>}
-        {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <DialogFooter>
-          {done ? (
-            <Button onClick={onClose}>Done</Button>
+        {nothing && items.length > 0 && (
+          <p className="text-ui text-text">{items.every((it) => it.outcome === 'skip') ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'}</p>
+        )}
+        {error && (
+          <Callout
+            tone="failed"
+            role="alert"
+            actions={error.stale ? <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Preview again</Button> : undefined}
+          >
+            {error.text}
+          </Callout>
+        )}
+        <DialogFooter className={stickyFooter}>
+          {done || nothing ? (
+            <Button variant={done ? 'primary' : 'secondary'} onClick={onClose}>Close</Button>
           ) : (
             <>
               <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -352,24 +372,49 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   )
 }
 
+function ImportRow({ it, done, pinned, onPin }: { it: MemberImportItem; done: boolean; pinned: boolean; onPin: () => void }) {
+  const note = it.item.startsWith('note ')
+  return (
+    <InsetListItem className="flex-wrap items-start">
+      <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
+        <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ? visible(it.text) : `${it.item}, text not shown`}</span>
+        {(it.workspace || it.pinned_for_me || it.scope === 'member' || (!note && it.text && !it.enabled)) && (
+          <span className="flex flex-wrap gap-1">
+            {it.workspace && <Badge>{note ? `${it.kind} in ${visible(it.workspace)}` : visible(it.workspace)}</Badge>}
+            {note && it.scope === 'member' && <Badge>Member note</Badge>}
+            {!note && it.text && !it.enabled && <Badge>Off</Badge>}
+            {it.pinned_for_me && <Badge>{pinned ? 'Pinned for you' : 'Was pinned for you'}</Badge>}
+          </span>
+        )}
+        {it.files && it.files.length > 0 && <span className="text-ui-sm break-all text-muted">Files: {it.files.map(visible).join(', ')}</span>}
+        {it.reason && <span className="text-ui-sm break-words text-muted">{visible(it.reason)}</span>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {done && it.outcome === 'add' && it.pinned_for_me && !pinned && <Button size="sm" variant="secondary" onClick={onPin}>Pin for me</Button>}
+        <Outcome outcome={it.outcome} done={done} />
+      </div>
+    </InsetListItem>
+  )
+}
+
 function summary(result: MemberImportResult): string {
   const added = (prefix: string) => result.items.filter((it) => it.outcome === 'add' && it.item.startsWith(prefix)).length
   return `Added ${counted(added('preference '), 'preference')} and ${counted(added('note '), 'note')}.`
 }
 
-function WorkspaceChoice({ name, count, reached, value, onChange }: {
+function WorkspaceChoice({ name, reached, value, onChange }: {
   name: string
-  count: number
   reached: { id: string; name: string }[]
   value: string | undefined
   onChange: (to: string) => void
 }) {
   const id = useId()
+  const count = reached.filter((w) => w.name === name).length
   return (
     <InsetListItem className="flex-wrap">
       <label htmlFor={id} className="flex min-w-0 flex-[1_1_10rem] flex-col">
-        <span className="text-ui text-text">“{name}”</span>
-        <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : `${count} workspaces you reach have this name.`}</span>
+        <span className="text-ui break-words text-text">“{visible(name)}”</span>
+        <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
       <Select value={value ?? ''} onValueChange={onChange}>
         <SelectTrigger id={id} className="w-56 max-w-full">

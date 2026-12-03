@@ -186,7 +186,6 @@ function MemoryBody({ client }: { client: Api }) {
       </div>
       {load.kind === 'failed' && <FailureCallout error={load.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {entry && load.kind === 'ready' && !found && <Callout tone="neutral">That preference no longer exists. It may have been forgotten.</Callout>}
-      {portable && <PortableSection client={client} onImported={() => setAttempt((n) => n + 1)} />}
       {assistant && (
         <SettingsSection title="Assistant" id="preferences-enabled" scope="Your account">
           <SettingRow
@@ -278,6 +277,7 @@ function MemoryBody({ client }: { client: Api }) {
           </EmptyState>
         )}
       </section>
+      {portable && <PortableSection client={client} onImported={() => setAttempt((n) => n + 1)} />}
     </div>
   )
 }

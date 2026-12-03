@@ -2870,16 +2870,21 @@ export interface MemberImportParams {
   /** A workspace name in the file to a workspace name or id here. */
   workspaces?: Record<string, string>
   dry_run?: boolean
+  /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
+  plan?: string
 }
 
 export interface MemberImportItem {
   /** Its place in the file, such as `note 2`. */
   item: string
-  /** Absent when the secret scanner left it out. */
+  /** A preference as it would be saved. When the secret scanner flags the item, only item, outcome and reason are set. */
   text?: string
-  /** The name here, after any mapping. */
+  /** The name here, after any mapping, with its id when it matched one. */
   workspace?: string
+  workspace_id?: string
   kind?: string
+  scope?: 'workspace' | 'member'
+  files?: string[]
   enabled?: boolean
   pinned_for_me?: boolean
   outcome: 'add' | 'skip' | 'leave'
@@ -2889,6 +2894,8 @@ export interface MemberImportItem {
 
 export interface MemberImportResult {
   sha256: string
+  /** The digest of the items as planned. */
+  plan: string
   exported_at: string
   version: number
   items: MemberImportItem[]
