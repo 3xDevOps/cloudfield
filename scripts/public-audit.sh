@@ -70,15 +70,11 @@ check_old_name() {
 	if matches=$(git grep --untracked -n -I -w -e Aether -- "$@" |
 		grep -v -E \
 			-e "^web/src/routes/settings/connectors\\.tsx:[0-9]+:.*(Name it <strong>Aether</strong>|Install Aether from the|Add Aether again in|Connect Aether again)" \
-			-e "^web/src/routes/settings/notifications\\.tsx:[0-9]+:.*the Aether bot" \
-			-e "^web/src/store/session-rows\\.ts:[0-9]+:.*/\\^Aether has" \
 			-e "^web/src/index\\.css:[0-9]+:.*'Aether (Nerd )?Symbols'" \
 			-e "^android/listing/README\\.md:[0-9]+:.*The Aether (mark and wordmark|board on a phone)" \
 			-e "^docs/connectors\\.md:[0-9]+:(.*[Nn]ame it \`Aether\`|Aether connector in ChatGPT or Claude)" \
-			-e "^docs/slack\\.md:[0-9]+:[[:space:]]+(name|display_name): Aether\$" \
 			-e "^docs/styles\\.md:[0-9]+:.*\`Aether (Nerd )?Symbols\`" \
 			-e "^docs/edge\\.md:[0-9]+:.*[\`']Aether-Edge-(Version|Browser|Relay-Origin|Retiring|Regional-Relay|Regional-Pass)" \
-			-e "^docs/coordination\\.md:[0-9]+:.*\`Opened from Aether session <session id>\`" \
 			-e "^docs/install\\.md:[0-9]+:(.*(Programs\\\\Aether|Aether\\.(app|lnk)|Aether Desktop|app was named Aether|next start removes Aether\\.)|Aether beside Cloudfield)"); then
 		printf '%s\n' "$matches"
 		failed=1

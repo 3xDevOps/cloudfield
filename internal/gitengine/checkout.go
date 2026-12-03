@@ -376,7 +376,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	// author is the member the run belongs to, so the branch credits a
 	// person. A run whose owner cannot be resolved keeps Aether as both.
 	args := []string{
-		"-c", "user.name=Aether", "-c", "user.email=aether@localhost",
+		"-c", "user.name=Cloudfield", "-c", "user.email=aether@localhost",
 		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
 	}
 	if len(signingKey) > 0 {
