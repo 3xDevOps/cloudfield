@@ -118,7 +118,7 @@ join links. To move it, at a quiet time:
    apply it with:
      sudo systemctl restart aether-server
    to move back:
-     sudo aether-server edge move https://edge.onaether.dev
+     sudo cloudfield-server edge move https://edge.onaether.dev
    ```
 
    A refusal prints one line from the table below, exits 1 and writes
@@ -384,7 +384,7 @@ unreadable because it ran without `sudo`:
 
 ```
 the edge is off: edge-url is empty in /etc/aether/server.conf; turn it on with:
-  sudo aether-server config set edge-url https://edge.cloudfield.ai
+  sudo cloudfield-server config set edge-url https://edge.cloudfield.ai
 ```
 
 When the edge's key changed, the server keeps retrying and logs this. Run `edge
