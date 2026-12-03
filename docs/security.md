@@ -1151,8 +1151,9 @@ there is no terminal, file, settings or git-writing tool.
   a registered or pending one, under either `edge-access` policy. Audit
   records name the connector, such as `ChatGPT connector con-7k2m9q4xbd`.
 - Scopes: the member picks them on the consent page, not the client. `read` is
-  always granted, and a connector reads every session in the workspaces its
-  member reaches ([workspace access](teams.md#workspace-access)). `write`
+  always granted, and a connector reads every session whose workspace, and
+  every extra repository's workspace, its member reaches
+  ([workspace access](teams.md#workspace-access)). `write`
   (launch sessions, message,
   pause and resume sessions, answer questions, mark sessions reviewed, ask the assistant) is checked by
   default; `control` (decide permission requests, stop and close sessions) is not, because text an agent wrote could talk the assistant into

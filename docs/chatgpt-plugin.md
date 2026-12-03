@@ -327,8 +327,8 @@ them), each account's agents and whether they are signed in, and each usage
 window's label, percentage used and reset time; never money, plan prices or
 credentials. A session's receipt names its account's owner by id, and by
 name when the account is the user's or shared with them. No tool returns
-member emails or logins. A member reads every session in the workspaces
-they reach, so results cover teammates' sessions there too. Sizes are
+member emails or logins. A member reads every session whose workspaces
+they all reach, so results cover teammates' sessions there too. Sizes are
 capped ([connectors.md](connectors.md#what-it-can-do)).
 
 **Purpose.** To answer the user's request and carry out the action they

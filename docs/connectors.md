@@ -357,8 +357,9 @@ than `offline_access`, the only one the OAuth metadata lists in
 | `write` | **Launch and message**, checked by default | Launching sessions; messaging, pausing, resuming, relaunching, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
 | `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
 
-A connector reads as its member does: every session in the workspaces the
-member reaches ([workspace access](teams.md#workspace-access)). A connector
+A connector reads as its member does: every session whose workspace, and
+every extra repository's workspace, the member reaches
+([workspace access](teams.md#workspace-access)). A connector
 lists only the tools of its scopes, and `cloudfield mcp` shows each
 connector's scopes.
 

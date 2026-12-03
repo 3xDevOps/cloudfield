@@ -517,9 +517,9 @@ it and when. Notes reach the store two ways:
 
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
-([workspace access](teams.md#workspace-access); `cloudfield workspace access
-<workspace>` lists who does). A note of a session with an extra repository
-in a workspace the member does not reach is left out
+([workspace access](teams.md#workspace-access)). A note of a session with an
+extra repository in a workspace the member does not reach is left out, and
+the notes of a deleted session reach only super admins
 ([team memory](memory.md)). The first line of each pinned
 note also goes into the brief each new session in the workspace receives at
 launch; a note a member pinned for themselves goes only into their own sessions'
