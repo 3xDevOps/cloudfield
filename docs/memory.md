@@ -201,6 +201,20 @@ The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 `cloudfield memory add --pin` keeps the note when the pin is refused and says so:
 `memory.add: note-ypysnvwf06 is stored but not pinned: memory.pin: ...`.
 
+Once a note is stored, `memory.add` returns it even when a later step fails,
+and names that step in `warnings`. `cloudfield memory add` and
+`cloudfield-internal memory add` print each as a `warning:` line:
+
+```text
+added note-ypysnvwf06; searchable now, in briefs once pinned: cloudfield memory pin note-ypysnvwf06
+warning: Activity does not show that note-ypysnvwf06 was added: <cause>
+```
+
+The other warnings are `Activity does not show that <old> was replaced`,
+`Activity does not show that the pin moved to <id>`, and
+`similar notes could not be listed`. Do not add the note again: it is
+stored, and a repeat returns it as a duplicate.
+
 ## Remove what a bad session wrote
 
 Find the session in the `RUN` column of `cloudfield memory ls`, then delete everything

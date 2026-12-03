@@ -127,7 +127,7 @@ permission, re-read on every call. They serve the workspace's
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` (`workspace` or `member`) | the stored `item`, `duplicate` when a live note already holds the text, and up to 3 `similar` live notes |
+| `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` (`workspace` or `member`) | the stored `item`, `duplicate` when a live note already holds the text, up to 3 `similar` live notes, and `warnings` naming what failed after the note was stored ([memory.md](memory.md#limits)) |
 | `memory.search` | optional `words`, `kind`, `file`, `all`, `limit` (default 10, at most 100) | `items`, best first |
 | `memory.show` | `id` | `item`, and the `chain` of notes it replaced or was replaced by, in replacement order ([memory.md](memory.md#what-a-note-holds)) |
 | `memory.brief` | none | `text`, empty when there is nothing to brief |

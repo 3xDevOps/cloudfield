@@ -152,19 +152,19 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 	if run != nil {
 		runID = run.ID
 	}
-	if !duplicate {
-		if err = s.changed(ctx, workspace, runID, member, events.MemoryActionAdd, note.ID); err != nil {
-			return protocol.MemoryAddResult{}, fail(method, err)
+	var warnings []string
+	tell := func(action events.MemoryAction, id, what string) {
+		if pubErr := s.changed(ctx, workspace, runID, member, action, id); pubErr != nil {
+			warnings = append(warnings, fmt.Sprintf("Activity does not show that %s: %v", what, errors.Unwrap(pubErr)))
 		}
 	}
+	if !duplicate {
+		tell(events.MemoryActionAdd, note.ID, note.ID+" was added")
+	}
 	if p.Supersedes != "" {
-		if err = s.changed(ctx, workspace, runID, member, events.MemoryActionSupersede, p.Supersedes); err != nil {
-			return protocol.MemoryAddResult{}, fail(method, err)
-		}
+		tell(events.MemoryActionSupersede, p.Supersedes, p.Supersedes+" was replaced")
 		if movedPin && !p.Pin {
-			if err = s.changed(ctx, workspace, runID, member, events.MemoryActionPin, note.ID); err != nil {
-				return protocol.MemoryAddResult{}, fail(method, err)
-			}
+			tell(events.MemoryActionPin, note.ID, "the pin moved to "+note.ID)
 		}
 	}
 	item := protocol.MemoryItemFromStore(note)
@@ -179,9 +179,9 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 	}
 	similar, err := s.similar(ctx, member, workspace, item.ID, text)
 	if err != nil {
-		return protocol.MemoryAddResult{}, err
+		warnings = append(warnings, "similar notes could not be listed: "+err.Error())
 	}
-	return protocol.MemoryAddResult{Item: item, Duplicate: duplicate, Similar: similar}, nil
+	return protocol.MemoryAddResult{Item: item, Duplicate: duplicate, Similar: similar, Warnings: warnings}, nil
 }
 
 // checkNote enforces the note's kind and caps. Outcome notes come only
@@ -334,11 +334,11 @@ const headDiffPage = 32
 func (s *Service) similar(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, self, text string) ([]protocol.MemoryItem, error) {
 	reach, err := s.reach(ctx, member)
 	if err != nil {
-		return nil, fail(protocol.MethodMemoryAdd, err)
+		return nil, err
 	}
 	hits, err := s.cfg.Store.SearchMemory(ctx, store.MemoryQuery{Workspace: workspace, Workspaces: reach, Words: text, Limit: protocol.MemoryMaxSimilar + 1})
 	if err != nil {
-		return nil, fail(protocol.MethodMemoryAdd, err)
+		return nil, err
 	}
 	var out []protocol.MemoryItem
 	for _, hit := range hits {
