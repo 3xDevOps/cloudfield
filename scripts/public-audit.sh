@@ -59,21 +59,109 @@ if paths=$(git ls-files --cached --others --exclude-standard | grep -E "$legacy_
 	failed=1
 fi
 
-# The product is named Cloudfield. Each exception below names something
-# that is still called Aether: the wake prompt in a session's stored
-# history, which the dashboard still has to recognise, the symbol fonts,
-# two listing images not yet shot again, the edge's headers, and the old
-# desktop app and CLI directory that install.md tells people to find and
-# remove.
+# The product is named Cloudfield. Each line below excuses one name that is
+# still Aether in one file, and its note says what reads it. stays excuses
+# only its phrase, never another Aether on the same line; stays_line
+# excuses one whole line exactly as written. Both take EREs.
+stays_names=''
+stays() {
+	stays_names="$stays_names
+\\%^$1:% s%$2%@%g"
+}
+stays_line() {
+	stays_names="$stays_names
+\\%^$1:[0-9]+:$2\$%d"
+}
+
+stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the dashboard: wake prompts in older sessions' history
+stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
+stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
+stays 'docs/styles\.md' '`Aether Symbols`' # people matching index.css: the font family
+stays 'docs/styles\.md' '`Aether Nerd Symbols`' # people matching index.css: the font family
+stays 'android/listing/README\.md' 'The Aether mark and wordmark' # listing editors: the feature graphic still shows it
+stays 'android/listing/README\.md' 'The Aether board on a phone' # listing editors: screenshot 1 is not shot again
+stays 'docs/edge\.md' "[\`']Aether-Edge-Version" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/edge\.md' "[\`']Aether-Edge-Browser" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/edge\.md' "[\`']Aether-Edge-Relay-Origin" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/edge\.md' "[\`']Aether-Edge-Retiring" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/edge\.md' "[\`']Aether-Edge-Regional-Relay" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/edge\.md' "[\`']Aether-Edge-Regional-Pass" # edges and servers: an edge header, rename plan "What stays"
+stays 'docs/install\.md' 'Programs\\Aether' # Windows: the CLI's install directory
+stays 'docs/install\.md' 'Aether\.app' # people removing the old macOS app
+stays 'docs/install\.md' 'Aether\.lnk' # people removing the old Start Menu entry
+stays 'docs/install\.md' 'Aether Desktop' # people removing the old Windows app folder
+stays 'docs/install\.md' 'app was named Aether' # people looking for the old app
+stays 'docs/install\.md' 'next start removes Aether\.' # people looking for the old app
+stays 'docs/install\.md' 'Aether beside Cloudfield' # people looking for the old app
+
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Version"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Client-Addr"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Relay-Origin"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Regional-Relay"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/api\.go' '"Aether-Edge-Regional-Pass"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/connector\.go' '"Aether-Edge-Browser"' # edges and servers: an edge header, rename plan "What stays"
+stays 'internal/edge/proto/notice\.go' '"Aether-Edge-Retiring"' # edges and servers: an edge header, rename plan "What stays"
+stays 'scripts/edge-update\.sh' "'Aether-Edge-Version: 1'" # the relay it asks: an edge header
+stays 'images/browser/server\.mjs' "'X-Aether-Metadata'" # the server's browser client reads this header
+stays 'internal/browser/client\.go' '"X-Aether-Metadata"' # read from the browser image's server.mjs
+stays 'internal/webgate/history\.go' '"X-Aether-Truncated-Before"' # HTTP clients of the history download
+stays 'internal/cli/dial\.go' '"SSH-2\.0-Aether "' # servers of every version: the client's SSH banner
+stays 'internal/sshd/clientgate\.go' '"SSH-2\.0-Aether "' # sshd: the banner of clients of every version
+stays 'internal/github/github\.go' '"User-Agent", "Aether"' # GitHub's servers, and nothing else
+stays 'cmd/aether/gui_build\.go' 'Programs\\Aether' # Windows: the CLI's install directory
+stays 'internal/localops/desktop\.go' '"Programs", "Aether"' # Windows: the CLI's install directory
+stays 'desktop/main\.js' "'Programs', 'Aether'" # Windows: the CLI's install directory
+stays 'scripts/install\.ps1' 'Programs\\Aether' # Windows: the CLI's install directory
+stays 'scripts/install\.ps1' "@\\('Aether', 'Cloudfield' " # the installer: removes the old desktop app's folder
+stays_line 'internal/localops/desktop\.go' 'const legacyProductName = "Aether"' # gui: finds, stops and removes the old desktop app
+stays 'internal/localops/desktop\.go' '"StartupWMClass=Aether\\n"' # the window manager: the app's window class
+stays 'internal/coordhooks/omp\.ts' "[\`']Aether mailbox: " # every server version: a byte-pinned copy in member homes
+stays 'internal/coordhooks/pi\.ts' "[\`']Aether mailbox: " # every server version: a byte-pinned copy in member homes
+stays 'internal/coordhooks/opencode-v1\.js' "Error\\('Aether: do not co-load" # every server version: a byte-pinned copy in member homes
+stays 'internal/coordhooks/opencode-v1\.js' "Error\\('Aether mailbox wake was cancelled" # every server version: a byte-pinned copy in member homes
+stays 'internal/coordhooks/opencode-v2\.js' "Error\\('Aether: do not co-load" # every server version: a byte-pinned copy in member homes
+stays 'internal/coordhooks/opencode-v2\.js' "Error\\('Aether mailbox wake was cancelled" # every server version: a byte-pinned copy in member homes
+stays 'android/app/src/main/AndroidManifest\.xml' 'Theme\.Aether' # the Android build: a resource identifier
+stays 'android/app/src/main/res/values/themes\.xml' 'Theme\.Aether' # the Android build: a resource identifier
+stays 'android/app/src/main/res/values-night/themes\.xml' 'Theme\.Aether' # the Android build: a resource identifier
+stays 'scripts/make-icons\.py' 'from the Aether mark and wordmark' # people: true until the Play graphic is replaced
+stays 'scripts/make-icons\.py' 'still shows the Aether name' # people: true until the Play graphic is replaced
+stays 'CONTRIBUTING\.md' 'graphic still shows the Aether mark and name' # people: true until the Play graphic is replaced
+
+# The server compares the installed unit and slice with unit.go byte for
+# byte (warnIfUnitOutdated, fileOutdated), and tests pin the packaged files
+# to it; the rename plan's "Server unit" keeps that text on every host.
+stays_line 'internal/serversetup/unit\.go' 'Description=Aether agent development server' # the server, against the installed unit
+stays_line 'packaging/systemd/aether-server\.service' 'Description=Aether agent development server' # the server, against the installed unit
+stays_line 'internal/serversetup/unit\.go' 'Description=Aether session containers' # the server, against the installed slice
+stays_line 'packaging/systemd/aether\.slice' 'Description=Aether session containers' # the server, against the installed slice
+stays_line 'internal/serversetup/unit\.go' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/install\.md' # the server, against both installed files
+stays_line 'packaging/systemd/aether-server\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/install\.md' # the server, against the installed unit
+stays_line 'packaging/systemd/aether\.slice' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/install\.md' # the server, against the installed slice
+# Left on 2026-12-03 for the edge's owner to change with an edge release.
+stays_line 'packaging/systemd/aether-edge\.service' 'Description=Aether edge \(sign-in service and relay\)' # systemctl on edge hosts: edge owner, #1421
+stays_line 'packaging/systemd/aether-edge-update\.service' 'Description=Aether edge automatic update' # systemctl on edge hosts: edge owner, #1421
+stays_line 'packaging/systemd/aether-edge-update\.timer' 'Description=Aether edge automatic update window' # systemctl on edge hosts: edge owner, #1421
+stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Description=Aether edge: finish an update a reboot interrupted' # systemctl on edge hosts: edge owner, #1421
+stays_line 'images/edge/Dockerfile' '[[:space:]]+org\.opencontainers\.image\.description="Aether edge: GitHub sign-in and relay for Aether servers" \\' # docker inspect: edge owner, #1421
+# GitHub redirects these; the rename plan's "Phase 4: the repositories"
+# keeps them under 3xDevOps/Aether.
+stays_line 'packaging/systemd/aether-edge\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md' # systemctl, then GitHub's redirect
+stays_line 'packaging/systemd/aether-edge-update\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
+stays_line 'packaging/systemd/aether-edge-update\.timer' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
+stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
+stays_line 'images/edge/Dockerfile' '[[:space:]]+org\.opencontainers\.image\.source="https://github\.com/3xDevOps/Aether" \\' # registries, then GitHub's redirect
+
+# Prints each git grep line on stdin whose text still holds the word Aether
+# once every excepted name in its file is replaced by @.
+old_name_left() {
+	sed -n -E -e h -e "$stays_names" -e 's/^[^:]*:[0-9]+://' \
+		-e '/(^|[^A-Za-z0-9_])Aether([^A-Za-z0-9_]|$)/!d' -e g -e p
+}
+
 check_old_name() {
-	if matches=$(git grep --untracked -n -I -w -e Aether -- "$@" |
-		grep -v -E \
-			-e "^web/src/store/session-rows\\.ts:[0-9]+:.*/\\^\\(\\?:Aether\\|Cloudfield\\) has" \
-			-e "^web/src/index\\.css:[0-9]+:.*'Aether (Nerd )?Symbols'" \
-			-e "^android/listing/README\\.md:[0-9]+:.*The Aether (mark and wordmark|board on a phone)" \
-			-e "^docs/styles\\.md:[0-9]+:.*\`Aether (Nerd )?Symbols\`" \
-			-e "^docs/edge\\.md:[0-9]+:.*[\`']Aether-Edge-(Version|Browser|Relay-Origin|Retiring|Regional-Relay|Regional-Pass)" \
-			-e "^docs/install\\.md:[0-9]+:(.*(Programs\\\\Aether|Aether\\.(app|lnk)|Aether Desktop|app was named Aether|next start removes Aether\\.)|Aether beside Cloudfield)"); then
+	matches=$(git grep --untracked -n -I -w -e Aether -- "$@" | old_name_left)
+	if [ -n "$matches" ]; then
 		printf '%s\n' "$matches"
 		failed=1
 	fi
@@ -96,27 +184,7 @@ fi
 # starts a comment with that marker drops it: Markdown keeps every line
 # but <!--. A line inside a string that starts with its language's marker
 # still passes, such as // in a Go raw string or # in a shell heredoc.
-# Every exception is a name that has to stay, in this order:
-# - Wire names only programs read: the rename plan's "What stays" lists
-#   the edge's headers, two gateway headers and the SSH banner; GitHub's
-#   servers are the only reader of the User-Agent.
-# - Installed copies: the Windows install directory and the desktop app's
-#   old name, which gui and the installers find, stop and remove.
-# - The window class a window manager matches; no person reads it.
-# - The mailbox extension files, copied into member homes that containers
-#   of any server version share; a test pins each byte for byte.
-# - The server unit's and slice's text: the rename plan's "Server unit"
-#   keeps it as installed on every host, and warnIfUnitOutdated compares
-#   both installed files with unit.go byte for byte (fileOutdated).
-# - The edge units' Description lines and the edge image's description,
-#   left on 2026-12-03 for the edge's owner to change with an edge release
-#   (#1421).
-# - Documentation= links and the edge image's source label, which the
-#   plan's "Phase 4: the repositories" keeps under 3xDevOps/Aether.
-# - Android resource identifiers only the build reads.
-# - The Play feature graphic, which shows the old mark until its owner
-#   replaces it; these lines say so.
-if matches=$(git grep --untracked -n -I -w -e Aether -- \
+matches=$(git grep --untracked -n -I -w -e Aether -- \
 	'cmd' 'internal' 'desktop' 'android/app/src/main' 'scripts' 'images' \
 	'packaging/systemd' 'web/dev-server.mjs' 'Makefile' '*.md' \
 	':(exclude)docs' ':(exclude)research' ':(exclude)android/listing' \
@@ -128,32 +196,8 @@ if matches=$(git grep --untracked -n -I -w -e Aether -- \
 		-e '^[^:]+\.(go|js|mjs|cjs|ts|kt):[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$))' \
 		-e '^([^:]*/)?(Makefile|Dockerfile[^:/]*|config-x86_64|[^:/]+\.(sh|ps1|py|ya?ml|service|slice|timer)):[0-9]+:[[:space:]]*#' \
 		-e '^[^:]+\.(xml|html|md):[0-9]+:[[:space:]]*<!--' |
-	grep -v -E \
-		-e "^internal/edge/proto/(api|connector|notice)\\.go:[0-9]+:.*\"Aether-Edge-[A-Za-z-]+\"\$" \
-		-e "^scripts/edge-update\\.sh:[0-9]+:.*'Aether-Edge-Version: 1'" \
-		-e "^(images/browser/server\\.mjs|internal/browser/client\\.go|internal/webgate/history\\.go):[0-9]+:.*\"?'?X-Aether-(Metadata|Truncated-Before)" \
-		-e "^internal/(cli/dial|sshd/clientgate)\\.go:[0-9]+:.*\"SSH-2\\.0-Aether \"" \
-		-e "^internal/github/github\\.go:[0-9]+:.*\"User-Agent\", \"Aether\"" \
-		-e "^(cmd/aether/gui_build\\.go|internal/localops/desktop\\.go|desktop/main\\.js|scripts/install\\.ps1):[0-9]+:.*Programs(\\\\|\", \"|', ')Aether" \
-		-e "^internal/localops/desktop\\.go:[0-9]+:const legacyProductName = \"Aether\"\$" \
-		-e "^scripts/install\\.ps1:[0-9]+:.*@\\('Aether', 'Cloudfield' " \
-		-e "^internal/localops/desktop\\.go:[0-9]+:.*\"StartupWMClass=Aether\\\\n\"\$" \
-		-e "^internal/coordhooks/(omp|pi)\\.ts:[0-9]+:.*[\`']Aether mailbox: " \
-		-e "^internal/coordhooks/opencode-v[12]\\.js:[0-9]+:.*Error\\('Aether(: do not co-load| mailbox wake was cancelled)" \
-		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether-server\\.service):[0-9]+:Description=Aether agent development server\$" \
-		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether\\.slice):[0-9]+:Description=Aether session containers\$" \
-		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether-server\\.service|packaging/systemd/aether\\.slice):[0-9]+:Documentation=https://github\\.com/3xDevOps/Aether/blob/main/docs/install\\.md\$" \
-		-e "^packaging/systemd/aether-edge\\.service:[0-9]+:Description=Aether edge \\(sign-in service and relay\\)\$" \
-		-e "^packaging/systemd/aether-edge-update\\.service:[0-9]+:Description=Aether edge automatic update\$" \
-		-e "^packaging/systemd/aether-edge-update\\.timer:[0-9]+:Description=Aether edge automatic update window\$" \
-		-e "^packaging/systemd/aether-edge-update-recover\\.service:[0-9]+:Description=Aether edge: finish an update a reboot interrupted\$" \
-		-e "^packaging/systemd/aether-edge\\.service:[0-9]+:Documentation=https://github\\.com/3xDevOps/Aether/blob/main/docs/edge\\.md\$" \
-		-e "^packaging/systemd/(aether-edge-update\\.(service|timer)|aether-edge-update-recover\\.service):[0-9]+:Documentation=https://github\\.com/3xDevOps/Aether/blob/main/docs/edge\\.md#automatic-updates\$" \
-		-e "^images/edge/Dockerfile:[0-9]+:[[:space:]]+org\\.opencontainers\\.image\\.description=\"Aether edge: GitHub sign-in and relay for Aether servers\" \\\\\$" \
-		-e "^images/edge/Dockerfile:[0-9]+:[[:space:]]+org\\.opencontainers\\.image\\.source=\"https://github\\.com/3xDevOps/Aether\" \\\\\$" \
-		-e "^android/app/src/main/(AndroidManifest\\.xml|res/values(-night)?/themes\\.xml):[0-9]+:.*Theme\\.Aether" \
-		-e "^scripts/make-icons\\.py:[0-9]+:.*(from the Aether mark and wordmark|still shows the Aether name)" \
-		-e "^CONTRIBUTING\\.md:[0-9]+:graphic still shows the Aether mark and name"); then
+	old_name_left)
+if [ -n "$matches" ]; then
 	printf '%s\n' "$matches"
 	failed=1
 fi
