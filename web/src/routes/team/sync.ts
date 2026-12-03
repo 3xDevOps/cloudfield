@@ -167,9 +167,12 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
  * and the window starts `feedWindow` before it.
  */
 export async function openFeed(store: RootStore, client: Api = api): Promise<void> {
-  const { feedFilters, beginFeed } = store.getState()
+  const { feedFilters, feedReadFor, beginFeed, resetFeed } = store.getState()
   if (!feedFilters.workspaceID) return
   beginFeed()
+  // A re-read of the same filters keeps its rows on screen until the probe
+  // answers; another filter's rows must not stand under this one.
+  if (!dequal(feedFilters, feedReadFor)) resetFeed(0, false)
   const id = store.getState().feedRequest
   let head = 0
   try {

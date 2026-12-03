@@ -21,6 +21,8 @@ export interface TimelineSlice {
   /** Oldest first. */
   feed: Event[]
   feedFilters: FeedFilters
+  /** The filters `feed` was read for. */
+  feedReadFor: FeedFilters
   /**
    * `feedFloor` is the `after_seq` the window opened at ("load older" walks it
    * back); `feedCursor` is where the next page and the live tail resume.
@@ -52,6 +54,7 @@ export interface TimelineSlice {
 export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   feed: [],
   feedFilters: emptyFilters,
+  feedReadFor: emptyFilters,
   feedFloor: 0,
   feedCursor: 0,
   feedOlder: false,
@@ -93,7 +96,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
       feedTruncated: false,
     })),
   resetFeed: (floor, older) =>
-    set({ feed: [], feedFloor: floor, feedCursor: floor, feedOlder: older }),
+    set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older })),
   extendFeed: (floor, older) => set({ feedFloor: floor, feedOlder: older }),
   appendFeed: (events, cursor) =>
     set((s) => {
