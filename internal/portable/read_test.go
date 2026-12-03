@@ -43,6 +43,7 @@ func TestReadIsStrict(t *testing.T) {
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"settings.json","sha256":"","lines":[]}]}`:                   "the export file's files: entry 1 names an agent or path that is not on the allow list",
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","PATH":"settings.json"}]}`:                       "the export file's files: a key twice, or a key not written as cloudfield export writes it, before byte 44",
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","path":"settings.json"}]}`:                       "the export file's files: a key twice, or a key not written as cloudfield export writes it, before byte 44",
+		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"commands/\ud800.md"}]}`:                                     "not a Cloudfield export file: an escaped UTF-16 surrogate without its pair at byte 86",
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","mode":"755"}]}`:                                 "the export file's files: a key it does not have, or a value it cannot read, before byte 52",
 	} {
 		if _, _, err := Read([]byte(file)); err == nil || err.Error() != want {

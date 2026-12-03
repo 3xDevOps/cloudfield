@@ -49,6 +49,9 @@ func TestAgentFiles(t *testing.T) {
 			t.Errorf("a gitleaks:allow marker hid the secret in %q", marked)
 		}
 	}
+	if got := Secret("gitleaks:allow token=" + genericSecret); got != "secret detected at 0:16 (generic-api-key)" {
+		t.Errorf("a finding after a marker is reported at %q, not where the text has it", got)
+	}
 	for _, p := range []string{"skills/token=" + genericSecret, "skills/token=" + genericSecret + "/SKILL.md"} {
 		if got := Label("claude", p); strings.Contains(got, genericSecret) {
 			t.Errorf("Label shows the secret: %q", got)
