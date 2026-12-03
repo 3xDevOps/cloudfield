@@ -700,15 +700,16 @@ rollback() {
 	cur_json="$(version_json "$cur")" || exit 1
 	cur_version="$(printf '%s\n' "$cur_json" | jq -r .version)"
 	if regional; then
-		# Compose never pulls (pull_policy: never), and a relay runs no
-		# schema check from the image that would.
-		docker pull --quiet "$image@$prev_digest" >/dev/null || die "docker pull $image@$prev_digest failed; nothing changed"
 		prev_backup=""
 	else
 		rc=0
 		db_needs_restore "$prev_digest" || rc=$?
 		case "$rc" in
-		0) [ "$restore_backup" = 1 ] || refuse_restore ;;
+		0)
+			[ -n "$prev_backup" ] ||
+				die "$prev_version cannot run the database, and $state_dir/previous names no pre-update backup (a regional relay recorded it); nothing changed"
+			[ "$restore_backup" = 1 ] || refuse_restore
+			;;
 		1) prev_backup="" ;;
 		2) die "$why; nothing changed" ;;
 		esac
