@@ -270,7 +270,7 @@ describe('onboarding link through an edge', () => {
         login: {
           ...pending,
           state: 'failed' as const,
-          error: 'sign in: code WDJB-MJHT expired before it was confirmed; run aether login again',
+          error: 'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again',
         },
       })),
     })
@@ -279,7 +279,7 @@ describe('onboarding link through an edge', () => {
 
     expect(
       await screen.findByText(
-        'sign in: code WDJB-MJHT expired before it was confirmed; run aether login again',
+        'sign in: code WDJB-MJHT expired before it was confirmed; run cloudfield login again',
       ),
     ).toBeDefined()
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()

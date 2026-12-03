@@ -56,7 +56,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
     'Then quit and reopen the desktop app.'
   ) : (
     <>
-      Then restart <code className="font-code">aether gui</code> and reload this page.
+      Then restart <code className="font-code">cloudfield gui</code> and reload this page.
     </>
   )
   const busy = target.state === 'applying' || target.state === 'restarting'
@@ -120,7 +120,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
               ) : (
                 <>
                   <p className="text-ui-sm text-muted">
-                    This dashboard is still served by the old <code className="font-code">aether gui</code>. Stop it,
+                    This dashboard is still served by the old <code className="font-code">cloudfield gui</code>. Stop it,
                     start it again, then reload.
                   </p>
                   <Button size="sm" onClick={() => window.location.reload()}>Reload</Button>

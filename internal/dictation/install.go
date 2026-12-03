@@ -19,7 +19,7 @@ import (
 )
 
 // InstallCommand installs dictation; error messages name it.
-const InstallCommand = "sudo aether-server dictation install"
+const InstallCommand = "sudo cloudfield-server dictation install"
 
 const (
 	manifestName = "install.json"
