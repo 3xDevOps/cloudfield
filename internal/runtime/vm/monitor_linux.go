@@ -33,7 +33,7 @@ const (
 // of it ends the VM rather than leave it without its home.
 func Monitor(args []string) error {
 	if len(args) != 1 || !filepath.IsAbs(args[0]) {
-		return errors.New("usage: aether-server vm-monitor <vm directory>")
+		return errors.New("usage: cloudfield-server vm-monitor <vm directory>")
 	}
 	dir := args[0]
 	l, err := readLaunch(dir)

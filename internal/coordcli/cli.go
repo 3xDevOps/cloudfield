@@ -283,7 +283,7 @@ failure instead.
 Use a fresh idempotency key for each new report, including each new waiting,
 answered or needs-input report. Only a retry of the same report reuses its
 key: the same key with another outcome, --for, --until or summary is refused with a
-conflict, and so is a superseded report's key. Every accepted report appears in aether timeline.
+conflict, and so is a superseded report's key. Every accepted report appears in cloudfield timeline.
 A summary file of "-" reads standard input.
 When live capabilities advertise artifact retain, deliberately retain reviewed
 captures before a terminal report can clean up the session; pass its packet_id as
