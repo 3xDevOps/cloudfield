@@ -62,7 +62,7 @@ OVERRIDES = {
     "server-host/real binaries aether-server and aether on a server": {
         "ruling": "Accepted. Checked at v0.8.7, v0.9.0, v0.10.0: selfupdate.Beside is "
                   "filepath.EvalSymlinks (internal/selfupdate/links.go:29-32), updateBinaries resolves self "
-                  "(update.go:153-154), serverupdate swap uses Beside and UpdateBinaries (apply.go:267,287). "
+                  "(update.go:153-154), serverupdate swap uses Beside and UpdateBinaries (apply.go:267,287 at those tags; :364,384 on main). "
                   "Before v0.8.7-beta.15 the companion was filepath.Join(dir, name) (v0.8.7-beta.14 update.go:183), "
                   "so a moved server host must never run such a binary: the schema step blocks the server, and "
                   "PR 2 adds a refusal in the CLI updater and install.sh of any release older than R1 when "
@@ -194,6 +194,84 @@ OVERRIDES = {
     "source/Documentation= URL naming 3xDevOps/Aether": {
         "ruling": "Agreed: only inside the new unit texts (server-host R1 fresh installs / R2 moved hosts; edge E5).",
     },
+    # --- after the three reviews (reviews/RESPONSE.md) -------------------
+    "client/Client variables a person sets": {
+        "advice": "alias and stop",
+        "ruling": "Review 03 #6: the plan's table and section say alias and stop (help names CLOUDFIELD_*, "
+                  "AETHER_* read forever); the design's 'fix copy' disagreed with them.",
+    },
+    "releases/installer variables and --help": {
+        "advice": "alias and stop",
+        "ruling": "Review 03 #6: the plan's table and section say alias and stop; both names read for good.",
+    },
+    "client/.aether-profile-ignore": {
+        "advice": "alias and stop",
+        "cost_prs": 1,
+        "ruling": "Review 02 #2: a laptop CLI installs its server's tag (cmd/aether/update.go:86-91), so docs on main "
+                  "reach CLIs that read only .aether-profile-ignore and would upload what a new-name file lists. "
+                  "R1: both read; config ls names both; docs name both with the version rule for good. The R3 text PR "
+                  "is dropped.",
+    },
+    "sessions/Host install paths /usr/local/lib/aether and /usr/local/libexec/aether": {
+        "cost_prs": 2,
+        "ruling": "Review 03 #1 and #4: with update checks off ensureVMFiles installs nothing "
+                  "(cmd/aether-server/vm.go:157-160), so R1 reads the new path, else the old. The R3 removal is its "
+                  "own PR (server setup, not container mounts) and removes an old file only where the new one is in "
+                  "place.",
+    },
+    "connectors/MCP server name aether and the aether_* tool names (one family)": {
+        "risk": "high",
+        "cost_prs": 5,
+        "ruling": "Review 02 #1: saved deny rules on mcp__aether... stop matching; Enhanced Claude runs in "
+                  "bypassPermissions (internal/harness/harness.go:454) and Always allow approves any request, so the "
+                  "tool runs. PR 5 (R2) keeps the old names for a session whose member-home or checkout Claude "
+                  "settings deny or ask on an old name without its new twin; other files need the manual step "
+                  "before R2. Risk raised to high.",
+    },
+    "sessions/Hook and plugin names in agents": {
+        "ruling": "Review 02 #3: omp's managed aether.ts stays (module id extension-module:aether): omp honours "
+                  "disabledExtensions by file name through its directory loader (internal/harness/native.go:77-81) "
+                  "and the server cannot resolve omp's settings reliably (internal/coordcli/hook_install.go:204). "
+                  "Gemini, Copilot, OpenCode names and pi's file are renamed; a name whose disable cannot be carried "
+                  "reliably stays.",
+    },
+    "server-host/absolute paths persisted in the database": {
+        "stays_reason": "Column names stay; migrate-names rewrites the /var/lib/aether/ prefix in the rows, in "
+                        "vm.json and in absolute alternates while the server is stopped (review 01 #1, #3), so only "
+                        "Docker's recorded bind sources of pre-move containers depend on the link",
+    },
+    "git/temp names around git": {
+        "class": "a",
+        "where_met": "the uninstall line `sudo rm -rf /tmp/aether-patch-*` (docs/install.md:1419)",
+        "ruling": "Review 03 #9: a person types aether-patch- in the uninstall block, so class a. Left: the line must "
+                  "remove what released servers made, and the diff watch must keep skipping .aether- leftovers "
+                  "(internal/gitengine/diffwatch.go:318).",
+    },
+    "git/refs/aether/* in workspace repositories and transfer.hideRefs": {
+        "class": "a",
+        "where_met": "docs/failure-handling.md:1905 points an admin at refs/aether/sessions/<run-id>",
+        "ruling": "Review 03 #9: an admin is sent to it, so class a. Left for the stays_reason above.",
+    },
+    "apps/dashboard storage keys": {
+        "class": "a",
+        "where_met": "docs/privacy.md:54 and :585 name aether.launch-draft.v1 and aether.preferences.undone",
+        "stays_reason": "a rename drops each person's saved drafts and preferences unless every key is read under "
+                        "both names; only the privacy policy and browser developer tools show them",
+        "ruling": "Review 03 #9: the privacy policy names them, so class a. Left for the stays_reason.",
+    },
+    "edge/settings variables": {
+        "advice": "alias and stop",
+        "ruling": "Matches the plan's table and edge section: help and docs name CLOUDFIELD_EDGE_*, both read for good.",
+    },
+    "releases/channel pointer files": {
+        "risk": "none",
+        "ruling": "The file names stable.json, beta.json, nightly.json hold no aether and stay. The second pointer set "
+                  "is releases PR 4, counted in the release files row, where its risk is stated.",
+    },
+    "sessions/Temporary and internal file names": {
+        "ruling": "Its aether-patch- member is met in the uninstall line; it is left with git's 'temp names around "
+                  "git' row (class a, leave).",
+    },
 }
 
 CAL = {
@@ -222,7 +300,7 @@ CAL = {
     "client/Sync daemon service names": ("R1->R2", {"R1": 1, "R2": 1}),
     "client/Sync conflict twins *.aether-conflict": ("R1", {"R1": 1}),
     "client/Cache directories aether": ("R1", {"R1": 1}),
-    "client/.aether-profile-ignore": ("R1->R3", {"R1": 1, "R3": 1}),
+    "client/.aether-profile-ignore": ("R1", {"R1": 1}),
     "client/aether-login-exit marker": ("R1", {}),
     "client/Update command named in an upgrade-required refusal": ("R1", {}),
     "client/Leftover text: CLI output": ("R1", {"R1": 1}),
@@ -245,7 +323,7 @@ CAL = {
     "sessions/VM tap interfaces and proxy link": ("-", {}),
     "sessions/VM firewall table inet aether_vm": ("R1", {"R1": 1}),
     "sessions/Guest kernel version string 6.18.63-aether": ("R1", {"R1": 1}),
-    "sessions/Host install paths /usr/local/lib/aether and /usr/local/libexec/aether": ("R1->R3", {"R1": 1}),
+    "sessions/Host install paths /usr/local/lib/aether and /usr/local/libexec/aether": ("R1->R3", {"R1": 1, "R3": 1}),
     "sessions/File system names inside a VM": ("R1", {"R1": 1}),
     "sessions/Hook and plugin names in agents": ("R1", {"R1": 2}),
     "sessions/Home path /home/aether, passwd user and group aether, /etc/sudoers.d/aether": ("R1", {"R1": 1}),
@@ -259,7 +337,7 @@ CAL = {
     "releases/release files: old-name copies stop (floor)": ("outside", {"outside": 1}),
     "releases/aether-release.json and aether-release.json.sig": ("-", {}),
     "releases/checksums.txt": ("-", {}),
-    "releases/channel pointer files": ("R1", {}),
+    "releases/channel pointer files": ("-", {}),
     "releases/manifest images keys and edge.image": ("R1", {}),
     "releases/registry images ghcr.io/3xdevops/aether-standard and aether-browser": ("R1", {"R1": 2}),
     "releases/registry image ghcr.io/3xdevops/aether-edge (name only)": ("R1->R2", {}),
@@ -287,7 +365,7 @@ CAL = {
     "edge/images.aether-edge key in aether-release.json": ("R1", {}),
     "edge/leftover text in the edge area": ("R1", {"R1": 1}),
     # connectors
-    "connectors/MCP server name aether and the aether_* tool names (one family)": ("R1->R2", {"R1": 2, "R2": 2}),
+    "connectors/MCP server name aether and the aether_* tool names (one family)": ("R1->R2", {"R1": 2, "R2": 3}),
     "connectors/claude mcp add --transport http aether https://edge.cloudfield.ai/mcp (docs)": ("R2", {}),
     "connectors/Listing package identities: ChatGPT plugin name and mcp.json key aether, dist names, aether-demo": ("R1", {"R1": 1}, "main"),
     "connectors/Leftover text: aether CLI commands in connector-facing text": ("R1", {}),
@@ -300,6 +378,7 @@ CAL = {
     "apps/make android caches ~/.cache/aether/android-gradle and android-cli": ("R1", {"R1": 1}, "main"),
     "apps/old desktop product names Aether, Aether.app, Aether Desktop, Aether.lnk, ~/.local/share/aether/desktop": ("done", {}),
     "apps/font families Aether Symbols and Aether Nerd Symbols": ("R1", {}),
+    "apps/dashboard storage keys": ("-", {}),
     "apps/leftover text in the dashboard, desktop shell and Android app": ("R1", {}),
     # git
     "git/client checkout remote aether": ("R1->R2", {"R1": 1, "R2": 2}),
@@ -312,6 +391,8 @@ CAL = {
     "git/aether: in the update hook and git transfer errors": ("R1", {"R1": 1}),
     "git/checkout keys aether.base, aether.branch, aether.workspace": ("R1", {"R1": 1}),
     "git/session branches aether/run-*": ("-", {}),
+    "git/temp names around git": ("-", {}),
+    "git/refs/aether/* in workspace repositories and transfer.hideRefs": ("-", {}),
     "git/copy naming the aether command around git": ("R1", {}),
     # source
     "source/cmd/ source directories": ("R1", {"R1": 1}, "main"),

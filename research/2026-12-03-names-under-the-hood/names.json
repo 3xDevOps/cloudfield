@@ -247,7 +247,7 @@
   ],
   "group": "server-host",
   "source_row": "server-host.json[5]",
-  "ruling": "Accepted. Checked at v0.8.7, v0.9.0, v0.10.0: selfupdate.Beside is filepath.EvalSymlinks (internal/selfupdate/links.go:29-32), updateBinaries resolves self (update.go:153-154), serverupdate swap uses Beside and UpdateBinaries (apply.go:267,287). Before v0.8.7-beta.15 the companion was filepath.Join(dir, name) (v0.8.7-beta.14 update.go:183), so a moved server host must never run such a binary: the schema step blocks the server, and PR 2 adds a refusal in the CLI updater and install.sh of any release older than R1 when cloudfield-server is a regular file.",
+  "ruling": "Accepted. Checked at v0.8.7, v0.9.0, v0.10.0: selfupdate.Beside is filepath.EvalSymlinks (internal/selfupdate/links.go:29-32), updateBinaries resolves self (update.go:153-154), serverupdate swap uses Beside and UpdateBinaries (apply.go:267,287 at those tags; :364,384 on main). Before v0.8.7-beta.15 the companion was filepath.Join(dir, name) (v0.8.7-beta.14 update.go:183), so a moved server host must never run such a binary: the schema step blocks the server, and PR 2 adds a refusal in the CLI updater and install.sh of any release older than R1 when cloudfield-server is a regular file.",
   "release": "R1->R2",
   "prs_by_release": {},
   "core": true
@@ -483,7 +483,7 @@
   "release_step_reason": "",
   "release_note": "",
   "owner_decision": "",
-  "stays_reason": "Kept as written; they resolve through the permanent /var/lib/aether link, and PR 1 makes the two checkout path checks compare resolved paths",
+  "stays_reason": "Column names stay; migrate-names rewrites the /var/lib/aether/ prefix in the rows, in vm.json and in absolute alternates while the server is stopped (review 01 #1, #3), so only Docker's recorded bind sources of pre-move containers depend on the link",
   "how_to_see_it": "sudo sqlite3 -readonly <data-dir>/cloudfield.db 'select worktree from runs limit 5'",
   "source_records": [
    "server-data.json: absolute paths persisted in the database (members.image part: see group sessions-containers)"
@@ -786,7 +786,7 @@
   ],
   "class": "a",
   "where_met": "install.sh --help, Get-Help install.ps1, 'release checks are off: AETHER_NO_UPDATE_CHECK is set', the AETHER_BIN error",
-  "advice": "fix copy",
+  "advice": "alias and stop",
   "advice_reason": "every reader already takes CLOUDFIELD_<NAME> first; only help, messages and docs still name AETHER_",
   "risk": "low",
   "cost_prs": 1,
@@ -810,6 +810,7 @@
   ],
   "group": "client",
   "source_row": "client.json[5]",
+  "ruling": "Review 03 #6: the plan's table and section say alias and stop (help names CLOUDFIELD_*, AETHER_* read forever); the design's 'fix copy' disagreed with them.",
   "release": "R1",
   "prs_by_release": {
    "R1": 1
@@ -1010,10 +1011,10 @@
   ],
   "class": "a",
   "where_met": "a person creates it by hand; cloudfield config ls names it",
-  "advice": "rename",
+  "advice": "alias and stop",
   "advice_reason": "read both names in CLI and server; name the new one only once that is stable, since an older CLI ignoring it would upload listed files",
   "risk": "medium",
-  "cost_prs": 2,
+  "cost_prs": 1,
   "moves_with": [
    "server-data: member-home import skip (internal/memberhome/config.go:305,619,1042)"
   ],
@@ -1029,10 +1030,10 @@
   ],
   "group": "client",
   "source_row": "client.json[11]",
-  "release": "R1->R3",
+  "ruling": "Review 02 #2: a laptop CLI installs its server's tag (cmd/aether/update.go:86-91), so docs on main reach CLIs that read only .aether-profile-ignore and would upload what a new-name file lists. R1: both read; config ls names both; docs name both with the version rule for good. The R3 text PR is dropped.",
+  "release": "R1",
   "prs_by_release": {
-   "R1": 1,
-   "R3": 1
+   "R1": 1
   },
   "core": false
  },
@@ -1914,7 +1915,7 @@
   "advice": "rename",
   "advice_reason": "Install at the new paths; a vm-kernel equal to the old default counts as the default, so it keeps being updated; old files removed at step 3",
   "risk": "low",
-  "cost_prs": 1,
+  "cost_prs": 2,
   "moves_with": [
    "omp auth broker"
   ],
@@ -1931,9 +1932,11 @@
   ],
   "group": "sessions",
   "source_row": "sessions.json[16]",
+  "ruling": "Review 03 #1 and #4: with update checks off ensureVMFiles installs nothing (cmd/aether-server/vm.go:157-160), so R1 reads the new path, else the old. The R3 removal is its own PR (server setup, not container mounts) and removes an old file only where the new one is in place.",
   "release": "R1->R3",
   "prs_by_release": {
-   "R1": 1
+   "R1": 1,
+   "R3": 1
   },
   "core": false
  },
@@ -2001,6 +2004,7 @@
   ],
   "group": "sessions",
   "source_row": "sessions.json[18]",
+  "ruling": "Review 02 #3: omp's managed aether.ts stays (module id extension-module:aether): omp honours disabledExtensions by file name through its directory loader (internal/harness/native.go:77-81) and the server cannot resolve omp's settings reliably (internal/coordcli/hook_install.go:204). Gemini, Copilot, OpenCode names and pi's file are renamed; a name whose disable cannot be carried reliably stays.",
   "release": "R1",
   "prs_by_release": {
    "R1": 2
@@ -2532,6 +2536,7 @@
   ],
   "group": "sessions",
   "source_row": "sessions.json[33]",
+  "ruling": "Its aether-patch- member is met in the uninstall line; it is left with git's 'temp names around git' row (class a, leave).",
   "release": "-",
   "prs_by_release": {},
   "core": false
@@ -2732,7 +2737,7 @@
   "where_met": "the channels prerelease in the release list",
   "advice": "leave",
   "advice_reason": "no aether in the names; a second set is added in R1 and the old set frozen at the floor so old servers step through the last dual release",
-  "risk": "medium",
+  "risk": "none",
   "cost_prs": 0,
   "moves_with": [
    "release files under cloudfield-* names",
@@ -2749,7 +2754,8 @@
   ],
   "group": "releases",
   "source_row": "releases.json[4]",
-  "release": "R1",
+  "ruling": "The file names stable.json, beta.json, nightly.json hold no aether and stay. The second pointer set is releases PR 4, counted in the release files row, where its risk is stated.",
+  "release": "-",
   "prs_by_release": {},
   "core": false
  },
@@ -2873,7 +2879,7 @@
   ],
   "class": "a",
   "where_met": "sh install.sh --help (install.sh:113-114, header :11-16), Get-Help install.ps1 (:22,27,32), provisioning scripts",
-  "advice": "rename",
+  "advice": "alias and stop",
   "advice_reason": "both names are already read, new first; only the help names change, old names stay read for saved scripts",
   "risk": "low",
   "cost_prs": 1,
@@ -2891,6 +2897,7 @@
   ],
   "group": "releases",
   "source_row": "releases.json[8]",
+  "ruling": "Review 03 #6: the plan's table and section say alias and stop; both names read for good.",
   "release": "R1",
   "prs_by_release": {
    "R1": 1
@@ -3603,7 +3610,7 @@
   ],
   "class": "a",
   "where_met": "Env files, Compose environment:, and error messages",
-  "advice": "rename",
+  "advice": "alias and stop",
   "advice_reason": "Both names are read since v0.8.7; examples, errors and docs switch to CLOUDFIELD_EDGE_*; the updater refuses --rollback to a release below v0.8.7 when CLOUDFIELD_ names are set",
   "risk": "low",
   "cost_prs": 1,
@@ -3621,6 +3628,7 @@
   ],
   "group": "edge",
   "source_row": "edge.json[6]",
+  "ruling": "Matches the plan's table and edge section: help and docs name CLOUDFIELD_EDGE_*, both read for good.",
   "release": "R1",
   "prs_by_release": {
    "R1": 1
@@ -4293,8 +4301,8 @@
   "where_met": "Claude Code and Codex permission prompts and /mcp in a session, the dashboard's permission card and transcript, ChatGPT and Claude tool lists and confirmations, docs",
   "advice": "rename",
   "advice_reason": "Server cloudfield with unprefixed tools frees 322 budget bytes; old names stay accepted in calls and in old containers",
-  "risk": "medium",
-  "cost_prs": 4,
+  "risk": "high",
+  "cost_prs": 5,
   "moves_with": [
    "claude mcp add command in docs",
    "dashboard legacy tool-name aliases",
@@ -4326,10 +4334,11 @@
   ],
   "group": "connectors",
   "source_row": "connectors.json[0]",
+  "ruling": "Review 02 #1: saved deny rules on mcp__aether... stop matching; Enhanced Claude runs in bypassPermissions (internal/harness/harness.go:454) and Always allow approves any request, so the tool runs. PR 5 (R2) keeps the old names for a session whose member-home or checkout Claude settings deny or ask on an old name without its new twin; other files need the manual step before R2. Risk raised to high.",
   "release": "R1->R2",
   "prs_by_release": {
    "R1": 2,
-   "R2": 2
+   "R2": 3
   },
   "core": true
  },
@@ -4892,8 +4901,8 @@
    "sessionStorage aether.token, aether.script-reload, aether.launchSplashShown, aether.update-gate-reloaded",
    "IndexedDB aether-terminal-history (web/src/routes/terminal/history-cache.ts:90)"
   ],
-  "class": "b",
-  "where_met": "",
+  "class": "a",
+  "where_met": "docs/privacy.md:54 and :585 name aether.launch-draft.v1 and aether.preferences.undone",
   "advice": "leave",
   "advice_reason": "a rolled-back server serves the old dashboard on the same origin, so a rename drops drafts and view state each time",
   "risk": "none",
@@ -4903,7 +4912,7 @@
   "release_step_reason": "",
   "release_note": "",
   "owner_decision": "",
-  "stays_reason": "read by the dashboard of the same origin only",
+  "stays_reason": "a rename drops each person's saved drafts and preferences unless every key is read under both names; only the privacy policy and browser developer tools show them",
   "how_to_see_it": "browser developer tools > Application > Local Storage, Session Storage, IndexedDB",
   "source_records": [
    "desktop-phone-syncd.json: Dashboard localStorage keys with the aether prefix",
@@ -4913,6 +4922,7 @@
   ],
   "group": "apps",
   "source_row": "apps.json[6]",
+  "ruling": "Review 03 #9: the privacy policy names them, so class a. Left for the stays_reason.",
   "release": "-",
   "prs_by_release": {},
   "core": false
@@ -5665,8 +5675,8 @@
    "refs/aether/sessions/*",
    "transfer.hideRefs = refs/aether"
   ],
-  "class": "b",
-  "where_met": "",
+  "class": "a",
+  "where_met": "docs/failure-handling.md:1905 points an admin at refs/aether/sessions/<run-id>",
   "advice": "leave",
   "advice_reason": "Hidden from every client; a new namespace would be exposed by any older server that touches the repository",
   "risk": "none",
@@ -5685,6 +5695,7 @@
   ],
   "group": "git",
   "source_row": "git.json[11]",
+  "ruling": "Review 03 #9: an admin is sent to it, so class a. Left for the stays_reason above.",
   "release": "-",
   "prs_by_release": {},
   "core": false
@@ -5782,8 +5793,8 @@
    ".gitconfig.aether-tmp*",
    "/tmp/aether-runrepo-* and argv0 aether-runrepo in session containers"
   ],
-  "class": "b",
-  "where_met": "",
+  "class": "a",
+  "where_met": "the uninstall line `sudo rm -rf /tmp/aether-patch-*` (docs/install.md:1419)",
   "advice": "leave",
   "advice_reason": "Each lives for one operation",
   "risk": "none",
@@ -5802,6 +5813,7 @@
   ],
   "group": "git",
   "source_row": "git.json[15]",
+  "ruling": "Review 03 #9: a person types aether-patch- in the uninstall block, so class a. Left: the line must remove what released servers made, and the diff watch must keep skipping .aether- leftovers (internal/gitengine/diffwatch.go:318).",
   "release": "-",
   "prs_by_release": {},
   "core": false
