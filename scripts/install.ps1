@@ -19,17 +19,21 @@
   pwsh -NoProfile -File .\scripts\install.ps1 -Version v0.4.0-alpha.6 -Role none
 
 .PARAMETER Version
-  Release tag.  AETHER_VERSION is used when omitted; otherwise the newest
+  Release tag.  CLOUDFIELD_VERSION is used when omitted; otherwise the newest
   complete GitHub release is installed.  A pinned tag is installed exactly or
   not at all.
 
 .PARAMETER BinDir
-  CLI installation directory.  AETHER_BIN_DIR is used when omitted; otherwise
-  %LOCALAPPDATA%\Programs\Aether is used.
+  CLI installation directory.  CLOUDFIELD_BIN_DIR is used when omitted;
+  otherwise %LOCALAPPDATA%\Programs\Aether is used.
 
 .PARAMETER Role
   client (the default) installs the CLI and the desktop app.  none installs
-  only the CLI.  AETHER_ROLE supplies the default.
+  only the CLI.  CLOUDFIELD_ROLE supplies the default.
+
+.NOTES
+  The AETHER_ form of each variable (AETHER_VERSION, AETHER_BIN_DIR,
+  AETHER_ROLE) is still read when the CLOUDFIELD_ one is empty.
 #>
 [CmdletBinding()]
 param(

@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, a `<placeholder>` or a format verb, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
@@ -274,9 +274,18 @@ Note the printed path. You need it to restore this copy.
 
 ### Test the latest main
 
-No nightly or main-branch release is published: the installer, `cloudfield
-update` and `cloudfield-server update` install only published releases, by
-default the newest that is not a prerelease. Build `main` yourself:
+A nightly release is a `main` commit with green push CI, normally the newest
+one when its run started ([Nightlies](#nightlies)), published and signed
+like any release. A server on the `nightly` channel installs it, and the
+CLI and desktop app follow their default linked server
+([docs/install.md](docs/install.md#release-channel)):
+
+```sh
+sudo cloudfield-server update --channel nightly --yes
+sudo cloudfield-server update
+```
+
+For a `main` commit that is not in a nightly yet, build it yourself:
 
 ```sh
 git fetch --tags origin
@@ -388,9 +397,9 @@ python3 -c 'from PIL import Image; d = "desktop/build/icons/"; f = [Image.open(f
 ```
 
 After the set changes, copy, render and build them again. The Play feature
-graphic still shows the Aether mark and name: `python3 scripts/make-icons.py`
-(needs `pillow` and `fonttools[woff]`) draws it from
-`web/public/aether-mark.png`.
+graphic is `web/public/cloudfield-logo-small.svg` on the dark `--canvas`;
+[android/listing/README.md](android/listing/README.md#feature-graphic) has
+the setup and the command that render it again.
 
 The dashboard's icons, favicons and logo are the Cloudfield logo set's files,
 copied unchanged from `public/cloudfield/` of `3xDevOps/aether-web`:
@@ -635,8 +644,8 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until 4
-hours after the last nightly unless an admin ran
+minutes it takes the newest `main` commit with green push CI, waits until
+30 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -644,18 +653,28 @@ with its minor bumped, or the core of a higher beta (after `v0.8.7`,
 with `AETHER_NIGHTLY_SIGNING_KEY` and moves `nightly.json`; `promote-edge.yml`
 then moves `aether-edge:nightly`. A run that finds a nightly tag its failed
 predecessor left without a release builds that tag again, but not
-before 4 hours have passed since the later of the tag and the newest failed
+before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
+
+A build publishes about 10 minutes after its run starts, so while new green
+commits arrive a nightly starts about every hour; a scheduled run GitHub
+starts late can put two about 45 minutes apart. GitHub delays and drops
+scheduled runs under load, so a quiet hour can also mean a run that never
+started.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before
 anything is built or tagged.
 
 With `NIGHTLY_PRUNE_ENABLED` also `true`, it deletes once a day (04:07 UTC) the release
-and images, never the git tag, of each nightly older than 14 days, except
-the newest, every nightly above `stable.json`'s build, and a nightly whose
-image a channel tag (`nightly`, `beta`, `stable` or `latest`) still carries,
-which keeps its release and images. It prunes nothing while `nightly.json` or
+and images, never the git tag, of each nightly older than 3 days
+(`keep_hours` in `scripts/nightly-prune.sh`), except the newest, every
+nightly above `stable.json`'s build, every nightly a published beta or
+stable was promoted from (the same build and commit in its signed
+manifest), and a nightly whose image a channel tag (`nightly`, `beta`,
+`stable` or `latest`) still carries, which keeps its release and images. A
+beta or stable whose manifest cannot be read and verified keeps every
+nightly published before it. It prunes nothing while `nightly.json` or
 `stable.json` cannot be read and verified. This lists what it would
 delete, and deletes nothing (`gh` needs the `read:packages` scope):
 
