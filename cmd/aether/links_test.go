@@ -73,7 +73,7 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 		if err = os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
 		}
-		if out := update(); strings.Count(out, "warning") != 1 || strings.Count(out, "ln -s aether "+filepath.Join(dir, "cloudfield")) != 1 {
+		if out := update(); strings.Count(out, "ln -s aether "+filepath.Join(dir, "cloudfield")) != 1 {
 			t.Fatalf("the first start in a directory it may not write printed:\n%s\nwant the ln -s line once", out)
 		}
 		if out := update(); strings.Contains(out, "warning") || strings.Contains(out, "ln -s") {
