@@ -14,11 +14,11 @@ An admin does this once, on the server.
 
    ```yaml
    display_information:
-     name: Aether
+     name: Cloudfield
      description: Tells you when a session needs you, and lets you answer it.
    features:
      bot_user:
-       display_name: Aether
+       display_name: Cloudfield
        always_online: true
      app_home:
        home_tab_enabled: false
