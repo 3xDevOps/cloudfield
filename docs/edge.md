@@ -1537,9 +1537,10 @@ connection ending, or when it enrolls at an edge below protocol 7. So a
 control connection that drops and returns within those 30 seconds ends no
 connection, and neither does the enrollment `cloudfield-server edge move`
 makes from its own process to check an address, when the running server
-dials again in that time. After an edge outage that ended less than a
-minute before, it can wait up to 60 seconds, and its connections at relays
-close. An enrollment below protocol 7, such as `edge move` run from an
+dials again in that time. While a server waits for that list it waits at
+most 15 seconds before it dials the edge again, however far its reconnect
+backoff has grown.
+An enrollment below protocol 7, such as `edge move` run from an
 older binary beside a running server, has the edge drop that server's
 connections at relays.
 
