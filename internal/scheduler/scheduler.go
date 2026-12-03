@@ -248,7 +248,9 @@ type Scheduler struct {
 	reclaimSpent reclaimPass
 	// reclaimSweptAt is when reclaim last swept caches, images and scratch
 	// above the low watermark. Guarded by reclaimMu.
-	reclaimSweptAt       time.Time
+	reclaimSweptAt time.Time
+	// imageRecordMu serializes reads and writes of imageRecordFile.
+	imageRecordMu        sync.Mutex
 	idleCloseMu          sync.Mutex
 	pressureSkipLog      sync.Once
 	capacityReservations uint64

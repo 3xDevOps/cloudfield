@@ -92,7 +92,7 @@ func (s *Scheduler) browserClient(ctx context.Context, live LiveRun, create bool
 		return status, nil, err
 	}
 	defer release()
-	if err := s.reserveBrowser(live.Run.ID); err != nil {
+	if err := s.reserveBrowser(ctx, live.Run.ID); err != nil {
 		return status, nil, err
 	}
 	// An uncertain Create owns its reservation until explicit cleanup; never
@@ -574,7 +574,7 @@ func (s *Scheduler) restartDevelopmentBrowser(ctx context.Context, live LiveRun,
 			return err
 		}
 		defer release()
-		if reserveErr := s.reserveBrowser(live.Run.ID); reserveErr != nil {
+		if reserveErr := s.reserveBrowser(ctx, live.Run.ID); reserveErr != nil {
 			return reserveErr
 		}
 		fresh, err = d.manager.Restart(ctx, browser.Run{ID: string(live.Run.ID), ContainerID: live.ContainerID})

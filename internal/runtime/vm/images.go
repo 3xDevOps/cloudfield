@@ -58,6 +58,12 @@ func (r *Runtime) ListImageTags(ctx context.Context, repo string) ([]string, err
 	return slices.Compact(tags), nil
 }
 
+// VMImageTags lists the tags under repo in this runtime's own image store,
+// without the Docker daemon's.
+func (r *Runtime) VMImageTags(repo string) ([]string, error) {
+	return r.vms.cfg.Images.Tags(repo)
+}
+
 func (r *Runtime) TagImage(ctx context.Context, source, target string) error {
 	if _, ok, err := r.base(source); err != nil {
 		return err

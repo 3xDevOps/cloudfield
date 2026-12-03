@@ -197,7 +197,7 @@ func TestDevelopmentBrowserCPUReservationRefusesOversubscription(t *testing.T) {
 	for i := range goruntime.NumCPU() {
 		d.reserved[domain.RunID("reserved-"+strconv.Itoa(i))] = true
 	}
-	if err := e.sched.reserveBrowser("one-too-many"); err == nil {
+	if err := e.sched.reserveBrowser(t.Context(), "one-too-many"); err == nil {
 		t.Fatal("browser CPU capacity oversubscribed")
 	}
 	if d.reserved["one-too-many"] {

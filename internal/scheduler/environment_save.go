@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/distribution/reference"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -273,67 +274,138 @@ func (s *Scheduler) removeObsoleteMemberImages(ctx context.Context, member domai
 // default standard and browser image tags this server ran.
 const imageRecordFile = "default-images"
 
-// sweepUnusedImages untags the default standard and browser image tags this
-// server ran and nothing references any more, so the images a server upgrade
-// replaced do not stay on disk. Another server on the same Docker daemon runs
-// tags of the same repositories, so only tags in imageRecordFile are removed.
-// A tag is recorded while it is this server's default and its image, not a
-// custom --standard-image or --browser-image, is the one in use. A missing
-// record is seeded once from this server's stored references; a record that
-// cannot be read or parsed stops the sweep until a person removes it. Only the
-// default repositories are swept: a browser image pinned by --browser-image (a
-// tag, digest or image ID) stops the browser sweep, since removing the last
-// tag of a pinned ID deletes the image, and a source build's browser image is
-// built locally, not pulled. Docker refuses to remove an image a container
-// uses; that tag stays recorded until a later sweep.
-func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
-	browser := s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage)
-	repos := map[string]bool{imageRepo(s.cfg.DefaultStandardImage): true}
+// vmImageTagger is a runtime with its own image store under this server's
+// data directory, as the VM runtime has; no other server uses its tags.
+type vmImageTagger interface {
+	VMImageTags(repo string) ([]string, error)
+}
+
+// sweptImageRepos are the repositories whose recorded tags the image sweep
+// removes. browser reports whether the default browser repository is one.
+func (s *Scheduler) sweptImageRepos() (repos map[string]bool, browser bool) {
+	browser = s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage)
+	repos = map[string]bool{imageRepo(s.cfg.DefaultStandardImage): true}
 	if browser {
 		repos[imageRepo(s.cfg.DefaultBrowserImage)] = true
 	}
 	delete(repos, "")
+	return repos, browser
+}
+
+// readImageRecord returns the tags in imageRecordFile and the file's content.
+// A missing record is seeded from this server's stored references and its VM
+// image store, filtered to repos. Every line must be a tagged image reference
+// with no digest; otherwise, or when the file cannot be read, it returns an
+// error and nothing may be removed.
+func (s *Scheduler) readImageRecord(ctx context.Context, repos map[string]bool) (tags []string, data string, missing bool, err error) {
 	path := filepath.Join(s.cfg.StateDir, imageRecordFile)
-	data, err := os.ReadFile(path)
-	missing := errors.Is(err, os.ErrNotExist)
-	if err != nil && !missing {
-		slog.Warn("scheduler: read the image record; no image is swept", "error", err)
+	raw, err := os.ReadFile(path)
+	if missing = errors.Is(err, os.ErrNotExist); err != nil && !missing {
+		return nil, "", false, err
+	}
+	data = string(raw)
+	if lines := strings.TrimSuffix(data, "\n"); lines != "" {
+		for i, line := range strings.Split(lines, "\n") {
+			ref, parseErr := reference.ParseNormalizedNamed(line)
+			_, tagged := ref.(reference.Tagged)
+			_, digested := ref.(reference.Digested)
+			if parseErr != nil || !tagged || digested {
+				return nil, "", false, fmt.Errorf("%s line %d %q is not a tagged image reference", path, i+1, line)
+			}
+			tags = append(tags, line)
+		}
+	}
+	if !missing {
+		return tags, data, false, nil
+	}
+	stored, err := s.storedImageReferences(ctx)
+	if err != nil {
+		return nil, "", true, fmt.Errorf("seed %s: %w", path, err)
+	}
+	for tag := range stored {
+		if repos[imageRepo(tag)] {
+			tags = append(tags, tag)
+		}
+	}
+	if vms, ok := s.cfg.Runtime.(vmImageTagger); ok {
+		for repo := range repos {
+			var own []string
+			if own, err = vms.VMImageTags(repo); err != nil {
+				return nil, "", true, fmt.Errorf("seed %s: %w", path, err)
+			}
+			tags = append(tags, own...)
+		}
+	}
+	return tags, data, true, nil
+}
+
+// writeImageRecord writes tags, sorted and once each, when they differ from
+// data or the record was missing.
+func (s *Scheduler) writeImageRecord(tags []string, data string, missing bool) {
+	slices.Sort(tags)
+	record := ""
+	for _, tag := range slices.Compact(tags) {
+		record += tag + "\n"
+	}
+	if !missing && record == data {
 		return
 	}
-	recorded := strings.Fields(string(data))
-	for _, tag := range recorded {
-		if imageRepo(tag) == "" {
-			slog.Warn("scheduler: the image record holds a line that is not an image tag; no image is swept until it is removed", "path", path, "entry", tag)
-			return
-		}
+	if err := selfupdate.WriteFileAtomic(filepath.Join(s.cfg.StateDir, imageRecordFile), []byte(record)); err != nil {
+		slog.Warn("scheduler: write the image record", "error", err)
+	}
+}
+
+// recordBrowserImage records the default browser tag when this server starts
+// using a browser companion, so a server that never runs one never removes
+// the tag another server's companions use.
+func (s *Scheduler) recordBrowserImage(ctx context.Context) {
+	repos, browser := s.sweptImageRepos()
+	if !browser {
+		return
+	}
+	s.imageRecordMu.Lock()
+	defer s.imageRecordMu.Unlock()
+	tags, data, missing, err := s.readImageRecord(ctx, repos)
+	if err != nil {
+		slog.Warn("scheduler: the image record cannot be used; the browser image is not recorded", "error", err)
+		return
+	}
+	s.writeImageRecord(append(tags, s.cfg.DefaultBrowserImage), data, missing)
+}
+
+// sweepUnusedImages untags the default standard and browser image tags this
+// server ran and nothing references any more, so the images a server upgrade
+// replaced do not stay on disk. Another server on the same Docker daemon runs
+// tags of the same repositories, so only tags in imageRecordFile are removed.
+// The standard tag is recorded while it is this server's default and its
+// --standard-image; the browser tag once this server uses a companion from
+// it. A record that cannot be read or parsed stops the sweep until a person
+// removes it. Only the default repositories are swept: a browser image pinned
+// by --browser-image (a tag, digest or image ID) stops the browser sweep,
+// since removing the last tag of a pinned ID deletes the image, and a source
+// build's browser image is built locally, not pulled. Docker refuses to
+// remove an image a container uses; that tag stays recorded until a later
+// sweep.
+func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
+	repos, _ := s.sweptImageRepos()
+	s.imageRecordMu.Lock()
+	defer s.imageRecordMu.Unlock()
+	recorded, data, missing, err := s.readImageRecord(ctx, repos)
+	if err != nil {
+		slog.Warn("scheduler: the image record cannot be used; no image is swept", "error", err)
+		return
 	}
 	refs, err := s.currentImageReferences(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list image references", "error", err)
 		return
 	}
-	if missing {
-		stored, err := s.storedImageReferences(ctx)
-		if err != nil {
-			slog.Warn("scheduler: list image references", "error", err)
-			return
-		}
-		for tag := range stored {
-			if repos[imageRepo(tag)] {
-				recorded = append(recorded, tag)
-			}
-		}
-	}
 	if s.cfg.StandardImage == s.cfg.DefaultStandardImage && repos[imageRepo(s.cfg.StandardImage)] {
 		recorded = append(recorded, s.cfg.StandardImage)
 	}
-	if browser {
-		recorded = append(recorded, s.cfg.DefaultBrowserImage)
-	}
 	slices.Sort(recorded)
-	recorded = slices.Compact(recorded)
 	kept := make([]string, 0, len(recorded))
-	for _, tag := range recorded {
+	for _, tag := range slices.Compact(recorded) {
 		if refs[tag] || !repos[imageRepo(tag)] {
 			kept = append(kept, tag)
 			continue
@@ -345,16 +417,7 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 			kept = append(kept, tag)
 		}
 	}
-	record := ""
-	for _, tag := range kept {
-		record += tag + "\n"
-	}
-	if !missing && record == string(data) {
-		return
-	}
-	if err := selfupdate.WriteFileAtomic(path, []byte(record)); err != nil {
-		slog.Warn("scheduler: write the image record", "error", err)
-	}
+	s.writeImageRecord(kept, data, missing)
 }
 
 // imageRepo returns the repository of a tagged image reference, or "" for a

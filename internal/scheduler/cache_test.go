@@ -828,6 +828,77 @@ func TestSweepRemovesNothingWithAnUnreadableRecord(t *testing.T) {
 	}
 }
 
+func TestSweepRemovesNothingWithATruncatedRecordLine(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, old := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old, repo+":")
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(old) {
+		t.Fatal("sweep removed an image while its record held a truncated line")
+	}
+}
+
+// vmTaggedRuntime keeps its own image store, as the VM runtime does under
+// the server's data directory.
+type vmTaggedRuntime struct {
+	*fakeRuntime
+	tags []string
+}
+
+func (r *vmTaggedRuntime) VMImageTags(repo string) ([]string, error) {
+	var out []string
+	for _, tag := range r.tags {
+		if strings.HasPrefix(tag, repo+":") {
+			out = append(out, tag)
+		}
+	}
+	return out, nil
+}
+
+func TestSweepSeedsTheRecordFromThisServersVMImages(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, previous := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", previous: "image"}
+	e.sched.cfg.Runtime = &vmTaggedRuntime{fakeRuntime: e.rt, tags: []string{previous, current, "registry.example/other:v1"}}
+	e.sched.sweepCaches(t.Context(), false)
+	if e.rt.hasImage(previous) {
+		t.Fatal("first sweep after an upgrade kept the previous tag of this server's VM image store")
+	}
+	if got := readImageRecord(t, e); got != current+"\n" {
+		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+}
+
+// Another server on the same Docker daemon may run the same release's
+// browser; a server records the browser tag only once it uses a companion.
+func TestBrowserImageIsRecordedOnlyOnceThisServerUsesIt(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-browser"
+	current, next := repo+":v0.2.0", repo+":v0.3.0"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
+	e.rt.images = map[string]string{current: "image", next: "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if got := readImageRecord(t, e); strings.Contains(got, current) {
+		t.Fatalf("record = %q before any browser companion, want no browser tag", got)
+	}
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = next, next
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(current) {
+		t.Fatal("a server that never used a browser companion removed the browser image")
+	}
+	if err := e.sched.reserveBrowser(t.Context(), "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readImageRecord(t, e); !strings.Contains(got, next+"\n") {
+		t.Fatalf("record = %q after a browser companion, want %s", got, next)
+	}
+}
+
 func TestSweepKeepsCustomAndLocalBrowserImages(t *testing.T) {
 	e := newTestEnv(t, nil)
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = "custom.example/browser:v1", "aether/browser:test"
