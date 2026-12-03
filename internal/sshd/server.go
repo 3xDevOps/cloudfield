@@ -22,6 +22,7 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
@@ -284,6 +285,9 @@ type Server struct {
 	// caps claimRunSSH applies.
 	runSSHMu    sync.Mutex
 	runSSHConns map[domain.RunID]map[domain.MemberID]int
+
+	// hosts is what the server knows of its hosts' links.
+	hosts *hostRegistry
 }
 
 // New builds a server, loading (or generating) the host key.
@@ -346,8 +350,9 @@ func New(cfg Config) (*Server, error) {
 		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
+		hosts:            newHostRegistry(),
 	}
-	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate}
+	sc := &ssh.ServerConfig{PublicKeyCallback: s.authenticate, VerifiedPublicKeyCallback: s.verifiedKey}
 	if cfg.WhoIs != nil {
 		sc.NoClientAuth = true
 		sc.NoClientAuthCallback = s.authenticateTailnet
@@ -360,11 +365,19 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
+	if cm != nil {
+		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
+			return s.authenticateHost(ctx, cm, key, kind)
+		}
+	}
 	keyLine := string(ssh.MarshalAuthorizedKey(key))
 	m, err := s.cfg.Store.GetMemberByPublicKey(ctx, keyLine)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("sshd: resolve public key: %w", err)
+		}
+		if err := s.refuseHostKey(ctx, keyLine); err != nil {
+			return nil, err
 		}
 		if perms, ok, derr := s.directDevice(ctx, key); derr != nil || ok {
 			return perms, derr
@@ -682,6 +695,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		cancelConn()
 	})
 
+	if perms := sconn.Permissions; perms != nil && perms.Extensions[hostIDExtension] != "" {
+		s.serveHost(connCtx, domain.HostID(perms.Extensions[hostIDExtension]), sconn, chans, reqs, abortConn)
+		return
+	}
 	id, err := resolve(connCtx, sconn)
 	if err != nil {
 		return

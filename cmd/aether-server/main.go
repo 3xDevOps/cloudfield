@@ -113,6 +113,8 @@ func main() {
 		exitOn(deviceCmd(args))
 	case "member":
 		exitOn(memberCmd(args))
+	case "host":
+		exitOn(hostCmd(args))
 	case "slack":
 		exitOn(slackCmd(args))
 	case "dictation":
@@ -200,6 +202,18 @@ a member who owns workspaces stays an admin
 example:
   sudo cloudfield-server member role <member-id> super_admin
 `,
+	"host": `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
+
+print a join code another machine joins this server with as a host, a
+machine that runs session VMs for it; the code works once, for 30 minutes
+and 5 attempts, and replaces any earlier one. --address is the address the
+host dials, printed beside the code; the default is this machine's name and
+the SSH port. It refuses to run while the database is older than this
+binary: update the server first
+
+example:
+  sudo cloudfield-server host join-code --address server.example:2222
+`,
 	"slack": `usage: cloudfield-server slack setup [--config <file>]
        cloudfield-server slack remove [--config <file>]
 
@@ -256,6 +270,7 @@ commands:
   edge     status | claim-code | trust | leave
   device   approve <code> | review: approve or revoke members' edge devices
   member   role <member-id> <role>: set a member's role
+  host     join-code: a code another machine joins this server with as a host
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)

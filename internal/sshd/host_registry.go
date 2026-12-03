@@ -1,0 +1,275 @@
+package sshd
+
+import (
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/version"
+)
+
+// maxHostConns is how many connections one host key may hold: its control
+// and bulk connections, and one more that may replace a dead one of them.
+const maxHostConns = 3
+
+// hostRegistry is what this server knows of its hosts' links. It lives in
+// memory only: a restart starts every host at never connected.
+type hostRegistry struct {
+	mu    sync.Mutex
+	hosts map[domain.HostID]*hostLink
+}
+
+func newHostRegistry() *hostRegistry {
+	return &hostRegistry{hosts: map[domain.HostID]*hostLink{}}
+}
+
+type hostConn struct {
+	sconn *ssh.ServerConn
+	abort func()
+	role  string
+}
+
+type hostLink struct {
+	conns   map[*hostConn]struct{}
+	control *hostConn
+	bulk    *hostConn
+	// claimed is when control took its role; heard is the last Hello or
+	// heartbeat answered on it, and up when its Hello was. All on this
+	// server's clock.
+	claimed, heard, up time.Time
+	// touched is when last_seen_at was last written.
+	touched            time.Time
+	roundTrip          time.Duration
+	needsUpdate        bool
+	report             *hostpb.MachineReport
+	reportAt           time.Time
+	secondConnectionAt time.Time
+	refusal            string
+	refusalAt          time.Time
+}
+
+// live says the control connection answers: it took its role or was
+// heard from within the grace period.
+func (l *hostLink) live(now time.Time) bool {
+	if l.control == nil {
+		return false
+	}
+	last := l.heard
+	if l.claimed.After(last) {
+		last = l.claimed
+	}
+	return now.Sub(last) <= hostproto.Grace
+}
+
+func (r *hostRegistry) link(id domain.HostID) *hostLink {
+	l := r.hosts[id]
+	if l == nil {
+		l = &hostLink{conns: map[*hostConn]struct{}{}}
+		r.hosts[id] = l
+	}
+	return l
+}
+
+// refused keeps why a connection with the host's key was refused, until
+// the next Hello is accepted.
+func (r *hostRegistry) refused(id domain.HostID, why string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	l.refusal, l.refusalAt = why, now
+	if why == BannerSecondHostCopy {
+		l.secondConnectionAt = now
+	}
+}
+
+// full reports a host whose live connections leave no room for another.
+func (r *hostRegistry) full(id domain.HostID, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.hosts[id]
+	return l != nil && len(l.conns) >= maxHostConns && l.live(now)
+}
+
+func (r *hostRegistry) add(id domain.HostID, c *hostConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.link(id).conns[c] = struct{}{}
+}
+
+// drop forgets c and says whether it was the control connection that had
+// said Hello, and when it was last heard from.
+func (r *hostRegistry) drop(id domain.HostID, c *hostConn) (heard time.Time, wasUp bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	delete(l.conns, c)
+	if l.bulk == c {
+		l.bulk = nil
+	}
+	if l.control != c {
+		return time.Time{}, false
+	}
+	l.control = nil
+	return l.heard, !l.up.Before(l.claimed)
+}
+
+// claimControl gives c the control role, replacing a control connection
+// that stopped answering; old is the one to close. A live one keeps it.
+func (r *hostRegistry) claimControl(id domain.HostID, c *hostConn, now time.Time) (old *hostConn, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	if l.control != nil && l.live(now) {
+		return nil, false
+	}
+	old, l.control, l.claimed, c.role = l.control, c, now, hostproto.ChannelControl
+	return old, true
+}
+
+// claimBulk gives c the bulk role unless a connection other than replace
+// holds it, and otherwise returns that one.
+func (r *hostRegistry) claimBulk(id domain.HostID, c, replace *hostConn) (holder *hostConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	if l.bulk != nil && l.bulk != replace {
+		return l.bulk
+	}
+	l.bulk, c.role = c, hostproto.ChannelBulk
+	return nil
+}
+
+// hello records an accepted Hello on c, which must still be the control
+// connection, and says whether last_seen_at is due to be written.
+func (r *hostRegistry) hello(id domain.HostID, c *hostConn, release string, now time.Time) (current, touch bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	if l.control != c {
+		return false, false
+	}
+	l.up, l.refusal, l.refusalAt = now, "", time.Time{}
+	l.needsUpdate = olderRelease(release, version.Version)
+	return true, l.answered(now)
+}
+
+// heartbeat records an answered heartbeat on c, as hello does.
+func (r *hostRegistry) heartbeat(id domain.HostID, c *hostConn, roundTrip time.Duration, now time.Time) (current, touch bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	if l.control != c {
+		return false, false
+	}
+	l.roundTrip = roundTrip
+	return true, l.answered(now)
+}
+
+func (l *hostLink) answered(now time.Time) (touch bool) {
+	l.heard = now
+	if now.Sub(l.touched) < time.Minute {
+		return false
+	}
+	l.touched = now
+	return true
+}
+
+func (r *hostRegistry) reported(id domain.HostID, c *hostConn, report *hostpb.MachineReport, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	if l.control != c {
+		return false
+	}
+	l.report, l.reportAt = report, now
+	return true
+}
+
+// olderRelease says whether a host's release, as version.String() put it,
+// is older than ours. Either one unparsable is not older.
+func olderRelease(host, ours string) bool {
+	return selfupdate.Behind(strings.Fields(host + " ")[0], ours)
+}
+
+// HostLinkState is what this server knows of one host's link.
+type HostLinkState struct {
+	// Link is protocol.HostLinkConnected while a heartbeat was answered
+	// within hostproto.Grace, protocol.HostLinkNever before the first
+	// Hello since this server started, and protocol.HostLinkUnreachable
+	// otherwise.
+	Link string
+	// Since is when the link came up, or the last answer before it went
+	// down; zero for never.
+	Since     time.Time
+	RoundTrip time.Duration
+	// NeedsUpdate says the host's protocol was accepted and its release is
+	// older than this server's, as of its last Hello.
+	NeedsUpdate        bool
+	SecondConnectionAt time.Time
+	// Report is nil when there is none or it arrived longer than
+	// hostproto.Grace ago.
+	Report   *protocol.HostReport
+	ReportAt time.Time
+	// Refusal is why a connection with this host's key was last refused,
+	// as the host was told; the next accepted Hello clears it.
+	Refusal   string
+	RefusalAt time.Time
+}
+
+// State returns the host's link as it is now.
+func (r *hostRegistry) State(id domain.HostID) HostLinkState { return r.stateAt(id, time.Now()) }
+
+func (r *hostRegistry) stateAt(id domain.HostID, now time.Time) HostLinkState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.hosts[id]
+	if l == nil {
+		return HostLinkState{Link: protocol.HostLinkNever}
+	}
+	v := HostLinkState{Link: protocol.HostLinkNever, RoundTrip: l.roundTrip, NeedsUpdate: l.needsUpdate,
+		SecondConnectionAt: l.secondConnectionAt, Refusal: l.refusal, RefusalAt: l.refusalAt}
+	switch {
+	case !l.up.IsZero() && l.control != nil && now.Sub(l.heard) <= hostproto.Grace:
+		v.Link, v.Since = protocol.HostLinkConnected, l.up
+	case !l.up.IsZero():
+		v.Link, v.Since = protocol.HostLinkUnreachable, l.heard
+	}
+	if l.report != nil && now.Sub(l.reportAt) <= hostproto.Grace {
+		v.Report, v.ReportAt = hostReport(l.report), l.reportAt
+	}
+	return v
+}
+
+// Close closes every connection of the host, as removing it must; the
+// store marking it removed is what refuses its key from then on.
+func (r *hostRegistry) Close(id domain.HostID) {
+	r.mu.Lock()
+	var doomed []*hostConn
+	if l := r.hosts[id]; l != nil {
+		for c := range l.conns {
+			doomed = append(doomed, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range doomed {
+		c.abort()
+	}
+}
+
+func hostReport(m *hostpb.MachineReport) *protocol.HostReport {
+	return &protocol.HostReport{
+		MemTotalBytes: m.GetMemTotalBytes(), MemAvailableBytes: m.GetMemAvailableBytes(), MemFloorBytes: m.GetMemFloorBytes(),
+		StallAvg60: m.GetStallAvg60(), StallMeasured: m.GetStallMeasured(),
+		DiskTotalBytes: m.GetDiskTotalBytes(), DiskFreeBytes: m.GetDiskFreeBytes(), DiskFloorBytes: m.GetDiskFloorBytes(),
+		CPUCount: int(m.GetCpuCount()), Load1: m.GetLoad1(),
+		VMsAwake: int(m.GetVmsAwake()), VMsPaused: int(m.GetVmsPaused()), VMsFrozen: int(m.GetVmsFrozen()), VMsSaved: int(m.GetVmsSaved()),
+		KVM: m.GetKvm(), VMHostError: m.GetVmHostError(),
+	}
+}
