@@ -234,13 +234,15 @@ The rest of the setup:
   `--edge-access account` and `edge-reviewer` on
   ([edge.md](edge.md), [connectors.md](connectors.md)).
   Install and sign in Claude Code on it so test 1 can launch, and give it
-  GitHub access to the sample repository only. Every member reads every
-  workspace on a server, so keep the demo server for the review.
-- **Reviewer member.** A collaborator, bound as in step 4. Enter the login,
-  password and these steps in **Review details**, never in the ZIP: open
-  the connector, choose **Sign in with the reviewer account** on the edge's
-  sign-in page, enter the login and password, choose the demo server, and
-  allow on its consent page.
+  GitHub access to the sample repository only. `edge-reviewer` and
+  `--edge-access account` apply to the whole server, so keep the demo server
+  for the review.
+- **Reviewer member.** A collaborator, bound as in step 4, and granted the
+  sample workspace: `cloudfield workspace grant aether-demo <member-id>`.
+  Enter the login, password and these steps in **Review details**, never in
+  the ZIP: open the connector, choose **Sign in with the reviewer account**
+  on the edge's sign-in page, enter the login and password, choose the demo
+  server, and allow on its consent page.
 - **Sample data.** A workspace `aether-demo` from a public sample repository
   with: two active sessions that both edit `README.md`; a session with an open pull
   request whose checks have finished and that has one review comment; a session
@@ -325,9 +327,9 @@ them), each account's agents and whether they are signed in, and each usage
 window's label, percentage used and reset time; never money, plan prices or
 credentials. A session's receipt names its account's owner by id, and by
 name when the account is the user's or shared with them. No tool returns
-member emails or logins. Every member can read every session on the
-server, so results cover teammates' sessions too. Sizes are capped
-([connectors.md](connectors.md#what-it-can-do)).
+member emails or logins. A member reads every session in the workspaces
+they reach, so results cover teammates' sessions there too. Sizes are
+capped ([connectors.md](connectors.md#what-it-can-do)).
 
 **Purpose.** To answer the user's request and carry out the action they
 confirmed.

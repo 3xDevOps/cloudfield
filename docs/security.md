@@ -692,9 +692,9 @@ someone who can run code in the workspace.
 - Values are stored in `<data-dir>/workspace-secrets/<workspace-id>.json`,
   plain text, mode `0600`. The server administrator can read the file, and a
   backup of it is a credential backup. Deleting the workspace deletes it.
-- Plain variables and the setup script are readable by every member, so keep
-  credentials out of them. A variable marked secret later stays in old
-  database backups: change its value too.
+- Plain variables and the setup script are readable by every member who
+  reaches the workspace, so keep credentials out of them. A variable marked
+  secret later stays in old database backups: change its value too.
 - Every new session sandbox gets the secrets as
   environment variables, readable by every process in it and by anyone with
   Docker access on the host (`docker inspect`). Anyone who can launch or
@@ -1151,8 +1151,9 @@ there is no terminal, file, settings or git-writing tool.
   a registered or pending one, under either `edge-access` policy. Audit
   records name the connector, such as `ChatGPT connector con-7k2m9q4xbd`.
 - Scopes: the member picks them on the consent page, not the client. `read` is
-  always granted, and every member can read every session on the server, so a
-  connector can read all of them. `write` (launch sessions, message,
+  always granted, and a connector reads every session in the workspaces its
+  member reaches ([workspace access](teams.md#workspace-access)). `write`
+  (launch sessions, message,
   pause and resume sessions, answer questions, mark sessions reviewed, ask the assistant) is checked by
   default; `control` (decide permission requests, stop and close sessions) is not, because text an agent wrote could talk the assistant into
   approving or ending work. A connector serves only its scopes' tools, and the
@@ -1242,8 +1243,8 @@ there is no terminal, file, settings or git-writing tool.
   minutes, which also lets anyone who knows the login keep it locked, and
   the `429` confirms a guessed login, so keep the login as private as the
   password. A new password stops only new sign-ins; unlinking the login
-  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review: every
-  member reads every workspace.
+  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review, and
+  grant that member only the workspaces the review needs.
 - Under `edge-access account` the consent page has no code, so an
   authorization link someone started in their own ChatGPT or Claude, opened
   by a member signed in at the edge, is one **Allow** away from connecting
