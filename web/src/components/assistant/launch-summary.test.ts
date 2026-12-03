@@ -40,4 +40,11 @@ describe('launchTitle', () => {
     expect(launchTitle(launch('Launch claude (acp) in api: "\uFEFFFix it"', '\uFEFFFix it'))).toBe('Launch claude (acp) in api')
     expect(launchTitle(launch('Launch claude (acp) in api: "Fix it…"', '\u0085Fix it\u0085\nthen open a PR'))).toBe('Launch claude (acp) in api')
   })
+
+  it('trims a task with a long run of whitespace inside it without backtracking', () => {
+    const task = `Fix${' '.repeat(100_000)}it`
+    const start = performance.now()
+    expect(launchTitle(launch(`Launch claude (acp) in api: "Fix${' '.repeat(117)}…"`, task))).toBe('Launch claude (acp) in api')
+    expect(performance.now() - start).toBeLessThan(200)
+  })
 })

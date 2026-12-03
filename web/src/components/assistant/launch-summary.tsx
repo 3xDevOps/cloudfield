@@ -92,7 +92,14 @@ export function useLaunchRows(method: string, params: unknown, defaults?: Assist
 }
 
 /** Go's `strings.TrimSpace`: unlike `String.trim`, it keeps U+FEFF and trims U+0085. */
-const goTrim = (text: string) => text.replace(/^(?:[^\S\uFEFF]|\u0085)+|(?:[^\S\uFEFF]|\u0085)+$/g, '')
+const goTrim = (text: string) => {
+  const space = (ch: string) => ch === '\u0085' || (ch !== '\uFEFF' && /\s/.test(ch))
+  let start = 0
+  let end = text.length
+  while (start < end && space(text[start])) start++
+  while (end > start && space(text[end - 1])) end--
+  return text.slice(start, end)
+}
 
 /** The task's first line as the server quotes it in a summary (`firstLine`, internal/assistant/tools/tools.go). */
 function quotedLine(task: string): string {
