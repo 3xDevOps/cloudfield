@@ -1560,25 +1560,39 @@ describe('connectAttach', () => {
     a.send('after ack')
     a.resize(92, 32)
     expect(replacement.frames().slice(1)).toEqual([
+      { type: 'resize', cols: 91, rows: 31 },
       { type: 'input', data: 'after ack' },
       { type: 'resize', cols: 92, rows: 32 },
     ])
     a.close()
   })
 
-  it('sends the size the pane took while the ack was pending, compared with the header', () => {
+  it('sends the last resize asked for while the ack was pending', () => {
     const a = attach()
     StubSocket.last().onopen?.()
-    size = { cols: 120, rows: 30 }
-    a.resize(120, 30)
-    ack({ cols: 120, rows: 30 })
+    size = { cols: 100, rows: 30 }
+    a.resize(100, 30)
+    size = { cols: 110, rows: 35 }
+    a.resize(110, 35)
+    ack({ cols: 80, rows: 24 })
     expect(StubSocket.last().frames().slice(1)).toEqual([
-      { type: 'resize', cols: 120, rows: 30 },
+      { type: 'resize', cols: 110, rows: 35 },
     ])
 
     a.reopen()
     StubSocket.last().onopen?.()
+    a.resize(110, 35)
     ack({ cols: 100, rows: 20 })
+    expect(StubSocket.last().frames()).toHaveLength(1)
+    a.close()
+  })
+
+  it('sends no resize when the pane only stopped measuring before the ack', () => {
+    size = { cols: 160, rows: 40 }
+    const a = attach()
+    StubSocket.last().onopen?.()
+    size = { cols: 80, rows: 24 }
+    ack({ cols: 160, rows: 40 })
     expect(StubSocket.last().frames()).toHaveLength(1)
     a.close()
   })

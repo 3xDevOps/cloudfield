@@ -429,6 +429,8 @@ export function connectAttach(
   // completely; no later resume may trust that partial screen.
   let replayInvalid = false
   let attached = false
+  // The last resize asked for between an attach's header and its ack.
+  let resizeBeforeAck: { cols: number; rows: number } | null = null
   let pendingControl: { write: boolean; takeover: boolean } | null = null
   // Sticky for the life of the attachment: once the server has said this
   // member cannot steer, every reconnect is a mirror.
@@ -951,7 +953,7 @@ export function connectAttach(
     // The server closes a refused attach with 1008 too, so the close handler
     // needs to know whether this socket already got its answer.
     let answered = false
-    let sentSize = standardGeometry
+    let headerSize = standardGeometry
 
     ws.onopen = () => {
       if (disposed || refused || socket !== ws) return
@@ -959,8 +961,9 @@ export function connectAttach(
       pendingControl = null
       const queuedTakeover = queued?.takeover === true
       askedWrite = (queued ? queued.write : handlers.wantsWrite()) && !writeDenied
-      sentSize = handlers.geometry()
-      const { cols, rows } = sentSize
+      resizeBeforeAck = null
+      const { cols, rows } = handlers.geometry()
+      headerSize = { cols, rows }
       // A mirror sends no "write" key at all; every attach still carries
       // its stable control-session identity alongside geometry.
       const header: AttachHeader = {
@@ -1161,9 +1164,10 @@ export function connectAttach(
         handlers.onReplayStart?.(replayBytes, replayIsFull)
         if (disposed || refused || socket !== ws) return
         // A resize asked for before the ack was dropped.
-        const current = handlers.geometry()
-        if (current.cols !== sentSize.cols || current.rows !== sentSize.rows) {
-          sendControlFrame({ type: 'resize', cols: current.cols, rows: current.rows })
+        const asked = resizeBeforeAck
+        resizeBeforeAck = null
+        if (asked && (asked.cols !== headerSize.cols || asked.rows !== headerSize.rows)) {
+          sendControlFrame({ type: 'resize', cols: asked.cols, rows: asked.rows })
         }
         if (replayReady) {
           if (replayIsFull) replayInvalid = false
@@ -1595,7 +1599,10 @@ export function connectAttach(
         at = end
       }
     },
-    resize: (cols, rows) => sendControlFrame({ type: 'resize', cols, rows }),
+    resize: (cols, rows) => {
+      if (!attached) resizeBeforeAck = { cols, rows }
+      sendControlFrame({ type: 'resize', cols, rows })
+    },
     setControl,
     requestTakeover,
     controlMetadata: () => {
