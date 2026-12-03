@@ -713,6 +713,75 @@ func TestAMergedInKeyIsNotAnsweredToAnotherRequest(t *testing.T) {
 	}
 }
 
+// A launch that waited and started keeps its key after its member is merged
+// into another: the survivor's other request under that key is refused, and
+// the same request is answered with the session it started.
+func TestAMergedInKeyOfAStartedLaunchIsNotAnsweredToAnotherRequest(t *testing.T) {
+	env, whois := mergeEnv(t, nil)
+	env.runs.admitInto = env.store
+	env.setRoom(false)
+	e := waitEnv{env, t}
+	tina := addTailnetMember(t, env, "tina@example.com", domain.RoleCollaborator)
+	waited, perr := e.launch(tina.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-merged", Wait: true})
+	if perr != nil || waited.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", waited, perr)
+	}
+	e.setRoom(true)
+	e.srv.startWaitingLaunches(t.Context(), e.intent(waited.Waiting.ID).CreatedAt.Add(launchRetryEvery))
+	started := domain.RunID(waited.Waiting.ID)
+	if in := e.intent(waited.Waiting.ID); in.State != domain.IntentStarted {
+		t.Fatalf("once there is room: %+v, want it started", in)
+	}
+	// A merge waits for its members' own sessions to stop.
+	if _, err := e.store.UpdateRunStatus(t.Context(), started, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	admin := controlClient(t, env)
+	proposal := mustPropose(t, tailnetDial(t, env, whois, tina.TailnetLogin), mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+
+	tried := e.launches()
+	other, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-merged", Wait: true})
+	if perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("another request under the merged-in key = session %q, error %v; want a conflict", other.Run.ID, perr)
+	}
+	same, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-merged", Wait: true})
+	if perr != nil || same.Run.ID != string(started) || !same.Replayed {
+		t.Fatalf("the same request under the merged-in key = %+v, %v; want session %s, replayed", same, perr, started)
+	}
+	if e.launches() != tried {
+		t.Fatalf("the merged-in key launched %d more times, want none", e.launches()-tried)
+	}
+}
+
+// A merge by a server that left the receipt behind brought a started
+// launch's key with nothing to compare a request to: a request under it is
+// refused, and takes no receipt that would answer the next one.
+func TestAStartedLaunchsKeyWithNoReceiptIsRefused(t *testing.T) {
+	e := newWaitEnv(t)
+	in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
+		MemberID: e.member.ID, WorkspaceID: e.ws.ID, IdempotencyKey: "k-merged", Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{}`),
+		Harness: "claude", Task: "task X", Refusal: errTestNoRoom.Error(),
+	}, maxWaitingLaunches, maxDailyWaiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.ClaimLaunchIntent(t.Context(), in.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.db.CreateRunForIntent(t.Context(), &domain.Run{ID: in.ID, WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "task X", Harness: "claude", Mode: domain.LaunchACP, ACP: true, Status: domain.RunCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-merged", Wait: true})
+		if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, string(in.ID)) {
+			t.Fatalf("a request under the key = session %q, error %v; want a conflict that names session %s", got.Run.ID, perr, in.ID)
+		}
+	}
+}
+
 // A request stored by a server that escaped markup is still the same
 // request, and another one is not.
 func TestSameRequestComparesAcrossEncodings(t *testing.T) {
