@@ -44,14 +44,18 @@ func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
 		t.Errorf("second start printed %q, want nothing", second.String())
 	}
 
-	// Another directory is another command to run.
-	if err := os.WriteFile(filepath.Join(config, "aether", "second-name-hint"), []byte("/elsewhere"), 0o600); err != nil {
+	// Another directory is another command to run, and each is said once.
+	if err := os.WriteFile(filepath.Join(config, "aether", "second-name-hint"), []byte("/elsewhere\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var moved bytes.Buffer
+	var moved, again bytes.Buffer
 	linkSecondName(&moved, true)
 	if moved.Len() == 0 {
 		t.Error("a CLI in another directory printed nothing")
+	}
+	linkSecondName(&again, true)
+	if got, _ := os.ReadFile(filepath.Join(config, "aether", "second-name-hint")); again.Len() != 0 || !strings.HasPrefix(string(got), "/elsewhere\n") {
+		t.Errorf("after two directories: printed %q, remembers %q", again.String(), got)
 	}
 }
 

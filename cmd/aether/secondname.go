@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -41,10 +42,19 @@ func linkSecondName(w io.Writer, watched bool) {
 		return
 	}
 	told := filepath.Join(config, "second-name-hint")
-	if got, rerr := os.ReadFile(told); rerr == nil && bytes.Equal(got, []byte(dir)) {
+	got, _ := os.ReadFile(told)
+	if slices.Contains(strings.Split(string(got), "\n"), dir) {
 		return
 	}
-	if os.MkdirAll(config, 0o700) != nil || os.WriteFile(told, []byte(dir), 0o600) != nil {
+	if os.MkdirAll(config, 0o700) != nil {
+		return
+	}
+	f, err2 := os.OpenFile(told, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err2 != nil {
+		return
+	}
+	_, err2 = f.WriteString(dir + "\n")
+	if cerr = f.Close(); err2 != nil || cerr != nil {
 		return
 	}
 	_, _ = fmt.Fprintln(w, "warning:", err)
