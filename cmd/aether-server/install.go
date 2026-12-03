@@ -71,7 +71,7 @@ func refuseKeptChanges(configPath string, values map[string]string) error {
 	var sets []string
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if options.Lookup(key).Value.String() != values[key] {
-			sets = append(sets, fmt.Sprintf("  %saether-server config set %s %s%s", sudoPrefix(), key, shellquote.Quote(values[key]), configFlag(configPath)))
+			sets = append(sets, fmt.Sprintf("  %scloudfield-server config set %s %s%s", sudoPrefix(), key, shellquote.Quote(values[key]), configFlag(configPath)))
 		}
 	}
 	if len(sets) == 0 {
@@ -252,7 +252,7 @@ func writeAndReport(w io.Writer, unitPath, configPath string, values map[string]
 	} else {
 		_, _ = fmt.Fprintf(w, "wrote %s\n", res.ConfigPath)
 	}
-	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  aether-server config set <key> <value>\n")
+	_, _ = fmt.Fprintf(w, "\nchange options later with:\n  cloudfield-server config set <key> <value>\n")
 	return nil
 }
 
@@ -350,7 +350,7 @@ func printNextSteps(w io.Writer, configPath string, options *flag.FlagSet, claim
 		computer = append(computer, relayFrom+": in the Cloudfield app's Connect step choose Cloudfield relay, sign in\n"+
 			"     with GitHub and paste the claim link above; in a terminal:\n       "+claim(claimCode))
 	case edgeURL != "" && owner == nil:
-		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+"aether-server edge claim-code"+configFlag(configPath)))
+		here = append(here, "on this machine, print a claim code:\n       "+show(sudo+"cloudfield-server edge claim-code"+configFlag(configPath)))
 		computer = append(computer, relayFrom+", sign in and claim the server with that code:\n       "+claim("<code>"))
 	case !tailnet:
 		computer = append(computer, "on your computer (the first link on a fresh server becomes admin):\n       "+

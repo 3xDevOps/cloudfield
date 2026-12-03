@@ -68,7 +68,7 @@ Install Cloudfield from the ChatGPT or Claude directory where it is listed, or a
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
   con-7k2m9q4xbd  ChatGPT (chatgpt.com)  scopes read,write  added 2026-10-18  last used 2h ago  universal URL
-Remove one: aether mcp revoke <id>
+Remove one: cloudfield mcp revoke <id>
 ```
 
 Where the page asks for a code, `cloudfield mcp` prints one instead of the `No
@@ -150,14 +150,14 @@ address:
 ```
 Connected:
   con-7k2m9q4xbd  Claude (claude.ai)  scopes read  added 2026-11-26  never used  at https://relay-old.example.com/mcp
-    retiring on 2027-03-01: add it again at https://relay-new.example.com/mcp, check it works, remove the old one in the app, then: aether mcp revoke con-7k2m9q4xbd
+    retiring on 2027-03-01: add it again at https://relay-new.example.com/mcp, check it works, remove the old one in the app, then: cloudfield mcp revoke con-7k2m9q4xbd
   con-3h8n2w5rcd  ChatGPT (chatgpt.com)  scopes read  added 2026-11-26  never used  at https://relay-older.example.com/mcp
-    retired: add it again at https://relay-new.example.com/mcp if you still use it, remove the old one in the app, then: aether mcp revoke con-3h8n2w5rcd
+    retired: add it again at https://relay-new.example.com/mcp if you still use it, remove the old one in the app, then: cloudfield mcp revoke con-3h8n2w5rcd
 ```
 
 With no new URL named, a retiring connector's line says `ask this server's
 admin where to add it again`, and a retired one's says `remove it in the
-app, then: aether mcp revoke <id>`. When no code can be minted and one of
+app, then: cloudfield mcp revoke <id>`. When no code can be minted and one of
 your connectors is marked, `cloudfield mcp` still prints this list before
 the error.
 
@@ -1127,13 +1127,17 @@ The server also keeps a durable audit history of:
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
+- changes to a [host](security.md#hosts): `host.set`, `host.remove`,
+  `host.workspace.set` and `host.member.set`, however they were made;
+  `cloudfield-server host remove` on the server writes the database
+  directly and is not recorded
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
-device or Slack user it acted on (for an accepted merge, the absorbed member;
+device, Slack user or host it acted on (for an accepted merge, the absorbed member;
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the
@@ -1195,14 +1199,14 @@ with `cloudfield mcp revoke`.
 
 ## Troubleshooting
 
-`cloudfield mcp` prints errors as `aether: rpc error <code>: <message>`.
+`cloudfield mcp` prints errors as `cloudfield: rpc error <code>: <message>`.
 
 | Message | Fix |
 | --- | --- |
 | `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart aether-server` | Turn the edge on |
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
 | `connector.code needs an approved device, a member SSH key or a tailnet connection; this connection signed in with device "<label>", which is registered` | An admin approves your device, or run `cloudfield mcp` from an approved one |
-| `method not found: connector.code; the server is older than this CLI, and an admin updates it with aether server update` | Update the server |
+| `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
 | `connector.revoke: no connector <id>; cloudfield mcp lists yours` | The id is wrong or already revoked |
 
 A tool call can fail with:

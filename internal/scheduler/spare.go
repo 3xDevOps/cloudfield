@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -486,6 +487,7 @@ func (s *Scheduler) removeLeftoverSpares(ctx context.Context) {
 			}
 		}
 	}
+	spares = slices.DeleteFunc(spares, elsewhere)
 	s.wg.Add(len(spares))
 	s.mu.Unlock()
 	for _, run := range spares {

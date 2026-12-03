@@ -74,7 +74,7 @@ func TestGitHubConnect(t *testing.T) {
 				protocol.MethodGitHubOAuthStatus: {result: protocol.GitHubOAuthResult{State: "expired", SessionID: "s1", Error: "github: authorization expired after 15 minutes; connect again"}},
 			},
 			out: deviceOutput,
-			err: "github: authorization expired after 15 minutes; connect again\nrun aether github connect for a new code",
+			err: "github: authorization expired after 15 minutes; connect again\nrun cloudfield github connect for a new code",
 		},
 		{
 			name: "not an admin",
@@ -82,7 +82,7 @@ func TestGitHubConnect(t *testing.T) {
 				protocol.MethodGitHubConnect:    {err: notLoggedIn},
 				protocol.MethodGitHubOAuthStart: {err: &protocol.Error{Code: protocol.CodeDenied, Message: "github.oauth.start requires the admin role"}},
 			},
-			err: "run this in aether terminal, then aether github connect again:\n  " + githubLoginCommand,
+			err: "run this in cloudfield terminal, then cloudfield github connect again:\n  " + githubLoginCommand,
 		},
 		{
 			name: "other refusal",

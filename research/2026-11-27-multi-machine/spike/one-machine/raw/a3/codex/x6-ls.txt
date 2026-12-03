@@ -1,0 +1,26 @@
+total 1392
+drwxrwxr-x 9 cf cf   4096 Dec  3 04:45 .
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:45 ..
+-rw------- 1 cf cf      3 Dec  3 04:45 .sandbox_migration
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:45 .tmp
+-rw------- 1 cf cf      0 Dec  3 04:45 auth.json.lock
+-rw-rw-r-- 1 cf cf      0 Dec  3 04:45 auth.lock
+-rw-rw-r-- 1 cf cf    158 Dec  3 04:45 config.toml
+-rw-r--r-- 1 cf cf  32768 Dec  3 04:45 goals_1.sqlite
+-rw-r--r-- 1 cf cf     36 Dec  3 04:45 installation_id
+drwxrwxr-x 2 cf cf   4096 Dec  3 04:45 log
+-rw-r--r-- 1 cf cf  49152 Dec  3 04:45 logs_2.sqlite
+-rw-r--r-- 1 cf cf  45056 Dec  3 04:45 memories_1.sqlite
+-rw-rw-r-- 1 cf cf    181 Dec  3 04:45 models_cache.json
+-rw-r--r-- 1 cf cf  40960 Dec  3 04:45 queue_1.sqlite
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:45 sessions
+drwxrwxr-x 2 cf cf   4096 Dec  3 04:45 shell_snapshots
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:45 skills
+-rw-r--r-- 1 cf cf 307200 Dec  3 04:45 state_5.sqlite
+-rw-r--r-- 1 cf cf  32768 Dec  3 04:45 state_5.sqlite-shm
+-rw-r--r-- 1 cf cf 465592 Dec  3 04:45 state_5.sqlite-wal
+drwxrwxr-x 2 cf cf   4096 Dec  3 04:45 thread-writer-locks
+-rw-r--r-- 1 cf cf 106496 Dec  3 04:45 thread_history_1.sqlite
+-rw-r--r-- 1 cf cf  32768 Dec  3 04:45 thread_history_1.sqlite-shm
+-rw-r--r-- 1 cf cf 255472 Dec  3 04:45 thread_history_1.sqlite-wal
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:45 tmp

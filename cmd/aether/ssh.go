@@ -41,7 +41,7 @@ func runSSH(args []string) error {
 		return err
 	}
 	if _, err = exec.LookPath("ssh"); err != nil {
-		return fmt.Errorf("aether ssh runs the system ssh client: %w", err)
+		return fmt.Errorf("cloudfield ssh runs the system ssh client: %w", err)
 	}
 	// Ctrl-C belongs to ssh, which shares this terminal: without a handler
 	// here the default action would end this process before ssh reported
