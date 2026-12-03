@@ -23,6 +23,8 @@ type askAssistant struct {
 	keys    map[string]string
 	prompts int
 	sent    []string
+
+	slowIn, slowDeadline time.Time
 }
 
 func (a *askAssistant) Prompt(ctx context.Context, _ domain.MemberID, text, key string, _ *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error) {
@@ -37,6 +39,11 @@ func (a *askAssistant) Prompt(ctx context.Context, _ domain.MemberID, text, key 
 		a.mu.Lock()
 	}
 	if text == "slow start" {
+		var ok bool
+		a.slowIn = time.Now()
+		if a.slowDeadline, ok = ctx.Deadline(); !ok {
+			return assistant.Entry{}, errors.New("prompt sent without the ask's deadline")
+		}
 		a.mu.Unlock()
 		<-ctx.Done()
 		a.mu.Lock()
@@ -184,8 +191,11 @@ func TestAssistantAskWaitsThenPolls(t *testing.T) {
 	}
 	start := time.Now()
 	if got, perr = ask(conA, protocol.AssistantAskParams{Prompt: "slow start"}); perr != nil || got.TurnID != "turn-slow" ||
-		got.State != protocol.AssistantAskQueued || time.Since(start) > 10*askWait {
-		t.Fatalf("prompt whose start outlasts the wait = %+v, %v after %s, want it queued within the wait", got, perr, time.Since(start))
+		got.State != protocol.AssistantAskQueued {
+		t.Fatalf("prompt whose start outlasts the wait = %+v, %v, want it queued", got, perr)
+	}
+	if svc.slowDeadline.Before(start.Add(askWait)) || svc.slowDeadline.After(svc.slowIn.Add(askWait)) {
+		t.Fatalf("Prompt's deadline was %s after the ask began, want the ask's wait of %s", svc.slowDeadline.Sub(start), askWait)
 	}
 	if _, perr = ask(conA, protocol.AssistantAskParams{Prompt: "x", TurnID: "turn-1"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("two modes = %v, want invalid params", perr)
