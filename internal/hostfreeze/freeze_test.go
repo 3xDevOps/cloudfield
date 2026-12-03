@@ -58,6 +58,12 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 	return nil
 }
 
+func (h *fakeHost) isFenced() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fenced
+}
+
 func (h *fakeHost) count(call string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -235,7 +241,7 @@ func TestFreezeWithNoGroupHasNothingToDo(t *testing.T) {
 func TestFreezeDuringAnOperationFencesThenWaits(t *testing.T) {
 	f, h, group := newTestFreezer(t)
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
-	end, err := f.Operation()
+	end, err := f.Operation("boot", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +274,7 @@ func TestFreezeDuringAnOperationFencesThenWaits(t *testing.T) {
 
 	// The sleep hook does not wait: it fences and freezes at once.
 	writeFile(t, filepath.Join(group, "cgroup.freeze"), "0\n")
-	end, err = f.Operation()
+	end, err = f.Operation("boot", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +292,7 @@ func TestFreezeDuringAnOperationFencesThenWaits(t *testing.T) {
 func TestAThawSupersedesAWaitingFreeze(t *testing.T) {
 	f, _, group := newTestFreezer(t)
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
-	end, err := f.Operation()
+	end, err := f.Operation("boot", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +339,7 @@ func TestRetriesAndStartDoNotWaitOnTheLock(t *testing.T) {
 	}
 	got := make(chan error, 1)
 	go func() {
-		end, err := f.Operation()
+		end, err := f.Operation("boot", time.Minute)
 		if err == nil {
 			end()
 		}
@@ -488,7 +494,7 @@ func TestFreezeAfterAFailedFence(t *testing.T) {
 	f, h, group := newTestFreezer(t)
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
 	h.fenceErr = errors.New("nft: Operation not permitted")
-	end, err := f.Operation()
+	end, err := f.Operation("boot", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

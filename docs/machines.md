@@ -143,11 +143,17 @@ A freeze counts when the slice's `cgroup.events` reads `frozen 1`, or its
 `frozen 1`. When neither shows within 5 seconds, the host drops every
 packet to and from the VMs' network devices (the nft table
 `inet aether_host_fence`), and the timer's freeze keeps trying for 10
-minutes. A freeze that comes while the host is starting, stopping, saving
-or restoring a VM fences the VMs at once and freezes when that operation
-ends; before a sleep it freezes at once. Only the primary's thaw over a
-live link lifts the freeze and the fence. Each freeze, fence and thaw is a
-line in `<data-dir>/host/freeze.jsonl`.
+minutes. While that fence stands for a freeze not confirmed,
+`host status` prints `session VMs: network cut, freeze not confirmed,
+since <time>: <error>` and the host says the same to the primary in each
+report once the link is back.
+
+A freeze that comes while the host creates, boots, saves or restores a VM
+cuts the VMs' network at once and freezes when that operation ends, or
+when the operation's own time limit passes if it is still running then;
+before a sleep it freezes at once. Only the primary's thaw over a live
+link lifts the freeze and the fence. Each freeze, fence and thaw is a line
+in `<data-dir>/host/freeze.jsonl`.
 
 A server never freezes its slice: the freeze refuses a server's data
 directory, a machine with `/etc/systemd/system/aether-server.service` and

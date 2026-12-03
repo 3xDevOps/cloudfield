@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/server"
@@ -301,6 +302,9 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintf(w, ", mode %s", st.Mode)
 	}
 	_, _ = fmt.Fprintln(w)
+	if u := hostfreeze.Unconfirmed(dataDir); u != "" {
+		_, _ = fmt.Fprintf(w, "session VMs: network cut, freeze not confirmed, %s\n", u)
+	}
 	if st.State != hostlink.StateConnected || now.Sub(st.UpdatedAt) > 3*hostproto.ReportInterval {
 		return errHostNotLinked
 	}

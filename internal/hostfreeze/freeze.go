@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
@@ -148,6 +147,10 @@ func (f *Freezer) Freeze(ctx context.Context, by string, waitOps bool, keepTryin
 		return nil
 	}
 	unlock := f.exclusive(ctx, by, waitOps, superseded)
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return err
+	}
 	if superseded() {
 		unlock()
 		f.log(map[string]any{"event": "superseded", "by": by})
@@ -161,6 +164,9 @@ func (f *Freezer) Freeze(ctx context.Context, by string, waitOps bool, keepTryin
 	}
 	f.log(map[string]any{"event": "unconfirmed", "by": by, "error": err.Error()})
 	fenceErr := f.fence(ctx, by)
+	if fenceErr == nil {
+		f.setUnconfirmed(err)
+	}
 	for deadline := time.Now().Add(keepTrying); time.Now().Before(deadline); {
 		if !sleep(ctx, time.Second) {
 			return errors.Join(err, fenceErr, ctx.Err())
@@ -171,11 +177,15 @@ func (f *Freezer) Freeze(ctx context.Context, by string, waitOps bool, keepTryin
 		}
 		unlock, ok := f.tryExclusive()
 		if !ok {
-			continue
+			if _, due := f.outlived(); !due {
+				continue
+			}
+			unlock = func() {}
 		}
 		err = f.freezeOnce(ctx)
 		unlock()
 		if err == nil {
+			f.setUnconfirmed(nil)
 			f.log(map[string]any{"event": "frozen", "by": by, "late": true})
 			return nil
 		}
@@ -259,6 +269,7 @@ func (f *Freezer) thaw(ctx context.Context) error {
 	if err := f.command(ctx, "", "nft", "delete", "table", "inet", f.fenceTable); err != nil && !strings.Contains(err.Error(), "No such file or directory") {
 		return err
 	}
+	f.setUnconfirmed(nil)
 	f.log(map[string]any{"event": "thawed", "by": "primary"})
 	return nil
 }
@@ -288,66 +299,6 @@ table inet %[1]s {
 
 func (f *Freezer) fenced(ctx context.Context) bool {
 	return f.command(ctx, "", "nft", "list", "table", "inet", f.fenceTable) == nil
-}
-
-// Operation marks an engine operation, one that holds a VM's lock and
-// needs its monitor to answer, until end is called. A group freeze waits
-// for every open operation; the lock is a file so the timer's freeze-group
-// sees it, and the kernel drops it when the agent dies.
-func (f *Freezer) Operation() (end func(), err error) {
-	file, err := f.lockFile()
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("hostfreeze: lock %s: %w", file.Name(), err)
-	}
-	return func() { _ = file.Close() }, nil
-}
-
-func (f *Freezer) lockFile() (*os.File, error) {
-	if err := os.MkdirAll(f.hostDir(), 0o700); err != nil {
-		return nil, err
-	}
-	return os.OpenFile(filepath.Join(f.hostDir(), "freeze.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-}
-
-// exclusive takes the operations' lock alone. While an operation holds
-// it, the VMs are fenced at once and, with waitOps, the wait lasts until
-// the operations end (each is bounded by its own timer), ctx ends or the
-// freeze is superseded. Without the lock file it goes on without it.
-func (f *Freezer) exclusive(ctx context.Context, by string, waitOps bool, superseded func() bool) func() {
-	unlock, ok := f.tryExclusive()
-	if ok {
-		return unlock
-	}
-	f.log(map[string]any{"event": "operation-running", "by": by, "wait": waitOps})
-	_ = f.fence(ctx, by)
-	for waitOps && !superseded() {
-		if !sleep(ctx, 50*time.Millisecond) {
-			break
-		}
-		if unlock, ok = f.tryExclusive(); ok {
-			return unlock
-		}
-	}
-	return func() {}
-}
-
-// tryExclusive takes the operations' lock alone if no operation holds it.
-// A lock file that cannot be opened stops no freeze.
-func (f *Freezer) tryExclusive() (func(), bool) {
-	file, err := f.lockFile()
-	if err != nil {
-		slog.Warn("hostfreeze: open the operations' lock; freezing without it", "error", err)
-		return func() {}, true
-	}
-	if syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		_ = file.Close()
-		return nil, false
-	}
-	return func() { _ = file.Close() }, true
 }
 
 func (f *Freezer) log(v map[string]any) {
@@ -386,4 +337,46 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// unconfirmed is what <data-dir>/host/fence.json holds while the VMs are
+// fenced because their freeze could not be confirmed.
+type unconfirmed struct {
+	Since time.Time `json:"since"`
+	Error string    `json:"error"`
+}
+
+func fencePath(dataDir string) string { return filepath.Join(dataDir, "host", "fence.json") }
+
+// setUnconfirmed records a fence that stands for a freeze not confirmed,
+// or with nil that there is none.
+func (f *Freezer) setUnconfirmed(cause error) {
+	var err error
+	if cause == nil {
+		err = os.Remove(fencePath(f.dataDir))
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	} else {
+		b, _ := json.Marshal(unconfirmed{Since: time.Now().UTC(), Error: cause.Error()})
+		err = selfupdate.WriteFileAtomic(fencePath(f.dataDir), append(b, '\n'))
+	}
+	if err != nil {
+		slog.Warn("hostfreeze: record the fence", "error", err)
+	}
+}
+
+// Unconfirmed says, for host status and the host's report, whether the
+// VMs are fenced because their freeze could not be confirmed: "since
+// <RFC3339>: <error>", or "" when they are not.
+func Unconfirmed(dataDir string) string {
+	b, err := os.ReadFile(fencePath(dataDir))
+	if err != nil {
+		return ""
+	}
+	var u unconfirmed
+	if json.Unmarshal(b, &u) != nil {
+		return "since an unknown time: " + fencePath(dataDir) + " cannot be read"
+	}
+	return "since " + u.Since.Format(time.RFC3339) + ": " + u.Error
 }
