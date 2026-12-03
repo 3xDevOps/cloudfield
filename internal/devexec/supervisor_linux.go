@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -55,7 +56,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		return 125, fmt.Errorf("enable descendant reaping: %w", err)
 	}
-	if _, err := directChildren(); err != nil {
+	if _, err := childrenOf(os.Getpid()); err != nil {
 		return 125, fmt.Errorf("discover owned descendants: %w", err)
 	}
 	group, err := controlGroup()
@@ -266,6 +267,9 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 				}
 			}
 			if !killing {
+				if err := reapAdopted(child.Process.Pid); err != nil {
+					return 125, err
+				}
 				continue
 			}
 			// Subreaping adopts double-forked/session-detached descendants.
@@ -339,52 +343,79 @@ func serveControl(listener net.Listener, calls chan<- controlCall, done <-chan s
 	}
 }
 
-func directChildren() ([]int, error) {
-	tasks, err := os.ReadDir("/proc/self/task")
+// Children are found by parent PID because kernels built without
+// CONFIG_PROC_CHILDREN have no /proc/<pid>/task/<tid>/children.
+func childrenOf(parent int) ([]int, error) {
+	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
 	}
+	want := strconv.Itoa(parent)
 	var children []int
-	for _, task := range tasks {
-		data, err := os.ReadFile(filepath.Join("/proc/self/task", task.Name(), "children"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue // A Go runtime thread exited during enumeration.
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		stat := filepath.Join("/proc", entry.Name(), "stat")
+		data, err := os.ReadFile(stat)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+			continue // It exited during enumeration.
 		}
 		if err != nil {
 			return nil, err
 		}
-		for field := range strings.FieldsSeq(string(data)) {
-			pid, err := strconv.Atoi(field)
-			if err != nil || pid <= 0 {
-				return nil, errors.New("invalid child process identity")
-			}
+		// The command name may itself contain ") ", so parse after the last.
+		end := strings.LastIndexByte(string(data), ')')
+		fields := strings.Fields(string(data[end+1:]))
+		if end < 0 || len(fields) < 2 {
+			return nil, fmt.Errorf("parse %s: %q", stat, data)
+		}
+		if fields[1] == want {
 			children = append(children, pid)
 		}
 	}
 	return children, nil
 }
 
+// childExit is siginfo_t as waitid fills it for a child: x/sys/unix.Siginfo
+// hides si_pid, which follows the pointer-aligned start of the union.
+type childExit struct {
+	signo, errno, code int32
+	_                  [0]uintptr
+	pid                int32
+	_                  [124]byte
+}
+
+// reapBatch bounds the reaping done per SIGCHLD or tick, so that a flood of
+// orphan exits cannot starve control calls and signals.
+const reapBatch = 256
+
 // Keep long-lived executions from accumulating orphaned zombies. The root is
 // deliberately excluded: its unreaped PID pins the process-group identity.
+// Peeking with WNOWAIT before reaping a named PID keeps it that way.
 func reapAdopted(root int) error {
-	children, err := directChildren()
-	if err != nil {
-		return err
-	}
-	for _, pid := range children {
-		if pid == root {
-			continue
+	for range reapBatch {
+		var info childExit
+		if err := unix.Waitid(unix.P_ALL, 0, (*unix.Siginfo)(unsafe.Pointer(&info)), unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil); err != nil {
+			if errors.Is(err, unix.ECHILD) || errors.Is(err, unix.EINTR) {
+				return nil
+			}
+			return fmt.Errorf("find exited descendant: %w", err)
+		}
+		if info.pid == 0 || int(info.pid) == root {
+			return nil
 		}
 		var status unix.WaitStatus
-		if _, err := unix.Wait4(pid, &status, unix.WNOHANG, nil); err != nil && !errors.Is(err, unix.EINTR) && !errors.Is(err, unix.ECHILD) {
-			return err
+		if _, err := unix.Wait4(int(info.pid), &status, unix.WNOHANG, nil); err != nil && !errors.Is(err, unix.EINTR) {
+			return fmt.Errorf("reap descendant %d: %w", info.pid, err)
 		}
 	}
 	return nil
 }
 
 func signalChildren(signal unix.Signal) error {
-	children, err := directChildren()
+	children, err := childrenOf(os.Getpid())
 	if err != nil {
 		return err
 	}
