@@ -266,7 +266,15 @@ mounted. It is package `internal/guest/home`, API
   since the guest last opened it, as NFS's close-to-open consistency does.
   An agent that reads a login another session just refreshed reads the
   new login whole, unless another process in the VM still has the old one
-  open. An `O_APPEND` write appends at the host's end of the file.
+  open: one guest inode has one size, and `fstat` gets it from the
+  inode's oldest open file. When that file was closed in the process that
+  opened it, which Linux may not yet have told the guest, and that process
+  asks while it has exactly one other file of the inode open, the guest
+  answers from that one. So a program that closed the old version and
+  opened the new one reads it whole. A descriptor that outlived its
+  `close` through `dup`, as a shell's redirection leaves one, then gets the
+  size of the process's other open file instead of its own.
+  An `O_APPEND` write appends at the host's end of the file.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only

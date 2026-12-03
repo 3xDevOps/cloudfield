@@ -205,6 +205,7 @@ type node struct {
 	// opened is the host file the guest's cache of the node is of: the one
 	// the node was created with, or last opened.
 	opened version
+	files  []*file
 }
 
 // version tells apart two host files at one path, or one file before and
@@ -307,13 +308,73 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	return n.entry(ctx, name, out, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Lookup(ctx, req) })
 }
 
+// Getattr gets a handle from go-fuse, the node's oldest open one, as fstat
+// sends none. A handle closed in the process that opened it is likely only
+// waiting for its RELEASE, so when that process asks and has exactly one
+// other handle of the node open, that handle answers: a program that closed
+// one version and opened the next gets the next one's size, not the old
+// one's. With two open, the guest cannot tell which one fstat is for.
 func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	if g := n.onlyOpen(ctx, f); g != nil {
+		defer g.users.Done()
+		f = g
+	}
 	req := &guestpb.HomeNodeRequest{Path: n.path(), Handle: handleOf(f)}
 	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Getattr(ctx, req) })
 	if errno == 0 {
 		fill(&out.Attr, r.GetAttr(), n.inode(n.share, r.GetAttr()))
 	}
 	return errno
+}
+
+// onlyOpen returns, counted as a user until Done, the handle Getattr
+// answers from in place of f, or nil to answer from f.
+func (n *node) onlyOpen(ctx context.Context, f fs.FileHandle) *file {
+	old, ok := f.(*file)
+	if !ok || !old.closed.Load() || old.owner != processOf(ctx) {
+		return nil
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var g *file
+	for _, h := range n.files {
+		if h.owner == old.owner && !h.closed.Load() {
+			if g != nil {
+				return nil
+			}
+			g = h
+		}
+	}
+	if g != nil {
+		g.users.Add(1)
+	}
+	return g
+}
+
+// processOf returns the process of the thread FUSE names as the caller, or
+// 0 when it is unknown: FUSE gives thread 0 for one outside the mount's pid
+// namespace, and a thread can exit before its status is read.
+func processOf(ctx context.Context) int {
+	caller, ok := fuse.FromContext(ctx)
+	if !ok || caller.Pid == 0 {
+		return 0
+	}
+	status, err := os.ReadFile("/proc/" + strconv.FormatUint(uint64(caller.Pid), 10) + "/status")
+	if err != nil {
+		return 0
+	}
+	_, rest, _ := strings.Cut(string(status), "\nTgid:")
+	line, _, _ := strings.Cut(rest, "\n")
+	tgid, _ := strconv.Atoi(strings.TrimSpace(line))
+	return tgid
+}
+
+func (n *node) track(ctx context.Context, f *file) *file {
+	f.owner = processOf(ctx)
+	n.mu.Lock()
+	n.files = append(n.files, f)
+	n.mu.Unlock()
+	return f
 }
 
 // Setattr ignores owner changes: every file belongs to the session user.
@@ -416,7 +477,9 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	}
 	h.Node = r.GetAttr().GetNode()
 	child := n.newChild(ctx, name, r.GetAttr(), out)
-	return child, &file{handle: h, inode: child, fsys: n.fsys}, fuse.FOPEN_KEEP_CACHE, 0
+	f := &file{handle: h, inode: child, fsys: n.fsys}
+	child.Operations().(*node).track(ctx, f)
+	return child, f, fuse.FOPEN_KEEP_CACHE, 0
 }
 
 // Open keeps the guest's cached pages and attributes of the file only while
@@ -443,7 +506,7 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	v := versionOf(r.GetAttr())
 	if v == n.opened {
 		n.mu.Unlock()
-		return f, fuse.FOPEN_KEEP_CACHE, 0
+		return n.track(ctx, f), fuse.FOPEN_KEEP_CACHE, 0
 	}
 	// The attributes only; the kernel drops the pages of an open without
 	// FOPEN_KEEP_CACHE.
@@ -452,10 +515,10 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	}
 	n.mu.Unlock()
 	if errno != 0 {
-		_ = f.Release(ctx)
+		_ = f.release(ctx)
 		return nil, 0, errno
 	}
-	return f, 0, 0
+	return n.track(ctx, f), 0, 0
 }
 
 func (n *node) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {
@@ -476,6 +539,11 @@ type file struct {
 	handle *guestpb.HomeHandle
 	inode  *fs.Inode
 	fsys   *filesystem
+	// owner is the process that opened the file, and closed tells that it
+	// has since closed a descriptor of it.
+	owner  int
+	closed atomic.Bool
+	users  sync.WaitGroup
 }
 
 var (
@@ -516,10 +584,30 @@ func (f *file) Fsync(ctx context.Context, flags uint32) syscall.Errno {
 	return errno
 }
 
-// Flush has nothing to send: every write already reached the host.
-func (f *file) Flush(context.Context) syscall.Errno { return 0 }
+// Flush has nothing to send: every write already reached the host. Linux
+// sends it at every close(2), from the closing thread.
+func (f *file) Flush(ctx context.Context) syscall.Errno {
+	if f.owner != 0 && processOf(ctx) == f.owner {
+		f.closed.Store(true)
+	}
+	return 0
+}
 
 func (f *file) Release(ctx context.Context) syscall.Errno {
+	n := f.inode.Operations().(*node)
+	n.mu.Lock()
+	for i, h := range n.files {
+		if h == f {
+			n.files = append(n.files[:i], n.files[i+1:]...)
+			break
+		}
+	}
+	n.mu.Unlock()
+	f.users.Wait()
+	return f.release(ctx)
+}
+
+func (f *file) release(ctx context.Context) syscall.Errno {
 	req := &guestpb.HomeHandleRequest{Handle: f.handle}
 	_, errno := call(context.WithoutCancel(ctx), f.fsys, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) { return f.fsys.api.Release(ctx, req) })
 	return errno
