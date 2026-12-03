@@ -2548,7 +2548,7 @@ the server snapshot from loading.
   must carry. Onboarding and workspace repository settings always send the
   selected ID, as do `repo.push` and `repo.fast-forward`; they never rely on
   single-workspace inference. Without it, the API still resolves like
-  `cloudfield link --repo`: a single workspace resolves implicitly; none or several
+  `cloudfield link <host:port> --repo <path>`: a single workspace resolves implicitly; none or several
   answers `-32002` (invalid state). Use `--workspace <name-or-id>` from the CLI.
 - The gateway keeps one current repository per server profile. Linking another
   workspace replaces that current clone, not a hidden per-workspace mapping.
