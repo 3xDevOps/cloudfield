@@ -298,16 +298,23 @@ func (e *engine) end(ctx context.Context, key string) error {
 	unlock := e.lock(key)
 	defer unlock()
 	e.forgetHelper(key)
-	kill := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key), "cgroup.kill")
-	if err := writeCgroup(kill, "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	cgroup := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	if err := writeCgroup(filepath.Join(cgroup, "cgroup.kill"), "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: end VM %s: %w", key, err)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, endTimeout)
 	defer cancel()
 	for {
+		// A deactivating unit reads as inactive but still holds its name,
+		// and its cgroup, until systemd has seen every process go.
 		up, err := e.running(waitCtx, key)
 		if err == nil && !up {
-			break
+			if _, err = os.Stat(cgroup); errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if err == nil {
+				err = fmt.Errorf("its unit %s is still deactivating", unitName(key))
+			}
 		}
 		select {
 		case <-waitCtx.Done():

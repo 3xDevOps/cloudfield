@@ -145,6 +145,10 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	vm := VM{Key: key, UnitActive: up, Frozen: h.e.frozen(key)}
 	rec, err := h.e.current(ctx, key)
 	if errors.Is(err, runtime.ErrNotFound) {
+		// A destroy may have removed the whole VM since the first look.
+		if _, statErr := os.Stat(h.e.dir(key)); errors.Is(statErr, fs.ErrNotExist) {
+			return VM{}, err
+		}
 		vm.Partial = true
 		return vm, nil
 	}
@@ -154,7 +158,7 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	_, err = os.Stat(filepath.Join(h.e.path(key, snapshotDir), "config.json"))
 	vm.Snapshot = err == nil
 	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
-	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen
+	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || up && h.e.halted(ctx, key)
 	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
 	return vm, nil

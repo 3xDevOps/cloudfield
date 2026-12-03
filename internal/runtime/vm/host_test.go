@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,6 +119,60 @@ func TestHostEndKillsTheUnitInAFrozenGroupWithoutStoppingIt(t *testing.T) {
 	}
 	if err := host.End(t.Context(), "run-none"); err != nil {
 		t.Errorf("end of no VM = %v", err)
+	}
+}
+
+func TestHostEndWaitsForADeactivatingUnit(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	cgroup := h.units.cgroup(unitName("run-a"))
+	kill := filepath.Join(cgroup, "cgroup.kill")
+	if err := os.WriteFile(kill, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var gone atomic.Bool
+	go func() {
+		for range 1000 {
+			if data, _ := os.ReadFile(kill); string(data) == "1" {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		// Inactive at once, its cgroup gone only later, as systemd's
+		// deactivating state reads.
+		h.units.mu.Lock()
+		vmm := h.units.active[unitName("run-a")]
+		delete(h.units.active, unitName("run-a"))
+		h.units.mu.Unlock()
+		vmm.close()
+		time.Sleep(100 * time.Millisecond)
+		gone.Store(true)
+		_ = os.RemoveAll(cgroup)
+	}()
+	if err := host.End(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if !gone.Load() {
+		t.Error("end returned while the unit still held its cgroup")
+	}
+}
+
+func TestHostStateReadsAPausedVM(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := host.Pause(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if vm, err := host.State(t.Context(), "run-a"); err != nil || !vm.Paused {
+		t.Fatalf("state after pause = %+v, %v", vm, err)
+	}
+	if err := host.Resume(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if vm, err := host.State(t.Context(), "run-a"); err != nil || vm.Paused {
+		t.Errorf("state after resume = %+v, %v", vm, err)
 	}
 }
 
