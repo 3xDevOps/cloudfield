@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 )
@@ -82,14 +83,16 @@ func (l *Listener) Addr() net.Addr { return l.addr }
 
 // Client is a gRPC client connection over c alone: once c closes, every
 // call on it fails with Unavailable and none dials again, also once the
-// connection is closed, which gRPC answers with Canceled.
+// connection is closed, which gRPC answers with Canceled. It never goes
+// idle: gRPC's idle mode would close c after 30 minutes without a call.
 func Client(c *Conn) (*grpc.ClientConn, error) {
 	var used atomic.Bool
 	return grpc.NewClient("passthrough:///link",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithIdleTimeout(0),
 		grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			err := invoke(ctx, method, req, reply, cc, opts...)
-			if status.Code(err) == codes.Canceled && ctx.Err() == nil {
+			if status.Code(err) == codes.Canceled && cc.GetState() == connectivity.Shutdown {
 				return status.Error(codes.Unavailable, "chanconn: the channel is closed")
 			}
 			return err

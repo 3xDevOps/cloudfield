@@ -37,10 +37,12 @@ type hostConn struct {
 	// join marks the connection a join came on, which closes once the
 	// joining machine said Hello.
 	join bool
-	// down is set once the host opened its down channel on this control
-	// connection; calls is the client of the calls it serves there.
-	down  bool
-	calls hostpb.HostClient
+	// greeted is set once the host's Hello on this control connection was
+	// answered; down once it opened its down channel on it, and calls is
+	// the client of the calls it serves there.
+	greeted bool
+	down    bool
+	calls   hostpb.HostClient
 }
 
 type hostLink struct {
@@ -228,7 +230,14 @@ func (r *hostRegistry) reported(id domain.HostID, c *hostConn, report *hostpb.Ma
 // helloed says whether c is the control connection and its Hello was
 // accepted.
 func (l *hostLink) helloed(c *hostConn) bool {
-	return l != nil && c != nil && l.control == c && !l.up.IsZero() && !l.up.Before(l.claimed)
+	return l != nil && c != nil && l.control == c && c.greeted
+}
+
+// greeted marks c's Hello answered, once it is recorded.
+func (r *hostRegistry) greeted(c *hostConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.greeted = true
 }
 
 // current returns the host's control connection once its Hello was

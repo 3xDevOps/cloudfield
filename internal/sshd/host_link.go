@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -169,6 +170,7 @@ func (s *Server) OpenHostGuest(ctx context.Context, host domain.HostID, extra []
 		ch  ssh.Channel
 		err error
 	}
+	extra = bytes.Clone(extra)
 	done := make(chan opened, 1)
 	go func() {
 		ch, reqs, err := c.sconn.OpenChannel(hostproto.ChannelGuest, extra)
@@ -364,6 +366,7 @@ func (p *primaryService) Hello(ctx context.Context, req *hostpb.HelloRequest) (*
 	if err := p.s.cfg.Store.SetHostHello(ctx, p.id, req.GetHostname(), req.GetRelease(), int(req.GetProtocol()), addr); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "record this host's hello: %v", err)
 	}
+	p.s.hosts.greeted(p.conn)
 	p.hello.Store(true)
 	p.touch(ctx, touch, now)
 	slog.Info("sshd: host connected", "host", p.id, "release", req.GetRelease(), "protocol", req.GetProtocol(), "addr", addr)

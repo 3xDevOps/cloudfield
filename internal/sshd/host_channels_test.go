@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type fakeHostCalls struct {
@@ -25,6 +26,11 @@ type fakeHostCalls struct {
 
 func (fakeHostCalls) List(context.Context, *hostpb.ListRequest) (*hostpb.ListReply, error) {
 	return &hostpb.ListReply{GroupFrozen: true}, nil
+}
+
+// Egress answers Canceled itself, as a host's handler may.
+func (fakeHostCalls) Egress(context.Context, *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
+	return nil, status.Error(codes.Canceled, "the host gave up")
 }
 
 // Group answers when the call ends, as a call in flight on a cut link.
@@ -105,6 +111,9 @@ func TestHostChannelsOnThePrimary(t *testing.T) {
 	}
 	if reply, lerr := calls.List(ctx, &hostpb.ListRequest{}); lerr != nil || !reply.GetGroupFrozen() {
 		t.Fatalf("List = %v, %v", reply, lerr)
+	}
+	if _, eerr := calls.Egress(ctx, &hostpb.EgressRequest{}); status.Code(eerr) != codes.Canceled {
+		t.Fatalf("a host's own Canceled = %v; want it kept", eerr)
 	}
 	// Calls on the down channel are no heartbeat: the control connection
 	// is still judged silent by heartbeats alone.
@@ -191,5 +200,37 @@ func TestHostChannelsOnThePrimary(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if _, err = calls.List(ctx, &hostpb.ListRequest{}); status.Code(err) != codes.Unavailable {
 		t.Fatalf("call after the link dropped = %v; want Unavailable", err)
+	}
+}
+
+type failingHello struct {
+	store.Store
+	store.HandoffOutboxStore
+}
+
+func (failingHello) SetHostHello(context.Context, domain.HostID, string, string, int, string) error {
+	return errors.New("database is locked")
+}
+
+// A Hello the server could not record opens nothing on its connection.
+func TestUnrecordedHelloOpensNothing(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		c.Store = failingHello{c.Store, c.Store.(store.HandoffOutboxStore)}
+		c.HostStreams = func(_ context.Context, _ domain.HostID, nc ssh.NewChannel) { _ = nc.Reject(ssh.Prohibited, "admitted") }
+	})
+	signer, h := e.joinHost(t)
+	client := e.linkHost(t, signer)
+	pc, err := openControl(t, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pc.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("hello the server cannot record = %v", err)
+	}
+	_, err = openRaw(t, client, hostproto.ChannelStream, nil)
+	prohibited(t, "stream after an unrecorded hello", err, errHostChannelEarly)
+	if _, err = e.srv.OpenHostGuest(context.Background(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) {
+		t.Fatalf("guest stream after an unrecorded hello = %v", err)
 	}
 }
