@@ -1,0 +1,86 @@
+~/.claude/sessions
+   04:45:04.566 mkdir = -1 EEXIST (File exists)
+   04:45:04.636 mkdir = -1 EEXIST (File exists)
+   04:45:04.668 chmod = 0
+~/.local/state/claude/locks
+   04:45:04.568 mkdir = -1 EEXIST (File exists)
+~/.local/state/claude/locks/2.1.335#275551.lock.tmp.7812d356
+   04:45:04.572 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:04.572 write x1 152 bytes (pid 275551)
+   04:45:04.572 ftruncate(152) = 0
+   04:45:04.572 close
+   04:45:04.572 rename ~/.local/state/claude/locks/2.1.335#275551.lock.tmp.7812d356 -> ~/.local/state/claude/locks/2.1.335#275551.lock = 0
+~/.claude/sessions/275551.ed4ff87e6d0c85b700324cf3c2ab259eb1d202528301b129dfe91815743a9b23.key
+   04:45:04.572 unlink = -1 ENOENT (No such file or directory)
+   04:45:04.677 rename ~/.claude/sessions/275551.ed4ff87e6d0c85b700324cf3c2ab259eb1d202528301b129dfe91815743a9b23.key.tmp.cf1aa4e1 -> ~/.claude/sessions/275551.ed4ff87e6d0c85b700324cf3c2ab259eb1d202528301b129dfe91815743a9b23.key = 0
+   04:45:04.918 unlink = 0
+~/.local/state/claude/locks/2.1.335#275551.lock
+   04:45:04.572 rename ~/.local/state/claude/locks/2.1.335#275551.lock.tmp.7812d356 -> ~/.local/state/claude/locks/2.1.335#275551.lock = 0
+   04:45:04.927 unlink = 0
+~/.local/state/claude/locks/2.1.335.lock.tmp.0aaf30d8
+   04:45:04.573 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:04.573 write x1 152 bytes (pid 275551)
+   04:45:04.573 ftruncate(152) = 0
+   04:45:04.573 close
+   04:45:04.573 rename ~/.local/state/claude/locks/2.1.335.lock.tmp.0aaf30d8 -> ~/.local/state/claude/locks/2.1.335.lock = 0
+~/.local/state/claude/locks/2.1.335.lock
+   04:45:04.573 rename ~/.local/state/claude/locks/2.1.335.lock.tmp.0aaf30d8 -> ~/.local/state/claude/locks/2.1.335.lock = 0
+   04:45:04.928 unlink = 0
+~/.claude/sessions/275551.ed4ff87e6d0c85b700324cf3c2ab259eb1d202528301b129dfe91815743a9b23.key.tmp.cf1aa4e1
+   04:45:04.667 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:04.667 write x1 139 bytes (pid 275555)
+   04:45:04.667 ftruncate(139) = 0
+   04:45:04.667 close
+   04:45:04.677 rename ~/.claude/sessions/275551.ed4ff87e6d0c85b700324cf3c2ab259eb1d202528301b129dfe91815743a9b23.key.tmp.cf1aa4e1 -> ~/.claude/sessions/275551.ed4ff87e6d0c85b700324cf3c2ab259eb1d202528301b129dfe91815743a9b23.key = 0
+~/.claude/projects
+   04:45:04.681 fchmod(0770) = 0
+~/.claude/sessions/275551.json
+   04:45:04.681 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:04.681 write x1 520 bytes (pid 275556)
+   04:45:04.681 ftruncate(520) = 0
+   04:45:04.681 close
+   04:45:04.765 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:04.765 write x1 546 bytes (pid 275566)
+   04:45:04.765 ftruncate(546) = 0
+   04:45:04.765 close
+   04:45:04.771 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:04.771 write x1 594 bytes (pid 275555)
+   04:45:04.771 ftruncate(594) = 0
+   04:45:04.771 close
+   04:45:04.779 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:04.779 write x1 594 bytes (pid 275557)
+   04:45:04.779 ftruncate(594) = 0
+   04:45:04.779 close
+   04:45:04.910 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:04.910 write x1 594 bytes (pid 275558)
+   04:45:04.910 ftruncate(594) = 0
+   04:45:04.910 close
+   04:45:04.912 unlink = 0
+   04:45:04.928 unlink = -1 ENOENT (No such file or directory)
+~/.claude/projects/-home-cf-a3-proj/memory/
+   04:45:04.776 mkdir = -1 EEXIST (File exists)
+~/.claude/projects/-home-cf-a3-proj/9c4c464f-cc06-421a-83f3-e5cca3159c32.jsonl
+   04:45:04.869 openat O_WRONLY|O_APPEND|O_LARGEFILE|O_CLOEXEC = 14
+   04:45:04.869 write x1 936 bytes (pid 275558)
+   04:45:04.869 close
+   04:45:04.892 openat O_WRONLY|O_APPEND|O_LARGEFILE|O_CLOEXEC = 14
+   04:45:04.892 write x1 1363 bytes (pid 275566)
+   04:45:04.892 close
+   04:45:04.899 openat O_WRONLY|O_APPEND|O_LARGEFILE|O_CLOEXEC = 17
+   04:45:04.899 write x1 1137 bytes (pid 275555)
+   04:45:04.900 close
+   04:45:04.915 openat O_RDWR|O_APPEND|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:04.916 write x1 145 bytes (pid 275551)
+   04:45:04.916 close
+   04:45:04.916 openat O_RDWR|O_APPEND|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:04.916 write x1 83 bytes (pid 275551)
+   04:45:04.916 close
+   04:45:04.916 openat O_RDWR|O_APPEND|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:04.916 write x1 585 bytes (pid 275551)
+   04:45:04.916 close
+~/.claude/telemetry
+   04:45:04.925 mkdir = -1 EEXIST (File exists)
+~/.claude/telemetry/1p_failed_events.9c4c464f-cc06-421a-83f3-e5cca3159c32.a55ed07c-12a9-4455-a304-147418caa9d6.json
+   04:45:04.926 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:04.926 write x1 266933 bytes (pid 275556)
+   04:45:04.927 close

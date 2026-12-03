@@ -1,0 +1,48 @@
+== 05:29:54 power
+state: freeze mem disk; mem_sleep: [s2idle]
+can suspend: s "challenge"
+== 05:29:55 1. two VMs with a ticker
+{"error":"","launch":{"ms":647.119,"vm":"b7-x"}}
+1796275799.361089047
+exit 0 
+{"error":"","launch":{"ms":686.725,"vm":"b7-y"}}
+1796275802.773733600
+exit 0 
+sampler for 240 s
+05:30:06.770 group: populated 1 frozen 0  freeze=0
+  b7-x: unit active; populated 1 frozen 0 
+  b7-y: unit active; populated 1 frozen 0 
+== 05:30:06 2. suspend 70 s with the hook; the primary ends b7-x's generation 15 s in
+05:30:07.795 hook: spike-host freeze-group
+05:30:07.861 SIGSTOP 5 processes
+== 05:30:23 primary: ended b7-x
+05:31:17.899 SIGCONT
+== 05:31:18 3. returned; waiting 30 s for the agent's reconnect and the reattach
+05:31:49.129 group: populated 1 frozen 1  freeze=1
+  b7-x: unit active; populated 1 frozen 1 
+  b7-y: unit active; populated 1 frozen 1 
+05:20:28.431 reattach: thaw-group: done  <nil>
+05:20:31.444 reattach: thaw-group: done  <nil>
+05:21:29.499 reattach: thaw-group: done  <nil>
+05:21:32.839 reattach: thaw-group: done  <nil>
+{"error":"guest: info: rpc error: code = DeadlineExceeded desc = context deadline exceeded while waiting for connections to become ready","ms":3001.008,"vm":"b7-y"}
+{"error":"guest: info: rpc error: code = DeadlineExceeded desc = context deadline exceeded while waiting for connections to become ready","ms":3000.978,"vm":"b7-x"}
+gap 201.2 s from 1796275807.724988935
+now 1796276009.696680463
+exit 0 
+--- sampler
+05:30:03.893 frozen 0
+05:30:07.827 frozen 1
+05:33:28.943 frozen 0
+--- freeze log (last 8)
+{"at":"2026-12-03T05:20:28.427548668Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T05:20:31.441315061Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T05:21:29.495350043Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T05:21:32.836354027Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T05:30:07.821689159Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":997.911,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":992.413,"wrote_ms_after_answer":992.704}
+{"at":"2026-12-03T05:30:36.844883345Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30021.116,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":30021.083,"wrote_ms_after_answer":30021.107}
+{"at":"2026-12-03T05:31:17.898000151Z","by":"agent","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":71074.234,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":71074.19,"wrote_ms_after_answer":71074.22}
+{"at":"2026-12-03T05:33:28.996349796Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+== 05:33:31 4. clean up
+{"error":"","result":{"op_id":"90c20c712aa4a2a0","status":"done","host_ms":8.59,"steps":[{"name":"total","ms":8.5}],"snapshot":false}}
+{"error":"","result":{"op_id":"323873c6ccb9fd2e","status":"done","host_ms":61.692,"steps":[{"name":"total","ms":61.5}],"snapshot":false}}

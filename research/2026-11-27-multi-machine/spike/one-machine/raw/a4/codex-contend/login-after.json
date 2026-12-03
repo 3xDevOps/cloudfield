@@ -1,0 +1,10 @@
+{
+  "OPENAI_API_KEY": null,
+  "tokens": {
+    "id_token": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJleHAiOjE3OTYyODE3NDAsImVtYWlsIjoidGVzdEBleGFtcGxlLmludmFsaWQiLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIiwiY2hhdGdwdF9hY2NvdW50X2lkIjoidGVzdC1hY2NvdW50In19.c2ln",
+    "access_token": "test-access-1",
+    "refresh_token": "test-refresh-1",
+    "account_id": "test-account"
+  },
+  "last_refresh": "2026-12-03T06:09:04.017880724Z"
+}

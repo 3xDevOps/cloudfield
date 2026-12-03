@@ -1,0 +1,68 @@
+~/.local/share/opencode
+   04:49:50.205 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/repos
+   04:49:50.205 mkdir = -1 EEXIST (File exists)
+~/.cache/opencode/bin
+   04:49:50.206 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/log
+   04:49:50.206 mkdir = -1 EEXIST (File exists)
+~/.config/opencode
+   04:49:50.206 mkdir = -1 EEXIST (File exists)
+~/.local/state/opencode
+   04:49:50.206 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/log/opencode.log
+   04:49:50.515 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 7
+~/.local/share/opencode/opencode.db
+   04:49:50.544 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 8
+   04:49:50.545 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:50.545 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:50.545 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:51.000 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:51.000 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:49:51.000 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_le) = 0
+~/.local/share/opencode/opencode.db-wal
+   04:49:50.546 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 9
+   04:49:50.999 ftruncate(0) = 0
+   04:49:51.000 unlink = 0
+~/.local/share/opencode/opencode.db-shm
+   04:49:50.546 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 10
+   04:49:50.546 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:50.547 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:50.547 ftruncate(3) = 0
+   04:49:50.547 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:50.547 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:50.547 write x8 8 bytes (pid 279905)
+   04:49:50.548 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:50.548 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:50.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:50.548 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:49:50.548 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:50.549 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.550 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.559 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:50.559 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:50.561 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.561 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.562 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.562 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.563 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.563 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:49:50.999 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:50.999 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:50.999 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:50.999 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:49:50.999 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:49:50.999 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:49:50.999 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:49:51.000 unlink = 0
+   04:49:51.000 close
+~/.local/state/opencode/locks
+   04:49:50.723 mkdir = -1 EEXIST (File exists)
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock
+   04:49:50.725 mkdir = 0

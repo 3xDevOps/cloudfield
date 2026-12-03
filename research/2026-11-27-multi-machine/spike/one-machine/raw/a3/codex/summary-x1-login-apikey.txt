@@ -1,0 +1,41 @@
+~/.codex
+   04:45:30.342 mkdir = -1 EEXIST (File exists)
+   04:45:30.371 mkdir = -1 EEXIST (File exists)
+   04:45:30.371 mkdir = -1 EEXIST (File exists)
+   04:45:30.372 mkdir = -1 EEXIST (File exists)
+~/.codex/tmp/arg0-linux
+   04:45:30.342 mkdir = -1 ENOENT (No such file or directory)
+   04:45:30.342 mkdir = 0
+   04:45:30.342 chmod = 0
+~/.codex/tmp
+   04:45:30.342 mkdir = 0
+~/.codex/tmp/arg0-linux/codex-arg0pPQkLF
+   04:45:30.342 mkdir = 0
+~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/.lock
+   04:45:30.342 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 3
+   04:45:30.342 flock(LOCK_EX|LOCK_NB) = 0
+~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/apply_patch
+   04:45:30.342 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/apply_patch = 0
+~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/applypatch
+   04:45:30.342 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/applypatch = 0
+~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/codex-linux-sandbox
+   04:45:30.342 symlink ~ -> ~/.codex/tmp/arg0-linux/codex-arg0pPQkLF/codex-linux-sandbox = 0
+~/.codex/log
+   04:45:30.368 mkdir = 0
+~/.codex/log/codex-login.log
+   04:45:30.368 open O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 10
+   04:45:30.371 write x1 80 bytes (pid 276346)
+~/.codex/auth.lock
+   04:45:30.371 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:30.371 flock(LOCK_EX) = 0
+~/.codex/auth.json.lock
+   04:45:30.371 open O_RDWR|O_CREAT|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:30.372 flock(LOCK_EX|LOCK_NB) = 0
+~/.codex/.auth-euFdjc
+   04:45:30.372 open O_RDWR|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:30.372 write x1 59 bytes (pid 276333)
+   04:45:30.372 fsync() = 0
+   04:45:30.378 rename ~/.codex/.auth-euFdjc -> ~/.codex/auth.json = 0
+~/.codex/auth.json
+   04:45:30.378 rename ~/.codex/.auth-euFdjc -> ~/.codex/auth.json = 0
+   04:45:30.378 close

@@ -1,0 +1,9 @@
+{
+  "openai": {
+    "type": "oauth",
+    "refresh": "test-refresh-1",
+    "access": "test-access-1",
+    "expires": 1796302194036,
+    "accountId": "test-account"
+  }
+}

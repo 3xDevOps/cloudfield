@@ -1,0 +1,23 @@
+1796269140.507687711 launched S run-qq08th3fqt agent=fake mode=standard
+1796269142.832366149 launched E run-5b4s6vxwpv agent=claude mode=enhanced
+1796269145.820943178 launched B run-vf8whwqt57 agent=fake mode=background
+1796269149.746810961 launched BA run-ya6p8f78zm agent=codex mode=background
+1796269224.765003180 state before
+1796269227.902940596 froze kind=slice
+1796269252.913333293 state frozen+25
+1796269283.090799671 state frozen+56
+1796269288.271069367 state before-thaw
+1796269288.466518754 thawed kind=slice
+1796269291.568633052 state thaw+few
+1796269319.692919962 state thaw+30
+1796269352.752526919 state thaw+60
+1796269395.658278422 state thaw+100
+1796269444.034330743 ssh client B 1 ended
+1796269465.846093568 state thaw+170
+1796269468.964199905 attach client S 1 ended
+1796269469.000073221 ssh client S 1 ended
+1796269469.054097018 ssh client E 1 ended
+1796269469.247333426 ssh client BA 1 ended
+1796269471.033956276 logs client E 1 ended
+1796269472.076575935 run done
+1796269473.723772371 logs client BA 1 ended

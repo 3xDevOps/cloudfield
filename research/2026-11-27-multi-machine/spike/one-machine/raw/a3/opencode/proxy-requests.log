@@ -1,0 +1,31 @@
+1796273394.002 auth.openai.com POST /oauth/token token 1 for refresh token test-refresh, held 0.0 s
+1796273394.002 auth.openai.com POST /oauth/token -> 200
+1796273394.053 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273394.392 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273396.704 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273401.441 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273411.223 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273430.704 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273445.708 registry.npmjs.org GET /@opencode-ai%2fplugin -> 404
+1796273452.528 models.opencode.ai GET /api.json -> 404
+1796273463.544 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273464.519 models.opencode.ai GET /api.json -> 404
+1796273464.576 models.opencode.ai GET /api.json -> 404
+1796273465.878 auth.openai.com POST /oauth/token token 2 for refresh token test-refresh, held 0.0 s
+1796273465.878 auth.openai.com POST /oauth/token -> 200
+1796273465.887 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273465.967 registry.npmjs.org GET /@opencode-ai%2fplugin -> 404
+1796273466.019 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273466.758 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273466.782 registry.npmjs.org GET /@opencode-ai%2fplugin -> 404
+1796273466.826 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273468.876 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273469.310 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273473.740 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273474.179 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273483.119 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273483.841 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273501.920 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273503.655 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273538.511 chatgpt.com POST /backend-api/codex/responses -> 404
+1796273541.153 chatgpt.com POST /backend-api/codex/responses -> 404

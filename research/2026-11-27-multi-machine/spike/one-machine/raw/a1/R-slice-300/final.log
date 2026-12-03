@@ -1,0 +1,37 @@
+== S run-keqbmefkmm
+run        run-keqbmefkmm
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-ticks-230-keqbmefkmm
+state      running
+agent      fake
+mode       standard
+== E run-8r1adx42tr
+run        run-8r1adx42tr
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-8r1adx42tr/vsock.sock: i/o timeout"
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-8r1adx42tr
+state      needs-attention
+agent      claude
+mode       enhanced
+run-8r1adx42tr disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-8r1adx42tr/vsock.sock: i/o timeout"
+  since 2026-12-03T03:57:34.447205303Z
+  open the session in the Cloudfield dashboard
+== B run-snvt6vv7ry
+run        run-snvt6vv7ry
+status     Completed
+reason     agent exited; results committed
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-ticks-230-snvt6vv7ry
+state      completed
+agent      fake
+mode       background
+== BA run-cwkrqas8kt
+run        run-cwkrqas8kt
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-cwkrqas8kt
+state      running
+agent      codex
+mode       background

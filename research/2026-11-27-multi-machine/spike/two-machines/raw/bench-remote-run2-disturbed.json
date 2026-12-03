@@ -1,0 +1,1295 @@
+[
+  {
+    "where": "remote",
+    "added_delay_each_way_ms": 0,
+    "link_round_trip": {
+      "n": 50,
+      "p50_ms": 0.29,
+      "p90_ms": 0.338,
+      "p99_ms": 0.526,
+      "max_ms": 0.526,
+      "mean_ms": 0.2974199999999999
+    },
+    "launches": [
+      {
+        "key": "spike-95e27a219bba6469",
+        "create_ms": 23.238,
+        "create_engine_ms": 12.32,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 12.3
+          },
+          {
+            "name": "image",
+            "ms": 0.2
+          },
+          {
+            "name": "disks",
+            "ms": 11.7
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 1049.233,
+        "boot_engine_ms": 1037.934,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 1037.9
+          },
+          {
+            "name": "prepare",
+            "ms": 3.9
+          },
+          {
+            "name": "helper_disk",
+            "ms": 415.4
+          },
+          {
+            "name": "network",
+            "ms": 15.2
+          },
+          {
+            "name": "unit",
+            "ms": 30.7
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.3
+          },
+          {
+            "name": "guest_boot",
+            "ms": 521.6
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 38.3
+          }
+        ],
+        "first_ping_ms": 3.681,
+        "exec_true_ms": 21.129,
+        "total_ms": 1097.416,
+        "step_total_ms": 1050.2
+      },
+      {
+        "key": "spike-2f5eac0049eb1075",
+        "create_ms": 15.813,
+        "create_engine_ms": 10.922,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 10.9
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 10.6
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 761.79,
+        "boot_engine_ms": 753.286,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 753.3
+          },
+          {
+            "name": "prepare",
+            "ms": 3.7
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 16.3
+          },
+          {
+            "name": "unit",
+            "ms": 29.6
+          },
+          {
+            "name": "hypervisor",
+            "ms": 13.5
+          },
+          {
+            "name": "guest_boot",
+            "ms": 648.8
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 40
+          }
+        ],
+        "first_ping_ms": 5.65,
+        "exec_true_ms": 32.164,
+        "total_ms": 815.555,
+        "step_total_ms": 764.1999999999999
+      },
+      {
+        "key": "spike-4b9b42cac4ea0221",
+        "create_ms": 17.541,
+        "create_engine_ms": 11.811,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.8
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11.4
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 671.575,
+        "boot_engine_ms": 665.179,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 665.2
+          },
+          {
+            "name": "prepare",
+            "ms": 3.7
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.3
+          },
+          {
+            "name": "unit",
+            "ms": 29.2
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.2
+          },
+          {
+            "name": "guest_boot",
+            "ms": 563
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 41.2
+          }
+        ],
+        "first_ping_ms": 3.911,
+        "exec_true_ms": 25.926,
+        "total_ms": 719.126,
+        "step_total_ms": 677
+      },
+      {
+        "key": "spike-04192cdd772c4c0d",
+        "create_ms": 15.574,
+        "create_engine_ms": 10.571,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 10.6
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 10.3
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 638.598,
+        "boot_engine_ms": 631.268,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 631.3
+          },
+          {
+            "name": "prepare",
+            "ms": 3.8
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.8
+          },
+          {
+            "name": "unit",
+            "ms": 27.9
+          },
+          {
+            "name": "hypervisor",
+            "ms": 11.5
+          },
+          {
+            "name": "guest_boot",
+            "ms": 532
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 39.6
+          }
+        ],
+        "first_ping_ms": 3.457,
+        "exec_true_ms": 32.458,
+        "total_ms": 690.209,
+        "step_total_ms": 641.9
+      },
+      {
+        "key": "spike-0e1df49220f85965",
+        "create_ms": 15.389,
+        "create_engine_ms": 10.576,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 10.6
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 10.2
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 635.384,
+        "boot_engine_ms": 628.936,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 628.9
+          },
+          {
+            "name": "prepare",
+            "ms": 3.6
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 11.8
+          },
+          {
+            "name": "unit",
+            "ms": 29
+          },
+          {
+            "name": "hypervisor",
+            "ms": 13.6
+          },
+          {
+            "name": "guest_boot",
+            "ms": 534.9
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 35.1
+          }
+        ],
+        "first_ping_ms": 4.062,
+        "exec_true_ms": 23.569,
+        "total_ms": 678.522,
+        "step_total_ms": 639.5
+      }
+    ],
+    "echo": {
+      "n": 0,
+      "p50_ms": 0,
+      "p90_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0,
+      "mean_ms": 0
+    },
+    "bulk_lossless": {
+      "lossless": false,
+      "bytes_written_by_the_process": 0,
+      "bytes_received": 0,
+      "seconds": 0,
+      "mib_per_s": 0
+    },
+    "bulk_lossy": {
+      "lossless": false,
+      "bytes_written_by_the_process": 0,
+      "bytes_received": 0,
+      "seconds": 0,
+      "mib_per_s": 0
+    },
+    "errors": [
+      "launch: boot spike-640fc23ff2387c36: failed: vm runtime: VM spike-640fc23ff2387c36 stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.006163s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.010845s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)"
+    ]
+  },
+  {
+    "where": "remote",
+    "added_delay_each_way_ms": 5,
+    "link_round_trip": {
+      "n": 50,
+      "p50_ms": 10.608,
+      "p90_ms": 10.679,
+      "p99_ms": 10.757,
+      "max_ms": 10.757,
+      "mean_ms": 10.610059999999999
+    },
+    "launches": null,
+    "echo": {
+      "n": 0,
+      "p50_ms": 0,
+      "p90_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0,
+      "mean_ms": 0
+    },
+    "bulk_lossless": {
+      "lossless": false,
+      "bytes_written_by_the_process": 0,
+      "bytes_received": 0,
+      "seconds": 0,
+      "mib_per_s": 0
+    },
+    "bulk_lossy": {
+      "lossless": false,
+      "bytes_written_by_the_process": 0,
+      "bytes_received": 0,
+      "seconds": 0,
+      "mib_per_s": 0
+    },
+    "errors": [
+      "launch: boot spike-0e5a57704a7713b1: failed: vm runtime: VM spike-0e5a57704a7713b1 stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.006909s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.010752s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)",
+      "launch: boot spike-fa8de1472582dad5: failed: vm runtime: VM spike-fa8de1472582dad5 stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.003809s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.006000s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)",
+      "launch: boot spike-152be523c205055d: failed: vm runtime: VM spike-152be523c205055d stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.006382s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.007792s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)",
+      "launch: boot spike-e139bc85f3f965e1: failed: vm runtime: VM spike-e139bc85f3f965e1 stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.003828s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.005553s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)",
+      "launch: boot spike-fe74db5677a06ed7: failed: vm runtime: VM spike-fe74db5677a06ed7 stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.006459s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.008134s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)",
+      "launch: boot spike-2bcfe4c3a3955f28: failed: vm runtime: VM spike-2bcfe4c3a3955f28 stopped while booting\nmonitor.log:\ncloud-hypervisor:   0.004066s: \u003cvmm\u003e WARN:virtio-devices/src/block.rs:872 -- sparse=on requested but backend does not support sparse operations\r\ncloud-hypervisor:   0.005748s: \u003cmain\u003e ERROR:/home/runner/work/cloud-hypervisor/cloud-hypervisor/cloud-hypervisor/src/lib.rs:24 -- Fatal error: VmBoot(VmBoot(DeviceManager(CreateVirtioNet(OpenTap(TapOpen(ConfigureTap(Os { code: 16, kind: ResourceBusy, message: \"Resource busy\" })))))))\r\nError: Cloud Hypervisor exited with the following chain of errors:\n  0: Error booting VM\n  1: The VM could not boot\n  2: Error from device manager\n  3: Cannot create virtio-net device\n  4: Failed to open taps\n  5: Open tap device failed\n  6: Unable to configure tap interface\n  7: Resource busy (os error 16)"
+    ]
+  },
+  {
+    "where": "remote",
+    "added_delay_each_way_ms": 20,
+    "link_round_trip": {
+      "n": 50,
+      "p50_ms": 40.771,
+      "p90_ms": 41.039,
+      "p99_ms": 41.272,
+      "max_ms": 41.272,
+      "mean_ms": 40.80139999999999
+    },
+    "launches": [
+      {
+        "key": "spike-5b226a4adb2b49c9",
+        "create_ms": 58.475,
+        "create_engine_ms": 11.839,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.8
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11.4
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 655.009,
+        "boot_engine_ms": 608.108,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 608.1
+          },
+          {
+            "name": "prepare",
+            "ms": 4.2
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.7
+          },
+          {
+            "name": "unit",
+            "ms": 27.7
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.8
+          },
+          {
+            "name": "guest_boot",
+            "ms": 509.1
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 38.1
+          }
+        ],
+        "first_ping_ms": 124.592,
+        "exec_true_ms": 101.614,
+        "total_ms": 939.814,
+        "step_total_ms": 619.9
+      },
+      {
+        "key": "spike-e671d801b996f477",
+        "create_ms": 57.509,
+        "create_engine_ms": 11.405,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.4
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 670.746,
+        "boot_engine_ms": 623.144,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 623.1
+          },
+          {
+            "name": "prepare",
+            "ms": 4.1
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 14.4
+          },
+          {
+            "name": "unit",
+            "ms": 32.7
+          },
+          {
+            "name": "hypervisor",
+            "ms": 11.7
+          },
+          {
+            "name": "guest_boot",
+            "ms": 524.4
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 35.2
+          }
+        ],
+        "first_ping_ms": 125.584,
+        "exec_true_ms": 103.766,
+        "total_ms": 957.724,
+        "step_total_ms": 634.5
+      },
+      {
+        "key": "spike-3223307411579857",
+        "create_ms": 57.135,
+        "create_engine_ms": 11.216,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.2
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 10.7
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 645.23,
+        "boot_engine_ms": 598.043,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 598
+          },
+          {
+            "name": "prepare",
+            "ms": 4
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 16.5
+          },
+          {
+            "name": "unit",
+            "ms": 29.2
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.2
+          },
+          {
+            "name": "guest_boot",
+            "ms": 499.9
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 35.6
+          }
+        ],
+        "first_ping_ms": 124.451,
+        "exec_true_ms": 114.586,
+        "total_ms": 941.522,
+        "step_total_ms": 609.2
+      },
+      {
+        "key": "spike-773c7f6b9a896510",
+        "create_ms": 57.995,
+        "create_engine_ms": 11.684,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.7
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11.2
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 655.224,
+        "boot_engine_ms": 608.242,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 608.2
+          },
+          {
+            "name": "prepare",
+            "ms": 4.1
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.1
+          },
+          {
+            "name": "unit",
+            "ms": 28.5
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12
+          },
+          {
+            "name": "guest_boot",
+            "ms": 510.6
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 36.3
+          }
+        ],
+        "first_ping_ms": 125.631,
+        "exec_true_ms": 106.274,
+        "total_ms": 945.262,
+        "step_total_ms": 619.9000000000001
+      },
+      {
+        "key": "spike-6b300fcd50bbea4f",
+        "create_ms": 56.617,
+        "create_engine_ms": 11.083,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.1
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 10.8
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 658.745,
+        "boot_engine_ms": 611.257,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 611.2
+          },
+          {
+            "name": "prepare",
+            "ms": 4.1
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.6
+          },
+          {
+            "name": "unit",
+            "ms": 31.1
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.5
+          },
+          {
+            "name": "guest_boot",
+            "ms": 510.5
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 36.9
+          }
+        ],
+        "first_ping_ms": 128.183,
+        "exec_true_ms": 105.802,
+        "total_ms": 949.473,
+        "step_total_ms": 622.3000000000001
+      },
+      {
+        "key": "spike-c02d2bfd1233e77d",
+        "create_ms": 57.133,
+        "create_engine_ms": 11.271,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.3
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 10.9
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 647.027,
+        "boot_engine_ms": 599.427,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 599.4
+          },
+          {
+            "name": "prepare",
+            "ms": 3.8
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.6
+          },
+          {
+            "name": "unit",
+            "ms": 28.7
+          },
+          {
+            "name": "hypervisor",
+            "ms": 11.7
+          },
+          {
+            "name": "guest_boot",
+            "ms": 505.6
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 33.4
+          }
+        ],
+        "first_ping_ms": 125.138,
+        "exec_true_ms": 103.646,
+        "total_ms": 933.082,
+        "step_total_ms": 610.6999999999999
+      }
+    ],
+    "echo": {
+      "n": 1000,
+      "p50_ms": 41.419,
+      "p90_ms": 41.799,
+      "p99_ms": 42.983,
+      "max_ms": 44.663,
+      "mean_ms": 41.47716199999998
+    },
+    "bulk_lossless": {
+      "lossless": true,
+      "bytes_written_by_the_process": 104857600,
+      "bytes_received": 104857600,
+      "seconds": 67.803793953,
+      "mib_per_s": 1.4748437243691357
+    },
+    "bulk_lossy": {
+      "lossless": false,
+      "bytes_written_by_the_process": 104857600,
+      "bytes_received": 1310720,
+      "seconds": 0.966967153,
+      "mib_per_s": 1.292701614653502
+    }
+  },
+  {
+    "where": "remote",
+    "added_delay_each_way_ms": 50,
+    "link_round_trip": {
+      "n": 50,
+      "p50_ms": 101.359,
+      "p90_ms": 101.713,
+      "p99_ms": 102.415,
+      "max_ms": 102.415,
+      "mean_ms": 101.37708
+    },
+    "launches": [
+      {
+        "key": "spike-7e1b5b7a07600d98",
+        "create_ms": 120.968,
+        "create_engine_ms": 13.787,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 13.8
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 13.2
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 714.865,
+        "boot_engine_ms": 606.406,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 606.4
+          },
+          {
+            "name": "prepare",
+            "ms": 5.1
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 18.1
+          },
+          {
+            "name": "unit",
+            "ms": 31.6
+          },
+          {
+            "name": "hypervisor",
+            "ms": 11.8
+          },
+          {
+            "name": "guest_boot",
+            "ms": 501
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 38.2
+          }
+        ],
+        "first_ping_ms": 307.043,
+        "exec_true_ms": 237.441,
+        "total_ms": 1380.453,
+        "step_total_ms": 620.1999999999999
+      },
+      {
+        "key": "spike-5afb8a844e45c3bc",
+        "create_ms": 119.038,
+        "create_engine_ms": 11.342,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.3
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 734.076,
+        "boot_engine_ms": 623.124,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 623.1
+          },
+          {
+            "name": "prepare",
+            "ms": 4.4
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 27.9
+          },
+          {
+            "name": "unit",
+            "ms": 32.2
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.2
+          },
+          {
+            "name": "guest_boot",
+            "ms": 510.2
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 35.7
+          }
+        ],
+        "first_ping_ms": 306.821,
+        "exec_true_ms": 225.256,
+        "total_ms": 1385.339,
+        "step_total_ms": 634.4
+      },
+      {
+        "key": "spike-5399db2010476113",
+        "create_ms": 122.973,
+        "create_engine_ms": 16.215,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 16.2
+          },
+          {
+            "name": "image",
+            "ms": 0.2
+          },
+          {
+            "name": "disks",
+            "ms": 15.8
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 738.693,
+        "boot_engine_ms": 630.109,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 630.1
+          },
+          {
+            "name": "prepare",
+            "ms": 6
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.2
+          },
+          {
+            "name": "network",
+            "ms": 18
+          },
+          {
+            "name": "unit",
+            "ms": 33.1
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.5
+          },
+          {
+            "name": "guest_boot",
+            "ms": 520.6
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 39.2
+          }
+        ],
+        "first_ping_ms": 307.461,
+        "exec_true_ms": 225.105,
+        "total_ms": 1394.361,
+        "step_total_ms": 646.3000000000001
+      },
+      {
+        "key": "spike-0236876a816a9b6b",
+        "create_ms": 118.111,
+        "create_engine_ms": 11.623,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.6
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11.2
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 727.701,
+        "boot_engine_ms": 617.927,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 617.9
+          },
+          {
+            "name": "prepare",
+            "ms": 4.6
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.6
+          },
+          {
+            "name": "unit",
+            "ms": 34.6
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.9
+          },
+          {
+            "name": "guest_boot",
+            "ms": 510.4
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 39.3
+          }
+        ],
+        "first_ping_ms": 306.743,
+        "exec_true_ms": 235.006,
+        "total_ms": 1387.683,
+        "step_total_ms": 629.5
+      },
+      {
+        "key": "spike-d95c26a35749ff37",
+        "create_ms": 118.691,
+        "create_engine_ms": 12.224,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 12.2
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11.8
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 722.123,
+        "boot_engine_ms": 612.831,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 612.8
+          },
+          {
+            "name": "prepare",
+            "ms": 4.8
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 16.3
+          },
+          {
+            "name": "unit",
+            "ms": 32.4
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.1
+          },
+          {
+            "name": "guest_boot",
+            "ms": 510.6
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 35.9
+          }
+        ],
+        "first_ping_ms": 306.224,
+        "exec_true_ms": 235.336,
+        "total_ms": 1382.505,
+        "step_total_ms": 625
+      },
+      {
+        "key": "spike-d4c233ef401c8c00",
+        "create_ms": 118.128,
+        "create_engine_ms": 11.835,
+        "create_steps": [
+          {
+            "name": "total",
+            "ms": 11.8
+          },
+          {
+            "name": "image",
+            "ms": 0.1
+          },
+          {
+            "name": "disks",
+            "ms": 11.5
+          },
+          {
+            "name": "checkout_disk",
+            "ms": 0
+          }
+        ],
+        "boot_ms": 717.358,
+        "boot_engine_ms": 608.922,
+        "boot_steps": [
+          {
+            "name": "total",
+            "ms": 608.9
+          },
+          {
+            "name": "prepare",
+            "ms": 4.5
+          },
+          {
+            "name": "helper_disk",
+            "ms": 0.1
+          },
+          {
+            "name": "network",
+            "ms": 15.2
+          },
+          {
+            "name": "unit",
+            "ms": 34.9
+          },
+          {
+            "name": "hypervisor",
+            "ms": 12.7
+          },
+          {
+            "name": "guest_boot",
+            "ms": 502
+          },
+          {
+            "name": "guest_setup",
+            "ms": 0
+          },
+          {
+            "name": "helper_boot",
+            "ms": 39
+          }
+        ],
+        "first_ping_ms": 307.528,
+        "exec_true_ms": 238.827,
+        "total_ms": 1381.995,
+        "step_total_ms": 620.6999999999999
+      }
+    ],
+    "echo": {
+      "n": 1000,
+      "p50_ms": 102.167,
+      "p90_ms": 102.904,
+      "p99_ms": 104.045,
+      "max_ms": 105.191,
+      "mean_ms": 102.27683400000004
+    },
+    "bulk_lossless": {
+      "lossless": true,
+      "bytes_written_by_the_process": 104857600,
+      "bytes_received": 104857600,
+      "seconds": 165.264737848,
+      "mib_per_s": 0.6050897566059956
+    },
+    "bulk_lossy": {
+      "lossless": false,
+      "bytes_written_by_the_process": 104857600,
+      "bytes_received": 655360,
+      "seconds": 1.289409061,
+      "mib_per_s": 0.484718169667027
+    }
+  }
+]

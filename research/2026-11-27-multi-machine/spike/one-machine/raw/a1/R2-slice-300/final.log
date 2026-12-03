@@ -1,0 +1,34 @@
+== S run-2txa1tf98r
+run        run-2txa1tf98r
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-ticks-480-2txa1tf98r
+state      running
+agent      fake
+mode       standard
+== E run-1f4k6hxhhx
+run        run-1f4k6hxhhx
+status     Waiting
+reason     turn ended without a report
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-1f4k6hxhhx
+state      needs-attention
+agent      claude
+mode       enhanced
+== B run-pmtdqpk7d8
+run        run-pmtdqpk7d8
+status     Completed
+reason     agent exited; results committed
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-ticks-480-pmtdqpk7d8
+state      completed
+agent      fake
+mode       background
+== BA run-vzq1ex2j8g
+run        run-vzq1ex2j8g
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-vzq1ex2j8g
+state      running
+agent      codex
+mode       background

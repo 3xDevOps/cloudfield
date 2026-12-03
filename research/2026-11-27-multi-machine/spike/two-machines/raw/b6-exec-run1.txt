@@ -1,0 +1,18 @@
+=== delay 0 ms each way; link round trip: {"error":"","ms":0.597}
+{"error":"","launch":{"ms":655.909,"vm":"b6e-0-1796274359"}}
+run1 exit=0 ms=187
+run2 exit=0 ms=7
+cat_ms=72
+exit 0 
+=== delay 5 ms each way; link round trip: {"error":"","ms":10.693}
+{"error":"","launch":{"ms":736.554,"vm":"b6e-5-1796274363"}}
+run1 exit=0 ms=729
+run2 exit=0 ms=18
+cat_ms=163
+exit 0 
+=== delay 20 ms each way; link round trip: {"error":"","ms":40.901}
+{"error":"","launch":{"ms":983.373,"vm":"b6e-20-1796274368"}}
+run1 exit=0 ms=2186
+run2 exit=0 ms=223
+cat_ms=421
+exit 0 

@@ -1,0 +1,67 @@
+~/.local/share/opencode
+   04:52:21.578 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/repos
+   04:52:21.578 mkdir = -1 EEXIST (File exists)
+~/.cache/opencode/bin
+   04:52:21.579 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/log
+   04:52:21.579 mkdir = -1 EEXIST (File exists)
+~/.config/opencode
+   04:52:21.579 mkdir = -1 EEXIST (File exists)
+~/.local/state/opencode
+   04:52:21.579 mkdir = -1 EEXIST (File exists)
+~/.local/share/opencode/log/opencode.log
+   04:52:21.856 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 7
+   04:52:23.933 write x1 288 bytes (pid 280319)
+~/.local/share/opencode/opencode.db
+   04:52:21.887 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 8
+   04:52:21.887 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:52:21.887 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+   04:52:21.887 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741) = 0
+~/.local/share/opencode/opencode.db-wal
+   04:52:21.888 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 9
+~/.local/share/opencode/opencode.db-shm
+   04:52:21.888 openat O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC = 10
+   04:52:21.888 fcntl(F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:52:21.888 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:52:21.888 ftruncate(3) = 0
+   04:52:21.888 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_) = 0
+   04:52:21.888 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:52:21.888 write x8 8 bytes (pid 280313)
+   04:52:21.888 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.889 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.896 fcntl(F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:52:21.896 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_) = 0
+   04:52:21.897 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.897 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.898 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.898 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.898 fcntl(F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+   04:52:21.898 fcntl(F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_) = 0
+~/.local/state/opencode/locks
+   04:52:22.032 mkdir = -1 EEXIST (File exists)
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock
+   04:52:22.035 mkdir = 0
+   04:52:22.942 unlinkat = -1 EISDIR (Is a directory)
+   04:52:22.943 unlinkat = 0
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/heartbeat
+   04:52:22.338 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 11
+   04:52:22.338 ftruncate(0) = 0
+   04:52:22.943 unlinkat = 0
+~/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json
+   04:52:22.339 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 11
+   04:52:22.339 write x1 150 bytes (pid 280319)
+   04:52:22.339 ftruncate(150) = 0
+   04:52:22.339 close
+   04:52:22.943 unlinkat = 0

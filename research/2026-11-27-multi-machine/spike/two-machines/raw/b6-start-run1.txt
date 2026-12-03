@@ -1,0 +1,22 @@
+=== delay 5 ms each way; link round trip: {"error":"","ms":10.778}
+{"error":"","launch":{"ms":755.007,"vm":"b6c-cold-5-1796274291"}}
+--- cold agent start, one turn
+{"start":{"n":1,"p50_ms":788.897,"p90_ms":788.897,"p99_ms":788.897,"max_ms":788.897,"mean_ms":788.897},"total":{"n":1,"p50_ms":1326.433,"p90_ms":1326.433,"p99_ms":1326.433,"max_ms":1326.433,"mean_ms":1326.433},"turn":{"n":1,"p50_ms":537.536,"p90_ms":537.536,"p99_ms":537.536,"max_ms":537.536,"mean_ms":537.536},"turns":1,"vm":"b6c-cold-5-1796274291"}
+{"error":"","launch":{"ms":745.127,"vm":"b6c-read-5-1796274293"}}
+--- cold read of the agent binary from the home
+-rwxr-xr-x 1 root root 17241293 Dec  3 05:04 /root/.local/bin/acp-mock
+read_ms=322
+exit 0 
+--- turns with the binary cached
+{"start":{"n":5,"p50_ms":104.922,"p90_ms":133.152,"p99_ms":133.152,"max_ms":133.152,"mean_ms":97.80799999999999},"total":{"n":5,"p50_ms":588.763,"p90_ms":629.738,"p99_ms":629.738,"max_ms":629.738,"mean_ms":599.2348},"turn":{"n":5,"p50_ms":504.142,"p90_ms":518.991,"p99_ms":518.991,"max_ms":518.991,"mean_ms":501.4268},"turns":5,"vm":"b6c-read-5-1796274293"}
+=== delay 20 ms each way; link round trip: {"error":"","ms":41.025}
+{"error":"","launch":{"ms":991.588,"vm":"b6c-cold-20-1796274301"}}
+--- cold agent start, one turn
+error: guest: spawn agent-69409183fbe877b4: start /root/.local/bin/acp-mock: the program did not start within 10s
+{"error":"","launch":{"ms":985.249,"vm":"b6c-read-20-1796274312"}}
+--- cold read of the agent binary from the home
+-rwxr-xr-x 1 root root 17241293 Dec  3 05:05 /root/.local/bin/acp-mock
+read_ms=952
+exit 0 
+--- turns with the binary cached
+error: guest: spawn agent-cb31633b146a45b0: start /root/.local/bin/acp-mock: the program did not start within 10s

@@ -1,0 +1,7 @@
+run        run-pyk20vjmeh
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-pyk20vjmeh
+state      running
+agent      codex
+mode       background

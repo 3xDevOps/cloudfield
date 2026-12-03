@@ -1,0 +1,23 @@
+1796277961.402 platform.claude.com POST /v1/oauth/token token 1 for refresh token test-refresh, held 3.0 s
+1796277963.090 api.anthropic.com GET /api/claude_cli/bootstrap?entrypoint=sdk-cli&model=claude-opus-5-5 -> 404
+1796277963.090 api.anthropic.com GET /api/directory/server-urls -> 404
+1796277963.359 api.anthropic.com GET /api/claude_cli/bootstrap?entrypoint=sdk-cli&model=claude-opus-5-5 -> 404
+1796277963.360 api.anthropic.com GET /api/directory/server-urls -> 404
+1796277964.402 platform.claude.com POST /v1/oauth/token token 1: cut, closed without an answer
+1796277964.428 api.anthropic.com POST /api/eval/sdk-zAZezfDKGoZuXXKe -> 404
+1796277964.428 api.anthropic.com GET /api/oauth/profile -> 404
+1796277964.448 platform.claude.com POST /v1/oauth/token token 2 for refresh token test-refresh, held 3.0 s
+1796277966.399 api.anthropic.com POST /api/eval/sdk-zAZezfDKGoZuXXKe -> 404
+1796277967.448 platform.claude.com POST /v1/oauth/token -> 200
+1796277967.452 api.anthropic.com GET /api/oauth/profile -> 404
+1796277967.512 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796277967.520 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796277968.107 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796277968.204 api.anthropic.com GET /api/oauth/profile -> 404
+1796277968.225 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796277968.389 api.anthropic.com POST /api/eval/sdk-zAZezfDKGoZuXXKe -> 404
+1796277968.411 api.anthropic.com GET /api/oauth/profile -> 404
+1796277968.519 api.anthropic.com GET /api/claude_cli/bootstrap?entrypoint=sdk-cli&model=claude-opus-5-5 -> 404
+1796277968.520 api.anthropic.com GET /api/directory/server-urls -> 404
+1796277968.614 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796277968.621 api.anthropic.com POST /api/event_logging/v2/batch -> 404

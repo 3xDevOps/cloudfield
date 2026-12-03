@@ -1,0 +1,29 @@
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+b851ba6583bad423f3da6bad82e5bc86f9d153bc
+total 134412
+-rwxr-xr-x 1 root root 17241293 Dec  3 02:57 acp-mock
+-rwxr-xr-x 1 root root 40652717 Dec  3 02:57 aether
+-rwxr-xr-x 1 root root 79737898 Dec  3 02:57 aether-server
+docker run --rm \
+	-v '/var/lib/aether/build/cloudfield/images/kernel':/src:ro -v '/var/lib/aether/build/cloudfield/dist':/out -v '/var/lib/aether/build/kernel-cache':/cache \
+	-e KERNEL_CACHE=/cache debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 sh -euc '\
+	printf "Types: deb\nURIs: http://snapshot.debian.org/archive/debian/20261110T000000Z\nSuites: trixie\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\nCheck-Valid-Until: no\n" \
+		> /etc/apt/sources.list.d/debian.sources; \
+	apt-get update -qq; \
+	DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends bc bison ca-certificates curl flex gcc libc6-dev libelf-dev make xz-utils >/dev/null; \
+	sh /src/build.sh /out/aether-vmlinux-x86_64; \
+	chown 0:0 /out/aether-vmlinux-x86_64 /cache/*'
+Unable to find image 'debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2' locally
+Digest: sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+built dist/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  dist/aether-vmlinux-x86_64
+BUILD-DONE
