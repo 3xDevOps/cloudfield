@@ -306,7 +306,12 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "update it") {
 		t.Fatalf("old protocol hello = %v", err)
 	}
-	_, err = pc.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.Version, MinProtocol: hostproto.Version + 1})
+	other, _ := e.joinHost(t)
+	newer, err := openControl(t, e.linkHost(t, other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = newer.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.Version, MinProtocol: hostproto.Version + 1})
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "update the server") {
 		t.Fatalf("hello needing a newer server = %v", err)
 	}
@@ -447,6 +452,9 @@ func TestHelloWithoutRelease(t *testing.T) {
 	}
 	if _, err = pc.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.Version}); err != nil {
 		t.Fatalf("hello without a release: %v", err)
+	}
+	if _, err = pc.Hello(context.Background(), &hostpb.HelloRequest{Protocol: hostproto.Version}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a second hello on one connection = %v; want refused", err)
 	}
 	if st := e.srv.hosts.State(h.ID); st.Link != protocol.HostLinkConnected || st.NeedsUpdate {
 		t.Fatalf("state = %+v", st)

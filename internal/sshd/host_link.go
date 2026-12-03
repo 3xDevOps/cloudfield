@@ -192,6 +192,7 @@ type primaryService struct {
 	id    domain.HostID
 	conn  *hostConn
 	hello atomic.Bool
+	asked atomic.Bool
 }
 
 var errNoHello = status.Error(codes.FailedPrecondition, "say Hello first")
@@ -222,6 +223,9 @@ func (p *primaryService) refuse(err error) error {
 }
 
 func (p *primaryService) Hello(ctx context.Context, req *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
+	if p.asked.Swap(true) {
+		return nil, status.Error(codes.FailedPrecondition, "Hello is answered once per connection")
+	}
 	if err := hostproto.CheckVersion(int(req.GetProtocol())); err != nil {
 		return nil, p.refuse(err)
 	}
