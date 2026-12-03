@@ -11,7 +11,7 @@
 
 [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Docs](docs/) · [Contributing](CONTRIBUTING.md)
 
-![Cloudfield demo: launch a session from the Board, answer the agent's permission question, watch it edit a file, read the result](https://raw.githubusercontent.com/3xDevOps/cloudfield/5b3289279f1048481ac108ed6da6641427eb5bef/demo.gif)
+![Cloudfield demo: launch a session from the Board, watch the agent read and edit a file, allow it to run npm test, read the result](https://raw.githubusercontent.com/3xDevOps/cloudfield/313d7c52c62cce17f5a4878886fd7449c82a5506/demo.gif)
 
 </div>
 
