@@ -149,17 +149,28 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 		if err == nil || errors.Is(err, errInterrupted) || errors.As(err, &rpc) {
 			return signInEnded(out, agent, id, &login, err)
 		}
-		if _, werr := fmt.Fprintf(errOut, "%v\nasking for its result on a new connection for up to %v; Ctrl-C stops asking\n", mayStillRun(err, agent, id), signInAskAgainLimit); werr != nil {
+		if _, werr := fmt.Fprintf(errOut, "%v\nthe connection went before the result of login %s arrived; asking for it on a new connection for up to %v; Ctrl-C stops asking\nreturn to the sign-in with: %s\n", err, id, signInAskAgainLimit, attachCommand(agent, id)); werr != nil {
 			return werr
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), signInAskAgainLimit)
 		defer cancel()
 		again := interruptibly(func() error {
-			fresh, derr := redial(ctx)
-			if derr != nil {
-				return derr
+			// An edge link's dial waits on a file lock that ignores ctx.
+			asked := make(chan error, 1)
+			go func() {
+				fresh, derr := redial(ctx)
+				if derr != nil {
+					asked <- derr
+					return
+				}
+				asked <- fresh.Call(protocol.MethodAgentLoginResult, params, &login)
+			}()
+			select {
+			case aerr := <-asked:
+				return aerr
+			case <-ctx.Done():
+				return ctx.Err()
 			}
-			return fresh.Call(protocol.MethodAgentLoginResult, params, &login)
 		})
 		if again == nil {
 			return signInEnded(out, agent, id, &login, nil)

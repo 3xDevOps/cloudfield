@@ -430,12 +430,13 @@ which can be minutes after its terminal opened, is stopped. Closing
 your terminal does not end it: `cloudfield agent login claude --attach
 <login-id>` returns to it, or, for 10 minutes after it ended, prints how it
 ended. When the connection is lost while the CLI waits for that outcome, the
-CLI prints the `--attach` command, then asks once more on a new connection to
-the same server for up to 30 seconds: a sign-in that has ended prints the login
-it added; one still running does not answer, and the error names both failures
-and the `--attach` command again. The server keeps a running
-sign-in and its outcome in memory: after a server restart, run `cloudfield
-agent logins` and, if the login is not listed, add it again.
+CLI says so and prints the `--attach` command, then asks once more on a new
+connection to the same server for up to 30 seconds, the dial included: a
+sign-in that has ended prints how it ended; one still running does not answer,
+and the error names both failures, says the sign-in may still be running, and
+gives the `--attach` command again. The server keeps a running sign-in and its
+outcome in memory: after a server restart, run `cloudfield agent logins` and,
+if the login is not listed, add it again.
 
 ### Manage logins
 

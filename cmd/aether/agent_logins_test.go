@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
 func TestPrintLoginsInPriorityOrder(t *testing.T) {
@@ -439,7 +441,7 @@ func TestFollowSignInAsksAgainOnANewConnectionAfterALostOne(t *testing.T) {
 		t.Errorf("agent.login.result params = %s", got)
 	}
 	if got, want := errOut.String(), "cli: terminal: EOF\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"+
-		askingAgain+"asking for its result on a new connection for up to 30s; Ctrl-C stops asking\n"; got != want {
+		askingAgain("30s"); got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
 }
@@ -473,11 +475,44 @@ func TestFollowSignInNamesTheAttachCommandWhileASignInRuns(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("followSignIn waited past its limit for a sign-in still running")
 	}
-	if got := errOut.String(); !strings.HasSuffix(got, askingAgain+"asking for its result on a new connection for up to 50ms; Ctrl-C stops asking\n") {
+	if got := errOut.String(); !strings.HasSuffix(got, askingAgain("50ms")) {
 		t.Errorf("stderr = %q; want the --attach command before asking again", got)
 	}
 	if err := running.Call(protocol.MethodAgentLoginResult, nil, nil); err == nil || dialed.Load() != 1 || out.Len() != 0 {
 		t.Errorf("new connection after the limit: call = %v, dialed %d, stdout %q; want it closed after one dial and nothing added", err, dialed.Load(), out.String())
+	}
+}
+
+// TestFollowSignInStopsAskingAgainAtTheLimitWhileTheDialHangs is a new
+// connection that blocks before a socket opens, as on an edge link whose
+// lock another client holds: the limit still ends the asking.
+func TestFollowSignInStopsAskingAgainAtTheLimitWhileTheDialHangs(t *testing.T) {
+	old := signInAskAgainLimit
+	signInAskAgainLimit = 50 * time.Millisecond
+	t.Cleanup(func() { signInAskAgainLimit = old })
+	var dialed atomic.Int32
+	redial := redialTo(silentControl(t), &dialed)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hung := func(ctx context.Context) (*protocol.Client, error) {
+		<-release
+		return redial(ctx)
+	}
+	var out, errOut bytes.Buffer
+	lost := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
+		return nil, protocol.TerminalResponse{}, errors.New("cli: terminal: EOF")
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", lost, hung)
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.HasPrefix(err.Error(), "protocol: read response: EOF; asking again on a new connection: no result after 50ms\n") {
+			t.Errorf("followSignIn = %v; want both failures at the limit", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("followSignIn waited past its limit on a dial that hangs")
 	}
 }
 
@@ -503,7 +538,8 @@ func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
 // TestRedialerDialsTheServerTheSignInOpenedOn is a sign-in on one server
 // while another shell links to another: asking again goes to the first.
 func TestRedialerDialsTheServerTheSignInOpenedOn(t *testing.T) {
-	unlinked(t)
+	home := testhome.Isolate(t)
+	t.Setenv("SSH_AUTH_SOCK", filepath.Join(home, "no-agent.sock"))
 	opened, relinked := closedAddr(t), closedAddr(t)
 	if err := cli.Save(cli.Config{Addr: relinked}); err != nil {
 		t.Fatal(err)
@@ -546,9 +582,14 @@ func redialTo(fresh *protocol.Client, dialed *atomic.Int32) func(context.Context
 	}
 }
 
-const askingAgain = "protocol: read response: EOF\n" +
-	"the sign-in of login lgn-test1 may still be running on the server; return to it with:\n" +
-	"  cloudfield agent login claude --attach lgn-test1\n"
+// askingAgain is what the CLI prints before it asks for lgn-test1's
+// result on a new connection: it does not know yet whether the sign-in
+// ended, so it names the --attach command without claiming either.
+func askingAgain(limit string) string {
+	return "protocol: read response: EOF\n" +
+		"the connection went before the result of login lgn-test1 arrived; asking for it on a new connection for up to " + limit + "; Ctrl-C stops asking\n" +
+		"return to the sign-in with: cloudfield agent login claude --attach lgn-test1\n"
+}
 
 // closedAddr is a local address nothing listens on.
 func closedAddr(t *testing.T) string {
