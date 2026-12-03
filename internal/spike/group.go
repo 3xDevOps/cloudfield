@@ -183,6 +183,10 @@ func FreezeGroupMain(args []string) error {
 func installTimer(dir, self string) error {
 	timer := fmt.Sprintf("[Unit]\nDescription=spike: freeze the VMs' group when the host agent stops answering\n\n[Timer]\nOnActiveSec=%ds\nAccuracySec=50ms\n", int(grace.Seconds()))
 	service := fmt.Sprintf("[Unit]\nDescription=spike: freeze the VMs' group\n\n[Service]\nType=oneshot\nExecStart=%s freeze-group --dir %s\n", self, dir)
+	// A daemon-reload re-arms the timer from now, so only when the files change.
+	if old, err := os.ReadFile("/run/systemd/system/" + freezeUnit + ".service"); err == nil && string(old) == service {
+		return nil
+	}
 	if err := os.WriteFile("/run/systemd/system/"+freezeUnit+".timer", []byte(timer), 0o644); err != nil {
 		return err
 	}

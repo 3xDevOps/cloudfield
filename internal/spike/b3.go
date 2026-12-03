@@ -202,7 +202,11 @@ func (d *daemon) b3Run(ctx context.Context, op, mode string, point float64, cutF
 		}
 		switch op {
 		case "create":
+			// A create cut short can leave the VM's directory with no
+			// record: list does not show it, and a create of the same key
+			// fails with "already exists". Destroy removes it.
 			if info == nil {
+				again("destroy")
 				again("create")
 			}
 		case "boot":
