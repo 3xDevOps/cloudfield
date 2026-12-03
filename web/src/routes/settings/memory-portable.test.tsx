@@ -240,7 +240,7 @@ describe('import', () => {
     await waitFor(() => expect(memberImport).toHaveBeenCalledTimes(3))
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' }).hasAttribute('disabled')).toBe(true)
     again.reject(new Error('member.import: the server is shutting down'))
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('the server is shutting down')
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('the server is shutting down')
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' }).hasAttribute('disabled')).toBe(true)
     expect(memberImport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
   })
@@ -329,9 +329,27 @@ describe('import', () => {
     expect(memberImport).not.toHaveBeenCalled()
   })
 
+  it('offers Preview again when the server is busy, and shows a lost write as it is', async () => {
+    let calls = 0
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => {
+      calls++
+      if (calls === 1) throw new ApiError(503, 'member.import: member import capacity is busy; retry later', -32010)
+      if (!p.dry_run && calls === 3) throw new TypeError('Failed to fetch')
+      return preview([item({})])
+    })
+    const { dialog } = await pick(memberImport)
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('member import capacity is busy; retry later')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview again' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Failed to fetch')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
+    expect(await screen.findByRole('dialog', { name: 'Imported' })).toBeDefined()
+    expect(memberImport.mock.calls.filter(([p]) => !p.dry_run)).toEqual([[expect.objectContaining({ plan: 'plan-1' })], [expect.objectContaining({ plan: 'plan-1' })]])
+  })
+
   it('shows a refused file’s real error and offers only Close', async () => {
     const refused = vi.fn(async () => {
-      throw new Error('member.import: not a Cloudfield export file: its format is not "cloudfield-export"')
+      throw new ApiError(400, 'member.import: not a Cloudfield export file: its format is not "cloudfield-export"', -32602)
     })
     const { dialog } = await pick(refused)
     expect((await within(dialog).findByRole('alert')).textContent).toBe('not a Cloudfield export file: its format is not "cloudfield-export"')
@@ -341,13 +359,19 @@ describe('import', () => {
 })
 
 describe('visible', () => {
-  // The first two cases are the CLI's, from cmd/aether/control_char_output_test.go and cmd/aether/import_test.go.
+  // The CLI's cases: TestImportPreviewShowsInvisibleCharacters in cmd/aether/import_test.go, then printable's in control_char_output_test.go.
   it.each([
+    ['Use tabs.', 'Use tabs.'],
+    ['café naïve', 'café naïve'],
+    ['é and \u{1F600}', 'é and \u{1F600}'],
+    ['Use tabs.\u{1F600}︀\u{E0100}\u{E01EF}', 'Use tabs.\u{1F600}\\ufe00\\U000e0100\\U000e01ef'],
+    ['❤️', '❤\\ufe0f'],
+    ['a‮b​c\u{E0041}', 'a\\u202eb\\u200bc\\U000e0041'],
+    ['line para end', 'line\\u2028para\\u2029end'],
+    ['a͏bᅟᅠㅤﾠ឴', 'a\\u034fb\\u115f\\u1160\\u3164\\uffa0\\u17b4'],
+    ['blank⠀here', 'blank\\u2800here'],
+    ['bell\x07', 'bell '],
     ['a\x1bb\x07\x7fc\u009bd', 'a b  c d'],
-    ['Use bun in web/.\x1b[2J ‮gnp.', 'Use bun in web/. [2J \\u202egnp.'],
-    ['line\nbreak\ttab', 'line break tab'],
-    ['soft­hyphen, zero​width, tag\u{e0041}', 'soft\\u00adhyphen, zero\\u200bwidth, tag\\ue0041'],
-    ['plain “quotes” and ü', 'plain “quotes” and ü'],
   ])('%j shows as %j', (text, want) => {
     expect(visible(text)).toBe(want)
   })

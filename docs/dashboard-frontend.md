@@ -8137,7 +8137,12 @@ spaces, format characters as `\u` escapes. **Import** sends the same call
 without `dry_run` and with the preview's `plan`, and locks the selects and
 **Cancel** until it answers; a `-32003` refusal shows the server's message
 and **Preview again**, and **Import** stays off until the new dry run
-answers. A refused file, or one with nothing new, shows only **Close**.
+answers. A dry run the server answers with a 5xx, such as `member import
+capacity is busy; retry later`, or that loses its connection offers
+**Preview again** too; a failed write shows its error as it is, and
+**Import** sends the same `plan` again, which the server refuses if the
+first write landed. A refused file, or one with nothing new, shows only
+**Close**.
 After the write the dialog lists what was added, with **Pin for me** on an
 added note the file had pinned for its exporter, and the preferences
 reload. The file stays in the dialog's own state: never in the store, local

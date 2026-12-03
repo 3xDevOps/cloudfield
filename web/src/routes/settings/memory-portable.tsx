@@ -40,9 +40,12 @@ function today(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** A string from a file or the server as the CLI's visible() shows it: control characters as spaces, format characters such as bidi overrides as escapes. */
+/** A string from a file or the server as the CLI's visible() shows it: control characters as spaces, every code point a screen draws as nothing as an escape. Default_Ignorable_Code_Point with Cf is the CLI's Cf, variation selectors and Other_Default_Ignorable_Code_Point. */
 export function visible(text: string): string {
-  return text.replace(/\p{Cc}/gu, ' ').replace(/\p{Cf}/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
+  return text.replace(/\p{Cc}/gu, ' ').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}⠀]/gu, (c) => {
+    const n = c.codePointAt(0)!
+    return n > 0xffff ? `\\U${n.toString(16).padStart(8, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`
+  })
 }
 
 function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
@@ -273,7 +276,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   const [preview, setPreview] = useState<{ asked: Record<string, string>; attempt: number; result: MemberImportResult } | null>(null)
   const [done, setDone] = useState<MemberImportResult | null>(null)
   const [pinned, setPinned] = useState<ReadonlyMap<string, 'pending' | 'done'>>(new Map())
-  const [error, setError] = useState<{ text: string; stale?: boolean } | null>(null)
+  const [error, setError] = useState<{ text: string; stale?: boolean; again?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [rows, setRows] = useState<Record<string, number>>({})
   const [names, setNames] = useState(page)
@@ -305,7 +308,8 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace)).map((it) => it.workspace!)
         setUnmatched((current) => [...new Set([...(current ?? []), ...missed])])
       },
-      (err: unknown) => live && setError({ text: errorSentence(err) }),
+      // A busy server or a lost connection may answer a second try; a refused file will not.
+      (err: unknown) => live && setError({ text: errorSentence(err), again: !(err instanceof ApiError) || err.status >= 500 }),
     )
     return () => {
       live = false
@@ -445,7 +449,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           <Callout
             tone="failed"
             role="alert"
-            actions={error.stale ? <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Preview again</Button> : undefined}
+            actions={error.stale || error.again ? <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Preview again</Button> : undefined}
           >
             {error.text}
           </Callout>
