@@ -651,7 +651,7 @@ you. Each text below drops ` on <date>` when the operator set none.
   in <client name> and select Revoke on this row.` (for a retired address,
   `This connector no longer works. Add it again in <client name> at this
   URL, then remove the old connector in <client name> and select Revoke on
-  this row.`), then `Its page asks for a code; run aether mcp code to get
+  this row.`), then `Its page asks for a code; run cloudfield mcp code to get
   one.` where that applies, `Its consent page is where you choose its
   scopes.` and the URL with a copy button. With none it is `It keeps working
   until the address is retired. Ask this server’s admin where to add it

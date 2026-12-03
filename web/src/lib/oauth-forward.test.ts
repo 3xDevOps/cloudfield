@@ -82,11 +82,11 @@ describe('OAuth callback forwarding', () => {
 
     expect(remoteOAuthInstructions('run:r1', uri)).toEqual({
       port: 1455,
-      command: 'aether forward run:r1 1455',
+      command: 'cloudfield forward run:r1 1455',
     })
     expect(remoteOAuthInstructions('terminal', uri)).toEqual({
       port: 1455,
-      command: 'aether forward terminal 1455',
+      command: 'cloudfield forward terminal 1455',
     })
     expect(remoteOAuthInstructions('terminal', 'https://example.com/docs')).toBeNull()
   })
