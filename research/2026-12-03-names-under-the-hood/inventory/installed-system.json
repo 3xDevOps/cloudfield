@@ -1,0 +1,479 @@
+[
+  {
+    "name": "aether, aether-server (binary file names), with cloudfield / cloudfield-server symlinks",
+    "kind": "binary",
+    "members": ["aether", "aether-server", "cloudfield (symlink)", "cloudfield-server (symlink)"],
+    "defined_at": ["Makefile:210-211 (go build of ./cmd/aether-server ./cmd/aether into dist/)", "scripts/install.sh:705 (for name in aether-server aether)", "scripts/install.sh:720 (pairs aether:cloudfield aether-server:cloudfield-server)", "internal/serverunit/serverunit.go:14 (Name = \"aether-server\")", "internal/serversetup/unit.go:75 (ExecStart=/usr/local/bin/aether-server)"],
+    "written_by": ["scripts/install.sh:705-728 (files and relative symlinks)", "internal/selfupdate Symlink/UpdateBinaries on update (cmd/aether-server/update.go, internal/serverupdate/apply.go:364,384)"],
+    "readers": [
+      {"program": "systemd (ExecStart path in the installed unit)", "evidence": "internal/serversetup/unit.go:75; the unit text was written by a real `aether-server install` run in a throwaway container: evidence/installed/server-install-in-container.txt", "can_follow_a_rename": "no for an already written unit file: it names /usr/local/bin/aether-server; install rewrites it, but a host that has not rerun install keeps the old path"},
+      {"program": "the updater, which replaces the files by name and looks for the sibling binary", "evidence": "internal/serverupdate/apply.go:364,384 (selfupdate.Beside(p.Self, \"aether\"), UpdateBinaries(..., \"aether-server\", \"aether\"))", "can_follow_a_rename": "yes in new releases; an old released updater downloads and replaces by the old asset names (not verified against the release feed)"},
+      {"program": "the CLI's own PATH lookups (cmd/aether/update.go:412 exec.LookPath(\"aether\"), internal/cli/edgessh.go:100)", "evidence": "cmd/aether/update.go:412, internal/cli/edgessh.go:100", "can_follow_a_rename": "yes, it is code on main"},
+      {"program": "a person's scripts, shell aliases, ssh-config ProxyCommand, desktop launcher", "evidence": "the ProxyCommand written by `aether ssh-config` holds the absolute path of the running binary (evidence/installed/client-ssh-config-run.txt shows the command ran; the file text was read in the run and has ProxyCommand <path>/aether ssh --stdio)", "can_follow_a_rename": "no for files already written into ~/.ssh/aether_config"}
+    ],
+    "already_has_cloudfield_twin": "yes: symlinks cloudfield and cloudfield-server beside the files, made by scripts/install.sh:720-728 and the updater; docs/install.md:43-44. The files keep the old name.",
+    "where_a_person_meets_it": "`ls -l /usr/local/bin` after install shows aether and aether-server as the real files; `ps` shows `aether-server serve ...` (evidence/installed/host-ps-private-server.txt); `which aether`; error lines begin `aether:` (cmd/aether/main.go:27); `aether-server dev (unknown) serving SSH on ...` banner (cmd/aether-server/main.go:502).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: shell aliases, cron jobs, systemd drop-ins, monitoring on process name `aether-server`. docs/install.md:46 tells people `journalctl -u` and `systemctl enable` take aether-server.",
+    "notes": "The running binary replaces itself on update, so a rename of the file must keep the old name as a link for hosts whose unit still says /usr/local/bin/aether-server. cmd/aether-server/main.go:63 dispatches on argv[0] basename, so name-dependent behavior exists. Process comm name is the binary name (ps comm shows aether-server inside sessions too)."
+  },
+  {
+    "name": "aether-server.service (and cloudfield-server.service alias)",
+    "kind": "unit",
+    "defined_at": ["internal/serverunit/serverunit.go:14 Name", "internal/serverunit/serverunit.go:20 Alias = cloudfield-server.service", "internal/serversetup/unit.go:16 UnitPath", "packaging/systemd/aether-server.service"],
+    "written_by": ["aether-server install / setup (cmd/aether-server/install.go:266 linkUnitAlias; internal/serversetup/install.go:30 Install)"],
+    "readers": [
+      {"program": "systemd, systemctl, journalctl", "evidence": "internal/serversetup/unit.go:19-22 ActivateCommand / RestartCommand use ServiceName; run in container: wrote /etc/systemd/system/aether-server.service and symlink cloudfield-server.service -> aether-server.service (evidence/installed/server-install-in-container.txt)", "can_follow_a_rename": "no for the unit file name on hosts already enabled: the WantedBy symlink in multi-user.target.wants carries the file name; systemctl enable refuses an alias (docs/install.md:46)"},
+      {"program": "the server's own update path (restarts the service by name)", "evidence": "internal/serversetup/unit.go:22 RestartCommand; cmd/aether-server/update.go:97 compares unit ExecStart binary", "can_follow_a_rename": "yes on main"}
+    ],
+    "already_has_cloudfield_twin": "alias symlink cloudfield-server.service (internal/serverunit/serverunit.go:20; created in the throwaway-container run). systemctl restart/status take it; enable and journalctl -u do not (docs/install.md:46).",
+    "where_a_person_meets_it": "`systemctl status aether-server`, `journalctl -u aether-server`, `systemctl enable --now aether-server` printed by install (evidence/installed/server-install-in-container.txt step 2).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: monitoring and alerts on the unit name, backup scripts that stop the unit, drop-ins in /etc/systemd/system/aether-server.service.d/. docs/install.md:46 documents the aliasing and the journalctl limit.",
+    "notes": "A systemd alias cannot be enabled, so renaming means a new real unit file plus an aether-server.service alias, a daemon-reload and re-enable; drop-in directories are keyed by unit name and would be orphaned. Unit text also holds prose names: Description=Aether agent development server, Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/install.md (internal/serversetup/unit.go:44-45), pinned byte for byte to packaging/systemd/aether-server.service by a test (unit.go:39)."
+  },
+  {
+    "name": "aether.slice",
+    "kind": "unit",
+    "defined_at": ["internal/serversetup/unit.go:18 sliceFile", "packaging/systemd/aether.slice", "docs/install.md:620,637,652,679-681"],
+    "written_by": ["aether-server install (written in the throwaway-container run: /etc/systemd/system/aether.slice)"],
+    "readers": [
+      {"program": "systemd and Docker (Docker is told to put session containers in this cgroup parent)", "evidence": "docs/install.md:620 says session containers run under aether.slice; the cgroup-parent flag itself was not located in code by me", "can_follow_a_rename": "unknown: the Docker daemon's cgroup parent setting is in the host's Docker configuration or the server's container config; not verified"},
+      {"program": "a person: systemctl status/edit, cat /sys/fs/cgroup/aether.slice/cpu.weight", "evidence": "docs/install.md:652,679-681 (documented commands)", "can_follow_a_rename": "no for people's habits; systemctl edit drop-ins are keyed by slice name"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`systemctl status aether.slice`, `systemd-cgls --unit aether.slice` (docs/install.md:679-680); Description=Aether session containers.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: monitoring of cgroup aether.slice, drop-ins from `systemctl edit aether.slice` (docs/install.md:652 tells people to do this, so drop-ins exist on real hosts).",
+    "notes": "A drop-in at /etc/systemd/system/aether.slice.d/ is the documented way to change weights; a rename leaves it dangling unless migrated."
+  },
+  {
+    "name": "/etc/aether/server.conf",
+    "kind": "file",
+    "defined_at": ["internal/serversetup/config.go:21 DefaultConfigPath", "internal/serversetup/unit.go:75 (--config in ExecStart)"],
+    "written_by": ["aether-server install/setup/config set (written in the throwaway-container run, keys addr and data-dir)"],
+    "readers": [
+      {"program": "aether-server serve --config (named in the unit's ExecStart)", "evidence": "internal/serversetup/unit.go:75; container run output shows the file with header '# Options for the aether-server service.' (evidence/installed/server-install-in-container.txt)", "can_follow_a_rename": "no for hosts whose installed unit has the path in ExecStart; yes only if the server keeps reading the old path as a fallback"},
+      {"program": "a person editing it, `aether-server config edit|path|set`", "evidence": "cmd/aether-server/config.go:23,48; docs/install.md:519,584", "can_follow_a_rename": "yes for the command, no for habit and backups"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`cloudfield-server config path` prints it; install output and docs/install.md:519 show it; the file's own header says `aether-server service` and `systemctl restart aether-server`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: config management (Ansible/Chef) templates and backup lists naming /etc/aether.",
+    "notes": "Operator-owned: updates never rewrite it (docs/install.md:584). Holds data-dir = /var/lib/aether, so its content also pins the data directory name."
+  },
+  {
+    "name": "/etc/aether/aether-server.env",
+    "kind": "file",
+    "defined_at": ["internal/serversetup/unit.go:80 EnvironmentFile=-/etc/aether/aether-server.env", "packaging/systemd/aether-server.service:38", "docs/install.md:608,1180"],
+    "written_by": ["a person (docs/install.md:608 tells them to create it for API keys); not created by install (not present in the container run listing)"],
+    "readers": [
+      {"program": "systemd (EnvironmentFile in the installed unit)", "evidence": "internal/serversetup/unit.go:80", "can_follow_a_rename": "no for already written unit files; yes if a new unit lists both paths"}
+    ],
+    "already_has_cloudfield_twin": "none. docs/install.md:48 says variables in this file keep the old names.",
+    "where_a_person_meets_it": "docs/install.md:608 and :1180 tell the person to put API keys there and restart the server.",
+    "class_guess": "a",
+    "third_party_tooling": "documented by us: docs/install.md:608 and :1180 tell people to create it; secrets managers or config management plausibly write it (not verified).",
+    "notes": "Created by hand, so no code can migrate it without reading a person's secrets file; a read fallback in the unit (second EnvironmentFile line) is the only non-destructive path. Its AETHER_* variable names are separate records."
+  },
+  {
+    "name": "/var/lib/aether (data directory, StateDirectory=aether)",
+    "kind": "path",
+    "defined_at": ["internal/serversetup/unit.go:33 ServiceDefaults data-dir", "internal/serversetup/unit.go:82 StateDirectory=aether", "docs/install.md (data directory)"],
+    "written_by": ["systemd creates it from StateDirectory=; aether-server install seeds data-dir = /var/lib/aether into /etc/aether/server.conf"],
+    "readers": [
+      {"program": "aether-server serve (--data-dir), scheduler, store, git engine, runtime mounts", "evidence": "private run with --data-dir under /tmp: evidence/installed/datadir-find.txt (names inside: aether.db, checkouts, coord, homes, home-caches, repos, runtime/bin, scheduler, scratch, sign, signing-keys, ssh, transcripts, push, mirrors, evidence)", "can_follow_a_rename": "no without moving data: bind mounts from here are recorded in running containers (evidence/installed/docker-mounts.txt shows <data>/... sources) and in rows/records inside the data; systemd StateDirectory owns the directory and mode"},
+      {"program": "backup scripts, disk monitors, docs", "evidence": "not verified; docs/install.md describes filesystem requirements for the data dir (lines 103-121)", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`cloudfield-server config show` / `du -sh /var/lib/aether`; docs/install.md data-directory sections; a bind-mount source path in `docker inspect`.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: backup jobs, restic/rsync scripts, disk alerts naming /var/lib/aether.",
+    "notes": "Running containers hold bind mounts with this path in their config (Docker cannot change a mount of a running container), the DB (aether.db) and checkout records contain absolute paths (not verified in the DB), and git worktrees have absolute paths in .git files. Moving it means draining sessions. The private run used a different data dir, so the literal /var/lib/aether was observed only as the default written by install."
+  },
+  {
+    "name": "aether.db (+ -shm, -wal)",
+    "kind": "file",
+    "defined_at": ["internal/server/server.go:739 StorePath", "internal/disk/disk.go:86 databaseFile"],
+    "written_by": ["aether-server serve (store.Open)"],
+    "readers": [
+      {"program": "aether-server, aether-server member|edge|... admin subcommands", "evidence": "cmd/aether-server/edge.go:338,364,622 and member.go:31 open server.StorePath(dataDir)", "can_follow_a_rename": "yes if every opener uses StorePath and the disk package; the file is held open with WAL files by a running server"},
+      {"program": "disk accounting", "evidence": "internal/disk/disk.go:86", "can_follow_a_rename": "yes on main"},
+      {"program": "a person's backup or sqlite3 command", "evidence": "not verified", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ls <data-dir>`; backup instructions; observed in evidence/installed/datadir-find.txt.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: sqlite backup scripts naming aether.db.",
+    "notes": "A running server holds aether.db-wal and -shm; a rename needs a stopped server (or sqlite backup + reopen). Linear keys code comments reference it (internal/linear/api/keys.go:22)."
+  },
+  {
+    "name": "<data-dir>/ssh/host_ed25519_key and other data-dir sub-paths (checkouts, homes, home-caches, repos, runtime/bin, scheduler, scratch, sign, signing-keys, transcripts, push/vapid_key.pem)",
+    "kind": "path",
+    "members": ["ssh/host_ed25519_key", "repos/<ws>.git", "checkouts/<run>", "checkouts/<run>.diffsnap", "checkouts/<run>.json", "coord/<run>/coord3.sock", "homes/<member>/", "home-caches/<member>/runs/data", "runtime/bin/aether-server-<hash>", "scheduler/<run>.json", "scratch/<run>/", "sign/<hash>/agent.sock", "signing-keys/.migrated", "transcripts/<run>.cast, .screen", "push/vapid_key.pem"],
+    "defined_at": ["internal/server/server.go:748 (ssh/host_ed25519_key)", "internal/server/svc_push.go:29 (push/vapid_key.pem)", "internal/coordtransport/paths.go:12 (coord3.sock)"],
+    "written_by": ["aether-server serve"],
+    "readers": [
+      {"program": "aether-server itself", "evidence": "evidence/installed/datadir-find.txt shows the tree; only runtime/bin/aether-server-<hash> carries the old name", "can_follow_a_rename": "n/a: only one member (runtime/bin/aether-server-<hash>) contains aether"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ls <data-dir>/runtime/bin` shows aether-server-<hash>; the rest has no aether in it. A bind-mount source in `docker inspect` shows it.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible beyond the whole-directory backup.",
+    "notes": "The runtime/bin/aether-server-<sha256> file is the staged copy of the server binary that every container bind-mounts as /opt/aether/aether-server, /usr/local/bin/aether-internal, /usr/local/bin/cloudfield-internal and /usr/local/bin/sudo (evidence/installed/docker-mounts.txt). Its source path is baked into each running container's mounts."
+  },
+  {
+    "name": "aether-run-<run id> (container name) and prefix aether-run-",
+    "kind": "container-name",
+    "defined_at": ["internal/runtime/docker.go:31 defaultNamePrefix"],
+    "written_by": ["internal/runtime/docker.go (Docker.Create)"],
+    "readers": [
+      {"program": "the server, to find its containers again after a restart", "evidence": "internal/runtime/docker.go:1018 lists containers by label aether.managed; creation-key label read at :1025,1039 (names are set at create from the prefix)", "can_follow_a_rename": "yes for new containers; existing containers keep their name and cannot be renamed while the server finds them by label (docker rename exists, not verified here)"},
+      {"program": "a person: docker ps, docker logs, docker exec", "evidence": "evidence/installed/docker-ps.txt shows aether-run-run-<id>", "can_follow_a_rename": "no for habit and scripts"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker ps` on the server host lists aether-run-run-<id> (observed: aether-run-run-<id> with busybox:1.36).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: scripts and monitors matching `docker ps --filter name=aether-run-`, log shippers keyed by container name.",
+    "notes": "The name is doubled (prefix aether-run- plus ID run-xxxx). Containers created before a change keep the old name for their life; the label (aether.managed), not the name, is what the server lists by (docker.go:1018), so a prefix change is safe for discovery."
+  },
+  {
+    "name": "aether-agents, aether-egress (Docker networks)",
+    "kind": "network",
+    "members": ["aether-agents", "aether-egress"],
+    "defined_at": ["internal/runtime/docker_network.go:16 AgentNetwork", "internal/runtime/docker_network.go:22 EgressNetwork"],
+    "written_by": ["internal/runtime/docker.go:145,149 ensureNetwork at server start (aether-agents seen created in the run; aether-egress is created when egress is on, and the resume warning named it)"],
+    "readers": [
+      {"program": "the server (ensureNetwork, container NetworkMode)", "evidence": "internal/runtime/docker.go:124,145-149,330; docker.go:884 comment about containers created before AgentNetwork existed", "can_follow_a_rename": "no for existing containers: a container's network membership is by network; renaming a Docker network is not supported (not verified), so a rename means a new network plus reconnecting or recreating containers"},
+      {"program": "a person: docker network ls/inspect, firewall rules on the bridge", "evidence": "evidence/installed/docker-network-ls.txt (aether-agents bridge)", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker network ls` on the host shows aether-agents; `docker inspect <container>` shows NetworkMode aether-agents (evidence/installed/docker-inspect-misc.txt).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: iptables/nftables rules naming the bridge or its subnet, firewall rules for egress.",
+    "notes": "Network is shared by every run container; detaching running containers is disruptive. The egress network's gateway address is used by the proxy (docker_network.go:65 EgressGateway)."
+  },
+  {
+    "name": "aether-home-<hash> (Docker volume)",
+    "kind": "other",
+    "defined_at": ["internal/runtime/docker.go:436 (\"aether-home-\" + first 32 hex of a hash)"],
+    "written_by": ["internal/runtime/docker.go (volume created for a member's credential files; mounted at /root/.claude/.credentials.json, /root/.claude/.claude.json, /root/.gemini/oauth_creds.json in the run, evidence/installed/docker-mounts.txt)"],
+    "readers": [
+      {"program": "the server (derives the same name from the hash on every start)", "evidence": "internal/runtime/docker.go:436", "can_follow_a_rename": "no: volumes cannot be renamed in Docker; data must be copied to a new volume and the hash input must stay"},
+      {"program": "a person: docker volume ls", "evidence": "evidence/installed/docker-volume-ls.txt", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker volume ls` on the server host lists aether-home-<32 hex>.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: volume backup scripts.",
+    "notes": "Holds credential files (names only recorded here, no contents read). A volume copy has to preserve file modes; the name is derived, so the server would need to look up both names."
+  },
+  {
+    "name": "ghcr.io/3xdevops/aether-standard (session image), also aether-browser, aether-edge",
+    "kind": "image",
+    "members": ["ghcr.io/3xdevops/aether-standard", "aether-browser", "aether-edge"],
+    "defined_at": ["internal/server/server.go:62 standardImageRepo", "internal/selfupdate/manifest.go:129 ImageNames", "Makefile:52 AGENTS_BASE", "vm.mk:53 KVM_IMAGE"],
+    "written_by": ["release workflow pushes the images (not read in this area); the server pulls the repo named in server.go:62 (log line 'scheduler: list image tags repo=ghcr.io/3xdevops/aether-standard' appeared at private server start)"],
+    "readers": [
+      {"program": "the server (pull, tag listing, default --standard-image)", "evidence": "internal/server/server.go:62; observed in evidence of the private server log at start (docker unreachable then)", "can_follow_a_rename": "no for old servers: a released server pulls the repo name it was built with; the registry must keep the old repository"},
+      {"program": "the updater's manifest (image names verified against the signed release manifest)", "evidence": "internal/selfupdate/manifest.go:129", "can_follow_a_rename": "yes in new releases; old binaries read old names"},
+      {"program": "a person: docker images, --standard-image in server.conf", "evidence": "internal/server/server.go flag standard-image; docs not re-read", "can_follow_a_rename": "no for existing config files that pin the old reference"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker images` on the server; `cloudfield-server serve -h` standard-image default; server.conf if set. The private run used busybox:1.36 so the real image was not pulled.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: private registry mirrors, pull-through caches, image allow-lists in firewalls.",
+    "notes": "Already-running containers reference the image by id. Rename needs dual publication (old and new repo) for as long as an old server exists; the org name 3xdevops and GHCR path are also in the name."
+  },
+  {
+    "name": "container labels aether.managed, aether.creation-key, aether.fingerprint, aether.setup-script, aether.setup-sentinel, aether.nested-docker, aether.sudo, aether.secret-env",
+    "kind": "label",
+    "members": ["aether.managed", "aether.creation-key", "aether.fingerprint", "aether.setup-script", "aether.setup-sentinel", "aether.nested-docker", "aether.sudo", "aether.secret-env"],
+    "defined_at": ["internal/runtime/docker.go:33", "internal/runtime/docker.go:34", "internal/runtime/docker.go:35", "internal/runtime/docker.go:36", "internal/runtime/docker.go:37", "internal/runtime/docker.go:39", "internal/runtime/docker.go:42", "internal/runtime/docker.go:44"],
+    "written_by": ["internal/runtime/docker.go:279,296 (labels set at create; also docker_browser.go:41, docker_dictation.go:79 for aether.managed)"],
+    "readers": [
+      {"program": "the server: lists its containers by aether.managed, finds a launch by aether.creation-key, compares aether.fingerprint on reattach", "evidence": "internal/runtime/docker.go:1018,1025,1039; docker_browser.go:163", "can_follow_a_rename": "no for existing containers: labels are immutable on a created container, so the server must read both names for as long as containers made before a rename can live (run-container-ttl)"},
+      {"program": "a person or monitoring: docker ps --filter label=aether.managed=true", "evidence": "evidence/installed/docker-labels-keys.txt lists the 8 label keys on a real container", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker inspect <container> --format '{{.Config.Labels}}'`; `docker ps --filter label=aether.managed=true`.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: cAdvisor/Prometheus container label relabeling, log shippers.",
+    "notes": "Terminals and long-lived containers survive server updates; the reattach after a restart depends on aether.creation-key and aether.fingerprint, so a changed key without a dual read breaks reattach to running sessions."
+  },
+  {
+    "name": "/run/aether (coordination mount in a session)",
+    "kind": "path",
+    "defined_at": ["internal/coordtransport/paths.go:8 MountDir", "internal/runtime/mounts.go:15 reservedRunPath"],
+    "written_by": ["server bind-mounts <data>/coord/<run> into the container (evidence/installed/docker-mounts.txt); programs inside create coord3.sock and next-command there (paths.go:12, :36)"],
+    "readers": [
+      {"program": "aether-internal / cloudfield-internal and the MCP server inside the session (socket), the supervisor shell script (next-command), agents' hooks", "evidence": "internal/coordtransport/paths.go:8-36; session-ls and session-mount evidence: evidence/installed/session-ls.txt, session-mount.txt", "can_follow_a_rename": "no for containers and micro VMs started before a rename and for hook files that persist in member homes; new path would need to exist next to the old"},
+      {"program": "the supervisor script in the container's own command (state in /run/aether/next-command)", "evidence": "evidence/installed/session-ps.txt shows next_file=/run/aether/next-command in the running command line; docker.go 'Config.Cmd' is baked into the container at create", "can_follow_a_rename": "no: the command of a created container cannot change"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ls /run` inside a session shows aether and aether-signing; `mount` and `ps` there show it (evidence/installed/session-ls.txt, session-ps.txt); an agent running `df` or `mount`.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: a person's own agent hooks or scripts that reference /run/aether/coord3.sock.",
+    "notes": "A coord2.sock name from an earlier protocol still exists in code (internal/coord/socket.go:29), showing prior renames here were done by adding a second name. Live sessions read this mount for the life of their container."
+  },
+  {
+    "name": "/run/aether-signing",
+    "kind": "path",
+    "defined_at": ["internal/coordtransport/paths.go:18 SigningMountDir"],
+    "written_by": ["server bind-mounts <data>/sign/<hash> into the container (evidence/installed/docker-mounts.txt)"],
+    "readers": [
+      {"program": "ssh/git signing inside the session (agent.sock at SigningSocketPath)", "evidence": "internal/coordtransport/paths.go:18-20", "can_follow_a_rename": "no for existing containers and any ~/.gitconfig in a member home that points at it (not verified where it is written)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ls /run` inside a session lists aether-signing (evidence/installed/session-ls.txt); also shows in mount.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible.",
+    "notes": "Related file in member homes: ~/.ssh/aether_signing and aether_signing.pub (internal/memberhome/signing.go:23-24, docs/environment-home.md:28) are persisted in homes that are shared across server versions."
+  },
+  {
+    "name": "/opt/aether/aether-server",
+    "kind": "path",
+    "defined_at": ["internal/coordtransport/paths.go:23 BinaryPath", "internal/agentstatus/claude-settings.json:8,19 (command: /opt/aether/aether-server report claude)", "internal/scheduler/acp_driver.go:635, internal/assistant/assistant.go:564 (MCP server command)"],
+    "written_by": ["server bind-mounts the staged binary here (evidence/installed/docker-mounts.txt, session-mount.txt)"],
+    "readers": [
+      {"program": "agent harnesses starting the MCP server `/opt/aether/aether-server mcp` and Claude status hooks", "evidence": "process list from this session: `aether-server  /opt/aether/aether-server mcp` (evidence/installed/this-session.txt shows comm aether-server; the full command line was read with ps and printed in the run's ps); claude-settings.json:8", "can_follow_a_rename": "no for hook configs already written into member homes or agent config files (not verified where claude-settings.json is copied) and for micro VM sessions"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ps` inside a session shows `/opt/aether/aether-server mcp`; an agent's /mcp or its config shows the command; `ls /opt` shows aether.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: a person's own Claude/Codex settings that call the hook command directly.",
+    "notes": "Also holds the entire server binary: every process of it inside a session has comm aether-server."
+  },
+  {
+    "name": "/usr/local/bin/aether-internal (and cloudfield-internal, sudo)",
+    "kind": "binary",
+    "members": ["/usr/local/bin/aether-internal", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"],
+    "defined_at": ["internal/coordtransport/paths.go:25 CLIPath", "internal/coordtransport/paths.go:30 CloudfieldCLIPath", "internal/coordtransport/paths.go:33 SudoPath", "cmd/aether-server/main.go:63 (argv[0] basename dispatch)"],
+    "written_by": ["server bind-mounts the same binary three times (evidence/installed/docker-mounts.txt, session-usr-local-bin-long.txt: three read-only files of equal size)"],
+    "readers": [
+      {"program": "agents and their hooks calling `aether-internal report|inbox|status`; the server's own execs; coordination text given to agents", "evidence": "internal/coordtransport/paths.go:25-31 (comment: older containers have only CLIPath, member homes are shared across versions, so the server's own execs and files written into homes call CLIPath); internal/coordhooks/guide.go:51 NewCLI = cloudfield-internal, :86,128 still say aether-internal", "can_follow_a_rename": "no for hook files already in member homes and for containers made before the twin existed; the twin exists so new text can use it"},
+      {"program": "a person typing in a session terminal", "evidence": "evidence/installed/session-ls.txt shows both names in /usr/local/bin", "can_follow_a_rename": "yes as long as the old name remains"}
+    ],
+    "already_has_cloudfield_twin": "yes: cloudfield-internal at internal/coordtransport/paths.go:30; docs/install.md:47",
+    "where_a_person_meets_it": "`ls /usr/local/bin` or `which aether-internal` in a session; the agent's guide text and hook reminders say `aether-internal report` (internal/coordhooks/guide.go:86,128).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a person's agent hook scripts and skills calling aether-internal. docs/install.md:47 documents that older containers have only the old name.",
+    "notes": "The old name must stay for the life of containers created before the twin and for micro VM sessions (docs/install.md:47). The same binary is also /usr/local/bin/sudo, a shim ahead of the image's sudo."
+  },
+  {
+    "name": "/aether-cache and AETHER_CACHE_DIR",
+    "kind": "path",
+    "members": ["/aether-cache", "AETHER_CACHE_DIR"],
+    "defined_at": ["internal/scheduler/environment.go:310 (mount)", "internal/scheduler/environment.go:594-596 (AETHER_CACHE_DIR and npm_config_cache=/aether-cache/npm etc.)"],
+    "written_by": ["server: bind-mounts <data>/home-caches/<member>/runs/data and sets the cache variables in the session env (evidence/installed/docker-mounts.txt, session-env-names.txt)"],
+    "readers": [
+      {"program": "npm, pip, uv, go, yarn, bun, cargo via the env variables set to /aether-cache/... (npm_config_cache, PIP_CACHE_DIR, GOCACHE, ...)", "evidence": "internal/scheduler/environment.go:594-600; evidence/installed/session-env-names.txt lists these variable names", "can_follow_a_rename": "no for tools holding the path in lockfiles/config inside a cache or repo (not verified); containers created earlier keep the mount"},
+      {"program": "a person: `go env GOCACHE`, `npm config get cache`, a repo's CI cache path", "evidence": "not verified", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none (AETHER_CACHE_DIR has no CLOUDFIELD_ twin set; evidence/installed/session-env-aether-cloudfield-set-or-empty.txt shows only the 8 SessionEnv names have an empty CLOUDFIELD_ twin)",
+    "where_a_person_meets_it": "`env | grep -i cache` and `ls /` in a session; a cache path printed in a failing `go build`/`npm` error.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a repo's build scripts that read AETHER_CACHE_DIR.",
+    "notes": "The cache directory under home-caches is shared across a member's runs and has locks (metadata.json in evidence/installed/datadir-find.txt); renaming the mount point inside new containers does not move content on the host."
+  },
+  {
+    "name": "AETHER_RUN_ID, AETHER_HARNESS (session variables with an empty CLOUDFIELD_ twin)",
+    "kind": "env",
+    "members": ["AETHER_RUN_ID", "AETHER_HARNESS", "AETHER_ENHANCED", "AETHER_MANAGED_HOOKS", "AETHER_BACKGROUND", "AETHER_IDLE_WAKE", "AETHER_ROLE_CARD", "AETHER_SUBSESSION"],
+    "defined_at": ["internal/coordtransport/paths.go:38 RunIDEnv", "internal/coordtransport/paths.go:41 EnhancedEnv", "internal/coordtransport/paths.go:44 ManagedHooksEnv", "internal/coordtransport/paths.go:47 BackgroundEnv", "internal/coordtransport/paths.go:51 WakeEnv", "internal/coordtransport/paths.go:55,57 RoleCardEnv/HarnessEnv, :61 SubsessionEnv", "internal/coordtransport/paths.go:67 SessionEnv list"],
+    "written_by": ["server: set at container create; the CLOUDFIELD_ name of each is set to the empty string by internal/scheduler/environment.go:468-472 createContainer"],
+    "readers": [
+      {"program": "aether-internal / aether-server hooks and mcp, which read through envname.Getenv (CLOUDFIELD_ first, else AETHER_)", "evidence": "internal/coordcli/hook_install.go:100-103,111; internal/coordcli/inbox.go:25; internal/coordhooks/guide.go:178", "can_follow_a_rename": "yes: the readers accept both names"},
+      {"program": "agent hook scripts and skills in a person's own repo or home that read $AETHER_RUN_ID", "evidence": "not verified; inbox ack file name uses it: internal/coordcli/inbox.go:25 (aether-inbox-<run>-ack in os.TempDir)", "can_follow_a_rename": "no for scripts that only know AETHER_*; since the server still sets AETHER_*, they keep working"},
+      {"program": "containers and micro VMs made by an older server/image (v0.8.6 and older readers)", "evidence": "internal/envname/envname.go:37 Legacy comment: images older than v0.8.7 know no CLOUDFIELD_ names", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "yes, but empty: all eight CLOUDFIELD_* twins exist in every session with an empty value (evidence/installed/session-env-aether-cloudfield-set-or-empty.txt). The AETHER_* names carry the values. internal/envname/envname.go:6 (new name wins when not empty).",
+    "where_a_person_meets_it": "`env | sort` in a session terminal prints sixteen names, eight AETHER_* with values and eight CLOUDFIELD_* with none (evidence/installed/session-env-names.txt).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a person's hooks/skills that test $AETHER_RUN_ID or $AETHER_ENHANCED (the guide text in internal/coordhooks/guide.go:178 reads them itself).",
+    "notes": "The empty twin exists so a workspace variable or image ENV cannot spoof the new name (environment.go:460-463). A migration that fills the twin with the value must keep the old names set for old readers; AETHER_ENHANCED and others only appear when the session is Enhanced/background etc. (not set in the standard fake-agent session; observed set names there: RUN_ID, HARNESS)."
+  },
+  {
+    "name": "AETHER_WORKSPACE_ID, AETHER_ACCOUNT_MEMBER_ID (session variables with no twin)",
+    "kind": "env",
+    "members": ["AETHER_WORKSPACE_ID", "AETHER_ACCOUNT_MEMBER_ID"],
+    "defined_at": ["internal/scheduler/scheduler.go:1266-1267", "internal/sessioneval/run.go:154-155"],
+    "written_by": ["server at container create (internal/scheduler/scheduler.go:1266-1267)"],
+    "readers": [
+      {"program": "agents and scripts inside the session; Go readers in this repo not found by grep for reads of these two names", "evidence": "evidence/installed/session-env-names.txt shows both set; no reader found with git grep over internal and cmd (not exhaustive)", "can_follow_a_rename": "unknown: no reader on main found; a person's script could read it"}
+    ],
+    "already_has_cloudfield_twin": "none; they are not in coordtransport.SessionEnv (internal/coordtransport/paths.go:67), so no CLOUDFIELD_ twin is created for them",
+    "where_a_person_meets_it": "`env` in a session terminal.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: scripts that tag logs or cost reports by workspace.",
+    "notes": "Values are ids; not read. No reader on main found, so only a person's scripts depend on them."
+  },
+  {
+    "name": "/tmp/aether-supervisor, /tmp/.aether-setup-<hex>, argv0 aether-gate, aether-run-supervisor, [aether] terminal lines",
+    "kind": "other",
+    "members": ["/tmp/aether-supervisor", "/tmp/.aether-setup-<hex>", "aether-gate (argv0 of the container command)", "aether-run-supervisor (argv0 of the supervisor shell)", "'[aether] harness exited with code N'", "'[aether] the agent could not reopen its conversation, so it starts a new one'"],
+    "defined_at": ["internal/scheduler/supervisor.go:17 supervisorStateFile", "internal/scheduler/supervisor.go:38 aether-run-supervisor", "internal/runtime/docker.go:54 setupSentinelPrefix", "internal/runtime/docker.go:499 aether-gate", "internal/scheduler/supervisor.go:138,140,169 ([aether] lines)"],
+    "written_by": ["the supervisor shell script and the container's start command (both built by the server and baked into Config.Cmd; evidence/installed/session-ps.txt shows them in the process list)"],
+    "readers": [
+      {"program": "the server reads /tmp/aether-supervisor inside the container to learn the child state", "evidence": "internal/scheduler/supervisor.go:17 (name of the state file); reader not opened by me", "can_follow_a_rename": "no for running containers: the file name is inside the created container's command line"},
+      {"program": "a person in `aether attach` or the dashboard terminal reading '[aether] harness exited with code ...'", "evidence": "internal/scheduler/supervisor.go:138,169", "can_follow_a_rename": "yes for new containers; text only"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`cloudfield attach <session>` or the dashboard terminal prints '[aether] harness exited with code N' when the agent stops; `ps` inside the session shows /tmp/.aether-setup-<hex> in the first process's args (evidence/installed/session-ps.txt).",
+    "class_guess": "a",
+    "third_party_tooling": "none plausible except people grepping terminal text for '[aether]' (not verified).",
+    "notes": "Baked into Config.Cmd of each created container (evidence/installed/docker-ps.txt shows the command), so existing sessions keep these names until closed."
+  },
+  {
+    "name": "/run/aether-guest, /run/aether-acp, /run/aether-acp-command, /run/aether-omp (micro VM and Enhanced session paths)",
+    "kind": "path",
+    "members": ["/run/aether-guest (data, home, cache, checkouts, programs)", "/run/aether-acp/<token>/keeper.sock", "/run/aether-acp-command", "/run/aether-omp"],
+    "defined_at": ["internal/guest/helper/root_linux.go:27 privateDir", "internal/guest/config.go:35 BrowserSocket", "internal/acpkeeper/protocol.go:42 SocketRoot", "internal/acpkeeper/protect_linux.go:33 commandWrapper"],
+    "written_by": ["the guest helper in micro VMs; acp-keeper started by `aether-internal ... acp-keeper serve` in Enhanced sessions"],
+    "readers": [
+      {"program": "the guest helper and keeper processes themselves", "evidence": "read-only listing of this live session (evidence/installed/this-session.txt) showed /run/aether-guest/{data,home,cache,checkouts,programs}, /run/aether-acp, /run/aether-acp-command and /run/aether-omp; the private run was Docker standard mode so these were not created there", "can_follow_a_rename": "unknown: the VM image and server are built together; not verified"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`mount` and `ls /run` inside a micro VM or Enhanced session (evidence/installed/this-session.txt). `ps` shows `aether-internal ... acp-keeper serve /run/aether-acp/<token>/keeper.sock`.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible.",
+    "notes": "Observed only in the live session, read-only; the in-guest mount tag is also named aether (internal/guest/config.go:25 ShareTag = \"aether\"; internal/guest/home/fs_linux.go:68 FsName aether-home), a name the guest kernel and host hypervisor agree on."
+  },
+  {
+    "name": "kernel release 6.18.63-aether (guest kernel local version)",
+    "kind": "other",
+    "defined_at": ["images/kernel/config-x86_64:6 CONFIG_LOCALVERSION=\"-aether\"", "images/kernel/build.sh:7 version=6.18.63", "vm.mk:52,66 aether-vmlinux-x86_64"],
+    "written_by": ["the kernel build (make in vm.mk, images/kernel/build.sh)"],
+    "readers": [
+      {"program": "a person: `uname -r` inside a micro VM session (6.18.63-aether observed in this session)", "evidence": "evidence/installed/this-session.txt: uname -r", "can_follow_a_rename": "yes for the next kernel build; the file name aether-vmlinux-x86_64 is also a release asset name read by the server (not verified)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`uname -r` in a session, or in an agent that prints system info: 6.18.63-aether.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: kernel module paths /lib/modules/6.18.63-aether in guest images.",
+    "notes": "Changing LOCALVERSION changes the module directory name; guest images that carry modules for the old release string would need rebuilding. Existing VMs keep the old kernel string until restarted from a new kernel."
+  },
+  {
+    "name": "git remote name aether (client clone), refs/remotes/aether/*, and ssh://aether@<host>/<workspace>.git",
+    "kind": "git-config",
+    "members": ["remote.aether.url", "remote.aether.fetch", "refs/remotes/aether/<branch>", "SSH user 'aether' in the remote URL", "<workspace-id>.git repository name"],
+    "defined_at": ["internal/localops/link.go:179 (git remote add aether)", "internal/localgw/local.go:497 (Remote: \"aether\")", "internal/localops/compare.go:49,81 (refs/remotes/aether/)", "cmd/aether/daemon.go:57-59 (--user aether, --remote aether defaults)", "internal/cli/link.go:149 (User: \"aether\")", "internal/cli/config.go:187-191 (user() default)"],
+    "written_by": ["`cloudfield workspace import` / link flows (internal/localops/link.go:179); observed: evidence/installed/client-git-remote-v.txt and client-git-config-keys.txt"],
+    "readers": [
+      {"program": "the CLI and desktop app (pull, compare, daemon sync, workspace import verify the 'aether remote')", "evidence": "internal/localops/compare.go:81; cmd/aether/workspace_import.go:140 (error text: the aether remote of <repo> pushes to ...); cmd/aether/daemon.go:59", "can_follow_a_rename": "yes if they fall back to both names; clones already on disk keep remote 'aether' and have to be found by it"},
+      {"program": "the server's SSH layer, which accepts the SSH user name", "evidence": "internal/cli/link.go:149 sends User aether; server-side check not opened by me", "can_follow_a_rename": "unknown"},
+      {"program": "the person's git: `git fetch aether`, `git push aether main`, push hints printed by the CLI", "evidence": "private run output: 'git remote aether -> ssh://aether@<host>/<ws>.git' and 'push the base branch with: git -C <repo> push -u aether main' (printed by `aether workspace import`)", "can_follow_a_rename": "no for muscle memory and any script"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`git remote -v` in the linked clone shows `aether ssh://aether@<host>:<port>/<ws>.git`; `cloudfield workspace import <path>` prints `git remote aether -> ...` and a `git push -u aether main` hint; `git branch -a` shows remotes/aether/*.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: person's scripts and aliases `git push aether`, IDE git settings, CI jobs on clones.",
+    "notes": "Clone configs persist on every member's disk and in config.json 'repos'; a migration must rename the remote in each linked clone (git remote rename) and update stored URLs; push hints printed on stale clones would point at the old name."
+  },
+  {
+    "name": "git config keys aether.base, aether.branch, aether.workspace (run checkouts)",
+    "kind": "git-config",
+    "members": ["aether.base", "aether.branch", "aether.workspace"],
+    "defined_at": ["internal/gitengine/checkout.go:23-25", "internal/guest/helper/git_linux.go:317-319 (micro VM)"],
+    "written_by": ["internal/gitengine/checkout.go:199-201 at checkout creation; observed in the run: evidence/installed/checkout-git-config-keys.txt"],
+    "readers": [
+      {"program": "readers on main by grep for the constants: only the writers at checkout.go:199-201 and git_linux.go:317-319 were found; no read found", "evidence": "git grep for cfgBase/cfgWorkspace and the literal names over internal and cmd, non-test files", "can_follow_a_rename": "unknown: a person or agent can read them with `git config --get aether.base` inside /workspace"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`git config --list --local` inside a session's /workspace shows aether.base, aether.branch, aether.workspace (observed in this live session and the private run).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: an agent skill or script that uses aether.base as the diff base.",
+    "notes": "Persisted in each run checkout's .git/config under the data dir and inside session containers (bind mount); existing checkouts keep the old key; a reader must accept both."
+  },
+  {
+    "name": "<config dir>/aether/config.json (client link file), AETHER_CONFIG_DIR, ~/.ssh/aether_config, ~/.ssh/aether_known_hosts, host pattern *.aether, HostKeyAlias aether",
+    "kind": "path",
+    "members": ["<user config dir>/aether/config.json", "AETHER_CONFIG_DIR", "~/.ssh/aether_config", "~/.ssh/aether_known_hosts", "Host *.aether (<session>.aether)", "HostKeyAlias aether"],
+    "defined_at": ["internal/cli/config.go:206-232 (ConfigDirEnv, directory aether, cloudfield dir preferred when present)", "internal/cli/runssh.go:26 RunHostSuffix = .aether", "internal/cli/runssh.go:46 runHostKeyAlias = aether", "internal/cli/runssh.go:50-51 file names"],
+    "written_by": ["`cloudfield link` (config.json) and `cloudfield ssh-config` (aether_config, known hosts, an Include line in ~/.ssh/config); observed: evidence/installed/client-home-find.txt, client-ssh-config-run.txt"],
+    "readers": [
+      {"program": "the CLI, the desktop app and the gateway (config.json)", "evidence": "internal/cli/config.go:222-228", "can_follow_a_rename": "yes: main already prefers a 'cloudfield' directory when it exists"},
+      {"program": "OpenSSH, scp, rsync, editors through the Include line in ~/.ssh/config and the Host *.aether block", "evidence": "private run: `aether ssh-config` wrote ~/.ssh/aether_config with 'Host *.aether', ProxyCommand <path>/aether ssh --stdio, HostKeyAlias aether (evidence/installed/client-ssh-config-run.txt shows the three printed lines)", "can_follow_a_rename": "no for files already written and for people who typed ssh <id>.aether into their tools"}
+    ],
+    "already_has_cloudfield_twin": "partial: the config directory name falls back to 'cloudfield' if present (internal/cli/config.go:222-225); CLOUDFIELD_CONFIG_DIR works through envname (internal/cli/config.go:215 envname.Getenv(ConfigDirEnv)). Nothing for ssh host names or ssh files.",
+    "where_a_person_meets_it": "`cloudfield status` prints `config <dir>/aether/config.json`; `ssh <session-id>.aether`; `~/.ssh/aether_config`; docs/install.md:763-768.",
+    "class_guess": "a",
+    "third_party_tooling": "documented by us: docs/terminal.md:283-288 and docs/install.md:768 tell people to ssh <session>.aether and to rely on ~/.ssh/aether_config; editor remote configs plausibly store the host name (not verified).",
+    "notes": "ProxyCommand holds the absolute path of the binary that wrote it, so moving or renaming the binary breaks every saved block until ssh-config is run again. The Include line sits in the person's own ~/.ssh/config."
+  },
+  {
+    "name": "MCP server name aether and tool names aether_* (aether_report, aether_status, aether_inbox, aether_send, aether_reply, aether_ask, aether_memory_add, aether_memory_search, aether_subsession_*)",
+    "kind": "mcp-server",
+    "members": ["MCP server key \"aether\"", "mcp__aether__aether_report", "mcp__aether__aether_status", "mcp__aether__aether_inbox", "mcp__aether__aether_send", "mcp__aether__aether_reply", "mcp__aether__aether_ask", "mcp__aether__aether_memory_add", "mcp__aether__aether_memory_search", "mcp__aether__aether_subsession_start/_cancel/_options", "mcp__aether__aether_subsessions"],
+    "defined_at": ["internal/mcpbridge/mcpbridge.go:29 ServerName = \"aether\"", "internal/scheduler/acp_driver.go:635 (Name: \"aether\")", "internal/assistant/assistant.go:564", "internal/connector/connector.go:291 (connector uses mcpbridge.ServerName, Title Cloudfield)", "internal/coordhooks/guide.go:86,117-128 (tool names in agent-facing text)"],
+    "written_by": ["server: passes the MCP config {\"mcpServers\":{\"aether\":{type stdio, command /opt/aether/aether-server, args [mcp]}}} to the agent at launch (observed in this session's agent process arguments, names only)"],
+    "readers": [
+      {"program": "the agent harness (Claude Code, Codex, ...) which prefixes tools as mcp__aether__<tool>", "evidence": "tool names visible in this session's tool list (mcp__aether__aether_report etc.); server key in the process arguments of this session's claude", "can_follow_a_rename": "yes for new launches; an agent's permission allow-lists and saved transcripts reference mcp__aether__*"},
+      {"program": "ChatGPT / Claude custom connectors registered by people (connector exposes ServerName aether)", "evidence": "internal/connector/connector.go:291; docs not re-read", "can_follow_a_rename": "unknown: the connector name the person sees is Title Cloudfield; the server name in registered connectors is not verified"},
+      {"program": "persisted agent permission rules in member homes (e.g. an always-allow for mcp__aether__aether_report)", "evidence": "not verified", "can_follow_a_rename": "no for rules already stored"}
+    ],
+    "already_has_cloudfield_twin": "none for tools (the CLI twin cloudfield-internal exists, internal/coordhooks/guide.go:51; the MCP server key and aether_* tool names have none)",
+    "where_a_person_meets_it": "in the agent's tool list and permission prompts: tool lines read `mcp__aether__aether_report`; `/mcp` shows server `aether`; `ps` inside a session shows `/opt/aether/aether-server mcp`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: allowedTools/permission lists in Claude settings, skills and CLAUDE.md text telling agents to call aether_report (this repository's own agent instructions do so).",
+    "notes": "Tool names also occur inside text given to agents (internal/coordhooks/guide.go:86,117-128, 'report with aether_report'); transcripts and stored hook reminders carry them. internal/server/testdata/coordagent/main.go:32 hard-codes aether_status for tests."
+  },
+  {
+    "name": "CLI and server prose that still prints aether (command prefixes, hints, banner)",
+    "kind": "context-string",
+    "members": ["'aether: <error>' prefix (cmd/aether/main.go:27)", "'aether-server <version> serving SSH on ...' (cmd/aether-server/main.go:502)", "'next: aether workspace import <path|url>' (cloudfield status)", "'next: aether link <this-host>:2222' and 'sudo aether-server sysbox install' (aether-server install output)", "'aether-server: /etc/aether/server.conf exists...' (docs/install.md:577)", "unit Description/Documentation", "'ssh <session-id>.aether'"],
+    "defined_at": ["cmd/aether/main.go:27", "cmd/aether-server/main.go:502", "internal/serversetup/unit.go:44-45,104-105"],
+    "written_by": ["the CLI and server at run time; evidence/installed/server-install-in-container.txt (install output) and the private run transcript (status output)"],
+    "readers": [
+      {"program": "a person reading terminal output; log parsers", "evidence": "evidence/installed/server-install-in-container.txt shows the install 'next:' steps naming `aether link <this-host>:2222` and `aether-server sysbox install`", "can_follow_a_rename": "yes, text changes ship with the binary; scripts that grep it break"}
+    ],
+    "already_has_cloudfield_twin": "partial: `cloudfield --help` already says 'usage: cloudfield <command>' (cmd/aether/main.go:213) while errors, hints and the server banner still say aether",
+    "where_a_person_meets_it": "every CLI error starts with `aether:`; `cloudfield status` ends with `next aether workspace import <path|url>`; `cloudfield-server install` prints `aether link <this-host>:2222`; the server prints `aether-server <version> serving SSH on ...` at start.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: log parsers matching 'aether-server ... serving SSH on'; scripts matching `aether:` error prefixes.",
+    "notes": "Recorded as leftovers under the area brief: the text is on main and a person sees it. Hint commands printed there tell people to type the old command name."
+  },
+  {
+    "name": "aether-inbox-<run id>-ack (file in the session's temp dir)",
+    "kind": "file",
+    "defined_at": ["internal/coordcli/inbox.go:25"],
+    "written_by": ["aether-internal inbox (internal/coordcli/inbox.go:25)"],
+    "readers": [
+      {"program": "aether-internal inbox itself (ack bookkeeping)", "evidence": "internal/coordcli/inbox.go:25", "can_follow_a_rename": "yes: the file is per run in a temp dir"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ls /tmp` after the agent read its inbox (not created in the private run because the fake agent did not call inbox; name taken from code only).",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible.",
+    "notes": "From code, not from a run."
+  },
+  {
+    "name": "AETHER_NO_UPDATE_CHECK, AETHER_FAKE_AGENT (server process variables used to start the private instance)",
+    "kind": "env",
+    "members": ["AETHER_NO_UPDATE_CHECK", "AETHER_FAKE_AGENT"],
+    "defined_at": ["internal/scheduler/scheduler.go:203 fakeAgentEnv", "web/e2e/harness/server.ts (sets both for the suite); internal/selfupdate/check.go:24 OptOutEnv = AETHER_NO_UPDATE_CHECK"],
+    "written_by": ["the person or test harness starting the server"],
+    "readers": [
+      {"program": "aether-server (scheduler reads AETHER_FAKE_AGENT at each launch)", "evidence": "internal/scheduler/scheduler.go:203,1106; used in the private run to run `sh /workspace/agent.sh` as the test agent", "can_follow_a_rename": "yes via envname (docs/install.md:48 for shell variables); for /etc/aether/aether-server.env names docs/install.md:48 says they keep AETHER_"}
+    ],
+    "already_has_cloudfield_twin": "unknown for these two; docs/install.md:48 says a program reads CLOUDFIELD_<NAME> else AETHER_<NAME>",
+    "where_a_person_meets_it": "only a developer running the e2e suite or tests; no way found in a normal install.",
+    "class_guess": "b",
+    "third_party_tooling": "this repository's e2e harness and integration tests (web/e2e/harness/server.ts).",
+    "notes": "Not part of a normal install; recorded because the private instance needed them."
+  },
+  {
+    "name": "cloudfield/run-<slug>-<id> (session branch) next to aether/run-* (older branch prefix)",
+    "kind": "ref",
+    "defined_at": ["internal/gitengine/engine.go:299,318 (hook accepts refs/heads/aether/run-* and refs/heads/cloudfield/run-*)"],
+    "written_by": ["server: the run's branch (observed branch cloudfield/run-do-it-<id> in evidence/installed/checkout-branches.txt and client-for-each-ref-after-pull.txt)"],
+    "readers": [
+      {"program": "the server's pre-receive hook in the workspace repo (fast-forward rule), `cloudfield pull`", "evidence": "internal/gitengine/engine.go:299,318", "can_follow_a_rename": "yes: the hook already accepts both"}
+    ],
+    "already_has_cloudfield_twin": "yes: new sessions use cloudfield/run-*; old branches named aether/run-* are still accepted (internal/gitengine/engine.go:318)",
+    "where_a_person_meets_it": "`cloudfield pull <session>` prints `Branch cloudfield/run-do-it-<id> is ready` (private run); `git branch -a`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: branch-name rules in a hosting service or CI keyed on aether/run-*.",
+    "notes": "Already migrated for new sessions; recorded to show what a finished migration looks like. Old aether/run-* branches persist in repos."
+  }
+]

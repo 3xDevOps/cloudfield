@@ -1,0 +1,607 @@
+[
+  {
+    "name": "io.aether.desktop",
+    "kind": "app-id",
+    "defined_at": ["desktop/electron-builder.yml:8"],
+    "written_by": ["electron-builder at `aether gui build` / the release workflow (.github/actions/desktop-windows-zip/action.yml) writes it into the macOS Info.plist CFBundleIdentifier (electron-builder behaviour, not verified by a build here)"],
+    "readers": [
+      {"program": "internal/localops (retire and rebuild of the old macOS app): compares an installed bundle's CFBundleIdentifier with the embedded electron-builder.yml appId", "evidence": "internal/localops/rebuild.go:355 (m == nil || string(m[1]) != builder.AppID); builder.AppID parsed at internal/localops/desktop.go:54,79", "can_follow_a_rename": "no for installed apps: a macOS bundle already on disk carries the old id, and the check at rebuild.go:355 would stop recognising it as 'this app' unless the new code accepts both ids"},
+      {"program": "macOS (LaunchServices, Gatekeeper/TCC privacy grants keyed by bundle id)", "evidence": "not verified", "can_follow_a_rename": "no: a new bundle id is a different app to macOS; permission grants and default-handler choices do not carry over"},
+      {"program": "Windows AppUserModelID (taskbar grouping, toast identity)", "evidence": "no setAppUserModelId in desktop/main.js and no AppUserModel in internal/localops/shelllink_windows.go (grep, no hits); electron-builder's nsis target would derive it from appId but `aether gui build` installs the unpacked zip, so an installer-written AUMID is not verified", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none. productName was already renamed to Cloudfield (desktop/electron-builder.yml:9) and appId was left alone",
+    "where_a_person_meets_it": "macOS: Finder > Get Info does not show it; `mdls -name kCFBundleIdentifier /Applications/Cloudfield.app` or Activity Monitor/`defaults read` print it; also in System Settings privacy lists per app name only. Nothing in the app UI shows it.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: MDM profiles, `defaults`/`lsregister` scripts and macOS privacy (TCC) grants keyed by bundle id",
+    "notes": "Changing it makes macOS treat the app as a new app. internal/localops/rebuild.go:355 identifies the installed app by this id, so a migration must accept old and new ids. No packaging/macos directory exists on main; the macOS bundle is built only by electron-builder from desktop/electron-builder.yml (mac block at lines 49-60, identity '-')."
+  },
+  {
+    "name": "aether-desktop (Electron app.name, package.json name, userData directory)",
+    "kind": "package",
+    "members": ["desktop/package.json name aether-desktop", "~/.config/aether-desktop (Linux)", "~/Library/Application Support/aether-desktop (macOS)", "%APPDATA%\\aether-desktop (Windows)"],
+    "defined_at": ["desktop/package.json:2", "desktop/package-lock.json:2,8", "desktop/user-data.js:9", "desktop/main.js:44-48", "desktop/main.js:295 (comment: app.name 'cannot change' because it names the data directory)"],
+    "written_by": ["the desktop shell at run time: Electron creates app.getPath('userData') = <appData>/<app.name>; chooseUserData (desktop/user-data.js:15-19) picks <appData>/<app.name> unless only the legacy aether-desktop directory exists (desktop/main.js:47-48)"],
+    "readers": [
+      {"program": "the desktop shell itself (Chromium profile: cookies, localStorage, IndexedDB of the loopback gateway origin, window state)", "evidence": "desktop/main.js:44-48", "can_follow_a_rename": "yes in code, but the fallback is already coded: chooseUserData falls back to the legacy directory only when the new name's directory does not exist, and LEGACY_USER_DATA equals today's app.name, so the fallback is a no-op today (own === legacy). A rename of package.json's name would reuse the fallback to keep the old profile."},
+      {"program": "a person's backup/cleanup script and docs/install.md uninstall steps", "evidence": "docs/install.md:1441 (rm -rf ~/.config/aether ~/.config/aether-desktop), docs/install.md:1452, docs/install.md:1475, docs/install.md:1495", "can_follow_a_rename": "no for text already printed in installed docs; yes for the repo docs"},
+      {"program": "old released shells (any app already installed)", "evidence": "desktop/user-data.js:5-9 says apps whose package.json has this name use this directory", "can_follow_a_rename": "no: an installed app keeps its own package.json"}
+    ],
+    "already_has_cloudfield_twin": "partial: chooseUserData already prefers a directory named after app.name over aether-desktop (desktop/user-data.js:15-19), so a renamed app finds its old data. package.json name itself still says aether-desktop",
+    "where_a_person_meets_it": "Open ~/.config/aether-desktop in a file manager, or the uninstall section of docs/install.md (lines 1441, 1452, 1475). On Linux the same name is the default app.name in some window-manager titles if no title is set (desktop/main.js:471 sets title 'Cloudfield' explicitly).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: backup scripts and dotfile managers that include ~/.config/aether-desktop; docs/install.md tells people to delete it",
+    "notes": "Origin storage: docs/dashboard-frontend.md:3495 says the desktop app's origin changes each launch, so dashboard localStorage there is already short-lived. The aether-desktop name is also the executable, launcher and zip names (see next records). Electron's own cache dirs are not named aether."
+  },
+  {
+    "name": "aether-desktop (Linux executable) and aether-desktop.desktop (launcher file)",
+    "kind": "file",
+    "members": ["aether-desktop (linux executableName)", "aether-desktop.desktop (extraMetadata.desktopName and the file localops writes)", "aether-desktop.png (icon copied beside the app)"],
+    "defined_at": ["desktop/electron-builder.yml:15 (desktopName)", "desktop/electron-builder.yml:67 (linux.executableName)", "internal/localops/desktop.go:126 (desktopIcon)", "internal/localops/desktop.go:98-107 (DesktopAppExe uses builder.Linux.ExecutableName)"],
+    "written_by": ["`aether gui build` (internal/localops/desktop.go: InstallDesktop writes the launcher at desktopLayout's path, line ~450; desktopEntry at line 718)", "electron-builder (executable name inside the app directory)"],
+    "readers": [
+      {"program": "the freedesktop desktop environment (menus, x-scheme-handler lookup, update-desktop-database)", "evidence": "internal/localops/desktop.go:455 runs update-desktop-database; docs/install.md:428 documents ~/.local/share/applications/aether-desktop.desktop", "can_follow_a_rename": "yes if the new launcher replaces the old file: desktop/electron-builder.yml:11-14 says the name is fixed so a renamed app replaces the old launcher; a different name would leave the old launcher behind"},
+      {"program": "Electron (registers the launcher named by desktopName as the link handler on Linux)", "evidence": "desktop/electron-builder.yml:11-15", "can_follow_a_rename": "yes, but must stay equal to the file localops writes"},
+      {"program": "the running-process check for retire/rebuild (procExeUnder, matches the executable path)", "evidence": "internal/localops/rebuild.go:207-236", "can_follow_a_rename": "yes (keys on directory)"},
+      {"program": "CI jobs and uninstall docs", "evidence": ".github/workflows/ci-suite.yml:661-662,702 (desktop-file-validate ~/.local/share/applications/aether-desktop.desktop; test -x .../aether-desktop); docs/install.md:1447", "can_follow_a_rename": "yes (our own files)"}
+    ],
+    "already_has_cloudfield_twin": "none. The install directory moved to ~/.local/share/cloudfield/desktop (internal/localops/desktop.go:92,664) but the file names inside it stayed aether-desktop",
+    "where_a_person_meets_it": "Linux: `ps`/system monitor shows aether-desktop; `ls ~/.local/share/applications/` lists aether-desktop.desktop; docs/install.md:428 and the uninstall rm line 1447.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: autostart entries, dock/panel favourites and `xdg-mime` default settings that name aether-desktop.desktop",
+    "notes": "desktop/electron-builder.yml:11-14 explains why the name is held fixed across the product rename: a new name would not replace the old launcher and two launchers would claim the same schemes."
+  },
+  {
+    "name": "aether-desktop.exe and aether-desktop-windows-<arch>.zip",
+    "kind": "file",
+    "members": ["aether-desktop.exe (win.executableName)", "aether-desktop-windows-<goarch>.zip (release asset)", ".aether-desktop-*.zip (download temp name)"],
+    "defined_at": ["desktop/electron-builder.yml:61", "internal/localops/desktop_prebuilt.go:24 (desktopExe)", "internal/localops/desktop_prebuilt.go:28 (desktopDownloadPattern)", "internal/selfupdate/manifest.go:198 (asset name)", ".github/actions/desktop-windows-zip/action.yml:5,139,196,225"],
+    "written_by": ["release workflow packs the zip (.github/actions/desktop-windows-zip/action.yml:196)", "`aether gui build --zip` downloads it and refuses a zip without aether-desktop.exe at its root (internal/localops/desktop_prebuilt.go:72)"],
+    "readers": [
+      {"program": "released CLIs (the signed manifest names the asset; the CLI downloads and checks it)", "evidence": "internal/selfupdate/manifest.go:198; internal/localops/desktop_prebuilt.go:72", "can_follow_a_rename": "no for already-installed CLIs: they look for this exact asset name in older releases' manifests and check aether-desktop.exe at the zip root"},
+      {"program": "Windows (Task Manager, Start Menu shortcut target)", "evidence": "internal/localops/desktop.go:688-689 (shortcut points at <app>\\aether-desktop.exe)", "can_follow_a_rename": "yes for the shortcut the new CLI writes"},
+      {"program": "install smoke scripts", "evidence": "scripts/install-smoke.ps1:190; scripts/install-test.ps1:537,542", "can_follow_a_rename": "yes (our scripts)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Windows Task Manager > Details lists aether-desktop.exe while the app runs; docs/install.md:370,418,1550 name the zip and exe.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: Windows firewall/AppLocker/Defender allow-lists keyed by exe name or path",
+    "notes": "A rename of the zip asset needs the new CLI to accept both asset names while old CLIs (which read the manifest of the release they were built for) keep finding the old one; the zip's root exe name must change in step with desktopExe."
+  },
+  {
+    "name": "aether:// and cloudfield:// link schemes (aether, cloudfield)",
+    "kind": "scheme",
+    "members": ["aether://run/<id>", "aether://join?edge=&server=&invitation=#secret", "aether://claim?edge=&server=#secret", "cloudfield:// (same hosts)", "HKCU:\\Software\\Classes\\aether (Windows handler key)", "x-scheme-handler/aether and x-scheme-handler/cloudfield (Linux MimeType)"],
+    "defined_at": ["desktop/deep-link.js:5 (SCHEMES = ['aether', 'cloudfield'])", "desktop/electron-builder.yml:44-47 (protocols)", "desktop/main.js:611 (setAsDefaultProtocolClient for every scheme)", "internal/localops/desktop.go:726 (MimeType)", "android/app/src/main/AndroidManifest.xml:62-77 (intent filters, hosts run, join, claim, both schemes)", "android/app/src/main/kotlin/io/aether/android/DeepLink.kt:25 (LINK_SCHEMES)", "internal/edge/proto/join.go:52 (claim link emitted as aether://)", "internal/edge/proto/join.go:60 and :88 (parsers accept only aether)", "internal/edge/service/pages.go:232 (join page link emitted as aether://)", "web/src/lib/claim-link.ts:20,47 (dashboard parses only aether:)", "cmd/aether/link.go:112 (CLI refuses aether://claim after the address argument)"],
+    "written_by": ["EMITTED as aether:// only: the edge join page (internal/edge/service/pages.go:232) and the claim link printed by `aether-server setup` (internal/edge/proto/join.go:52). Nothing on main emits cloudfield://.", "REGISTERED by the desktop shell (Electron setAsDefaultProtocolClient, desktop/main.js:611; Windows writes HKCU:\\Software\\Classes\\aether, named at docs/install.md:1473,1489 and scripts/install-smoke.ps1:61), by the .desktop file localops writes (desktop.go:726) and by the Android manifest."],
+    "readers": [
+      {"program": "desktop shell deep-link handler", "evidence": "desktop/deep-link.js:5-61 accepts both and rewrites cloudfield:// to aether: before handing it to the dashboard (line 59: 'The dashboard reads aether:// links only')", "can_follow_a_rename": "yes for the shell; but the dashboard and the edge parsers only know aether:, and an older installed shell registers only aether (deep-link.js:3-4)"},
+      {"program": "Android app", "evidence": "AndroidManifest.xml:56-78; DeepLink.kt:22-25,89 (re-encodes to aether:// for the dashboard)", "can_follow_a_rename": "yes for new installs of the app; an installed older app only handles aether://"},
+      {"program": "dashboard claim/join parsers", "evidence": "web/src/lib/claim-link.ts:20,47", "can_follow_a_rename": "yes in the dashboard; the dashboard served by an older server only parses aether:"},
+      {"program": "server/edge ParseClaimLink and ParseJoinLink", "evidence": "internal/edge/proto/join.go:60,88", "can_follow_a_rename": "yes if the parsers accept both; they are compiled into released binaries that read only aether"},
+      {"program": "browsers/OS link handlers and a person's saved links or e-mails", "evidence": "the join page button <a id=open href={{.Data.App}}> in internal/edge/service/templates/join.html:2", "can_follow_a_rename": "no: already-sent invite links, claim codes printed by older servers and bookmarks stay aether://"}
+    ],
+    "already_has_cloudfield_twin": "partial: cloudfield:// is registered by the desktop app (deep-link.js:5), the Linux launcher (desktop.go:726) and Android (AndroidManifest.xml:70-77) and understood by those shells, but nothing emits it and the edge/CLI/dashboard parsers refuse it (join.go:60,88; claim-link.ts:20,47). deep-link.js:3-4 says the edge keeps writing aether:// because old apps only know that scheme.",
+    "where_a_person_meets_it": "On a phone or desktop: click Open in Cloudfield on an edge join page (https://<edge>/join/<server>/<invitation>); the browser asks to open an aether:// link. `aether-server setup` prints an aether://claim link, and web/src/routes/onboarding/edge-link.tsx:696 shows the text 'aether://claim' in the onboarding help. android/listing/full-description.txt:10 tells Play users 'Open a session straight from an aether://run link.' CLI error text at cmd/aether/link.go:112-113.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: scripts and chat tools that build aether://run/<id> links; the registered OS handler is the only thing our docs describe (docs/install.md:1473,1489)",
+    "notes": "Ordering for a migration: ship parsers that accept both schemes (server, edge, dashboard, CLI, Android, desktop) before any emitter switches to cloudfield://, and keep emitting aether:// while the edge may serve old apps. The invite link is a persisted copy in people's mail and chat. aether://run/<id> is not emitted by any code on main (grep of '://run/'); only handlers exist. A Windows handler key written by an installed app stays under HKCU:\\Software\\Classes\\aether."
+  },
+  {
+    "name": "StartupWMClass=Aether",
+    "kind": "identifier",
+    "defined_at": ["internal/localops/desktop.go:727"],
+    "written_by": ["`aether gui build` writes it into the freedesktop launcher (desktopEntry, desktop.go:718-728)"],
+    "readers": [
+      {"program": "Linux window managers and docks (matches a window's WM_CLASS to a launcher)", "evidence": "not verified; the field is written at desktop.go:727 and no code in the repo reads it back", "can_follow_a_rename": "unknown: the value must equal the WM_CLASS the Electron window sets, which was not verified here (no code sets it; Electron derives it from the app name)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Linux dock/taskbar grouping: if the window class does not match this field the dock shows a second icon; visible only in `xprop WM_CLASS` or the .desktop file text.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: desktop-environment favourites and pinned launchers match on it",
+    "notes": "Possibly stale: productName is already Cloudfield, so Electron's real window class may no longer be 'Aether'; check with xprop on a real Linux desktop before deciding. The value is not verified against a running window."
+  },
+  {
+    "name": "%LOCALAPPDATA%\\Programs\\Aether (CLI directory) with aether.exe, and ~/.local/bin/aether, /usr/local/bin/aether defaults the shell probes",
+    "kind": "path",
+    "members": ["%LOCALAPPDATA%\\Programs\\Aether\\aether.exe", "aether.exe.old*", "/usr/local/bin/aether", "~/.local/bin/aether"],
+    "defined_at": ["cmd/aether/gui_build.go:148", "internal/localops/desktop.go:619", "desktop/main.js:79,83", "scripts/install.ps1:28,131", "docs/install.md:298,391,1474,1490"],
+    "written_by": ["scripts/install.ps1 (Windows installer; adds the directory to the user PATH, docs/install.md:298-299)", "scripts/install.sh for the Unix defaults (not read in this pass)"],
+    "readers": [
+      {"program": "desktop shell (locates the CLI at launch: AETHER_BIN, binding file, PATH, then these defaults)", "evidence": "desktop/main.js:75-84,127", "can_follow_a_rename": "yes if it probes old and new directories; already-installed shells probe only the old ones"},
+      {"program": "`aether gui build` and DesktopFindsCLI (mirror the shell's probe)", "evidence": "cmd/aether/gui_build.go:148-155; internal/localops/desktop.go:603-625", "can_follow_a_rename": "yes"},
+      {"program": "a person's PATH (Windows user environment) and shell aliases", "evidence": "docs/install.md:298-299 says the installer adds the directory to the user PATH; docs/install.md:1490 lists it for removal", "can_follow_a_rename": "no: PATH entries and `aether` commands in people's scripts stay"},
+      {"program": "scripts/update-smoke.ps1, install-smoke.ps1, install-test.ps1", "evidence": "scripts/install-smoke.ps1:185; scripts/install-test.ps1:522,540", "can_follow_a_rename": "yes (our scripts)"}
+    ],
+    "already_has_cloudfield_twin": "partial on Unix: docs/install.md:1442-1444 shows a ~/.local/bin/cloudfield symlink to aether that the installer makes; Windows has none (docs/install.md:1555 still runs aether.exe from Programs\\Aether)",
+    "where_a_person_meets_it": "Windows: `Get-Command aether`, Explorer at %LOCALAPPDATA%\\Programs\\Aether, the PATH editor, and the error 'aether CLI not found' (desktop/main.js:158). Every `aether ...` command.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: shell aliases, CI jobs and editor tasks that call `aether`; Windows AppLocker/Defender allow-lists on the path",
+    "notes": "The running binary cannot be replaced on Windows; update leaves aether.exe.old* beside it (docs/install.md:1490). The sync daemon unit and the desktop's aether-cli.json record the absolute path of this binary, so moving it strands both. The Windows desktop app dir was already renamed to 'Cloudfield Desktop' (internal/localops/desktop.go:94)."
+  },
+  {
+    "name": "resources/aether-cli.json (binding file) with keys aetherCliPath and aetherCliVersion",
+    "kind": "file",
+    "members": ["resources/aether-cli.json", "aetherCliPath", "aetherCliVersion"],
+    "defined_at": ["internal/localops/desktop.go:392 (cliBindingFile)", "internal/localops/desktop.go:345,350 (keys written)", "desktop/cli-binding.js:12 (file read)", "desktop/cli-binding.js:18 (aetherCliPath read)", "desktop/main.js:29 (aetherCliVersion read)"],
+    "written_by": ["`aether gui build` (InstallDesktop stamps the CLI path and version, internal/localops/desktop.go:324-352)"],
+    "readers": [
+      {"program": "desktop shell (cli-binding.js picks the CLI that built it; main.js reads the version)", "evidence": "desktop/cli-binding.js:12-18; desktop/main.js:29", "can_follow_a_rename": "no for installed shells: they read exactly this file name and these keys; a new CLI must keep writing them (or write both)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "The shell error 'aether CLI binding unreadable ... Run aether gui build again' (desktop/main.js:150-151) names the file's concept; the file itself is under <app>/resources/ and is not mentioned in docs/install.md.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "The app and CLI are replaced together on update (`aether update` rebuilds the app, cmd/aether/update_app.go), so a file rename only matters across a version where the old shell runs against a new CLI-written binding or the reverse."
+  },
+  {
+    "name": "window.aetherDesktop and --aether-shell-version= (Electron preload bridge)",
+    "kind": "identifier",
+    "members": ["window.aetherDesktop", "--aether-shell-version=<version> additionalArguments flag"],
+    "defined_at": ["desktop/preload.js:55", "desktop/preload.js:28", "desktop/main.js:490", "web/src/components/shell/window-bar.tsx:16,34", "web/src/components/launch-splash.tsx (requires aetherDesktop; docs/dashboard-frontend.md:1256)"],
+    "written_by": ["the desktop shell (contextBridge.exposeInMainWorld in preload.js:55; main.js:490 passes the flag)"],
+    "readers": [
+      {"program": "the dashboard served by the gateway (feature-detects the desktop app)", "evidence": "web/src/components/shell/window-bar.tsx:33-35; docs/dashboard-frontend.md:1190,1218,1237,1256,9264", "can_follow_a_rename": "no across versions: an installed shell exposes only aetherDesktop and the dashboard is served by whichever CLI the shell started, so the dashboard must keep reading the old name while old shells exist"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Not visible; DevTools (window.aetherDesktop) only. The banner text 'Built by aether <version>; serving <version>' (web/src/components/update-banner.tsx:274) shows the shellVersion.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Shell and dashboard drift is a designed case: docs/dashboard-frontend.md:9264 and desktop/preload.js:23-27 treat a shell older than its gateway as supported."
+  },
+  {
+    "name": "AETHER_BIN",
+    "kind": "env",
+    "defined_at": ["desktop/main.js:30-31", "cmd/aether/gui_build.go:152", "internal/localops/desktop.go:610", "desktop/electron-builder.yml:4"],
+    "written_by": ["a person (explicit CLI override); not set by Cloudfield"],
+    "readers": [
+      {"program": "desktop shell, `aether gui build`, DesktopFindsCLI", "evidence": "desktop/main.js:31 (process.env.CLOUDFIELD_BIN || process.env.AETHER_BIN); cmd/aether/gui_build.go:152 and internal/localops/desktop.go:610 via envname.Getenv", "can_follow_a_rename": "yes: both names are read already"}
+    ],
+    "already_has_cloudfield_twin": "yes: CLOUDFIELD_BIN wins over AETHER_BIN (desktop/main.js:30-31; internal/envname/envname.go New/Getenv)",
+    "where_a_person_meets_it": "Shell error dialogs: 'set AETHER_BIN to the intended binary' (desktop/main.js:161-163) and the gui build error (cmd/aether/gui_build.go:153) name AETHER_BIN, not CLOUDFIELD_BIN.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a person's shell profile or launcher environment setting AETHER_BIN",
+    "notes": "Leftover: the error copy still names the old variable although the new one wins."
+  },
+  {
+    "name": "AETHER_SHELL_EXE and AETHER_SHELL_QUITS_ON_76 (shell to sidecar handshake)",
+    "kind": "env",
+    "members": ["AETHER_SHELL_EXE", "AETHER_SHELL_QUITS_ON_76"],
+    "defined_at": ["internal/localops/rebuild.go:255", "internal/localgw/rebuild.go:34", "desktop/main.js:173"],
+    "written_by": ["the desktop shell when it spawns `aether gui --json` (desktop/main.js:173: env { AETHER_SHELL_QUITS_ON_76: '1', AETHER_SHELL_EXE: process.execPath })"],
+    "readers": [
+      {"program": "`aether gui` (reads AETHER_SHELL_EXE with plain os.Getenv, then unsets it)", "evidence": "cmd/aether/gui.go:53-54", "can_follow_a_rename": "no for AETHER_SHELL_EXE: only the AETHER_ name is read, so an installed new CLI with a renamed variable would not hear an old shell; both names must be read for the whole life of installed shells"},
+      {"program": "`aether gui` (AETHER_SHELL_QUITS_ON_76 via envname.Getenv)", "evidence": "cmd/aether/gui.go:111", "can_follow_a_rename": "yes: both names read; but old shells still set only the AETHER_ name"}
+    ],
+    "already_has_cloudfield_twin": "partial: AETHER_SHELL_QUITS_ON_76 is read through envname (CLOUDFIELD_ twin accepted); AETHER_SHELL_EXE is not (os.Getenv at cmd/aether/gui.go:53)",
+    "where_a_person_meets_it": "no way found: process environment of aether gui only (visible in /proc/<pid>/environ).",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Comment at internal/localgw/rebuild.go:31-34 explains a shell that does not set it is treated as older. The new CLI must keep reading the AETHER_ names as long as old shells exist."
+  },
+  {
+    "name": "AETHER_PACKAGED and AETHER_RESOLV_CONF (set inside the Android app for the bundled CLI)",
+    "kind": "env",
+    "members": ["AETHER_PACKAGED", "AETHER_RESOLV_CONF"],
+    "defined_at": ["android/app/src/main/kotlin/io/aether/android/Gateway.kt:64-65", "internal/selfupdate/check.go:29", "cmd/aether/resolver.go:22"],
+    "written_by": ["the Android app, for every run of the bundled CLI (Gateway.kt:59-66 cliEnvironment)"],
+    "readers": [
+      {"program": "bundled CLI (envname.Getenv)", "evidence": "internal/selfupdate/check.go:298; cmd/aether/gui.go:99; cmd/aether/update.go:71; cmd/aether/resolver.go:27", "can_follow_a_rename": "yes in the CLI (both names read); the installed Android app sets only AETHER_ names, and the CLI it bundles is the one that reads them, so app and CLI update together"}
+    ],
+    "already_has_cloudfield_twin": "yes on the reading side (envname.Getenv accepts CLOUDFIELD_*); the Android app sets only the AETHER_ names",
+    "where_a_person_meets_it": "The update message 'this aether is part of the Android app, which installs its updates' (internal/localgw/update.go:218); the AETHER_PACKAGED value 'Android app' is shown. Otherwise no way found.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Because the CLI ships inside the APK (libaether.so), reader and writer change in one release."
+  },
+  {
+    "name": "~/.cache/aether/desktop-build and ~/.cache/aether/node (build and Node caches)",
+    "kind": "path",
+    "members": ["<UserCacheDir>/aether/desktop-build", "<UserCacheDir>/aether/node", "%LOCALAPPDATA%\\aether", "~/Library/Caches/aether"],
+    "defined_at": ["internal/localops/desktop.go:136", "internal/localops/node.go:79", "docs/install.md:1448,1452,1495"],
+    "written_by": ["`aether gui build` (npm install and electron-builder output; Node download)"],
+    "readers": [
+      {"program": "`aether gui build` on the next run (reuses node_modules and the Node download; build lock lives in the directory)", "evidence": "internal/localops/desktop.go:128-137,139-143; internal/localops/node.go:257", "can_follow_a_rename": "yes: a new name only costs one redownload; lock file inside the directory must not be in use"},
+      {"program": "a person's cleanup (docs/install.md uninstall steps)", "evidence": "docs/install.md:1448 rm -rf ~/.cache/aether ...; 1452; 1495", "can_follow_a_rename": "no for printed docs"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`du -sh ~/.cache/aether` after `aether gui build` (hundreds of MB: node_modules and the Electron download); docs/install.md uninstall.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: cache cleaners and CI cache keys that name ~/.cache/aether",
+    "notes": "An exclusive lock file lives in desktop-build while a build runs (internal/localops/desktop.go:139-143), so a migration must not move the directory during a build."
+  },
+  {
+    "name": ".aether-staging-*, .aether-old-*, .aether-retired-*, .aether-probe-*, .aether-desktop-*.zip (dot-prefixed working names)",
+    "kind": "file",
+    "members": [".aether-staging-", ".aether-old-", ".aether-retired-", ".aether-probe-*", ".aether-desktop-*.zip"],
+    "defined_at": ["internal/localops/desktop.go:372-373", "internal/localops/rebuild.go:260", "internal/localops/desktop.go:700", "internal/localops/desktop_prebuilt.go:28"],
+    "written_by": ["`aether gui build` / the update handoff, beside the installed app, during an install swap or the retire of the legacy-name app"],
+    "readers": [
+      {"program": "the next `aether gui build` / first start of the app (finishes or cleans a leftover; rebuild.go:258-260 says a retired directory found later is 'a removal to finish')", "evidence": "internal/localops/rebuild.go:258-260,310-316", "can_follow_a_rename": "yes if the new code also recognises the old prefixes, since an interrupted swap by an old CLI leaves old-prefix directories"},
+      {"program": "a person cleaning up by hand", "evidence": "docs/install.md:1471 (Remove-Item ... Programs\\.aether-*), docs/install.md:1486 '.aether-* are app copies an update or that removal set aside'", "can_follow_a_rename": "no for printed docs"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Normally invisible (dot-prefixed, removed at the end). After a failed update on Windows, `dir %LOCALAPPDATA%\\Programs` shows .aether-* folders; docs/install.md says to delete them.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Names are used for crash recovery; a prefix change must keep the old prefixes recognised for one release so an interrupted old swap is finished."
+  },
+  {
+    "name": "Aether, Aether.app, Aether Desktop, Aether.lnk, ~/.local/share/aether/desktop (legacy product names the code retires)",
+    "kind": "other",
+    "members": ["legacyProductName \"Aether\"", "Aether.app", "%LOCALAPPDATA%\\Programs\\Aether Desktop", "Aether.lnk (Start Menu)", "~/.local/share/aether/desktop (lowercased by linuxAppDir)"],
+    "defined_at": ["internal/localops/desktop.go:45", "internal/localops/desktop.go:92-94", "internal/localops/rebuild.go:269-345 (RetireLegacyDesktop)", "cmd/aether/gui.go:35-37", "docs/install.md:433-441"],
+    "written_by": ["old released CLIs wrote them; the current CLI only removes them (RetireLegacyDesktop, called from cmd/aether/gui.go after the new app starts)"],
+    "readers": [
+      {"program": "current CLI (finds and rebuilds an app of either name, retires the old one on first start of the new)", "evidence": "internal/localops/desktop.go:84-89 (productNames), internal/localops/rebuild.go:269-345", "can_follow_a_rename": "yes: this is an existing migration with a rollback-safe order (moves the old app aside then deletes it)"}
+    ],
+    "already_has_cloudfield_twin": "yes: the rename is shipped; productName Cloudfield, ~/.local/share/cloudfield/desktop, Cloudfield.app, Cloudfield Desktop, Cloudfield.lnk (internal/localops/desktop.go:92-94,664-689). It is a template for the migration.",
+    "where_a_person_meets_it": "docs/install.md:433-441 explains the old names; a person who installed before the rename sees both until the first start of Cloudfield removes the old one.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: pinned Dock/taskbar entries and Start Menu pins of Aether.app / Aether.lnk",
+    "notes": "Skipped when running as root or when the old app is running (docs/install.md:437-441). It keeps the data directory (userData) untouched (internal/localops/rebuild.go:266-268). Good reference design for other migrations here."
+  },
+  {
+    "name": "aether@users.noreply.github.com (desktop package author/maintainer e-mail)",
+    "kind": "identifier",
+    "defined_at": ["desktop/package.json:10", "desktop/electron-builder.yml:70"],
+    "written_by": ["electron-builder writes the linux deb Maintainer field from linux.maintainer"],
+    "readers": [
+      {"program": "dpkg/apt (deb Maintainer field), if a deb is built", "evidence": "desktop/electron-builder.yml:68-70 (deb target needs explicit maintainer); no deb is published by this repo (publish: null, line 88)", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`dpkg -s` of a locally built deb only; no way found for gui build users.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "A GitHub noreply address; whether that account name is a real owner of the address is not verified."
+  },
+  {
+    "name": "io.aether.client (Windows manifest) and aether.exe / InternalName aether (version info)",
+    "kind": "app-id",
+    "members": ["assemblyIdentity name io.aether.client", "versioninfo InternalName aether", "versioninfo OriginalFilename aether.exe"],
+    "defined_at": ["packaging/windows/aether.manifest:3", "packaging/windows/versioninfo.json:15", "packaging/windows/versioninfo.json:16"],
+    "written_by": ["the Windows CLI build embeds the resource (Makefile or the release workflow; not traced)"],
+    "readers": [
+      {"program": "Windows (file Properties > Details; SmartScreen/Defender reputation)", "evidence": "not verified", "can_follow_a_rename": "yes for new builds; an installed aether.exe keeps its resources"}
+    ],
+    "already_has_cloudfield_twin": "none: ProductName is already Cloudfield (versioninfo.json:13)",
+    "where_a_person_meets_it": "Windows Explorer > aether.exe > Properties > Details shows Product name Cloudfield, Original filename aether.exe.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: Defender/EDR rules that match original filename",
+    "notes": "Changing OriginalFilename should follow the binary's file name, not lead it."
+  },
+  {
+    "name": "io.aether.android (applicationId, namespace, source package, shortcut target)",
+    "kind": "app-id",
+    "members": ["applicationId io.aether.android", "namespace io.aether.android", "kotlin package io.aether.android (directory android/app/src/main/kotlin/io/aether/android/)", "test package io.aether.android", "shortcuts.xml targetPackage/targetClass", "Play URL ?id=io.aether.android"],
+    "defined_at": ["android/app/build.gradle.kts:43", "android/app/build.gradle.kts:50", "android/app/src/main/res/xml/shortcuts.xml:14-15", "android/listing/README.md:59,134"],
+    "written_by": ["Gradle build (`make android`); the Play listing README placeholder"],
+    "readers": [
+      {"program": "Android package manager (identity of the app: updates, signature match, data directory /data/data/io.aether.android, permissions, default handlers)", "evidence": "build.gradle.kts:50", "can_follow_a_rename": "no: a different applicationId is a different app; users would reinstall, lose stored state (SharedPreferences, files/.config/aether device key and tokens) and Play cannot carry reviews or installs over"},
+      {"program": "the app's own update check (installs a signed release APK over the installed app)", "evidence": "android/app/src/main/kotlin/io/aether/android/UpdateTarget.kt:23,62", "can_follow_a_rename": "no: an update only replaces an app with the same id and signing key"}
+    ],
+    "already_has_cloudfield_twin": "none. The visible label is already Cloudfield (res/values/strings.xml:3 app_name)",
+    "where_a_person_meets_it": "Settings > Apps shows 'Cloudfield'; the package id shows in `adb shell pm list packages`, the Play URL, App info > App details, and `adb install` output. android/listing/README.md:59 prints it.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: MDM allow-lists, UnifiedPush distributors that store registrations by package name, Tasker/automation intents addressed to the package",
+    "notes": "Not changeable without becoming a different app (new listing, new install, no in-place update). Source directory io/aether/android and the test directory move only if the package changes. android/listing/README.md:134 says the first Play release has not happened (unpublished placeholder)."
+  },
+  {
+    "name": "SharedPreferences file \"aether\" (shared_prefs/aether.xml)",
+    "kind": "storage-key",
+    "defined_at": ["android/app/src/main/kotlin/io/aether/android/Prefs.kt:5", "android/app/src/main/kotlin/io/aether/android/Prefs.kt:170"],
+    "written_by": ["the Android app (connection mode, dashboard URL, gateway port, update state, push endpoint and keys)"],
+    "readers": [
+      {"program": "the Android app only (private mode)", "evidence": "Prefs.kt:170 getSharedPreferences(PREFS, Context.MODE_PRIVATE); allowBackup=false (AndroidManifest.xml:21)", "can_follow_a_rename": "yes with a one-time copy from the old file name at first start; installed older apps keep reading the old file on downgrade"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found without root or adb run-as; docs/privacy.md describes what the app stores.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible (private, no backup: AndroidManifest.xml:21)",
+    "notes": "Holds the push endpoint and keys (PUSH_ENDPOINT, PUSH_P256DH, PUSH_AUTH, Prefs.kt:18-20), so a migration must copy them or force re-registration."
+  },
+  {
+    "name": "files/.config/aether (the bundled CLI's config directory on Android; HOME = filesDir)",
+    "kind": "path",
+    "defined_at": ["android/app/src/main/kotlin/io/aether/android/Gateway.kt:62 (HOME = filesDir)", "internal/cli/config.go:205-226 (Path: aether, or cloudfield when that directory exists)", "android/app/src/main/AndroidManifest.xml:12", "android/app/src/main/res/xml/data_extraction_rules.xml:11"],
+    "written_by": ["the bundled CLI (config.json, device key, edge tokens) under the app's files directory"],
+    "readers": [
+      {"program": "the bundled CLI via cli.Path", "evidence": "internal/cli/config.go:213-226", "can_follow_a_rename": "yes: Path already prefers a cloudfield directory beside aether; it never moves either because an older CLI reads only aether (config.go:208-211)"}
+    ],
+    "already_has_cloudfield_twin": "yes: internal/cli/config.go:223-225 uses a cloudfield directory when it exists",
+    "where_a_person_meets_it": "Desktop equivalent ~/.config/aether is named in docs/install.md:1441 and docs/privacy.md; on Android no way found without adb.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: backup scripts of ~/.config/aether on desktops",
+    "notes": "Owned by the CLI-config area too; recorded here because the Android manifest and extraction rules refer to it by name (AndroidManifest.xml:12; data_extraction_rules.xml:11)."
+  },
+  {
+    "name": "libaether.so (bundled CLI executable inside the APK)",
+    "kind": "binary",
+    "defined_at": ["android/app/src/main/kotlin/io/aether/android/Gateway.kt:123", "android/app/src/main/kotlin/io/aether/android/UpdateNotice.kt:208", "Makefile:438,476-478", "android/app/build.gradle.kts:87", "android/app/src/main/AndroidManifest.xml:16"],
+    "written_by": ["`make android` builds ./cmd/aether into <abi>/libaether.so (Makefile:476-478)"],
+    "readers": [
+      {"program": "the Android app (starts nativeLibraryDir/libaether.so)", "evidence": "Gateway.kt:123; UpdateNotice.kt:208", "can_follow_a_rename": "yes: file name inside our own APK, changed in one release together with both readers (Makefile and Kotlin)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`adb shell` listing of the app's native library directory only; no way found for a normal user.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Name must start with lib and end in .so to be extracted into nativeLibraryDir (build.gradle.kts:84-90)."
+  },
+  {
+    "name": "aether-android.apk, aether-android.aab (release asset names)",
+    "kind": "file",
+    "members": ["aether-android.apk", "aether-android.aab", "aether-android-unsigned.apk/.aab", "aether-android-debug.apk"],
+    "defined_at": ["Makefile:192-193,197-198,459-460", "android/app/src/main/kotlin/io/aether/android/UpdateTarget.kt:62", "android/app/src/main/res/values/strings.xml:39", "android/listing/README.md:49", "scripts/android-verify-signature-test.sh:70"],
+    "written_by": ["`make android` and the release workflow upload it to the GitHub release"],
+    "readers": [
+      {"program": "the installed Android app's update check (builds the download URL $DOWNLOADS$tag/aether-android.apk)", "evidence": "UpdateTarget.kt:62", "can_follow_a_rename": "no: every installed app downloads this exact asset name for a release; renaming the asset breaks updates of installed apps unless the old name is still uploaded"},
+      {"program": "a person (downloads and sideloads the APK; the app text names it)", "evidence": "res/values/strings.xml:39 'Download update fetches aether-android.apk in your browser'", "can_follow_a_rename": "no for text already shipped in installed apps"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "The update screen in the Android app: 'Download update fetches aether-android.apk in your browser'; the file lands in Downloads as aether-android.apk.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: sideloading scripts and Obtainium/similar updaters that match the asset name",
+    "notes": "Keep uploading the old asset name for as long as installed apps exist; the .aab is only for Play (android/listing/README.md:49)."
+  },
+  {
+    "name": "Android notification channel ids needs-you and updates, PushService class AetherPushService, intent actions/extras io.aether.android.*",
+    "kind": "identifier",
+    "members": ["needs-you", "updates", "AetherPushService", "io.aether.android.OPEN", "io.aether.android.DECLINE", "io.aether.android.PATH", "io.aether.android.CARD", "io.aether.android.TAG", "io.aether.android.TEXT", "io.aether.android.SERVER", "io.aether.android.keep", "TAG/FALLBACK_TAG \"aether\""],
+    "defined_at": ["android/app/src/main/kotlin/io/aether/android/Notifications.kt:20-34", "android/app/src/main/kotlin/io/aether/android/Notifications.kt:42 (class AetherPushService)", "android/app/src/main/AndroidManifest.xml:103", "android/app/src/main/kotlin/io/aether/android/PushNotice.kt:57 (FALLBACK_TAG)"],
+    "written_by": ["the Android app creates channels at start (Notifications.kt:136-146) and notifications with these extras"],
+    "readers": [
+      {"program": "Android notification settings (channel ids persist per app; the user's per-channel choices are keyed by id)", "evidence": "Notifications.kt:21-22,136-146", "can_follow_a_rename": "no for ids: a renamed channel id is a new channel and discards the person's per-channel settings; 'needs-you' and 'updates' do not contain the old name anyway"},
+      {"program": "the app's own PendingIntents and the UnifiedPush connector (PUSH_EVENT intent filter bound to the service)", "evidence": "AndroidManifest.xml:103-109", "can_follow_a_rename": "yes (class and action strings are internal; in-flight notifications hold old actions)"},
+      {"program": "the server's push tag \"aether\" read as the fallback marker", "evidence": "PushNotice.kt:37,57; who sets the tag server-side was not traced", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Android Settings > Apps > Cloudfield > Notifications lists 'Sessions that need you' and 'Assistant updates' (res/values/strings.xml:63,66): the user-visible labels are already Cloudfield-era; the ids are not shown.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: automation apps that react to the app's notifications by channel id",
+    "notes": "Only the Kotlin class name AetherPushService and the io.aether.android.* strings contain the old name; they move with the package (see io.aether.android)."
+  },
+  {
+    "name": "Theme.Aether, Theme.Aether.Page (Android styles)",
+    "kind": "identifier",
+    "defined_at": ["android/app/src/main/res/values/themes.xml:7,13", "android/app/src/main/res/values-night/themes.xml:3", "android/app/src/main/AndroidManifest.xml:27,47"],
+    "written_by": ["the Android build"],
+    "readers": [{"program": "Android resource system (the manifest and the app only)", "evidence": "AndroidManifest.xml:27,47", "can_follow_a_rename": "yes (inside our APK)"}],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; resource names are not shown to users.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Rename together with the other resource strings in one change."
+  },
+  {
+    "name": "aether-android (Gradle rootProject.name) and aetherVersionName/aetherVersionCode (Gradle properties)",
+    "kind": "identifier",
+    "members": ["rootProject.name aether-android", "aetherVersionName", "aetherVersionCode"],
+    "defined_at": ["android/settings.gradle.kts:17", "android/app/build.gradle.kts:8-9,54-55"],
+    "written_by": ["the Gradle build; the properties are passed by `make android` (Makefile) -- the -P flags were not traced"],
+    "readers": [{"program": "Gradle and the Makefile/release workflow that pass -PaetherVersionName", "evidence": "android/app/build.gradle.kts:8-9", "can_follow_a_rename": "yes (our build)"}],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found for a normal user; only a contributor running Gradle.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Change with Makefile and workflow -P arguments together."
+  },
+  {
+    "name": "window.AetherAndroid (WebView JavaScript bridge)",
+    "kind": "identifier",
+    "defined_at": ["android/app/src/main/kotlin/io/aether/android/PushBridge.kt:19", "web/src/lib/android-push.ts:4,19"],
+    "written_by": ["the Android app adds it to the WebView for this origin only (PushBridge.kt)"],
+    "readers": [
+      {"program": "the dashboard (feature-detects push through the Android app)", "evidence": "web/src/lib/android-push.ts:19", "can_follow_a_rename": "no across versions: an installed app exposes only AetherAndroid and is served the dashboard of whatever server it points to; the dashboard must read both names while old apps exist"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found (DevTools only).",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Same two-sided rule as window.aetherDesktop."
+  },
+  {
+    "name": "Dashboard localStorage keys with the aether prefix",
+    "kind": "storage-key",
+    "members": ["aether.ui", "aether.server-too-old-continued", "aether.preferences.undone.<member> (and legacy aether.preferences.undone)", "aether.launch-draft.v1:<identity>", "aether.snapshot.v1:<origin>", "aether:connector-move-claims", "aether.ios-install-hint.dismissed", "aether.assistant.sent"],
+    "defined_at": ["web/src/store/index.ts:191 (persist name aether.ui)", "web/src/app/theme-script.ts:12 (second reader of aether.ui)", "web/src/App.tsx:28", "web/src/components/assistant/preference-notice.tsx:17,21", "web/src/components/launch/draft.ts:29", "web/src/lib/snapshot-cache.ts:6", "web/src/routes/settings/connectors.tsx:73", "web/src/routes/settings/notifications.tsx:138", "web/src/store/assistant.ts:49"],
+    "written_by": ["the dashboard in the browser, the desktop shell's Chromium profile, and the Android WebView"],
+    "readers": [
+      {"program": "the dashboard code of the same origin; aether.ui is also read by an inline head script before React loads", "evidence": "web/src/app/theme-script.ts:12; web/src/store/index.ts:191", "can_follow_a_rename": "yes with a read-old-then-write-new step in the dashboard (the persisted store already has migrations, version 12 at store/index.ts:192); not for an old dashboard tab still open or served by an older server, which keeps writing the old key"},
+      {"program": "a person reading docs that tell them where state lives", "evidence": "docs/privacy.md:50,54,70,585; docs/dashboard-frontend.md:267,330,1108,1630,3495,9190", "can_follow_a_rename": "yes (our docs)"},
+      {"program": "Playwright specs and unit tests", "evidence": "web/src/app/theme-script.test.ts:9,29,31 (aether.ui)", "can_follow_a_rename": "yes (our tests)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Browser DevTools > Application > Local Storage lists the keys; docs/privacy.md:50-70 names aether.ui, aether.launch-draft.v1 and aether.snapshot.v1 as what the app stores. A person who clears site data loses them.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: browser extensions or user scripts that read aether.ui; docs/privacy.md tells people where to find them but not to script them",
+    "notes": "Persisted copies: Chromium profile in ~/.config/aether-desktop (origin changes each launch there, docs/dashboard-frontend.md:3495), Android WebView data, and browser profiles per origin. The snapshot key is per origin (snapshot-cache.ts:6-17,34-36) and holds data for the offline-looking first paint, so dropping it only costs one slow paint. The persisted store carries per-workspace view state, so aether.ui is the one a migration must copy, not drop. A rename must keep the inline theme script (theme-script.ts) reading the same key as the store: theme-script.test.ts asserts the two agree."
+  },
+  {
+    "name": "Dashboard sessionStorage keys with the aether prefix",
+    "kind": "storage-key",
+    "members": ["aether.token", "aether.script-reload", "aether.launchSplashShown", "aether.update-gate-reloaded"],
+    "defined_at": ["web/src/lib/api.ts:376", "web/src/app/script-load-script.ts:18", "web/src/components/launch-splash.tsx:20", "web/src/components/update-checks.tsx:27"],
+    "written_by": ["the dashboard page (api.ts:382 moves the gateway's ?token= into aether.token)"],
+    "readers": [
+      {"program": "the dashboard of the same tab only (sessionStorage dies with the tab)", "evidence": "web/src/lib/api.ts:382,388; web/src/app/script-load-script.ts:56-57; web/src/components/launch-splash.tsx:31,56; web/src/components/update-checks.tsx:117-118", "can_follow_a_rename": "yes: values live for one tab; a reload mid-update after the rename only repeats a one-time reload guard"},
+      {"program": "docs", "evidence": "docs/dashboard-frontend.md:78,1257,9225", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "DevTools > Application > Session Storage only; docs/dashboard-frontend.md:78 documents aether.token.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: e2e or automation scripts that read aether.token from a page to call the gateway",
+    "notes": "aether.token holds the gateway bearer token for the tab; if a migration renames it, keep the same sessionStorage lifetime and never copy it to localStorage."
+  },
+  {
+    "name": "IndexedDB database aether-terminal-history",
+    "kind": "storage-key",
+    "members": ["aether-terminal-history (stores histories, ranges, pages)"],
+    "defined_at": ["web/src/routes/terminal/history-cache.ts:90"],
+    "written_by": ["the dashboard's terminal view (caches scrollback pages per session)"],
+    "readers": [
+      {"program": "the dashboard, same origin", "evidence": "web/src/routes/terminal/history-cache.ts:88-100", "can_follow_a_rename": "yes: a new name loses a cache only; IndexedDB has no rename, so the old database is left behind until deleted by code"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "DevTools > Application > IndexedDB; no way found in the product UI.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "No rename of an IndexedDB database exists: the old one has to be deleted with indexedDB.deleteDatabase after the new one is in use. It holds transcript text of terminal sessions on the device, so a leftover old database keeps that data until deleted (docs/privacy.md was not checked for this)."
+  },
+  {
+    "name": "Service-worker messages aether:open-run, aether:open-workspace, aether:open-url, event aether:push-changed, notification tag 'aether'",
+    "kind": "identifier",
+    "members": ["aether:open-run", "aether:open-workspace", "aether:open-url", "aether:push-changed", "notification tag fallback 'aether'"],
+    "defined_at": ["web/public/sw.js:55", "web/public/sw.js:122-125", "web/src/lib/push.ts:21,139,154,158"],
+    "written_by": ["web/public/sw.js posts the three message types to an open window (sw.js:122-125); push.ts dispatches aether:push-changed on window (push.ts:102,115)"],
+    "readers": [
+      {"program": "the dashboard page (message listener) and the service worker's acknowledgement handshake", "evidence": "web/src/lib/push.ts:139,154,158; web/public/sw.js:132-135 (a dashboard built before aether:open-url ignores it)", "can_follow_a_rename": "no without a transition: sw.js is cached by the browser and an old tab keeps the old listener (docs/dashboard-frontend.md:8500-8503 says a dashboard from an older build is handled), so both names must be accepted and sent for one release"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; DevTools and docs/dashboard-frontend.md:8500-8503 only.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "The tab/worker pair can run different builds after a deploy, so renaming a message type is a two-release change."
+  },
+  {
+    "name": "AudioWorklet processor aether-dictation, drag MIME application/x-aether-home-path, run input session id aether-sudo",
+    "kind": "identifier",
+    "members": ["aether-dictation", "application/x-aether-home-path", "aether-sudo"],
+    "defined_at": ["web/src/components/dictation/capture.ts:41,65", "web/src/routes/files/home.tsx:18", "web/src/lib/run-requests.ts:15"],
+    "written_by": ["the dashboard (processor registration, drag data); the server sets session_id 'aether-sudo' on a sudo request (mirrors domain.SudoSessionID in internal/domain/input.go per the comment at run-requests.ts:14)"],
+    "readers": [
+      {"program": "the dashboard itself for the first two (same module registers and uses them)", "evidence": "web/src/components/dictation/capture.ts:41,65; web/src/routes/files/home.tsx:18", "can_follow_a_rename": "yes"},
+      {"program": "the server for aether-sudo (the value is part of the API; an older server sends the old value to a newer dashboard and vice versa)", "evidence": "web/src/lib/run-requests.ts:14-15; server side not re-verified in this pass", "can_follow_a_rename": "no across versions without accepting both"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found for the first two; the third may appear in a sudo approval request's session id in the API.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "aether-sudo belongs with the server protocol collector too."
+  },
+  {
+    "name": "CSS font families 'Aether Symbols' and 'Aether Nerd Symbols'",
+    "kind": "identifier",
+    "defined_at": ["web/src/index.css:71", "web/src/index.css:78", "web/src/index.css:85", "web/src/index.css:383-385", "docs/styles.md:44"],
+    "written_by": ["web/src/index.css @font-face, used by --font-sans, --font-title and --font-code"],
+    "readers": [{"program": "the dashboard's own CSS only", "evidence": "web/src/index.css:383-385", "can_follow_a_rename": "yes (self-contained, one file)"}],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "DevTools computed font list only; no way found in the UI.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "No CSS custom property or class name containing 'aether' was found in web/src (grep of '--aether', '.aether', 'aether-' in web/src outside tests, quoted strings and tool names). Searched web/public too: the manifest has no id field."
+  },
+  {
+    "name": "web/public/aether-mark.png and web/package.json name aether-dashboard",
+    "kind": "file",
+    "members": ["web/public/aether-mark.png", "aether-dashboard (package name)"],
+    "defined_at": ["web/package.json:2", "CONTRIBUTING.md:389", "scripts/make-icons.py:21"],
+    "written_by": ["checked in"],
+    "readers": [
+      {"program": "scripts/make-icons.py (generates every icon from it)", "evidence": "scripts/make-icons.py:21", "can_follow_a_rename": "yes (our script)"},
+      {"program": "the served dashboard (the file is under web/public so it is served at /aether-mark.png)", "evidence": "web/public listing; usage in web/src not found by grep -n aether-mark", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none: the cloudfield-*.svg logos sit beside it",
+    "where_a_person_meets_it": "Open /aether-mark.png on a running gateway; no way found otherwise.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: links to the raw URL",
+    "notes": "The file is the icon source, so renaming is cheap. The web manifest (web/src/app/manifest.ts) has name and short_name Cloudfield, start_url '/', scope '/' and no id field; its icons are under /icons/."
+  },
+  {
+    "name": "<run-id>.aether (ssh host suffix for sessions)",
+    "kind": "hostname",
+    "defined_at": ["internal/cli/runssh.go:26 (RunHostSuffix)", "web/src/routes/run/open-in-editor.tsx:23", "desktop/main.js:520 (editorLink regex)"],
+    "written_by": ["`aether ssh-config` writes Host entries for <run-id>.aether (internal/cli/runssh.go:180-201); the dashboard builds vscode://, cursor:// and zed:// links with it"],
+    "readers": [
+      {"program": "ssh (via the person's ~/.ssh/config Include), VS Code/Cursor/Zed Remote-SSH", "evidence": "internal/cli/runssh.go:198-201", "can_follow_a_rename": "no for already-written ~/.ssh config files and editor recent-workspace lists; the new ssh-config would have to write both host patterns"},
+      {"program": "the desktop shell (allows only editor links of exactly this shape to leave the app)", "evidence": "desktop/main.js:520", "can_follow_a_rename": "no for installed shells: an old shell refuses links with a new suffix"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`aether ssh-config` then `ssh run-xxxxxxxxxx.aether`; the run view's Open in editor button; VS Code's Remote Explorer shows the host.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a person's own ssh Host aliases and editor workspace history; recent-folder lists in the editors",
+    "notes": "Owned also by the CLI/ssh collector; recorded because desktop/main.js:520 and the dashboard hard-code it."
+  },
+  {
+    "name": "assistant tool names aether_* in the dashboard (aether_launch_session, aether_report, ...) and server name 'aether'",
+    "kind": "tool",
+    "members": ["aether_launch_session", "aether_relaunch_session", "aether_stop_session", "aether_answer", "aether_pr_create", "aether_watch", "mcp.aether.*", "mcp__aether__*", "server === 'aether'"],
+    "defined_at": ["web/src/lib/assistant-actions.ts:50-99 (tool to command maps)", "web/src/lib/assistant-actions.ts:104,109,114 (regexes that parse mcp__aether__aether_* and mcp.aether.*)", "web/src/lib/assistant-actions.ts:240 (raw.server === 'aether')", "web/src/components/assistant/action-card.tsx:60"],
+    "written_by": ["the server's MCP tools register the names; the dashboard only parses transcripts of agents that called them"],
+    "readers": [
+      {"program": "the dashboard (renders assistant action cards from tool names in the transcript)", "evidence": "web/src/lib/assistant-actions.ts:104-114", "can_follow_a_rename": "no for stored transcripts: past assistant conversations contain the old names forever, so the parser must keep reading them"},
+      {"program": "agents and their MCP configurations (Claude Code, Codex)", "evidence": "regex at assistant-actions.ts:104 shows Claude Code names tools mcp__aether__aether_*", "can_follow_a_rename": "no for already-registered connectors and members' agent configs"}
+    ],
+    "already_has_cloudfield_twin": "partial: assistant-actions.ts:109-124 maps aether_child_* to aether_subsession_* (an older rename); no cloudfield_ twin on main",
+    "where_a_person_meets_it": "The assistant card verbs in the dashboard; the Claude Code tool list shows mcp__aether__aether_*. A full inventory belongs to the MCP/tool collector.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: agents' allowed-tools settings and prompts that name mcp__aether__aether_*",
+    "notes": "Listed here only because the dashboard hard-codes the names; the authoritative record is the server's tool list (another area)."
+  },
+  {
+    "name": "aether-daemon (systemd user unit / Windows Scheduled Task) and com.aether.daemon (launchd label)",
+    "kind": "unit",
+    "members": ["aether-daemon.service (~/.config/systemd/user/)", "aether-daemon (Scheduled Task name, schtasks /TN)", "%USERPROFILE%\\aether-daemon.xml (task definition file)", "com.aether.daemon (launchd Label)", "~/Library/LaunchAgents/com.aether.daemon.plist"],
+    "defined_at": ["internal/syncd/service.go:9 (ServiceName)", "internal/syncd/service.go:66,68 (systemd path and activate)", "internal/syncd/service.go:87 (Label)", "internal/syncd/service.go:99,101 (plist path and launchctl load)", "internal/syncd/service.go:148,150 (task xml file and schtasks /Create)", "internal/localops/desktop_handoff.go:35 (daemonTask)"],
+    "written_by": ["`aether daemon install` (cmd/aether/daemon.go:117-146) and the gateway's daemon.install (internal/localops/daemon.go:82-93) write the file under the user home via localops.InstallDaemonUnit (internal/localops/daemon.go:20-83); the person then runs the printed activate command"],
+    "readers": [
+      {"program": "systemd --user / launchd / Windows Task Scheduler (the OS reads the file and runs ExecStart/ProgramArguments/Command = the absolute path of the aether binary that wrote it, os.Executable)", "evidence": "internal/localops/daemon.go:28-31,76-93; internal/syncd/service.go:51-65", "can_follow_a_rename": "no: unit names are set by the file name; installed users already have aether-daemon enabled, and a new unit under another name would run a second daemon pushing the same repo unless the old one is stopped and disabled first"},
+      {"program": "the Windows update handoff (ends and restarts the task around a binary swap)", "evidence": "internal/localops/desktop_handoff.go:35,162-168 (schtasks /End and /Run /TN aether-daemon)", "can_follow_a_rename": "yes if it knows both names; an old CLI's handoff only knows aether-daemon"},
+      {"program": "scripts/install.ps1 (tells the person to end the task before replacing aether.exe)", "evidence": "scripts/install.ps1:771-783", "can_follow_a_rename": "yes for new copies of the script; the script is fetched fresh from main each time"},
+      {"program": "docs and a person's commands (restart, uninstall)", "evidence": "docs/install.md:324,782,786,1252-1254,1436-1438,1468-1470; docs/edge-retire.md:482-484; docs/local-gateway.md:2871", "can_follow_a_rename": "no for docs a person already followed; their own commands `systemctl --user restart aether-daemon` stay"},
+      {"program": "DaemonStatus (checks whether the unit file exists at the rendered path)", "evidence": "internal/localops/daemon.go:96-115", "can_follow_a_rename": "yes if it checks both paths"},
+      {"program": "scripts/update-smoke.ps1 (our test)", "evidence": "scripts/update-smoke.ps1:60,301,331,741", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none. The unit Description already says 'Cloudfield git sync daemon' (internal/syncd/service.go:53,123)",
+    "where_a_person_meets_it": "`cloudfield daemon install --repo <path>` prints 'wrote ~/.config/systemd/user/aether-daemon.service' and 'activate it with: systemctl --user daemon-reload && systemctl --user enable --now aether-daemon' (cmd/aether/daemon.go:146). Later: `systemctl --user status aether-daemon`, `journalctl --user -u aether-daemon`, macOS `launchctl list | grep com.aether`, Windows Task Scheduler library entry aether-daemon, and the install.ps1 message at scripts/install.ps1:774-783.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: user scripts and dotfiles that restart or monitor aether-daemon; docs/edge-retire.md:482-484 and docs/install.md:1252 tell people to run commands naming it",
+    "notes": "There is NO uninstall command in the code (git grep -i uninstall in cmd, internal, scripts: no hit); uninstall is documentation only (docs/install.md:1436-1438 for systemd and macOS, 1468-1470 for Windows). So what an old CLI's uninstall 'looks for' is whatever the person types from the docs they read; the code that cleans up is not there. The unit's ExecStart embeds the absolute path of the binary and the flags (--server, --server-id, --edge-url, --repo, --key, --known-hosts, --user, --remote, --base, --workspace) at install time (internal/localops/daemon.go:36-65), so a persisted copy of those flags and of the server address sits in the file; the unit is enabled by the person, so a migration cannot move it without disabling the old unit first. Restart=on-failure with RestartPreventExitStatus=2 (internal/syncd/service.go:57-59); Windows RestartOnFailure interval PT1M count 10 and the task is only ended by the CLI handoff. The daemon keeps no socket, pid, log or state file: syncd writes none (grep of os.Create/WriteFile/OpenFile/MkdirAll in internal/syncd found none beyond tests); logs go to the service manager (journald, launchd, Task Scheduler) and stderr 'aether daemon: syncing ...' at cmd/aether/daemon.go:109. launchd plist has no log path keys (internal/syncd/service.go:84-98)."
+  },
+  {
+    "name": "aether (git remote name, daemon --remote default) and refs/remotes/aether/*",
+    "kind": "git-config",
+    "members": ["remote.aether", "refs/remotes/aether/<branch>", "aether/<branch> (merge/branch --force targets)", "remote.aether.pushurl", "--remote default \"aether\" (cmd/aether/daemon.go:59)", "InstallDaemon forces Remote \"aether\" (internal/localops/daemon.go:86)"],
+    "defined_at": ["cmd/aether/daemon.go:59", "internal/syncd/syncd.go:143", "internal/syncd/git.go:20-23 (fetch refspecs refs/remotes/<remote>/aether/run-* and cloudfield/run-*)", "internal/localops/link.go:179-181", "internal/localops/push.go:83,141,146,158,197-198", "internal/localops/pull.go:40,81,94,97,228,248", "internal/localops/compare.go:80-85,166,176,199", "internal/localgw/local.go:497,645,723"],
+    "written_by": ["`aether link --repo` / the dashboard's Add remote add or move the `aether` remote in the clone (internal/localops/link.go:169-185); the sync daemon and gui fetch into refs/remotes/aether/"],
+    "readers": [
+      {"program": "the person's git (git push, git log aether/<branch>, git diff ...aether/<run branch> shown by the dashboard)", "evidence": "web/src/routes/diff/review-commands.tsx:56 prints `git diff ...aether/${run.branch}`; web/src/components/workspace-repository.tsx:60; internal/localops/push.go:198 message 'has no aether remote yet; add it first with the Add remote button or `aether link --repo`'", "can_follow_a_rename": "no for existing clones: the remote is a name inside their .git/config; the code addresses it by name 'aether' everywhere and an existing clone with `aether` plus a person's own scripts keep working only if the name stays"},
+      {"program": "the sync daemon installed as a service (its unit carries --remote only when non-default)", "evidence": "internal/localops/daemon.go:48-50 omits --remote when it equals aether", "can_follow_a_rename": "no for installed units: an old unit has no --remote flag and relies on the default 'aether'; changing the default silently repoints it"}
+    ],
+    "already_has_cloudfield_twin": "none for the remote name. The branch namespace has one: syncd fetches both aether/run-* and cloudfield/run-* (internal/syncd/git.go:20; internal/gitengine/slug.go:56-60), so server branches already moved while the remote did not.",
+    "where_a_person_meets_it": "`git remote -v` in a linked clone shows `aether`; the dashboard repository card tells them 'Linking adds an aether remote' (web/src/components/workspace-repository.tsx:60) and prints `git diff ...aether/<branch>` (web/src/routes/diff/review-commands.tsx:56); `git push aether main`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a person's aliases, git hooks and CI scripts that push to `aether`; docs tell people to run commands naming it (not enumerated)",
+    "notes": "Another collector may also own this (CLI/git); recorded here because daemon and localops hard-code it. Remote is per clone, so a migration needs a per-clone rename (git remote rename also moves refs/remotes/aether/* and updates branch upstreams) and the daemon unit's missing --remote means an old unit would break after a rename. Server also has user 'aether' for SSH (cmd/aether/daemon.go:57, internal/cli/config.go:191)."
+  },
+  {
+    "name": "SSH user aether and the aether-events SSH subsystem (sync daemon connection)",
+    "kind": "identifier",
+    "members": ["SSH username \"aether\" (--user default)", "SubsystemEvents = \"aether-events\""],
+    "defined_at": ["cmd/aether/daemon.go:57", "internal/syncd/syncd.go:140", "internal/cli/config.go:191", "internal/protocol/protocol.go:21", "internal/syncd/syncd.go:301,311,340"],
+    "written_by": ["the daemon opens the subsystem on the server's SSH listener and logs in as aether (internal/syncd/syncd.go:311-345)"],
+    "readers": [
+      {"program": "aether-server / the edge's SSH side (accepts the user and the subsystem name)", "evidence": "server side not read in this pass; the client side is internal/syncd/syncd.go:340 RequestSubsystem(protocol.SubsystemEvents)", "can_follow_a_rename": "no for released servers and daemons: both ends compare the literal strings, so the server must accept both names before any client sends a new one"},
+      {"program": "installed daemon units (carry --user only when non-default, internal/localops/daemon.go:46-47)", "evidence": "internal/localops/daemon.go:46-48", "can_follow_a_rename": "no (same reason as the remote name)"},
+      {"program": "git over SSH URLs of the form aether@host (CLI GitURL)", "evidence": "internal/cli/config.go:186-191; internal/localops/link.go (GitURL use)", "can_follow_a_rename": "no for clones that already store aether@... remote URLs in .git/config"}
+    ],
+    "already_has_cloudfield_twin": "none found in this area",
+    "where_a_person_meets_it": "Remote URLs in `git remote -v` start with aether@; server host key and `ssh aether@host` errors; the daemon's connection refusal text.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: ~/.ssh/config entries with User aether, firewalls/jump hosts that log the SSH user",
+    "notes": "The server side belongs to another collector; client-side evidence only. Existing remote URLs contain the user name, so they are persisted copies in every linked clone."
+  },
+  {
+    "name": "aether (daemon/gui/CLI program name) as printed: 'aether daemon: syncing ...', 'aether: stopping sync', usage strings, error text",
+    "kind": "other",
+    "defined_at": ["cmd/aether/daemon.go:109", "cmd/aether/sync.go:62,102,167,180", "cmd/aether/gui.go:78,135", "internal/localops/link.go:242-243", "desktop/main.js:150-163,188,206,264-267"],
+    "written_by": ["the CLI on stderr; the desktop shell in its dialogs"],
+    "readers": [
+      {"program": "a person reading the terminal or a dialog; scripts that grep it (not verified)", "evidence": "cmd/aether/daemon.go:109 prints 'aether daemon: syncing <repo> with <server> (remote \"aether\")'; usage strings elsewhere already say `cloudfield daemon run` (cmd/aether/daemon.go:24-29)", "can_follow_a_rename": "yes: text; a script grepping stderr is the only unknown"}
+    ],
+    "already_has_cloudfield_twin": "partial: usage strings say cloudfield (cmd/aether/daemon.go:24-36), runtime messages still say aether",
+    "where_a_person_meets_it": "Run `cloudfield daemon run` and read the first stderr line 'aether daemon: syncing ...'; the shell dialogs 'aether CLI not found' and 'aether gui keeps exiting' (desktop/main.js:158,264).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: log-matching rules on 'aether daemon:'",
+    "notes": "Leftovers in prose that a person sees, not identifiers. Not exhaustive: cmd/aether has many strings with 'aether' (git grep -il aether cmd/aether lists about 120 files); only the daemon, sync, gui and desktop shell ones were read here."
+  }
+]

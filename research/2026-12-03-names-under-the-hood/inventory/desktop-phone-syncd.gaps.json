@@ -1,0 +1,233 @@
+{
+  "missed": [
+    {
+      "name": "aether-push (Android URI scheme that makes each notification's PendingIntent unique)",
+      "kind": "scheme",
+      "defined_at": [
+        "android/app/src/main/kotlin/io/aether/android/Notifications.kt:202 (PUSH_SCHEME)",
+        "android/app/src/main/kotlin/io/aether/android/Notifications.kt:206 (pushIdentity builds aether-push:<tag>)"
+      ],
+      "written_by": [
+        "the Android app: openIntent/decline PendingIntents set it as Intent data (Notifications.kt:206-215)"
+      ],
+      "readers": [
+        {
+          "program": "the Android app itself (cancels the notification named by the data's scheme-specific part when the intent returns)",
+          "evidence": "android/app/src/main/kotlin/io/aether/android/Notifications.kt:195 (intent.data takeIf scheme == PUSH_SCHEME)",
+          "can_follow_a_rename": "yes in one release; a notification already posted on the phone carries the old scheme, so for one release the reader must accept both or an old notification's tap/decline will not cancel it"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "no way found; it is internal Intent data, not registered in the manifest (no intent-filter names it). Visible only with adb (dumpsys notification).",
+      "class_guess": "b",
+      "third_party_tooling": "none plausible",
+      "notes": "Not an intent-filter scheme: AndroidManifest.xml registers only aether (and cloudfield) for links, not aether-push. Moves with the other Kotlin strings if the app package ever changes."
+    },
+    {
+      "name": "ic_stat_aether (Android status-bar notification icon resource)",
+      "kind": "file",
+      "defined_at": [
+        "android/app/src/main/res/drawable/ic_stat_aether.xml (file name is the resource name)",
+        "android/app/src/main/kotlin/io/aether/android/Notifications.kt:164 (R.drawable.ic_stat_aether)"
+      ],
+      "written_by": [
+        "the Android build (res/drawable is compiled into R)"
+      ],
+      "readers": [
+        {
+          "program": "the Android app (setSmallIcon)",
+          "evidence": "android/app/src/main/kotlin/io/aether/android/Notifications.kt:164",
+          "can_follow_a_rename": "yes: inside our APK, one file and one reference"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "The picture shows in the status bar and notification shade; the name is not shown (no way found).",
+      "class_guess": "b",
+      "third_party_tooling": "none plausible",
+      "notes": "Source of the drawable is a vector; renaming needs no migration."
+    },
+    {
+      "name": "logcat tag \"aether\" and sidecar thread name \"aether-gateway\" (Android app)",
+      "kind": "identifier",
+      "members": [
+        "TAG = \"aether\" (MainActivity.kt:47, Notifications.kt:20)",
+        "Thread name \"aether-gateway\" (Gateway.kt:105)"
+      ],
+      "defined_at": [
+        "android/app/src/main/kotlin/io/aether/android/MainActivity.kt:47",
+        "android/app/src/main/kotlin/io/aether/android/Notifications.kt:20",
+        "android/app/src/main/kotlin/io/aether/android/Gateway.kt:105"
+      ],
+      "written_by": [
+        "the Android app: Log.w(TAG, ...) at MainActivity.kt:437,443,602 and Notifications.kt:54,189; Thread(::supervise, \"aether-gateway\")"
+      ],
+      "readers": [
+        {
+          "program": "a person or bug report using `adb logcat -s aether` or a thread dump",
+          "evidence": "not verified: no code or doc in the repo reads the tag back",
+          "can_follow_a_rename": "yes (a log filter a person typed would stop matching)"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "A person debugging the phone app runs `adb logcat` and sees lines tagged aether such as 'dashboard renderer not responding'.",
+      "class_guess": "b",
+      "third_party_tooling": "plausible, not verified: bug-report scripts that filter logcat by tag",
+      "notes": "The first collector's notification-channel record lists TAG/FALLBACK_TAG \"aether\" as one thing; Notifications.kt:20 and MainActivity.kt:47 are log tags, only PushNotice.kt:57 FALLBACK_TAG is the notification tag (see wrong_claims)."
+    },
+    {
+      "name": "aether-desktop as the macOS application-menu label (roles-only menu uses app.name)",
+      "kind": "identifier",
+      "defined_at": [
+        "desktop/main.js:290-295 (comment: roles' default labels use app.name, which is package.json's name aether-desktop; 'it cannot change')",
+        "desktop/main.js:296-300 (installMenu keeps a roles-only menu on darwin)"
+      ],
+      "written_by": [
+        "Electron: menu role labels (About, Hide, Quit) are built from app.name"
+      ],
+      "readers": [
+        {
+          "program": "a person using the app on macOS (menu bar title and item labels)",
+          "evidence": "not verified on a Mac; read from the comment at desktop/main.js:293-295 only",
+          "can_follow_a_rename": "unknown: setting app.name would also move the userData directory, which chooseUserData (desktop/user-data.js:15-19) already handles by falling back to the aether-desktop directory; an alternative is a custom menu with explicit labels"
+        }
+      ],
+      "already_has_cloudfield_twin": "none: window title is 'Cloudfield' (desktop/main.js:471) but the menu labels come from app.name",
+      "where_a_person_meets_it": "On macOS open the app and read the menu bar (expected 'aether-desktop' in item labels such as Quit); not verified by running it.",
+      "class_guess": "a",
+      "third_party_tooling": "none plausible",
+      "notes": "Distinct from the userData record: this is a visible leftover of the same name, which the first collector's record described only as a data directory."
+    },
+    {
+      "name": "Cloudfield|Aether wake prompt prefix 'has N unacknowledged inbox item(s).' (dashboard regex)",
+      "kind": "context-string",
+      "defined_at": [
+        "web/src/store/session-rows.ts:80 (inboxWake accepts 'Aether' or 'Cloudfield')",
+        "internal/protocol/coord.go:87 (the server's wake text: 'Cloudfield has %d unacknowledged inbox item(s). Run /usr/local/bin/aether-internal inbox ...')"
+      ],
+      "written_by": [
+        "the server sends the wake text into a session (internal/protocol/coord.go:87)"
+      ],
+      "readers": [
+        {
+          "program": "the dashboard (hides the server's own wake-up prompt from the conversation)",
+          "evidence": "web/src/store/session-rows.ts:80-82",
+          "can_follow_a_rename": "yes: both names are already accepted; old session histories keep the old word"
+        }
+      ],
+      "already_has_cloudfield_twin": "yes: the emitter already says Cloudfield (internal/protocol/coord.go:87) and the dashboard accepts both (session-rows.ts:80)",
+      "where_a_person_meets_it": "Open an old session's history: wake prompts stored before the rename read 'Aether has N unacknowledged inbox item(s).' and are hidden by this regex. The same text names /usr/local/bin/aether-internal (a different record, sessions area).",
+      "class_guess": "b",
+      "third_party_tooling": "none plausible",
+      "notes": "Example of a done rename with a read-both fallback; the stored transcripts are the persisted copies."
+    },
+    {
+      "name": "Dashboard copy-and-paste commands and prose that name aether (CopyableCommand, <Code>, error text)",
+      "kind": "other",
+      "members": [
+        "aether gui / aether gui build / aether link / aether login / aether update / aether server update / aether edge connect / aether ssh-config / aether forward / aether terminal / aether github connect / aether device approve / aether member merge / aether agent add (many files under web/src/components, web/src/routes, web/src/lib)",
+        "sudo aether-server device approve / edge status / setup / sysbox install / dictation install / slack setup (connection-error.tsx:111,210; use-sysbox.ts:10; dictation-notice.tsx:8; notifications.tsx:95)",
+        "sudo systemctl restart aether-server (needs-you.ts:486; update-banner.tsx:358; settings/server.tsx:112; settings/connectors.tsx:200 region)",
+        "git push -u aether <branch>; git log --oneline aether/<branch>; git diff <base>...aether/<branch> (onboarding/repo-step.tsx:157; diff/review-commands.tsx:55-56)",
+        "aether-internal memory add (routes/memory/list.tsx:65)",
+        "ssh host <run-id>.aether (routes/run/open-in-editor.tsx:23)"
+      ],
+      "defined_at": [
+        "web/src/components/connection-error.tsx:62,111,183,210,271",
+        "web/src/components/cli-update-banner.tsx:123,204,207,308",
+        "web/src/lib/needs-you.ts:486",
+        "web/src/routes/onboarding/repo-step.tsx:157",
+        "web/src/routes/diff/review-commands.tsx:55-56",
+        "web/src/lib/use-sysbox.ts:10"
+      ],
+      "written_by": [
+        "the dashboard renders them for a person to copy; no program writes them elsewhere"
+      ],
+      "readers": [
+        {
+          "program": "a person pasting into a terminal; the program named is the old binary/unit/remote, so it works only while that name resolves",
+          "evidence": "web/src/components/connection-error.tsx:62 (`aether gui`); web/src/lib/needs-you.ts:486 (systemctl restart aether-server)",
+          "can_follow_a_rename": "yes for the text, but each command must follow the real rename of its target: the `aether`/`cloudfield` binary pair already both exist (docs/install.md:1444 links cloudfield to aether), `aether-server` unit/binary and the `aether` git remote have no twin"
+        }
+      ],
+      "already_has_cloudfield_twin": "partial: the CLI answers to `cloudfield` too (docs/install.md:1444-1445 removes a `cloudfield` symlink to aether), so `aether ...` copy still works; no twin for aether-server, the aether-server unit or the aether git remote",
+      "where_a_person_meets_it": "Dashboard error banners, Settings > Server / This computer, onboarding, the Diff view's review commands: each shows a command with a Copy button naming aether, aether-server or the aether remote.",
+      "class_guess": "a",
+      "third_party_tooling": "plausible, not verified: people save these pasted commands into runbooks",
+      "notes": "Leftover copy that a person sees; recorded as one family because the right replacement depends on the binary, unit and remote renames decided elsewhere. The first collector recorded only the daemon/sync/gui program-name stderr text, not these dashboard strings. Many are owned by the client-user and server areas; listed here so the dashboard files are found."
+    },
+    {
+      "name": "~/.cache/aether/android-gradle and ~/.cache/aether/android-cli (make android build caches)",
+      "kind": "path",
+      "members": [
+        "ANDROID_GRADLE_HOME default $(HOME)/.cache/aether/android-gradle",
+        "ANDROID_CLI_CACHE default $(HOME)/.cache/aether/android-cli"
+      ],
+      "defined_at": [
+        "Makefile:125",
+        "Makefile:177"
+      ],
+      "written_by": [
+        "`make android` creates them and mounts them into the build container (Makefile:120-135, 175-185)"
+      ],
+      "readers": [
+        {
+          "program": "the Gradle container and the CLI-build container started by make",
+          "evidence": "Makefile:125,177 (-v mounts)",
+          "can_follow_a_rename": "yes: both are ?= variables a contributor can override; a rename would orphan an existing multi-GB cache once"
+        }
+      ],
+      "already_has_cloudfield_twin": "none. The same parent ~/.cache/aether holds desktop-build and node (internal/localops/desktop.go:136, node.go:79), which the first collector recorded",
+      "where_a_person_meets_it": "A contributor running `make android` sees the directory in ~/.cache; docs/install.md and CONTRIBUTING.md mention the Android build (not read for this exact path).",
+      "class_guess": "a",
+      "third_party_tooling": "plausible, not verified: CI cache keys and contributors' cleanup scripts for ~/.cache/aether",
+      "notes": "Developer-only; owned partly by the source-repo area. A cache rename costs one cold build."
+    },
+    {
+      "name": "x-scheme-handler/aether as an installed Linux MIME association (update-desktop-database / mimeinfo cache)",
+      "kind": "scheme",
+      "defined_at": [
+        "internal/localops/desktop.go:726 (MimeType=x-scheme-handler/aether;x-scheme-handler/cloudfield;)",
+        "internal/localops/desktop.go:453-455 (update-desktop-database refresh)"
+      ],
+      "written_by": [
+        "`aether gui build` writes ~/.local/share/applications/aether-desktop.desktop; update-desktop-database writes mimeinfo.cache beside it"
+      ],
+      "readers": [
+        {
+          "program": "xdg-open / desktop environments resolving aether:// links to a launcher",
+          "evidence": "internal/localops/desktop.go:453-455 comment 'picks up the x-scheme-handler lookup for aether:// links'",
+          "can_follow_a_rename": "yes: the entry lists both schemes; keep aether in it as long as the join and claim links are emitted as aether://"
+        }
+      ],
+      "already_has_cloudfield_twin": "yes in the entry: cloudfield is listed beside aether (desktop.go:726)",
+      "where_a_person_meets_it": "On Linux, clicking an aether://join link from the edge join page opens the app; `xdg-mime query default x-scheme-handler/aether` prints aether-desktop.desktop.",
+      "class_guess": "b",
+      "third_party_tooling": "plausible, not verified: a person's own xdg-mime defaults or browser handler settings for aether://",
+      "notes": "The first collector listed this as a member of the scheme record; it is also a persisted, per-user association file that outlives a rebuild, so a migration must refresh it. Not separately recorded as an installed artifact before."
+    }
+  ],
+  "wrong_claims": [
+    {
+      "name": "Android notification channel ids ... (member 'TAG/FALLBACK_TAG \"aether\"')",
+      "claim": "TAG/FALLBACK_TAG \"aether\" are the notification tag; readers: 'the server's push tag \"aether\" read as the fallback marker'",
+      "what_the_code_shows": "android/app/src/main/kotlin/io/aether/android/Notifications.kt:20 and MainActivity.kt:47 define TAG = \"aether\" and only pass it to Log.w (Notifications.kt:54,189; MainActivity.kt:437,443,602), so it is a logcat tag. Only android/app/src/main/kotlin/io/aether/android/PushNotice.kt:57 FALLBACK_TAG = \"aether\" is the notification tag used when the server sends none (web/public/sw.js:55 uses the same fallback word for web push)."
+    },
+    {
+      "name": "window.aetherDesktop and --aether-shell-version=",
+      "claim": "defined_at lists web/src/components/launch-splash.tsx as a place that 'requires aetherDesktop'",
+      "what_the_code_shows": "web/src/components/launch-splash.tsx never contains the string aetherDesktop; it imports desktopBridge from '@/components/shell/window-bar' (launch-splash.tsx:3,28,54). Only web/src/components/shell/window-bar.tsx:16,33-34 names window.aetherDesktop; docs/dashboard-frontend.md:1256 says the splash 'requires window.aetherDesktop'. The real second reader is every desktopBridge() caller, not launch-splash itself."
+    },
+    {
+      "name": "aether-desktop (Electron app.name, package.json name, userData directory)",
+      "claim": "where_a_person_meets_it: app.name appears only as 'default window title if no title is set'; no visible place named",
+      "what_the_code_shows": "desktop/main.js:290-295 says the macOS roles-only menu takes its default labels from app.name (aether-desktop), so a person on macOS sees the old name in the app menu. The claim leaves out that visible leftover (not verified by running on a Mac)."
+    },
+    {
+      "name": "aether-daemon (systemd user unit / Windows Scheduled Task) and com.aether.daemon (launchd label)",
+      "claim": "written_by: `aether daemon install` and the gateway write the unit; no mention that DaemonStatus and the Windows update handoff hard-code placeholders/names separately",
+      "what_the_code_shows": "internal/localops/daemon.go:99 calls syncd.ServiceUnit(runtime.GOOS, \"aether\", nil) (a hard-coded placeholder binary name, only to compute the path) and internal/localops/desktop_handoff.go:35,162,167 holds its own copy daemonTask = \"aether-daemon\" instead of syncd.ServiceName, so a rename must change two constants plus the launchd label string at internal/syncd/service.go:87,99,101 (three separate literals of com.aether.daemon). The record lists the lines but states one source of truth (service.go:9)."
+    }
+  ],
+  "tokens_checked": 1058,
+  "method": "Wrote /tmp/nuh/gap-desktop-phone-syncd/tok.py, which lists git-tracked files under desktop, android, web/src, web/public, internal/syncd, internal/gui, internal/localgw, internal/localops, cmd/aether, packaging, docs, scripts, Makefile and internal/edge/service/pages.go, drops tests, testdata, docs/plans, lockfiles and binaries, and extracts every distinct token matching [A-Za-z0-9_./:@%\\-]*aether[...]* case-insensitively (1058 distinct tokens, output in /tmp/nuh/gap-desktop-phone-syncd/tokens.txt with count and first file:line). I compared the name-like tokens with the first collector's 39 records, then re-grepped each area (git grep -i aether on android, desktop, web/src and the localops/syncd/cmd files) to find uncovered names: Android PUSH_SCHEME, ic_stat_aether, logcat tag, thread name, the macOS menu label, the inbox-wake regex, dashboard command strings and the android Makefile caches. I also checked other inventory files in the folder to avoid duplicates (the aether-sync subsystem, .aether-conflict, aether://room and terminal-files are recorded by other areas and were skipped). I spot-checked eight records against the code: aether-desktop userData (user-data.js, main.js:44-48), the scheme record (join.go:52, pages.go:232, link.go:112, main.js:611, install-smoke.ps1:61), the aether-daemon record (service.go, daemon.go, desktop_handoff.go), the git remote record (syncd/git.go:20, localops/daemon.go:46-50,86), SharedPreferences (Prefs.kt:5,170, manifest:19-21), files/.config/aether (config.go:205-226), AETHER_BIN (main.js:30-31, gui_build.go:152) and the notification-channel record (Notifications.kt, PushNotice.kt). Most defined_at lines and readers held; the wrong claims above are the ones found. Not verified: anything on a real macOS, Windows or Android device, and WM_CLASS on Linux."
+}

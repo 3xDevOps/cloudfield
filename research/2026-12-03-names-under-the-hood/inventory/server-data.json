@@ -1,0 +1,512 @@
+[
+  {
+    "name": "/var/lib/aether",
+    "kind": "path",
+    "members": ["data-dir default", "systemd StateDirectory=aether", "server.conf seed value"],
+    "defined_at": [
+      "internal/server/server.go:58 (DefaultDataDir)",
+      "cmd/aether-server/main.go:311 (--data-dir default)",
+      "internal/serversetup/unit.go:33 (ServiceDefaults data-dir)",
+      "internal/serversetup/unit.go:82 (StateDirectory=aether)",
+      "packaging/systemd/aether-server.service:40 (StateDirectory=aether)"
+    ],
+    "written_by": [
+      "systemd creates it from StateDirectory=aether with StateDirectoryMode=0700 (unit.go:82-83) when the unit starts",
+      "internal/server/server.go:323 os.MkdirAll(cfg.DataDir, 0o700) when the server starts with any --data-dir",
+      "internal/serversetup/install.go (Install seeds data-dir = /var/lib/aether into /etc/aether/server.conf through ServiceDefaults, unit.go:31-36)"
+    ],
+    "readers": [
+      {"program": "server (cloudfield-server serve)", "evidence": "internal/server/server.go:303-304,323; every subdirectory is built from cfg.DataDir (server.go:326-606)", "can_follow_a_rename": "yes if the path is changed in the config file; the default constant is compiled in"},
+      {"program": "systemd (StateDirectory=aether)", "evidence": "internal/serversetup/unit.go:82", "can_follow_a_rename": "no for an installed unit: the unit text is pinned byte for byte to packaging/systemd/aether-server.service by a test (unit.go:39-40) and an old binary that returns after a failed update trial still runs the old unit; a new StateDirectory= would make systemd create an empty second directory next to the old one"},
+      {"program": "cloudfield-server install / setup / config", "evidence": "cmd/aether-server/install.go:136 (warnHost on data-dir), install.go:306 (edge state opened under data-dir)", "can_follow_a_rename": "yes, same release"},
+      {"program": "a person's mounts, backups, monitoring", "evidence": "docs/install.md:117,185-186 tell people to findmnt and mount a disk at /var/lib/aether; docs/failure-handling.md:653,661 run sqlite3 on /var/lib/aether/aether.db; docs/install.md:933 and :842 name /var/lib/aether/server-update/...", "can_follow_a_rename": "no: a mount point, fstab line or backup job is the person's own"}
+    ],
+    "already_has_cloudfield_twin": "none; the data-dir option already lets an operator choose any path (cmd/aether-server/main.go:311), but there is no /var/lib/cloudfield alias and nothing reads one",
+    "where_a_person_meets_it": "quickstart/setup question 'Data directory' with default /var/lib/aether (docs/quickstart.md:75, docs/install.md:528); the line data-dir = /var/lib/aether in /etc/aether/server.conf; the startup line 'serving SSH on ... (data dir ...)' (cmd/aether-server/main.go:502); ls /var/lib; df and findmnt output; every backup and restore instruction in docs/install.md:1343-1380 and docs/failure-handling.md",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified, except where a doc tells people: separate disk mounted at /var/lib/aether (docs/install.md:185-186 tells them to), backup jobs, disk monitors, sqlite3 one-liners (docs/failure-handling.md:653,661), du checks",
+    "notes": "The whole tree moves with the parent, so everything beneath it is one migration unit. Path persisted inside the tree: runs.worktree and run_repos.worktree hold absolute checkout paths (see its own record); git alternates files inside checkouts/*.diffsnap hold absolute paths into repos/ (internal/gitengine/snapshot.go:632-650, snapshot_retention.go:322-340; borrowObjects rewrites a differing alternates file, not verified for a moved tree); swap.json holds absolute Database and Snapshot paths (internal/serverupdate/trial.go:60-70); kept Docker containers carry bind mounts from host paths under it (WorktreeHostPath, scheduler.go:1294), and running VM units and their monitors hold files under vm/ (not verified in detail). A move needs the server stopped, so every Docker session container recreated and every VM saved or lost, which the server's update path is built to avoid (sessions keep running across an update). StateDirectory= also makes systemd chown the directory to the unit's user. A rename can be done as a symlink or bind mount at the old name only if the unit text stays; the new-name symlink approach is the one the plan used for binaries and the unit."
+  },
+  {
+    "name": "aether.db",
+    "kind": "file",
+    "members": ["aether.db", "aether.db-wal", "aether.db-shm", "aether.db.pre-update"],
+    "defined_at": [
+      "internal/server/server.go:739 (StorePath: <data-dir>/aether.db)",
+      "internal/disk/disk.go:86 (databaseFile = \"aether.db\")",
+      "internal/serverupdate/trial.go:76 (snapshotPath: <data-dir>/server-update/aether.db.pre-update)",
+      "internal/store/storetest/storetest.go:26 (test helper only)"
+    ],
+    "written_by": [
+      "server: store.Open via openStore(StorePath(cfg.DataDir)) internal/server/server.go:326",
+      "SQLite creates -wal and -shm beside it (WAL mode; named in docs/failure-handling.md:671,1155-1156); no Go code names them (git grep for db-wal in non-test code found nothing)",
+      "serverupdate swap(): rec.Database, rec.Snapshot = p.Database, snapshotPath(p.StateDir) internal/serverupdate/apply.go:371-378"
+    ],
+    "readers": [
+      {"program": "server", "evidence": "internal/server/server.go:326,333 (store and events log both open StorePath)", "can_follow_a_rename": "yes in a new release, but an update trial that rolls back starts the old binary against whatever is on disk"},
+      {"program": "update trial / rollback (old and new binary)", "evidence": "internal/serverupdate/trial.go:76 snapshotPath; swap.json record carries absolute Database and Snapshot paths (trial.go:60-70); a rolled-back old binary reads aether.db only", "can_follow_a_rename": "no: an old binary restored by rollback opens <data-dir>/aether.db and its own aether.db.pre-update; a renamed file would leave it with an empty new database"},
+      {"program": "cloudfield-server update (host command)", "evidence": "internal/server/svc_serverupdate.go:25 (Database: StorePath), cmd/aether-server/update.go (migrating the database message at :48)", "can_follow_a_rename": "yes with the server"},
+      {"program": "disk accounting", "evidence": "internal/disk/disk.go:86", "can_follow_a_rename": "yes"},
+      {"program": "a person's sqlite3, backup and VACUUM commands", "evidence": "docs/failure-handling.md:653,661 run sudo sqlite3 /var/lib/aether/aether.db; docs/install.md:1343-1360 tells operators to back up aether.db; docs/install.md:933 says to check /var/lib/aether/server-update/aether.db.pre-update", "can_follow_a_rename": "no: scripts a person wrote"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "ls /var/lib/aether; the sqlite3 and backup commands in docs/failure-handling.md:648-674 and docs/install.md:1343-1360; the startup message 'aether-server is migrating the database at schema N to M' (cmd/aether-server/update.go:48); the update line 'copying the 9.1 GB database to /var/lib/aether/server-update/aether.db.pre-update' (docs/install.md:842) is the doc's sample of output",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: litestream-style or cron backup jobs copying aether.db*, sqlite3 shell aliases, file-size monitors",
+    "notes": "SQLite has no rename step: a rename must be a copy or rename of the main file together with -wal and -shm taken while the server is stopped (the WAL holds committed rows). The pre-update snapshot exists only for an update that migrates the schema and is removed at the start of each swap (apply.go:372). A rename cannot be undone by a released older binary, which opens aether.db and would create a fresh empty database. The server also opens the same file for the events log (server.go:333)."
+  },
+  {
+    "name": "/etc/aether",
+    "kind": "path",
+    "members": ["/etc/aether/server.conf", "/etc/aether/aether-server.env"],
+    "defined_at": [
+      "internal/serversetup/config.go:21 (DefaultConfigPath = /etc/aether/server.conf)",
+      "internal/serversetup/unit.go:75 (ExecStart --config)",
+      "internal/serversetup/unit.go:80 (EnvironmentFile=-/etc/aether/aether-server.env)",
+      "packaging/systemd/aether-server.service:33,38"
+    ],
+    "written_by": [
+      "server.conf: cloudfield-server install / setup via serversetup.WriteConfig, internal/serversetup/install.go:56-82 (creates the directory with MkdirAll 0755, file 0644)",
+      "aether-server.env: nothing in the code writes it; it is optional (the leading '-' in EnvironmentFile=-) and an operator creates it (docs/install.md:608, docs/harnesses.md:309)"
+    ],
+    "readers": [
+      {"program": "server (serve --config)", "evidence": "cmd/aether-server/main.go:378,384 (flag default and applyConfigFile)", "can_follow_a_rename": "yes in a new release if it reads both paths; a rolled-back old binary reads /etc/aether/server.conf only"},
+      {"program": "systemd (EnvironmentFile)", "evidence": "internal/serversetup/unit.go:80", "can_follow_a_rename": "no for an installed unit (text pinned, old binary restarts it by name); a second EnvironmentFile= line would need a new unit text"},
+      {"program": "cloudfield-server update (host command reads the unit's ExecStart to find the config)", "evidence": "cmd/aether-server/update.go:335-360 (unitServe parses ExecStart argv and loads the options)", "can_follow_a_rename": "yes with the release"},
+      {"program": "cloudfield-server config set/edit, edge move", "evidence": "cmd/aether-server/edge.go:505-545 (edge move compares config values), cmd/aether-server/config.go:71", "can_follow_a_rename": "yes with the release"},
+      {"program": "a person (edits, greps, configuration management)", "evidence": "docs/edge-retire.md:40,47 grep /etc/aether/server.conf; docs/edge.md:70,89,98-103; docs/install.md:584,608 tell people about both files", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none. Only the env VARIABLES in aether-server.env keep their names on purpose (docs/install.md:48: 'Variables in /etc/aether/aether-server.env ... keep the old names') so a rolled-back old binary still reads them",
+    "where_a_person_meets_it": "setup's 'Write it' step prints and writes /etc/aether/server.conf (docs/quickstart.md:80); `cloudfield-server config edit` opens it; the error 'the edge is off: edge-url is empty in /etc/aether/server.conf' (docs/edge.md:386, source cmd/aether-server/edge.go:125); the file header text '# Options for the aether-server service.' (internal/serversetup/config.go:145) is inside the file",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: Ansible/Chef templates for server.conf and the env file holding ANTHROPIC_API_KEY or OPENAI_API_KEY (the unit comment at unit.go:77-79 tells operators to put those keys in this file)",
+    "notes": "server.conf is operator-owned: updates never rewrite it (unit.go:70-74 comment and docs/install.md:584). It persists data-dir = /var/lib/aether literally (see that record) so a directory rename must also edit this file. The directory /etc/aether is the parent of both files and is made only by WriteConfig. The env file is not installed by us, so nothing exists to migrate except what operators created; a rename would need the unit to read both files."
+  },
+  {
+    "name": "aether-server.service",
+    "kind": "unit",
+    "members": ["aether-server.service (real file)", "cloudfield-server.service (symlink alias)", "journalctl -u aether-server"],
+    "defined_at": [
+      "internal/serverunit/serverunit.go:14 (Name = \"aether-server\")",
+      "internal/serverunit/serverunit.go:20 (Alias = \"cloudfield-server.service\")",
+      "internal/serversetup/unit.go:16 (UnitPath)",
+      "cmd/aether-server/update.go:31 (updateUnit = \"aether-server\")",
+      "internal/serverupdate/host.go:101,129 (systemctl show / restart aether-server)",
+      "scripts/install.sh:49 (UNIT_PATH default /etc/systemd/system/aether-server.service)",
+      "scripts/deploy.sh:36,98-104",
+      "packaging/systemd/aether-server.service"
+    ],
+    "written_by": [
+      "cloudfield-server install/setup writes the unit: internal/serversetup/install.go:35",
+      "scripts/deploy.sh:100-102 installs it for dev deploys",
+      "the alias symlink: cmd/aether-server/install.go:258-266 (linkUnitAlias), cmd/aether-server/update.go:195, internal/serverupdate/apply.go:198 and host.go:48-61 (LinkUnit, selfupdate.Symlink), cmd/aether-server/main.go:574-600 (linkSecondNames, as root under systemd)"
+    ],
+    "readers": [
+      {"program": "systemd", "evidence": "the file name is the unit id; systemctl enable refuses an alias (serverunit.go:16-19 comment; scripts/install.sh:1000 comment)", "can_follow_a_rename": "no for enable and journalctl -u (they take the real unit name); yes for start/stop/restart/status through the alias"},
+      {"program": "a rolled-back old server binary", "evidence": "internal/serverupdate/host.go:101,129 (the code that now ships); an older binary restarts it by that name (docs/plans/2026-11-15-cloudfield-rename.md 'Server unit' row, not re-verified for older tags)", "can_follow_a_rename": "no"},
+      {"program": "cloudfield-server update, serverupdate, CLI restart lines", "evidence": "cmd/aether-server/update.go:31-32,77,81,300; internal/serverunit/serverunit.go:31-37 RestartName prints cloudfield-server when the alias resolves", "can_follow_a_rename": "yes"},
+      {"program": "journald", "evidence": "the unit sets no SyslogIdentifier (grep of packaging/systemd/aether-server.service and unit.go:44-93 finds none), so the log identifier is the process name from ExecStart, aether-server; journalctl -u uses the unit name", "can_follow_a_rename": "no for -u; the identifier changes if ExecStart names the cloudfield-server link, which would also change the process name shown by ps (not run, inferred)"},
+      {"program": "a person's systemctl, journalctl, drop-ins and monitors", "evidence": "docs/install.md:550,590,625,1271 (systemctl edit aether-server, journalctl -u aether-server); docs/failure-handling.md:660-662,981-990,1186,1359,1411,1983; docs/environments.md:73,260,350; docs/connectors.md:122; docs/chatgpt-plugin.md:215", "can_follow_a_rename": "no: scripts and drop-in directories /etc/systemd/system/aether-server.service.d/ belong to the person"}
+    ],
+    "already_has_cloudfield_twin": "yes: cloudfield-server.service symlink to the unit in the same directory (internal/serverunit/serverunit.go:20, host.go:61). The doc says restart and status take either name after daemon-reload and that enable and journalctl -u take aether-server (docs/install.md:46)",
+    "where_a_person_meets_it": "`systemctl status aether-server`, `sudo journalctl -u aether-server -f` (docs/install.md:550), setup's final line 'systemctl daemon-reload && systemctl enable --now aether-server' (scripts/install.sh:1000, internal/serversetup/unit.go:21), the server's own hints such as 'sudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager' (cmd/aether-server/edge.go:32) and 'sudo systemctl restart aether-server' (edge.go:276), systemctl list-units",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: monitoring by unit name (Prometheus node_exporter systemd collector, Nagios), journald forwarders filtering _SYSTEMD_UNIT, runbooks, Ansible service tasks; drop-ins at /etc/systemd/system/aether-server.service.d (docs/install.md:1271 tells people to keep changes in a drop-in through systemctl edit)",
+    "notes": "The unit's displayed Description is 'Aether agent development server' and its Documentation URL points at https://github.com/3xDevOps/Aether/blob/main/docs/install.md (unit.go:44-45, aether-server.service:2-3): both are in the pinned unit text, shown by systemctl status. Changing the unit text makes warnIfUnitOutdated (cmd/aether-server/main.go:~620-665) warn on every host until the operator reinstalls and reloads. Many server-printed messages still say aether-server (see the leftovers record). Transient names derived from it are in their own records."
+  },
+  {
+    "name": "aether.slice",
+    "kind": "unit",
+    "members": ["/etc/systemd/system/aether.slice", "/sys/fs/cgroup/aether.slice", "docker cgroup-parent for session containers", "Slice= of VM units", "/aether (cgroupfs driver parent)"],
+    "defined_at": [
+      "internal/runtime/docker_cgroup.go:15 (SessionSlice = \"aether.slice\")",
+      "internal/runtime/docker_cgroup.go:40 (parent \"/aether\" for the cgroupfs driver)",
+      "internal/serversetup/unit.go:18 (sliceFile) and :99-110 (DefaultSlice text)",
+      "packaging/systemd/aether.slice",
+      "scripts/deploy.sh:37-38,95-96",
+      "internal/runtime/vm/unit.go:39 (systemd-run --slice=aether.slice)",
+      "internal/runtime/vm/freeze.go:40, save.go:169, stats.go:145,149 (cgroup paths built from SessionSlice)"
+    ],
+    "written_by": [
+      "cloudfield-server install/setup: internal/serversetup/install.go:38",
+      "scripts/deploy.sh:96",
+      "Docker places each new session container under it as its cgroup parent when the daemon is local and uses the systemd cgroup driver (docker_cgroup.go:33-55)",
+      "systemd-run for every VM monitor and omp broker unit (vm/unit.go:39)"
+    ],
+    "readers": [
+      {"program": "Docker daemon", "evidence": "internal/runtime/docker_cgroup.go:38 gives the name as the container's parent", "can_follow_a_rename": "no for containers that already exist: the parent is recorded at create time (docs/install.md:691-698 says a container made before the slice existed stays in system.slice until recreated)"},
+      {"program": "systemd (running VM units live in it)", "evidence": "internal/runtime/vm/unit.go:39; a unit's slice cannot change while it runs", "can_follow_a_rename": "no for VMs already running; the server addresses their cgroup directories by this name (freeze.go:40, stats.go:145)"},
+      {"program": "server (cgroup file reads and freeze)", "evidence": "internal/runtime/vm/freeze.go:40, save.go:169, stats.go:145-149", "can_follow_a_rename": "yes in a release, but it must look in both names while old units live"},
+      {"program": "a person (systemctl edit drop-ins, cgroup inspection, monitoring)", "evidence": "docs/install.md:637-708 (status, systemd-cgls, cat /sys/fs/cgroup/aether.slice/cpu.weight, systemctl edit aether.slice, systemctl set-property aether.slice); docs/failure-handling.md:769,817,930; docs/vm-guest.md:608; docs/environments.md:366", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`systemctl status aether.slice`, `systemd-cgls --unit aether.slice`, `systemd-cgtop`, `docker inspect` (CgroupParent), the /proc/<pid>/cgroup line '0::/aether.slice/docker-<id>.scope' (docs/install.md:698), `sudo systemctl edit aether.slice`",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: cadvisor and node_exporter per-cgroup dashboards keyed by slice, a drop-in at /etc/systemd/system/aether.slice.d/ (docs/install.md:652 tells people to create one with systemctl edit aether.slice), resource alerts",
+    "notes": "The comment at docker_cgroup.go:12-14 says the name has no dash on purpose: a dashed name would nest under a parent at the default weight. A cloudfield.slice has the same property. A change needs every running session container recreated and every running VM unit restarted (VMs survive server restarts by design), so the old name must be accepted by the cgroup readers while any old unit runs. aether-server.service is not in this slice (it runs in system.slice, with CPUWeight=10000 set in the unit)."
+  },
+  {
+    "name": "/usr/local/bin/aether-server and /usr/local/bin/aether (real files) beside the cloudfield-server and cloudfield links",
+    "kind": "binary",
+    "members": ["aether-server", "aether", "cloudfield-server (symlink)", "cloudfield (symlink)", "aether-server.prev", "aether.prev", "aether-internal / cloudfield-internal (basename dispatch, inside sessions)"],
+    "defined_at": [
+      "internal/selfupdate/links.go:21-24 (newNames table: aether->cloudfield, aether-server->cloudfield-server)",
+      "internal/serversetup/unit.go:75 and packaging/systemd/aether-server.service:33 (ExecStart=/usr/local/bin/aether-server serve ...)",
+      "internal/serverupdate/apply.go:364,384 (updates replace files named aether-server and aether)",
+      "internal/serverupdate/serverupdate.go:297 (Beside(self, \"aether\"))",
+      "scripts/install.sh:334-335,705-728 (installer writes real files aether-server and aether, then the links)",
+      "scripts/deploy.sh:34 (BIN=/usr/local/bin/aether-server)",
+      "cmd/aether-server/main.go:63 (aether-internal or cloudfield-internal as argv[0])"
+    ],
+    "written_by": [
+      "links are made by: scripts/install.sh:720-728; selfupdate.Link/LinkAll internal/selfupdate/links.go:41-100; serverupdate.swap internal/serverupdate/apply.go:394-396 (linkBinaries); cmd/aether-server/main.go:574-588 linkSecondNames (server start under systemd, as root, links the binary and the aether beside it); aether update (not in this area)",
+      "real files: scripts/install.sh:709 (mv), selfupdate.UpdateBinaries from internal/serverupdate/apply.go:384, scripts/deploy.sh:96"
+    ],
+    "readers": [
+      {"program": "systemd (ExecStart)", "evidence": "internal/serversetup/unit.go:75", "can_follow_a_rename": "no for installed units: unit text pinned; ExecStart names the real file"},
+      {"program": "updater (server and CLI)", "evidence": "internal/serverupdate/apply.go:364,384; internal/selfupdate/links.go:15-18 comment says the real files keep the first name because an updater from before the second name writes its files at the first and would replace a link with a file", "can_follow_a_rename": "no: an old updater cannot learn a new name; releases are fetched by compiled-in file names"},
+      {"program": "update trial rollback", "evidence": "internal/serverupdate/apply.go:338-347 (<path>.prev); docs/install.md:933-940 gives the manual rollback with sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server", "can_follow_a_rename": "no"},
+      {"program": "cloudfield-server update (reads the unit's ExecStart path, calls the binary for a trial)", "evidence": "cmd/aether-server/update.go:339-353", "can_follow_a_rename": "yes"},
+      {"program": "a person's scripts, aliases, cron, ps/top output", "evidence": "docs/install.md:46 'aether-server | cloudfield-server | ... the file keeps the old name'; the process list shows aether-server because ExecStart runs the real file (not run)", "can_follow_a_rename": "no"},
+      {"program": "session bind mount /opt/aether/aether-server", "evidence": "internal/coordtransport/paths.go:23 (BinaryPath); the file staged on the host is <data-dir>/runtime/bin/aether-server-<digest> (internal/scheduler/coordination.go:31,402; internal/server/svc_coord.go:84)", "can_follow_a_rename": "no for already-created containers (paths fixed at create time; hook files in member homes call /usr/local/bin/aether-internal, paths.go:25)"}
+    ],
+    "already_has_cloudfield_twin": "yes: cloudfield-server and cloudfield symlinks (internal/selfupdate/links.go:22-23) and cloudfield-internal for new containers (cmd/aether-server/main.go:63 accepts both). Windows uses cloudfield.cmd (links.go:36-40). The real files keep the old names by design (links.go:15-18)",
+    "where_a_person_meets_it": "ls /usr/local/bin; `which cloudfield-server`; ps and top show the real file name aether-server; sudo aether-server update output ('aether-server  v1 -> v2  restarted', cmd/aether-server/update.go:324); the install script's 'installed /usr/local/bin/aether-server <tag>' line (scripts/install.sh:715); the manual rollback lines in docs/install.md:933-940",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: process monitors matching the command name aether-server, AppArmor/SELinux profiles or firewall rules by executable path, configuration management that installs the binary, package-style wrappers",
+    "notes": "The server binary is also the in-session CLI and the VM guest helper: argv[0] dispatch (main.go:63; internal/guest/helper/process_linux.go:278 calls aether-internal guest ...). Renaming the real file requires the updater to resolve links, which no released updater does (plan section 'Compatibility of each changed name'). Link creation is skipped silently for a non-root unit (main.go:570-573 comment). Name of the bridge file staged at <data-dir>/runtime/bin is aether-server-<sha256> with a legacy aether-bridge- prefix swept too (internal/scheduler/coordination.go:31-36,569)."
+  },
+  {
+    "name": "<data-dir>/runtime/bin/aether-server-<digest>",
+    "kind": "file",
+    "members": ["aether-server-<digest>", "aether-bridge-<digest> (legacy prefix, swept)"],
+    "defined_at": [
+      "internal/scheduler/coordination.go:31-32 (bridgePrefix, legacyBridgePrefix)",
+      "internal/server/svc_coord.go:84 (binDir = <data-dir>/runtime/bin)",
+      "internal/scheduler/coordination.go:402 (path = binDir/bridgePrefix+digest)"
+    ],
+    "written_by": ["server, a copy of its own binary staged for session bind mounts: internal/scheduler/coordination.go:402-450"],
+    "readers": [
+      {"program": "session containers (read-only bind mount at /opt/aether/aether-server)", "evidence": "internal/coordtransport/paths.go:23; mode 0555 at coordination.go:33", "can_follow_a_rename": "no for existing containers: the mount source path is fixed at create time"},
+      {"program": "server cleanup sweep", "evidence": "internal/scheduler/coordination.go:544-583 removes files with either prefix", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "ls <data-dir>/runtime/bin shows the files; docker inspect of a session container shows the source path; no command prints it",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none plausible",
+    "notes": "Content-addressed by the SHA-256 of the server binary, so every release creates a new file and the sweep deletes old ones. The mount destination, not the file name, is what a session sees."
+  },
+  {
+    "name": "aether-vm-<key>.service and aether-omp-broker-<id>.service (transient units) with tap, proxy link and nft names",
+    "kind": "unit",
+    "members": ["aether-vm-<key>.service", "aether-omp-broker-<id>.service", "tap prefix aethervm (and aethervme)", "link aether-vmproxy", "nft table aether_vm", "aether-sysbox-install (transient unit)"],
+    "defined_at": [
+      "internal/runtime/vm/unit.go:30 (unitName)",
+      "internal/ompbroker/broker.go:104 (unitName for the omp broker)",
+      "internal/runtime/vm/network.go:36-40 (tapPrefix, proxyLink, firewallTable)",
+      "internal/sysbox/sysbox.go:79 (unitName = aether-sysbox-install)",
+      "internal/serversetup/needrestart.go:20 (needrestart regex ^aether-vm-)"
+    ],
+    "written_by": [
+      "systemd-run started by the server: internal/runtime/vm/unit.go:39-45",
+      "the server creates taps, the aether-vmproxy link and the aether_vm nft table (internal/runtime/vm/network.go)",
+      "sysbox install runs inside systemd-run --unit=aether-sysbox-install: internal/sysbox/sysbox.go:137-140"
+    ],
+    "readers": [
+      {"program": "systemd and the server", "evidence": "internal/runtime/vm/unit.go:61-80 (systemctl show/stop by name); freeze.go:40 and stats.go:145 build the cgroup path from the unit name", "can_follow_a_rename": "no for running VMs: a VM outlives a server restart or update by design (unit.go:21-23 comment), so a new server must find units a previous server started"},
+      {"program": "needrestart (Debian/Ubuntu)", "evidence": "internal/serversetup/needrestart.go:20 writes /etc/needrestart/conf.d/cloudfield.conf with the regex ^aether-vm-; the file is rewritten at each server start (needrestart.go:16 comment)", "can_follow_a_rename": "yes, the server rewrites it, but it must match both names while old VMs run"},
+      {"program": "a person (systemctl, journalctl, cgroup files)", "evidence": "docs/harnesses.md:839 (journalctl -u aether-omp-broker-<member id>); docs/failure-handling.md:817,930 and docs/vm-guest.md:608 (/sys/fs/cgroup/aether.slice/aether-vm-<key>.service/...)", "can_follow_a_rename": "no"},
+      {"program": "host firewall tooling and network scripts", "evidence": "tap names matched by prefix in the nft table (network.go:34-37 comment: the firewall tells VM taps apart by a name the guest cannot change)", "can_follow_a_rename": "no for live taps"}
+    ],
+    "already_has_cloudfield_twin": "none (decision 9 of docs/plans/2026-11-15-cloudfield-rename.md keeps these names)",
+    "where_a_person_meets_it": "`systemctl list-units 'aether-vm-*'`, `journalctl -u aether-vm-<key>`, `ip link` showing aethervm* taps, `nft list tables` showing aether_vm, `systemd-cgls`",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: monitoring by unit prefix, firewall audits listing the aether_vm table, a needrestart override written by hand (we already write ours)",
+    "notes": "Runs only with session-runtime vm. Unit names embed the session key, so they cannot be renamed under a running VM; a migration must let the new release adopt units under the old prefix. The omp broker unit and its user are a related set (see the omp record)."
+  },
+  {
+    "name": "aether-omp (system user and group) and /usr/local/libexec/aether/omp",
+    "kind": "identifier",
+    "members": ["system user aether-omp (useradd --system --user-group)", "/usr/local/libexec/aether/omp (pinned oh-my-pi binary)", "/run/aether-omp (in unit and container)", "<data-dir>/omp-broker"],
+    "defined_at": [
+      "internal/serversetup/omp.go:31 (OMPBrokerUser = \"aether-omp\")",
+      "internal/serversetup/omp.go:21 (Path /usr/local/libexec/aether/omp)",
+      "internal/server/server.go:372 (Dir <data-dir>/omp-broker)",
+      "internal/ompbroker/broker.go:71 (unitAgentDir /run/aether-omp/agent)",
+      "internal/scheduler/omp_broker.go:27 (ompBrokerDir = /run/aether-omp)"
+    ],
+    "written_by": [
+      "server: EnsureSystemUser runs useradd at start-up when session-runtime vm is on: internal/server/server.go:367, internal/serversetup/omp.go:35-44",
+      "cloudfield-server vm install fetches the binary: cmd/aether-server/vm.go:199 (message), internal/serversetup/omp.go:17-27"
+    ],
+    "readers": [
+      {"program": "server and the transient broker unit", "evidence": "internal/server/server.go:367-373; internal/ompbroker/broker.go:104", "can_follow_a_rename": "yes for the path; the user could not be renamed without chown of the broker's files and recreate of its units"},
+      {"program": "a person (id, getent passwd, ps -u, file owner column)", "evidence": "not verified: no doc tells people to look; the user appears in ls -l of <data-dir>/omp-broker and in ps for the broker process", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "only by running `getent passwd aether-omp`, `ps -u aether-omp` or ls -l under the omp-broker directory or /run; no doc names it (docs/harnesses.md:839 names only the unit). No other system user or group is created by the server (git grep useradd in non-test code outside edge finds only omp.go:38)",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none plausible",
+    "notes": "The unit header comment names a User=aether that an operator could add by hand (internal/serversetup/unit.go:66-68, plus tailscale set --operator=aether): this is a suggested user name inside the pinned unit text, not a user the product creates. A migration of the user needs the omp-broker directory ownership and live broker units handled."
+  },
+  {
+    "name": "/usr/local/lib/aether/vmlinux (guest kernel) and its .release sidecar",
+    "kind": "file",
+    "members": ["/usr/local/lib/aether/vmlinux", "/usr/local/lib/aether/vmlinux.release", "release asset aether-vmlinux-x86_64", "vm-kernel option"],
+    "defined_at": [
+      "internal/server/vmruntime.go:18 (DefaultVMKernel)",
+      "cmd/aether-server/main.go:367 (--vm-kernel default)",
+      "internal/serversetup/vmhost.go:22 (KernelAsset = aether-vmlinux-x86_64)",
+      "internal/serversetup/vmhost.go:185 (writes <path>.release)"
+    ],
+    "written_by": ["cloudfield-server vm install and the server on start (cmd/aether-server/vm.go:86,158-166), downloading the release asset named by KernelAsset"],
+    "readers": [
+      {"program": "VM monitor (Cloud Hypervisor boot)", "evidence": "internal/server/vmruntime.go:12-37 (kernel passed to the VM runtime)", "can_follow_a_rename": "yes if vm-kernel is set, or in a release that reads both"},
+      {"program": "release asset name: the updater and releases", "evidence": "internal/serversetup/vmhost.go:201 looks up m.Assets[KernelAsset] in the signed manifest", "can_follow_a_rename": "no: release file names are fetched by compiled-in name and cannot be renamed (plan 'The rule')"}
+    ],
+    "already_has_cloudfield_twin": "none; the vm-kernel option can point anywhere",
+    "where_a_person_meets_it": "only with session-runtime vm: `cloudfield-server vm install` output, the vm-kernel line in the usage text (cmd/aether-server/main.go:216) and the message 'build one with make kernel and copy dist/aether-vmlinux-x86_64 there' (cmd/aether-server/vm.go:120)",
+    "class_guess": "c (cannot change without becoming a different thing) for the asset name; b for the install path",
+    "third_party_tooling": "none plausible",
+    "notes": "The asset name is part of the signed release; the install path is a default only. A server.conf that sets vm-kernel explicitly keeps working under any default."
+  },
+  {
+    "name": "AETHER_* variables the server reads (server-side)",
+    "kind": "env",
+    "members": [
+      "AETHER_BROWSER_IMAGE (cmd/aether-server/main.go:317, flag browser-image default)",
+      "AETHER_AGENT_DEFINITIONS (cmd/aether-server/main.go:323, flag agent-definitions default)",
+      "AETHER_NO_UPDATE_CHECK (OptOutEnv, internal/selfupdate/check.go:24; read at internal/serverupdate/check.go:102, cmd/aether-server/vm.go:158, selfupdate/check.go:305)",
+      "AETHER_FAKE_AGENT (internal/scheduler/scheduler.go:203, read launch.go:914)",
+      "AETHER_KEEP_OLD (internal/selfupdate/selfupdate.go:216, Windows CLI only)",
+      "AETHER_PACKAGED (internal/selfupdate/check.go:29; read by the CLI, not the server)"
+    ],
+    "defined_at": [
+      "cmd/aether-server/main.go:317,323",
+      "internal/selfupdate/check.go:24,29",
+      "internal/scheduler/scheduler.go:203",
+      "internal/selfupdate/selfupdate.go:216"
+    ],
+    "written_by": ["the operator: in /etc/aether/aether-server.env, a shell, or a unit drop-in; test-only variables are set by tests (AETHER_FAKE_AGENT, docs/testing.md:269,1166)"],
+    "readers": [
+      {"program": "server and host commands through envname.Getenv", "evidence": "internal/envname/envname.go:36-38 (Getenv reads CLOUDFIELD_X when not empty, else AETHER_X); main.go:317,323; serverupdate/check.go:102; scheduler/launch.go:914", "can_follow_a_rename": "yes: every listed server reader takes both names"},
+      {"program": "a rolled-back old binary", "evidence": "internal/envname/envname.go:44-47 comment: an image older than v0.8.7 knows no CLOUDFIELD_ names", "can_follow_a_rename": "no, so docs keep the old names in the env file (docs/install.md:48)"},
+      {"program": "a person who set them in /etc/aether/aether-server.env or a shell", "evidence": "docs/install.md:48; docs/harnesses.md:1009 already uses CLOUDFIELD_FAKE_AGENT", "can_follow_a_rename": "yes, both names work with no end date"}
+    ],
+    "already_has_cloudfield_twin": "yes, all of them: CLOUDFIELD_<NAME> wins when not empty (internal/envname/envname.go:1-9,28-33). The lint test internal/envname/readers_test.go:21-37 lists the variables deliberately read under the old name alone; none of the six above is in it",
+    "where_a_person_meets_it": "the option help text and the flag description print the OLD names: 'versioned browser companion image or digest (AETHER_BROWSER_IMAGE; ...)' (cmd/aether-server/main.go:322), '(AETHER_AGENT_DEFINITIONS)' (:324), 'release checks are off: AETHER_NO_UPDATE_CHECK is set' (cmd/aether/update.go:470 and internal/serverupdate/channel.go:184 text), docs/install.md:48",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: the env file and drop-ins in people's configuration management setting AETHER_NO_UPDATE_CHECK=1 or AETHER_BROWSER_IMAGE",
+    "notes": "No server-side variable reads only the AETHER_ name except those in internal/envname/readers_test.go (AETHER_SHELL_EXE desktop; AETHER_DEVEXEC_CONTROL_GROUP, AETHER_BROWSER_CREATION_KEY, AETHER_NATIVE_HOOK_OWNER, AETHER_MANAGED_NATIVE_WAKE, AETHER_ACP_COMMAND_PREFIX_ENV set by the server for its own helpers; AETHER_RELEASE_SIGNING_KEY CI secret; AETHER_TTY, AETHER_UNIT_PATH, AETHER_SYSTEM_BIN_DIR, AETHER_SYSBOX_* test seams). The serve flags themselves read config file keys, not variables (keys have no aether in them)."
+  },
+  {
+    "name": "AETHER_* installer variables (scripts/install.sh) and test seams",
+    "kind": "env",
+    "members": [
+      "AETHER_VERSION, AETHER_BIN_DIR, AETHER_COMPONENTS, AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL (scripts/install.sh:31-36, each with a CLOUDFIELD_ twin)",
+      "AETHER_TTY (install.sh:48), AETHER_UNIT_PATH (install.sh:49), AETHER_SYSTEM_BIN_DIR (install.sh:50): read under the old name only (test seams of install-test.sh)",
+      "AETHER_SYSBOX_BASE_URL, AETHER_SYSBOX_DAEMON_JSON, AETHER_SYSBOX_MGR_DROPIN (scripts/install-sysbox.sh:29-31): old name only (test seams)"
+    ],
+    "defined_at": ["scripts/install.sh:31-36,48-50", "scripts/install-sysbox.sh:29-31", "internal/envname/readers_test.go:25-30"],
+    "written_by": ["the person running `curl ... | sh` with the variable set, or the test scripts"],
+    "readers": [
+      {"program": "install.sh and install-sysbox.sh (run from the server's embedded copy, scripts/embed.go)", "evidence": "scripts/install.sh:31-36 uses ${CLOUDFIELD_X:-${AETHER_X:-default}}", "can_follow_a_rename": "yes: the pair is already read; the seams are test-only"},
+      {"program": "a person's provisioning script or CI that pipes the installer", "evidence": "scripts/install.sh:11-17,113-114 print AETHER_VERSION etc. in --help as the environment equivalents", "can_follow_a_rename": "yes, both names work"}
+    ],
+    "already_has_cloudfield_twin": "yes for the six public variables (install.sh:30-36); no for the test seams",
+    "where_a_person_meets_it": "`install.sh --help` prints 'Environment equivalents: AETHER_VERSION, AETHER_BIN_DIR, AETHER_COMPONENTS (client|server|both), AETHER_ROLE, AETHER_REPO, AETHER_BASE_URL.' (scripts/install.sh:113-114)",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: cloud-init or Ansible running the installer with AETHER_VERSION pinned",
+    "notes": "install.sh also prints its own messages with the prefix 'aether install:' (install.sh:57,62,325) and says 'installed /usr/local/bin/aether-server <tag>'."
+  },
+  {
+    "name": "AETHER_* variables the server sets inside sessions",
+    "kind": "env",
+    "members": [
+      "AETHER_RUN_ID, AETHER_ENHANCED, AETHER_MANAGED_HOOKS, AETHER_BACKGROUND, AETHER_IDLE_WAKE, AETHER_ROLE_CARD, AETHER_HARNESS, AETHER_SUBSESSION (internal/coordtransport/paths.go:38-61)",
+      "AETHER_WORKSPACE_ID, AETHER_ACCOUNT_MEMBER_ID (internal/scheduler/scheduler.go:1266-1267)",
+      "AETHER_CACHE_DIR (internal/scheduler/environment.go:594)",
+      "AETHER_ASSISTANT (internal/assistant/assistant.go:537)",
+      "AETHER_BROWSER_CREATION_KEY (internal/runtime/docker_browser.go:52, vm/browser.go:137)"
+    ],
+    "defined_at": ["internal/coordtransport/paths.go:38-61", "internal/scheduler/scheduler.go:1266-1267", "internal/scheduler/environment.go:594"],
+    "written_by": ["server scheduler when it creates a container or VM"],
+    "readers": [
+      {"program": "agents' own hook files and plugins in member homes and the in-session CLI", "evidence": "internal/envname/envname.go (readers use envname.Getenv); mcpbridge.go:99 reads RoleCardEnv; cmd/aether-server/report.go:106 reads SubsessionEnv", "can_follow_a_rename": "no for already-installed hook files that read the AETHER_ name (plan table 'AETHER_* set inside sessions': still set, under the old name only)"},
+      {"program": "the agent and the person's scripts inside a session", "evidence": "docs/install.md:48 says Cloudfield sets AETHER_RUN_ID and siblings and they keep the old names", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none set; the server blanks the CLOUDFIELD_ twin of each name it sets so a workspace variable or image ENV cannot stand in (internal/scheduler/environment.go:459-472 using coordtransport.SessionEnv). Readers accept both names",
+    "where_a_person_meets_it": "`env | grep AETHER` or `echo $AETHER_RUN_ID` in a session terminal; docs name them as they are",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: a person's scripts, git hooks or Makefiles inside repositories that branch on AETHER_RUN_ID",
+    "notes": "This area's collector only lists the set side; the session area likely owns the readers. Not every name above is in coordtransport.SessionEnv: that list was not read."
+  },
+  {
+    "name": "absolute paths persisted in the database",
+    "kind": "other",
+    "members": [
+      "runs.worktree (internal/store/migrate.go:452; domain.Run.Worktree internal/domain/domain.go:948-949: 'server-side path of the run's git worktree')",
+      "run_repos.worktree (internal/store/migrate.go:1941)",
+      "member_merges.archive_path (internal/store/migrate.go:1686; where a merged member's home was moved, internal/store/merge.go:763)",
+      "members.image: the saved environment tag, aether/member-<id>:<tag> (internal/store/migrate.go:652; scheduler/environment_save.go:21-30,100)"
+    ],
+    "defined_at": ["internal/store/migrate.go:452,1686,1941,652", "internal/scheduler/launch.go:505 (run.Worktree set to the checkout path)", "internal/scheduler/environment_save.go:21-30,100"],
+    "written_by": ["server: store.SetRunCheckout from internal/scheduler/launch.go:505-506; merge archive internal/store/merge.go:763; UpdateMemberImage environment_save.go:100"],
+    "readers": [
+      {"program": "scheduler recovery, cleanup and sync (read r.Worktree)", "evidence": "internal/scheduler/recovery.go:1032, supervise.go:805-897, internal/sshd/sync.go:175, scheduler.go:1294 (WorktreeHostPath)", "can_follow_a_rename": "no automatically: a moved data directory leaves these rows pointing at /var/lib/aether/checkouts/... until a migration rewrites them (not tested)"},
+      {"program": "Docker (member image tag)", "evidence": "internal/scheduler/environment_save.go:21-30; the local prefix aether/ is kept on purpose because a changed prefix would make saved images look like registry images (plan section 'What stays aether')", "can_follow_a_rename": "no for images already built"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found for the paths themselves: the dashboard and CLI show a session's branch, not its worktree; `docker images` shows aether/member-<id> to an operator. Searching the migrations found no literal /var/lib path (git grep of migrate.go finds only two prose mentions of Aether, lines 1712 and 1738)",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "plausible, not verified: operators running sqlite3 queries over runs.worktree; none documented",
+    "notes": "This is the answer to 'what breaks a directory move': at least runs.worktree and run_repos.worktree (absolute checkout paths under <data-dir>/checkouts) and anything built from them. Rows for finished sessions whose checkout was reclaimed carry an empty worktree (supervise.go:897). The events log lives in the same SQLite file and was not searched for paths."
+  },
+  {
+    "name": "<data-dir>/server-update/ files",
+    "kind": "path",
+    "members": ["server-update/update.lock", "server-update/swap.json", "server-update/aether.db.pre-update", "<binary>.prev beside each replaced binary"],
+    "defined_at": [
+      "internal/server/svc_serverupdate.go:59 (UpdateStateDir)",
+      "internal/serverupdate/stage.go:19 (update.lock)",
+      "internal/serverupdate/trial.go:75-77 (swap.json, aether.db.pre-update, .prev)"
+    ],
+    "written_by": ["server update and cloudfield-server update: internal/serverupdate/apply.go:347-396"],
+    "readers": [
+      {"program": "new and rolled-back server binaries", "evidence": "internal/serverupdate/trial.go:78-90 loadRecord", "can_follow_a_rename": "no for a binary restored by rollback; swap.json carries absolute paths"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "docs/install.md:933-940 (manual rollback), docs/install.md:842 (sample update output naming the snapshot path)",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified",
+    "notes": "Only the aether.db.pre-update file name carries aether (see aether.db). An update in flight holds update.lock with flock; do not move the directory while it is held."
+  },
+  {
+    "name": "other data-directory children (no aether in the name)",
+    "kind": "path",
+    "members": ["ssh/host_ed25519_key", "edge/", "push/vapid_key.pem", "repos/", "checkouts/", "transcripts/", "homes/", "home-caches/", "logins/", "signing-keys/", "sign/", "linear/", "workspace-secrets/", "mirrors/", "scheduler/", "assistant/", "evidence/", "invites/", "merged/", "coord/", "connector/hmac.key", "preference-tombstones/", "omp-broker/", "runtime/bin/", "vm/", "vm-databases/", "dictation/", "scratch/", "toolenv (removed at start)"],
+    "defined_at": [
+      "internal/server/server.go:329,372,385-386,403,418-423,447-457,485,517,532,572-580,764",
+      "internal/server/server.go:747-748 (HostKeyPath: ssh/host_ed25519_key)",
+      "internal/server/svc_coord.go:40,84; svc_push.go:29; svc_mirror.go:21; svc_linear (api.Dir) internal/linear/api/keys.go:19",
+      "internal/edge/agent/state.go:25 (edge/); internal/dictation/install.go:97 (dictation/)",
+      "internal/disk/disk.go:81-92 (checkouts, transcripts, repos, vm, scheduler, vm-databases names)"
+    ],
+    "written_by": ["server on start"],
+    "readers": [{"program": "server", "evidence": "same lines", "can_follow_a_rename": "n/a: no name here contains aether; they move with the parent"}],
+    "already_has_cloudfield_twin": "n/a",
+    "where_a_person_meets_it": "docs/install.md:1343-1360 table 'What lives in the data directory'",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "backup jobs that copy these subdirectories by name (docs/install.md:1364-1366 list them); none contain aether",
+    "notes": "Searched every string literal containing aether in non-test code under internal/ and cmd/ for names that land under the data directory: only aether.db and aether.db.pre-update (plus runtime/bin/aether-server-<digest>, its own record) did. Per-member homes hold files with aether in them (.aether/terminal-images, .aether/terminal-files, .aether/account/{bin,lib}, .ssh/aether_signing, .aether-profile-ignore: internal/memberhome/image.go:22, terminal_file.go:21, signing.go:23-24, config.go:305; scheduler/environment.go:744-745); those belong to the member-home area, not enumerated here. Host key file name is host_ed25519_key, no aether. The server's id at the edge derives from the host key."
+  },
+  {
+    "name": "member-home names under <data-dir>/homes/<member>/",
+    "kind": "path",
+    "members": [".aether/terminal-images", ".aether/terminal-files", ".aether/account/bin", ".aether/account/lib", ".ssh/aether_signing", ".ssh/aether_signing.pub (aether_signing.pub)", ".aether-profile-ignore", ".aether-config-*, .aether-profile-* temp files"],
+    "defined_at": [
+      "internal/memberhome/image.go:22 (terminalImageDir)",
+      "internal/memberhome/terminal_file.go:21",
+      "internal/memberhome/signing.go:23-24",
+      "internal/memberhome/config.go:305,619,978,1042",
+      "internal/scheduler/environment.go:744-745",
+      "internal/scheduler/github.go:212 (gh ssh-key add .ssh/aether_signing.pub)"
+    ],
+    "written_by": ["server, into each member's persistent home on the host"],
+    "readers": [
+      {"program": "server and the git signing configuration in each home", "evidence": "internal/memberhome/signing.go:23-27; git config in the home refers to .ssh/aether_signing (not verified in the config text)", "can_follow_a_rename": "no for files already referenced by a member's own git config and tools"},
+      {"program": "agents and people inside sessions", "evidence": "internal/scheduler/image.go:125-202 matches references under ~/.aether/terminal-files and terminal-images", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "ls -a ~ inside a session; the signing key title in GitHub settings (SSH and GPG keys) after `cloudfield github connect`; images dropped into the terminal produce paths under ~/.aether/",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: a person's git config signing key path, dotfile sync",
+    "notes": "Listed here because they live under the data directory tree; the member-home collector should own details. They move with /var/lib/aether but are referenced by absolute-in-container names (/root/.ssh/aether_signing)."
+  },
+  {
+    "name": "SSH banner, subsystems and permission extensions the server reads",
+    "kind": "identifier",
+    "members": [
+      "client banner prefix SSH-2.0-Aether (internal/sshd/clientgate.go:20; client side internal/cli/dial.go:23)",
+      "subsystems aether-control, aether-events, aether-attach, aether-sync, aether-terminal (internal/protocol/protocol.go:19-28), aether-acp (acp.go:7), aether-assistant (assistant.go:447), aether-dev-browser and aether-dev-artifact (development_stream.go:12-13), aether-run-ssh (run_ssh.go:9)",
+      "ssh.Permissions extensions aether-member-id, aether-bootstrap-key, aether-invite-code, aether-invite-key (internal/sshd/server.go:35,42,48-49), aether-device-id (internal/sshd/edge.go:25)",
+      "default listen :2222 (internal/server/server.go:59)"
+    ],
+    "defined_at": ["internal/sshd/clientgate.go:20", "internal/protocol/protocol.go:19-28", "internal/sshd/server.go:35-49", "internal/sshd/edge.go:25", "internal/server/server.go:59"],
+    "written_by": ["CLI and desktop gateway (banner and subsystem requests); server (extensions, in memory only)"],
+    "readers": [
+      {"program": "server (refuses a client older than its release by reading the banner)", "evidence": "internal/sshd/clientgate.go:17-25", "can_follow_a_rename": "no: every released CLI, desktop app and Android app sends these names"},
+      {"program": "old and new clients", "evidence": "plan 'What stays aether': banner, 10 subsystem names", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ssh -v` or a packet capture against the server port shows SSH-2.0-Aether; no screen shows the subsystem names. Port 2222 is typed by people: `aether link <host>` defaults to 2222 (cmd/aether-server/install.go:331)",
+    "class_guess": "c (cannot change without becoming a different thing)",
+    "third_party_tooling": "plausible, not verified: a firewall or SSH log filter matching the banner string; port 2222 in security groups (docs/install.md names :2222)",
+    "notes": "Extensions are in-memory only (never stored). The server announces no aether-named banner of its own (Go ssh default); only client banners carry it."
+  },
+  {
+    "name": "Sysbox installer names on the host",
+    "kind": "file",
+    "members": ["/etc/systemd/system/sysbox-mgr.service.d/aether.conf (default MGR_DROPIN)", "transient unit aether-sysbox-install", "message 'sudo systemctl restart aether-server'"],
+    "defined_at": ["scripts/install-sysbox.sh:31 (MGR_DROPIN default)", "internal/sysbox/sysbox.go:79", "scripts/install-sysbox.sh:337", "internal/sysbox/manager.go:17", "cmd/aether-server/sysbox.go:22 (sysboxManual = sudo aether-server sysbox install)"],
+    "written_by": ["install-sysbox.sh run by cloudfield-server sysbox install (embedded: scripts/embed.go)"],
+    "readers": [
+      {"program": "systemd (drop-in for sysbox-mgr.service)", "evidence": "scripts/install-sysbox.sh:31", "can_follow_a_rename": "yes for new installs; an existing drop-in file would be left behind or rewritten (not verified)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`systemctl cat sysbox-mgr` shows the drop-in path; `sudo aether-server sysbox install` is the printed command (cmd/aether-server/sysbox.go:22)",
+    "class_guess": "b (only programs) for the drop-in; a for the printed command",
+    "third_party_tooling": "none plausible",
+    "notes": "Optional feature (docker inside sessions)."
+  },
+  {
+    "name": "aether-server in text the server and installer print (person-visible leftovers)",
+    "kind": "context-string",
+    "members": [
+      "cmd/aether-server/main.go:84 (version output 'aether-server <version>'), :125, :236, :255, :489, :498, :502, :636, :661",
+      "cmd/aether-server/update.go:48,68,77,81,129,149,236,249,267,269,300,324,349,388,422,424",
+      "cmd/aether-server/edge.go:32,125,263,276,378,456,568,584,642",
+      "cmd/aether-server/install.go:74,254; setup.go:36,177,260,398,408; channel.go:63,86; config.go:71,119; sysbox.go:22,47; vm.go:199; report.go:32-34,168",
+      "internal/serversetup/config.go:145-153 (header written INTO /etc/aether/server.conf: '# Options for the aether-server service.' and the aether-server config set / systemctl restart aether-server lines)",
+      "internal/serversetup/unit.go:44,45,66,68,73-75,79 (unit Description, Documentation URL .../3xDevOps/Aether/blob/main/docs/install.md, comment lines)",
+      "packaging/systemd/aether.slice:2-3 and internal/serversetup/unit.go:104-105 (Description=Aether session containers; Documentation URL with /Aether/)",
+      "internal/serverupdate/*.go (log and error text), internal/sysbox/manager.go:17, internal/disk/disk.go:67 (comment only)"
+    ],
+    "defined_at": ["files and lines listed in members, each seen with grep -n on 204dfacdd"],
+    "written_by": ["the server and host commands print these on every run; unit and server.conf texts are written to disk at install"],
+    "readers": [
+      {"program": "a person at a terminal; journald holds the server log lines", "evidence": "e.g. cmd/aether-server/update.go:324 prints 'aether-server  <v1> -> <v2>  restarted in ...'", "can_follow_a_rename": "yes for printed text; no for text already written to a person's unit and server.conf (the unit text is pinned byte for byte, so editing it makes every installed unit read as outdated, cmd/aether-server/main.go warnIfUnitOutdated)"}
+    ],
+    "already_has_cloudfield_twin": "partly: internal/serverunit/serverunit.go:31-37 RestartName prints cloudfield-server when the alias resolves, and the docs (docs/install.md:46) show cloudfield-server in most examples. Many server messages still print aether-server, including commands the person is told to type (for example 'sudo aether-server update', 'sudo aether-server vm install', 'aether-server config set edge-url ...')",
+    "where_a_person_meets_it": "every command named above; `systemctl status` shows 'Aether agent development server' from the unit; opening /etc/aether/server.conf shows the header",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "not applicable except scripts parsing the output, plausible not verified",
+    "notes": "The 'Aether' repository URL in the unit and slice Documentation= lines is the old capitalised repository name; GitHub redirects it, but the unit text is part of a byte-for-byte pin in a test (unit.go:39-40) and of the outdated-unit warning. Source references to `aether setup`, `aether dash`, `aether link` and `aether mcp` in these messages are CLI names (other area)."
+  },
+  {
+    "name": "dev deploy script names (scripts/deploy.sh)",
+    "kind": "file",
+    "members": ["/usr/local/bin/aether-server", "/etc/systemd/system/aether-server.service", "/etc/systemd/system/aether.slice", "dist/aether-server-deploy"],
+    "defined_at": ["scripts/deploy.sh:34-38,81-104,113-114"],
+    "written_by": ["developer running scripts/deploy.sh against a target host"],
+    "readers": [{"program": "the script itself, systemd on the target", "evidence": "scripts/deploy.sh:98-104", "can_follow_a_rename": "yes: same repository"}],
+    "already_has_cloudfield_twin": "none: the script does not create the cloudfield links (grep of deploy.sh finds none); the server creates them at its first start under systemd (cmd/aether-server/main.go:574-588)",
+    "where_a_person_meets_it": "the developer's terminal output 'building aether-server <version> for linux/<arch>' (deploy.sh:81)",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none plausible",
+    "notes": "Developer tool, not an operator doc."
+  },
+  {
+    "name": "journal identity and log files",
+    "kind": "other",
+    "members": ["journald identifier (no SyslogIdentifier set)", "keeper.log in acp keeper dir (no aether in name)", "/var/log/aether-dockerd.log inside VM guests (internal/guest/helper/boot_linux.go:21)"],
+    "defined_at": ["internal/serversetup/unit.go:44-93 (unit has no SyslogIdentifier or LogsDirectory)", "internal/acpkeeper/serve_linux.go:113", "internal/guest/helper/boot_linux.go:21"],
+    "written_by": ["systemd/journald; the server logs through slog to stderr (cmd/aether-server/main.go:236 prefix 'aether-server:')"],
+    "readers": [{"program": "journalctl and a person's log shippers", "evidence": "docs/failure-handling.md:1186,1359,1411,1424 pipe journalctl -u aether-server to grep", "can_follow_a_rename": "no for -u of the real unit name"}],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`journalctl -u aether-server`; the identifier column in `journalctl -o short` shows the process name (aether-server) where the unit runs the real file (not run)",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: promtail/vector/journalbeat filters on _SYSTEMD_UNIT=aether-server.service or SYSLOG_IDENTIFIER=aether-server",
+    "notes": "No server log file exists on disk beyond journald; no logrotate, tmpfiles, sudoers or polkit file is created by the server or installer (git grep for those words in non-test, non-edge code found nothing relevant). No timers exist for the server (the aether-edge-update timer in packaging/systemd belongs to the edge)."
+  }
+]

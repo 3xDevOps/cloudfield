@@ -1,0 +1,806 @@
+[
+  {
+    "name": "github.com/3xDevOps/cloudfield (Go module path, already renamed)",
+    "kind": "package",
+    "defined_at": [
+      "go.mod:1"
+    ],
+    "written_by": [
+      "the maintainers; no Aether left in go.mod, Makefile or .golangci.yml (grep -n -i aether go.mod Makefile .golangci.yml shows only prose and image names)"
+    ],
+    "readers": [
+      {
+        "program": "go toolchain, every importer",
+        "evidence": "git grep -h '\"github.com/3xDevOps/cloudfield' -- '*.go' counts 4988 import lines in 1740 files; the old plan's 3,990 lines / 1,422 files are stale",
+        "can_follow_a_rename": "yes, done"
+      }
+    ],
+    "already_has_cloudfield_twin": "Done: the module path already says cloudfield. The Aether spelling survives only in 3xDevOps/Aether URL text (see record 'old repository name in URLs').",
+    "where_a_person_meets_it": "no way found: a person sees it only in a go get / go install line or a stack trace; no doc tells people to run go install of the cmd/ packages (git grep 'go install' found none for cmd/aether)",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: forks that import internal packages cannot (internal/), so none",
+    "notes": "Nothing left to migrate. Version stamp flags in .github/workflows/windows-install.yml:145,271 already use the cloudfield path."
+  },
+  {
+    "name": "cmd/aether, cmd/aether-server, cmd/aether-edge (source directories)",
+    "kind": "source-dir",
+    "members": [
+      "cmd/aether",
+      "cmd/aether-server",
+      "cmd/aether-edge"
+    ],
+    "defined_at": [
+      "cmd/aether (151 files)",
+      "cmd/aether-server (34 files)",
+      "cmd/aether-edge (24 files)",
+      "git ls-files | grep -i aether counts 257 paths; 209 of them are these three directories, 35 are android io/aether/android, 1 ic_stat_aether.xml, 10 under packaging/, web/public/aether-mark.png, 1 docs/plans runbook"
+    ],
+    "written_by": [
+      "maintainers; go build names its output after the last path element"
+    ],
+    "readers": [
+      {
+        "program": "go build / go install",
+        "evidence": "Makefile:211,536,544,553 build ./cmd/aether-server ./cmd/aether ./cmd/aether-edge; output names aether-server-$os-$arch etc. at Makefile:534-553",
+        "can_follow_a_rename": "yes, but the output file name follows the directory, which release assets and the install links depend on"
+      },
+      {
+        "program": "CI",
+        "evidence": ".github/unit-test-packages.env:6 CLI_PKGS lists ./cmd/aether ./cmd/aether-server; .github/workflows/ci-suite.yml:521-530, kvm.yml:117, promote-edge.yml:180 build the paths",
+        "can_follow_a_rename": "yes, one edit per workflow"
+      },
+      {
+        "program": "Docker build",
+        "evidence": "images/edge/Dockerfile:22,34 COPY cmd/aether-edge and go build ./cmd/aether-edge; images/edge/Dockerfile.dockerignore:7 !cmd/aether-edge/",
+        "can_follow_a_rename": "yes"
+      },
+      {
+        "program": "docs/testing.md, AGENTS.md, CLAUDE.md",
+        "evidence": "docs/testing.md:14,25,26,954,962,1507,1713; AGENTS.md:245-246",
+        "can_follow_a_rename": "yes"
+      }
+    ],
+    "already_has_cloudfield_twin": "none on main. PR #1420 adds /cloudfield and /cloudfield-server to .gitignore only (the symlinks), not a directory.",
+    "where_a_person_meets_it": "A contributor runs go build ./cmd/aether or make build and gets dist/aether, dist/aether-server, dist/aether-edge (Makefile:211). Nobody else sees these paths.",
+    "class_guess": "a (contributors only); by the owner's rule nothing here is read by a user",
+    "third_party_tooling": "plausible, not verified: a contributor's build script or IDE run configuration that names ./cmd/aether",
+    "notes": "Renaming a cmd/ directory changes the default output name of go build; the release asset names (aether-*) are set separately by the -o flags in Makefile:534-553 and release-build.yml:1089-1099, so a directory rename need not change released files. internal/envname/readers_test.go and many tests reference the path. cmd/aether-server/main.go:63 already answers to the argv[0] names aether-internal and cloudfield-internal."
+  },
+  {
+    "name": "Go identifiers containing Aether",
+    "kind": "identifier",
+    "members": [
+      "AetherRemoteURL",
+      "AetherPushURLs",
+      "AetherOnly",
+      "AssistantAskWaitingInAether",
+      "aetherEdgeSSH",
+      "aetherBannerPrefix",
+      "locateAether",
+      "aetherDesktop",
+      "AetherDesktop",
+      "aetherTool",
+      "AetherPushService",
+      "AetherAndroid",
+      "Open-AetherDesktop",
+      "aetherCliVersion",
+      "aetherCliPath",
+      "aetherLiteral",
+      "TestAetherRemoteURLReportsWhereTheRepoPoints",
+      "TestAetherCommitCreditsOwnerAndSteerers",
+      "TestDoorNamesOnlyAetherClients",
+      "TestPushRefusesWithoutTheAetherRemote"
+    ],
+    "defined_at": [
+      "internal/localops/push.go:136 AetherRemoteURL",
+      "internal/localops/push.go:155 AetherPushURLs",
+      "internal/assistant/connector.go:39 AetherOnly",
+      "internal/protocol/assistant_ask.go:37 AssistantAskWaitingInAether (its value is already 'Waiting for your approval in Cloudfield')",
+      "internal/localops/link.go:260 aetherEdgeSSH",
+      "internal/sshd/clientgate.go:20 aetherBannerPrefix",
+      "desktop/main.js:105 locateAether",
+      "desktop/preload.js:55 window.aetherDesktop",
+      "web/src/components/shell/window-bar.tsx:16 type AetherDesktop",
+      "web/src/lib/assistant-actions.ts:103 aetherTool",
+      "android Notifications.kt:42 AetherPushService",
+      "android PushBridge.kt:19 BRIDGE = \"AetherAndroid\"",
+      "scripts/install.ps1:983 Open-AetherDesktop",
+      "internal/localops/desktop.go:345,350 manifest keys aetherCliVersion, aetherCliPath",
+      "internal/envname/readers_test.go:300 aetherLiteral"
+    ],
+    "written_by": [
+      "maintainers"
+    ],
+    "readers": [
+      {
+        "program": "the Go compiler and other source files",
+        "evidence": "git grep of identifiers: non-test Go has 6 distinct identifiers containing Aether (AetherRemoteURL, AetherPushURLs, AetherOnly, AssistantAskWaitingInAether, aetherEdgeSSH, aetherBannerPrefix), tests add the helper aetherLiteral and 10 Test* function names; JS/Kotlin/PowerShell add the rest",
+        "can_follow_a_rename": "yes inside one program"
+      },
+      {
+        "program": "window.aetherDesktop and window.AetherAndroid are cross-program contracts",
+        "evidence": "desktop/preload.js:55 exposes aetherDesktop; web/src/components/shell/window-bar.tsx:34 reads it; android PushBridge.kt:19 + web/src/lib/android-push.ts:19 read AetherAndroid. The dashboard is served by the server while the app is installed on the phone or desktop, so versions mix",
+        "can_follow_a_rename": "no without carrying both names: an old app with a new dashboard (or the reverse) loses the bridge"
+      },
+      {
+        "program": "desktop manifest keys aetherCliVersion / aetherCliPath",
+        "evidence": "written internal/localops/desktop.go:345,350 into the app's package.json; read desktop/main.js:29 and desktop/cli-binding.js:18; the CI action .github/actions/desktop-windows-zip/action.yml:47,185 also writes and checks aetherCliVersion",
+        "can_follow_a_rename": "no for an already built desktop app"
+      }
+    ],
+    "already_has_cloudfield_twin": "none for the bridges and manifest keys; the rest are single-file identifiers",
+    "where_a_person_meets_it": "no way found: identifiers are not shown. window.aetherDesktop is visible in the browser devtools of the desktop app only.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: none outside the repository",
+    "notes": "Pure source identifiers (AetherRemoteURL etc.) can be renamed in one commit. The three cross-version names (window.aetherDesktop, window.AetherAndroid, manifest keys aetherCliVersion/aetherCliPath) are wire-like and need both names during a migration."
+  },
+  {
+    "name": "aether.guest.v1 (protobuf package)",
+    "kind": "package",
+    "defined_at": [
+      "internal/guest/guestpb/git.proto:6",
+      "internal/guest/guestpb/guest.proto:6",
+      "internal/guest/guestpb/home.proto:8"
+    ],
+    "written_by": [
+      "protoc; generated files internal/guest/guestpb/guest_grpc.pb.go:26-30 and the other *_grpc.pb.go carry full method names such as /aether.guest.v1.Guest/Info (18 occurrences in guest_grpc.pb.go)"
+    ],
+    "readers": [
+      {
+        "program": "the server's gRPC client and the guest helper that runs as PID 1 in a session VM",
+        "evidence": "internal/guest/guestpb/guest.proto:1 says the API is for 'aether-internal guest, the helper that runs as PID 1 in every'; whether the guest binary in an image is always the server's own build was not verified",
+        "can_follow_a_rename": "no for a guest built earlier than the server: the full method name is on the wire"
+      }
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found: a person sees it only in a gRPC error such as 'unknown service aether.guest.v1.Guest'; I did not verify such an error is surfaced",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: none",
+    "notes": "Method names are the wire contract between host and guest; a rename needs a served-by-both phase on both sides. Related guest paths (/run/aether-guest in internal/guest/config.go:35 and internal/guest/helper/root_linux.go:27) belong to the micro VM collectors."
+  },
+  {
+    "name": "aether-dashboard (web/package.json name)",
+    "kind": "package",
+    "defined_at": [
+      "web/package.json:2",
+      "web/bun.lock:6"
+    ],
+    "written_by": [
+      "maintainers"
+    ],
+    "readers": [
+      {
+        "program": "bun install --frozen-lockfile",
+        "evidence": "web/bun.lock:6 repeats the name in the workspace entry; the lock must change with package.json",
+        "can_follow_a_rename": "yes, one commit"
+      }
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found: bun run output does not print it in anything I read; a contributor sees it in web/package.json",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: none",
+    "notes": "Private package, never published (web/package.json:3 private true). Edit package.json and bun.lock together or --frozen-lockfile fails."
+  },
+  {
+    "name": "aether-desktop (desktop/package.json name, executable and launcher names)",
+    "kind": "package",
+    "defined_at": [
+      "desktop/package.json:2 name aether-desktop",
+      "desktop/package.json:10 and desktop/electron-builder.yml:70 author email aether@users.noreply.github.com",
+      "desktop/package-lock.json:2,8",
+      "desktop/electron-builder.yml:15 desktopName aether-desktop.desktop",
+      "desktop/electron-builder.yml:61,67 executableName aether-desktop (win, linux)",
+      "desktop/user-data.js:9 LEGACY_USER_DATA = 'aether-desktop'"
+    ],
+    "written_by": [
+      "electron-builder when `aether gui build` or the release workflow builds the app (.github/actions/desktop-windows-zip/action.yml:139 expects dist/win*-unpacked/aether-desktop.exe)"
+    ],
+    "readers": [
+      {
+        "program": "Electron",
+        "evidence": "desktop/user-data.js:6-9: the data directory of an app whose package.json name is aether-desktop is named after it; desktop/main.js:295 says package.json's name 'names the data directory, so it cannot change'",
+        "can_follow_a_rename": "no without a data-directory move; desktop/user-data.js:15 chooseUserData already prefers an existing own directory and falls back to the legacy one"
+      },
+      {
+        "program": "the Linux launcher and window manager",
+        "evidence": "desktop/electron-builder.yml:11-15 comment: fixed so a renamed app replaces the launcher of the old one; ci-suite.yml:661-662 checks ~/.local/share/applications/aether-desktop.desktop and ~/.local/share/cloudfield/desktop/aether-desktop",
+        "can_follow_a_rename": "yes with care: the launcher file is a persisted copy in the user's home"
+      },
+      {
+        "program": "CI Windows zip",
+        "evidence": ".github/actions/desktop-windows-zip/action.yml:5,139,196,225 hard-code aether-desktop.exe and aether-desktop-windows-<arch>.zip; the zip name is a release asset `aether gui build` downloads (action.yml:5)",
+        "can_follow_a_rename": "no for released zip names: an old CLI downloads by that name"
+      }
+    ],
+    "already_has_cloudfield_twin": "Partly: productName is Cloudfield (desktop/electron-builder.yml:9) and the window title is 'Cloudfield' (desktop/main.js:471); user data has a legacy fallback (desktop/user-data.js).",
+    "where_a_person_meets_it": "On Linux, ps / the app launcher file shows aether-desktop; on Windows Task Manager shows aether-desktop.exe; the macOS menu roles use app.name (desktop/main.js:293-295).",
+    "class_guess": "a (process and file names a person sees) but entangled with c for the data directory",
+    "third_party_tooling": "plausible, not verified: taskbar pins and autostart entries that point at aether-desktop.exe or the .desktop file",
+    "notes": "The app id io.aether.desktop (electron-builder.yml:8) stays by plan decision 5. Renaming the name changes the userData directory (cookies, notification permission): needs a move step guarded by user-data.js."
+  },
+  {
+    "name": "io.aether.desktop and io.aether.android (application ids) with the Android source tree",
+    "kind": "app-id",
+    "defined_at": [
+      "desktop/electron-builder.yml:8 appId io.aether.desktop",
+      "android/app/build.gradle.kts:43 namespace io.aether.android",
+      "android/app/build.gradle.kts:50 applicationId io.aether.android",
+      "android/settings.gradle.kts:17 rootProject.name aether-android",
+      "android/app/src/main/kotlin/io/aether/android (21 files) and android/app/src/test/kotlin/io/aether/android (14 files), all `package io.aether.android`",
+      "android/app/src/main/res/xml/shortcuts.xml:14-15 targetClass/targetPackage io.aether.android",
+      "android/app/build.gradle.kts:8-9,54-55 aetherVersionName, aetherVersionCode (Gradle properties set by Makefile:434)"
+    ],
+    "written_by": [
+      "Gradle / electron-builder"
+    ],
+    "readers": [
+      {
+        "program": "Android OS and Google Play",
+        "evidence": "docs/privacy.md:7 and docs/notices.md:3 name package io.aether.android; android/listing/README.md:59 has play.google.com/store/apps/details?id=io.aether.android marked PLACEHOLDER - unpublished",
+        "can_follow_a_rename": "no: a changed application id is a different app (plan decision 5)"
+      },
+      {
+        "program": "the Makefile",
+        "evidence": "Makefile:434 passes -PaetherVersionName and -PaetherVersionCode; android/app/build.gradle.kts:8-9 read them",
+        "can_follow_a_rename": "yes, one commit"
+      }
+    ],
+    "already_has_cloudfield_twin": "none; decision 5 keeps both ids",
+    "where_a_person_meets_it": "On the phone: Settings > Apps > the app's details show io.aether.android; a Play Store link ends with ?id=io.aether.android (android/listing/README.md:59, not yet published per that line). On the desktop: nothing visible; macOS bundle id.",
+    "class_guess": "c (the id cannot change without becoming another app); the Kotlin directory and package name are b and could change without the id since namespace and applicationId are separate Gradle keys",
+    "third_party_tooling": "plausible, not verified: MDM allow-lists, adb scripts (adb install -r from Makefile:460 prints the package for the person)",
+    "notes": "Android source package, namespace and applicationId are separate; android/app/build.gradle.kts:43 vs :50. Changing namespace would rename R and BuildConfig classes only. Not verified: whether anything reads io.aether.android at runtime (e.g. a content provider authority)."
+  },
+  {
+    "name": "Android resource and class names: Theme.Aether, ic_stat_aether, libaether.so, AetherPushService",
+    "kind": "other",
+    "defined_at": [
+      "android/app/src/main/AndroidManifest.xml:27,47 Theme.Aether, Theme.Aether.Page",
+      "android/app/src/main/res/values/themes.xml:7,13; values-night/themes.xml:3",
+      "android/app/src/main/res/drawable/ic_stat_aether.xml; Notifications.kt:164 R.drawable.ic_stat_aether",
+      "AndroidManifest.xml:103 and Notifications.kt:42 AetherPushService",
+      "Makefile:438,476,478 lib/<abi>/libaether.so; AndroidManifest.xml:16 and build.gradle.kts:87 say libaether.so is the bundled CLI"
+    ],
+    "written_by": [
+      "Gradle / Makefile (Makefile:476-478 builds ./cmd/aether into libaether.so per ABI)"
+    ],
+    "readers": [
+      {
+        "program": "Android build and the packaged app",
+        "evidence": "AndroidManifest.xml:16 extractNativeLibs puts libaether.so on disk as an executable; the app runs it as its local gateway (Makefile:156 comment)",
+        "can_follow_a_rename": "yes: both build and reader are in one repository; an installed app keeps its own copy"
+      },
+      {
+        "program": "scripts/android-icons.py",
+        "evidence": "scripts/android-icons.py:184 writes ic_stat_aether.xml",
+        "can_follow_a_rename": "yes"
+      }
+    ],
+    "already_has_cloudfield_twin": "none; the public-audit PR #1419 excuses Theme.Aether (a resource id only the build reads)",
+    "where_a_person_meets_it": "no way found: build-only names. The notification icon file is not named on screen.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: none",
+    "notes": "libaether.so is a CLI binary in the APK; app code finds it by that name (Gateway.kt not read in full). Not verified which Kotlin file loads it."
+  },
+  {
+    "name": "io.aether.client (Windows manifest) and aether / aether.exe (Windows version info)",
+    "kind": "other",
+    "defined_at": [
+      "packaging/windows/aether.manifest:3 assemblyIdentity name io.aether.client",
+      "packaging/windows/versioninfo.json:15 InternalName aether",
+      "packaging/windows/versioninfo.json:16 OriginalFilename aether.exe",
+      "Makefile:107 WINMANIFEST path; .github/workflows/windows-install.yml:139,261 pass it to goversioninfo"
+    ],
+    "written_by": [
+      "goversioninfo, writing cmd/aether/resource_windows_<arch>.syso (Makefile:518-529)"
+    ],
+    "readers": [
+      {
+        "program": "Windows shell",
+        "evidence": "scripts/update-smoke.ps1:416 asserts the manifest contains io.aether.client; Windows shows OriginalFilename and InternalName in File > Properties > Details",
+        "can_follow_a_rename": "yes for a new build; already installed files keep theirs"
+      }
+    ],
+    "already_has_cloudfield_twin": "none; ProductName and FileDescription already say Cloudfield (packaging/windows/versioninfo.json:11-12)",
+    "where_a_person_meets_it": "Right-click aether.exe > Properties > Details shows 'Original filename: aether.exe'; the file name itself is aether.exe by decision 3.",
+    "class_guess": "a for OriginalFilename (matches the real file name, which stays); b for the manifest identity",
+    "third_party_tooling": "plausible, not verified: Defender or AppLocker rules keyed to the file name or publisher",
+    "notes": "OriginalFilename should match the file name; changing it alone would be wrong while the file stays aether.exe. The old plan notes Defender ML flagged an unsigned CLI (not read here)."
+  },
+  {
+    "name": "packaging/systemd units and slice file names",
+    "kind": "unit",
+    "members": [
+      "aether-server.service",
+      "aether.slice",
+      "aether-edge.service",
+      "aether-edge-update.service",
+      "aether-edge-update.timer",
+      "aether-edge-update-recover.service"
+    ],
+    "defined_at": [
+      "packaging/systemd/aether-server.service",
+      "packaging/systemd/aether.slice",
+      "packaging/systemd/aether-edge.service",
+      "packaging/systemd/aether-edge-update.service",
+      "packaging/systemd/aether-edge-update.timer",
+      "packaging/systemd/aether-edge-update-recover.service",
+      "internal/serversetup/unit.go:18 sliceFile = aether.slice; unit.go:39-45,75-82 embed the server unit text (a test pins it byte for byte to packaging/systemd/aether-server.service)"
+    ],
+    "written_by": [
+      "cloudfield-server setup / install writes /etc/systemd/system/aether-server.service and aether.slice (CONTRIBUTING.md:206-208; internal/serversetup/unit.go); an edge host's operator copies the edge units (docs/edge.md:2100-2104)"
+    ],
+    "readers": [
+      {
+        "program": "systemd",
+        "evidence": "unit.go:75 ExecStart=/usr/local/bin/aether-server serve --config ...; :80 EnvironmentFile=-/etc/aether/aether-server.env; :82 StateDirectory=aether",
+        "can_follow_a_rename": "no on hosts already installed: unit text 'stays as installed on every host' per the plan; a new unit name leaves the old enabled"
+      },
+      {
+        "program": "a person",
+        "evidence": "docs/agents.md:112,126 `sudo systemctl enable --now aether-server`; docs/connectors.md:122 `sudo systemctl restart aether-server`; docs/dashboard-frontend.md:9823,9846 systemctl restart / journalctl -u aether-server; docs/edge-retire.md:83,191 journalctl -u aether-server",
+        "can_follow_a_rename": "no: our own docs tell people to type these"
+      },
+      {
+        "program": "the edge release gate",
+        "evidence": "internal/edge/cmd/release-edge/main.go:28-32 records packaging/systemd/aether-edge.service by SHA-256 in packaging/edge/upgrade.json:11, so a text change needs a recorded manual step",
+        "can_follow_a_rename": "yes with a manual step"
+      }
+    ],
+    "already_has_cloudfield_twin": "none on main for the unit names. The binary has a link cloudfield-server (internal/selfupdate/links.go:22) but no unit alias.",
+    "where_a_person_meets_it": "sudo systemctl status aether-server; journalctl -u aether-server; systemctl list-units shows 'Aether agent development server' (Description in unit.go:44).",
+    "class_guess": "a",
+    "third_party_tooling": "docs say so for aether-server (cited above). Plausible, not verified: monitoring that checks the unit by name, systemd drop-ins at /etc/systemd/system/aether-server.service.d, backup scripts that stop the unit before copying /var/lib/aether.",
+    "notes": "Unit file text and slice name are persisted on every host. systemd cannot alias a unit to a second name without a symlink; an old binary's update trial (internal/serverupdate/trial.go) restarts the unit by the old name. aether.slice is referenced by the Docker cgroup parent; not read here. #1419 would excuse the Description= and Documentation= lines."
+  },
+  {
+    "name": "old repository name in URLs: github.com/3xDevOps/Aether and 3xDevOps/aether",
+    "kind": "other",
+    "members": [
+      "Documentation=https://github.com/3xDevOps/Aether/...",
+      "org.opencontainers.image.source=https://github.com/3xDevOps/Aether",
+      "https://github.com/3xDevOps/aether/edge-promotion/v1",
+      "signer repository 3xDevOps/aether"
+    ],
+    "defined_at": [
+      "packaging/systemd/*.service|*.slice|*.timer line 3 Documentation= (6 files)",
+      "internal/serversetup/unit.go:45,105",
+      "images/edge/Dockerfile:42 org.opencontainers.image.source",
+      ".github/workflows/release-build.yml:552 warning text 3xDevOps/aether",
+      "scripts/edge-update.sh:21 and .github/workflows/promote-edge.yml:307,317,334 promotion predicate type https://github.com/3xDevOps/aether/edge-promotion/v1; docs/edge.md:1137",
+      "scripts/edge-attestation.sh:12,36,58 accepts a signer under the old repository name 3xDevOps/aether"
+    ],
+    "written_by": [
+      "maintainers; the predicate type string is written by promote-edge.yml and checked by scripts/edge-update.sh on every edge host"
+    ],
+    "readers": [
+      {
+        "program": "systemctl status / a browser",
+        "evidence": "the Documentation= line is shown by systemctl status; GitHub redirects the old name (internal/selfupdate/repo_test.go:37-45 simulates a 301 from /3xDevOps/Aether/ to /3xDevOps/cloudfield/); I did not fetch it live",
+        "can_follow_a_rename": "yes for a new unit; installed units keep the old URL"
+      },
+      {
+        "program": "edge-update.sh on every edge host",
+        "evidence": "scripts/edge-update.sh:21 promotion_type=https://github.com/3xDevOps/aether/edge-promotion/v1; the plan calls it an opaque string",
+        "can_follow_a_rename": "no: an updater on a host cannot be told; changing the string breaks every host's check"
+      },
+      {
+        "program": "edge-attestation.sh",
+        "evidence": "scripts/edge-attestation.sh:8-12,36: releases built before the repository took its new name are signed under 3xDevOps/aether, so the signer must be accepted forever",
+        "can_follow_a_rename": "no: signatures are already issued"
+      }
+    ],
+    "already_has_cloudfield_twin": "The new repository path is used everywhere else (internal/selfupdate/selfupdate.go:28 Repo = 3xDevOps/cloudfield).",
+    "where_a_person_meets_it": "systemctl status aether-server shows 'Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/install.md'; docker inspect an edge image shows the source label.",
+    "class_guess": "a for the Documentation= URLs and the image source label; c for the predicate type and attestation signer",
+    "third_party_tooling": "plausible, not verified: GitHub's redirect from the old name stops if anyone creates a repository at the old name (plan decision 7 says never)",
+    "notes": "These are only text in the first group, but unit text is a persisted copy on hosts, and the edge units and Dockerfile are hashed in packaging/edge/upgrade.json:10-11. The predicate type and signer name are verification inputs: never change."
+  },
+  {
+    "name": "packaging/edge/aether-edge.env.example, aether-edge-update.env.example, packaging/nginx/aether-edge.conf.example, compose container and router names",
+    "kind": "file",
+    "defined_at": [
+      "packaging/edge/aether-edge.env.example",
+      "packaging/edge/aether-edge-update.env.example",
+      "packaging/nginx/aether-edge.conf.example (nginx map $aether_edge_connection, $aether_edge_logged_uri, log_format aether_edge at lines 9,17,22)",
+      "packaging/edge/compose.yaml:9,11,44,50-53 service and container_name aether-edge, Traefik router aether-edge, volume ./data:/var/lib/aether-edge",
+      "packaging/edge/compose.relay.yaml:2,9,11,27 same, plus /opt/aether-edge/compose.yaml"
+    ],
+    "written_by": [
+      "an edge operator copies them (docs/edge.md:966, 1147, 2100)"
+    ],
+    "readers": [
+      {
+        "program": "the operator and nginx/Traefik",
+        "evidence": "docs/edge.md:966 links packaging/nginx/aether-edge.conf.example; docs/edge.md:1726 `sudo -u aether-edge aether-edge relays list`; docs/edge-retire.md:856 docker exec <container> aether-edge retiring; packaging/edge/upgrade.json:10 records the env example's SHA-256",
+        "can_follow_a_rename": "no for hosts already set up: they have copies in /etc, /opt/aether-edge"
+      },
+      {
+        "program": "TestEnvExampleListsEveryVariable",
+        "evidence": "cmd/aether-edge/options_test.go:235-258 requires the env example to list every AETHER_EDGE_* variable",
+        "can_follow_a_rename": "yes"
+      }
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "An edge operator sees /opt/aether-edge, docker ps (container aether-edge), the Traefik router name, and nginx log_format aether_edge.",
+    "class_guess": "a for edge operators",
+    "third_party_tooling": "plausible, not verified: operators' compose overrides, Prometheus scrape jobs and alert rules that use aether_edge_* metric names (docs/edge-retire.md:911-925 documents the metric names to scrape)",
+    "notes": "Container name aether-edge and path /var/lib/aether-edge are persisted on every edge host; edge-update.sh calls the binary by that name (plan decision 2). A compose.yaml rename only helps new installs."
+  },
+  {
+    "name": "ghcr.io/3xdevops/aether-standard, aether-browser, aether-edge (image names)",
+    "kind": "image",
+    "members": [
+      "ghcr.io/3xdevops/aether-standard",
+      "ghcr.io/3xdevops/aether-browser",
+      "ghcr.io/3xdevops/aether-edge"
+    ],
+    "defined_at": [
+      "internal/server/server.go:62 standardImageRepo",
+      "internal/server/browser_config.go:5 browserImageRepo",
+      "internal/selfupdate/manifest.go:126 EdgeImage and :129 ImageNames = aether-browser, aether-edge, aether-standard",
+      ".github/workflows/release-build.yml:211,349,427,821 (image builds), 552 visibility warning, 987 -image aether-browser=... flags",
+      ".github/workflows/promote-edge.yml:47 IMAGE",
+      "packaging/edge/compose.yaml:10; images/agents/Dockerfile:7 and vm.mk:53 default BASE ghcr.io/3xdevops/aether-standard:latest; Makefile:52"
+    ],
+    "written_by": [
+      "release-build.yml publishes them on every release; the GitHub package pages carry the names"
+    ],
+    "readers": [
+      {
+        "program": "the server (pulls standard and browser), the edge updater (pulls edge), ImageRelease.Validate",
+        "evidence": "internal/selfupdate/manifest.go:127-135 requires the signed images file to name exactly ImageNames; an old server and an old updater look up these three names",
+        "can_follow_a_rename": "no: an old binary validates and pulls by the old names"
+      },
+      {
+        "program": "a person",
+        "evidence": "docs/environments.md:40 and docs/install.md:605 tell people the names; docs/edge.md:1078,1140,1629 tell operators to docker pull ghcr.io/3xdevops/aether-edge@sha256:...; CONTRIBUTING.md:216,221 ghcr.io/3xdevops/aether-browser:<tag> in a config set command",
+        "can_follow_a_rename": "no without twin tags"
+      }
+    ],
+    "already_has_cloudfield_twin": "none (git grep 'ghcr.io/3xdevops/cloudfield' finds nothing)",
+    "where_a_person_meets_it": "docker ps / docker images on a server show ghcr.io/3xdevops/aether-standard:<tag>; the GitHub package page; cloudfield-server config get shows browser-image (docs/install.md:605).",
+    "class_guess": "a (and c for old updaters)",
+    "third_party_tooling": "docs tell operators to pin by digest, so deployment compose files and `.env` hold the old name (packaging/edge/compose.yaml:10). Plausible: registry mirrors and image allow-lists.",
+    "notes": "The plan decision 6 keeps them; a twin push of every image under a new package would double ghcr storage and needs an attestation per package (release-build.yml:280-303, 502-525, 924-947). Digest-pinned edge compose files fix the name in operator files."
+  },
+  {
+    "name": "image labels org.opencontainers.image.title/description",
+    "kind": "label",
+    "defined_at": [
+      "images/edge/Dockerfile:40-42",
+      ".github/workflows/release-build.yml:353-354"
+    ],
+    "written_by": [
+      "release-build.yml via docker/metadata-action; Dockerfile LABEL for local builds"
+    ],
+    "readers": [
+      {
+        "program": "docker inspect / registry UIs",
+        "evidence": "images/edge/Dockerfile:41 'Aether edge: GitHub sign-in and relay for Aether servers'",
+        "can_follow_a_rename": "yes for new images; the digest of the image changes; the edge image's Dockerfile is hashed in packaging/edge/upgrade.json so a change needs a recorded manual step (internal/edge/cmd/release-edge/main.go:28-31)"
+      }
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "docker inspect ghcr.io/3xdevops/aether-edge shows the description 'Aether edge: ...'; the GitHub package page shows it.",
+    "class_guess": "a (prose leftover a person sees)",
+    "third_party_tooling": "not applicable",
+    "notes": "Excused by PR #1419 as a named exception."
+  },
+  {
+    "name": "release asset names: aether-<os>-<arch>[.exe], aether-server-*, aether-edge-*, aether-desktop-windows-*.zip, aether-android.apk/.aab, aether-vmlinux-x86_64, aether-release.json(.sig)",
+    "kind": "file",
+    "defined_at": [
+      ".github/workflows/release-build.yml:1089-1099 asset list; :726-727; :790-791; :1169 aether-release.json aether-release.json.sig",
+      "Makefile:534-553 name=aether-server-$os-$arch etc.; Makefile:192-198 aether-android.apk/.aab; Makefile:459 aether-android-debug.apk; Makefile:483-487 aether-chatgpt-plugin.zip, aether-claude-connector",
+      "internal/serversetup/vmhost.go:22 KernelAsset = aether-vmlinux-x86_64"
+    ],
+    "written_by": [
+      "release-build.yml and Makefile on every release"
+    ],
+    "readers": [
+      {
+        "program": "old updaters, install.sh, install.ps1, the server's VM install",
+        "evidence": "internal/serversetup/vmhost.go:201 looks up m.Assets[KernelAsset]; docs/install.md:142 and docs/testing.md:1395,1448,1462 tell people the kernel asset name; the plan 'The rule' lists the manifest, its signature and the file names as the three things that can never be renamed",
+        "can_follow_a_rename": "no: an old updater cannot be told"
+      }
+    ],
+    "already_has_cloudfield_twin": "none; the CLI and server links cloudfield / cloudfield-server (internal/selfupdate/links.go:22-23) are install-side names, not asset names",
+    "where_a_person_meets_it": "The GitHub release page lists them; install.md tells people which file to download (docs/install.md:142, 390).",
+    "class_guess": "c",
+    "third_party_tooling": "docs say so: docs/install.md:390 tells people to put a downloaded file under the name aether.exe; plausible: package-manager manifests, Ansible roles that download by asset name",
+    "notes": "Never rename; a renamed manifest strands old installs silently (plan decision 6)."
+  },
+  {
+    "name": "repository- and GitHub-level names: organisation 3xDevOps, aether-web, secrets AETHER_RELEASE_SIGNING_KEY / AETHER_NIGHTLY_SIGNING_KEY",
+    "kind": "other",
+    "defined_at": [
+      "CONTRIBUTING.md:372,392,409 and docs/dashboard-frontend.md:229 name the website repository 3xDevOps/aether-web",
+      ".github/workflows/promote.yml:78,187; release.yml:68,162; release-build.yml:61-62,82-84,1019-1029,1156,1181,1202 secret names AETHER_RELEASE_SIGNING_KEY and AETHER_NIGHTLY_SIGNING_KEY (names only)",
+      "internal/selfupdate/selfupdate.go:28 Repo = 3xDevOps/cloudfield (repository already renamed)"
+    ],
+    "written_by": [
+      "maintainers; secrets are set in repository or environment settings (not touched here)"
+    ],
+    "readers": [
+      {
+        "program": "the release workflows",
+        "evidence": "release-build.yml:1019-1025 fails if the wrong secret name is visible; promote.yml:81 error text names the secret",
+        "can_follow_a_rename": "yes in the repository but needs the repository setting changed by an admin"
+      }
+    ],
+    "already_has_cloudfield_twin": "Repository already renamed to cloudfield. Organisation 3xDevOps contains no aether.",
+    "where_a_person_meets_it": "A contributor sees 3xDevOps/aether-web in CONTRIBUTING.md; a maintainer sees AETHER_* secret names in the repository settings.",
+    "class_guess": "b for secrets; a for aether-web (the website repository a contributor must clone)",
+    "third_party_tooling": "docs say so: CONTRIBUTING.md:392 tells contributors to copy files from the aether-web repository. Plausible: the website repository's own workflows hold the name.",
+    "notes": "Secret names live in repository and environment settings, outside the tree. Renaming means setting both, switching workflows, then deleting the old. Signing key material is never to be handled by this inventory."
+  },
+  {
+    "name": "web/public/aether-mark.png and android ic_stat_aether.xml (logo files)",
+    "kind": "file",
+    "defined_at": [
+      "web/public/aether-mark.png",
+      "android/app/src/main/res/drawable/ic_stat_aether.xml",
+      "scripts/make-icons.py:21 SOURCE",
+      "CONTRIBUTING.md:387-389",
+      "scripts/android-icons.py:184"
+    ],
+    "written_by": [
+      "scripts/make-icons.py reads aether-mark.png to draw the Play feature graphic; scripts/android-icons.py writes ic_stat_aether.xml"
+    ],
+    "readers": [
+      {
+        "program": "scripts/make-icons.py",
+        "evidence": "scripts/make-icons.py:21; docs say the graphic still shows the Aether mark until the owner replaces it (CONTRIBUTING.md:386-389, scripts/make-icons.py:9)",
+        "can_follow_a_rename": "yes"
+      },
+      {
+        "program": "Android build",
+        "evidence": "Notifications.kt:164 uses R.drawable.ic_stat_aether",
+        "can_follow_a_rename": "yes in one commit"
+      }
+    ],
+    "already_has_cloudfield_twin": "docs/assets/aether-* from the old plan no longer exists on main (ls docs/assets: no such directory). Cloudfield logo set exists: web/public/cloudfield-mark.svg etc.",
+    "where_a_person_meets_it": "The Play feature graphic (not published) and the file name in web/public; no screen shows the file name. The image itself shows the old mark (per CONTRIBUTING.md:386).",
+    "class_guess": "a only for the image content (a leftover); the file name is b",
+    "third_party_tooling": "not applicable",
+    "notes": "The old plan's web/public/aether-mark.png is still the source of the feature graphic; replacing the image needs the owner's new art, not code."
+  },
+  {
+    "name": "docs/plans/2026-11-27-retire-onaether-runbook.md",
+    "kind": "file",
+    "defined_at": [
+      "docs/plans/2026-11-27-retire-onaether-runbook.md"
+    ],
+    "written_by": [
+      "maintainers"
+    ],
+    "readers": [
+      {
+        "program": "people following links",
+        "evidence": "git grep -n 'retire-onaether-runbook' lists inbound links (not exhaustively checked here)",
+        "can_follow_a_rename": "yes with link updates"
+      }
+    ],
+    "already_has_cloudfield_twin": "none; it is the only docs file name containing aether. No heading anchor in docs/ (outside docs/plans) contains aether (git grep of headings and #anchors found none).",
+    "where_a_person_meets_it": "An operator reading docs/edge-retire.md or the plans list would follow a link whose file name says onaether, the old domain, which is a name.",
+    "class_guess": "a (small)",
+    "third_party_tooling": "not applicable",
+    "notes": "The runbook is about the old domain onaether.dev; the file name is correct for its subject."
+  },
+  {
+    "name": "images/kernel: CONFIG_LOCALVERSION=\"-aether\", KBUILD_BUILD_USER/HOST=aether, /tmp/aether-kernel",
+    "kind": "other",
+    "defined_at": [
+      "images/kernel/config-x86_64:6",
+      "images/kernel/build.sh:2,16,29",
+      "vm.mk:11,52,66-68 KERNEL_CACHE ~/.cache/aether/kernel and dist/aether-vmlinux-x86_64"
+    ],
+    "written_by": [
+      "make kernel runs build.sh in a pinned container (vm.mk:66)"
+    ],
+    "readers": [
+      {
+        "program": "the kernel itself, shown by uname -r",
+        "evidence": "uname -r in this session's VM prints 6.18.63-aether (command output, run here)",
+        "can_follow_a_rename": "yes, but a new kernel is a new release asset, installed by `cloudfield-server vm install` (.github/workflows/kvm.yml:118) and recorded by checksum in the signed manifest"
+      },
+      {
+        "program": "anything matching the kernel release string",
+        "evidence": "not verified: git grep -n -E '\\-aether\\b' for kernel/uname/release matches found no program reading it",
+        "can_follow_a_rename": "unknown"
+      }
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Run uname -r inside a micro VM session: 6.18.63-aether. cat /proc/version prints 'Linux version 6.18.63-aether (aether@aether) ...' (command output, run here; build user and host come from build.sh:29).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: kernel-module or eBPF tooling keyed to the release string (none found in this repository)",
+    "notes": "The kernel bytes are deterministic (build.sh:3-4 comment, KBUILD_BUILD_TIMESTAMP fixed at build.sh:29), so changing LOCALVERSION changes the asset checksum and needs a new release; existing VMs keep booting the old kernel until the host updates."
+  },
+  {
+    "name": "images/browser names: /opt/aether-browser, HOME=/tmp/aether-browser-home, aether-browser-companion, host aether-browser, application/x-aether-browser-frames, X-Aether-Metadata, X-Aether-Truncated-Before",
+    "kind": "other",
+    "defined_at": [
+      "images/browser/Dockerfile:5,7,19",
+      "images/browser/package.json:2",
+      "internal/runtime/docker_browser.go:50-52",
+      "internal/runtime/vm/browser.go:24,136",
+      "internal/browser/client.go:55,180,255",
+      "images/browser/server.mjs:30",
+      "internal/webgate/history.go:119 (X-Aether-Truncated-Before)",
+      "Makefile:225-226 /opt/aether-browser/smoke.mjs"
+    ],
+    "written_by": [
+      "the server starts the browser container or VM with these paths (docker_browser.go:50-52, vm/browser.go:24); the companion image serves the headers"
+    ],
+    "readers": [
+      {
+        "program": "server and companion image, paired by version",
+        "evidence": "internal/browser/client.go:180 reads X-Aether-Metadata from the companion; the image tag follows the server's build (internal/server/browser_config.go:17), unless an admin pins browser-image (docs/install.md:605)",
+        "can_follow_a_rename": "no across a pinned older image: both sides must carry the old name"
+      }
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found: names appear inside the container; docker exec into the browser container shows /opt/aether-browser",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: none",
+    "notes": "Server and image are normally the same release, but docs/install.md:605 lets an admin pin the image, so a mismatch is supported. Headers X-Aether-* are on the #1419 exception list."
+  },
+  {
+    "name": ".gitignore entries /aether, /aether-server, /aether-edge, /aether.db*, /aether-data/",
+    "kind": "file",
+    "defined_at": [
+      ".gitignore:33-35",
+      ".gitignore:70-72"
+    ],
+    "written_by": [
+      "maintainers"
+    ],
+    "readers": [
+      {
+        "program": "git",
+        "evidence": ".gitignore:33-35 ignore the binaries go build writes at the repository root",
+        "can_follow_a_rename": "yes"
+      },
+      {
+        "program": "scripts/public-audit.sh",
+        "evidence": "scripts/public-audit.sh:56 forbids tracked or untracked paths named aether.db(-wal|-shm) and aether-data/, so the ignore rules cover the old local state names",
+        "can_follow_a_rename": "yes"
+      }
+    ],
+    "already_has_cloudfield_twin": "PR #1420 adds /cloudfield and /cloudfield-server to .gitignore (the links it makes); the aether entries stay.",
+    "where_a_person_meets_it": "no way found; a contributor sees it only after go build leaves a file at the root.",
+    "class_guess": "b",
+    "third_party_tooling": "not applicable",
+    "notes": "Note scripts/public-audit.sh:56 lists aether.db as a forbidden path while docs/plans say aether.db stays as the real database name: it forbids committing one, not using it."
+  },
+  {
+    "name": "test fixtures and tests that carry old names",
+    "kind": "other",
+    "defined_at": [
+      "683 test files, test data and smoke scripts contain aether in any case (git grep -l -i aether over *_test.go, *.test.*, *-test.sh, *-test.ps1, *-smoke.*, */testdata/*)",
+      "internal/coordhooks/testdata/old-name.golden",
+      "internal/edge/edgetest/testdata/upgrade/docker and cosign and nginx.conf",
+      "scripts/*-test.sh with GITHUB_REPOSITORY=3xDevOps/Aether (nightly-plan-test.sh:102, promote-plan-test.sh:85, create-release-tag-test.sh:75)",
+      "web/e2e/onboarding-second-member.spec.ts:72 fixture owner aether-e2e",
+      "internal/runtime/docker_build_test.go:19 ghcr.io/aether/ws-a1b2c3:1"
+    ],
+    "written_by": [
+      "maintainers"
+    ],
+    "readers": [
+      {
+        "program": "the test suite",
+        "evidence": "#1419 excludes these paths from the new check because they are 'fixtures of old installs'; internal/coordhooks TestHookFilesKeepTheOldPath pins mailbox files byte for byte per the PR text",
+        "can_follow_a_rename": "yes when the thing under test changes; some fixtures must stay old to prove compatibility"
+      }
+    ],
+    "already_has_cloudfield_twin": "n/a",
+    "where_a_person_meets_it": "no way found: only contributors read tests",
+    "class_guess": "b",
+    "third_party_tooling": "not applicable",
+    "notes": "Do not mass-rename: several fixtures exist to prove old names still work (testdata/old-name.golden, internal/selfupdate/repo_test.go:37-45). A migration designer should treat the test list as a checklist of compatibility cases."
+  },
+  {
+    "name": "CSS font families 'Aether Symbols' and 'Aether Nerd Symbols'",
+    "kind": "other",
+    "defined_at": [
+      "web/src/index.css:71,78,85,383-385",
+      "docs/styles.md:43-44,49,51"
+    ],
+    "written_by": [
+      "web/src/index.css @font-face"
+    ],
+    "readers": [
+      {
+        "program": "the browser rendering the dashboard",
+        "evidence": "web/src/index.css:71 font-family: 'Aether Symbols'; the same file's --font-sans, --font-title, --font-code lists use the names at 383-385",
+        "can_follow_a_rename": "yes: both the declaration and the use are in one file"
+      }
+    ],
+    "already_has_cloudfield_twin": "none; the font files are web/src/fonts/noto-sans-symbols-2-spinners.woff2 and jetbrains-mono-nfm-*.woff2 (docs/styles.md:43-44), whose names do not contain aether",
+    "where_a_person_meets_it": "no way found: a person sees it only in browser devtools; the symbols render the same.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: user stylesheets that reference the family",
+    "notes": "Excused in scripts/public-audit.sh:72,74 as a named exception on main."
+  },
+  {
+    "name": "scripts/public-audit.sh exceptions on main (commit 204dfacdd)",
+    "kind": "other",
+    "members": [
+      "line 71: web/src/store/session-rows.ts only, regex /^(?:Aether|Cloudfield) has: lets the dashboard recognise the old wake prompt stored in a session's history (web/src/store/session-rows.ts:80)",
+      "line 72: web/src/index.css only, 'Aether Symbols' and 'Aether Nerd Symbols' font families",
+      "line 73: android/listing/README.md only, 'The Aether mark and wordmark' and 'The Aether board on a phone' (two listing images not yet shot again; README lines 87-88)",
+      "line 74: docs/styles.md only, `Aether Symbols` and `Aether Nerd Symbols`",
+      "line 75: docs/edge.md only, the headers Aether-Edge-Version, -Browser, -Relay-Origin, -Retiring, -Regional-Relay, -Regional-Pass",
+      "line 76: docs/install.md only, Programs\\Aether, Aether.app, Aether.lnk, 'Aether Desktop', 'app was named Aether', 'next start removes Aether.', 'Aether beside Cloudfield' (the old desktop app and install directory people must find and remove)",
+      "line 56: not an exception but a path ban: private plan directory, cmd/<old brand> paths, the old unit file name, aether.db(-wal|-shm) and aether-data/ may not be committed"
+    ],
+    "defined_at": [
+      "scripts/public-audit.sh:68-80 check_old_name and its exceptions",
+      "scripts/public-audit.sh:56 legacy_path_pattern",
+      "scripts/public-audit.sh:82-87 the directories it reads"
+    ],
+    "written_by": [
+      "maintainers; run by make public-audit"
+    ],
+    "readers": [
+      {
+        "program": "make public-audit and CI audit job",
+        "evidence": "scripts/public-audit.sh:82-87",
+        "can_follow_a_rename": "yes"
+      }
+    ],
+    "already_has_cloudfield_twin": "n/a",
+    "where_a_person_meets_it": "A contributor sees the check fail with the matching lines.",
+    "class_guess": "b",
+    "third_party_tooling": "not applicable",
+    "notes": "The check is case-sensitive on the whole word Aether, so lowercase aether (paths, binaries, variables, headers) is never checked; it reads only docs (not docs/plans), web/src, web/public/sw.js, internal/edge/service/templates, packaging/claude-connector, packaging/chatgpt-plugin and android/listing."
+  },
+  {
+    "name": "open-sweep-prs",
+    "kind": "other",
+    "members": [
+      "1419 exception: internal/edge/proto/(api|connector|notice).go lines with \"Aether-Edge-<Name>\" (headers; wire names only programs read)",
+      "1419 exception: scripts/edge-update.sh line with 'Aether-Edge-Version: 1' (header)",
+      "1419 exception: images/browser/server.mjs, internal/browser/client.go, internal/webgate/history.go lines with X-Aether-Metadata or X-Aether-Truncated-Before (gateway headers)",
+      "1419 exception: internal/cli/dial.go and internal/sshd/clientgate.go lines with \"SSH-2.0-Aether \" (SSH banner)",
+      "1419 exception: internal/github/github.go line with \"User-Agent\", \"Aether\" (name GitHub's API sees)",
+      "1419 exception: cmd/aether/gui_build.go, internal/localops/desktop.go, desktop/main.js, scripts/install.ps1 lines with Programs\\Aether (Windows install directory, found and removed by gui and installers)",
+      "1419 exception: internal/localops/desktop.go const legacyProductName = \"Aether\" (old desktop app name)",
+      "1419 exception: scripts/install.ps1 line with @('Aether', 'Cloudfield' (desktop directories to find)",
+      "1419 exception: internal/localops/desktop.go line \"StartupWMClass=Aether\\n\" (window class a window manager matches)",
+      "1419 exception: internal/coordhooks/omp.ts and pi.ts 'Aether mailbox: ' (mailbox extension files copied into member homes shared by containers of any server version; pinned byte for byte by a test)",
+      "1419 exception: internal/coordhooks/opencode-v1.js and opencode-v2.js 'Aether: do not co-load' and 'Aether mailbox wake was cancelled' (same reason)",
+      "1419 exception: internal/serversetup/unit.go and packaging/systemd/aether*.service|slice|timer lines Description=Aether and Documentation=https://github.com/3xDevOps/Aether/ (unit text stays as installed; edge units hashed in packaging/edge/upgrade.json)",
+      "1419 exception: images/edge/Dockerfile org.opencontainers.image.description and .source lines (edge image recorded by hash in upgrade.json)",
+      "1419 exception: android AndroidManifest.xml and res/values(-night)/themes.xml Theme.Aether (Android resource identifiers only the build reads)",
+      "1419 exception: scripts/make-icons.py lines 'from the Aether mark and wordmark' and 'still shows the Aether name' (Play graphic still shows the old mark)",
+      "1419 exception: CONTRIBUTING.md line 'graphic still shows the Aether mark and name' (same)"
+    ],
+    "defined_at": [
+      "PR #1419 (draft, 'build: fail the public audit on the old name in Go, apps and scripts', 48 additions, 1 deletion, files scripts/public-audit.sh and CONTRIBUTING.md)",
+      "PR #1420 (ready, 'feat(cli): make the cloudfield link whenever the CLI starts', 156 additions, 5 files)"
+    ],
+    "written_by": [
+      "gh pr diff 1419 and 1420 --repo 3xDevOps/cloudfield, read here; I ran the #1419 script from its head against main's tree and it printed 'public audit: PASS'"
+    ],
+    "readers": [
+      {
+        "program": "make public-audit (#1419)",
+        "evidence": "adds a check over cmd, internal, desktop, android/app/src/main, scripts, images, packaging/systemd, web/dev-server.mjs, Makefile and Markdown outside docs/ that fails on the whole word Aether, except tests, smoke scripts, testdata, comment lines and the exceptions below; it renames nothing",
+        "can_follow_a_rename": "n/a"
+      },
+      {
+        "program": "the CLI at every start (#1420)",
+        "evidence": "cmd/aether/main.go calls linkSecondName(os.Stderr, term.IsTerminal(...)) which makes the cloudfield symlink via selfupdate.Link when missing, or prints 'run: sudo ln -s aether /usr/local/bin/cloudfield' once per directory",
+        "can_follow_a_rename": "n/a"
+      }
+    ],
+    "already_has_cloudfield_twin": "#1420 strengthens the twin: it makes cloudfield link beside aether on every start (not only on update). #1419 has no twin effect.",
+    "where_a_person_meets_it": "#1420: after any aether command, a person finds `cloudfield` beside it; where the directory is read-only they see 'warning: symlink aether /usr/local/bin/cloudfield: permission denied' once. #1419: a contributor whose change adds 'Aether' to a Go string, script or unit file sees the audit fail.",
+    "class_guess": "a",
+    "third_party_tooling": "not applicable",
+    "notes": "No remaining aether name is renamed by either PR. #1420 adds one new name: second-name-hint, a file written beside config.json under the config directory 'aether' (cmd/aether/secondname.go; test uses <config>/aether/second-name-hint), so it inherits the old directory name; and .gitignore /cloudfield, /cloudfield-server. #1419 newly forbids the capitalised word Aether in the listed places and adds no new names; its exceptions are in members. #1419's description says it does not cover lowercase aether, .github/ (release-build.yml:354 repeats the edge image label) or image pixels."
+  }
+]

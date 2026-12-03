@@ -1,0 +1,8 @@
+d /tmp/nuh/installed/config
+d /tmp/nuh/installed/config/aether
+d /tmp/nuh/installed/home
+d /tmp/nuh/installed/home/.ssh
+f /tmp/nuh/installed/config/aether/config.json
+f /tmp/nuh/installed/home/.ssh/id_ed25519
+f /tmp/nuh/installed/home/.ssh/id_ed25519.pub
+f /tmp/nuh/installed/home/.ssh/known_hosts

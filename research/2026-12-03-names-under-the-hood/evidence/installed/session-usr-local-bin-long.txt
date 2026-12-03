@@ -1,0 +1,6 @@
+total 233756
+drwxr-xr-x    2 root     root          4096 Dec  3 05:36 .
+drwxr-xr-x    3 root     root          4096 Dec  3 05:36 ..
+-r-xr-xr-x    1 root     root      79784762 Dec  3 05:36 aether-internal
+-r-xr-xr-x    1 root     root      79784762 Dec  3 05:36 cloudfield-internal
+-r-xr-xr-x    1 root     root      79784762 Dec  3 05:36 sudo
