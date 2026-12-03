@@ -85,7 +85,7 @@ func TestCheckTreeBoundsStopsTreeBomb(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			start := time.Now()
-			err := e.checkTreeBounds(ctx, store, tree, 1<<20, ErrSnapshotStorageLimit)
+			err := e.checkTreeBounds(ctx, store, heldContent{repo: store}, tree, 1<<20, ErrSnapshotStorageLimit)
 			elapsed := time.Since(start)
 			if !errors.Is(err, ErrSnapshotStorageLimit) {
 				t.Fatalf("checkTreeBounds = %v, want ErrSnapshotStorageLimit", err)
@@ -97,22 +97,53 @@ func TestCheckTreeBoundsStopsTreeBomb(t *testing.T) {
 	}
 }
 
-// TestCheckTreeBoundsRefusesOversizeContent rejects a tree whose blob sizes
-// sum past the limit, and accepts one within it.
+// TestCheckTreeBoundsRefusesOversizeContent rejects a tree whose blobs the
+// workspace repository lacks past the limit, and accepts the same tree once
+// that repository holds them.
 func TestCheckTreeBoundsRefusesOversizeContent(t *testing.T) {
 	e := boundsEngine(t)
-	store := t.TempDir()
-	if _, err := e.git(t.Context(), "", "init", "--bare", "--quiet", store); err != nil {
-		t.Fatalf("init store: %v", err)
+	store, empty := t.TempDir(), t.TempDir()
+	for _, dir := range []string{store, empty} {
+		if _, err := e.git(t.Context(), "", "init", "--bare", "--quiet", dir); err != nil {
+			t.Fatalf("init: %v", err)
+		}
 	}
 	big := hashBlob(t, store, bytes.Repeat([]byte("A"), 3<<20))
 	tree := mktree(t, store, fmt.Sprintf("100644 blob %s\tbig\n", big))
 
-	if err := e.checkTreeBounds(t.Context(), store, tree, 2<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: empty}, tree, 2<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("checkTreeBounds over the limit = %v, want ErrSnapshotStorageLimit", err)
 	}
-	if err := e.checkTreeBounds(t.Context(), store, tree, 8<<20, ErrSnapshotStorageLimit); err != nil {
+	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: empty}, tree, 8<<20, ErrSnapshotStorageLimit); err != nil {
 		t.Fatalf("checkTreeBounds within the limit = %v, want nil", err)
+	}
+	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: store}, tree, 2<<20, ErrSnapshotStorageLimit); err != nil {
+		t.Fatalf("checkTreeBounds of held content = %v, want nil", err)
+	}
+}
+
+// TestCheckTreeBoundsCountsABlobOnce lists one blob at many paths: content
+// the workspace repository lacks counts once, while with no repository, as
+// for a VM, every path counts.
+func TestCheckTreeBoundsCountsABlobOnce(t *testing.T) {
+	e := boundsEngine(t)
+	store, empty := t.TempDir(), t.TempDir()
+	for _, dir := range []string{store, empty} {
+		if _, err := e.git(t.Context(), "", "init", "--bare", "--quiet", dir); err != nil {
+			t.Fatalf("init: %v", err)
+		}
+	}
+	blob := hashBlob(t, store, bytes.Repeat([]byte("A"), 1<<20))
+	var spec strings.Builder
+	for i := range 5 {
+		fmt.Fprintf(&spec, "100644 blob %s\tcopy-%d\n", blob, i)
+	}
+	tree := mktree(t, store, spec.String())
+	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: empty}, tree, 3<<20, ErrSnapshotStorageLimit); err != nil {
+		t.Fatalf("checkTreeBounds of one new blob at five paths = %v, want nil", err)
+	}
+	if err := e.checkTreeBounds(t.Context(), store, heldContent{}, tree, 3<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("checkTreeBounds counting every path = %v, want ErrSnapshotStorageLimit", err)
 	}
 }
 

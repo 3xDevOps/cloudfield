@@ -125,6 +125,8 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
+	// captureRefusals keeps each run's last preflight refusal, under mu.
+	captureRefusals map[domain.RunID]captureRefusal
 	// repoMaintenanceMu prevents internal repository writers from racing
 	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
@@ -190,6 +192,7 @@ func New(cfg Config) (*Engine, error) {
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		captureRefusals:    make(map[domain.RunID]captureRefusal),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		evidencePruneDelay: evidencePruneDelay,
 		pruneCtx:           pruneCtx,

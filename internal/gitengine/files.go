@@ -559,8 +559,7 @@ func (e *Engine) FilesWrite(ctx context.Context, workspace domain.WorkspaceID, r
 			// other write engine-wide, so a VM write takes it nowhere.
 			return e.vmFilesWrite(ctx, run, name, content, revision)
 		}
-		e.fileWriteMu.Lock()
-		defer e.fileWriteMu.Unlock()
+		defer e.lockCheckoutWrite(run)()
 		written, err := writeCheckoutFile(e, checkout, name, bytes.NewReader(content), revision)
 		if err != nil {
 			return FileRead{}, err
@@ -593,13 +592,35 @@ func (e *Engine) WriteCheckoutFile(workspace domain.WorkspaceID, run domain.RunI
 	if revision != "" && !validRevision(revision) {
 		return FileRead{}, fmt.Errorf("%w: invalid file revision", ErrInvalidPath)
 	}
-	e.fileWriteMu.Lock()
-	defer e.fileWriteMu.Unlock()
+	defer e.lockCheckoutWrite(run)()
 	checkout, _, err := e.writableCheckout(workspace, run)
 	if err != nil {
 		return FileRead{}, err
 	}
 	return writeCheckoutFile(e, checkout, name, content, revision)
+}
+
+// lockCheckoutWrite takes run's snapshot lock and fileWriteMu, and returns
+// their unlock. A capture stages under the snapshot lock alone, so it must
+// not see a write's temporary file; it may hold that lock for minutes, and
+// other paths take fileWriteMu first, so this never waits on one of the two
+// while it holds the other.
+func (e *Engine) lockCheckoutWrite(run domain.RunID) func() {
+	lock := e.snapshotLock(run)
+	lock.Lock()
+	for !e.fileWriteMu.TryLock() {
+		lock.Unlock()
+		e.fileWriteMu.Lock()
+		if lock.TryLock() {
+			break
+		}
+		e.fileWriteMu.Unlock()
+		lock.Lock()
+	}
+	return func() {
+		e.fileWriteMu.Unlock()
+		lock.Unlock()
+	}
 }
 
 func (e *Engine) writableCheckout(workspace domain.WorkspaceID, run domain.RunID) (string, runMeta, error) {
@@ -889,13 +910,17 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 	} else if !errors.Is(readErr, fs.ErrNotExist) {
 		return Patch{}, fmt.Errorf("%w: read checkout index for session %s: %v", ErrInvalidPath, run, readErr)
 	}
-	if err = e.checkCaptureBounds(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
+	held, err := e.heldRepo(run)
+	if err != nil {
+		return Patch{}, err
+	}
+	if err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
 		return Patch{}, err
 	}
 	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
 		return Patch{}, addErr
 	}
-	if err = e.checkStagedBounds(ctx, checkout, index); err != nil {
+	if err = e.checkStagedBounds(ctx, run, checkout, index); err != nil {
 		return Patch{}, err
 	}
 	text, truncated, err := e.gitStaged(ctx, checkout, index, MaxPatchBytes,

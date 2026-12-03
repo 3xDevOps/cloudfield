@@ -185,7 +185,7 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 		if meta.FinalTree == "" {
 			return "", fmt.Errorf("gitengine: session %s has uncommitted work its VM holds: %w", run, err)
 		}
-		return meta.FinalTree, e.checkTreeBounds(ctx, store, meta.FinalTree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		return meta.FinalTree, e.checkTreeBounds(ctx, store, heldContent{}, meta.FinalTree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	}
 	if err != nil {
 		return "", err
@@ -200,5 +200,5 @@ func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runM
 	if kind := e.objectType(ctx, store, tree); kind != "tree" {
 		return "", fmt.Errorf("%w: session %s staged a %s, not a tree", ErrInvalidObjectID, run, kind)
 	}
-	return tree, e.checkTreeBounds(ctx, store, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+	return tree, e.checkTreeBounds(ctx, store, heldContent{}, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 }

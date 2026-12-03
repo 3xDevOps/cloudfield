@@ -498,6 +498,9 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if checkoutErr := e.cfg.RemoveCheckout(ctx, checkout); checkoutErr != nil {
 		return fmt.Errorf("gitengine: remove checkout for session %s: %w", run, checkoutErr)
 	}
+	e.mu.Lock()
+	delete(e.captureRefusals, run)
+	e.mu.Unlock()
 	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}
