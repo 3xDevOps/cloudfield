@@ -49,12 +49,12 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, string, str
 		}
 		profile = slices.IndexFunc(saved.Links, func(link cli.NamedLink) bool { return link.Name == cfg.Active })
 		if profile < 0 {
-			return cfg, "", "", fmt.Errorf("localops: named server %q no longer exists; restart aether gui", cfg.Active)
+			return cfg, "", "", fmt.Errorf("localops: named server %q no longer exists; restart cloudfield gui", cfg.Active)
 		}
 		current, _ := saved.Named(cfg.Active)
 		if current.Addr != cfg.Addr || current.User != cfg.User || current.Key != cfg.Key ||
 			current.KnownHosts != cfg.KnownHosts || current.EdgeURL != cfg.EdgeURL || current.ServerID != cfg.ServerID {
-			return cfg, "", "", fmt.Errorf("localops: named server %q changed; restart aether gui before linking a repository", cfg.Active)
+			return cfg, "", "", fmt.Errorf("localops: named server %q changed; restart cloudfield gui before linking a repository", cfg.Active)
 		}
 	}
 	url := cli.GitURL(cfg.User, cfg.GitHost(), workspaceID)
@@ -239,8 +239,8 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 		return nil
 	case err == nil && aetherEdgeSSH(current):
 	case err == nil:
-		_, err = fmt.Fprintf(stdout, "core.sshCommand is already %q; aether left it unchanged.\n"+
-			"git typed by hand reaches the edge link only through aether edge-ssh, which runs ssh unchanged for every other host:\n"+
+		_, err = fmt.Fprintf(stdout, "core.sshCommand is already %q; cloudfield left it unchanged.\n"+
+			"git typed by hand reaches the edge link only through cloudfield edge-ssh, which runs ssh unchanged for every other host:\n"+
 			"  git -C %s config core.sshCommand %s\n", current, shellquote.Quote(repo), shellquote.Quote(want))
 		return err
 	case errors.As(err, &exit) && exit.ExitCode() == 1:

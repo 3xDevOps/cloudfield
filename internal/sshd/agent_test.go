@@ -760,7 +760,7 @@ func TestAgentRemove(t *testing.T) {
 		t.Fatalf("definitions after removal = %v, %v; want none", rows, listErr)
 	}
 	_, perr = remove(grantee.ID, "mybot")
-	if perr == nil || perr.Message != `you have no agent "mybot"; aether agent list shows yours` {
+	if perr == nil || perr.Message != `you have no agent "mybot"; cloudfield agent list shows yours` {
 		t.Fatalf("second member removal = %v, want the no agent refusal", perr)
 	}
 	for _, name := range []string{"", "custom"} {

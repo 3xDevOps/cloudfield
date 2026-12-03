@@ -35,7 +35,7 @@ Tailscale proves who they are, and the server adds them as a pending
 collaborator with no workspaces. `cloudfield link` prints `linked to <server> as <name> (collaborator,
 pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
-to run: aether member approve <member-id>`.
+to run: cloudfield member approve <member-id>`.
 
 ```sh
 cloudfield member list              # the PENDING column marks who waits
@@ -433,7 +433,7 @@ a schedule in the workspace, counting a session handed off from them that still
 runs on their home or agent account. A live session whose home member loses the
 workspace another way, such as a role change, is stopped; one on a shared account
 whose owner loses it moves off that account. A `git fetch` or `git push` over
-SSH in progress stops when its member loses the workspace, with `aether: git
+SSH in progress stops when its member loses the workspace, with `cloudfield: git
 receive-pack: stopped: access ended: ...` on stderr.
 
 Invitations and invite codes carry `--workspace` grants
