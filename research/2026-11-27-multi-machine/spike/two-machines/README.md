@@ -472,7 +472,7 @@ it a difference).
 
 Verdict: **fail** for a login shared by two VMs through the file service
 as built in the prototype. A real agent and a real refresh: not shown
-(track A's A4 has the spare-login script; no real login is used here).
+(no real login is used here; the script for the real Refresh gate is not in this record, it is in a separate pull request, to be linked from #1423).
 
 ## B5: the primary's cost
 

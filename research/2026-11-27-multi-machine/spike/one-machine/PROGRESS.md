@@ -137,8 +137,9 @@ A2, then A4. Log, newest last:
   processes in `~cf/a4/` (no lock, nothing of the server touched); raw in
   `raw/a4/` (first Codex attempt in `raw/a4-run1/`). Decision: the mock
   Codex cut uses a `TRIGGER_CMD` on the proxy's log, since Codex's temp
-  file appears only after the request. `refresh-gate.sh` (the real gate) is
-  written and NOT run.
+  file appears only after the request. The script for the real Refresh gate
+  was not run and is not in this record; it is in a separate pull request,
+  to be linked from #1423.
 - Final state: track A complete except what README.md lists as not shown.
   Nothing of this track runs on `<host>`; lock not held; server config as
   the first agent left it. Scratch homes with fake logins and the test CA

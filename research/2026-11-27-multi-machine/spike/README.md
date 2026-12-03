@@ -121,7 +121,7 @@ Each item points at its evidence. T is `two-machines/README.md`, O is
   login, the vendors' answers to a reused refresh token (Codex sends the
   same token twice under contention), and whether `mkdir` and `flock`
   locks hold between two machines. Needs a spare login (never a personal
-  one): `one-machine/scripts/refresh-gate/`, steps in O, A4.
+  one). The script for the real Refresh gate (a spare login, run by a person) is not in this record; it is in a separate pull request, to be linked from #1423.
 - **A real agent with a real model**: a model request in flight across a
   freeze, and the home traffic of a real turn. Needs a real agent against
   the mock model (`docs/testing.md`, "Real agents against a mock model") on

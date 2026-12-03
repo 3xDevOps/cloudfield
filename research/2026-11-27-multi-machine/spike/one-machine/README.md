@@ -7,7 +7,7 @@ repository's mock agents. No real agent, no login.
 
 Scope: the first agent did the install and **A1**; a continuation agent
 did the A1 follow-ups, **A3** (how agents write their files), **A2** (the
-brake) and **A4** (the Refresh gate: scripts and a mock run; the gate
+brake) and **A4** (the Refresh gate: scripts for its mechanics and a mock run; the gate
 itself needs a spare login). `PROGRESS.md` has the log.
 
 ## A1. Freeze and thaw (plan question 2)
@@ -450,9 +450,9 @@ flight can be neither saved nor run while memory is short.
 The gate: two sessions refresh one expired login at the same moment, on
 two machines, while the link is cut; afterwards the login file is whole and
 a third session still signs in. It needs a spare login, so this spike ran
-only its mechanics with real agent CLIs and a fake login, and leaves the
-gate as scripts. Scripts in `scripts/refresh-gate/`, each with a header
-saying where it runs:
+only its mechanics with real agent CLIs and a fake login. The script for the real Refresh gate (a spare login, run by a person) is not in this record; it is in a separate pull request, to be linked from #1423.
+The scripts of the mechanics are in `scripts/refresh-gate/`, each with a
+header saying where it runs:
 
 - `force-window.py <claude|codex> <home>`: makes the login due for a
   refresh at the next start. Claude Code: `claudeAiOauth.expiresAt` = now
@@ -468,10 +468,6 @@ saying where it runs:
   directory, Codex's `.auth-` temp file), runs `CUT_CMD`, and runs
   `HEAL_CMD` `CUT_SECONDS` later. The hooks are any "cut the link now" and
   "heal it" commands.
-- `refresh-gate.sh`: the gate, **not run**. Two Enhanced sessions A and B
-  start together on the forced login with the cut armed; then C. Pass when
-  the file parses with its fields, C answers, and neither A nor B shows a
-  sign-in error. Enhanced because of #1496.
 - `mock-run.sh <claude|codex> <contend|cut|rotate>` and `mock-fetch.sh`:
   the mock run below.
 
@@ -489,24 +485,11 @@ answering shows only that the login file is usable.
 Verdicts: the file is never left half-written by either agent under a cut:
 **pass** (mock). Claude Code serialises a refresh on one machine; Codex
 sends the same refresh token twice, so a vendor that rotates and detects
-reuse could revoke the login: **not shown** (needs the real gate). Whether
+reuse could revoke the login: **not shown** (needs the real gate, not in this record). Whether
 the lock directories and `flock`s hold across two machines: **not shown**.
 
-The real gate, for a person with a spare login (never a personal one):
-
-1. Sign the spare login in, inside a member home on the primary, with the
-   agent's own `login` command in a session of that member.
-2. Copy `scripts/refresh-gate/` to the primary; link `cloudfield` as that
-   member.
-3. Pick the hooks: `CUT_CMD` cuts the link between the two machines,
-   `HEAL_CMD` heals it (track B's `scripts/fault.sh cut` and `heal`).
-4. Run, once per agent:
-   `AGENT=claude MEMBER_HOME=/var/lib/aether/homes/<member id> CUT_CMD='...' HEAL_CMD='...' PLACE_A='...' PLACE_B='...' sh refresh-gate.sh`,
-   with `PLACE_A` and `PLACE_B` putting A and B on different machines.
-5. For Codex, set `TRIGGER_CMD` to something that sees the request leave
-   (the default trigger, the temp file, opens after the request is
-   answered, so the cut would miss it).
-6. Read `refresh-gate-out/events.log`: the last line is the verdict.
+The script for the real Refresh gate (a spare login, run by a person) is not in this record; it is in a separate pull request, to be linked from #1423. Whether the lock directories and
+`flock`s hold across two machines needs that gate.
 
 ## Files
 
