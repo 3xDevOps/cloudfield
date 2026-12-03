@@ -659,6 +659,9 @@ and connected apps such as ChatGPT cannot reach them.
   was sent from, which the message carries only while **Share the page I am
   on with the assistant** is on. It belongs to you on this server and is not
   synced to other servers.
+- **Take them elsewhere:** `cloudfield export` writes your preferences,
+  those switched off included, and the notes you typed to one file
+  ([Privacy](privacy.md#portable-export)).
 
 The assistant never saves anything you did not ask it to, never imports your
 agent's own memory files or past conversations, and never stores pull
