@@ -454,6 +454,8 @@ found the conflict on that head. The condition resolves as `conflicting` at
 the first such read 5 minutes or more after it that asked GitHub, not one
 that reused another read's answer from the last 15 seconds, and the wake's `Next:` line
 says to merge the base branch in, push, and wait on the new head's checks.
+When required checks did not report, its summary says so without naming
+them; the names are in `detail` and on the wake's `Untrusted` line.
 An answer GitHub has not finished computing (`mergeable: null`) keeps that
 time and resolves nothing; any other answer, or a new head commit, starts
 it over. A conflicting head with a counted check on it resolves as above;

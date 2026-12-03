@@ -219,7 +219,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			r.done, r.outcome, r.observation = true, "conflicting", "conflicting:"+snap.HeadSHA
 			r.summary = "no checks on head commit " + short(snap.HeadSHA) + conflicting
 			if len(checks.Missing) > 0 {
-				r.summary = counts + on + "; required checks not reported: " + names(checks.Missing) + conflicting
+				r.summary = counts + on + "; required checks not reported" + conflicting
+				r.detail = "required checks not reported: " + names(checks.Missing)
 			}
 		case len(checks.Missing) > 0:
 			r.summary = counts + on + "; required checks not reported: " + names(checks.Missing) + conflicting
