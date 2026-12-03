@@ -18,7 +18,7 @@ jobs:
   # The guest kernel takes up to six minutes to build, so one job gets it
   # for every shard and builds it only when its inputs changed: it is an
   # artifact named by their hash, and a run takes the one an earlier run on
-  # main or on its own branch uploaded. An artifact rather than a cache:
+  # main uploaded. An artifact rather than a cache:
   # the repository's Actions cache is over its size limit and evicted the
   # kernel within a day of each save.
   kernel:
@@ -36,10 +36,13 @@ jobs:
       - name: Hash the guest kernel's inputs
         id: kernel
         run: echo "artifact=guest-kernel-$({ cat images/kernel/*; make -n kernel; } | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
-      # A pull request from a fork can upload an artifact of any name, so
-      # the run that built the kernel must be this repository's. A failure
-      # here builds the kernel.
-      - name: Fetch the guest kernel an earlier run built
+      # Any run can upload an artifact of any name, so the kernel is taken
+      # only from a run that could not have been handed its workflow: a
+      # push, scheduled or manual run of this repository, on main, at a
+      # commit that main contains. A pull request's run is none of those
+      # whatever its branches are called, and neither is a tag named main
+      # on some other commit. A failure here builds the kernel.
+      - name: Fetch the guest kernel a run on main built
         id: fetch
         continue-on-error: true
         timeout-minutes: 2
@@ -47,9 +50,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT: ${{ steps.kernel.outputs.artifact }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$ARTIFACT&per_page=100" --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and (.workflow_run.head_branch == "main" or .workflow_run.head_branch == env.GITHUB_REF_NAME))][0].id // empty')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$ARTIFACT&per_page=100" --jq '.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and .workflow_run.head_branch == "main") | "\(.id) \(.workflow_run.id) \(.workflow_run.head_sha)"' > "$RUNNER_TEMP/candidates"
+          id=
+          while read -r artifact run sha; do
+            event=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .event) || continue
+            case $event in push | schedule | workflow_dispatch) ;; *) continue ;; esac
+            on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status) || continue
+            case $on_main in behind | identical) id=$artifact; break ;; esac
+          done < "$RUNNER_TEMP/candidates"
           if [ -z "$id" ]; then
-            echo "No run on main or $GITHUB_REF_NAME has uploaded $ARTIFACT."
+            echo "No run on main has uploaded $ARTIFACT."
             exit 0
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/kernel.zip"
@@ -106,4 +116,6 @@ jobs:
           GOFLAGS: -v
           KVM_SHARD: ${{ matrix.shard }}
         # The runner is thrown away, so a test may reload its systemd.
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD"
+        # go test gives up before the job does, so a hang ends in its
+        # goroutine dump and not in a job that was only cut off.
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m

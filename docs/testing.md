@@ -1461,6 +1461,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
 | `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
+| `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 | `KVM_SKIP` | none | Packages to leave out |
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
 
@@ -1723,7 +1724,7 @@ past its 300-file limit, or when the lookup fails, `kvm` runs. The guest
 kernel takes up to six minutes to build, so `kvm`'s `guest kernel` job gets
 it once for every shard. It is an artifact named by a hash of
 `images/kernel/` and the `make kernel` recipe: the job takes the one an
-earlier run on `main` or on its own branch uploaded, and builds only when
+earlier push, scheduled or manual run on `main` uploaded, and builds only when
 there is none. A run on `main` keeps its artifact for 30 days and the
 nightly run renews it. It is not in the Actions cache, which is over its
 size limit and evicted it within a day.
