@@ -139,11 +139,15 @@ func launch(ctx context.Context, m machine, key string) (Launch, *guest.Client, 
 	return l, c, nil
 }
 
-// terminal starts script on a new terminal in raw mode and returns once the
-// script printed READY.
-func terminal(ctx context.Context, c *guest.Client, script string, lossless bool) (*guest.Process, *guest.Attachment, *bufio.Reader, error) {
+// terminal starts script on a new terminal in raw mode. With ready it
+// returns once the script's prelude printed READY.
+func terminal(ctx context.Context, c *guest.Client, script string, lossless, ready bool) (*guest.Process, *guest.Attachment, *bufio.Reader, error) {
+	prelude := "stty raw -echo; "
+	if ready {
+		prelude += "printf READY; "
+	}
 	p, err := c.Spawn(ctx, guest.ProcessSpec{
-		ID: "term-" + newID(), Argv: []string{"/bin/sh", "-c", "stty raw -echo; printf READY; " + script},
+		ID: "term-" + newID(), Argv: []string{"/bin/sh", "-c", prelude + script},
 		Env: benchEnv, TTY: &guest.Size{Cols: 80, Rows: 24}, Lossless: lossless,
 	})
 	if err != nil {
@@ -153,11 +157,11 @@ func terminal(ctx context.Context, c *guest.Client, script string, lossless bool
 	r := bufio.NewReaderSize(att.Stdout(), 1<<20)
 	go func() { _, _ = io.Copy(io.Discard, att.Stderr()) }()
 	seen := ""
-	for !strings.HasSuffix(seen, "READY") {
+	for ready && !strings.HasSuffix(seen, "READY") {
 		b, err := r.ReadByte()
-		if err != nil {
+		if err != nil || len(seen) > 64 {
 			_ = att.Close()
-			return nil, nil, nil, fmt.Errorf("terminal never got ready (%q): %w", seen, err)
+			return nil, nil, nil, fmt.Errorf("terminal never got ready (%q): %v", seen, err)
 		}
 		seen += string(b)
 	}
@@ -167,7 +171,7 @@ func terminal(ctx context.Context, c *guest.Client, script string, lossless bool
 // echo types n keys into cat on a raw terminal, one at a time, and times
 // each from the write to the byte coming back.
 func echo(ctx context.Context, c *guest.Client, n int) (Dist, error) {
-	p, att, r, err := terminal(ctx, c, "exec cat", false)
+	p, att, r, err := terminal(ctx, c, "exec cat", false, true)
 	if err != nil {
 		return Dist{}, err
 	}
@@ -207,19 +211,20 @@ type Bulk struct {
 	MiBps    float64 `json:"mib_per_s"`
 }
 
-// bulk has a process write 100 MiB to its terminal and reads it all.
+// bulk has a process write 100 MiB to its terminal and reads it all, timed
+// from before the process is started to the end of its output.
 // Lossless holds the process while its unread output fills the helper's
 // window; without it the helper drops the oldest bytes, as it does for a
 // session's own terminal.
 func bulk(ctx context.Context, c *guest.Client, lossless bool) (Bulk, error) {
-	p, att, r, err := terminal(ctx, c, "yes | head -c "+strconv.Itoa(bulkBytes), lossless)
+	start := time.Now()
+	p, att, r, err := terminal(ctx, c, "yes | head -c "+strconv.Itoa(bulkBytes), lossless, false)
 	if err != nil {
 		return Bulk{}, err
 	}
 	defer func() { _ = att.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = att.Close() })
 	defer stop()
-	start := time.Now()
 	n, err := io.Copy(io.Discard, r)
 	took := time.Since(start)
 	if err != nil && !errors.Is(err, io.ErrClosedPipe) {
