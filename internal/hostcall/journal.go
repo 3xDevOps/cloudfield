@@ -185,10 +185,10 @@ func rewriteJournal(path string, entries []*entry) error {
 			if phase == phaseEnd {
 				reply = e.reply
 			}
-			data, err := marshalLine(e.at, phase, e.call, reply)
-			if err != nil {
+			data, marshalErr := marshalLine(e.at, phase, e.call, reply)
+			if marshalErr != nil {
 				_ = tmp.Close()
-				return fmt.Errorf("hostcall: rewrite the journal: %w", err)
+				return fmt.Errorf("hostcall: rewrite the journal: %w", marshalErr)
 			}
 			_, _ = w.Write(data)
 		}
