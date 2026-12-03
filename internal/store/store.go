@@ -44,6 +44,7 @@ var (
 type Store interface {
 	WorkspaceAccessStore
 	AgentLoginStore
+	HostStore
 
 	CreateWorkspace(ctx context.Context, w *domain.Workspace) error
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
