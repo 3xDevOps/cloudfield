@@ -106,8 +106,22 @@ func TestPushedRefusesNewConnectionsOnceTheLinkIsDown(t *testing.T) {
 	}
 
 	pushed.LinkUp()
+	resp, body, _, _ = tp.connect(t, "allowed.test:"+tp.port)
+	if want := "aether: look up session run-1: the primary has not pushed the egress list of session run-1 again since this machine reached it after an outage\n"; resp.StatusCode != http.StatusBadGateway || body != want {
+		t.Fatalf("CONNECT allowed.test before the primary pushed the list again = %s %q, want 502 %q", resp.Status, body, want)
+	}
+	if err = pushed.Set("run-1", List{WorkspaceID: "ws-1", Hosts: []string{"allowed.test"}, Generation: 1, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
 	if resp, body, _, _ = tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusOK {
-		t.Fatalf("CONNECT allowed.test after the link came back = %s %q, want 200", resp.Status, body)
+		t.Fatalf("CONNECT allowed.test after the list came again = %s %q, want 200", resp.Status, body)
+	}
+
+	pushed.LinkDown()
+	*now = now.Add(recheckInterval)
+	pushed.LinkUp()
+	if resp, body, _, _ = tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT allowed.test after an outage of %s = %s %q; a short outage keeps the lists", recheckInterval, resp.Status, body)
 	}
 }
 

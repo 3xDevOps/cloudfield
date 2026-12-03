@@ -39,6 +39,8 @@ const (
 	proxyLink       = "aether-vmproxy"
 	firewallTable   = "aether_vm"
 	firewallFile    = "firewall.nft"
+	linkTable       = "aether_vm_link"
+	linkFile        = "link.nft"
 	// allowedMark is the packet mark bit the firewall sets on the VM traffic
 	// it forwards, clear of the bits Tailscale and Kubernetes use.
 	allowedMark = 0x01000000
@@ -282,7 +284,8 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 // startHostNetwork runs when a host agent starts, before it creates or
 // boots a VM: from then on the firewall rejects VM traffic to the primary's
 // addresses. VMs that outlived the agent get their network, DNS relay
-// included, set up again now; otherwise only a boot or restore would.
+// included, set up again now; otherwise only a boot or restore would. A
+// VM whose record cannot be read counts: its network may still run.
 // VMs have no IPv6, so only IPv4 addresses are kept.
 func (e *engine) startHostNetwork(ctx context.Context, primary []netip.Addr) error {
 	var v4 []netip.Addr
@@ -296,15 +299,32 @@ func (e *engine) startHostNetwork(ctx context.Context, primary []netip.Addr) err
 	e.primary = slices.Compact(v4)
 	e.netMu.Unlock()
 	keys, err := e.keys()
-	if err != nil {
+	if err != nil || len(keys) == 0 {
 		return err
 	}
-	for _, key := range keys {
-		if rec, loadErr := e.load(key); loadErr == nil && rec.Net != offline {
-			return e.ensureNetwork(ctx)
-		}
+	return e.ensureNetwork(ctx)
+}
+
+// blockNewConnections makes the host reject, or stop rejecting, every new
+// connection a VM starts, as a table of its own beside the VM firewall: a
+// host blocks them while it has not reached its primary for longer than
+// the egress proxy's recheck interval, since it cannot confirm what the
+// primary allows. Open connections go on.
+func (e *engine) blockNewConnections(ctx context.Context, block bool) error {
+	rules := "table inet " + linkTable + "\ndelete table inet " + linkTable + "\n"
+	if block {
+		rules += "table inet " + linkTable + " {\n\tchain forward {\n\t\ttype filter hook forward priority filter - 2; policy accept;\n\t\tiifname \"" + tapPrefix + "*\" ct state new reject with icmpx admin-prohibited\n\t}\n}\n"
 	}
-	return nil
+	e.netMu.Lock()
+	defer e.netMu.Unlock()
+	if err := os.MkdirAll(e.root, 0o700); err != nil {
+		return fmt.Errorf("vm runtime: %w", err)
+	}
+	path := filepath.Join(e.root, linkFile)
+	if err := writeFileAtomic(path, []byte(rules)); err != nil {
+		return err
+	}
+	return e.run(ctx, "nft", "-f", path)
 }
 
 // hostUplinks reads the host's links and the ones its internet routes take.

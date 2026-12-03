@@ -252,7 +252,7 @@ func TestUplinksAreTheHostsOwnLinks(t *testing.T) {
 }
 
 // A host agent that restarts with VMs sets their network up again, DNS
-// relay included, with the primary's addresses rejected; with no VM it
+// relay included, even for a VM whose record it cannot read, with the primary's addresses rejected; with no VM it
 // touches nothing, and an engine never told of a primary writes no such rule.
 func TestStartHostNetwork(t *testing.T) {
 	h := newHarness(t)
@@ -276,6 +276,9 @@ func TestStartHostNetwork(t *testing.T) {
 	}
 
 	h.createStarted("run-a", sessionSpec("run-a"))
+	if err = os.WriteFile(filepath.Join(h.engine.root, "run-a", "vm.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	restarted := h.newEngine(h.engine.cfg.DataDir)
 	primary := []netip.Addr{netip.MustParseAddr("198.51.100.4"), netip.MustParseAddr("::ffff:192.0.2.7"), netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("192.0.2.7")}
 	if err = restarted.startHostNetwork(t.Context(), primary); err != nil {
@@ -292,5 +295,26 @@ func TestStartHostNetwork(t *testing.T) {
 	last := strings.Index(string(rules), "iifname \"aethervm*\" reject with icmpx admin-prohibited\n\t\toifname")
 	if reject < 0 || last < 0 || reject > last || allowed >= 0 && reject > allowed {
 		t.Errorf("the primary's addresses are not rejected before VM traffic is let out:\n%s", rules)
+	}
+}
+
+// A host rejects every new connection of its VMs while it cannot confirm
+// what its primary allows, and stops when told; open connections go on.
+func TestBlockNewConnections(t *testing.T) {
+	e := newHarness(t).engine
+	var loaded []string
+	e.run = func(_ context.Context, name string, args ...string) error {
+		data, err := os.ReadFile(args[len(args)-1])
+		loaded = append(loaded, name+" "+string(data))
+		return err
+	}
+	for _, block := range []bool{true, false} {
+		if err := e.blockNewConnections(t.Context(), block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const rule = `iifname "aethervm*" ct state new reject with icmpx admin-prohibited`
+	if len(loaded) != 2 || !strings.HasPrefix(loaded[0], "nft table inet aether_vm_link\ndelete table inet aether_vm_link\n") || !strings.Contains(loaded[0], rule) || strings.Contains(loaded[1], "chain") {
+		t.Errorf("rules loaded:\n%s", strings.Join(loaded, "\n---\n"))
 	}
 }

@@ -19,13 +19,16 @@ type List struct {
 	Hosts       []string
 	Generation  int64
 	Version     int64
+
+	outages int
 }
 
 // Pushed is the proxy's Store on a host: it answers from the lists the
 // primary pushed, since a host has no database. While the link to the
 // primary has been down longer than the proxy's recheck interval it answers
 // no session, so new connections are refused; open ones keep the list they
-// were checked against.
+// were checked against. After such an outage a session's list counts again
+// only once the primary pushes it again, since it may have changed.
 type Pushed struct {
 	now func() time.Time
 
@@ -33,6 +36,8 @@ type Pushed struct {
 	runs       map[domain.RunID]List
 	workspaces map[domain.WorkspaceID]List
 	downSince  time.Time
+	// outages counts the outages longer than the recheck interval.
+	outages int
 }
 
 // NewPushed starts with the link down: no list is confirmed until the
@@ -43,6 +48,9 @@ func NewPushed() *Pushed {
 
 func (p *Pushed) LinkUp() {
 	p.mu.Lock()
+	if !p.downSince.IsZero() && p.now().Sub(p.downSince) > recheckInterval {
+		p.outages++
+	}
 	p.downSince = time.Time{}
 	p.mu.Unlock()
 }
@@ -69,6 +77,7 @@ func (p *Pushed) Set(run domain.RunID, l List) error {
 			return fmt.Errorf("egress list of session %s has version %d, older than %d", run, l.Version, old.Version)
 		}
 	}
+	l.outages = p.outages
 	l.Hosts = slices.Clone(l.Hosts)
 	if l.Hosts == nil {
 		l.Hosts = []string{}
@@ -112,6 +121,9 @@ func (p *Pushed) GetRun(_ context.Context, id domain.RunID) (*domain.Run, error)
 	l, ok := p.runs[id]
 	if !ok {
 		return nil, fmt.Errorf("the primary has pushed no egress list for session %s to this machine", id)
+	}
+	if l.outages < p.outages {
+		return nil, fmt.Errorf("the primary has not pushed the egress list of session %s again since this machine reached it after an outage", id)
 	}
 	run := &domain.Run{ID: id, WorkspaceID: l.WorkspaceID}
 	if l.Isolated {
