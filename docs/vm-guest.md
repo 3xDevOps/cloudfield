@@ -283,21 +283,22 @@ mounted. It is package `internal/guest/home`, API
   - Each run of the service has an id it sends with every reply, and the
     helper sends with each attempt the id it last heard before the first.
   - A repeat naming this run of the service, and not yet reported
-    finished, runs: this service never received its first attempt, as when
-    a dropped link loses a call just sent.
+    finished, runs: its first attempt has run nowhere, as when a dropped
+    link loses a call just sent. A first attempt that arrives late is
+    answered from the repeat's run.
   - Any other repeat may have run on an earlier run of the service, since
     a restore starts a new monitor, so it runs only if a second run leaves
     what one run leaves:
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
   | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
 
-  Reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`)
-  always run. A repeat that differs from the call kept under its id fails
+  A repeat that differs from the call kept under its id fails
   with `EIO` too, as does a repeat numbered among the calls the service ran
   past the 65,536 results it keeps. For each such failure the helper logs
   `its result is lost, so it is not run again` on the console. A program

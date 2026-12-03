@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -342,7 +343,7 @@ func TestOnlyThisServicesStampRunsALostAppend(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Write"}
 	appendX := &guestpb.HomeWriteRequest{Path: "0/a", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND), Data: []byte("x")}
 	runs := 0
-	handler := func(context.Context, any) (any, error) { runs++; return &guestpb.HomeWriteReply{Written: 1}, nil }
+	var handler grpc.UnaryHandler = func(context.Context, any) (any, error) { runs++; return &guestpb.HomeWriteReply{Written: 1}, nil }
 	repeat := func(n, below int, heard string) error {
 		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(n),
 			AttemptKey, "2", DoneBelowKey, strconv.Itoa(below), ServiceKey, heard))
@@ -365,6 +366,31 @@ func TestOnlyThisServicesStampRunsALostAppend(t *testing.T) {
 		if ran := runs > before; ran != c.runs || !c.runs && !lost(err) || c.runs && err != nil {
 			t.Errorf("%s: ran %v, %v; want ran %v", c.name, ran, err, c.runs)
 		}
+	}
+}
+
+// Every attempt names the service run heard before the first, though a
+// reply to another call names a new run in between, as after a restart.
+func TestEveryAttemptNamesTheServiceHeardBeforeTheFirst(t *testing.T) {
+	o, err := newOps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.heard = "first-run"
+	var sent []string
+	_, errno := call(t.Context(), &filesystem{ops: o}, func(ctx context.Context) (*guestpb.HomeErrnoReply, error) {
+		md, _ := metadata.FromOutgoingContext(ctx)
+		sent = append(sent, md.Get(ServiceKey)...)
+		if len(sent) > 1 {
+			return &guestpb.HomeErrnoReply{}, nil
+		}
+		o.mu.Lock()
+		o.heard = "restarted-run"
+		o.mu.Unlock()
+		return nil, status.Error(codes.Unavailable, "the connection dropped")
+	})
+	if errno != 0 || !slices.Equal(sent, []string{"first-run", "first-run"}) {
+		t.Errorf("call = %v, service runs named %q, want first-run on both attempts", errno, sent)
 	}
 }
 

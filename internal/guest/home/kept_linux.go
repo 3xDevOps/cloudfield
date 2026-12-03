@@ -35,6 +35,8 @@ var mutating = map[string]bool{
 // run leaves, so a repeat whose result is lost may run again:
 //
 //	runs again                      fails with EIO
+//	Lookup, Getattr, Readlink,
+//	Readdir, Read, Statfs (always)
 //	Write                           Write on an O_APPEND handle
 //	Open                            Open with O_EXCL or O_APPEND
 //	Setattr of the size or times    Setattr of the mode
@@ -57,7 +59,8 @@ func sameTwice(req any) bool {
 // A repeat it holds no result for runs when the guest had heard from this
 // service before the first attempt and has not reported it finished: the
 // service keeps every call it admits before running it, so that attempt
-// reached no service. Otherwise it may
+// has run nowhere; if it arrives late, it is answered from the repeat's run.
+// Otherwise it may
 // have run on a service before this one, as for a VM restored after a
 // save, and runs again only when sameTwice. A repeat whose result it did
 // not keep, past maxKept, or that differs from the call kept under its

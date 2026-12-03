@@ -167,16 +167,16 @@ func TestKVMRepeatedCallsRunAtMostOnce(t *testing.T) {
 		r.mu.Unlock()
 		cmd := exec.Command("sh", "-c", c.script)
 		cmd.Dir = filepath.Join(mnt, "0")
-		out, err := cmd.CombinedOutput()
-		t.Logf("%s across a restart: %v: %s", c.name, err, out)
+		out, runErr := cmd.CombinedOutput()
+		t.Logf("%s across a restart: %v: %s", c.name, runErr, out)
 		r.mu.Lock()
 		restarts := r.restarts
 		r.mu.Unlock()
 		if restarts != i+1 {
 			t.Fatalf("%s: %d restarts of the service, want %d", c.name, restarts, i+1)
 		}
-		if err == nil || !strings.Contains(string(out), c.saw) {
-			t.Errorf("%s: the guest saw %v: %s; want %q", c.name, err, out, c.saw)
+		if runErr == nil || !strings.Contains(string(out), c.saw) {
+			t.Errorf("%s: the guest saw %v: %s; want %q", c.name, runErr, out, c.saw)
 		}
 		for name, want := range c.files {
 			if got, readErr := os.ReadFile(filepath.Join(share, name)); readErr != nil || string(got) != want {
