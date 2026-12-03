@@ -201,7 +201,7 @@ func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Repo
 	go func() {
 		// The signal is sent once: a frozen guest would never get it.
 		defer d.s.needGuest(cid)()
-		unlock := d.lockOp(entry.runID)
+		defer d.lockOp(entry.runID)()
 		d.mu.Lock()
 		current := d.runs[entry.runID] == r
 		d.mu.Unlock()
@@ -210,12 +210,17 @@ func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Repo
 				slog.Warn("scheduler: stop the background run's ACP server", "run", entry.runID, "error", err)
 			}
 		}
-		unlock()
+		// A move stops the driver under this lock before it removes the
+		// container, and a session VM's replacement has the same ID.
 		d.s.mu.Lock()
+		stale := entry.moving || entry.containerID != cid
 		if !ok && entry.containerID == cid {
 			entry.exitDetail = idle.Reason
 		}
 		d.s.mu.Unlock()
+		if stale {
+			return
+		}
 		signal := syscall.SIGUSR2
 		if ok {
 			signal = syscall.SIGUSR1

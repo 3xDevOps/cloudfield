@@ -149,6 +149,43 @@ func TestBackgroundRunOverACPFailsOnAnotherStop(t *testing.T) {
 	}
 }
 
+// A move that holds the session when its turn ends ends the old container
+// itself; a session VM's replacement has the same ID, so the turn's end must
+// not reach it.
+func TestBackgroundRunOverACPTurnEndSkipsAMovedContainer(t *testing.T) {
+	t.Parallel()
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run := e.launchBackground(t, enhancedAgent, acpmock.PromptWait)
+	waitFor(t, "the turn", func() bool {
+		return e.sched.acp.session(run.ID) != nil && e.sched.acp.session(run.ID).State().TurnInFlight
+	})
+	unlock := e.sched.acp.lockOp(run.ID)
+	if err := e.sched.ACPCancel(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn's end to wait for the lock", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.ops[run.ID].refs == 2
+	})
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	replacement := &fakeContainer{id: cid, state: "running", done: make(chan struct{})}
+	e.rt.mu.Lock()
+	e.rt.containers[cid] = replacement
+	e.rt.mu.Unlock()
+	unlock()
+	waitFor(t, "the ACP server stopped", func() bool { return e.sched.acp.session(run.ID) == nil })
+	unlock = e.sched.acp.lockOp(run.ID)
+	unlock()
+	if sent := e.rt.sent(); len(sent) != 0 || replacement.currentState() != "running" {
+		t.Fatalf("the replacement got %v and is %s, want no signal and running", sent, replacement.currentState())
+	}
+}
+
 func TestBackgroundRunOverACPFailsWhenItsSettingIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
