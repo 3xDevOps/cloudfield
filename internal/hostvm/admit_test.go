@@ -7,6 +7,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
@@ -134,5 +135,36 @@ func TestACreateWithoutAReservationIsRefused(t *testing.T) {
 	}
 	if got := f.engine.called(); len(got) != 0 || f.egress.has(run) {
 		t.Errorf("a refused create reached the engine %v or set an egress list", got)
+	}
+}
+
+func TestTheServiceGivesRoomBackWhenAStartEnds(t *testing.T) {
+	for _, end := range []string{"boot", "end", "destroy", "failed create"} {
+		t.Run(end, func(t *testing.T) {
+			f := newFixture(t)
+			runs := []string{"run-n0000000000", "run-n0000000001", "run-n0000000002", "run-n0000000003"}
+			first := f.send(&hostpb.CallRequest{RunId: runs[0], Op: "admit"})
+			if end != "failed create" {
+				f.send(&hostpb.CallRequest{RunId: runs[0], Op: "create", Spec: hostSpec(runs[0]), Reservation: first.GetReservation()})
+			}
+			for _, run := range runs[1:] {
+				if r := f.send(&hostpb.CallRequest{RunId: run, Op: "admit"}); r.GetStatus() != hostcall.StatusDone {
+					t.Fatalf("admit %s = %v", run, r)
+				}
+			}
+			if r := f.send(&hostpb.CallRequest{RunId: "run-n0000000004", Op: "admit"}); r.GetStatus() != hostcall.StatusRefused {
+				t.Fatalf("a fifth start was admitted while four hold room: %v", r)
+			}
+			if end == "failed create" {
+				// A VM already there makes the engine refuse the create.
+				f.engine.vms[runs[0]] = &vm.VM{Key: runs[0]}
+				f.send(&hostpb.CallRequest{RunId: runs[0], Op: "create", Spec: hostSpec(runs[0]), Reservation: first.GetReservation()})
+			} else {
+				f.call(runs[0], end, nil)
+			}
+			if r := f.send(&hostpb.CallRequest{RunId: "run-n0000000004", Op: "admit"}); r.GetStatus() != hostcall.StatusDone {
+				t.Errorf("admit after the start's %s = %v", end, r)
+			}
+		})
 	}
 }
