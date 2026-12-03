@@ -318,6 +318,8 @@ type Profile struct {
 	// InstallPaths are home-relative directories the ~/.local/bin launcher
 	// links into, mounted read-only when a launch borrows the owner's install.
 	InstallPaths []string
+	// NPMPackage is the npm package InstallScript puts in ~/.local, if any.
+	NPMPackage string
 	// BorrowedState maps a home-relative JSON file to keys a borrowing launch
 	// sets in its copy of AccountConfig, so the CLI starts signed in instead
 	// of running first-time setup.
@@ -532,6 +534,7 @@ var profiles = map[string]Profile{
 		// model_instructions_file would replace its built-in ones.
 		InstructionArgs:    []string{"-c", "developer_instructions=" + QuotedInstructionsPlaceholder},
 		InstructionsConfig: ".codex/config.toml",
+		NPMPackage:         "@openai/codex",
 		// --prefix keeps the install inside the member's persistent home.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @openai/codex; else echo \"npm is not in this environment's PATH, and codex installs through npm\" >&2; false; fi",
 		LoginCommand:  "codex login --device-auth",
@@ -558,6 +561,7 @@ var profiles = map[string]Profile{
 		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true},
 		StatusArgs:      []string{"-e", CoordPlaceholder + "/" + agentstatus.PiExtensionName},
 		StatusFiles:     map[string][]byte{agentstatus.PiExtensionName: agentstatus.PiExtension},
+		NPMPackage:      "@earendil-works/pi-coding-agent",
 		// The vendor's install instruction adds --ignore-scripts.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" --ignore-scripts @earendil-works/pi-coding-agent; else echo \"npm is not in this environment's PATH, and pi installs through npm\" >&2; false; fi",
 		LoginCommand:  "pi",
@@ -667,6 +671,7 @@ var profiles = map[string]Profile{
 		// app token, which no use invalidates, so a copy of it is safe.
 		VMState:       []VMState{{Dir: ".copilot", Seed: []string{"config.json", "settings.json", "mcp-config.json"}}},
 		DenyNames:     []string{"config.json"},
+		NPMPackage:    "@github/copilot",
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @github/copilot; else echo \"npm is not in this environment's PATH, and copilot installs through npm\" >&2; false; fi",
 		// Not DeviceLogin: with no keychain, copilot login asks y/N before
 		// it stores the token.
@@ -694,6 +699,7 @@ var profiles = map[string]Profile{
 		// over the old one, and rewrites it in place when that rename fails.
 		PinnedLogins:  []string{".gemini/oauth_creds.json"},
 		DenyNames:     []string{"oauth_creds.json"},
+		NPMPackage:    "@google/gemini-cli",
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @google/gemini-cli; else echo \"npm is not in this environment's PATH, and gemini installs through npm\" >&2; false; fi",
 		LoginCommand:  "NO_BROWSER=true gemini",
 		UpdateScript:  npmUpdateScript("@google/gemini-cli", "gemini", `"$latest"`),

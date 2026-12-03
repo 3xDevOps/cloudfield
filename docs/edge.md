@@ -1598,8 +1598,8 @@ byte. When the relay fails, the client connects through the edge once more,
 asking for no relay, and prints:
 
 ```
-aether: connect to server <server id> through a regional relay: <the relay's error, naming its host>
-aether: reached server <server id> through <edge host> instead
+cloudfield: connect to server <server id> through a regional relay: <the relay's error, naming its host>
+cloudfield: reached server <server id> through <edge host> instead
 ```
 
 For the next 10 minutes it asks that edge for no relay; the time of the

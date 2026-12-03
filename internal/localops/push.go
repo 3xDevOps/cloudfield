@@ -195,7 +195,7 @@ func pushPreflight(repo, branch string) error {
 		return fmt.Errorf("localops: read git remotes: %w", err)
 	}
 	if !slices.Contains(names, "aether") {
-		return pushRefusal{repo + " has no aether remote yet; add it first with the Add remote button or `aether link --repo`"}
+		return pushRefusal{repo + " has no aether remote yet; add it first with the Add remote button or `cloudfield link --repo`"}
 	}
 	return nil
 }
