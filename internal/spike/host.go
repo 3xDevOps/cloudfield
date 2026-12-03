@@ -330,7 +330,12 @@ func (h *host) watchRecord(key string) *recordWatch {
 		start := time.Now()
 		var seen []string
 		last := ""
-		for {
+		for stopping := false; ; {
+			select {
+			case <-w.stopped:
+				stopping = true
+			default:
+			}
 			booted, exited, saved, resumed, err := h.eng.Record(key)
 			now := fmt.Sprintf("booted=%t exited=%t saved=%t resumed=%t", booted, exited, saved, resumed)
 			if err != nil {
@@ -340,10 +345,12 @@ func (h *host) watchRecord(key string) *recordWatch {
 				seen = append(seen, fmt.Sprintf("%.1fms %s", ms(time.Since(start)), now))
 				last = now
 			}
-			select {
-			case <-w.stopped:
+			if stopping {
 				w.done <- seen
 				return
+			}
+			select {
+			case <-w.stopped:
 			case <-time.After(2 * time.Millisecond):
 			}
 		}
