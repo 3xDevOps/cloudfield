@@ -143,6 +143,12 @@ func vmSpec(key string, memMiB int64, cpus float64, home bool) *runtime.Spec {
 }
 
 func (d *daemon) command(ctx context.Context, w io.Writer, args []string) error {
+	if args[0] == "b3" {
+		return d.b3(ctx, w, args[1:])
+	}
+	if strings.HasPrefix(args[0], "b6") || strings.HasPrefix(args[0], "b5") || strings.HasPrefix(args[0], "home") {
+		return d.homeCommand(ctx, w, args[0], args[1:])
+	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(w)
 	mem := fs.Int64("mem", 0, "VM memory, MiB")
