@@ -20,7 +20,7 @@ and may have moved.
 
 Evidence is in
 [`research/2026-11-27-multi-machine/`](../../research/2026-11-27-multi-machine/README.md).
-`E1` to `E7` below name its files `evidence/01-…` to `evidence/07-…`; each
+`E1` to `E8` below name its files `evidence/01-…` to `evidence/08-…`; each
 claim there carries a file and line of this repository, or the URL that
 was read.
 
@@ -223,6 +223,83 @@ link ([Homes](#homes-and-agent-logins)). The arguments against it:
   sessions and sends the primary an ordered stream of events, without
   sharing a session's row. It would keep sessions working through an
   outage. It is the first thing to examine if the spike fails.
+
+### T3 Code
+
+Added 2026-12-03, when the owner asked how T3 Code does this. E8 read its
+source at one commit; nothing was run.
+
+**What it does.** T3 Code is shape (c), grown sideways. Every machine runs
+a full server with its own SQLite file, sessions, secrets and agent logins
+(E8 §1, §2). The client keeps one connection per server and shows them
+together; "work never silently crosses environments" (E8 §3). Two servers
+can be joined by a one-way *peer link*, off by default and labelled beta:
+the linking server signs in to the other's MCP endpoint and can hand it a
+task, follow a thread there read-only, or move a thread (E8 §4). A move
+copies the conversation and a git bundle of at most 50 MiB, leaves ignored
+files behind, starts a new agent session at the destination and turns the
+source copy read-only (E8 §8). Placement is a function in the client,
+opt-in, for a draft that was not sent yet; when no machine qualifies the
+send is refused, and nothing queues (E8 §7). No freeze on a lost link was
+found: the machine that runs an agent also holds its database and
+supervises it (E8 §6).
+
+**What does not fit, and why.**
+
+- *A server and a database per machine.* A Cloudfield parent starts
+  sub-sessions, mails them, waits on their reports and fetches their
+  commits through one database and one process
+  ([Agents talking across machines](#4-agents-talking-across-machines)).
+  T3 Code's answer to the same need is the peer link, and its limits are
+  what shape (b) costs without a shared store: links do not chain, a
+  remote launch carries no attachments, a linked thread's files stay on
+  its machine, and a call whose reply is lost is handed to the agent as
+  "outcome unknown" (E8 §4, §6). The cut does not change.
+- *Placement in the client.* Most Cloudfield launches that need a second
+  machine come from agents starting sub-sessions, with no client
+  involved, and a launch that fits nowhere must wait
+  ([When nothing fits](#when-nothing-fits)). Placement stays in the
+  primary.
+- *A login per machine.* It works there and it is this plan's fallback
+  for decision 2, not its choice.
+- *Identity by a self-reported id.* T3 Code compares an id the server
+  reports about itself, over TLS or a tailnet (E8 §10). The link here
+  pins SSH keys both ways, which is stronger.
+- *A link over a hosted relay.* T3 Code allows it and pays with waits cut
+  to 45 s and special handling of a tunnel's 5xx answers (E8 §6). It
+  supports decision 3.
+
+**What Cloudfield takes.**
+
+1. *A route must answer as the expected server before anything is sent.*
+   The join code carries the primary's server id, the hash of its host
+   key, and the host refuses a primary whose key does not hash to it. The
+   same check runs at every redial, before the host authenticates, and
+   the primary accepts one connection per host key
+   ([Who can join](#who-can-join)). T3 Code's rule that an address cannot
+   take over an existing link (E8 §10) is that last point.
+2. *Resume by a cursor with a cap, then one snapshot.* It is the rule for
+   each stream kind in [Reattaching](#reattaching): a terminal resumes at
+   its byte offset and marks what the VM no longer holds as a gap; a git
+   watch reads the current state again; nothing replays without a bound.
+3. *One owner of retries per link.* The host agent alone redials. It
+   probes a quiet link with a heartbeat before it replaces it, backs off
+   with jitter when the primary is not reachable, and stops and shows the
+   reason when the primary refuses it (key removed, release below the
+   minimum, a second copy of its key), since retrying cannot change a
+   refusal.
+4. *Placement inputs.* A machine whose last report is older than the
+   grace period, timed by when the primary received it, is not a
+   candidate. Each host has three settings, not two: off, *only when
+   named*, and on. *Only when named* is also what a host is between step
+   1c and step 1d. CPU is reported and shown but is not in the score:
+   admission on one machine has no CPU check, and the CPU research found
+   that "memory decides, not CPU"
+   ([session CPU plan](2026-11-29-session-cpu.md#recommendation)). It
+   joins the score when a host's counters show launches slowed by CPU.
+5. *Continue on another machine,* as an act a person chooses for a
+   healthy session. Weighed with the fork in step 1c; the outcome is
+   recorded here when that step is built.
 
 ## 1. The shape
 
