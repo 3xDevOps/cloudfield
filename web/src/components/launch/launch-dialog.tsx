@@ -310,7 +310,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const trimmed = task.trim()
     const chosenModel = model.trim()
     const signedIn = sameIdentity()
-    const parsedLimits = limitsOffered ? parseLimits(limits) : { limits: {} }
+    const parsedLimits = limitsOffered ? parseLimits(limits, serverLimits.limits?.effective) : { limits: {} }
     if (parsedLimits.error !== undefined) throw new Error(parsedLimits.error)
     // An older server drops limits it does not know and reports success, so send none it has not confirmed.
     if (Object.keys(parsedLimits.limits).length && serverLimits.limits === null) {

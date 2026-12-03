@@ -8328,7 +8328,11 @@ Categories:
   defines the counters.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
-  meaning the flag or automatic value shown in grey, and **Save**. The launch
+  meaning the flag or automatic value shown in grey, and **Save**. Memory is
+  shown to two decimals (two significant digits under 1 GiB): 12000000000
+  bytes reads `11.18`. A memory field that holds the rounded number of the
+  limit it shows sends that limit's bytes, so saving another field leaves
+  memory as it was. The launch
   dialog reads the same method for the grey values and sends a
   session's own `limits` under **Resource limits**. A server whose
   `server.info` lists `launch-limits` holds a non-super-admin's `limits` to

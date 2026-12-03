@@ -229,7 +229,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   effective: RunLimits | undefined
   disabled?: boolean
 }) {
-  const parsed = parseLimits(value)
+  const parsed = parseLimits(value, effective)
   const superAdmin = useIsSuperAdmin()
   const holds = useStore((s) => !!s.info?.features?.includes(launchLimitsFeature))
   const ceiling = holds && !superAdmin ? effective : undefined

@@ -7,6 +7,12 @@ import type { RunLimits, ServerRunLimits } from '@/lib/types'
 
 const gib = 2 ** 30
 
+/** Bytes as GiB to two decimals, or to two significant digits under 1 GiB. */
+function gibText(bytes: number): string {
+  const value = bytes / gib
+  return String(Number(value < 1 ? value.toPrecision(2) : value.toFixed(2)))
+}
+
 /** What the three inputs hold; memory is in GiB. Empty is unset. */
 export type LimitsDraft = { cpus: string; memory: string; pids: string }
 
@@ -15,7 +21,7 @@ export const emptyLimits: LimitsDraft = { cpus: '', memory: '', pids: '' }
 export function draftOf(limits: RunLimits): LimitsDraft {
   return {
     cpus: limits.cpus ? String(limits.cpus) : '',
-    memory: limits.memory_bytes ? String(limits.memory_bytes / gib) : '',
+    memory: limits.memory_bytes ? gibText(limits.memory_bytes) : '',
     pids: limits.pids ? String(limits.pids) : '',
   }
 }
@@ -26,21 +32,24 @@ function positive(text: string, whole: boolean): number | undefined {
   return Number.isFinite(value) && value > 0 && (!whole || Number.isInteger(value)) ? value : undefined
 }
 
-/** Unset fields are omitted; `error` names the first input that is not a positive number. */
-export function parseLimits(draft: LimitsDraft): { limits: RunLimits; error?: undefined } | { limits?: undefined; error: string } {
+/**
+ * Unset fields are omitted; `error` names the first input that is not a positive number.
+ * Memory typed as the rounded number that stands for `shown` is `shown`'s bytes.
+ */
+export function parseLimits(draft: LimitsDraft, shown?: RunLimits): { limits: RunLimits; error?: undefined } | { limits?: undefined; error: string } {
   const cpus = positive(draft.cpus, false)
   const memory = positive(draft.memory, false)
   const pids = positive(draft.pids, true)
   if (cpus === undefined) return { error: 'CPUs must be a number above 0.' }
   if (memory === undefined) return { error: 'Memory must be a number of GiB above 0.' }
   if (pids === undefined) return { error: 'Processes must be a whole number above 0.' }
-  return { limits: { ...(cpus && { cpus }), ...(memory && { memory_bytes: Math.round(memory * gib) }), ...(pids && { pids }) } }
+  return { limits: { ...(cpus && { cpus }), ...(memory && { memory_bytes: shown?.memory_bytes && draft.memory === gibText(shown.memory_bytes) ? shown.memory_bytes : Math.round(memory * gib) }), ...(pids && { pids }) } }
 }
 
 export function limitsText(limits: RunLimits): string {
   return [
     limits.cpus !== undefined && `${limits.cpus} CPUs`,
-    limits.memory_bytes !== undefined && `${limits.memory_bytes / gib} GiB memory`,
+    limits.memory_bytes !== undefined && `${gibText(limits.memory_bytes)} GiB memory`,
     limits.pids !== undefined && `${limits.pids} processes`,
   ].filter(Boolean).join(', ')
 }
@@ -54,7 +63,7 @@ export function heldLimits(asked: RunLimits, limit: RunLimits): RunLimits {
 export function loweredText(asked: RunLimits, limit: RunLimits): string {
   return (['cpus', 'memory_bytes', 'pids'] as const)
     .filter((key) => (asked[key] ?? 0) > (limit[key] ?? Infinity))
-    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? (asked[key] ?? 0) / gib : asked[key]}`)
+    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? gibText(asked[key] ?? 0) : asked[key]}`)
     .join('; ')
 }
 

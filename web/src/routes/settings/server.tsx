@@ -150,7 +150,7 @@ function RunLimitsRow({ client }: { client: Api }) {
     )
   }
   const shown = draft ?? draftOf(limits.limits)
-  const parsed = parseLimits(shown)
+  const parsed = parseLimits(shown, limits.limits)
   const save = () => {
     if (!parsed.limits) return
     setSaving(true)
