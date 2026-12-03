@@ -41,8 +41,8 @@ test('a member who asks for more than the server limit is told before and after 
 })
 
 // 12000000000 bytes is 11.175870895385742 GiB. The dashboard shows it to two
-// decimals, and a field left showing the rounded number keeps the bytes it
-// stands for.
+// decimals. Saving another field keeps the bytes; a number typed is the number
+// typed, so 11.18 asks for more than the limit.
 test('a limit that is not a whole number of GiB is shown to two decimals and saved unchanged', async ({ browser, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('shop')
@@ -69,7 +69,7 @@ test('a limit that is not a whole number of GiB is shown to two decimals and sav
   await dialog.getByRole('button', { name: /Resource limits/ }).click()
   await expect(dialog.getByLabel('Memory (GiB)')).toHaveAttribute('placeholder', '11.18')
   await dialog.getByLabel('Memory (GiB)').fill('11.18')
-  await expect(dialog.getByText('Caps this run only, up to the server limit.', { exact: false })).toBeVisible()
+  await expect(dialog.getByText('This session gets 11.176 GiB memory, not 11.18: that is the server limit.', { exact: false })).toBeVisible()
   await dialog.getByLabel('Memory (GiB)').fill('1.1')
   await expect(dialog.getByRole('button', { name: /Resource limits/ })).toContainText('· 1.1 GiB memory')
   await dialog.getByLabel('Memory (GiB)').fill('16')

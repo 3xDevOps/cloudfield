@@ -8330,9 +8330,10 @@ Categories:
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. Memory is
   shown to two decimals (two significant digits under 1 GiB): 12000000000
-  bytes reads `11.18`. A memory field that holds the rounded number of the
-  limit it shows sends that limit's bytes, so saving another field leaves
-  memory as it was. The launch
+  bytes reads `11.18`. Memory typed is the number typed times 2^30,
+  rounded to whole bytes. Saving another field while the memory field has not
+  been edited since it loaded sends the limit's exact bytes, so memory stays as it
+  was; an edit typed back to the same text counts as typed. The launch
   dialog reads the same method for the grey values and sends a
   session's own `limits` under **Resource limits**. A server whose
   `server.info` lists `launch-limits` holds a non-super-admin's `limits` to

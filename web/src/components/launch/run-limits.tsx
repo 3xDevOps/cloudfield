@@ -32,18 +32,15 @@ function positive(text: string, whole: boolean): number | undefined {
   return Number.isFinite(value) && value > 0 && (!whole || Number.isInteger(value)) ? value : undefined
 }
 
-/**
- * Unset fields are omitted; `error` names the first input that is not a positive number.
- * Memory typed as the rounded number that stands for `shown` is `shown`'s bytes.
- */
-export function parseLimits(draft: LimitsDraft, shown?: RunLimits): { limits: RunLimits; error?: undefined } | { limits?: undefined; error: string } {
+/** Unset fields are omitted; `error` names the first input that is not a positive number. */
+export function parseLimits(draft: LimitsDraft): { limits: RunLimits; error?: undefined } | { limits?: undefined; error: string } {
   const cpus = positive(draft.cpus, false)
   const memory = positive(draft.memory, false)
   const pids = positive(draft.pids, true)
   if (cpus === undefined) return { error: 'CPUs must be a number above 0.' }
   if (memory === undefined) return { error: 'Memory must be a number of GiB above 0.' }
   if (pids === undefined) return { error: 'Processes must be a whole number above 0.' }
-  return { limits: { ...(cpus && { cpus }), ...(memory && { memory_bytes: shown?.memory_bytes && draft.memory === gibText(shown.memory_bytes) ? shown.memory_bytes : Math.round(memory * gib) }), ...(pids && { pids }) } }
+  return { limits: { ...(cpus && { cpus }), ...(memory && { memory_bytes: Math.round(memory * gib) }), ...(pids && { pids }) } }
 }
 
 export function limitsText(limits: RunLimits): string {
