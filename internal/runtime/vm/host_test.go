@@ -222,6 +222,21 @@ func TestHostStateReadsAPausedVM(t *testing.T) {
 	}
 }
 
+func TestHostMemoryIsTheUnitsAsTheSaveTimesIt(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	// The monitor is gone: the memory comes from the record alone.
+	h.units.vmm("run-a").close()
+	got, err := host.MemoryMiB("run-a")
+	if err != nil || got != unitMemoryMiB(mustLoad(t, h.engine, "run-a")) || got <= 0 {
+		t.Errorf("memory = %d, %v", got, err)
+	}
+	if _, err = host.MemoryMiB("run-none"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("memory of no VM = %v", err)
+	}
+}
+
 func TestHostStateOfAFrozenVMAsksNothingOfItsMonitor(t *testing.T) {
 	h := newHarness(t)
 	host := &Host{e: h.engine}

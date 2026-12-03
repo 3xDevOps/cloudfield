@@ -66,13 +66,28 @@ const (
 	DestroyBound = destroySyncTimeout + powerOffTimeout + time.Minute
 )
 
-// SaveBound is a save's of a VM whose unit has memoryMiB (VM.MemoryMiB): two
-// guest syncs and the wait between them, the pause, the snapshot's own
-// timer, and as long again as the pause for the untimed fsync, renames and
-// unit stop.
+// SaveBound is a save's of a VM whose unit has memoryMiB (MemoryMiB): the
+// monitor's state, two guest syncs and the wait between them, the pause,
+// the snapshot's own timer, then either the monitor's shutdown or, after a
+// failure, the resume, and a minute for the untimed fsync, renames and unit
+// calls.
 func SaveBound(memoryMiB int64) time.Duration {
 	snapshot := chAPITimeout + time.Duration(memoryMiB<<20/snapshotRate)*time.Second
-	return 2*syncTimeout + reportTimeout + 2*chAPITimeout + snapshot
+	return chAPITimeout + 2*syncTimeout + reportTimeout + 2*chAPITimeout + snapshot + 2*chAPITimeout + time.Minute
+}
+
+// MemoryMiB is the memory of key's unit, the guest's and its monitor's,
+// read from its record alone: it asks nothing of a monitor a freeze may
+// hold.
+func (h *Host) MemoryMiB(key string) (int64, error) {
+	if err := checkKey(key); err != nil {
+		return 0, err
+	}
+	rec, err := h.e.load(key)
+	if err != nil {
+		return 0, err
+	}
+	return unitMemoryMiB(rec), nil
 }
 
 // End kills the VM without asking the guest; see engine.end.
@@ -156,8 +171,6 @@ type VM struct {
 	WorkingDir   string
 	Sudo         bool
 	MountTargets []string
-	// MemoryMiB is the unit's memory, the guest's and the monitor's.
-	MemoryMiB int64
 }
 
 // State reads key's VM, recording a booted one whose unit is gone as lost,
@@ -194,7 +207,6 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
 	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
-	vm.MemoryMiB = unitMemoryMiB(rec)
 	return vm, nil
 }
 

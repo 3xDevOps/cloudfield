@@ -35,6 +35,7 @@ type Engine interface {
 	List(ctx context.Context) ([]vm.VM, error)
 	Freeze(key string) (bool, error)
 	Thaw(key string) error
+	MemoryMiB(key string) (int64, error)
 }
 
 var _ Engine = (*vm.Host)(nil)
@@ -122,6 +123,19 @@ func (s *Service) Egress(_ context.Context, req *hostpb.EgressRequest) (*hostpb.
 func (s *Service) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
 	if s.holds == nil {
 		return nil, errors.New("this host does not freeze its VMs as a group yet")
+	}
+	// A hold the agent wrote down and then stopped before it froze the VM
+	// is applied before the group runs again.
+	if req.GetAction() == "thaw" {
+		vms, err := s.engine.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range vms {
+			if err = s.applyHolds(ctx, v.Key); err != nil {
+				return nil, fmt.Errorf("the group stays frozen: %w", err)
+			}
+		}
 	}
 	return s.holds.Group(ctx, req)
 }
@@ -213,11 +227,11 @@ func (s *Service) declared(ctx context.Context, req *hostpb.CallRequest) error {
 	case "destroy":
 		bound = vm.DestroyBound
 	case "save":
-		v, err := s.engine.State(ctx, run)
+		memory, err := s.engine.MemoryMiB(run)
 		if err != nil {
 			return err
 		}
-		bound = vm.SaveBound(v.MemoryMiB)
+		bound = vm.SaveBound(memory)
 	}
 	if err := s.heldRefusal(run, kind); err != nil {
 		return err
@@ -303,9 +317,10 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	case "stop":
 		return s.engine.Stop(ctx, run, -1)
 	case "save":
-		// A save that fails runs the guest again, held or not.
+		// A save that fails runs the guest again, held or not, and may
+		// have run past the call's deadline.
 		if err := s.engine.Save(ctx, run); err != nil {
-			return errors.Join(err, s.applyHolds(ctx, run))
+			return errors.Join(err, s.applyHolds(context.WithoutCancel(ctx), run))
 		}
 		return nil
 	case "restore":
@@ -323,6 +338,12 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		return err
 	case "destroy":
 		s.admit.release(run)
+		// A destroy thaws the VM to stop it; a held one is killed first.
+		if len(s.held(run)) > 0 {
+			if err := s.engine.End(ctx, run); err != nil {
+				return err
+			}
+		}
 		if err := s.engine.Destroy(ctx, run); err != nil {
 			return err
 		}
@@ -334,6 +355,10 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		}
 		if !holdReasons[req.GetHoldReason()] {
 			return refusal{fmt.Errorf("no hold reason %q: the primary holds a VM for admin, ended or unknown", req.GetHoldReason())}
+		}
+		// A hold of another generation would replace this VM's.
+		if generation := s.gens.get(run); generation != 0 && req.GetGeneration() != generation {
+			return refusal{fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", run, generation, req.GetGeneration())}
 		}
 		if req.GetOp() == "hold" {
 			if err := s.holds.Hold(run, req.GetGeneration(), req.GetHoldReason()); err != nil {

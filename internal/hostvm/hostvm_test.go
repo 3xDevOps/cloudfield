@@ -23,6 +23,7 @@ type fakeEngine struct {
 	mu           sync.Mutex
 	stopErr      error
 	saveErr      error
+	memoryMiB    int64
 	bootDeadline bool
 	// halfMake leaves a create's VM half made, as an agent that stopped
 	// in the middle of it does.
@@ -135,6 +136,12 @@ func (f *fakeEngine) Freeze(key string) (bool, error) {
 func (f *fakeEngine) Thaw(key string) error {
 	f.record("thaw", key).Frozen = false
 	return nil
+}
+
+func (f *fakeEngine) MemoryMiB(string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.memoryMiB, nil
 }
 
 func (f *fakeEngine) List(context.Context) ([]vm.VM, error) {
@@ -488,6 +495,65 @@ func TestAHeldVMIsFrozenAgainAfterAFailedSave(t *testing.T) {
 	}
 }
 
+func TestAHeldVMIsKilledBeforeItsDestroy(t *testing.T) {
+	f := newFixture(t)
+	f.holds = newFakeHolds()
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-oooooooooo"
+	f.call(run, "create", hostSpec(run))
+	f.call(run, "boot", nil)
+	f.send(&hostpb.CallRequest{RunId: run, Op: "hold", HoldReason: "ended"})
+	if r := f.call(run, "destroy", nil); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("destroy = %v", r)
+	}
+	calls := f.engine.called()
+	if i := slices.Index(calls, "end "+run); i < 0 || i+1 >= len(calls) || calls[i+1] != "destroy "+run {
+		t.Errorf("engine calls = %v; want an end just before the destroy", calls)
+	}
+}
+
+func TestAGroupThawFreezesAHeldVMFirst(t *testing.T) {
+	f := newFixture(t)
+	holds := newFakeHolds()
+	f.holds = holds
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-qqqqqqqqqq"
+	f.call(run, "create", hostSpec(run))
+	f.call(run, "boot", nil)
+	// The agent wrote the hold down and stopped before it froze the VM.
+	holds.generation[run], holds.held[run] = 1, []string{"admin"}
+	if _, err := f.svc.Group(t.Context(), &hostpb.GroupRequest{Action: "thaw"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := f.engine.State(t.Context(), run); !v.Frozen {
+		t.Errorf("a held VM runs after the group's thaw: %+v", v)
+	}
+}
+
+func TestAHoldOfAnotherGenerationIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.holds = newFakeHolds()
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-rrrrrrrrrr"
+	f.call(run, "create", hostSpec(run))
+	f.call(run, "boot", nil)
+	f.send(&hostpb.CallRequest{RunId: run, Op: "hold", HoldReason: "admin"})
+	f.seq++
+	r, err := f.svc.Call(t.Context(), &hostpb.CallRequest{RunId: run, Op: "release", HoldReason: "admin", OpId: "op-newer", Generation: 2, Seq: f.seq})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), "generation 1 on this machine, not 2") {
+		t.Errorf("release of generation 2 for a VM of generation 1 = %v", r)
+	}
+	if v, _ := f.engine.State(t.Context(), run); !v.Frozen {
+		t.Errorf("the refused release thawed the VM: %+v", v)
+	}
+}
+
 func TestAHoldAboutAnotherGenerationLeavesTheVMRunning(t *testing.T) {
 	f := newFixture(t)
 	holds := newFakeHolds()
@@ -511,7 +577,7 @@ func TestEachOperationTellsTheFreezeHowLongItRuns(t *testing.T) {
 	f.open()
 	const run = "run-mmmmmmmmmm"
 	f.call(run, "create", hostSpec(run))
-	f.engine.vms[run].MemoryMiB = 2048
+	f.engine.memoryMiB = 2048
 	for _, op := range []string{"boot", "pause", "resume", "save", "restore", "stop", "end", "destroy"} {
 		if r := f.call(run, op, nil); r.GetStatus() != hostcall.StatusDone {
 			t.Fatalf("%s = %v", op, r)
