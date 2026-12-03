@@ -263,7 +263,7 @@ describe('import', () => {
   })
 
   it('leaves a name out by sending it, the same on preview and write, and shows the server’s answer', async () => {
-    const chosen = 'you chose to leave this workspace\'s items out'
+    const chosen = 'you chose to leave out workspace "docs"'
     const memberImport = vi.fn(async (p: { leave_out?: string[]; dry_run?: boolean }) => preview([
       item({}),
       p.leave_out?.includes('docs')
