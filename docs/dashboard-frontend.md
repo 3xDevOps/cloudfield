@@ -8075,7 +8075,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), Last refusals, Last 24 hours and 14 days |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
@@ -8324,6 +8324,46 @@ Categories:
     connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
     and keeps the last figures, saying they are from the last good read.
 
+  - **Hosts.** A host is a machine that joined the server with
+    `cloudfield-server host join` to run its session VMs. When the server
+    answers `host.list` (`hosts.tsx`), the page reads it on the same
+    schedule as `server.capacity`. With no host, and no failed read of
+    them, the page is exactly the one above. With one, the first section is
+    titled **This server (primary)**, and each host follows it as its own
+    section, titled with its name, its mode as a badge (`Joined, not taking
+    sessions`, `Off`, `Only when named`, `On`):
+    - **Link**: `Connected` with the round trip, `Unreachable` since when,
+      or `Not connected` since the server started; the server's last
+      refusal of the host's key (`refusal`) verbatim; and `Another machine
+      is connected with this host's key` when `second_connection_at` is set.
+    - **Fingerprint** of the host's key, with a copy button. A `joined`
+      host says to compare it with the one the join command printed, then
+      turn the machine on.
+    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
+      as pills, each with one line on what it means. A `joined` host has
+      none chosen; picking one opens **Is this the machine you joined?**
+      with the fingerprint, and **They match** saves it. Later picks save
+      at once (`host.set`).
+    - **Let this machine serve my home**, every member's own switch
+      (`host.member.set`): a machine that serves your home can read and
+      write your agent logins and your files there.
+    - **Session cap**: a number and **Save** for a super admin
+      (`host.set`), the number for anyone else.
+    - **Workspaces**, for a super admin: one checkbox per workspace,
+      saved on click (`host.workspace.set`). A workspace the super admin
+      does not reach shows by its id.
+    - **Memory** and **Disk** from the host's last report, as meters marked
+      at what the host keeps free, and **Session VMs** with
+      `vm_host_error` verbatim. With no current report the page says when
+      the last one arrived, or that none has, and shows no figure.
+    - **Release**, with `Needs update` when `needs_update` is set.
+    - **Remove this machine**, for a super admin, behind a confirmation
+      that says what removing does not erase (`host.remove`).
+
+    On a `joined` host the switch, the cap and the workspaces are disabled
+    until a super admin picks a mode. A failed change shows the server's
+    error under its control. Under the hosts: `A host runs no sessions in
+    this release. Turning one on does not start sessions there yet.`
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
