@@ -7,13 +7,10 @@ import type { RunLimits, ServerRunLimits } from '@/lib/types'
 
 const gib = 2 ** 30
 
-/** Bytes as GiB to two decimals, or to two significant digits under 1 GiB; more digits until the text is not `apart`. */
-function gibText(bytes: number, apart?: string): string {
+/** Bytes as GiB to two decimals, or to two significant digits under 1 GiB; `extra` adds digits. */
+function gibText(bytes: number, extra = 0): string {
   const value = bytes / gib
-  for (let extra = 0; ; extra++) {
-    const text = String(Number(value < 1 ? value.toPrecision(2 + extra) : value.toFixed(2 + extra)))
-    if (text !== apart) return text
-  }
+  return String(Number(value < 1 ? value.toPrecision(2 + extra) : value.toFixed(2 + extra)))
 }
 
 /** What the three inputs hold; memory is in GiB. Empty is unset. */
@@ -62,11 +59,16 @@ export function heldLimits(asked: RunLimits, limit: RunLimits): RunLimits {
   return Object.fromEntries((['cpus', 'memory_bytes', 'pids'] as const).filter((key) => asked[key] !== undefined).map((key) => [key, Math.min(asked[key] ?? 0, limit[key] ?? Infinity)]))
 }
 
-/** Each field of `asked` above `limit`, as "8 CPUs, not 64". */
+/** Each field of `asked` above `limit`, as "8 CPUs, not 64". Memory gives both the same digits, enough to tell them apart. */
 export function loweredText(asked: RunLimits, limit: RunLimits): string {
   return (['cpus', 'memory_bytes', 'pids'] as const)
     .filter((key) => (asked[key] ?? 0) > (limit[key] ?? Infinity))
-    .map((key) => `${limitsText({ [key]: limit[key] })}, not ${key === 'memory_bytes' ? gibText(asked[key] ?? 0, gibText(limit[key] ?? 0)) : asked[key]}`)
+    .map((key) => {
+      if (key !== 'memory_bytes') return `${limitsText({ [key]: limit[key] })}, not ${asked[key]}`
+      let extra = 0
+      while (gibText(limit[key] ?? 0, extra) === gibText(asked[key] ?? 0, extra)) extra++
+      return `${gibText(limit[key] ?? 0, extra)} GiB memory, not ${gibText(asked[key] ?? 0, extra)}`
+    })
     .join('; ')
 }
 

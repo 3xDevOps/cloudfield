@@ -60,8 +60,9 @@ describe('Run limits row', () => {
       const { limits } = parseLimits({ cpus: '', memory: typed, pids: '' })
       return loweredText(limits!, { memory_bytes: limit })
     }
-    expect(over(12_000_000_000, '11.176')).toBe('11.18 GiB memory, not 11.176')
-    expect(over(100 * 2 ** 20, '0.0977')).toBe('0.098 GiB memory, not 0.0977')
+    expect(over(12_000_000_000, '11.176')).toBe('11.1759 GiB memory, not 11.176')
+    expect(over(12_000_000_000, '11.180')).toBe('11.176 GiB memory, not 11.18')
     expect(over(12_000_000_000, '16')).toBe('11.18 GiB memory, not 16')
+    expect(over(100 * 2 ** 20, '0.0980')).toBe('0.0977 GiB memory, not 0.098')
   })
 })
