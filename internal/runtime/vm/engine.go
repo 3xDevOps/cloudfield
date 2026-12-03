@@ -93,6 +93,7 @@ type engine struct {
 	run   func(ctx context.Context, name string, args ...string) error
 
 	cgroupRoot string
+	procRoot   string
 	reportPoll time.Duration
 	hostCPUs   int
 
@@ -124,7 +125,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt:   map[string]time.Time{},
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
-		cgroupRoot: "/sys/fs/cgroup", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
+		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
 }
 
@@ -407,12 +408,12 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	} else if st.Active {
 		return e.boot(ctx, rec)
 	}
-	if rec.Saved {
-		if err = os.RemoveAll(e.path(key, snapshotDir)); err != nil {
-			return fmt.Errorf("vm runtime: discard saved state: %w", err)
-		}
-		rec.Saved = false
+	// No monitor is left: whatever the record says, a saved state or the
+	// memory file of a woken guest whose monitor died goes.
+	if err = e.dropSnapshots(key, true); err != nil {
+		return err
 	}
+	rec.Saved = false
 	// A root disk the setup script never finished on, as on every VM made
 	// before setup ran once per VM, starts over from the base.
 	if rec.Booted && rec.SetupScript != "" && !rec.SetupDone {
