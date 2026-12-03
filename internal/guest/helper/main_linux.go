@@ -198,6 +198,7 @@ func serve() error {
 	}
 	record(guest.RootStep, switchRoot())
 	record("mount system filesystems", mountSystem())
+	record("check the guest kernel", checkSaveKernel())
 	record("write the boot sysctls", writeBootSysctls())
 	record("raise the open-file limit", unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: openFileLimit, Max: openFileLimit}))
 	cmdline, err := os.ReadFile("/proc/cmdline")
@@ -252,6 +253,7 @@ func serve() error {
 	svc := newService(procs, cgroup, rand.Text(), bootError)
 	svc.powerOff = func() error { return unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF) }
 	svc.reclaim = dropCaches
+	svc.freeFrames = func() ([]byte, error) { return freeFrames("/proc/iomem", "/proc/kpageflags") }
 	svc.setClock = func(t time.Time) error {
 		ts := unix.NsecToTimespec(t.UnixNano())
 		return unix.ClockSettime(unix.CLOCK_REALTIME, &ts)

@@ -30,7 +30,9 @@ type service struct {
 	powerOff  func() error
 	setClock  func(time.Time) error
 	reclaim   func()
-	freezer   *freezer
+	// freeFrames lists the page frames the kernel holds free.
+	freeFrames func() ([]byte, error)
+	freezer    *freezer
 	// freezing holds the FreezeSession call that runs.
 	freezing  chan struct{}
 	companion *browser
@@ -203,12 +205,19 @@ func (s *service) SetClock(_ context.Context, req *guestpb.SetClockRequest) (*gu
 	return &guestpb.SetClockReply{}, nil
 }
 
-func (s *service) Sync(context.Context, *guestpb.SyncRequest) (*guestpb.SyncReply, error) {
+func (s *service) Sync(_ context.Context, req *guestpb.SyncRequest) (*guestpb.SyncReply, error) {
 	syscall.Sync()
 	if s.reclaim != nil {
 		s.reclaim()
 	}
-	return &guestpb.SyncReply{}, nil
+	reply := &guestpb.SyncReply{}
+	if req.GetReportFreeFrames() && s.freeFrames != nil {
+		var err error
+		if reply.FreeFrames, err = s.freeFrames(); err != nil {
+			reply.FreeFramesError = err.Error()
+		}
+	}
+	return reply, nil
 }
 
 func (s *service) CacheUse(context.Context, *guestpb.CacheUseRequest) (*guestpb.CacheUseReply, error) {
