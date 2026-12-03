@@ -182,7 +182,16 @@ func dockerFilesystemRoots(ctx context.Context, host string, info system.Info) (
 		}
 		// Official local-content, overlayfs and native plugins export the
 		// effective root, including snapshotter root_path overrides.
-		path, err := verifiedStorageDirectory(p.Exports["root"])
+		root := p.Exports["root"]
+		// Local content creates its root only with the first blob. Until then
+		// blobs allocate in containerd's verified plugin directory; as for vfs,
+		// only an absent leaf falls back, never a broken symlink.
+		if plugin.id == "content" && filepath.Base(root) == "io.containerd.content.v1.content" {
+			if _, statErr := os.Lstat(root); os.IsNotExist(statErr) {
+				root = filepath.Dir(root)
+			}
+		}
+		path, err := verifiedStorageDirectory(root)
 		if err != nil {
 			return nil, fmt.Errorf("%s exported root is not verified: %w", plugin.name, err)
 		}
