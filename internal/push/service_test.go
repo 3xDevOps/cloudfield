@@ -49,7 +49,9 @@ func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	return inputs
 }
 
-func (f *fakeRuns) Paused(domain.RunID) bool { return f.paused.Load() }
+func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	return f.PendingInputs(run), f.paused.Load()
+}
 
 func (f *fakeRuns) set(run domain.RunID, inputs ...domain.RunInputRequest) {
 	f.mu.Lock()

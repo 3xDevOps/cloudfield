@@ -203,6 +203,14 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 	held := entry.moving
 	if held {
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+		// A reader that read the run during the claim held its needs back,
+		// and cleared them. A container that exited meanwhile stays held.
+		if !entry.exitYielded {
+			entry.inputPublishPending = true
+			if err := s.publishPendingInputLocked(context.Background(), entry); err != nil {
+				slog.Warn("scheduler: publish the needs a move's claim held", "run", entry.runID, "error", err)
+			}
+		}
 	}
 	cid := entry.containerID
 	s.mu.Unlock()
@@ -1018,10 +1026,14 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		entry.accountSwap = nil
 	}
 	entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
-	entry.waitStarted, entry.waitYielded = false, false
+	entry.waitStarted, entry.waitYielded, entry.exitYielded = false, false, false
 	again := entry.usageLimit
 	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
 		slog.Warn("scheduler: persist the account move", "run", run.ID, "error", werr)
+	}
+	// The row may still need a member for a request of the old container.
+	if rerr := s.refreshActivityLocked(ctx, entry); rerr != nil {
+		slog.Warn("scheduler: refresh the moved session's activity", "run", run.ID, "error", rerr)
 	}
 	killed, cid := entry.killRequested, entry.containerID
 	s.mu.Unlock()

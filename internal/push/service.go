@@ -59,8 +59,9 @@ type Store interface {
 
 // Runs is what the scheduler knows about a live run that its row does not.
 type Runs interface {
-	PendingInputs(run domain.RunID) []domain.RunInputRequest
-	Paused(run domain.RunID) bool
+	// InputState is the run's open requests and whether its needs are
+	// held back, read together.
+	InputState(run domain.RunID) ([]domain.RunInputRequest, bool)
 }
 
 // Config wires the service. Store, Bus, Runs, Budgets and KeyPath are
@@ -588,7 +589,7 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	}
 	var n *need
 	for {
-		inputs, paused := s.runs.PendingInputs(id), s.runs.Paused(id)
+		inputs, held := s.runs.InputState(id)
 		// The requests belong with the row only if nothing the need is
 		// read from changed between a row read before them and one after.
 		before := needFactsOf(run)
@@ -596,7 +597,7 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 			return nil, nil, fmt.Errorf("read session %s: %w", id, err)
 		}
 		if needFactsOf(run) == before {
-			n = needOf(run, inputs, paused)
+			n = needOf(run, inputs, held)
 			break
 		}
 	}

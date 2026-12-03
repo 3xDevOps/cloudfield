@@ -288,10 +288,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	}
 	s.archiveMu.Unlock()
 	// A relaunch is a new execution lifetime even when the same container is
-	// thawed. Its callbacks must not inherit an idle hold or unanswered input.
+	// thawed. Its callbacks must not inherit an idle hold.
 	s.mu.Lock()
 	entry.agentReport = agentstatus.Report{}
-	entry.pendingInputs = nil
 	entry.inputPublishPending = false
 	entry.parkedAt, entry.postParkActivity = time.Time{}, time.Time{}
 	s.mu.Unlock()
@@ -485,6 +484,12 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	entry.destroyPending = false
 	entry.cleanupError = ""
 	entry.captureRetry, entry.captureWaived = cleanupRetry{}, false
+	// A thawed agent still shows the requests it had open. A closed session
+	// that slept kept no memory: its agent starts again without them.
+	if asleep {
+		entry.pendingInputs = nil
+	}
+	entry.inputPublishPending = len(entry.pendingInputs) != 0
 	s.publish(ctx, events.Event{
 		WorkspaceID: fresh.WorkspaceID,
 		RunID:       run,
@@ -493,6 +498,14 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 	})
 	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
 		slog.Warn("scheduler: clear retained sidecar after relaunch", "run", run, "error", werr)
+	}
+	if entry.inputPublishPending {
+		if rerr := s.refreshActivityLocked(ctx, entry); rerr != nil {
+			slog.Warn("scheduler: show the relaunched session's open requests", "run", run, "error", rerr)
+		}
+		if perr := s.publishPendingInputLocked(ctx, entry); perr != nil {
+			slog.Warn("scheduler: publish the relaunched session's open requests", "run", run, "error", perr)
+		}
 	}
 	s.publishRetentionLocked(run)
 	s.mu.Unlock()

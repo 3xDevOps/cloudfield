@@ -408,9 +408,9 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if to.Terminal() {
 			e.agentReport = agentstatus.Report{}
 			if len(e.pendingInputs) != 0 || e.inputPublishPending {
-				// The terminal row is the durable invalidation. A stale sidecar
-				// cannot restore this set, including after a retained relaunch.
-				e.pendingInputs = nil
+				// The terminal row is the durable invalidation: the sidecar
+				// drops the set. Memory keeps it for a relaunch that thaws the
+				// same frozen agent, which can still answer it.
 				e.inputPublishPending = false
 				s.publish(ctx, events.Event{
 					WorkspaceID: workspace,

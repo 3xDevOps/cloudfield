@@ -150,10 +150,10 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 
 // withdrawEnded queues the quiet replacement of w's delivered needs_you
 // pushes, once its target needs nothing from the owner or they stopped
-// watching for it. A paused run's needs read as none while they are still
-// open, so they stay.
+// watching for it. A held run's needs read as none while they can still
+// come back, so they stay.
 func (s *Service) withdrawEnded(ctx context.Context, w *store.Watch) error {
-	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && w.TargetKind == protocol.WatchTargetRun && s.runs.Paused(w.RunID) {
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && w.TargetKind == protocol.WatchTargetRun && s.held(w.RunID) {
 		return nil
 	}
 	n, err := s.store.WithdrawWatchNeeds(ctx, w.ID, s.now())
@@ -255,7 +255,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	for slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
 		needs = s.runNeeds(run)
 		// The scheduler writes a run's open requests and its row together
-		// under the lock PendingInputs takes, so a row read after them is
+		// under the lock InputState takes, so a row read after them is
 		// at least as new; an unchanged status_seq means the first read
 		// matched them.
 		again, err := s.store.GetRun(ctx, w.RunID)
@@ -338,11 +338,11 @@ var questionKinds = []string{"question", "form", "extension_ui"}
 // else its status when domain.Run.NeedsAttention holds. Each is a need
 // of its own. A reported success is the finished condition's, not a need.
 func (s *Service) runNeeds(run *domain.Run) []need {
-	if !run.Status.Live() || s.runs.Paused(run.ID) {
+	inputs, held := s.runs.InputState(run.ID)
+	if !run.Status.Live() || held {
 		return nil
 	}
 	var out []need
-	inputs := s.runs.PendingInputs(run.ID)
 	for i := range inputs {
 		if inputs[i].Kind == "permission" {
 			out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Permission requested")})

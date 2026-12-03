@@ -216,9 +216,14 @@ func (s *Service) hold(ctx context.Context, w *store.Watch, n *store.WatchNotifi
 	return s.settle(ctx, w, n, n.PushState, n.PushAttempts, &held, protocol.WatchStatusPending, dashboardHold)
 }
 
-// errRunPaused keeps a needs_you push queued while its run is paused: the
-// run's need reads as none then, though it is still pending.
-var errRunPaused = errors.New("the session is paused")
+// errRunPaused keeps a needs_you push queued while its run's needs are
+// held: they read as none then, though they can still come back.
+var errRunPaused = errors.New("the session's needs are held")
+
+func (s *Service) held(run domain.RunID) bool {
+	_, held := s.runs.InputState(run)
+	return held
+}
 
 // stillDue reads n's watch and returns the status that drops n's push,
 // empty when it is still to be sent.
@@ -244,7 +249,7 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 	if !slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
 		return w, protocol.WatchStatusCleared, stoppedNeeds, nil
 	}
-	if w.TargetKind == protocol.WatchTargetRun && s.runs.Paused(w.RunID) {
+	if w.TargetKind == protocol.WatchTargetRun && s.held(w.RunID) {
 		return w, "", "", errRunPaused
 	}
 	current, err := s.currentNeeds(ctx, w)
