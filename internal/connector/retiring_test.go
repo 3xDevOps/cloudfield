@@ -106,7 +106,8 @@ func TestConsentPageAtRetiringAddress(t *testing.T) {
 }
 
 // mainConsentPages are the SHA-256 hashes of the consent page states with
-// no notice as main rendered them before notices, 2e71342e6.
+// no notice as main rendered them before notices, 2e71342e6, with the two
+// code pages re-hashed when their hint began to say `cloudfield mcp`.
 var mainConsentPages = map[string]string{
 	"consent-code":       "d9267228ee94a1826e1b75e6497bf085f33ae6b4fef627f32f66a9753b224041",
 	"consent-code-error": "7554dcc34a5180dd79fa975fe44fab301300b2732ff92cf158a312fde31d62db",
