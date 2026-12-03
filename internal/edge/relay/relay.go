@@ -229,6 +229,10 @@ type Relay struct {
 	regionals      map[string]*regionalState
 	probe          *http.Client
 	probeInterval  time.Duration
+	// carriedDrops holds, per server without a control channel, the timer
+	// that ends its carried connections once it stayed away carriedGrace.
+	carriedDrops map[string]*time.Timer
+	carriedGrace time.Duration
 
 	// http pools the http connections of every server, keyed by server
 	// id as the host of the request URL.
@@ -344,6 +348,8 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		regionalRelays:    cfg.RegionalRelays,
 		regionals:         regionals,
 		probeInterval:     cmp.Or(cfg.RegionalProbeInterval, edgeproto.PingInterval),
+		carriedDrops:      map[string]*time.Timer{},
+		carriedGrace:      edgeproto.CarriedGrace,
 		refusalsMap:       map[string]uint64{},
 		connectorMap:      map[ConnectorKey]uint64{},
 	}
@@ -449,10 +455,11 @@ type Metrics struct {
 	// MCPWaiting counts connector requests waiting for a connection of
 	// their server or for it to enroll again.
 	MCPWaiting int
-	// Splices counts attached connections.
+	// Splices counts attached connections the edge carries itself.
 	Splices int
-	// BytesRelayed counts bytes sent to either side since the relay
-	// started; EgressThisMonth the calendar month's total, persisted.
+	// BytesRelayed counts bytes the edge sent to either side since it
+	// started; EgressThisMonth the calendar month's total, persisted,
+	// with what the edge's probes found its regional relays carried.
 	BytesRelayed    uint64
 	EgressThisMonth int64
 	Throttled       bool
@@ -482,7 +489,7 @@ func (r *Relay) Metrics() Metrics {
 	for _, o := range r.origins {
 		m.ServersByOrigin[o] = 0
 	}
-	homes := map[string]int{}
+	homes, carried := map[string]int{}, map[string]int{}
 	r.mu.Lock()
 	m.Draining = r.closing
 	for _, reg := range r.servers {
@@ -495,17 +502,19 @@ func (r *Relay) Metrics() Metrics {
 			m.UnclaimedServers++
 		}
 	}
-	for _, o := range r.regionalRelays {
-		g := Regional{Origin: o, State: RegionalDown, Reason: r.regionals[o].reason, Servers: homes[o]}
-		if r.regionals[o].up {
-			g.State = RegionalUp
-		}
-		m.Regionals = append(m.Regionals, g)
-	}
 	for _, c := range r.conns {
 		if c.spliced {
 			m.Splices++
 		}
+		carried[c.carrier]++
+	}
+	for _, o := range r.regionalRelays {
+		g := Regional{Origin: o, State: RegionalDown, Reason: r.regionals[o].reason, Servers: homes[o],
+			Connections: carried[o], Handoffs: r.regionals[o].handoffs}
+		if r.regionals[o].up {
+			g.State = RegionalUp
+		}
+		m.Regionals = append(m.Regionals, g)
 	}
 	for _, n := range r.httpWaiting {
 		m.MCPWaiting += n
@@ -565,7 +574,8 @@ func (r *Relay) CloseServer(serverID string) {
 }
 
 // Unenroll tells serverID that its owner removed it at the edge, closes
-// its control channel and closes its connections.
+// its control channel and closes its connections. The server closes those
+// a regional relay carries when it reads the message.
 func (r *Relay) Unenroll(serverID string) {
 	r.mu.Lock()
 	reg := r.servers[serverID]
@@ -610,7 +620,9 @@ func (r *Relay) closeConns(match func(*relayConn) bool, cause error) []*registra
 // connections, sends drain to every server while relayed connections get
 // spliceGrace to finish, closes every control channel and connection, and
 // saves the egress counter. A drain still unsent when ctx ends is
-// abandoned.
+// abandoned. A connection a regional relay carries is neither waited for
+// nor closed: its server closes it when it next enrolls, at an edge that
+// no longer holds it.
 func (r *Relay) Shutdown(ctx context.Context) error {
 	r.mu.Lock()
 	r.closing = true
@@ -639,8 +651,9 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	return r.flushEgress(ctx, time.Now())
 }
 
-// closeSplices waits up to spliceGrace, or until ctx ends, for relayed
-// connections to end on their own, then closes the rest.
+// closeSplices waits up to spliceGrace, or until ctx ends, for the
+// connections the edge carries itself to end on their own, then closes the
+// rest.
 func (r *Relay) closeSplices(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, spliceGrace)
 	defer cancel()
@@ -648,8 +661,14 @@ func (r *Relay) closeSplices(ctx context.Context) {
 	defer t.Stop()
 	for {
 		r.mu.Lock()
-		if len(r.conns) == 0 || ctx.Err() != nil {
-			for _, c := range r.conns {
+		var own []*relayConn
+		for _, c := range r.conns {
+			if c.carrier == "" {
+				own = append(own, c)
+			}
+		}
+		if len(own) == 0 || ctx.Err() != nil {
+			for _, c := range own {
 				c.cancel(edgeproto.RefusalNotConnected)
 			}
 			r.mu.Unlock()

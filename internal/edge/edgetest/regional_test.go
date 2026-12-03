@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -22,13 +23,18 @@ import (
 
 // regionalRelay is a regional relay of the harness's edge, on a loopback
 // origin of its own. Its info answers after delay, the length of the path
-// to it.
+// to it. While refusing is set it answers its info and refuses every
+// connection, as behind a network that passes plain requests only.
 type regionalRelay struct {
-	origin  string
-	relay   *regional.Relay
-	srv     *httptest.Server
-	delay   atomic.Int64
-	stopped sync.Once
+	origin   string
+	relay    *regional.Relay
+	srv      *httptest.Server
+	delay    atomic.Int64
+	refusing atomic.Bool
+	stopped  sync.Once
+	// conns are the connections the relay accepted, for kill.
+	mu    sync.Mutex
+	conns []net.Conn
 }
 
 func (h *harness) newRegional() *regionalRelay {
@@ -40,12 +46,33 @@ func (h *harness) newRegional() *regionalRelay {
 	g.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == edgeproto.PathRegionalInfo {
 			time.Sleep(time.Duration(g.delay.Load()))
+		} else if g.refusing.Load() {
+			http.Error(w, `{"error":"connections refused by the test"}`, http.StatusServiceUnavailable)
+			return
 		}
 		relayed.ServeHTTP(w, r)
 	})
+	g.srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			g.mu.Lock()
+			g.conns = append(g.conns, c)
+			g.mu.Unlock()
+		}
+	}
 	g.srv.Start()
 	h.t.Cleanup(g.stop)
 	return g
+}
+
+// kill drops the relay's listener and every connection it holds at once,
+// as a machine that loses power does.
+func (g *regionalRelay) kill() {
+	_ = g.srv.Listener.Close()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, c := range g.conns {
+		_ = c.Close()
+	}
 }
 
 // stop drains the relay and closes it, as SIGTERM does.
@@ -99,21 +126,21 @@ func waitChosen(t *testing.T, h *harness, want map[string]int) {
 	})
 }
 
-// TestServersChooseTheFastestRegionalRelay lists two regional relays,
-// near and far, and starts a server while the path to far is slow, then
-// another while the path to near is: each chooses the relay that answers
-// it fastest, and the edge counts one server on each. Connections still
-// go through the edge. Once near stops, the servers' next measurement, at
-// their next control connection, chooses far, and the edge's probe finds
-// near down.
-func TestServersChooseTheFastestRegionalRelay(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	near, far := h.newRegional(), h.newRegional()
+// listRegionals lists n new regional relays at h's edge, which it
+// restarts, and waits until the edge's probe found them up. From then on
+// the path to the edge is 300ms long for whoever measures it, so a server
+// chooses a relay that answers faster.
+func (h *harness) listRegionals(n int) []*regionalRelay {
+	h.t.Helper()
+	var relays []*regionalRelay
+	for range n {
+		g := h.newRegional()
+		relays = append(relays, g)
+		h.regionals = append(h.regionals, g.origin)
+	}
 	h.stopEdge()
-	h.regionals = []string{near.origin, far.origin}
 	h.startEdge()
-	eventually(t, "the edge finding both relays up", func() error {
+	eventually(h.t, "the edge finding its regional relays up", func() error {
 		for _, g := range h.relay().Metrics().Regionals {
 			if g.State != relay.RegionalUp {
 				return fmt.Errorf("%+v", g)
@@ -121,12 +148,27 @@ func TestServersChooseTheFastestRegionalRelay(t *testing.T) {
 		}
 		return nil
 	})
-
-	// Every path is slow but the one to the relay each server should
-	// choose; the edge's is 300ms.
 	h.proxy.mu.Lock()
 	h.proxy.infoDelay = 300 * time.Millisecond
 	h.proxy.mu.Unlock()
+	return relays
+}
+
+// TestServersChooseTheFastestRegionalRelay lists two regional relays,
+// near and far, and starts a server while the path to far is slow, then
+// another while the path to near is: each chooses the relay that answers
+// it fastest, the edge counts one server on each, and a connection to
+// each server goes through the relay it chose. Once near stops, the
+// servers' next measurement, at their next control connection, chooses
+// far, and the edge's probe finds near down.
+func TestServersChooseTheFastestRegionalRelay(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	relays := h.listRegionals(2)
+	near, far := relays[0], relays[1]
+
+	// Every path is slow but the one to the relay each server should
+	// choose; the edge's is 300ms.
 	far.delay.Store(int64(700 * time.Millisecond))
 	a := h.newServer(edgeproto.PolicyAccount)
 	waitRegional(t, a, "server a choosing near", chose(near.origin))
@@ -142,11 +184,12 @@ func TestServersChooseTheFastestRegionalRelay(t *testing.T) {
 
 	al := h.login(alice)[0]
 	h.claimServer(al, a)
-	h.mustDial(al, a)
-	if m := h.relay().Metrics(); m.Splices == 0 || near.relay.Metrics().BytesRelayed != 0 || far.relay.Metrics().BytesRelayed != 0 {
-		t.Fatalf("a connection to a server that chose near: edge splices %d, near relayed %d bytes, far %d",
-			m.Splices, near.relay.Metrics().BytesRelayed, far.relay.Metrics().BytesRelayed)
+	h.claimServer(al, b)
+	h.dialThrough(al, a, near)
+	if n := far.relay.Metrics().BytesRelayed; n != 0 {
+		t.Fatalf("far relayed %d bytes of a connection to the server that chose near", n)
 	}
+	h.dialThrough(al, b, far)
 
 	near.stop()
 	h.proxy.closeLinks()

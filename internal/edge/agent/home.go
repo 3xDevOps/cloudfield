@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +43,8 @@ type Timing struct {
 // and every homeInterval while ctx lasts, and reports the fastest to the
 // edge after each measurement. Only an edge at an http origin, which is a
 // loopback one, may have this server measure an http relay, so an https
-// edge never makes it send a request in plain HTTP.
+// edge never makes it send a request in plain HTTP. A relay the server
+// could not attach a connection at is measured no more.
 func (a *Agent) chooseRegional(ctx context.Context, s *session, listed []string) {
 	var relays []string
 	for _, o := range listed {
@@ -55,12 +57,15 @@ func (a *Agent) chooseRegional(ctx context.Context, s *session, listed []string)
 	}
 	var last *Regional
 	for {
-		r := a.measure(ctx, s.edgeKey, relays)
+		r := a.measure(ctx, s.edgeKey, s.included(relays))
 		if ctx.Err() != nil {
 			return
 		}
-		s.setRegional(r)
-		if err := s.send(edgeproto.Home{RegionalRelay: r.Relay}); err != nil {
+		s.homeMu.Lock()
+		r = s.setRegional(r)
+		err := s.send(edgeproto.Home{RegionalRelay: r.Relay})
+		s.homeMu.Unlock()
+		if err != nil {
 			return
 		}
 		if last == nil || last.Relay != r.Relay {
@@ -166,14 +171,50 @@ func secondAnswer(ctx context.Context, url string, check func(body []byte) error
 	return took, nil
 }
 
-// setRegional keeps r as s's latest measurement and has recordBeats write
-// it to the status file.
-func (s *session) setRegional(r Regional) {
+// included is relays without those excludeRegional left out.
+func (s *session) included(relays []string) []string {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(relays), func(o string) bool {
+		return slices.ContainsFunc(s.excluded, func(t Timing) bool { return t.Origin == o })
+	})
+}
+
+// excludeRegional leaves relay, where attaching a connection failed with
+// cause, out of s's later measurements, shows the failure in the status,
+// and tells the edge at once that this server has no relay.
+func (s *session) excludeRegional(relay string, cause error) error {
+	s.homeMu.Lock()
+	defer s.homeMu.Unlock()
+	s.mu.Lock()
+	if !slices.ContainsFunc(s.excluded, func(t Timing) bool { return t.Origin == relay }) {
+		s.excluded = append(s.excluded, Timing{Origin: relay, Error: printableText("no connection could be attached there: "+cause.Error(), maxDialMessage)})
+	}
+	last := s.regional
+	s.mu.Unlock()
+	if last != nil {
+		s.setRegional(*last)
+	}
+	return s.send(edgeproto.Home{})
+}
+
+// setRegional keeps r as s's latest measurement, has recordBeats write it
+// to the status file, and returns it as kept: a relay excludeRegional left
+// out is not its choice, and that relay's timing is its failure.
+func (s *session) setRegional(r Regional) Regional {
+	s.mu.Lock()
+	r.Times = slices.Clone(r.Times)
+	for _, failed := range s.excluded {
+		r.Times = append(slices.DeleteFunc(r.Times, func(t Timing) bool { return t.Origin == failed.Origin }), failed)
+		if r.Relay == failed.Origin {
+			r.Relay = ""
+		}
+	}
 	s.regional = &r
 	s.mu.Unlock()
 	select {
 	case s.measured <- struct{}{}:
 	default:
 	}
+	return r
 }

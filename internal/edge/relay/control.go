@@ -27,6 +27,11 @@ var (
 	errHandshakeTimeout = fmt.Errorf("enrollment not completed within %s", handshakeTimeout)
 )
 
+// errNotCarried ends a carried connection the edge stopped holding
+// without the server reporting its end: the server stayed away for
+// carriedGrace, or enrolled again below edgeproto.VersionRegionalRelay.
+var errNotCarried = errors.New("the server no longer holds this connection at a regional relay")
+
 // registration is one authenticated control channel.
 type registration struct {
 	id   string
@@ -60,8 +65,9 @@ type registration struct {
 	claimed      bool
 	directory    []edgeproto.DirectoryEntry
 	hasDirectory bool
-	// home is the regional relay the server last chose, empty for none.
-	// It is guarded by Relay.mu.
+	// home is the regional relay the server last chose, empty for none
+	// and for a server below edgeproto.VersionRegionalRelay, which is
+	// handed no connection. It is guarded by Relay.mu.
 	home string
 }
 
@@ -223,6 +229,18 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		close(a.back)
 		delete(r.away, id)
 	}
+	if t := r.carriedDrops[id]; t != nil {
+		t.Stop()
+		delete(r.carriedDrops, id)
+	}
+	// Read in the hold that installs reg: a carried connection that ends
+	// later reads reg in endCarried, and so tells the server on reg.
+	var carried []*relayConn
+	for _, c := range r.conns {
+		if c.serverID == id && c.carrier != "" {
+			carried = append(carried, c)
+		}
+	}
 	r.mu.Unlock()
 	if old != nil {
 		old.cancel(errReplaced)
@@ -242,6 +260,23 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		Notices: notices, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays}); err != nil {
 		r.unregister(reg, err)
 		return nil, err
+	}
+	// Written before reg.ready is released, so the server reads it before
+	// any open or close on reg. A server below the version holds no such
+	// connection any more.
+	if version >= edgeproto.VersionRegionalRelay {
+		held := edgeproto.Carried{Conns: make([]edgeproto.CarriedConn, 0, len(carried))}
+		for _, c := range carried {
+			held.Conns = append(held.Conns, edgeproto.CarriedConn{ConnID: c.id})
+		}
+		if err := reg.write(held); err != nil {
+			r.unregister(reg, err)
+			return nil, err
+		}
+	} else {
+		for _, c := range carried {
+			c.cancel(errNotCarried)
+		}
 	}
 	close(reg.ready)
 	slog.Info("relay: server enrolled", "server", id, "state", state, "protocol", version, "agent_version", hello.AgentVersion, "origin", origin)
@@ -287,6 +322,28 @@ func (r *Relay) unregister(reg *registration, cause error) {
 		return
 	}
 	delete(r.servers, reg.id)
+	carries := false
+	for _, c := range r.conns {
+		carries = carries || c.serverID == reg.id && c.carrier != ""
+	}
+	if carries {
+		var t *time.Timer
+		t = time.AfterFunc(r.carriedGrace, func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			// An enrollment since replaced or removed t.
+			if r.carriedDrops[reg.id] != t {
+				return
+			}
+			delete(r.carriedDrops, reg.id)
+			for _, c := range r.conns {
+				if c.serverID == reg.id && c.carrier != "" {
+					c.cancel(errNotCarried)
+				}
+			}
+		})
+		r.carriedDrops[reg.id] = t
+	}
 	if !returns(reg) {
 		return
 	}
@@ -432,12 +489,24 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 		return nil
 	case edgeproto.Home:
 		home := m.RegionalRelay
-		if r.regionals[home] == nil {
+		if r.regionals[home] == nil || reg.version < edgeproto.VersionRegionalRelay {
 			home = ""
 		}
 		r.mu.Lock()
 		reg.home = home
 		r.mu.Unlock()
+		return nil
+	case edgeproto.ConnClosed:
+		r.mu.Lock()
+		c := r.conns[m.ConnID]
+		r.mu.Unlock()
+		if c != nil && c.serverID == reg.id && c.carrier != "" {
+			if m.Error != "" {
+				r.countRefusal("server did not attach at the regional relay")
+				slog.Info("relay: server did not attach at the regional relay", "server", reg.id, "conn", c.id, "regional", c.carrier, "error", m.Error)
+			}
+			c.cancel(errConnClosed)
+		}
 		return nil
 	case edgeproto.Unenroll:
 		return r.leave(reg)

@@ -119,7 +119,7 @@ func startEdgeCommand(t *testing.T, cmd *exec.Cmd) *edgeProc {
 		}
 		select {
 		case <-p.done:
-			t.Fatalf("aether-edge serve exited: %s\n%s", p.cmd.ProcessState, out)
+			t.Fatalf("aether-edge serve exited: %s\n%s", p.cmd.ProcessState, p.stderr.String())
 		case <-deadline:
 			t.Fatalf("aether-edge serve did not start:\n%s", out)
 		case <-time.After(20 * time.Millisecond):

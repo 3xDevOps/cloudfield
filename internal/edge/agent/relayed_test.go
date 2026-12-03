@@ -1,0 +1,415 @@
+package edgeagent
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/edge/regional"
+	"github.com/coder/websocket"
+)
+
+// newRegional starts a regional relay of edge and returns it with its
+// origin.
+func newRegional(t *testing.T, edge *fakeEdge) (*regional.Relay, string) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(nil)
+	origin := "http://" + srv.Listener.Addr().String()
+	r := regional.New(regional.Config{Origin: origin, EdgeKey: edge.pub})
+	srv.Config.Handler = r.Handler()
+	srv.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r.Shutdown(ctx)
+		srv.Close()
+	})
+	return r, origin
+}
+
+// pass signs a pass of side for connID at relay with key.
+func pass(t *testing.T, key ed25519.PrivateKey, relay, connID, side string) string {
+	t.Helper()
+	now := time.Now()
+	signed, err := edgeproto.SignRegionalPass(key, edgeproto.RegionalPass{Relay: relay, ConnID: connID, Side: side,
+		IssuedAt: now, ExpiresAt: now.Add(edgeproto.GrantTTL)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+// openAt sends an ssh open for a new connection that names relay, with
+// the server side's pass, and returns the connection id.
+func (e *fakeEdge) openAt(t *testing.T, ec *edgeControl, a *Agent, relay string) string {
+	t.Helper()
+	connID := edgeproto.NewConnID()
+	ec.send(edgeproto.Open{ConnID: connID, Ticket: edgeproto.NewToken(), Kind: edgeproto.KindSSH, Grant: e.grant(t, sshGrant(t, a, connID)),
+		RegionalRelay: relay, RegionalPass: pass(t, e.priv, relay, connID, edgeproto.SideServer)})
+	return connID
+}
+
+// relayed has the server attach a new connection at relay, attaches the
+// client side there and returns the connection id and the client's
+// socket, which the server's sshd echoes.
+func (e *fakeEdge) relayed(t *testing.T, ec *edgeControl, a *Agent, relay string) (string, *websocket.Conn) {
+	t.Helper()
+	connID := e.openAt(t, ec, a, relay)
+	if r := expect[edgeproto.OpenResult](t, ec); r.ConnID != connID || r.Error != "" {
+		t.Fatalf("open result %+v, want success", r)
+	}
+	c, _, err := websocket.Dial(t.Context(), relay+edgeproto.RegionalConnPath(connID), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + pass(t, e.priv, relay, connID, edgeproto.SideClient)}}})
+	if err != nil {
+		t.Fatalf("client side at the relay: %v", err)
+	}
+	t.Cleanup(func() { _ = c.CloseNow() })
+	echo(t, c)
+	return connID, c
+}
+
+// wantClosed waits for the relay to close the client side c, as it does
+// when the server closes its side.
+func wantClosed(t *testing.T, what string, c *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), waitFor)
+	defer cancel()
+	if _, _, err := c.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("%s: connection still open: %v", what, err)
+	}
+}
+
+// closedConns reads ConnClosed messages until it has one for each of ids.
+func closedConns(t *testing.T, ec *edgeControl, ids ...string) {
+	t.Helper()
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	for len(want) > 0 {
+		m := expect[edgeproto.ConnClosed](t, ec)
+		if !want[m.ConnID] || m.Error != "" {
+			t.Fatalf("server reported %+v closed, want one of %v", m, want)
+		}
+		delete(want, m.ConnID)
+	}
+}
+
+// TestOpenNamingARelayAttachesThere sends an open that names a regional
+// relay: the server attaches there with its pass, not at the edge, the
+// client reaches sshd through the relay, and the server reports the end.
+func TestOpenNamingARelayAttachesThere(t *testing.T) {
+	edge, sshd, a, ec := enrolled(t)
+	r, origin := newRegional(t, edge)
+	connID, c := edge.relayed(t, ec, a, origin)
+	if got := <-sshd.served; got.ConnID != connID {
+		t.Fatalf("sshd got grant %+v", got)
+	}
+	select {
+	case <-edge.data:
+		t.Fatal("the server attached at the edge too")
+	default:
+	}
+	if m := r.Metrics(); m.Splices != 1 || m.BytesRelayed == 0 {
+		t.Fatalf("relay metrics %+v", m)
+	}
+	_ = c.Close(websocket.StatusNormalClosure, "")
+	closedConns(t, ec, connID)
+}
+
+// TestOpenNamingARelayNeedsItsPass refuses an open whose pass does not
+// verify under the pinned edge key for the relay it names, its
+// connection and the server side, or that arrives on a control connection
+// below VersionRegionalRelay: the server dials nothing.
+func TestOpenNamingARelayNeedsItsPass(t *testing.T) {
+	_, forger, _ := ed25519.GenerateKey(rand.Reader)
+	type signer func(t *testing.T, e *fakeEdge, a *Agent, relay, connID string) string
+	for name, tc := range map[string]struct {
+		version int
+		pass    signer
+		want    error
+	}{
+		"another key": {pass: func(t *testing.T, _ *fakeEdge, _ *Agent, relay, connID string) string {
+			return pass(t, forger, relay, connID, edgeproto.SideServer)
+		}, want: edgeproto.ErrGrantSignature},
+		"another relay": {pass: func(t *testing.T, e *fakeEdge, _ *Agent, _, connID string) string {
+			return pass(t, e.priv, "https://relay.example.test", connID, edgeproto.SideServer)
+		}, want: edgeproto.ErrPassScope},
+		"another connection": {pass: func(t *testing.T, e *fakeEdge, _ *Agent, relay, _ string) string {
+			return pass(t, e.priv, relay, edgeproto.NewConnID(), edgeproto.SideServer)
+		}, want: edgeproto.ErrPassScope},
+		"the client side": {pass: func(t *testing.T, e *fakeEdge, _ *Agent, relay, connID string) string {
+			return pass(t, e.priv, relay, connID, edgeproto.SideClient)
+		}, want: edgeproto.ErrPassScope},
+		"a grant": {pass: func(t *testing.T, e *fakeEdge, a *Agent, _, connID string) string {
+			return e.grant(t, sshGrant(t, a, connID))
+		}, want: edgeproto.ErrGrantSignature},
+		"a control connection below the version": {version: edgeproto.VersionRegionalRelay - 1, pass: func(t *testing.T, e *fakeEdge, _ *Agent, relay, connID string) string {
+			return pass(t, e.priv, relay, connID, edgeproto.SideServer)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			edge := newFakeEdge(t)
+			edge.version = tc.version
+			sshd := newFakeSSH()
+			a := newAgent(t, edge.srv.URL, t.TempDir(), sshd)
+			run(t, a)
+			ec := edge.nextControl(t)
+			r, origin := newRegional(t, edge)
+			connID := edgeproto.NewConnID()
+			ec.send(edgeproto.Open{ConnID: connID, Ticket: edgeproto.NewToken(), Kind: edgeproto.KindSSH, Grant: edge.grant(t, sshGrant(t, a, connID)),
+				RegionalRelay: origin, RegionalPass: tc.pass(t, edge, a, origin, connID)})
+			res := expect[edgeproto.OpenResult](t, ec)
+			want := "names a regional relay on a control connection at protocol"
+			if tc.want != nil {
+				want = tc.want.Error()
+			}
+			if res.ConnID != connID || !strings.Contains(res.Error, want) {
+				t.Fatalf("open result %+v, want a refusal with %q", res, want)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if m := r.Metrics(); m.Waiting != 0 || len(m.Refusals) != 0 || len(sshd.served) != 0 {
+				t.Fatalf("the server dialed the relay after refusing: %+v", m)
+			}
+		})
+	}
+}
+
+// TestHTTPRelayRefusedUnderAnHTTPSEdge sends a server of an https edge an
+// open that names an http regional relay with a valid pass: refused, so
+// an https edge never has the server send a pass in plain HTTP.
+func TestHTTPRelayRefusedUnderAnHTTPSEdge(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	answers := make(chan edgeproto.Message, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow() //nolint:errcheck // test edge
+		_, data, err := c.Read(r.Context())
+		if err != nil {
+			return
+		}
+		m, _ := edgeproto.DecodeControl(data)
+		answers <- m
+	}))
+	defer srv.Close()
+	c, _, err := websocket.Dial(t.Context(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow() //nolint:errcheck // test server
+
+	a := newAgent(t, "https://edge.example.test", t.TempDir(), newFakeSSH())
+	connID := edgeproto.NewConnID()
+	grant, err := edgeproto.SignGrant(key, sshGrant(t, a, connID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const relay = "http://127.0.0.1:1"
+	a.open(&session{c: c, edgeKey: key.Public().(ed25519.PublicKey), protocol: edgeproto.Version},
+		edgeproto.Open{ConnID: connID, Ticket: edgeproto.NewToken(), Kind: edgeproto.KindSSH, Grant: grant,
+			RegionalRelay: relay, RegionalPass: pass(t, key, relay, connID, edgeproto.SideServer)})
+	if res, ok := (<-answers).(edgeproto.OpenResult); !ok || !strings.Contains(res.Error, "is not an https origin") {
+		t.Fatalf("open result %+v", res)
+	}
+}
+
+// TestCarriedReconciles drops the control connection of a server that
+// holds two connections at a regional relay: both stay open. The edge's
+// Carried on the next control connection lists one of them and one the
+// server does not hold: the server closes the one not listed, reports
+// both that one and the unknown one closed, and keeps the listed one past
+// the grace.
+func TestCarriedReconciles(t *testing.T) {
+	edge := newFakeEdge(t)
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	a.carriedGrace = 500 * time.Millisecond
+	run(t, a)
+	ec := edge.nextControl(t)
+	_, origin := newRegional(t, edge)
+	kept, keptConn := edge.relayed(t, ec, a, origin)
+	dropped, droppedConn := edge.relayed(t, ec, a, origin)
+
+	_ = ec.c.CloseNow()
+	ec = edge.nextControl(t)
+	echo(t, keptConn)
+	echo(t, droppedConn)
+	unknown := edgeproto.NewConnID()
+	ec.send(edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: kept}, {ConnID: unknown}}})
+	wantClosed(t, "a connection the edge does not list", droppedConn)
+	closedConns(t, ec, dropped, unknown)
+	time.Sleep(2 * a.carriedGrace)
+	echo(t, keptConn)
+}
+
+// TestCarriedEndsAGraceThatFired has the edge's Carried arrive when the
+// grace timer has fired and its callback has not run yet: here it waits
+// for a.mu, which the test holds and gives straight to carried. The
+// connection Carried lists stays open.
+func TestCarriedEndsAGraceThatFired(t *testing.T) {
+	a := newAgent(t, "https://edge.example.test", t.TempDir(), newFakeSSH())
+	a.carriedGrace = 100 * time.Millisecond
+	connID := edgeproto.NewConnID()
+	ctx, cancel := context.WithCancel(t.Context())
+	a.mu.Lock()
+	a.relayed[connID] = cancel
+	a.mu.Unlock()
+	a.sessionEnded()
+
+	a.mu.Lock()
+	time.Sleep(3 * a.carriedGrace)
+	a.mu.Unlock()
+	if err := a.carried(nil, edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: connID}}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal("the grace closed a connection the edge listed")
+	case <-time.After(3 * a.carriedGrace):
+	}
+}
+
+// TestRelayedConnectionsCloseWithoutCarried drops the control connection
+// of a server that holds a connection at a regional relay, and enrolls it
+// again at an edge that sends no Carried: the server closes the
+// connection once the grace is over, counted from the first drop.
+func TestRelayedConnectionsCloseWithoutCarried(t *testing.T) {
+	edge := newFakeEdge(t)
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	a.carriedGrace = 600 * time.Millisecond
+	run(t, a)
+	ec := edge.nextControl(t)
+	_, origin := newRegional(t, edge)
+	connID, c := edge.relayed(t, ec, a, origin)
+
+	start := time.Now()
+	_ = ec.c.CloseNow()
+	ec = edge.nextControl(t)
+	echo(t, c)
+	_ = ec.c.CloseNow()
+	ec = edge.nextControl(t)
+	wantClosed(t, "a connection no Carried kept", c)
+	if took := time.Since(start); took < a.carriedGrace || took > 3*a.carriedGrace {
+		t.Fatalf("closed %s after the control connection ended, want about %s", took, a.carriedGrace)
+	}
+	closedConns(t, ec, connID)
+}
+
+// TestRelayedConnectionsEndWithTheirCause closes connections at a
+// regional relay by each message that does: CloseConn closes the one it
+// names and leaves the other, Unenroll closes all, and so does enrolling
+// at an edge below VersionRegionalRelay, at once.
+func TestRelayedConnectionsEndWithTheirCause(t *testing.T) {
+	edge := newFakeEdge(t)
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	run(t, a)
+	ec := edge.nextControl(t)
+	_, origin := newRegional(t, edge)
+
+	first, firstConn := edge.relayed(t, ec, a, origin)
+	_, secondConn := edge.relayed(t, ec, a, origin)
+	ec.send(edgeproto.CloseConn{ConnID: edgeproto.NewConnID()})
+	ec.send(edgeproto.CloseConn{ConnID: first})
+	wantClosed(t, "the connection CloseConn names", firstConn)
+	closedConns(t, ec, first)
+	echo(t, secondConn)
+
+	edge.mu.Lock()
+	edge.version = edgeproto.VersionRegionalRelay - 1
+	edge.mu.Unlock()
+	_ = ec.c.CloseNow()
+	ec = edge.nextControl(t)
+	wantClosed(t, "a connection under an edge below the version", secondConn)
+
+	edge.mu.Lock()
+	edge.version = 0
+	edge.mu.Unlock()
+	_ = ec.c.CloseNow()
+	ec = edge.nextControl(t)
+	_, thirdConn := edge.relayed(t, ec, a, origin)
+	ec.send(edgeproto.Unenroll{})
+	wantClosed(t, "a connection of a server the owner removed", thirdConn)
+}
+
+// TestFailedAttachLeavesTheRelayOut names, in an open, a regional relay
+// that answers its info and refuses connections. The server reports the
+// connection closed with the error and no regional relay at once, shows
+// none in its status, and leaves that relay out of its measurements for
+// the rest of the control connection.
+func TestFailedAttachLeavesTheRelayOut(t *testing.T) {
+	edge := newFakeEdge(t)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != edgeproto.PathRegionalInfo {
+			http.Error(w, `{"error":"no connections here"}`, http.StatusServiceUnavailable)
+			return
+		}
+		regionalInfo(w, r, edge.pub, nil)
+	}))
+	defer relay.Close()
+	edge.regionalRelays = []string{relay.URL}
+	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
+	a.homeInterval = 50 * time.Millisecond
+	run(t, a)
+	ec := edge.nextControl(t)
+	waitStatus(t, a.state, func(st Status) bool { return st.Regional != nil && len(st.Regional.Times) == 2 })
+
+	connID := edge.openAt(t, ec, a, relay.URL)
+	if r := expect[edgeproto.OpenResult](t, ec); r.Error != "" {
+		t.Fatalf("open result %+v", r)
+	}
+	var home *edgeproto.Home
+	for {
+		m := expect[edgeproto.Message](t, ec)
+		if h, ok := m.(edgeproto.Home); ok {
+			home = &h
+		}
+		if closed, ok := m.(edgeproto.ConnClosed); ok {
+			if closed.ConnID != connID || !strings.Contains(closed.Error, "503 Service Unavailable: no connections here") {
+				t.Fatalf("server reported %+v", closed)
+			}
+			break
+		}
+	}
+	if home == nil || home.RegionalRelay != "" {
+		t.Fatalf("before the report, the server's last choice was %+v, want none", home)
+	}
+	// An open the edge sent before it learned of the failure fails too.
+	edge.openAt(t, ec, a, relay.URL)
+	expect[edgeproto.ConnClosed](t, ec)
+	a.mu.Lock()
+	s := a.live
+	a.mu.Unlock()
+	s.mu.Lock()
+	excluded := len(s.excluded)
+	s.mu.Unlock()
+	if excluded != 1 {
+		t.Fatalf("the relay is left out %d times, want once", excluded)
+	}
+	failed := func(st Status) bool {
+		return st.Regional != nil && len(st.Regional.Times) == 2 && strings.HasPrefix(st.Regional.Times[1].Error, "no connection could be attached there: dial ")
+	}
+	st := waitStatus(t, a.state, failed)
+	if st.Regional.Relay != "" || st.Regional.Times[0].Origin != edge.origin || st.Regional.Times[1].Origin != relay.URL {
+		t.Fatalf("status after the failed attach: %+v", st.Regional)
+	}
+	// A later measurement leaves the relay out and keeps its failure.
+	if later := waitStatus(t, a.state, func(now Status) bool { return failed(now) && now.Regional.At.After(st.Regional.At) }); later.Regional.Relay != "" {
+		t.Fatalf("status after a later measurement: %+v", later.Regional)
+	}
+	for range 5 {
+		if home := expect[edgeproto.Home](t, ec); home.RegionalRelay != "" {
+			t.Fatalf("server reported %+v after the failed attach", home)
+		}
+	}
+	if len(a.slots) != 0 {
+		t.Fatalf("%d connection slots held after the failed attach", len(a.slots))
+	}
+}

@@ -74,7 +74,7 @@ func TestRegionalProbeReasons(t *testing.T) {
 		mu.Lock()
 		info, status = tt.info, tt.status
 		mu.Unlock()
-		err := e.r.probeRegional(t.Context(), tt.listed)
+		_, err := e.r.probeRegional(t.Context(), tt.listed)
 		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%s: probe = %v, want %q", tt.name, err, tt.want)
 		}
@@ -91,7 +91,7 @@ func TestRegionalProbeBoundsHeaders(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(edgeproto.RegionalInfo{Origin: "http://" + r.Host, Fingerprint: fingerprint, Time: time.Now()})
 	}))
 	defer srv.Close()
-	if err := e.r.probeRegional(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "headers exceeded") {
+	if _, err := e.r.probeRegional(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "headers exceeded") {
 		t.Fatalf("probe = %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestRegionalProbeLeavesNoConnectionToAStalledRelay(t *testing.T) {
 	}()
 	for range 3 {
 		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-		err = e.r.probeRegional(ctx, "https://"+ln.Addr().String())
+		_, err = e.r.probeRegional(ctx, "https://"+ln.Addr().String())
 		cancel()
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("probe = %v, want the deadline exceeded", err)

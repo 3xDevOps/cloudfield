@@ -381,9 +381,13 @@ type agent struct {
 	id    string
 	ws    *websocket.Conn
 	ready edgeproto.Ready
-	msgs  chan edgeproto.Message
-	data  chan net.Conn
-	// attach makes run answer every open by attaching a data socket.
+	// carried is what followed ready, for a server at
+	// edgeproto.VersionRegionalRelay or later.
+	carried edgeproto.Carried
+	msgs    chan edgeproto.Message
+	data    chan net.Conn
+	// attach makes run answer every open by attaching a data socket, or,
+	// for an open that names a regional relay, by accepting it.
 	attach bool
 	// err is what ended run, set before msgs closes.
 	err error
@@ -442,7 +446,9 @@ func enroll(t *testing.T, e *env, signer ssh.Signer) *agent {
 	return enrollAt(t, e, signer, edgeproto.Version)
 }
 
-// enrollAt is enroll by a server speaking protocol version.
+// enrollAt is enroll by a server speaking protocol version. At
+// edgeproto.VersionRegionalRelay or later the next message must be
+// Carried: the edge sends it before anything else.
 func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	t.Helper()
 	ws := dialControl(t, e)
@@ -458,8 +464,17 @@ func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	if !ok {
 		t.Fatalf("got %T, want ready", m)
 	}
-	return &agent{e: e, id: ready.ServerID, ws: ws, ready: ready,
+	a := &agent{e: e, id: ready.ServerID, ws: ws, ready: ready,
 		msgs: make(chan edgeproto.Message, 64), data: make(chan net.Conn, 64)}
+	if version >= edgeproto.VersionRegionalRelay {
+		if m, err = recv(t.Context(), ws); err != nil {
+			t.Fatal(err)
+		}
+		if a.carried, ok = m.(edgeproto.Carried); !ok {
+			t.Fatalf("got %T after ready, want carried", m)
+		}
+	}
+	return a
 }
 
 // claimedAgent enrolls a claimed server, owned by account "owner", that
@@ -501,6 +516,9 @@ func (a *agent) run() {
 		case edgeproto.Open:
 			if a.attach {
 				_ = writeControl(context.Background(), a.ws, edgeproto.OpenResult{ConnID: m.ConnID})
+				if m.RegionalRelay != "" {
+					break
+				}
 				if nc, err := a.dialData(m.ConnID, m.Ticket); err == nil {
 					a.data <- nc
 				}
