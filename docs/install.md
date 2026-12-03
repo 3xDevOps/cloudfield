@@ -714,16 +714,16 @@ super admin unless you pass `--tailnet-require-key`.
 With the edge on, install also prints the edge, policy and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo aether-server edge claim-code`, then `aether login` and
+`next:` with `sudo cloudfield-server edge claim-code`, then `aether login` and
 `aether link --claim <code>` on your computer.
 
 A rerun that names an option the kept config file sets differently exits 1,
-writes nothing, and prints `aether-server config set <key> <value>` for each
+writes nothing, and prints `cloudfield-server config set <key> <value>` for each
 such option (with `--config <file>` when not the default):
 
 ```
-aether-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
-  sudo aether-server config set edge-access approved-devices
+cloudfield-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
+  sudo cloudfield-server config set edge-access approved-devices
 or rewrite the file from these flags alone by adding --force
 ```
 
@@ -1084,7 +1084,7 @@ any pending update and the last update's outcome and error.
 The server refuses a release missing any client binary or the Android app,
 and names the asset. `sudo cloudfield-server update` needs an `aether-server`
 systemd unit that runs as root, and `cloudfield server update` refuses when the
-server cannot replace its own binary. On such hosts, run `sudo cloudfield update`
+server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
@@ -1398,7 +1398,7 @@ aether: update the server first: aether server update (the server runs v0.8.0 an
 It never asks for privileges. A CLI in a directory you cannot write, such as
 `/usr/local/bin`, fails before anything downloads with
 ``/usr/local/bin is not writable by this user; re-run as `sudo aether update` ``.
-`sudo` resets `HOME`, so `sudo cloudfield update` cannot see your link; pass the
+`sudo` resets `HOME`, so `sudo aether update` cannot see your link; pass the
 server's version (from `cloudfield server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
 with a root unit, `sudo cloudfield update` runs `sudo cloudfield-server update`.
@@ -1425,7 +1425,7 @@ pointer mark is in `update.json` beside `config.json`.
   container uses.
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
-  `sudo aether-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
+  `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
   When only `aether.slice` is missing or differs, and a local Docker uses the
   systemd cgroup driver, the warning leaves out the restart ([Keep the server reachable under load](#keep-the-server-reachable-under-load)).
   Keep your own changes in a drop-in (`sudo systemctl edit aether-server`).

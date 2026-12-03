@@ -589,7 +589,7 @@ func (e *engine) inspect(ctx context.Context, key string) (runtime.ContainerInfo
 		targets = append(targets, c.Target)
 	}
 	info := runtime.ContainerInfo{
-		Image: rec.Image, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: targets,
+		Image: rec.Image, ImageID: rec.Base.ID, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: targets,
 		Fingerprint: rec.Fingerprint, Exited: rec.Exited,
 	}
 	if rec.Exited {
