@@ -297,8 +297,8 @@ takes the same options.
 
 > [!WARNING]
 > Use OpenSSH 9.6 or later, or a build patched for CVE-2023-51385 (`ssh -V`
-> prints the version). Older builds run a crafted `*.aether` host name from a
-> link or submodule URL as a command on your computer. See
+> prints the version). Older builds run a crafted `*.aether` or `*.cloudfield`
+> host name from a link or submodule URL as a command on your computer. See
 > [security.md](security.md#ssh-into-a-session).
 
 | You run | In the session's sandbox |

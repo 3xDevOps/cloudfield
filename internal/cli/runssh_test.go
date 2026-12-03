@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -195,7 +196,7 @@ func TestTrustRunHostKeyRecordsEachKeyOnceUnderBothNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []ssh.PublicKey{one, one, two} {
-		if err := TrustRunHostKey(key); err != nil {
+		if err := TrustRunHostKey(key, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -221,6 +222,70 @@ func TestTrustRunHostKeyRecordsEachKeyOnceUnderBothNames(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A connection needs only the key under aether in aether_known_hosts, which
+// is what the block names; the other names are warned about when they cannot
+// be written, and a missing pin is still an error.
+func TestTrustRunHostKeyFailsOnlyWithoutThePinTheBlockNames(t *testing.T) {
+	key, other := newHostKey(t).PublicKey(), newHostKey(t).PublicKey()
+	setup := func(t *testing.T, mode os.FileMode, pinned ssh.PublicKey) string {
+		t.Helper()
+		dir := filepath.Join(testhome.Isolate(t), ".ssh")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "aether_known_hosts")
+		if err := os.WriteFile(path, []byte("aether "+string(ssh.MarshalAuthorizedKey(pinned))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	readOnly := func(t *testing.T) {
+		t.Helper()
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a file mode the process cannot write through")
+		}
+	}
+
+	t.Run("read-only file holding the pin", func(t *testing.T) {
+		readOnly(t)
+		dir := setup(t, 0o400, key)
+		var warn strings.Builder
+		if err := TrustRunHostKey(key, &warn); err != nil {
+			t.Fatalf("TrustRunHostKey = %v, want the connection to go on", err)
+		}
+		if !strings.Contains(warn.String(), filepath.Join(dir, "aether_known_hosts")) {
+			t.Fatalf("warning = %q, want the failed write named", warn.String())
+		}
+		mirror, err := os.ReadFile(filepath.Join(dir, "cloudfield_known_hosts"))
+		if err != nil || string(mirror) != "cloudfield,aether "+string(ssh.MarshalAuthorizedKey(key)) {
+			t.Fatalf("cloudfield_known_hosts = %q %v", mirror, err)
+		}
+	})
+	t.Run("read-only file without the pin", func(t *testing.T) {
+		readOnly(t)
+		setup(t, 0o400, other)
+		if err := TrustRunHostKey(key, io.Discard); err == nil {
+			t.Fatal("TrustRunHostKey = nil, want the failed write")
+		}
+	})
+	t.Run("cloudfield_known_hosts cannot be written", func(t *testing.T) {
+		dir := setup(t, 0o600, key)
+		if err := os.Mkdir(filepath.Join(dir, "cloudfield_known_hosts"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var warn strings.Builder
+		if err := TrustRunHostKey(key, &warn); err != nil {
+			t.Fatalf("TrustRunHostKey = %v, want the connection to go on", err)
+		}
+		if !strings.Contains(warn.String(), "cloudfield_known_hosts") {
+			t.Fatalf("warning = %q, want the failed write named", warn.String())
+		}
+	})
 }
 
 // sshG is what OpenSSH resolves host to under the person's ~/.ssh/config:
@@ -330,6 +395,7 @@ func TestAcceptNewRunHostsRewritesOnlyAnOldBlockSSHConfigWrote(t *testing.T) {
 	accepted := strings.Replace(unreleased, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1)
 	for name, tc := range map[string]struct{ before, after string }{
 		"v0.9.0 and v0.10.0":      {released, strings.Replace(released, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1)},
+		"v0.10.0 with CRLF":       {strings.ReplaceAll(released, "\n", "\r\n"), strings.ReplaceAll(strings.Replace(released, "Host *.aether\n", "Host *.aether *.cloudfield\n", 1), "\n", "\r\n")},
 		"main before this change": {unreleased, accepted},
 		"already accepted":        {accepted, accepted},
 		"no header":               {released[strings.Index(released, "\n")+1:], released[strings.Index(released, "\n")+1:]},
@@ -341,7 +407,10 @@ func TestAcceptNewRunHostsRewritesOnlyAnOldBlockSSHConfigWrote(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, []byte(tc.before), 0o640); err != nil {
+			if err := os.WriteFile(path, []byte(tc.before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0o640); err != nil {
 				t.Fatal(err)
 			}
 			if err := AcceptNewRunHosts(); err != nil {

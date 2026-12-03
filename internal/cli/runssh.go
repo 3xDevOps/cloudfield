@@ -247,15 +247,16 @@ func AcceptNewRunHosts() error {
 	if err != nil {
 		return fmt.Errorf("cli: read %s: %w", path, err)
 	}
+	oldHost := "Host *" + RunHostSuffix
 	lines := strings.Split(string(content), "\n")
-	if lines[0] != runHostsHeader && lines[0] != oldRunHostsHeader {
+	if header := strings.TrimSuffix(lines[0], "\r"); header != runHostsHeader && header != oldRunHostsHeader {
 		return nil
 	}
-	at := slices.Index(lines, "Host *"+RunHostSuffix)
+	at := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSuffix(l, "\r") == oldHost })
 	if at < 0 {
 		return nil
 	}
-	lines[at] = runHostPatterns
+	lines[at] = runHostPatterns + strings.TrimPrefix(lines[at], oldHost)
 	if err = replaceFile(path, []byte(strings.Join(lines, "\n"))); err != nil {
 		return fmt.Errorf("cli: update %s: %w", path, err)
 	}
@@ -294,28 +295,41 @@ func replaceFile(path string, content []byte) error {
 // TrustRunHostKey records the host key a run's SSH server presents in the
 // known_hosts files a block file names. RunSSH returns only the key the CLI
 // verified on its own connection, so ssh can check it strictly without ever
-// prompting.
-func TrustRunHostKey(key ssh.PublicKey) error {
+// prompting. Only the file and alias today's block names must hold the key:
+// a write that fails there, when the file already holds the key as v0.10.0
+// recorded it, or a write to cloudfield_known_hosts, is a warning, so a
+// read-only pin keeps working.
+func TrustRunHostKey(key ssh.PublicKey, warn io.Writer) error {
 	dir, err := sshDir()
 	if err != nil {
 		return err
 	}
 	line := []byte(knownhosts.Line(runHostKeyNames, key))
-	for _, name := range []string{runKnownHostsFile, newRunKnownHostsFile} {
-		if err = addKnownHost(dir, filepath.Join(dir, name), line); err != nil {
+	active := filepath.Join(dir, runKnownHostsFile)
+	if err = addKnownHost(dir, active, line); err != nil {
+		if pinned, _ := hasKnownHost(active, []byte(knownhosts.Line([]string{runHostKeyAlias}, key))); !pinned {
 			return err
 		}
+		_, _ = fmt.Fprintln(warn, "cloudfield:", err)
+	}
+	if err = addKnownHost(dir, filepath.Join(dir, newRunKnownHostsFile), line); err != nil {
+		_, _ = fmt.Fprintln(warn, "cloudfield:", err)
 	}
 	return nil
 }
 
-func addKnownHost(dir, path string, line []byte) error {
+func hasKnownHost(path string, line []byte) (bool, error) {
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("cli: read %s: %w", path, err)
+		return false, fmt.Errorf("cli: read %s: %w", path, err)
 	}
-	if slices.ContainsFunc(bytes.Split(existing, []byte("\n")), func(l []byte) bool { return bytes.Equal(l, line) }) {
-		return nil
+	return slices.ContainsFunc(bytes.Split(existing, []byte("\n")), func(l []byte) bool { return bytes.Equal(l, line) }), nil
+}
+
+func addKnownHost(dir, path string, line []byte) error {
+	known, err := hasKnownHost(path, line)
+	if err != nil || known {
+		return err
 	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("cli: create %s: %w", dir, err)
