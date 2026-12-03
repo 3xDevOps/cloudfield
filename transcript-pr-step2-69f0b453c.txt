@@ -1,0 +1,93 @@
+# Private server built from 69f0b453c (pr2), started in this sandbox on 127.0.0.1:18000.
+# sam is its first member (super admin), signed in with an SSH key through the dashboard gateway.
+# bob and sue are Unix users of this sandbox who sign in with their own SSH keys and an invite code from sam.
+sam$ cloudfield version
+aether v0.11.0-nightly.5-9-g69f0b453c (69f0b453c)
+[exit 0]
+
+sam$ cloudfield invite --ttl 3600 --workspace project
+<invite code>
+expires 2026-12-03T09:02:28Z
+[exit 0]
+
+bob$ cloudfield link 127.0.0.1:18000 --invite <invite code> --name bob
+aether: trusting new host 127.0.0.1:18000 (SHA256:fANa4qQFPPo75Ko7HwKVEoPo25IscxTgG32aYusXEhM) - added to /home/bob/.ssh/known_hosts
+created /home/bob/.ssh/id_ed25519
+linked to 127.0.0.1:18000 as bob (collaborator)
+[exit 0]
+
+sam$ cloudfield invite --ttl 3600 --workspace project
+<invite code>
+expires 2026-12-03T09:02:29Z
+[exit 0]
+
+sue$ cloudfield link 127.0.0.1:18000 --invite <invite code> --name sue
+aether: trusting new host 127.0.0.1:18000 (SHA256:fANa4qQFPPo75Ko7HwKVEoPo25IscxTgG32aYusXEhM) - added to /home/sue/.ssh/known_hosts
+created /home/sue/.ssh/id_ed25519
+linked to 127.0.0.1:18000 as sue (collaborator)
+[exit 0]
+
+sue$ cloudfield status
+client      v0.11.0-nightly.5-9-g69f0b453c (69f0b453c)
+config      /home/sue/.config/aether/config.json
+edge        not signed in
+link        127.0.0.1:18000
+server      v0.11.0-nightly.5-9-g69f0b453c
+member      sue (mem-erys21fg0p), collaborator
+workspace   project (ws-cxcha8v25z)
+repo        none linked
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        aether agent add <name>
+[exit 0]
+
+sam$ cloudfield member role mem-erys21fg0p super_admin
+set mem-erys21fg0p sue to super_admin
+[exit 0]
+
+# Dashboard, as sam: Settings → Server → Session limits set to 1 CPU, 1 GiB memory, 512 processes and saved;
+# then New session 'big build' on agent mock with Resource limits 2 CPUs, 2 GiB, 1024 processes (screenshots: pr2-setup).
+sam$ cloudfield member list
+ID              NAME  ROLE          PENDING
+mem-3qq14xk9h7  sam   super_admin   
+mem-0kvj449p5x  bob   collaborator  
+mem-erys21fg0p  sue   super_admin   
+[exit 0]
+
+# Step 1. Session S = run-gytf2zb6qh, launched by sam above the server's limits.
+sam$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-gytf2zb6qh  Waiting  mock   enhanced  sam     sam                             big build  big build
+[exit 0]
+
+# docker inspect aether-run-run-gytf2zb6qh: NanoCpus=2000000000 Memory=2147483648 PidsLimit=1024
+# Step 2. sam hands S to bob.
+sam$ cloudfield handoff run-gytf2zb6qh bob
+aether: rpc error -32001: run.handoff: cannot hand off to bob: the session's limits (2 CPUs, 2 GiB memory, 1024 processes) are above the server's (1 CPU, 1 GiB memory, 512 processes); only a super admin can take it
+[exit 1]
+
+# Second views: the session list as sam and as bob, and S's container.
+sam$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-gytf2zb6qh  Waiting  mock   enhanced  sam     sam                             big build  big build
+[exit 0]
+
+bob$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-gytf2zb6qh  Waiting  mock   enhanced  sam     sam                             big build  big build
+[exit 0]
+
+# docker inspect aether-run-run-gytf2zb6qh: NanoCpus=2000000000 Memory=2147483648 PidsLimit=1024
+# Step 2 in the dashboard, as sam: S → More → Hand off… → Hand off to bob (screenshots: pr2-handoff, desktop and phone).
+sam$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE      TASK
+run-gytf2zb6qh  Waiting  mock   enhanced  sam     sam                             big build  big build
+[exit 0]
+

@@ -49,11 +49,13 @@ $A sam sessions --all
 $A bob sessions --all
 limits "$S"
 
-if [ "$LABEL" = pr ]; then
-	note "Step 2 in the dashboard, as sam: S → More → Hand off… → Hand off to bob (screenshots: pr-handoff, desktop and phone)."
-	drive /tmp/proof/handoff-dash.ts --label pr-handoff
-	drive /tmp/proof/handoff-dash.ts --label pr-handoff --viewport phone
+if [ "$LABEL" != main ]; then
+	note "Step 2 in the dashboard, as sam: S → More → Hand off… → Hand off to bob (screenshots: $LABEL-handoff, desktop and phone)."
+	drive /tmp/proof/handoff-dash.ts --label $LABEL-handoff
+	drive /tmp/proof/handoff-dash.ts --label $LABEL-handoff --viewport phone
 	$A sam sessions --all
+fi
+if [ "$LABEL" = pr ]; then
 
 	note "Step 3a. sam launches T with no limits of its own (it gets the server's), then hands it to bob."
 	T=$($A sam session "small fix" --agent mock --no-wait | grep -o 'session run-[a-z0-9]*' | head -1 | awk '{print $2}')
