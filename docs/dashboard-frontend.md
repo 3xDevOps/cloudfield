@@ -470,9 +470,14 @@ static `StatusDot`; the owner mark, a 6px right-pointing triangle filled
 with the colour of the session's owner (`member_id`, not the agent account and
 not the controller); the title; the row's age; the agent's monochrome glyph;
 and the avatars of whoever is on the session. The age is the compact form
-("15m", "3h", "2d") of the time the explorer sorts by: when a Needs you row
-began waiting on the viewer, else the session's last status change (`since` on
-the row, `src/store/selectors.ts`). Only a snapshot without
+("15m", "3h", "2d") of the time the explorer sorts by: when a queued message
+or a teammate's question was sent, once the session's room is loaded in this
+tab, else the session's last status change
+(`since` on the row, `src/store/selectors.ts`). A permission request or
+question that opened during a running turn is aged from that status change
+here, on the board and in the hover's "Waiting since"; only the Needs you
+page shows when the request opened (`since` on its `attention.list` item).
+Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other

@@ -16,10 +16,12 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"golang.org/x/term"
 )
 
 func main() {
 	selfupdate.RemoveOld()
+	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
 	err := dispatch(os.Args[1:])
 	var silent exitCode
