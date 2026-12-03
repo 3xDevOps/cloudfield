@@ -118,7 +118,7 @@ func TestDialContinuesWithoutUnresponsiveAgent(t *testing.T) {
 		result <- dialResult{conn: conn, err: err}
 	}()
 
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(dialTimeout)
 	defer timer.Stop()
 	var dialed dialResult
 	select {
