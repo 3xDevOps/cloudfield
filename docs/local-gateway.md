@@ -2826,7 +2826,7 @@ the server snapshot from loading.
   2. It runs `/usr/bin/osascript -e 'do shell script "<command>" with
      prompt "<text>" with administrator privileges'`, which shows macOS's
      standard administrator dialog: titled `osascript`, Cloudfield's text
-     beneath it (`Cloudfield wants to replace /usr/local/bin/aether with aether
+     beneath it (`Cloudfield wants to replace /usr/local/bin/aether with Cloudfield
      v1.3.0. macOS shows this request as osascript, the tool Cloudfield asks
      through. Cloudfield never sees your password.`), and the system's own
      last line, "Touch ID or enter your password to allow this." The

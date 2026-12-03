@@ -1,0 +1,7 @@
+/dev/vdc on /workspace type ext4 (rw,relatime,discard)
+/dev/vdc on /aether-cache type ext4 (rw,relatime,discard)
+/dev/vdc on /run/aether-signing type ext4 (ro,relatime,discard)
+/dev/vdc on /run/aether type ext4 (ro,relatime,discard)
+/dev/vdc on /opt/aether/aether-server type ext4 (ro,relatime,discard)
+/dev/vdc on /usr/local/bin/cloudfield-internal type ext4 (ro,relatime,discard)
+/dev/vdc on /usr/local/bin/aether-internal type ext4 (ro,relatime,discard)

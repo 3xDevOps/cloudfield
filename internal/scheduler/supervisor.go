@@ -135,9 +135,9 @@ if [ "$#" -gt 0 ]; then
 	run_child TERM "$@"
 	status=$?
 	if [ -z "$swap" ]; then
-		printf '\n[aether] harness exited with code %s\n' "$status"
+		printf '\n[cloudfield] harness exited with code %s\n' "$status"
 		if [ -n "$resume_settle" ] && [ "$status" -ne 0 ] && [ $(($(date +%s) - started)) -lt "$resume_settle" ]; then
-			printf '[aether] the agent could not reopen its conversation, so it starts a new one\n'
+			printf '[cloudfield] the agent could not reopen its conversation, so it starts a new one\n'
 			swap=1
 		else
 			printf 'exited %s\n' "$status" > "$state_file"
@@ -166,7 +166,7 @@ do
 		status=$?
 		if [ -z "$swap" ]; then
 			printf '%s exited %s\n' "$nonce" "$status" > "$state_file"
-			printf '\n[aether] harness exited with code %s\n' "$status"
+			printf '\n[cloudfield] harness exited with code %s\n' "$status"
 		fi
 	elif [ -x /bin/bash ]; then
 		run_child HUP /bin/bash -l

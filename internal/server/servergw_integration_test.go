@@ -180,7 +180,7 @@ func TestIntegrationServerGateway(t *testing.T) {
 	// A clean TUI harness exit keeps the supervisor's login shell available;
 	// the attach does not close and the run remains running until an
 	// explicit close.
-	waitTerminalOutput(t, ctx, attach, &output, "[aether] harness exited with code 0")
+	waitTerminalOutput(t, ctx, attach, &output, "[cloudfield] harness exited with code 0")
 	if err := wsjson.Write(ctx, attach, protocol.DashAttachControl{
 		Type: protocol.DashAttachInput, Data: "printf 'gateway-login-shell-ready\\n'\r",
 	}); err != nil {

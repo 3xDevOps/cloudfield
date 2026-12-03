@@ -1661,4 +1661,13 @@ fi
 printed "unknown role bogus"
 [ ! -e "$bindir/aether" ] || fail "a bad role downloaded anything"
 
+# --- help names the CLOUDFIELD_ variables --------------------------------
+
+reset "--help"
+sh "$script" --help >"$out" 2>&1 || fail "--help failed"
+printed "CLOUDFIELD_VERSION"
+printed "CLOUDFIELD_BIN_DIR"
+printed "CLOUDFIELD_ROLE"
+printed "AETHER_ form of each is still read"
+
 echo "install-test: ok"

@@ -222,7 +222,7 @@ private fun runCheckLocked(context: Context): CheckRun {
         child = process
         process.outputStream.close()
         if (!process.waitFor(CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            return CheckRun(null, "aether update --check gave no answer within ${CHECK_TIMEOUT_SECONDS}s")
+            return CheckRun(null, "cloudfield update --check gave no answer within ${CHECK_TIMEOUT_SECONDS}s")
         }
         val lines = process.inputStream.bufferedReader().readLines()
         CheckRun(lines.firstOrNull { parseUpdateCheck(it) != null }, lines.joinToString("\n").trim())
