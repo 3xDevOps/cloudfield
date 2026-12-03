@@ -3,6 +3,7 @@ package sshd
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -82,6 +83,24 @@ func TestAHandoffRefusalTellsTheMemoryLimitsApart(t *testing.T) {
 	msg := "run.handoff: cannot hand off to Bob: the session's limits (1.004 GiB memory) are above the server's (2 CPUs, 1 GiB memory, 1024 processes); only a super admin can take it"
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || pe.Message != msg {
 		t.Fatalf("hand a session with 1028 MiB to a collaborator over a 1024 MiB limit: %v; want denied with %q", err, msg)
+	}
+}
+
+// Memory sizes that differ but are the same float64 must not keep the
+// text loop running.
+func TestLimitsTextsEndsForMemoryBeyondFloat64Precision(t *testing.T) {
+	done := make(chan [2]string, 1)
+	go func() {
+		a, b := limitsTexts(domain.RunLimits{MemoryBytes: 1<<53 + 1}, domain.RunLimits{MemoryBytes: 1 << 53})
+		done <- [2]string{a, b}
+	}()
+	select {
+	case got := <-done:
+		if want := "8388608 GiB memory"; got[0] != want || got[1] != want {
+			t.Fatalf("limitsTexts(1<<53 + 1, 1<<53) = %q, %q; want %q for both", got[0], got[1], want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("limitsTexts(1<<53 + 1, 1<<53) did not return within 10s")
 	}
 }
 

@@ -64,7 +64,7 @@ func limitsTexts(a, b domain.RunLimits) (string, string) {
 	gib := func(bytes int64) string {
 		return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(float64(bytes)/(1<<30), 'f', decimals, 64), "0"), ".")
 	}
-	for a.MemoryBytes != b.MemoryBytes && gib(a.MemoryBytes) == gib(b.MemoryBytes) {
+	for float64(a.MemoryBytes) != float64(b.MemoryBytes) && gib(a.MemoryBytes) == gib(b.MemoryBytes) {
 		decimals++
 	}
 	text := func(l domain.RunLimits) string {
