@@ -59,20 +59,18 @@ if paths=$(git ls-files --cached --others --exclude-standard | grep -E "$legacy_
 	failed=1
 fi
 
-# The product is named Cloudfield. Each exception below still names
-# something called Aether and goes when that thing is renamed: the
-# connector entry a member adds in ChatGPT or Claude, the Slack bot, the
-# wake prompt the server sends, the symbol fonts, two listing images not
-# yet shot again, the edge's headers, the line the server asks pull
-# requests to end with, and the old desktop app and CLI directory that
-# install.md tells people to find and remove.
+# The product is named Cloudfield. Each exception below names something
+# that is still called Aether: the wake prompt in a session's stored
+# history, which the dashboard still has to recognise, the symbol fonts,
+# two listing images not yet shot again, the edge's headers, and the old
+# desktop app and CLI directory that install.md tells people to find and
+# remove.
 check_old_name() {
 	if matches=$(git grep --untracked -n -I -w -e Aether -- "$@" |
 		grep -v -E \
-			-e "^web/src/routes/settings/connectors\\.tsx:[0-9]+:.*(Name it <strong>Aether</strong>|Install Aether from the|Add Aether again in|Connect Aether again)" \
+			-e "^web/src/store/session-rows\\.ts:[0-9]+:.*/\\^\\(\\?:Aether\\|Cloudfield\\) has" \
 			-e "^web/src/index\\.css:[0-9]+:.*'Aether (Nerd )?Symbols'" \
 			-e "^android/listing/README\\.md:[0-9]+:.*The Aether (mark and wordmark|board on a phone)" \
-			-e "^docs/connectors\\.md:[0-9]+:(.*[Nn]ame it \`Aether\`|Aether connector in ChatGPT or Claude)" \
 			-e "^docs/styles\\.md:[0-9]+:.*\`Aether (Nerd )?Symbols\`" \
 			-e "^docs/edge\\.md:[0-9]+:.*[\`']Aether-Edge-(Version|Browser|Relay-Origin|Retiring|Regional-Relay|Regional-Pass)" \
 			-e "^docs/install\\.md:[0-9]+:(.*(Programs\\\\Aether|Aether\\.(app|lnk)|Aether Desktop|app was named Aether|next start removes Aether\\.)|Aether beside Cloudfield)"); then
