@@ -26,6 +26,7 @@ const (
 	Primary_Hello_FullMethodName     = "/cloudfield.host.v1.Primary/Hello"
 	Primary_Heartbeat_FullMethodName = "/cloudfield.host.v1.Primary/Heartbeat"
 	Primary_Report_FullMethodName    = "/cloudfield.host.v1.Primary/Report"
+	Primary_Denied_FullMethodName    = "/cloudfield.host.v1.Primary/Denied"
 )
 
 // PrimaryClient is the client API for Primary service.
@@ -40,6 +41,8 @@ type PrimaryClient interface {
 	Heartbeat(ctx context.Context, in *HeartbeatRequest, opts ...grpc.CallOption) (*HeartbeatReply, error)
 	// Sent every 5 s and on change.
 	Report(ctx context.Context, in *MachineReport, opts ...grpc.CallOption) (*ReportReply, error)
+	// A connection a VM's egress list refused, for the session's timeline.
+	Denied(ctx context.Context, in *DeniedRequest, opts ...grpc.CallOption) (*DeniedReply, error)
 }
 
 type primaryClient struct {
@@ -80,6 +83,16 @@ func (c *primaryClient) Report(ctx context.Context, in *MachineReport, opts ...g
 	return out, nil
 }
 
+func (c *primaryClient) Denied(ctx context.Context, in *DeniedRequest, opts ...grpc.CallOption) (*DeniedReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeniedReply)
+	err := c.cc.Invoke(ctx, Primary_Denied_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PrimaryServer is the server API for Primary service.
 // All implementations must embed UnimplementedPrimaryServer
 // for forward compatibility.
@@ -92,6 +105,8 @@ type PrimaryServer interface {
 	Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatReply, error)
 	// Sent every 5 s and on change.
 	Report(context.Context, *MachineReport) (*ReportReply, error)
+	// A connection a VM's egress list refused, for the session's timeline.
+	Denied(context.Context, *DeniedRequest) (*DeniedReply, error)
 	mustEmbedUnimplementedPrimaryServer()
 }
 
@@ -110,6 +125,9 @@ func (UnimplementedPrimaryServer) Heartbeat(context.Context, *HeartbeatRequest) 
 }
 func (UnimplementedPrimaryServer) Report(context.Context, *MachineReport) (*ReportReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Report not implemented")
+}
+func (UnimplementedPrimaryServer) Denied(context.Context, *DeniedRequest) (*DeniedReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Denied not implemented")
 }
 func (UnimplementedPrimaryServer) mustEmbedUnimplementedPrimaryServer() {}
 func (UnimplementedPrimaryServer) testEmbeddedByValue()                 {}
@@ -186,6 +204,24 @@ func _Primary_Report_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Primary_Denied_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeniedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PrimaryServer).Denied(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Primary_Denied_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PrimaryServer).Denied(ctx, req.(*DeniedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Primary_ServiceDesc is the grpc.ServiceDesc for Primary service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -204,6 +240,242 @@ var Primary_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Report",
 			Handler:    _Primary_Report_Handler,
+		},
+		{
+			MethodName: "Denied",
+			Handler:    _Primary_Denied_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "host.proto",
+}
+
+const (
+	Host_Call_FullMethodName   = "/cloudfield.host.v1.Host/Call"
+	Host_List_FullMethodName   = "/cloudfield.host.v1.Host/List"
+	Host_Egress_FullMethodName = "/cloudfield.host.v1.Host/Egress"
+	Host_Group_FullMethodName  = "/cloudfield.host.v1.Host/Group"
+)
+
+// HostClient is the client API for Host service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// The calls a primary makes to a host on the cloudfield-host-down@1 channel
+// the host opens on its control connection after Hello.
+type HostClient interface {
+	// One numbered operation on one session's VM. The host writes it down
+	// before it acts and answers a repeat of its op_id from what it wrote.
+	Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallReply, error)
+	// The VMs as the host sees them.
+	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListReply, error)
+	// Sets one VM's egress list.
+	Egress(ctx context.Context, in *EgressRequest, opts ...grpc.CallOption) (*EgressReply, error)
+	// Freezes, thaws or reads the group of every VM on the host.
+	Group(ctx context.Context, in *GroupRequest, opts ...grpc.CallOption) (*GroupReply, error)
+}
+
+type hostClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewHostClient(cc grpc.ClientConnInterface) HostClient {
+	return &hostClient{cc}
+}
+
+func (c *hostClient) Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CallReply)
+	err := c.cc.Invoke(ctx, Host_Call_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *hostClient) List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListReply)
+	err := c.cc.Invoke(ctx, Host_List_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *hostClient) Egress(ctx context.Context, in *EgressRequest, opts ...grpc.CallOption) (*EgressReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EgressReply)
+	err := c.cc.Invoke(ctx, Host_Egress_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *hostClient) Group(ctx context.Context, in *GroupRequest, opts ...grpc.CallOption) (*GroupReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GroupReply)
+	err := c.cc.Invoke(ctx, Host_Group_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// HostServer is the server API for Host service.
+// All implementations must embed UnimplementedHostServer
+// for forward compatibility.
+//
+// The calls a primary makes to a host on the cloudfield-host-down@1 channel
+// the host opens on its control connection after Hello.
+type HostServer interface {
+	// One numbered operation on one session's VM. The host writes it down
+	// before it acts and answers a repeat of its op_id from what it wrote.
+	Call(context.Context, *CallRequest) (*CallReply, error)
+	// The VMs as the host sees them.
+	List(context.Context, *ListRequest) (*ListReply, error)
+	// Sets one VM's egress list.
+	Egress(context.Context, *EgressRequest) (*EgressReply, error)
+	// Freezes, thaws or reads the group of every VM on the host.
+	Group(context.Context, *GroupRequest) (*GroupReply, error)
+	mustEmbedUnimplementedHostServer()
+}
+
+// UnimplementedHostServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedHostServer struct{}
+
+func (UnimplementedHostServer) Call(context.Context, *CallRequest) (*CallReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Call not implemented")
+}
+func (UnimplementedHostServer) List(context.Context, *ListRequest) (*ListReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method List not implemented")
+}
+func (UnimplementedHostServer) Egress(context.Context, *EgressRequest) (*EgressReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Egress not implemented")
+}
+func (UnimplementedHostServer) Group(context.Context, *GroupRequest) (*GroupReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Group not implemented")
+}
+func (UnimplementedHostServer) mustEmbedUnimplementedHostServer() {}
+func (UnimplementedHostServer) testEmbeddedByValue()              {}
+
+// UnsafeHostServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to HostServer will
+// result in compilation errors.
+type UnsafeHostServer interface {
+	mustEmbedUnimplementedHostServer()
+}
+
+func RegisterHostServer(s grpc.ServiceRegistrar, srv HostServer) {
+	// If the following call panics, it indicates UnimplementedHostServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Host_ServiceDesc, srv)
+}
+
+func _Host_Call_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CallRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).Call(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_Call_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).Call(ctx, req.(*CallRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Host_List_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).List(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_List_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).List(ctx, req.(*ListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Host_Egress_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EgressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).Egress(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_Egress_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).Egress(ctx, req.(*EgressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Host_Group_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GroupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).Group(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_Group_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).Group(ctx, req.(*GroupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Host_ServiceDesc is the grpc.ServiceDesc for Host service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Host_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "cloudfield.host.v1.Host",
+	HandlerType: (*HostServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Call",
+			Handler:    _Host_Call_Handler,
+		},
+		{
+			MethodName: "List",
+			Handler:    _Host_List_Handler,
+		},
+		{
+			MethodName: "Egress",
+			Handler:    _Host_Egress_Handler,
+		},
+		{
+			MethodName: "Group",
+			Handler:    _Host_Group_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

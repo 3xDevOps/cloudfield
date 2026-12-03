@@ -38,12 +38,18 @@ const (
 	Grace             = 30 * time.Second
 )
 
-// The channel types a host opens on its two connections. The primary is a
-// gRPC server of hostpb.Primary on ChannelControl; nothing is sent on
-// ChannelBulk yet.
+// The channel types on a host's two connections. The host opens
+// ChannelControl, where the primary serves hostpb.Primary, and ChannelBulk;
+// nothing is sent on ChannelBulk yet. On the control connection the host
+// opens one ChannelDown, where it serves hostpb.Host, and one ChannelStream
+// per connection a VM makes to the primary; the primary opens one
+// ChannelGuest per connection it makes to a VM.
 const (
 	ChannelControl = "cloudfield-host-up@1"
 	ChannelBulk    = "cloudfield-host-bulk@1"
+	ChannelDown    = "cloudfield-host-down@1"
+	ChannelGuest   = "cloudfield-host-guest@1"
+	ChannelStream  = "cloudfield-host-stream@1"
 )
 
 // UserLink is the SSH user name of a host's link connections, and
