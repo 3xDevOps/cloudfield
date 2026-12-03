@@ -101,9 +101,23 @@ ships is too old.
 
 On a cloud VM, a session that has just woken from sleep runs slower until
 it has used its memory again: the guest reads each page from its saved
-memory file on first use. On a GitHub-hosted runner, itself a VM, the first
-write to 341 MiB after a wake took 5.5 to 10.8 seconds, and the wake itself
-0.2 to 1.2 seconds ([failure-handling.md](failure-handling.md#sessions-in-vms)).
+memory file on first use
+([failure-handling.md](failure-handling.md#sessions-in-vms)). Measured on
+an Azure VM with an AMD EPYC 9V45, where KVM is nested under Microsoft's
+hypervisor, with a session VM of the default 8 vCPUs and 8 GiB
+(`TestKVMSleepWakeChain`):
+
+| | Time |
+| --- | --- |
+| First write to 341 MiB after a wake | 3.3 to 5.9 s, with the memory file in the host's page cache or out of it |
+| The same write again | 0.09 to 0.14 s |
+| Wake, memory file in the host's page cache | 0.4 s |
+| Wake, memory file out of the page cache | 2.5 to 3.4 s |
+| Wake, three such VMs sleeping and waking at once | 1.5 to 17.4 s, half under 4.0 s and nine in ten under 9.3 s |
+
+The data directory was XFS on a loop device over a disk that read 200 MB/s
+in sequence and 5500 single 4 KiB blocks a second. On a GitHub-hosted
+runner the first write took 5.5 to 10.8 seconds.
 
 Before installing, put the data directory on XFS made with `reflink=1`,
 the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
