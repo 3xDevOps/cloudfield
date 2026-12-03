@@ -184,6 +184,10 @@ func TestStagerRefusesWhatItHasNoRoomFor(t *testing.T) {
 	if _, statErr := os.Stat(s.ProgramPath(digest("p"))); statErr == nil {
 		t.Error("a transfer with no room was kept")
 	}
+	s.MinFree = -1
+	if err = Send(ch, Header{Kind: KindProgram, Digest: digest("p"), Size: 1}, strings.NewReader("p")); err != nil {
+		t.Fatalf("a transfer with the disk check off = %v", err)
+	}
 }
 
 func TestRemoveLeftovers(t *testing.T) {

@@ -50,9 +50,13 @@ func (s *Stager) Receive(ctx context.Context) func(Header, io.Reader) error {
 }
 
 // room refuses a transfer the filesystem under Dir cannot hold above its
-// reserve, before any of it is written. An image takes about three times
+// reserve, before any of it is written. A negative MinFree turns the check
+// off, as it does for the server. An image takes about three times
 // its size while it is built: the archive, its unpacked files and the disk.
 func (s *Stager) room(h Header) error {
+	if s.MinFree < 0 {
+		return nil
+	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
