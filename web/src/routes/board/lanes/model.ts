@@ -367,7 +367,7 @@ export function buildLanes(input: LanesInput): LanesModel {
   const unitLanes = (unit: Unit, level: number, parentKey: string) => {
     const [parent, ...children] = unit.members
     if (children.length === 0 || parent.card !== unit.root) {
-      const listed = unit.group === 'finished' ? unit.members : unit.members.filter((lane) => !isFinished(lane))
+      const listed = unit.group === 'finished' ? unit.members : unit.members.filter((lane) => !isFinished(lane) || lane.card === unit.root)
       const loose = unit.members.filter((lane) => !listed.includes(lane))
       for (const lane of listed) push(lane, level, parentKey)
       fold(loose, `${unit.key}:finished`, level, parentKey, () => { for (const lane of loose) push(lane, level + 1, `${unit.key}:finished`) })

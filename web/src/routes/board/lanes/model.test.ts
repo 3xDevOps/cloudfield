@@ -291,6 +291,17 @@ describe('buildLanes', () => {
     expect(model.inWindow).toBe(2)
   })
 
+  it('lists a live family\'s ended parent as itself when no subsession reaches the window', () => {
+    const ctx = ctxOf([
+      run({ id: 'parent', status: 'completed', state: undefined, created_at: at(0), started_at: at(0), finished_at: at(30) }),
+      run({ id: 'c1', parent_run_id: 'parent', created_at: at(20), started_at: at(20) }),
+    ])
+    for (const hideFinished of [false, true]) {
+      const { lanes } = buildLanes(input(ctx, { hideFinished, window: { start: t0 - 10 * min, end: t0 + 10 * min } }))
+      expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'parent'])
+    }
+  })
+
   it('lays lanes out from fixed heights', () => {
     const ctx = ctxOf([run({ id: 'a', created_at: at(10) })])
     const { lanes } = buildLanes(input(ctx))
