@@ -53,7 +53,9 @@ func TestKVMSignalDuringACallDoesNotFailIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := newKept()
-	g := newGRPC(newServer(Config{Shares: []Share{{Source: share}}}, Reserve{MinFree: -1}), k, k.intercept, late)
+	s := newServer(Config{Shares: []Share{{Source: share}}}, Reserve{MinFree: -1})
+	t.Cleanup(s.close)
+	g := newGRPC(s, k, k.intercept, late)
 	go func() { _ = g.Serve(l) }()
 	t.Cleanup(g.Stop)
 	if err = Mount(mnt, func(ctx context.Context) (net.Conn, error) {
