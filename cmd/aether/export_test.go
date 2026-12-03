@@ -36,6 +36,7 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "notes                2 in 1 workspace (typed by you)\n" +
+		"left out             agent files, agent memory (add --agent-files, --agent-memory)\n" +
 		"left out             gotcha note in api, added 2026-12-01: secret detected at 0:13 (generic-api-key)\n" +
 		"never included       agent logins, tokens, signing keys, workspace secrets, notes other members wrote\n" +
 		"secret scan          gitleaks 8.30.1: 1 item left out\n" +
@@ -79,5 +80,32 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 	if _, err := captureStdout(t, func() error { return runExport([]string{"--out", other}) }); err == nil ||
 		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with cloudfield server update") {
 		t.Fatalf("export against an older server = %v", err)
+	}
+}
+
+// --agent-files and --agent-memory reach the server, and the dry run
+// lists each file it would add and its size.
+func TestExportListsAgentFiles(t *testing.T) {
+	reply := &fakeReply{result: protocol.MemberExportResult{Size: 900, Sections: []string{portable.SectionFiles},
+		Files: []protocol.MemberExportFile{{Label: "claude:CLAUDE.md", Size: 22}, {Label: "claude:projects/-workspace/memory/MEMORY.md", Size: 21, Memory: true}},
+		Scan:  portable.Scan{Scanner: "gitleaks", Version: "8.30.1"}, NeverIncluded: portable.NeverIncludedWithAgentMemory}}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberExport: reply})
+	out, err := captureStdout(t, func() error {
+		return runExport([]string{"--agent-files", "--agent-memory", "--dry-run", "--out", "x.json"})
+	})
+	want := "agent file           claude:CLAUDE.md (22 bytes)\n" +
+		"agent memory         claude:projects/-workspace/memory/MEMORY.md (21 bytes)\n" +
+		"Agent memory can quote repositories and teammates; read the file before you hand it to anyone.\n" +
+		"never included       agent logins, tokens, signing keys, workspace secrets\n" +
+		"secret scan          gitleaks 8.30.1: 0 items left out\n" +
+		"would write x.json (900 bytes); --dry-run wrote nothing\n"
+	var params protocol.MemberExportParams
+	if err != nil || out != want || json.Unmarshal(reply.params(), &params) != nil || !params.AgentFiles || !params.AgentMemory {
+		t.Fatalf("output =\n%s\nwant\n%s\nparams %s, %v", out, want, reply.params(), err)
+	}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberExport: {result: protocol.MemberExportResult{Sections: []string{portable.SectionNotes}}}})
+	if _, err := captureStdout(t, func() error { return runExport([]string{"--agent-files", "--out", "x.json"}) }); err == nil ||
+		!strings.Contains(err.Error(), "the server is older than this CLI") {
+		t.Fatalf("--agent-files against an older server = %v", err)
 	}
 }

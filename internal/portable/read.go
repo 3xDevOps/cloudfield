@@ -13,10 +13,12 @@ import (
 
 // The most items a section of a real export can hold: MaxBytes over the
 // fewest bytes Encode spends on one (a one-character text, the shortest
-// kind and scope), 78 for a preference and 153 for a note.
+// kind and scope, an empty agent file), 78 for a preference, 153 for a
+// note and 184 for a file.
 const (
 	MaxPreferenceItems = MaxBytes / 78
 	MaxNoteItems       = MaxBytes / 153
+	MaxFileItems       = MaxBytes / 184
 )
 
 // Read parses a version 1 file, refusing it whole when it is over
@@ -48,13 +50,13 @@ func Read(b []byte) (*File, []string, error) {
 	if f.Version != Version {
 		return nil, nil, fmt.Errorf("the export file is version %d; this Cloudfield reads version %d, and a newer one may read it", f.Version, Version)
 	}
-	for key, most := range map[string]int{SectionPreferences: MaxPreferenceItems, SectionNotes: MaxNoteItems} {
+	for key, most := range map[string]int{SectionPreferences: MaxPreferenceItems, SectionNotes: MaxNoteItems, SectionFiles: MaxFileItems} {
 		if n := items(top[key], most); n > most {
 			return nil, nil, fmt.Errorf("the export file's %s hold more than %d items, more than an export file can", key, most)
 		}
 	}
 	known := map[string]any{"format": nil, "version": nil, "exported_at": &f.ExportedAt, "server_version": &f.ServerVersion,
-		"scan": &f.Scan, SectionPreferences: &f.Preferences, SectionNotes: &f.Notes, "left_out": &f.LeftOut, "never_included": &f.NeverIncluded}
+		"scan": &f.Scan, SectionPreferences: &f.Preferences, SectionNotes: &f.Notes, SectionFiles: &f.Files, "left_out": &f.LeftOut, "never_included": &f.NeverIncluded}
 	var unknown []string
 	for key, raw := range top {
 		dst, ok := known[key]
@@ -68,6 +70,9 @@ func Read(b []byte) (*File, []string, error) {
 		if err := strict(raw, dst); err != nil {
 			return nil, nil, fmt.Errorf("the export file's %s: %w", key, err)
 		}
+	}
+	if err := checkFiles(f.Files); err != nil {
+		return nil, nil, err
 	}
 	slices.Sort(unknown)
 	return &f, unknown, nil

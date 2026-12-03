@@ -598,7 +598,8 @@ are forgotten.
 team-memory notes you typed: `cloudfield-export-<YYYY-MM-DD>.json` in the
 current directory, or the file `--out` names, with mode 0600. It never
 replaces an existing file. It is not a full copy of your data: it holds no
-transcripts, sessions, messages, files from your home or logins. A full copy
+transcripts, sessions, messages or logins, and no file from your home but
+the agent files you ask for. A full copy
 is the server administrator's, who owns the data directory.
 
 The file is JSON. It holds each preference's text, whether it is on, and the
@@ -612,6 +613,27 @@ an item it flags is left out and listed under `left_out` with the rule and
 line:col it matched, never its text. `--only preferences` or `--only notes`
 narrows the file; give a teammate only what they may read. `--dry-run`
 prints what the file would hold and writes nothing.
+
+`--agent-files` and `--agent-memory` add files from your agents'
+directories in your home, from this allow list and nothing else:
+
+| Flag | Agent | Files |
+| --- | --- | --- |
+| `--agent-files` | Claude Code | `~/.claude/CLAUDE.md`, `~/.claude/rules/*.md`, `~/.claude/commands/*.md`, `~/.claude/agents/*.md`, `~/.claude/skills/<name>/*.md` |
+| `--agent-files` | Codex | `~/.codex/AGENTS.md`, `~/.codex/AGENTS.override.md` |
+| `--agent-memory` | Claude Code | `~/.claude/projects/<project>/memory/*.md` |
+
+No name may start with a dot. No settings, MCP, hook, workflow, login or
+transcript file is on the list, and no other agent has files on it yet.
+A symlink is never followed, and a file over 256 KiB or not text is not
+taken; each is listed under `left_out`. A file the secret scanner flags is
+left out by its path, never its content. The file stores each as the
+agent, its path inside the agent's directory, its SHA-256 and its lines;
+the dry run lists each file and its size. Agent memory is what Claude Code
+wrote down in your sessions: it can quote repositories, teammates and
+their notes, from workspaces you no longer reach too, so a file holding it
+no longer lists "notes other members wrote" as never included. Both flags
+need the right to launch sessions, as **Files** does.
 
 The server builds the file in memory and does not keep it: nothing of it
 is written to the data directory or your home. Only you can export your data: teammates, admins,
@@ -657,6 +679,17 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   `cloudfield workspace list`. An item with no single match is left out;
   the reason reads the same whether or not such a workspace exists. A
   preference for all workspaces needs no match.
+- An agent file is written only when you pass its flag again,
+  `--agent-files` or `--agent-memory`; without it the file is listed as
+  left out. An entry names only the agent and a path the allow list above
+  matches; any other, such as `settings.json`, a path with `..` or a login
+  file, refuses the whole file. Each goes to that path in your own home,
+  never through a symlink; a new file gets mode 0644 and the home's owner.
+  The preview lists where, the size, and `would write` or `would replace`.
+  The same content already there is skipped; different content is left
+  out unless `--overwrite`. Your agent loads these files into every later
+  session as your own instructions, and agent memory can be another
+  person's agent's notes: read them in the export file before you import.
 - Every text is scanned with gitleaks again, with the workspace name,
   kind and scope the reply would show, and a preference's text once more
   with invisible characters removed, before any other check; an item it
@@ -666,14 +699,15 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   characters; a note of 1024 bytes), and each item over one is left out
   with the store's own reason.
 - A file over 4 MiB, not valid UTF-8, of another format or version, with
-  more items than an export of that size can hold (53,773 preferences or
-  27,413 notes), or with a key a preference or note does not have, such
-  as an id, is refused whole and nothing is written; the message never
-  quotes the file. A section this server does not know is listed as
-  left alone. Import never deletes, replaces or pins anything and never
-  runs anything from the file.
+  more items than an export of that size can hold (53,773 preferences,
+  27,413 notes or 22,795 files), or with a key a preference, note or file
+  does not have, such as an id, is refused whole and nothing is written;
+  the message never quotes the file. A section this server does not know
+  is listed as left alone. Import never deletes or pins anything, replaces
+  an agent file only with `--overwrite`, and never runs anything from the
+  file.
 
-Only you can import, into your own preferences and notes; the same callers
+Only you can import, into your own preferences, notes and home; the same callers
 that cannot export cannot import. Each import, preview and refused file
 included, is in the audit history with the file's SHA-256 and none of its
 content.

@@ -167,8 +167,8 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
 | `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` (admin only) shows member M's, which holds their member pins |
-| `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
-| `cloudfield import FILE [--only notes] [--workspace OLD=NEW]... [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace is skipped ([privacy.md](privacy.md#portable-export)) |
+| `cloudfield export [--only notes] [--agent-files] [--agent-memory] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file; the two flags add your agents' instruction files and memory files from an allow list ([privacy.md](privacy.md#portable-export)) |
+| `cloudfield import FILE [--only notes] [--workspace OLD=NEW]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace is skipped. Agent files and memory are written to your home only with their flag ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens

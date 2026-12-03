@@ -17,7 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--dry-run] [--yes]"
+const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]"
 
 func init() {
 	register(command{
@@ -36,6 +36,9 @@ func runImport(args []string) error {
 	only := fs.String("only", "", "the sections to import, comma-separated: "+strings.Join(portable.Sections, ", ")+"; default all")
 	workspaces := kvFlag{}
 	fs.Var(workspaces, "workspace", "import what the file has in workspace old into workspace new on this server, by name or id: old=new (repeatable)")
+	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
+	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
+	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -55,7 +58,8 @@ func runImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces}
+	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces,
+		AgentFiles: *agentFiles, AgentMemory: *agentMemory, Overwrite: *overwrite}
 	return withControl(func(c *protocol.Client) error {
 		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
 	})
@@ -134,11 +138,16 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 		labels = map[string]string{protocol.ImportAdd: "would add", protocol.ImportSkip: "would skip: ", protocol.ImportLeave: "would leave out: "}
 	}
 	var b strings.Builder
-	adds, notes := 0, false
+	adds, notes, files, memory := 0, false, false, false
 	for _, it := range res.Items {
 		status, text := labels[it.Outcome]+it.Reason, it.Text
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
+		case it.Path != "":
+			text = fmt.Sprintf("~/%s (%d bytes)", it.Path, it.Size)
+			if it.Memory {
+				text += ", agent memory"
+			}
 		case it.Text == "":
 		case note:
 			scope := ""
@@ -156,6 +165,9 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 			adds++
 			notes = notes || note
 			switch {
+			case it.Path != "":
+				files, memory = true, memory || it.Memory
+				status = map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replace}]
 			case note && it.PinnedForMe && preview:
 				status, text = status+" to "+it.Workspace, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
@@ -173,6 +185,12 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	}
 	if notes && preview {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
+	}
+	if files && preview {
+		b.WriteString("Your agent loads these files into every later session as your own instructions; read them in the export file first.\n")
+	}
+	if memory && preview {
+		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in every later session.\n")
 	}
 	return b.String(), adds
 }

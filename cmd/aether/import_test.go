@@ -101,6 +101,31 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	}
 }
 
+// The preview names each agent file by where it would be written and its
+// size, says which would replace a file, and says what an agent does with
+// agent files and agent memory.
+func TestImportPreviewShowsAgentFiles(t *testing.T) {
+	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
+		{Item: "file 1", Path: ".claude/CLAUDE.md", Size: 22, Outcome: protocol.ImportAdd, Replace: true},
+		{Item: "file 2", Path: ".claude/commands/re\u202eview.md", Size: 40, Outcome: protocol.ImportAdd},
+		{Item: "file 3", Path: ".claude/projects/-workspace/memory/MEMORY.md", Size: 21, Memory: true, Outcome: protocol.ImportAdd},
+		{Item: "file 4", Path: ".codex/AGENTS.md", Size: 15, Outcome: protocol.ImportSkip, Reason: "already there"},
+	}}
+	out, adds := renderImport(res, true)
+	want := "file 1         would replace                      ~/.claude/CLAUDE.md (22 bytes)\n" +
+		"file 2         would write                        ~/.claude/commands/re\\u202eview.md (40 bytes)\n" +
+		"file 3         would write                        ~/.claude/projects/-workspace/memory/MEMORY.md (21 bytes), agent memory\n" +
+		"file 4         would skip: already there          ~/.codex/AGENTS.md (15 bytes)\n" +
+		"Your agent loads these files into every later session as your own instructions; read them in the export file first.\n" +
+		"Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in every later session.\n"
+	if out != want || adds != 3 {
+		t.Fatalf("preview =\n%s\nwant\n%s", out, want)
+	}
+	if out, _ = renderImport(res, false); !strings.HasPrefix(out, "file 1         replaced ") || strings.Contains(out, "Agent memory is") {
+		t.Fatalf("result =\n%s", out)
+	}
+}
+
 // The preview shows every code point a terminal draws as nothing as an
 // escape, so a note cannot carry text the person confirming it never saw.
 func TestImportPreviewShowsInvisibleCharacters(t *testing.T) {

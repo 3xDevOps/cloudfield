@@ -49,6 +49,11 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 	if err != nil {
 		return protocol.MemberImportResult{}, err
 	}
+	if p.AgentFiles || p.AgentMemory {
+		if deniedErr := s.agentFilesAllowed(method, actor); deniedErr != nil {
+			return protocol.MemberImportResult{}, deniedErr
+		}
+	}
 	reached, err := s.reachableWorkspaces(ctx, actor)
 	if err != nil {
 		return protocol.MemberImportResult{}, err
@@ -104,6 +109,8 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		}
 		out.Items = append(out.Items, planNotes(ctx, notes, member, f.Notes, workspace)...)
 	}
+	files, contents := s.planFiles(member, f.Files, p)
+	out.Items = append(out.Items, files...)
 	plan, err := json.Marshal(out.Items)
 	if err != nil {
 		return protocol.MemberImportResult{}, err
@@ -118,7 +125,12 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 			Message: method + ": what this server would do changed since the preview, so nothing was imported; run the import again to see the new preview"}
 	}
 	for i := range out.Items {
-		if it := &out.Items[i]; it.Outcome == protocol.ImportAdd {
+		it := &out.Items[i]
+		switch content, file := contents[it.Item]; {
+		case it.Outcome != protocol.ImportAdd:
+		case file:
+			s.writeFile(member, it, content)
+		default:
 			s.importItem(ctx, prefs, notes, member, it)
 		}
 	}

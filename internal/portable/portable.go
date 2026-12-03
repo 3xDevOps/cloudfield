@@ -33,6 +33,10 @@ var Sections = []string{SectionPreferences, SectionNotes}
 // NeverIncluded is what no file holds, whatever was asked for.
 var NeverIncluded = []string{"agent logins", "tokens", "signing keys", "workspace secrets", "notes other members wrote"}
 
+// NeverIncludedWithAgentMemory is NeverIncluded for a file holding agent
+// memory, which can quote teammates and their notes.
+var NeverIncludedWithAgentMemory = []string{"agent logins", "tokens", "signing keys", "workspace secrets"}
+
 // File is version 1, its fields in the order the file writes them. A
 // section that was not asked for is absent; one asked for with nothing in
 // it is an empty list.
@@ -44,6 +48,7 @@ type File struct {
 	Scan          Scan         `json:"scan"`
 	Preferences   []Preference `json:"preferences,omitzero"`
 	Notes         []Note       `json:"notes,omitzero"`
+	Files         []AgentFile  `json:"files,omitzero"`
 	LeftOut       []LeftOut    `json:"left_out"`
 	NeverIncluded []string     `json:"never_included"`
 }
@@ -102,6 +107,9 @@ func New(at time.Time, serverVersion string, include map[string]bool) *File {
 	}
 	if include[SectionNotes] {
 		f.Notes = []Note{}
+	}
+	if include[SectionFiles] {
+		f.Files = []AgentFile{}
 	}
 	return f
 }
@@ -173,7 +181,9 @@ type TooLargeError struct {
 
 func (e *TooLargeError) Error() string {
 	msg := fmt.Sprintf("the export is %d bytes, over the %d-byte limit; its largest section is %s, %d bytes", e.Size, MaxBytes, e.Section, e.SectionSize)
-	if len(e.Others) > 0 {
+	if e.Section == SectionFiles {
+		msg += "; leave it out by exporting without --agent-files and --agent-memory"
+	} else if len(e.Others) > 0 {
 		msg += "; leave it out with --only " + strings.Join(e.Others, ",")
 	}
 	return msg
@@ -189,9 +199,9 @@ func (f *File) Encode() ([]byte, error) {
 		return b, nil
 	}
 	tooLarge := &TooLargeError{Size: len(b)}
-	sections := map[string]any{SectionPreferences: f.Preferences, SectionNotes: f.Notes}
+	sections := map[string]any{SectionPreferences: f.Preferences, SectionNotes: f.Notes, SectionFiles: f.Files}
 	var included []string
-	for _, name := range Sections {
+	for _, name := range append(slices.Clip(Sections), SectionFiles) {
 		section, err := encode(sections[name])
 		if err != nil {
 			return nil, err
@@ -205,7 +215,7 @@ func (f *File) Encode() ([]byte, error) {
 		}
 	}
 	for _, name := range included {
-		if name != tooLarge.Section {
+		if name != tooLarge.Section && name != SectionFiles {
 			tooLarge.Others = append(tooLarge.Others, name)
 		}
 	}
