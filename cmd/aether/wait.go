@@ -305,7 +305,7 @@ func printWaited(w io.Writer, v runView, r protocol.Run, items []protocol.Attent
 	case waitNeedsYou:
 		for _, it := range items {
 			if it.RunID == r.ID {
-				return printNeeds(w, r.ID, items)
+				return printNeeds(w, r.ID, items, r.NeedsYouSince != nil)
 			}
 		}
 		_, err := fmt.Fprintf(w, "  it waits on another member; aether sessions %s shows its state\n", r.ID)
