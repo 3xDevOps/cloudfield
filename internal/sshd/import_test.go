@@ -571,3 +571,23 @@ func TestMemberImportPlansTheNoteTextItStores(t *testing.T) {
 		t.Fatalf("notes = %q", notes)
 	}
 }
+
+// A preference is planned as the text preference.add stores, so a format
+// character between a letter and its accent cannot make the preview show
+// one text and the store hold another.
+func TestMemberImportPlansThePreferenceTextItStores(t *testing.T) {
+	t.Parallel()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,"preferences":[{"text":"Use cafe\u200b\u0301 in labels","enabled":true,"workspace":""}]}`)
+	p := protocol.MemberImportParams{Content: file, DryRun: true}
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &preview)
+	p.DryRun, p.Plan = false, preview.Plan
+	var done protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &done)
+	prefs, _ := stored(t, e, dana.ID)
+	if len(preview.Items) != 1 || len(prefs) != 1 || prefs[0] != preview.Items[0].Text+"||on|import" || preview.Items[0].Text != "Use caf\u00e9 in labels" {
+		t.Fatalf("previewed %+v, stored %+q", preview.Items, prefs)
+	}
+}
