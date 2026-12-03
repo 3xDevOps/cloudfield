@@ -14,6 +14,7 @@ what could not be checked is marked "not verified".
 | [`E4-security-privacy.md`](E4-security-privacy.md) | Authorization, secret exclusion, the import threat model, audit |
 | [`E5-logins.md`](E5-logins.md) | Where a member's sign-ins live, how they are told apart, what reads and writes them, what the docs promise (for step 4) |
 | [`E6-encryption.md`](E6-encryption.md) | Passphrase encryption formats and libraries, read at the source (for step 4) |
+| [`E7-console-notices-origin.md`](E7-console-notices-origin.md) | The Console sign-in's fields, what can tell a member about an export, and whether the server can tell a call from its own sandboxes (for step 4) |
 | [`scripts/E2/`](scripts/E2/) | The measurement scripts that name no private path |
 | [`mock/`](mock/) | Source of the dark-mode mocks of the proposed page and dialogs |
 | [`reviews/`](reviews/) | The three reviews of the first draft: security and privacy, the developer who uses it, every claim against its source |
