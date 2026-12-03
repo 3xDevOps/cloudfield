@@ -544,3 +544,30 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 		}
 	}
 }
+
+// A note is planned as the trimmed text memory.add stores, so the preview,
+// the plan and the write agree on it.
+func TestMemberImportPlansTheNoteTextItStores(t *testing.T) {
+	t.Parallel()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[
+		{"workspace":"a","kind":"gotcha","text":"build ","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"a","kind":"gotcha","text":"Run make deps first.\n","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	p := protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"a": string(e.ws.ID)}, DryRun: true}
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &preview)
+	if len(preview.Items) != 2 || preview.Items[0].Text != "build" || preview.Items[1].Text != "Run make deps first." {
+		t.Fatalf("preview = %+v, want the trimmed texts", preview.Items)
+	}
+	p.DryRun, p.Plan = false, preview.Plan
+	var done protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &done)
+	if got := outcomes(done); !slices.Equal(got, []string{"note 1 add ", "note 2 add "}) || done.Items[0].Text != "build" {
+		t.Fatalf("write = %q, %+v", got, done.Items)
+	}
+	ws := string(e.ws.ID)
+	if _, notes := stored(t, e, dana.ID); !slices.Equal(notes, []string{ws + "|gotcha|workspace|Run make deps first.|", ws + "|gotcha|workspace|build|"}) {
+		t.Fatalf("notes = %q", notes)
+	}
+}

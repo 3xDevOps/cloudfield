@@ -133,8 +133,12 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 }
 
 // renderImport is one line per item, as a preview or as done, and how many
-// would be or were added. Text from the file is shown with its controls
-// blanked and its format characters, such as bidi overrides, escaped.
+// would be or were added. Every value from the file, and every workspace
+// name the server matched it to, is a quoted field, so no text can pass
+// for another field: a note line reads `convention: "Use bun" files
+// "web/package.json"`, a scoped preference `"Use tabs" in "api"`. A
+// reason is server text and is shown with visible, since one reason
+// names the file's workspace unquoted in a --workspace command.
 func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	labels := map[string]string{protocol.ImportAdd: "added", protocol.ImportSkip: "skipped: ", protocol.ImportLeave: "left out: "}
 	if preview {
@@ -143,45 +147,69 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	var b strings.Builder
 	adds, notes := 0, false
 	for _, it := range res.Items {
-		status, text := labels[it.Outcome]+it.Reason, it.Text
+		status, text := labels[it.Outcome]+visible(it.Reason), ""
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
 		case it.Text == "":
 		case note:
-			scope := ""
+			text = noteKind(it.Kind)
 			if it.Scope == protocol.MemoryScopeMember {
-				scope = " (scope member)"
+				text += " (scope member)"
 			}
-			text = it.Kind + scope + ": " + text
+			text += ": " + quoted(it.Text)
 			if len(it.Files) > 0 {
-				text += " [files: " + strings.Join(it.Files, ", ") + "]"
+				text += " files"
+				for _, f := range it.Files {
+					text += " " + quoted(f)
+				}
 			}
 		case it.Workspace != "":
-			text += " (in " + it.Workspace + ")"
+			text = quoted(it.Text) + " in " + quoted(it.Workspace)
+		default:
+			text = quoted(it.Text)
 		}
 		if it.Outcome == protocol.ImportAdd {
 			adds++
 			notes = notes || note
 			switch {
 			case note && it.PinnedForMe && preview:
-				status, text = status+" to "+it.Workspace, text+" (was pinned for you)"
+				status, text = status+" to "+quoted(it.Workspace), text+" (was pinned for you)"
 			case note && it.PinnedForMe:
-				status, text = status+" to "+it.Workspace, text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
+				status, text = status+" to "+quoted(it.Workspace), text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
 			case note:
-				status += " to " + it.Workspace
+				status += " to " + quoted(it.Workspace)
 			case !it.Enabled:
 				status += ", turned off"
 			}
 		}
-		b.WriteString(strings.TrimRight(fmt.Sprintf("%-14s %-34s %s", it.Item, visible(status), visible(text)), " ") + "\n")
+		if text == "" {
+			_, _ = fmt.Fprintf(&b, "%-14s %s\n", it.Item, status)
+		} else {
+			_, _ = fmt.Fprintf(&b, "%-14s %-34s %s\n", it.Item, status, text)
+		}
 	}
 	for _, s := range res.LeftAlone {
-		_, _ = fmt.Fprintf(&b, "%-14s %s: this server does not read this section\n", "left alone", visible(s))
+		_, _ = fmt.Fprintf(&b, "%-14s %s: this server does not read this section\n", "left alone", quoted(s))
 	}
 	if notes && preview {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
 	}
 	return b.String(), adds
+}
+
+// noteKind is a note's kind bare when it is one memory.add takes, and
+// quoted otherwise: the server checks it only for a note it would add.
+func noteKind(kind string) string {
+	switch kind {
+	case protocol.MemoryKindDecision, protocol.MemoryKindConvention, protocol.MemoryKindGotcha, protocol.MemoryKindPreference:
+		return kind
+	}
+	return quoted(kind)
+}
+
+// quoted is s as one field: visible, with each " escaped, between quotes.
+func quoted(s string) string {
+	return `"` + strings.ReplaceAll(visible(s), `"`, `\"`) + `"`
 }
 
 // visible renders s one-to-one, so no two texts preview the same: a rune

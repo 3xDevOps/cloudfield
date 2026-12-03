@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,17 +60,17 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := "from: exported 2026-12-03, format 1, sha256 9f2c\n" +
-		"preference 1   would add, turned off              Use British spelling in docs\n" +
-		"preference 2   would skip: already saved          Always open pull requests as drafts\n" +
+		"preference 1   would add, turned off              \"Use British spelling in docs\"\n" +
+		"preference 2   would skip: already saved          \"Always open pull requests as drafts\"\n" +
 		"preference 3   would leave out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         would add to backend               convention (scope member): Use bun in web/.\\u001b[2J \\u202egnp. [files: web/package.json, web/bun.lock] (was pinned for you)\n" +
-		"left alone     recipe: this server does not read this section\n" +
+		"note 1         would add to \"backend\"             convention (scope member): \"Use bun in web/.\\u001b[2J \\u202egnp.\" files \"web/package.json\" \"web/bun.lock\" (was pinned for you)\n" +
+		"left alone     \"recipe\": this server does not read this section\n" +
 		"Imported notes are yours, unpinned, and readable by everyone in their workspace.\n"
-	done := "preference 1   added, turned off                  Use British spelling in docs\n" +
-		"preference 2   skipped: already saved             Always open pull requests as drafts\n" +
+	done := "preference 1   added, turned off                  \"Use British spelling in docs\"\n" +
+		"preference 2   skipped: already saved             \"Always open pull requests as drafts\"\n" +
 		"preference 3   left out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         added to backend                   convention (scope member): Use bun in web/.\\u001b[2J \\u202egnp. [files: web/package.json, web/bun.lock]; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n" +
-		"left alone     recipe: this server does not read this section\n"
+		"note 1         added to \"backend\"                 convention (scope member): \"Use bun in web/.\\u001b[2J \\u202egnp.\" files \"web/package.json\" \"web/bun.lock\"; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n" +
+		"left alone     \"recipe\": this server does not read this section\n"
 	if out != preview+done || len(calls) != 3 || !calls[1] || calls[2] {
 		t.Fatalf("output =\n%s\nwant\n%s\ncalls %v", out, preview+done, calls)
 	}
@@ -181,5 +182,57 @@ func TestImportTakesTheFileAnywhere(t *testing.T) {
 	}
 	if err := runImport([]string{"--only", "notes", file, file, "--yes"}); err == nil || err.Error() != "usage: "+importUsage {
 		t.Errorf("import with two files = %v, want the usage line", err)
+	}
+}
+
+// Every value from the file is a quoted field, so no text, cited file or
+// workspace name can pass for another field and two different items
+// never print the same line.
+func TestImportPreviewLinesAreOneToOne(t *testing.T) {
+	add := protocol.ImportAdd
+	pref := func(text, workspace string) protocol.MemberImportItem {
+		return protocol.MemberImportItem{Item: "preference 1", Text: text, Workspace: workspace, Enabled: true, Outcome: add}
+	}
+	note := func(text, workspace string, files ...string) protocol.MemberImportItem {
+		return protocol.MemberImportItem{Item: "note 1", Text: text, Kind: protocol.MemoryKindConvention, Workspace: workspace, Files: files, Outcome: add}
+	}
+	line := func(it protocol.MemberImportItem) string {
+		out, _ := renderImport(protocol.MemberImportResult{Items: []protocol.MemberImportItem{it}}, true)
+		return strings.SplitN(out, "\n", 2)[0]
+	}
+	for _, pair := range [][2]protocol.MemberImportItem{
+		{pref("Use British spelling in docs", "backend"), pref("Use British spelling in docs (in backend)", "")},
+		{note("Use bun", "web", "web/package.json", "web/bun.lock"), note("Use bun [files: web/package.json, web/bun.lock]", "web")},
+		{note("Use bun", "web", "web/package.json", "web/bun.lock"), note("Use bun", "web", "web/package.json, web/bun.lock")},
+		{note("Use bun [files: web/package.json, web/bun.lock]", "web"), note("Use bun", "web", "web/package.json, web/bun.lock")},
+		{note("t convention: X", "b"), note("X", "b"+strings.Repeat(" ", 21)+"convention: t")},
+	} {
+		if a, b := line(pair[0]), line(pair[1]); a == b {
+			t.Errorf("two different items print the same line %q", a)
+		}
+	}
+	for _, c := range []struct {
+		it   protocol.MemberImportItem
+		want string
+	}{
+		{pref("Use tabs", "api"), `preference 1   would add                          "Use tabs" in "api"`},
+		{note("Use bun", "backend", "web/package.json", "web/bun.lock"), `note 1         would add to "backend"             convention: "Use bun" files "web/package.json" "web/bun.lock"`},
+		{note(`say "hi" \o/`, `a"b`), `note 1         would add to "a\"b"                convention: "say \"hi\" \\o/"`},
+	} {
+		if got := line(c.it); got != c.want {
+			t.Errorf("line =\n%s\nwant\n%s", got, c.want)
+		}
+	}
+}
+
+// A reason is server text, shown with its controls escaped and its
+// backslashes doubled, since one reason names a file's workspace unquoted.
+func TestImportPreviewShowsReasonsVisibly(t *testing.T) {
+	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
+		{Item: "note 1", Text: "Use bun", Kind: protocol.MemoryKindConvention, Outcome: protocol.ImportLeave, Reason: fmt.Sprintf("no workspace named %q that you reach", `a\b`)},
+	}}
+	want := `note 1         would leave out: no workspace named "a\\\\b" that you reach convention: "Use bun"` + "\n"
+	if got, _ := renderImport(res, true); got != want {
+		t.Errorf("preview =\n%s\nwant\n%s", got, want)
 	}
 }

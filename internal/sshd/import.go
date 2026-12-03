@@ -268,7 +268,8 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 	planned := map[key]bool{}
 	items := make([]protocol.MemberImportItem, 0, len(list))
 	for i, n := range list {
-		it := protocol.MemberImportItem{Item: fmt.Sprintf("note %d", i+1), Text: n.Text, Kind: n.Kind, Scope: n.Scope, Files: n.Files, PinnedForMe: n.PinnedForMe}
+		text := strings.TrimSpace(n.Text)
+		it := protocol.MemberImportItem{Item: fmt.Sprintf("note %d", i+1), Text: text, Kind: n.Kind, Scope: n.Scope, Files: n.Files, PinnedForMe: n.PinnedForMe}
 		var id domain.WorkspaceID
 		var miss string
 		it.Workspace, id, miss = workspace(n.Workspace)
@@ -282,8 +283,8 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 			items = append(items, it)
 			continue
 		}
-		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: n.Text, Files: n.Files})
-		k := key{id, store.MemoryHash(n.Text)}
+		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: text, Files: n.Files})
+		k := key{id, store.MemoryHash(text)}
 		switch {
 		case err != nil:
 			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message
