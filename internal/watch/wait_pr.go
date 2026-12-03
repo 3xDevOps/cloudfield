@@ -183,6 +183,22 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 		if named && onBound {
 			r.observation = headSeen
 		}
+		// GitHub still computing keeps when the head was first read as
+		// conflicting; any other answer, or a new head, starts it over.
+		conflict := snap.Mergeable != nil && !*snap.Mergeable && snap.MergeableState == "dirty"
+		if last := lastObserved(w); last.HeadSHA == snap.HeadSHA && (conflict || snap.Mergeable == nil) {
+			r.observed.ConflictSince = last.ConflictSince
+		}
+		if conflict && r.observed.ConflictSince == "" {
+			r.observed.ConflictSince = now.UTC().Format(time.RFC3339)
+		}
+		since, sinceErr := time.Parse(time.RFC3339, r.observed.ConflictSince)
+		stuck := conflict && sinceErr == nil && snap.State == "open" && checks.Passed+checks.Failed+checks.Cancelled+checks.Pending == 0 &&
+			(checks.All == nil || checks.All.Pending == 0)
+		conflicting := ""
+		if stuck {
+			conflicting = "; " + ref + " read as conflicting with its base branch since " + r.observed.ConflictSince + ", and GitHub starts no pull_request workflow while it conflicts"
+		}
 		switch {
 		case named && !onBound && (w.Observation == headSeen || now.Sub(w.CreatedAt) > namedHeadGrace):
 			r.done, r.outcome, r.observation = true, "superseded", "superseded:"+snap.HeadSHA
@@ -199,12 +215,26 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			r.done, r.outcome, r.summary = true, "cancelled", counts+on
 		case final:
 			r.done, r.outcome, r.summary = true, "passed", counts+on
+		case stuck && !snap.Reused && now.Sub(since) >= conflictGrace:
+			r.done, r.outcome, r.observation = true, "conflicting", "conflicting:"+snap.HeadSHA
+			r.summary = "no checks on head commit " + short(snap.HeadSHA) + conflicting
+			if len(checks.Missing) > 0 {
+				r.summary = counts + on + "; required checks not reported" + conflicting
+				r.detail = "required checks not reported: " + names(checks.Missing)
+			}
 		case len(checks.Missing) > 0:
-			r.summary = counts + on + "; required checks not reported: " + names(checks.Missing)
+			r.summary = counts + on + "; required checks not reported: " + names(checks.Missing) + conflicting
 		case checks.Passed+checks.Failed+checks.Cancelled+checks.Pending == 0:
-			r.summary = "no checks on head commit " + short(snap.HeadSHA) + " yet"
+			r.summary = "no checks on head commit " + short(snap.HeadSHA) + " yet" + conflicting
 		default:
 			r.summary = counts + on
+		}
+		if stuck && !r.done {
+			due := since.Add(conflictGrace)
+			if snap.Reused && due.Before(now.Add(prReuse)) {
+				due = now.Add(prReuse)
+			}
+			r.next = minTime(r.next, due)
 		}
 		if r.done && !named {
 			r.head = snap.HeadSHA
@@ -254,6 +284,11 @@ const (
 	headSeen       = "head-seen"
 	namedHeadGrace = 5 * time.Minute
 )
+
+// conflictGrace is how long a head with no check must read as conflicting
+// before a checks wait resolves: GitHub starts no pull_request workflow
+// for it, though pull_request_target workflows and apps still may.
+const conflictGrace = 5 * time.Minute
 
 // queueSettle is how long a merge queue removal must stand before it
 // resolves a merged wait: people dequeue and requeue within seconds to
@@ -356,6 +391,8 @@ func nextStep(w *store.RunWait) string {
 		return "open the link to read the failing checks, fix them and push, then wait on the checks of the new head"
 	case "superseded":
 		return "a newer commit replaced the one you named; wait on its checks if it is yours, or find out who pushed it"
+	case "conflicting":
+		return "the pull request conflicts with its base branch, so GitHub starts no pull_request workflow for this commit; merge the base branch into it, push, then wait on the checks of the new head"
 	}
 	return "the checks were cancelled; rerun them or push again, then wait on the checks again"
 }
