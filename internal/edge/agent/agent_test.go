@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -641,8 +642,34 @@ func TestReconnectsAfterEdgeDropsAndOnDrain(t *testing.T) {
 	edge.nextControl(t)
 }
 
+// drainWaits records the server's log until the test ends and returns a
+// function that reads the waits the server logged after drains, in order.
+// Tests check those rather than the time to the redial, which also holds
+// the server's synced writes of its state files.
+func drainWaits(t *testing.T) func() []time.Duration {
+	t.Helper()
+	logs := recordLogs(t)
+	return func() []time.Duration {
+		logs.mu.Lock()
+		msgs := slices.Clone(logs.msgs)
+		logs.mu.Unlock()
+		var waits []time.Duration
+		for _, m := range msgs {
+			if s, ok := strings.CutPrefix(m, "edge: edge is restarting (drain); reconnecting in "); ok {
+				wait, err := time.ParseDuration(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waits = append(waits, wait)
+			}
+		}
+		return waits
+	}
+}
+
 // A drain's hint lengthens the wait past the backoff.
 func TestDrainHintSetsTheRedial(t *testing.T) {
+	waits := drainWaits(t)
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
 	a.maxBackoff = time.Minute
@@ -650,8 +677,9 @@ func TestDrainHintSetsTheRedial(t *testing.T) {
 	edge.nextControl(t).send(edgeproto.Drain{RetryAfterMS: 300, JitterMS: 100})
 	sent := time.Now()
 	edge.nextControl(t)
-	if took := time.Since(sent); took < 300*time.Millisecond || took >= time.Second {
-		t.Fatalf("redialed %s after a drain asking for 300ms plus up to 100ms", took)
+	took, w := time.Since(sent), waits()
+	if took < 300*time.Millisecond || len(w) != 1 || w[0] < 300*time.Millisecond || w[0] > 400*time.Millisecond {
+		t.Fatalf("redialed %s, waiting %v, after a drain asking for 300ms plus up to 100ms", took, w)
 	}
 }
 
@@ -659,18 +687,23 @@ func TestDrainHintSetsTheRedial(t *testing.T) {
 // of range is clamped to the longest instead of failing the message or
 // parking the server.
 func TestDrainHintIsBounded(t *testing.T) {
+	waits := drainWaits(t)
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
 	a.minBackoff, a.maxBackoff = 300*time.Millisecond, 600*time.Millisecond
 	run(t, a)
-	for _, d := range []edgeproto.Drain{{JitterMS: 1}, {RetryAfterMS: math.MaxInt64, JitterMS: -1}} {
+	drains := []edgeproto.Drain{{JitterMS: 1}, {RetryAfterMS: math.MaxInt64, JitterMS: -1}}
+	for _, d := range drains {
 		edge.nextControl(t).send(d)
 		sent := time.Now()
 		ec := edge.nextControl(t)
-		if took := time.Since(sent); took < a.minBackoff || took >= a.maxBackoff+a.minBackoff+500*time.Millisecond {
-			t.Fatalf("redialed %s after %+v, want within [%s, %s]", took, d, a.minBackoff, a.maxBackoff+a.minBackoff)
+		if took := time.Since(sent); took < a.minBackoff {
+			t.Fatalf("redialed %s after %+v, want %s at least", took, d, a.minBackoff)
 		}
 		_ = ec.c.CloseNow()
+	}
+	if w := waits(); len(w) != len(drains) || w[0] < a.minBackoff || w[0] > a.maxBackoff || w[1] != a.maxBackoff {
+		t.Fatalf("waited %v after %+v, want one within [%s, %s], then %s", w, drains, a.minBackoff, a.maxBackoff, a.maxBackoff)
 	}
 }
 
@@ -733,14 +766,11 @@ func TestRunSurvivesEdgeOutage(t *testing.T) {
 	_ = l.Close()
 	a := newAgent(t, down, t.TempDir(), newFakeSSH())
 	_, done := run(t, a)
+	waitStatus(t, a.state, func(st Status) bool { return !st.Connected && st.Error != "" })
 	select {
 	case <-done:
 		t.Fatal("Run returned while the edge was down")
 	case <-time.After(300 * time.Millisecond):
-	}
-	st, ok, err := a.state.Status()
-	if err != nil || !ok || st.Connected || st.Error == "" {
-		t.Errorf("status %+v, %v, %v; want the dial error", st, ok, err)
 	}
 }
 

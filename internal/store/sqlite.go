@@ -622,12 +622,16 @@ func insertMember(ctx context.Context, q execer, m *domain.Member) error {
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", err)
 	}
-	if _, err := q.ExecContext(ctx,
+	err = notFoundOnZeroRows(q.ExecContext(ctx,
 		`INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at, image, git_name, git_email)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE ?3 = '' OR `+keyFree("members", "?3"),
 		id, m.DisplayName, key, m.TailnetLogin, m.Pending, m.Color, m.Role, createdAt, m.Image,
 		m.GitName, m.GitEmail,
-	); err != nil {
+	))
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("store: create member: %w", ErrKeyHeld)
+	}
+	if err != nil {
 		return fmt.Errorf("store: create member: %w", mapConstraint(err, ErrNotFound))
 	}
 	m.ID, m.PublicKey, m.CreatedAt = domain.MemberID(id), key, ts
@@ -804,11 +808,21 @@ func (d *DB) UpdateMember(ctx context.Context, m *domain.Member) error {
 	if err != nil {
 		return err
 	}
+	// A key the member already has is not checked again.
 	err = notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE members SET display_name = ?, public_key = ?, tailnet_login = ?, pending = ?,
-		 color = ?, role = ?
-		 WHERE id = ?`,
+		`UPDATE members SET display_name = ?1, public_key = ?2, tailnet_login = ?3, pending = ?4,
+		 color = ?5, role = ?6
+		 WHERE id = ?7 AND (?2 = '' OR public_key = ?2 OR `+keyFree("members", "?2")+`)`,
 		m.DisplayName, key, m.TailnetLogin, m.Pending, m.Color, m.Role, m.ID))
+	if errors.Is(err, ErrNotFound) {
+		var exists bool
+		if qerr := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE id = ?)`, m.ID).Scan(&exists); qerr != nil {
+			return fmt.Errorf("store: update member: %w", qerr)
+		}
+		if exists {
+			return fmt.Errorf("store: update member: %w", ErrKeyHeld)
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			err = fmt.Errorf("store: update member: %w", mapConstraint(err, ErrNotFound))

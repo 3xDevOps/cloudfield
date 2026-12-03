@@ -1,0 +1,80 @@
+== before 1796267064.894999359
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                           ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                           Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                           ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                           run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                           run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                           ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                           Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                           ticks 60                                                      ticks 60
+== frozen+25 1796267093.448512186
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                           ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                           Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                           ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                           run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                           run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                           ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                           Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                           ticks 60                                                      ticks 60
+== before-thaw 1796267098.656501610
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                           ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                           Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                           ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                           run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                           run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                           ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                           Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                           ticks 60                                                      ticks 60
+== thaw+few 1796267102.594976336
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP                            TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                  ticks.log with admin; +2 sessions  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                  ticks.log with admin; +2 sessions  run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                                                     run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                                                     ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                                                     Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                                                     ticks 60                                                      ticks 60
+== thaw+30 1796267131.317302369
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP                            TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                  ticks.log with admin; +2 sessions  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                  ticks.log with admin; +2 sessions  run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                                                     run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                                                     ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                                                     Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                                                     ticks 60                                                      ticks 60
+== thaw+60 1796267165.047848819
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP                            TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                  ticks.log with admin; +2 sessions  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                  ticks.log with admin; +2 sessions  run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                                                     run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                                                     ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                                                     Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                                                     ticks 60                                                      ticks 60
+== thaw+100 1796267207.940890959
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP                            TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-svetb35se6  Working    claude  enhanced    admin   admin                  ticks.log with admin; +2 sessions  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Working    fake    background  admin   admin                  ticks.log with admin; +2 sessions  ticks 150                                                     ticks 150
+run-cpb2t9cscw  Working    codex   background  admin   admin                  ticks.log with admin; +2 sessions  run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-392m7h9rwr  Closed     codex   background  admin   admin                                                     run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                                                     ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                                                     Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                                                     ticks 60                                                      ticks 60
+== thaw+170 1796267278.141043727
+ID              STATUS     AGENT   MODE        MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP                            TITLE                                                         TASK
+run-hgv1ya54cs  Working    fake    standard    admin   admin                  ticks.log with admin; +1 sessions  ticks 150                                                     ticks 150
+run-svetb35se6  Waiting    claude  enhanced    admin   admin                  ticks.log with admin; +1 sessions  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 150"
+run-cpb2t9cscw  Working    codex   background  admin   admin                  ticks.log with admin; +1 sessions  run sh /workspace/agent.sh "ticks 150"                        run sh /workspace/agent.sh "ticks 150"
+run-nb046zdy1e  Completed  fake    background  admin   admin                                                     ticks 150                                                     ticks 150
+run-392m7h9rwr  Closed     codex   background  admin   admin                                                     run sh /workspace/agent.sh "ticks 40"                         run sh /workspace/agent.sh "ticks 40"
+run-ap3bj0g8q3  Closed     fake    standard    admin   admin                                                     ticks 120                                                     ticks 120
+run-gjkn7kxd2a  Closed     claude  enhanced    admin   admin                                                     Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 120"
+run-qc5bwb3y65  Completed  fake    background  admin   admin                                                     ticks 60                                                      ticks 60

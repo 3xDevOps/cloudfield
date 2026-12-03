@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -534,13 +535,27 @@ func (r *records) noticeLines() []string {
 	return lines
 }
 
+// recordLogs sends the slog output to a records until the test ends.
+// slog.SetDefault also points the log package at the new handler, and
+// setting the old default back does not undo that, so the cleanup puts
+// log's writer and flags back too.
+func recordLogs(t *testing.T) *records {
+	t.Helper()
+	logs := &records{}
+	prev, w, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(logs))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(w)
+		log.SetFlags(flags)
+	})
+	return logs
+}
+
 // Each connect logs one warning when the edge's verified notices name the
 // server's own address, and none otherwise.
 func TestConnectWarnsOfARetiringAddress(t *testing.T) {
-	logs := &records{}
-	prev := slog.Default()
-	slog.SetDefault(slog.New(logs))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := recordLogs(t)
 	edge := newFakeEdge(t)
 	cfg := Config{EdgeURL: edge.srv.URL, DataDir: t.TempDir(), SSH: newFakeSSH(), HostKey: newHostKey(t)}
 	connect := func(list edgeproto.Notices) []string {

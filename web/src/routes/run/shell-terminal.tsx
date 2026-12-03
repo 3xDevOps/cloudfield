@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Ellipsis } from '@/components/icons'
-import { TerminalPane } from '@/components/terminal-pane'
+import { TerminalPane, TerminalSpinner } from '@/components/terminal-pane'
 import { type XtermController, useXterm } from '@/components/xterm-host'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -646,7 +646,9 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
           attachedIdentity.tab === activeTab &&
           activeTab !== null
         }
-      />
+      >
+        {controller.held && <TerminalSpinner label="Loading the latest state" />}
+      </TerminalPane>
       <Dialog open={confirmingTake} onOpenChange={setConfirmingTake}>
         <DialogContent onCloseAutoFocus={(event) => {
           event.preventDefault()

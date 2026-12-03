@@ -232,30 +232,39 @@ func TestHTTPRelayRefusedUnderAnHTTPSEdge(t *testing.T) {
 }
 
 // TestCarriedReconciles drops the control connection of a server that
-// holds two connections at a regional relay: both stay open. The edge's
-// Carried on the next control connection lists one of them and one the
-// server does not hold: the server closes the one not listed, reports
-// both that one and the unknown one closed, and keeps the listed one past
-// the grace.
+// holds two connections at a regional relay: both stay open, and the grace
+// starts. The edge's Carried on the next control connection lists one of
+// them and one the server does not hold: the server ends the grace, closes
+// the one not listed, reports both that one and the unknown one closed,
+// and keeps the listed one.
 func TestCarriedReconciles(t *testing.T) {
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
-	a.carriedGrace = 500 * time.Millisecond
 	run(t, a)
 	ec := edge.nextControl(t)
 	_, origin := newRegional(t, edge, nil)
 	kept, keptConn := edge.relayed(t, ec, a, origin)
 	dropped, droppedConn := edge.relayed(t, ec, a, origin)
+	grace := func() *time.Timer {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.grace
+	}
 
 	_ = ec.c.CloseNow()
 	ec = edge.nextControl(t)
+	if grace() == nil {
+		t.Fatal("no grace started when the control connection ended")
+	}
 	echo(t, keptConn)
 	echo(t, droppedConn)
 	unknown := edgeproto.NewConnID()
 	ec.send(edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: kept}, {ConnID: unknown}}})
 	wantClosed(t, "a connection the edge does not list", droppedConn)
 	closedConns(t, ec, dropped, unknown)
-	time.Sleep(2 * a.carriedGrace)
+	if grace() != nil {
+		t.Fatal("the grace still runs after the edge's Carried")
+	}
 	echo(t, keptConn)
 }
 
@@ -289,7 +298,8 @@ func TestCarriedEndsAGraceThatFired(t *testing.T) {
 // TestRelayedConnectionsCloseWithoutCarried drops the control connection
 // of a server that holds a connection at a regional relay, and enrolls it
 // again at an edge that sends no Carried: the server closes the
-// connection once the grace is over, counted from the first drop.
+// connection once the grace is over, counted from the first drop, and
+// answers a later Carried that lists it with its end.
 func TestRelayedConnectionsCloseWithoutCarried(t *testing.T) {
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
@@ -302,13 +312,18 @@ func TestRelayedConnectionsCloseWithoutCarried(t *testing.T) {
 	start := time.Now()
 	_ = ec.c.CloseNow()
 	ec = edge.nextControl(t)
-	echo(t, c)
+	// With the drops half a grace apart at least, a grace counted from the
+	// second ends well after one counted from the first.
+	time.Sleep(a.carriedGrace / 2)
+	second := time.Now()
 	_ = ec.c.CloseNow()
-	ec = edge.nextControl(t)
 	wantClosed(t, "a connection no Carried kept", c)
-	if took := time.Since(start); took < a.carriedGrace || took > 3*a.carriedGrace {
-		t.Fatalf("closed %s after the control connection ended, want about %s", took, a.carriedGrace)
+	if first, last := time.Since(start), time.Since(second); first < a.carriedGrace || last >= a.carriedGrace {
+		t.Fatalf("closed %s after the first control connection ended and %s after the second, want %s after the first",
+			first, last, a.carriedGrace)
 	}
+	ec = edge.nextControl(t)
+	ec.send(edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: connID}}})
 	closedConns(t, ec, connID)
 }
 

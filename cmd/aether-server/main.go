@@ -481,10 +481,20 @@ func serve(args []string) error {
 		})
 		defer timer.Stop()
 	}
-	// Under its unit, before any VM starts. Files that cannot be installed
-	// fail an update's trial, which rolls back to the binary whose files
-	// are still in place; on any other start the server keeps serving.
+	// Under its unit, before any VM starts. A data directory session VMs
+	// cannot use, or files that cannot be installed, fail an update's
+	// trial, which rolls back to the binary whose files are still in
+	// place; on any other start the server keeps serving. The runtime
+	// checks the data directory again before each new VM.
 	if *o.sessionRuntime == server.SessionRuntimeVM && os.Getenv("INVOCATION_ID") != "" {
+		if vmHostSupported() == nil {
+			if err = serversetup.CheckReflink(*o.dataDir); err != nil && !deadline.IsZero() {
+				return trial.Fail(errors.Join(err, srv.Close()))
+			}
+			if err != nil {
+				slog.Error("session VMs: no new VM starts while the data directory fails this check", "error", err)
+			}
+		}
 		if _, nerr := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); nerr != nil {
 			slog.Error("session VMs: the next package upgrade may restart every running VM; `sudo cloudfield-server vm install` retries", "error", nerr)
 		}
