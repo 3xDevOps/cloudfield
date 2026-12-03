@@ -149,7 +149,7 @@ function Machine({ title, result: r, readAt, failed, reading, refresh, live }: {
       <SettingRow
         label="Can a session launch now?"
         help={live
-          ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs: starts under way need more, and the server can free room for one.</>
+          ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs, and the server can free room for one.</>
           : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
         control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
       >
@@ -200,11 +200,17 @@ function refusalNow(r: ServerCapacity): string | null {
   const short: string[] = []
   if (!r.memory_error && r.memory_available_bytes < r.memory_floor_bytes + r.start_memory_bytes) short.push('memory is under the launch line')
   if (r.server_stall !== undefined && r.server_stall >= r.server_stall_limit) short.push("the server's memory stall is at its limit")
-  for (const d of r.disks) if (d.free_bytes < d.reserve_bytes + r.start_disk_bytes) short.push(`${d.name} is under the launch line`)
-  if (unmeasured.length === 0 && short.length === 0 && !r.disk_error) return null
+  const held: string[] = []
+  for (const d of r.disks) {
+    if (d.free_bytes < d.reserve_bytes + r.start_disk_bytes) short.push(`${d.name} is under the launch line`)
+    else if (d.free_bytes < d.reserve_bytes + (d.booked_bytes ?? 0) + r.start_disk_bytes) held.push(`${d.name} is under the launch line only because of what writes under way have booked`)
+  }
+  if (unmeasured.length === 0 && short.length === 0 && held.length === 0 && !r.disk_error) return null
   const lead = [unmeasured.length && `${joinWords(unmeasured)} could not be measured`, r.disk_error && r.disk_unchecked && 'the container or VM runtime could not be asked'].filter(Boolean).join(', and ')
-  const why = [lead, joinWords(short)].filter(Boolean).join(', and ')
-  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`
+  const why = [lead, joinWords([...short, ...held])].filter(Boolean).join(', and ')
+  // A booking ends with its bytes written, so the room it held is back only as far as the write took less.
+  const wait = lead === '' && short.length === 0 ? ' Launch again once they end; what they write may still leave too little free, and this page then says how much.' : ''
+  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.${wait}`
 }
 
 function joinWords(words: string[]): string {
@@ -265,14 +271,17 @@ function StallRow({ r }: { r: ServerCapacity }) {
 }
 
 function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) {
-  const fits = d.free_bytes >= d.reserve_bytes + need
+  const band = d.save_band_bytes ?? 0
+  const booked = d.booked_bytes ?? 0
+  const fits = d.free_bytes >= d.reserve_bytes + booked + need
+  const lacking = d.reserve_bytes + need - d.free_bytes
   return (
     <SettingRow
       label={`Disk: ${d.name}`}
-      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.`}
+      help={`${gib(d.free_bytes)} free of ${gib(d.total_bytes)}.${band > 0 ? ` ${gib(d.reserve_bytes)} is kept free: the ${gib(d.reserve_bytes - band)} reserve and ${gib(band)} for saving session VM memory to disk.` : ''}${booked > 0 ? ` ${gib(booked)} is booked by the server's writes under way, such as a session that is starting, which raises the line until they end.` : ''}${lacking > 0 ? ` Free at least ${gib(lacking)}: delete sessions you no longer need, or an admin frees retained sandboxes in Settings › Server, the Retained sandboxes row.` : ''}`}
       control={<Badge tone={fits ? 'done' : 'failed'}>{fits ? 'Launch fits' : 'Launch refused'}</Badge>}
     >
-      <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} need={need} />
+      <Room label={`${d.name} free`} free={d.free_bytes} total={d.total_bytes} keep={d.reserve_bytes} booked={booked} need={need} />
     </SettingRow>
   )
 }

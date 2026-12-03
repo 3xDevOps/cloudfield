@@ -156,6 +156,8 @@ func (f *fakeImages) LookupBase(ref string) (vmimage.Base, error) {
 	return vmimage.Base{}, fmt.Errorf("image %s: %w", ref, runtime.ErrNotFound)
 }
 
+func (f *fakeImages) BookSave(vmimage.Disk, vmimage.Base) (func(), error) { return func() {}, nil }
+
 func (f *fakeImages) SaveBase(_ context.Context, disk vmimage.Disk, base vmimage.Base, ref string, labels map[string]string) (vmimage.Base, error) {
 	data, err := os.ReadFile(disk.Path)
 	if err != nil {

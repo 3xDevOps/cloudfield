@@ -647,7 +647,7 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 			after = s.cfg.VMSleepAfter
 		}
 		sleeps := enhanced || saving && e.launchMode == domain.LaunchTUI
-		if after <= 0 || !sleeps || e.sleeping || !e.asleepSince.IsZero() || e.containerID == "" || now.Sub(e.saveFailedAt) < after {
+		if after <= 0 || !sleeps || e.sleeping || !e.asleepSince.IsZero() || e.containerID == "" || now.Sub(e.saveFailedAt) < after || now.Sub(e.saveRefusedAt) < min(after, saveRefusedRetry) {
 			continue
 		}
 		c := candidate{e: e, after: after, saving: saving, enhanced: enhanced}
