@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -47,7 +50,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	h := &harness{t: t, images: &fakeImages{}, guests: map[string]*fakeHelper{}}
-	h.units = &fakeUnits{t: t, active: map[string]*fakeVMM{}, cgroups: t.TempDir()}
+	h.units = &fakeUnits{t: t, active: map[string]*fakeVMM{}, cgroups: t.TempDir(), proc: t.TempDir()}
 	h.engine = h.newEngine(dir)
 	t.Cleanup(h.units.stopAll)
 	return h
@@ -55,12 +58,12 @@ func newHarness(t *testing.T) *harness {
 
 // newEngine is a second engine process over the same data directory.
 func (h *harness) newEngine(dir string) *engine {
-	cfg := Config{DataDir: dir, Images: h.images, Monitor: []string{"/srv/aether-server", MonitorCommand}, Helper: "/srv/aether-server", ProgramUnit: localBinProgram}
+	cfg := Config{DataDir: dir, Images: h.images, Monitor: []string{"/srv/aether-server", MonitorCommand}, Helper: "/srv/aether-server", ProgramUnit: localBinProgram, HostCheck: func() error { return nil }}
 	e := newEngine(cfg, h.units, func(vsock string) (helper, error) {
 		return h.guest(filepath.Base(filepath.Dir(vsock))), nil
 	})
 	e.run = func(context.Context, string, ...string) error { return nil }
-	e.cgroupRoot, e.reportPoll = h.units.cgroups, time.Millisecond
+	e.cgroupRoot, e.procRoot, e.reportPoll = h.units.cgroups, h.units.proc, time.Millisecond
 	e.listenDNS = func() (*dnsRelay, error) {
 		r, err := listenDNS(netip.MustParseAddr("127.0.0.1"), netip.MustParsePrefix("127.0.0.0/8"), func() []netip.AddrPort { return nil })
 		if err == nil {
@@ -295,9 +298,19 @@ type fakeUnits struct {
 	rebootOnResume bool
 	resumeWrites   string
 	// cgroups is the cgroup root, which holds a memory.current, a
-	// memory.stat, a cgroup.freeze and a memory.max for each running unit.
-	cgroups string
+	// memory.stat, a cgroup.freeze, a memory.max and a cgroup.procs for
+	// each running unit. proc is /proc, with the stat and maps of each
+	// unit's Cloud Hypervisor: a booted one maps shared memory, a restored
+	// one the memory file of the state it restored, privately, unless
+	// restoreCopies has it copy the memory as a restore that fell back does.
+	cgroups, proc string
+	restoreCopies bool
+	pids          int
 }
+
+// fakeRAM is the guest memory every fake snapshot saves: one range that
+// starts at guest address 0.
+const fakeRAM = 16 * frameSize
 
 func (u *fakeUnits) cgroup(name string) string {
 	return filepath.Join(u.cgroups, runtime.SessionSlice, name)
@@ -358,6 +371,10 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 		}
 	}
 	vmm, err := startVMM(socket, l.Args, func() { go func() { _ = u.Stop(context.Background(), name) }() })
+	if err == nil {
+		u.pids++
+		err = u.writeProc(name, fakeMonitorPID+u.pids, l.Args)
+	}
 	if vmm != nil {
 		vmm.failResume, vmm.refuseResumes, vmm.rebootOnResume, vmm.resumeWrites = u.failResume, u.refuseResumes, u.rebootOnResume, u.resumeWrites
 	}
@@ -366,6 +383,35 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 	}
 	u.active[name] = vmm
 	return nil
+}
+
+// fakeMonitorPID is the main process of every fake unit.
+const fakeMonitorPID = 4242
+
+// writeProc writes what the kernel shows of the Cloud Hypervisor, pid, that
+// a unit's monitor started.
+func (u *fakeUnits) writeProc(name string, pid int, args []string) error {
+	child := strconv.Itoa(pid)
+	guestRAM := "7f0000000000-7f0000010000 rw-s 00000000 00:01 49 /memfd:ch_ram (deleted)\n"
+	for i, arg := range args {
+		if arg != "--restore" || u.restoreCopies {
+			continue
+		}
+		dir, _, _ := strings.Cut(strings.TrimPrefix(args[i+1], "source_url=file://"), ",")
+		var st unix.Stat_t
+		if err := unix.Stat(filepath.Join(dir, memoryFile), &st); err != nil {
+			return err
+		}
+		guestRAM = fmt.Sprintf("7f0000000000-%x rw-p 00000000 %02x:%02x %d %s\n", 0x7f0000000000+st.Size, unix.Major(st.Dev), unix.Minor(st.Dev), st.Ino, filepath.Join(dir, memoryFile))
+	}
+	if err := os.MkdirAll(filepath.Join(u.proc, child), 0o755); err != nil {
+		return err
+	}
+	return errors.Join(
+		os.WriteFile(filepath.Join(u.cgroup(name), "cgroup.procs"), fmt.Appendf(nil, "%d\n%s\n", fakeMonitorPID, child), 0o644),
+		os.WriteFile(filepath.Join(u.proc, child, "stat"), fmt.Appendf(nil, "%s (%s) S %d %d\n", child, hypervisorComm, fakeMonitorPID, fakeMonitorPID), 0o644),
+		os.WriteFile(filepath.Join(u.proc, child, "maps"), []byte("5d0000000000-5d0000001000 r-xp 00000000 fd:01 7 /usr/local/bin/cloud-hypervisor\n"+guestRAM), 0o644),
+	)
 }
 
 func (u *fakeUnits) Stop(_ context.Context, name string) error {
@@ -401,7 +447,7 @@ func (u *fakeUnits) State(_ context.Context, name string) (unitState, error) {
 		return unitState{}, u.stateErr
 	}
 	if u.active[name] != nil {
-		return unitState{Active: true, MainPID: 4242}, nil
+		return unitState{Active: true, MainPID: fakeMonitorPID}, nil
 	}
 	return unitState{}, nil
 }
@@ -517,10 +563,14 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 			}
 			_ = json.Unmarshal(body, &req)
 			dir := strings.TrimPrefix(req.Destination, "file://")
-			_ = os.WriteFile(filepath.Join(dir, "state.json"), []byte("{}"), 0o600)
+			ranges := fmt.Sprintf(`{"memory_ranges":{"data":[{"gpa":0,"length":%d}]},"boot_ram":%d}`, fakeRAM, fakeRAM)
+			_ = os.WriteFile(filepath.Join(dir, "state.json"), fmt.Appendf(nil, `{"snapshots":{"memory-manager":{"snapshots":{},"snapshot_data":{"state":%q}}}}`, ranges), 0o600)
+			_ = os.WriteFile(filepath.Join(dir, memoryFile), bytes.Repeat([]byte{0xa5}, fakeRAM), 0o600)
 			disk := filepath.Join(filepath.Dir(dir), "fake-root.img")
 			_ = os.WriteFile(disk, nil, 0o600)
-			_ = os.WriteFile(filepath.Join(dir, "config.json"), fmt.Appendf(nil, `{"disks":[{"path":%q}]}`, disk), 0o600)
+			// As Cloud Hypervisor does, a restored VM saves the memory
+			// setting it was restored with.
+			_ = os.WriteFile(filepath.Join(dir, "config.json"), fmt.Appendf(nil, `{"disks":[{"path":%q}],"memory":{"size":%d,"shared":%t,"thp":true}}`, disk, fakeRAM, !v.restored), 0o600)
 		case "vm.counters":
 			_ = json.NewEncoder(w).Encode(map[string]map[string]any{
 				"net0": {"device_type": "net", "rx_bytes": 10, "tx_bytes": 20},
@@ -574,6 +624,10 @@ type fakeHelper struct {
 	syncs     int
 	// onSync, when set, runs during each Sync.
 	onSync func()
+	// free is what a Sync asked for the free frames returns, and asked the
+	// size of the list the last Sync allowed for.
+	free  guest.FreeFrames
+	asked int
 	// cacheUse and cacheUseErr are what CacheUse answers.
 	cacheUse    guest.CacheUse
 	cacheUseErr error
@@ -721,18 +775,23 @@ func (g *fakeHelper) PowerOff(ctx context.Context) error {
 	return g.units.Stop(ctx, unitName(g.key))
 }
 
-func (g *fakeHelper) Sync(context.Context) error {
+// Sync returns the free frames the test set, when asked for them.
+func (g *fakeHelper) Sync(_ context.Context, frameBytes int) (guest.FreeFrames, error) {
 	if g.unresponsive {
-		return context.DeadlineExceeded
+		return guest.FreeFrames{}, context.DeadlineExceeded
 	}
 	g.mu.Lock()
 	g.syncs++
-	onSync := g.onSync
+	g.asked = frameBytes
+	onSync, free := g.onSync, g.free
 	g.mu.Unlock()
 	if onSync != nil {
 		onSync()
 	}
-	return g.syncErr
+	if frameBytes == 0 {
+		free = guest.FreeFrames{}
+	}
+	return free, g.syncErr
 }
 
 func (g *fakeHelper) CacheUse(context.Context) (guest.CacheUse, error) {

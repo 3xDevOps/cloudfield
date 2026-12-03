@@ -44,7 +44,8 @@ type Timing struct {
 // edge after each measurement. Only an edge at an http origin, which is a
 // loopback one, may have this server measure an http relay, so an https
 // edge never makes it send a request in plain HTTP. A relay the server
-// could not attach a connection at is measured no more.
+// could not attach a connection at is left out until the next
+// measurement, which measures it again.
 func (a *Agent) chooseRegional(ctx context.Context, s *session, listed []string) {
 	var relays []string
 	for _, o := range listed {
@@ -57,7 +58,12 @@ func (a *Agent) chooseRegional(ctx context.Context, s *session, listed []string)
 	}
 	var last *Regional
 	for {
-		r := a.measure(ctx, s.edgeKey, s.included(relays))
+		s.homeMu.Lock()
+		s.mu.Lock()
+		s.excluded = nil
+		s.mu.Unlock()
+		s.homeMu.Unlock()
+		r := a.measure(ctx, s.edgeKey, relays)
 		if ctx.Err() != nil {
 			return
 		}
@@ -171,18 +177,10 @@ func secondAnswer(ctx context.Context, url string, check func(body []byte) error
 	return took, nil
 }
 
-// included is relays without those excludeRegional left out.
-func (s *session) included(relays []string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(relays), func(o string) bool {
-		return slices.ContainsFunc(s.excluded, func(t Timing) bool { return t.Origin == o })
-	})
-}
-
 // excludeRegional leaves relay, where attaching a connection failed with
-// cause, out of s's later measurements, shows the failure in the status,
-// and tells the edge at once that this server has no relay.
+// cause, out of s's choice until chooseRegional begins its next
+// measurement, shows the failure in the status, and tells the edge at once
+// that this server has no relay.
 func (s *session) excludeRegional(relay string, cause error) error {
 	s.homeMu.Lock()
 	defer s.homeMu.Unlock()

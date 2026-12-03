@@ -27,8 +27,9 @@ import (
 const Protocol = 2
 
 const (
-	// maxReply bounds every message the helper sends. Read replies, the
-	// largest, carry at most readChunk bytes.
+	// maxReply bounds every message the helper sends but a list of free
+	// frames (Sync). Read replies, the largest, carry at most readChunk
+	// bytes.
 	maxReply = 1 << 20
 	// readChunk and writeChunk bound one Read and one Write call.
 	readChunk  = 64 << 10
@@ -338,15 +339,28 @@ func (c *Client) SyncClock(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+// FreeFrames is the guest's list of the page frames its kernel holds free:
+// one bit per frame, from frame 0 to the end of the last range of RAM,
+// lowest bit first. Error is why the guest made no list. Both are empty
+// from a helper older than the list, and when none was asked for.
+type FreeFrames struct {
+	Bits  []byte
+	Error string
+}
+
 // Sync writes the guest's dirty data to the VM's disks and hands its page
-// cache back to the host, before a save.
-func (c *Client) Sync(ctx context.Context) error {
-	if _, err := retry(ctx, func() (*guestpb.SyncReply, error) {
-		return c.api.Sync(ctx, &guestpb.SyncRequest{})
-	}); err != nil {
-		return fmt.Errorf("guest: sync: %w", err)
+// cache back to the host, before a save. With frameBytes above 0 it also
+// asks for the guest's free page frames, which no Sync fails for: a list of
+// frameBytes fits in the reply, which one bit per frame takes past maxReply
+// from 32 GiB of guest addresses on.
+func (c *Client) Sync(ctx context.Context, frameBytes int) (FreeFrames, error) {
+	r, err := retry(ctx, func() (*guestpb.SyncReply, error) {
+		return c.api.Sync(ctx, &guestpb.SyncRequest{ReportFreeFrames: frameBytes > 0}, grpc.MaxCallRecvMsgSize(maxReply+frameBytes))
+	})
+	if err != nil {
+		return FreeFrames{}, fmt.Errorf("guest: sync: %w", err)
 	}
-	return nil
+	return FreeFrames{Bits: r.GetFreeFrames(), Error: r.GetFreeFramesError()}, nil
 }
 
 // CacheUse is what the guest counts free on its cache volume.

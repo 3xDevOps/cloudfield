@@ -155,7 +155,7 @@ requests to each relay's host to time it
 side of a connection at the relay it chose, so it needs outbound TCP 443 to
 each relay's host, through `HTTPS_PROXY` when that is set. A relay it cannot
 reach is never chosen, and one it cannot attach at is left until its next
-control connection.
+measurement.
 
 When an edge names a regional relay for a connection, the client also needs
 outbound TCP 443 to that relay's host. If it cannot use the relay, the
