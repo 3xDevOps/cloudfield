@@ -207,19 +207,23 @@ func TestRestartKeepsADayAndEachRunsLast(t *testing.T) {
 	}
 }
 
-func TestJournalHoldsNoSpec(t *testing.T) {
+func TestJournalHoldsNoEnvironment(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
-	r := openRunner(t, path, done, time.Now())
+	r := openRunner(t, path, func(context.Context, *hostpb.CallRequest) *hostpb.CallReply {
+		return &hostpb.CallReply{Status: StatusDone, State: &hostpb.VMState{Env: []string{"ANTHROPIC_API_KEY=not-a-real-value"}}}
+	}, time.Now())
 	q := req("op-1", "run-a", 1, 1, "create")
 	q.Spec = &hostpb.HostSpec{Env: []string{"ANTHROPIC_API_KEY=not-a-real-value"}, SecretEnv: []string{"ANTHROPIC_API_KEY"}}
-	r.Call(context.Background(), q)
+	if got := r.Call(context.Background(), q); len(got.GetState().GetEnv()) != 1 {
+		t.Fatalf("answer = %v; want the VM's environment in it", got)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "not-a-real-value") || !strings.Contains(string(data), "op-1") {
-		t.Fatalf("journal = %s; want the call without its spec", data)
+		t.Fatalf("journal = %s; want the call without its spec and the answer without the environment", data)
 	}
 	if q.GetSpec() == nil {
 		t.Fatal("writing the journal changed the caller's request")

@@ -42,7 +42,9 @@ type HostOp struct {
 type HostOpStore interface {
 	// RecordHostOp writes op as sent at op.SentAt before the call leaves,
 	// and sets its ID, State and, for a call on a run, its Seq: one after
-	// the last call recorded for that run and generation.
+	// the last call recorded for that run and generation. The host refuses
+	// a call not after the last it saw, so whatever removes old rows keeps
+	// the newest of each run and generation.
 	RecordHostOp(ctx context.Context, op *HostOp) error
 	// AnswerHostOp records the answer to a call that is sent or unknown.
 	// An answered call is ErrConflict: its answer does not change.
@@ -149,7 +151,7 @@ func (d *DB) BumpVMGeneration(ctx context.Context, run domain.RunID, expect int6
 	}
 	var machine string
 	var generation int64
-	err = d.db.QueryRowContext(ctx, `SELECT machine, vm_generation FROM runs WHERE id = ?`, run).Scan(&machine, &generation)
+	err = d.db.QueryRowContext(ctx, `SELECT machine, vm_generation FROM `+d.runTable()+` WHERE id = ?`, run).Scan(&machine, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
