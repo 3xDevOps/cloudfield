@@ -64,6 +64,11 @@ func (r *Runtime) VMImageTags(repo string) ([]string, error) {
 	return r.vms.cfg.Images.Tags(repo)
 }
 
+// UntagVMImage untags ref in this runtime's own image store only.
+func (r *Runtime) UntagVMImage(ref string) error {
+	return r.vms.cfg.Images.Untag(ref)
+}
+
 func (r *Runtime) TagImage(ctx context.Context, source, target string) error {
 	if _, ok, err := r.base(source); err != nil {
 		return err

@@ -203,4 +203,20 @@ func TestDevelopmentBrowserCPUReservationRefusesOversubscription(t *testing.T) {
 	if d.reserved["one-too-many"] {
 		t.Fatal("refused launch retained a new reservation")
 	}
+	// A companion closing while a launch is refused changes the map; the
+	// refusal must not read it unlocked, which -race reports.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			d.mu.Lock()
+			delete(d.reserved, "reserved-0")
+			d.reserved["reserved-0"] = true
+			d.mu.Unlock()
+		}
+	}()
+	for range 100 {
+		_ = e.sched.reserveBrowser(t.Context(), "one-too-many")
+	}
+	<-done
 }

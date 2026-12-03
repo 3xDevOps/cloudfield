@@ -22,16 +22,17 @@ import (
 func (s *Scheduler) reserveBrowser(ctx context.Context, id domain.RunID) error {
 	d := s.developmentState()
 	d.mu.Lock()
-	if d.reserved[id] {
-		d.mu.Unlock()
-		return nil
+	held, reserved := d.reserved[id], len(d.reserved)
+	full := !held && reserved >= runtime.NumCPU()
+	if !held && !full {
+		d.reserved[id] = true
 	}
-	if len(d.reserved) >= runtime.NumCPU() {
-		d.mu.Unlock()
-		return fmt.Errorf("%w: each browser requires one CPU; %d already reserved", ErrBrowserCPUCapacity, len(d.reserved))
-	}
-	d.reserved[id] = true
 	d.mu.Unlock()
+	if full {
+		return fmt.Errorf("%w: each browser requires one CPU; %d already reserved", ErrBrowserCPUCapacity, reserved)
+	}
+	// Recovery holds a surviving companion's CPU without coming here, and its
+	// reset creates a companion of this release.
 	s.recordBrowserImage(ctx)
 	return nil
 }

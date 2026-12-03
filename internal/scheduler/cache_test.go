@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -842,7 +843,8 @@ func TestSweepRemovesNothingWithATruncatedRecordLine(t *testing.T) {
 }
 
 // vmTaggedRuntime keeps its own image store, as the VM runtime does under
-// the server's data directory.
+// the server's data directory; its embedded fakeRuntime is the shared
+// Docker daemon.
 type vmTaggedRuntime struct {
 	*fakeRuntime
 	tags []string
@@ -858,19 +860,42 @@ func (r *vmTaggedRuntime) VMImageTags(repo string) ([]string, error) {
 	return out, nil
 }
 
-func TestSweepSeedsTheRecordFromThisServersVMImages(t *testing.T) {
+func (r *vmTaggedRuntime) UntagVMImage(tag string) error {
+	r.tags = slices.DeleteFunc(r.tags, func(t string) bool { return t == tag })
+	return nil
+}
+
+func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
 	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-standard"
-	current, previous := repo+":v2", repo+":v1"
-	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
-	e.rt.images = map[string]string{current: "image", previous: "image"}
-	e.sched.cfg.Runtime = &vmTaggedRuntime{fakeRuntime: e.rt, tags: []string{previous, current, "registry.example/other:v1"}}
+	repo, browserRepo := "registry.example/aether-standard", "registry.example/aether-browser"
+	digested := repo + ":v1@sha256:" + strings.Repeat("a", 64)
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v2", repo+":v2"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.2.0", browserRepo+":v0.2.0"
+	e.rt.images = map[string]string{repo + ":v1": "image", repo + ":v2": "image", browserRepo + ":v0.1.0": "image"}
+	vms := &vmTaggedRuntime{fakeRuntime: e.rt, tags: []string{repo + ":v1", digested, repo + ":v2", browserRepo + ":v0.1.0", browserRepo + ":v0.2.0", "registry.example/other:v1"}}
+	e.sched.cfg.Runtime = vms
 	e.sched.sweepCaches(t.Context(), false)
-	if e.rt.hasImage(previous) {
-		t.Fatal("first sweep after an upgrade kept the previous tag of this server's VM image store")
+	if want := []string{repo + ":v2", browserRepo + ":v0.2.0", "registry.example/other:v1"}; !slices.Equal(vms.tags, want) {
+		t.Fatalf("VM store tags = %v, want %v", vms.tags, want)
 	}
-	if got := readImageRecord(t, e); got != current+"\n" {
+	if !e.rt.hasImage(repo+":v1") || !e.rt.hasImage(browserRepo+":v0.1.0") {
+		t.Fatal("sweep removed another server's Docker copy of a tag this server had only in its VM store")
+	}
+	if got := readImageRecord(t, e); got != repo+":v2\n" {
 		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v3", repo+":v3"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = browserRepo+":v0.3.0", browserRepo+":v0.3.0"
+	vms.tags = append(vms.tags, repo+":v3", browserRepo+":v0.3.0")
+	e.sched.sweepCaches(t.Context(), false)
+	if want := []string{"registry.example/other:v1", repo + ":v3", browserRepo + ":v0.3.0"}; !slices.Equal(vms.tags, want) {
+		t.Fatalf("VM store tags after an upgrade with a record = %v, want %v", vms.tags, want)
+	}
+	if e.rt.hasImage(repo + ":v2") {
+		t.Fatal("sweep kept the replaced Docker image this server recorded")
+	}
+	if got := readImageRecord(t, e); got != repo+":v3\n" {
+		t.Fatalf("record = %q, want the removed tag dropped", got)
 	}
 }
 
@@ -896,6 +921,24 @@ func TestBrowserImageIsRecordedOnlyOnceThisServerUsesIt(t *testing.T) {
 	}
 	if got := readImageRecord(t, e); !strings.Contains(got, next+"\n") {
 		t.Fatalf("record = %q after a browser companion, want %s", got, next)
+	}
+}
+
+// Recovery holds a surviving companion's CPU without reserving it again; a
+// reset after an upgrade then creates a companion from the new release.
+func TestBrowserImageIsRecordedForARecoveredCompanionsReset(t *testing.T) {
+	e := newTestEnv(t, nil)
+	image := "registry.example/aether-browser:v0.3.0"
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = image, image
+	d := e.sched.developmentState()
+	d.mu.Lock()
+	d.reserved["run-1"] = true
+	d.mu.Unlock()
+	if err := e.sched.reserveBrowser(t.Context(), "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readImageRecord(t, e); !strings.Contains(got, image+"\n") {
+		t.Fatalf("record = %q after a recovered companion's reset, want %s", got, image)
 	}
 }
 

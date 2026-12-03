@@ -274,10 +274,11 @@ func (s *Scheduler) removeObsoleteMemberImages(ctx context.Context, member domai
 // default standard and browser image tags this server ran.
 const imageRecordFile = "default-images"
 
-// vmImageTagger is a runtime with its own image store under this server's
+// vmImageStore is a runtime with its own image store under this server's
 // data directory, as the VM runtime has; no other server uses its tags.
-type vmImageTagger interface {
+type vmImageStore interface {
 	VMImageTags(repo string) ([]string, error)
+	UntagVMImage(tag string) error
 }
 
 // sweptImageRepos are the repositories whose recorded tags the image sweep
@@ -293,8 +294,8 @@ func (s *Scheduler) sweptImageRepos() (repos map[string]bool, browser bool) {
 }
 
 // readImageRecord returns the tags in imageRecordFile and the file's content.
-// A missing record is seeded from this server's stored references and its VM
-// image store, filtered to repos. Every line must be a tagged image reference
+// A missing record is seeded from this server's stored references, filtered
+// to repos. Every line must be a tagged image reference
 // with no digest; otherwise, or when the file cannot be read, it returns an
 // error and nothing may be removed.
 func (s *Scheduler) readImageRecord(ctx context.Context, repos map[string]bool) (tags []string, data string, missing bool, err error) {
@@ -325,15 +326,6 @@ func (s *Scheduler) readImageRecord(ctx context.Context, repos map[string]bool) 
 	for tag := range stored {
 		if repos[imageRepo(tag)] {
 			tags = append(tags, tag)
-		}
-	}
-	if vms, ok := s.cfg.Runtime.(vmImageTagger); ok {
-		for repo := range repos {
-			var own []string
-			if own, err = vms.VMImageTags(repo); err != nil {
-				return nil, "", true, fmt.Errorf("seed %s: %w", path, err)
-			}
-			tags = append(tags, own...)
 		}
 	}
 	return tags, data, true, nil
@@ -373,11 +365,11 @@ func (s *Scheduler) recordBrowserImage(ctx context.Context) {
 	s.writeImageRecord(append(tags, s.cfg.DefaultBrowserImage), data, missing)
 }
 
-// sweepUnusedImages untags the default standard and browser image tags this
-// server ran and nothing references any more, so the images a server upgrade
-// replaced do not stay on disk. Another server on the same Docker daemon runs
-// tags of the same repositories, so only tags in imageRecordFile are removed.
-// The standard tag is recorded while it is this server's default and its
+// sweepUnusedImages untags the default standard and browser image tags
+// nothing references any more, so the images a server upgrade replaced do not
+// stay on disk. A VM runtime's own image store loses every such tag. Another
+// server on the same Docker daemon runs tags of the same repositories, so
+// only tags in imageRecordFile are removed from Docker. The standard tag is recorded while it is this server's default and its
 // --standard-image; the browser tag once this server uses a companion from
 // it. A record that cannot be read or parsed stops the sweep until a person
 // removes it. Only the default repositories are swept: a browser image pinned
@@ -388,16 +380,33 @@ func (s *Scheduler) recordBrowserImage(ctx context.Context) {
 // sweep.
 func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 	repos, _ := s.sweptImageRepos()
+	refs, err := s.currentImageReferences(ctx)
+	if err != nil {
+		slog.Warn("scheduler: list image references", "error", err)
+		return
+	}
+	if vms, ok := s.cfg.Runtime.(vmImageStore); ok {
+		for repo := range repos {
+			tags, listErr := vms.VMImageTags(repo)
+			if listErr != nil {
+				slog.Warn("scheduler: list image tags", "repo", repo, "error", listErr)
+				continue
+			}
+			for _, tag := range tags {
+				if refs[tag] {
+					continue
+				}
+				if untagErr := vms.UntagVMImage(tag); untagErr != nil {
+					slog.Warn("scheduler: remove unused image", "tag", tag, "error", untagErr)
+				}
+			}
+		}
+	}
 	s.imageRecordMu.Lock()
 	defer s.imageRecordMu.Unlock()
 	recorded, data, missing, err := s.readImageRecord(ctx, repos)
 	if err != nil {
-		slog.Warn("scheduler: the image record cannot be used; no image is swept", "error", err)
-		return
-	}
-	refs, err := s.currentImageReferences(ctx)
-	if err != nil {
-		slog.Warn("scheduler: list image references", "error", err)
+		slog.Warn("scheduler: the image record cannot be used; no Docker image is swept", "error", err)
 		return
 	}
 	if s.cfg.StandardImage == s.cfg.DefaultStandardImage && repos[imageRepo(s.cfg.StandardImage)] {

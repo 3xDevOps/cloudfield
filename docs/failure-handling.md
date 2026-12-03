@@ -508,10 +508,13 @@ to disk or woken from it, or a closed session's evidence capture is made.
 Launches and wakes refused meanwhile wait for a pass under way and share its
 result instead of each running their own.
 
-Image cleanup, at server start, hourly and in these passes, untags only the
-standard and browser image tags listed in `<data-dir>/scheduler/default-images`,
-one per line, once nothing of this server uses them, and drops them from the
-list. A server lists its build's default
+Image cleanup, at server start, hourly and in these passes, untags from Docker
+only the standard and browser image tags listed in
+`<data-dir>/scheduler/default-images`, one per line, once nothing of this
+server uses them, and drops them from the list. With `session-runtime vm`, it
+also untags every default standard and browser tag nothing of this server uses
+from the server's own image store under `<data-dir>/vm/images`, which no other
+server uses; the list does not govern that store. A server lists its build's default
 `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it, and on a release
 build its default `ghcr.io/3xdevops/aether-browser:<tag>` once one of its
 sessions uses a browser companion. A server started with another
@@ -526,13 +529,12 @@ or companion waits for a pull. Give each Cloudfield server a Docker daemon of
 its own.
 
 The first start after an upgrade to a version with this list lists the default
-tags this server's members and environment terminals use, and with
-`session-runtime vm` the default tags in its own image store under
-`<data-dir>/vm/images`. An older tag none of them uses stays until you run
-`docker rmi <tag>`. When the file cannot be read or a line is not a tagged
-image reference, no image is removed and the server logs `scheduler: the image
-record cannot be used; no image is swept` with the error, which names the file
-and the line; delete the file and the next cleanup starts a new list.
+tags this server's members and environment terminals use. An older tag in
+Docker none of them uses stays until you run `docker rmi <tag>`. When the file
+cannot be read or a line is not a tagged image reference, no image is removed
+from Docker and the server logs `scheduler: the image record cannot be used;
+no Docker image is swept` with the error, which names the file, and the line
+when a line is wrong; delete the file and the next cleanup starts a new list.
 
 With `session-runtime vm`, a session's disks are sparse files that grow as
 it writes, so a running session can take the filesystem below the reserve.
