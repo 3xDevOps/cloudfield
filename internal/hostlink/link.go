@@ -185,11 +185,15 @@ func (l *linker) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Registered before Hello: the primary opens guest streams as soon as
-	// it has answered it.
-	var guests <-chan ssh.NewChannel
+	// Taken from before Hello: the primary opens guest streams as soon as
+	// it has answered it, and channels left waiting stall the connection.
 	if l.opts.Tunnel != nil {
-		guests = control.HandleChannelOpen(hostproto.ChannelGuest)
+		guests := control.HandleChannelOpen(hostproto.ChannelGuest)
+		go func() {
+			for nc := range guests {
+				go l.opts.Tunnel.Guest(ctx, nc)
+			}
+		}()
 	}
 	reply, err := hello(ctx, pc, version.String(), machineName(), bootID())
 	if err != nil {
@@ -227,11 +231,6 @@ func (l *linker) session(ctx context.Context) error {
 		down = true
 	}
 	if l.opts.Tunnel != nil {
-		go func() {
-			for nc := range guests {
-				go l.opts.Tunnel.Guest(ctx, nc)
-			}
-		}()
 		l.opts.Tunnel.Linked(ctx, func(extra []byte) (ssh.Channel, error) {
 			ch, reqs, err := control.OpenChannel(hostproto.ChannelStream, extra)
 			if err != nil {

@@ -178,4 +178,10 @@ func TestHostChannelsOnThePrimary(t *testing.T) {
 			t.Fatalf("after the link dropped: calls %v, guest %v", cerr, gerr)
 		}
 	}
+	// A client held from before the drop fails the same way once this
+	// server closed it.
+	time.Sleep(100 * time.Millisecond)
+	if _, err = calls.List(ctx, &hostpb.ListRequest{}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("call after the link dropped = %v; want Unavailable", err)
+	}
 }
