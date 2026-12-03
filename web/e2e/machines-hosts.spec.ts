@@ -70,6 +70,9 @@ test('a super admin turns a joined host on after comparing its fingerprint, sets
   const bobPage = await context.newPage()
   await bobPage.goto(`${bob.url}&page=settings&id=machines`)
   const bobHost = card(bobPage)
+  // Wait for his card before checking what it lacks, or the checks pass on an empty page.
+  await expect(bobHost.getByRole('switch', { name: 'Let this machine serve my home' })).toBeVisible()
+  await expect(bobHost.getByText('Only when named')).toBeVisible()
   await expect(bobHost.getByRole('radiogroup')).toHaveCount(0)
   await expect(bobHost.getByRole('button', { name: 'Remove' })).toHaveCount(0)
   await bobHost.getByRole('switch', { name: 'Let this machine serve my home' }).click()
