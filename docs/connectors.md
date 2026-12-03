@@ -305,8 +305,15 @@ starts a new connection: add Cloudfield again in the app with the universal URL
 [Older edge address](#older-edge-address)).
 Settings revokes the old connector once a new one from the same client, such as
 ChatGPT or Claude, connects at the universal URL and calls Cloudfield. If none
-calls within 10 minutes, it leaves the old one and says so. Remove the old
-connector in ChatGPT or Claude yourself. From a terminal, connect again at the
+calls within 10 minutes, it leaves the old one and says so. For a Claude
+Code connector, Move and **Reconnect** show the terminal steps: add it again
+with `claude mcp add`, as in [Claude Code](#claude-code), under the name
+`cloudfield-<old connector id>` and in the old entry's scope (its project
+directory, or `--scope user`), run `/mcp` and authenticate the new entry.
+If Claude Code answers that the name already exists, left from a move that
+did not finish, run `claude mcp remove` with that name and add it again. Remove
+the old connector in ChatGPT or Claude yourself (in Claude Code, `claude mcp
+remove <old name>`). From a terminal, connect again at the
 universal URL, then run `cloudfield mcp revoke <old id>`.
 
 ### Self-hosted and custom edges
