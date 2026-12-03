@@ -24,7 +24,7 @@ const ownShell = (n: number): DevTerminal => ({
 beforeEach(() => {
   StubSocket.install()
   useStore.getState().upsertRun(run())
-  useStore.setState({ info: serverInfo, pausedRuns: { run_1: false }, shellDocks: {
+  useStore.setState({ hydrated: true, info: serverInfo, pausedRuns: { run_1: false }, shellDocks: {
     run_1: { ...initialRunShellDock, shellShown: true },
   } })
   vi.spyOn(api, 'devTerminalList').mockResolvedValue({ terminals: [process] })

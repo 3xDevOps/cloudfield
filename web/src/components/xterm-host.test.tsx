@@ -41,6 +41,7 @@ function LateHostProbe({ onReady }: { onReady: (terminal: Terminal) => void }) {
 
 beforeEach(() => {
   StubSocket.install()
+  useStore.setState({ hydrated: true })
 })
 
 afterEach(() => {

@@ -343,6 +343,9 @@ export function useXterm({
   // Zoom is one preference across every terminal, so it comes from the store
   // rather than from each caller.
   const fontSize = useStore((s) => s.terminalFontSize)
+  // Saved state paints under a banner that leaves when fresh state lands; a
+  // terminal created before then would size its PTY twice.
+  const fresh = useStore((s) => s.hydrated && s.staleSince === null)
   const appliedFontSize = useRef(fontSize)
   const [modifiers, setModifiers] = useState(noModifiers)
   const modifiersRef = useRef(noModifiers)
@@ -519,7 +522,7 @@ export function useXterm({
 
 
   useEffect(() => {
-    if (!enabled || !host) return
+    if (!enabled || !fresh || !host) return
     serverSize.current = null
     requestedSize.current = standardGeometry
 
@@ -739,7 +742,7 @@ export function useXterm({
         setFindOpen(false)
       }
     }
-  }, [clearModifiers, enabled, host, scrollback, updateModifiers])
+  }, [clearModifiers, enabled, fresh, host, scrollback, updateModifiers])
 
   useEffect(() => {
     resizeRef.current?.()
