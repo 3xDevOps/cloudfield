@@ -41,7 +41,7 @@ different key at the same number is refused.
 
 | Server | How |
 | --- | --- |
-| On the project's edge (`https://edge.cloudfield.ai`) | R is a constant in the server binary; the server takes it when the edge presents a certificate from it for the key the server pins |
+| On the project's edge (`edge-url` `https://edge.cloudfield.ai` or `https://edge.onaether.dev`) | R is a constant in the server binary; the server takes it when the edge presents a certificate from it for the key the server pins. A server on any other edge never takes it |
 | New, on a self-hosted edge with a root | At first connection, when the presented key signs an introduction naming R and R certifies that key |
 | Earlier, on a self-hosted edge | `sudo cloudfield-server edge root trust`, or the 30-day introduction below |
 | On a release before this change, or on an edge with no root | Never; `edge trust` by hand, as today |
@@ -67,8 +67,9 @@ retired; otherwise `edge trust` and `edge root trust` do.
 ## A stolen or lost R
 
 A thief of R who also answers at the edge's address moves every server
-holding R. On the project's edge, a server release with a new R that names
-the old one revoked returns every server that installs it to the real edge.
+holding R. The project's R reaches only servers of the project's edge,
+and a server release with a new R that names the old one revoked returns
+every server that installs it to the real edge.
 On a self-hosted edge, a stolen or lost R is recovered only by hand on every
 server: `edge trust`, `edge root trust`, and a new claim unless the server
 pinned that key before.
@@ -76,9 +77,11 @@ pinned that key before.
 ## The introduction
 
 On by default, for servers that pinned the key before the edge had a root.
-It counts days of the server's own monotonic clock, re-enrolls once a day,
-and takes R after 30 days on which the edge presented the introduction; it
-ends at the third day it did not. While it runs, `edge status`, the log
+It counts days of the server's own monotonic clock, re-enrolls once a day
+without dropping a connection, and takes R after 30 days on which the edge
+presented the introduction; it ends at the third day on which an
+enrollment did not. A day with no enrollment, such as one the server was
+off, counts neither way. While it runs, `edge status`, the log
 and the dashboard's Needs you list name R's fingerprint and say to compare
 it with the one the operator publishes. `sudo cloudfield-server edge root
 refuse` ends it and refuses every later one until `edge root trust`. No
@@ -94,26 +97,61 @@ aether-edge root new --edge <edge name> <directory>           # writes <director
 aether-edge root certify --root <directory> --info edge.json  # shows the key's fingerprint, asks yes; writes <directory>/certificate-1
 ```
 
-On the edge: `sudo -u aether-edge aether-edge root install certificate-1`,
-then publish R's `SHA256:` fingerprint. `aether-edge serve` refuses to start
-while `edge_root_key` is in its data directory.
-
-Each rotation, and the same steps the same day after a leak (not built
-yet):
+On the edge, then publish R's `SHA256:` fingerprint. A systemd install
+and a container install run edge commands differently; whoever runs the
+edge knows which it has. The container forms assume
+[`packaging/edge/compose.yaml`](../../packaging/edge/compose.yaml) in
+`/opt/aether-edge`, with the data directory at `/opt/aether-edge/data`:
 
 ```sh
-sudo -u aether-edge aether-edge key new                       # on the edge: writes edge_key.next
-aether-edge root certify --root <directory> --info edge.json  # offline, with /v1/edge saved again
-# on each regional relay: add the new key to AETHER_EDGE_PUBLIC_KEY, restart it
+sudo -u aether-edge aether-edge root install certificate-1   # systemd
+sudo install -m 0644 certificate-1 /opt/aether-edge/data/    # container
+sudo docker exec aether-edge aether-edge root install /var/lib/aether-edge/certificate-1
+```
+
+`aether-edge serve` refuses to start while `edge_root_key` is in its data
+directory.
+
+Each rotation, and the same steps the same day after a leak (not built
+yet). The offline step, the same for both:
+
+```sh
+aether-edge root certify --root <directory> --info edge.json  # with /v1/edge saved again after key new
+```
+
+On a systemd install:
+
+```sh
+sudo -u aether-edge aether-edge key new                       # writes edge_key.next
+# root certify offline; on each regional relay add the new key to AETHER_EDGE_PUBLIC_KEY and restart it
 sudo -u aether-edge aether-edge key install-cert certificate-<m>
 sudo systemctl restart aether-edge
-# later: remove the old key from each relay, stop the edge, then:
+# later: remove the old key from each relay, then:
+sudo systemctl stop aether-edge
 sudo -u aether-edge aether-edge key retire
+sudo systemctl start aether-edge
+```
+
+On a container install, in `/opt/aether-edge`, with `<image>` the running
+`ghcr.io/3xdevops/aether-edge@sha256:<digest>` from `.env`:
+
+```sh
+sudo docker exec aether-edge aether-edge key new
+# root certify offline; on each regional relay add the new key to AETHER_EDGE_PUBLIC_KEY and restart it
+sudo install -m 0644 certificate-<m> data/
+sudo docker exec aether-edge aether-edge key install-cert /var/lib/aether-edge/certificate-<m>
+sudo docker compose stop aether-edge
+sudo docker compose up -d --wait aether-edge
+# later: remove the old key from each relay, then:
+sudo docker compose stop aether-edge
+sudo docker run --rm -v /opt/aether-edge/data:/var/lib/aether-edge <image> key retire
+sudo docker compose up -d --wait aether-edge
 ```
 
 `key install-cert` and `key retire` refuse while a relay disagrees or does
-not answer. `aether-edge-update` refuses to roll back to a release older
-than this change while the new files exist.
+not answer. `aether-edge-update`, once copied from this change's release,
+refuses to roll back below it while the new files exist; that release
+holds an automatic update until the operator has copied it.
 
 A server administrator types nothing on the project's edge. On a
 self-hosted edge, at most `sudo cloudfield-server edge root trust` or `edge
@@ -144,7 +182,7 @@ Seven. The parent plan estimated 2 to 3 for the shape decision 1 replaced.
 | 1 | `feat(edgeproto)`: certificate and introduction formats, verifiers, golden vectors; protocol stays 7 |
 | 2 | `feat(regional)`: regional relays verify under up to two keys |
 | 3 | `feat(edgeagent)`: the server's acceptance rule, root on first use, `edge root trust`, `edge trust` keeping the number, `edge status` rows |
-| 4 | `feat(edge)`: two keys, the `root` and `key` commands, `/v1/edge` fields, backup and restore, protocol 8 with `upgrade.json` and the updater's rollback refusal. Split in two if over 400 lines |
+| 4 | `feat(edge)`: two keys, the `root` and `key` commands, `/v1/edge` fields, backup and restore, protocol 8 with `upgrade.json` and the updater's rollback refusal. `upgrade.json` carries a blocking manual step to install `aether-edge-update` from that release first, because the script never updates itself. Split in two if over 400 lines |
 | 5 | `feat(edgeagent)`: the project edge's R and revoked roots in the binary. Waits on the owner |
 | 6 | `feat(dashboard)` with `feat(edgeagent)`: the introduction's notice and `edge root refuse`, counting nothing; design review |
 | 7 | `feat(edgeagent)` with `feat(edge)`: the introduction's counting |
