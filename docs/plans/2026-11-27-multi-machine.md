@@ -54,7 +54,7 @@ was read.
 | Primary | The Cloudfield server as it is today, plus the list of hosts. One per installation |
 | Host | A machine that runs session VMs for a primary. It has no database, members, dashboard or edge enrolment |
 | Host agent | The program on a host: `cloudfield-server` started in a host role |
-| Link | The one SSH connection a host keeps open to the primary. The host dials it |
+| Link | The two SSH connections, control and bulk, a host keeps open to the primary. The host dials them |
 | Placement | The primary's record of which machine a session's VM is on. Written once |
 | Machine | The primary or a host, when the difference does not matter |
 
@@ -1058,7 +1058,7 @@ not established.
 
 ### What a host may do
 
-A host is a machine, not a member. Its connection carries only:
+A host is a machine, not a member. Its connections carry only:
 
 - Answers to the primary's numbered calls, and its reports.
 - Tunnel streams for VMs the primary placed on it, to the sockets the
