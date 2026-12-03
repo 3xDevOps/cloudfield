@@ -397,7 +397,7 @@ func TestParseServerUpdateAuto(t *testing.T) {
 	if ok, err := confirmAutoUpdateAvailable(strings.NewReader("\n"), &out); err != nil || ok {
 		t.Fatalf("an empty answer confirmed: %v, %v", ok, err)
 	}
-	for _, want := range []string{"ssh connections into sessions are cut", "a launch or wake that arrives while the server restarts is refused until it is back", "6 times a day, more when an admin cuts builds by hand", "continue? [y/N]"} {
+	for _, want := range []string{"ssh connections into sessions are cut", "a launch or wake that arrives while the server restarts is refused until it is back", "about 4 a day by itself, more when someone checks for updates by hand", "continue? [y/N]"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the confirmation lacks %q:\n%s", want, out.String())
 		}

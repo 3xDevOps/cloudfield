@@ -631,8 +631,8 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until 4
-hours after the last nightly unless an admin ran
+minutes it takes the newest `main` commit with green push CI, waits until
+30 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -640,18 +640,28 @@ with its minor bumped, or the core of a higher beta (after `v0.8.7`,
 with `AETHER_NIGHTLY_SIGNING_KEY` and moves `nightly.json`; `promote-edge.yml`
 then moves `aether-edge:nightly`. A run that finds a nightly tag its failed
 predecessor left without a release builds that tag again, but not
-before 4 hours have passed since the later of the tag and the newest failed
+before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
+
+A build publishes about 12 minutes after its run starts, so while new green
+commits arrive a nightly starts about every hour; a scheduled run GitHub
+starts late can put two about 45 minutes apart. GitHub delays and drops
+scheduled runs under load, so a quiet hour can also mean a run that never
+started.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before
 anything is built or tagged.
 
 With `NIGHTLY_PRUNE_ENABLED` also `true`, it deletes once a day (04:07 UTC) the release
-and images, never the git tag, of each nightly older than 14 days, except
-the newest, every nightly above `stable.json`'s build, and a nightly whose
-image a channel tag (`nightly`, `beta`, `stable` or `latest`) still carries,
-which keeps its release and images. It prunes nothing while `nightly.json` or
+and images, never the git tag, of each nightly older than 3 days
+(`keep_hours` in `scripts/nightly-prune.sh`), except the newest, every
+nightly above `stable.json`'s build, every nightly a published beta or
+stable was promoted from (the same build and commit in its signed
+manifest), and a nightly whose image a channel tag (`nightly`, `beta`,
+`stable` or `latest`) still carries, which keeps its release and images. A
+beta or stable whose manifest cannot be read and verified keeps every
+nightly published before it. It prunes nothing while `nightly.json` or
 `stable.json` cannot be read and verified. This lists what it would
 delete, and deletes nothing (`gh` needs the `read:packages` scope):
 

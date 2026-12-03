@@ -70,8 +70,13 @@ c() { git -C "$repo" rev-parse "HEAD~$((4 - $1))"; }
 git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.1 -m "$(printf 'v0.9.0-nightly.1\n\nbuild: 2')" "$(c 1)"
 side=$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree -m side "$(git -C "$repo" rev-parse 'HEAD^{tree}')")
 
-recent=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)
-old=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ)
+# A nightly published 20 minutes ago holds a scheduled run back, one
+# published 40 minutes ago does not; a try 40 minutes ago holds a retry back,
+# one 70 minutes ago does not.
+recent=$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)
+old=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
+tried=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
+retry=$(date -u -d '-70 minutes' +%Y-%m-%dT%H:%M:%SZ)
 
 reset() {
 	export STATE="$tmp/state"
@@ -126,13 +131,13 @@ plan schedule || fail "no new green: $(cat "$tmp/err")"
 want run=false "no new green"
 grep -q 'is already v0.9.0-nightly.1' "$tmp/out" || fail "reason: $(cat "$tmp/out")"
 
-# A scheduled run waits 4 hours after the newest nightly.
+# A scheduled run waits 30 minutes after the newest nightly was published.
 reset
 printf '%s\n' "$(c 4)" >"$STATE/green"
 set_state newest-published-at "$recent"
 plan schedule || fail "wait: $(cat "$tmp/err")"
 want run=false wait
-grep -q 'a scheduled nightly waits 4 hours' "$tmp/out" || fail "wait reason: $(cat "$tmp/out")"
+grep -q 'a scheduled nightly waits 30 minutes after the last was published' "$tmp/out" || fail "wait reason: $(cat "$tmp/out")"
 
 # A non-admin's dispatch does not skip the wait; an admin's does.
 echo mallory >"$STATE/dispatchers"
@@ -179,26 +184,26 @@ echo "$side" >>"$STATE/green"
 set_state resume-commit "$side"
 if plan schedule; then fail "a resume of a commit off main was accepted"; fi
 
-# A resumed tag whose run failed recently waits 4 hours on a schedule, by
+# A resumed tag whose run failed recently waits an hour on a schedule, by
 # its tagger date; build now resumes it at once.
 reset
 printf '%s\n' "$(c 2)" >"$STATE/green"
 set_state resume-tag v0.9.0-nightly.2
 set_state resume-commit "$(c 2)"
 set_state resume-build 3
-GIT_COMMITTER_DATE=$recent git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.2 -m "$(printf 'v0.9.0-nightly.2\n\nbuild: 3')" "$(c 2)"
+GIT_COMMITTER_DATE=$tried git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.2 -m "$(printf 'v0.9.0-nightly.2\n\nbuild: 3')" "$(c 2)"
 plan schedule || fail "recent resume: $(cat "$tmp/err")"
 want run=false "recent resume"
-grep -q 'retries it 4 hours after that' "$tmp/out" || fail "recent resume reason: $(cat "$tmp/out")"
-grep -q "created=%3E$(date -u -d "$recent" +%Y-%m-%dT%H:%M:%SZ)&" "$STATE/log" || fail "dispatches since the tag were not looked up: $(cat "$STATE/log")"
+grep -q 'retries it an hour after that' "$tmp/out" || fail "recent resume reason: $(cat "$tmp/out")"
+grep -q "created=%3E$(date -u -d "$tried" +%Y-%m-%dT%H:%M:%SZ)&" "$STATE/log" || fail "dispatches since the tag were not looked up: $(cat "$STATE/log")"
 plan workflow_dispatch || fail "build now resume: $(cat "$tmp/err")"
 want tag=v0.9.0-nightly.2 "build now resume"
 git -C "$repo" tag -d v0.9.0-nightly.2 >/dev/null
-GIT_COMMITTER_DATE=$old git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.2 -m "$(printf 'v0.9.0-nightly.2\n\nbuild: 3')" "$(c 2)"
+GIT_COMMITTER_DATE=$retry git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.2 -m "$(printf 'v0.9.0-nightly.2\n\nbuild: 3')" "$(c 2)"
 plan schedule || fail "old resume: $(cat "$tmp/err")"
 want tag=v0.9.0-nightly.2 "old resume"
-# An old tag whose last run failed recently still waits 4 hours from that run.
-date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ >"$STATE/failed"
+# An old tag whose last run failed recently still waits an hour from that run.
+echo "$tried" >"$STATE/failed"
 plan schedule || fail "recently failed resume: $(cat "$tmp/err")"
 want run=false "recently failed resume"
 grep -q 'was last tried at' "$tmp/out" || fail "recently failed reason: $(cat "$tmp/out")"

@@ -46,7 +46,7 @@ describe('automatic updates setting', () => {
       'must update before it connects again',
       'A message sent in the instant of the stop can end Turn interrupted: send it again.',
       'A session that reaches its usage limit in that window is not moved to another account: it stops at the limit, and nothing moves it afterwards by itself.',
-      'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.',
+      'This server follows nightly, which publishes on schedule about once an hour. The server checks for a release every 6 hours, so by itself it takes about 4 a day, each a restart, and more when someone checks for updates by hand or a release is rolled back.',
     ]) {
       expect(dialog.textContent).toContain(line)
     }
@@ -82,7 +82,7 @@ describe('automatic updates setting', () => {
     expect(screen.getByText('As soon as released')).toBeDefined()
     fireEvent.click(screen.getByText('What an update interrupts'))
     expect(screen.getByText(/SSH connections into sessions are cut, and what ran in them is gone/)).toBeDefined()
-    expect(screen.getByText('The nightly channel publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.')).toBeDefined()
+    expect(screen.getByText('The nightly channel publishes on schedule about once an hour. The server checks for a release every 6 hours, so by itself it takes about 4 a day, each a restart, and more when someone checks for updates by hand or a release is rolled back.')).toBeDefined()
   })
 
   it('shows a saved setting from the answer, and a failed status read after it as that', async () => {

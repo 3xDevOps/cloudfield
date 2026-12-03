@@ -30,7 +30,7 @@ const label: Record<ReleaseChannel, string> = { stable: 'Stable', beta: 'Beta', 
 const meaning: Record<ReleaseChannel, string> = {
   stable: 'Tested releases.',
   beta: 'Builds promoted from nightly.',
-  nightly: 'Built from main, at most every 4 hours.',
+  nightly: 'Built from main, about every hour.',
 }
 
 /** The Promote workflow's page; its Run button is what promotes. */

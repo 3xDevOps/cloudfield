@@ -59,8 +59,8 @@ function applySaved(saved: ServerAutoUpdateSet) {
   })
 }
 
-/** A scheduled nightly is cut at most every 4 hours; an admin can cut more by hand. */
-export const nightlyRate = 'The nightly channel publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.'
+/** Nightly publishes about hourly, but a server takes one only at its 6-hour check or a check by hand. */
+export const nightlyRate = 'The nightly channel publishes on schedule about once an hour. The server checks for a release every 6 hours, so by itself it takes about 4 a day, each a restart, and more when someone checks for updates by hand or a release is rolled back.'
 
 /** Off, When idle and As soon as released, saved on click; "available" asks first. */
 export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdateStatus; client?: Api }) {
@@ -159,7 +159,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
             {duringUpdate.map((line) => (
               <li key={line}>{line}</li>
             ))}
-            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes on schedule at most every 4 hours: up to 6 scheduled releases a day, each a restart, and more if one is rolled back or an admin cuts builds by hand.' : nightlyRate}</li>
+            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes on schedule about once an hour. The server checks for a release every 6 hours, so by itself it takes about 4 a day, each a restart, and more when someone checks for updates by hand or a release is rolled back.' : nightlyRate}</li>
           </ul>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>

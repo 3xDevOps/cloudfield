@@ -14,10 +14,15 @@ tool="${NIGHTLY_PLAN:?nightly-plan: NIGHTLY_PLAN must name the built nightly-pla
 event="${EVENT:?nightly-plan: EVENT is empty}"
 run_id="${RUN_ID:?nightly-plan: RUN_ID is empty}"
 script_dir=$(dirname -- "$0")
-# How far back from main's head a green commit is looked for, and how long
-# a scheduled run waits after the newest nightly.
+# How far back from main's head a green commit is looked for, how long a
+# scheduled run waits after the newest nightly was published, and how long
+# after the last try it retries a failed one. Runs start every 30 minutes
+# and a build publishes about 12 minutes after its run starts, so a
+# 30-minute wait starts a nightly about every hour. A try is counted from
+# its run's start, so its wait is the full hour.
 walk="${NIGHTLY_WALK:-30}"
-wait_seconds=14400
+wait_seconds=1800
+retry_seconds=3600
 
 fail() {
 	echo "nightly-plan: $1" >&2
@@ -55,7 +60,7 @@ value() {
 	sed -n "s/^$1=//p" "$tmp/state"
 }
 
-# A scheduled run waits 4 hours after $1 (a time), unless an admin
+# A scheduled run waits $2 seconds after $1 (a time), unless an admin
 # dispatched a run since. GitHub keeps one pending run per group and
 # cancels the older one, so a build now waiting behind a running build can
 # be replaced by this scheduled run.
@@ -63,7 +68,7 @@ waited() {
 	[ "$event" = schedule ] && [ -n "$1" ] || return 0
 	since=$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ)
 	age=$(($(date +%s) - $(date -d "$since" +%s)))
-	[ "$age" -lt "$wait_seconds" ] || return 0
+	[ "$age" -lt "$2" ] || return 0
 	for actor in $(gh api --paginate "repos/$repo/actions/workflows/nightly.yml/runs?event=workflow_dispatch&created=%3E$since&per_page=100" \
 		--jq ".workflow_runs[] | select(.id != $run_id) | .triggering_actor.login" | sort -u); do
 		sh "$script_dir/require-admin.sh" "$actor" >/dev/null 2>&1 && return 0
@@ -81,13 +86,13 @@ resume=$(value resume-tag)
 if [ -n "$resume" ]; then
 	commit=$(value resume-commit)
 	green "$commit" || fail "$resume was tagged without a published release, but its commit $commit is not a main commit with green push CI: $(cat "$tmp/ci-err" 2>/dev/null)"
-	# A failure after tagging that persists is retried every 4 hours, not
-	# every 30 minutes, counted from the tag or the newest failed run,
-	# whichever is later; build now retries at once.
+	# A failure after tagging that persists is retried every hour, as often
+	# as a nightly is built, not at every run, counted from the tag or the
+	# newest failed run, whichever is later; build now retries at once.
 	tried=$(git for-each-ref --format='%(taggerdate:iso-strict)' "refs/tags/$resume")
 	failed=$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?status=failure&per_page=1" --jq '.workflow_runs[0].created_at // empty')
 	if [ -n "$failed" ] && [ -n "$tried" ] && [ "$(date -d "$failed" +%s)" -gt "$(date -d "$tried" +%s)" ]; then tried=$failed; fi
-	waited "$tried" || skip "$resume was last tried at $tried by a run that failed; a scheduled run retries it 4 hours after that"
+	waited "$tried" "$retry_seconds" || skip "$resume was last tried at $tried by a run that failed; a scheduled run retries it an hour after that"
 	echo "run=true"
 	echo "reason=resuming $resume, which a failed run tagged without publishing"
 	echo "tag=$resume"
@@ -109,7 +114,7 @@ done
 [ -n "$commit" ] || skip "none of main's last $walk commits has green push CI"
 
 published=$(value newest-published-at)
-waited "$published" || skip "$(value newest-tag) was published at $published; a scheduled nightly waits 4 hours"
+waited "$published" "$wait_seconds" || skip "$(value newest-tag) was published at $published; a scheduled nightly waits 30 minutes after the last was published"
 
 echo "run=true"
 echo "reason=building $commit"

@@ -1120,7 +1120,7 @@ those of every channel above it in stability:
 | --- | --- | --- |
 | `stable` | stable releases | an admin promotes a beta |
 | `beta` | beta and stable | an admin promotes a nightly |
-| `nightly` | all three | the newest `main` commit whose CI is green, built at most every 4 hours |
+| `nightly` | all three | the newest `main` commit whose CI is green, built about every hour |
 
 The tag shows the channel (`v0.9.0-nightly.12`, `v0.9.0-beta.2`, `v0.9.0`),
 and the signed manifest carries it too ([Verified
@@ -1299,9 +1299,11 @@ time the new server takes to reconnect its sessions. During it:
   migration to finish starting; the rollback's error gives the copy's time and how long ago
   that was.
 
-On the nightly channel a scheduled release is cut at most every 4 hours,
-so this setting can restart the server 6 times a day, and once more for
-each nightly an admin cuts by hand.
+On the nightly channel a scheduled release is published about every hour,
+but the server checks only every 6 hours, so this setting restarts it
+about 4 times a day by itself, and once more for each check someone runs
+by hand (**Check now**, or **Check for Updates…** in the desktop app) that
+finds a newer nightly.
 
 `server.update_status` marks a pending update the server scheduled
 `by_server` with the `rule` it applies under, `idle` or `available`; `last`
