@@ -70,7 +70,6 @@ check_old_name() {
 		grep -v -E \
 			-e "^web/src/store/session-rows\\.ts:[0-9]+:.*/\\^\\(\\?:Aether\\|Cloudfield\\) has" \
 			-e "^web/src/index\\.css:[0-9]+:.*'Aether (Nerd )?Symbols'" \
-			-e "^android/listing/README\\.md:[0-9]+:.*The Aether (mark and wordmark|board on a phone)" \
 			-e "^docs/styles\\.md:[0-9]+:.*\`Aether (Nerd )?Symbols\`" \
 			-e "^docs/edge\\.md:[0-9]+:.*[\`']Aether-Edge-(Version|Browser|Relay-Origin|Retiring|Regional-Relay|Regional-Pass)" \
 			-e "^docs/install\\.md:[0-9]+:(.*(Programs\\\\Aether|Aether\\.(app|lnk)|Aether Desktop|app was named Aether|next start removes Aether\\.)|Aether beside Cloudfield)"); then
