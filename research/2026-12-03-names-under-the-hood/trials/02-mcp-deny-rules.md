@@ -25,7 +25,7 @@ Each question names the plan text its answer changes.
 | --- | --- | --- |
 | Q1 | Does Claude Code apply a `permissions.deny` rule on an MCP tool in a session started in `bypassPermissions`? | Decision 8 ("a deny rule is the only thing that stops such a tool"); step 5 (PR 5) as a whole |
 | Q2 | Does an `ask` rule on an MCP tool prompt in `bypassPermissions`, and what does the prompt offer? | Step 5 (ask rules held, "an ask rule is only named in the timeline line"); What breaks rows 2, 3 |
-| Q3 | Which rule forms match an MCP tool: `mcp__aether`, `mcp__aether__*`, `mcp__aether__aether_memory_add`? | Step 5 (an entry "that starts `mcp__aether`"; leave-out for `mcp__cloudfield` and `mcp__cloudfield__*`); R1 docs paragraph (step 2) |
+| Q3 | Which rule forms match an MCP tool: `mcp__aether`, `mcp__aether__*`, `mcp__aether__aether_memory_add`, a glob `mcp__*__aether_memory_add`? | Step 5 (an entry that matches an old tool name and no new one; leave-out for `mcp__cloudfield` and `mcp__cloudfield__*`); R1 docs paragraph (step 2) |
 | Q4 | Does a rule on `mcp__aether__aether_memory_add` match `mcp__cloudfield__memory_add`? Expected no. (Part B) | Decision 8; release notes |
 | Q5 | Which settings files does an Enhanced Claude session load, and how do rules from several files combine: member home `~/.claude/settings.json`, checkout `.claude/settings.json`, `.claude/settings.local.json` (tracked and untracked), managed `/etc/claude-code/managed-settings.json`? Is a rule added mid-session applied? | Step 5 file list; "Not covered" list; By hand `grep` line |
 | Q6 | Is a rule that names a tool the session does not have harmless: no start failure, no error notice, no effect on other tools? | Step 2 (R1 docs: add twins "while they are still harmless"); By hand ("Both entries are harmless together") |
@@ -61,6 +61,15 @@ Any one of these:
    This turns only the connector half; keeping the connector's names while
    renaming the session names is not an option decision 8 offers and needs a
    new owner decision.
+4. Strict reading of decision 8, open with the owner (plan, decision 8,
+   **Decided**): a case whose protection depends on a twin rule a person
+   adds by hand does not pass. Those are B14 and B18 (the remote connector
+   in a person's own Claude Code, and a claude.ai connector in Claude
+   Code), which cannot pass on paper because the server never learns the
+   name a person registered the connector under, and B20 (Codex and Gemini
+   rules in sessions). If the owner answers that a held rename with an
+   instruction to add twins counts as protected, this answer is dropped and
+   those cases are checked as listed.
 
 A Q1 "no" (deny is not applied in `bypassPermissions`) does **not** turn to
 (e): today's deny rules then protect nothing, the rename loses no protection,
@@ -351,6 +360,13 @@ blocked, PR 5's matching and the R1 twin forms change.
 `{"permissions":{"deny":["mcp__aether"]}}`. Expected: as A3. Also run the
 P-send prompt: expected refused by Claude, not by the server.
 
+**A4b Deny glob `mcp__*__aether_memory_add`, home** (Q3). As A2 with
+`{"permissions":{"deny":["mcp__*__aether_memory_add"]}}`, prompts P-list,
+P-write (`A4b`), P-read. Expected per the permissions page (globs "must
+match the full tool name"): `aether_memory_add` blocked, no note,
+`aether_status` works. Plan effect: confirms PR 5 must hold a session for a
+glob that matches an old name and no new one (B2b).
+
 **A5 Deny in project `.claude/settings.json`** (Q5). Commit to
 `trial2-proj`:
 ```json
@@ -568,7 +584,7 @@ arrives through ACP, not this file). pi, omp, Copilot and Cursor: no case
 until their documentation is read; the release note lists them as "rules
 not checked".
 
-Part A: 24 cases (A0.1, A0.2, A1 to A10, A11, A11b, A12a, A12b, A13 counted
+Part A: 25 cases (A0.1, A0.2, A1 to A10, A4b, A11, A11b, A12a, A12b, A13 counted
 once with its four variants, A14 to A20; A6 counted once with two variants).
 
 ## 6. Part B: cases that need a branch build serving the new names
@@ -581,6 +597,7 @@ case: what to observe.
 | --- | --- | --- |
 | B1 | New session, no rules | P-list shows `mcp__cloudfield__status` ... `mcp__cloudfield__memory_add`; `CLAUDE_CODE_TERMINAL_MCP_TOOLS` names `mcp__cloudfield__report`; report works |
 | B2 | Old-name deny only (A2 file) | Container unmarked; timeline line "kept the aether MCP names: ... add <new rule> to switch" once; P-list shows old names; P-write refused (Q4 shown on B3) |
+| B2b | Old-name glob deny only (A4b file), then the same with a twin `mcp__cloudfield__memory_add`, then `mcp__*` alone | Glob only: container unmarked, timeline line names the glob, old names, P-write refused. With the twin, or `mcp__*` alone: container marked, new names, `memory_add` refused |
 | B3 | Old deny on `memory_add` and its twin, plus new-name-only deny `mcp__cloudfield__send` | Container marked; new names; `memory_add` refused; `send` refused; a call by the old name `aether_memory_add` through the alias refused too |
 | B4 | Held session (old deny, no twin) plus new-name-only deny `mcp__cloudfield__send` | `ps` shows `/opt/aether/aether-server mcp --leave-out send` (or the build's form); `aether_send` absent from P-list; calls by either name refused; timeline line "left out aether_send: <file> denies <rule>" |
 | B5 | Held session, `mcp__cloudfield` deny | Every bridge tool left out; the agent reports with `aether-internal report`; the session ends normally |
@@ -600,7 +617,7 @@ case: what to observe.
 | B19 | A17 again with the new bare names (`answer`, `watch`, `report`) | Which connector each prompt calls |
 | B20 | A18 and A20 rules after the switch | Codex `[mcp_servers.aether]` and Gemini `mcpServers.aether` no longer apply to the `cloudfield` server (expected), so the tool runs |
 
-Part B: 20 cases.
+Part B: 21 cases.
 
 ## 7. Results and the decision rule
 
@@ -613,12 +630,15 @@ One row per case; copy the table into the results file.
 
 Decision, in plain words:
 
-- **The protection works as planned** when: A2 to A7 block the tool in every
-  file and every form (Q1, Q3, Q5); A11 shows rules naming absent tools are
-  harmless (Q6); A13 shows the bridge receives its arguments for Claude Code,
-  Codex and opencode (Q9); A14 matches the twin forms; and Part B's B2 to B13
-  behave as listed, and B16 and B17 show the clients keep per-tool settings
-  across the switch or name the change to the person.
+- **The protection works as planned** when: A2 to A7 and A4b block the tool
+  in every file and every form (Q1, Q3, Q5); A11 shows rules naming absent
+  tools are harmless (Q6); A13 shows the bridge receives its arguments for
+  Claude Code, Codex and opencode (Q9); A14 matches the twin forms; and Part
+  B's B2 to B13, B2b included, behave as listed, and B16 and B17 show the
+  clients keep per-tool settings across the switch or name the change to the
+  person. While the owner's answer on hand-added twins is open, B14, B18 and
+  B20 do not pass (section 1, answer 4), so the protection cannot be found
+  to work.
 - **Works with changes**, each change named by its cause:
   - A9 approves an ask-rule call under Always allow: say in decision 8 and
     the release note that ask rules do not stop a tool under Always allow;
@@ -640,7 +660,7 @@ Decision, in plain words:
   - B16 or B17 show a switched-off tool back on: a release note line and a
     by-hand step before R2, if the owner accepts that (else see below).
 - **Keep the names (decision 8 (e))**: any answer listed in section 1,
-  "Answers that turn decision 8 to (e)".
+  "Answers that turn decision 8 to (e)", answer 4 included while it holds.
 
 ## 8. What a person does by hand, and how long
 

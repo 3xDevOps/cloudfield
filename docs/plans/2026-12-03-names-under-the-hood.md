@@ -54,7 +54,10 @@ The owner's choice for each of the 18 decisions in
 6. When old-name release files stop: (b), the plan's pick.
 7. `aether-release.json`: (a), the plan's pick.
 8. MCP names: (a) only if the scripted trial shows that saved deny and ask
-   rules stay protected; else (e), the names stay as they are.
+   rules stay protected; else (e), the names stay as they are. Open, with
+   the owner: whether a rule that stays protected only once a person adds
+   its twin by hand counts; until the answer the plan reads it as not
+   protected (see decision 8).
 9. Android id: (a), now, before the first Play upload, although outside
    core.
 10. Git remote in existing clones: (a), the plan's pick.
@@ -453,7 +456,8 @@ for (ii). Neither has run.
   does Claude Code apply a `permissions.deny` on an MCP tool in
   `bypassPermissions` (documented yes, to be checked by case A2), and an ask
   rule; which forms match (`mcp__<server>`,
-  `mcp__<server>__*`, one tool) and whether a rule on
+  `mcp__<server>__*`, one tool, a glob such as `mcp__*__aether_send`) and
+  whether a rule on
   `mcp__aether__aether_send` matches `mcp__cloudfield__send` (expected no);
   does the bridge receive `--leave-out` from the ACP config, and does the
   adapter pass it the container's environment; what an `allow_always`
@@ -461,7 +465,9 @@ for (ii). Neither has run.
   per-tool off switch, whether they cache `tools/list`, whether bare tool
   names collide across connectors; how Codex and opencode store a per-tool
   deny. If the answers show that deny rules cannot be protected, decision 8
-  turns to keeping the names (its option (e)).
+  turns to keeping the names (its option (e)). While the owner's answer on
+  hand-added twins is open (decision 8, **Decided**), a case whose
+  protection depends on a twin a person adds by hand does not pass.
 
   The twin-rule paragraph of MCP PR 2 (`docs/connectors.md`,
   `docs/mcp-bridge.md`) and the MCP sentence of R1's release note ship only
@@ -584,8 +590,10 @@ among the names left for later.
    before or after the rename (documented; trial case A9). Proposed protection (connectors PR 5, R2): at container
    creation the server reads the deny and ask lists of the member home's
    `~/.claude/settings.json` and the checkout's `.claude/settings.json` and
-   `.claude/settings.local.json`; an entry naming `mcp__aether` with no
-   `mcp__cloudfield` twin keeps that session on the old names and puts a
+   `.claude/settings.local.json`; an entry that matches an old tool name
+   (`mcp__aether`, `mcp__aether__*`, one tool, or a glob such as
+   `mcp__*__aether_send`) when no entry in the same lists matches that
+   tool's new name keeps that session on the old names and puts a
    timeline line naming the file, the rule and its new text. Cloudfield does
    not evaluate Claude's rules, so in such a held session, and in a micro
    VM session (VMs keep the old names in R2), a deny written only under the
@@ -602,7 +610,8 @@ among the names left for later.
    `mcp__aether__aether_pr_merge` must have the twin `mcp__aether__pr_merge`,
    not `mcp__cloudfield__pr_merge`; a claude.ai connector reaches Claude
    Code as `mcp__claude_ai_<server>__<tool>`, a third form with its own
-   twin. Keeping old names per connector grant
+   twin. Under the strict reading in **Decided** below, none of these
+   by-hand rules counts as protected. Keeping old names per connector grant
    was rejected: every connect creates a new grant
    (`internal/connector/token.go:98-103`), so the hold would end silently at
    the next Reconnect or after 30 days unused (`token.go:130`). Pick: (a)
@@ -616,6 +625,23 @@ among the names left for later.
    cannot be protected.
    **Decided:** (a) only if the scripted trial shows that saved deny and ask
    rules stay protected; else (e), the names stay as they are.
+   **Open, with the owner:** does a held rename with an instruction to add
+   twins count as protected? Until the answer the plan reads it strictly: a
+   rule that stays protected only once a person adds its twin by hand is
+   not protected, and a trial case that depends on such a twin does not
+   pass. Under this reading the remote-connector cases (trial cases B14 and
+   B18) cannot pass on paper, because the server never learns the name a
+   person registered the connector under, nor can Codex and Gemini rules in
+   sessions (B20). Strict answer: decision 8 turns to (e), and MCP PRs 1 to
+   5 follow "If the names stay (e)" under "Two migrations that need a
+   trial": PRs 3 to 5 are not built, PR 2 does not merge, PR 1 is not built
+   or, if merged, stays. The plan does not treat the in-session server
+   separately; renaming it alone, whose Claude rules in the files PR 5
+   reads are held with no action by a person, while the connector keeps its
+   names, is only an option, not offered by decision 8, and would need a new
+   owner decision. Lenient answer: the plan as written; the twins are a
+   by-hand step in R1's docs and both release notes, and the trial decides
+   the rest.
 9. **Android id.** (a) `ai.cloudfield.android` before the first Play upload:
    each sideloaded phone installs the new app and signs in once; the old
    app shows a move banner and stops at the floor (4 PRs); each app updates
@@ -3434,16 +3460,24 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    `permissions.deny` and `permissions.ask` lists of the member home's
    `~/.claude/settings.json` (through `memberhome`, as `ClaudeSettings` reads
    that file, `internal/memberhome/owner_login.go:81-142`) and of the
-   checkout's `.claude/settings.json` and `.claude/settings.local.json`. An
-   entry that starts `mcp__aether` (the server, `mcp__aether__*`, or one tool)
-   and has no twin (`mcp__aether` -> `mcp__cloudfield`, `__aether_<x>` ->
-   `__<x>`) in the same lists leaves the container unmarked: the session keeps
+   checkout's `.claude/settings.json` and `.claude/settings.local.json`. For
+   each tool, it matches every deny and every ask entry against the tool's
+   old full name `mcp__aether__aether_<x>` and its new one
+   `mcp__cloudfield__<x>`, by the forms Claude Code documents: the server
+   (`mcp__aether`), `mcp__<server>__*`, one tool, and a glob with `*` in the
+   tool-name position that must match the full name. An entry that matches
+   an old name, such as `mcp__aether__aether_send`, `mcp__aether` or
+   `mcp__*__aether_send`, when no entry of the same kind (deny or ask) in
+   those files matches that tool's new name, leaves the container unmarked; an entry with any other glob
+   character counts as matching every old name and no new one. `mcp__*` and
+   `*` match both names and hold nothing. An unmarked container's session keeps
    `aether` and `aether_*`, and the timeline says, once per session, "kept the
    aether MCP names: <file> denies <rule>; add <new rule> to switch". A file
    that cannot be read or parsed also keeps the old names. The check also
-   runs the other way: in a session that serves the old names a
-   `mcp__cloudfield…` deny with no `mcp__aether…` twin would match nothing,
-   and Cloudfield does not evaluate Claude's rules, Claude does. Two kinds
+   runs the other way, with the same matching: in a session that serves the
+   old names a deny that matches a tool's new name and no entry matching its
+   old name would match nothing, and Cloudfield does not decide what
+   Claude's rules block, Claude does. Two kinds
    of session created by PR 5's server serve the old names: a held
    container, and every micro VM session, because the marker is read only
    from a Docker container's environment (`containerCLI`,
@@ -3451,7 +3485,7 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    `createContainer`, which both runtimes go through
    (`environment.go:464-473`), records `CLOUDFIELD_MCP_LEAVE_OUT` after
    workspace variables, as it sets the marker, listing the tools such rules
-   name (every tool for `mcp__cloudfield` or `mcp__cloudfield__*`). For a VM
+   match (every tool for `mcp__cloudfield` or `mcp__cloudfield__*`). For a VM
    the checkout's files are read from the workspace repository at the
    commit its checkout disk is made from, as no worktree exists on the host;
    an untracked `.claude/settings.local.json` written inside a VM is not
@@ -3495,7 +3529,9 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    (`internal/connector/token.go:98-103`), so the hold would end silently at
    the next Reconnect or when a refresh token lapses after 30 days unused
    (`token.go:130`). For all of these, R1's docs and both release notes
-   give the manual step. Cloudfield never edits these files.
+   give the manual step, which under the strict reading of decision 8 (open
+   with the owner) does not count as protection. Cloudfield never edits
+   these files.
 6. Old names stop being written to new containers in R2; containers created
    before keep them for as long as each lives. They are never stopped being
    read: transcripts keep `mcp__aether__aether_*` and the alias table costs
@@ -3574,11 +3610,11 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
 | Hard-coded | Result | Alias covers it |
 | --- | --- | --- |
 | Allow rule on `mcp__aether__aether_*` | asks again, once per tool | no |
-| Deny or ask rule on `mcp__aether…` in a file PR 5 reads | the session keeps the old names, with a timeline line | held, not aliased |
+| Deny or ask rule in a file PR 5 reads that matches a tool's old name and no rule matches its new one (`mcp__aether…`, or a glob such as `mcp__*__aether_send`) | the session keeps the old names, with a timeline line | held, not aliased |
 | Deny on `mcp__cloudfield…` with no old twin, in a session held by another rule or a micro VM session created after the update | the bridge leaves that tool out; an ask rule is only named in the timeline line | deny: yes; ask: no |
 | Deny on `mcp__cloudfield…` with no old twin, in a session whose container or VM was created before the update | its older bridge cannot leave the tool out; the deny matches nothing and the tool runs; the R2 release note says to keep the old rule until those sessions end | no |
-| Connector rule `mcp__aether__aether_<tool>` in a person's own Claude Code (connector added as `aether`) | the tool is now `mcp__aether__<tool>`; the deny stops matching and a server-wide allow `mcp__aether` lets it run unprompted, unless the person added the twin | no |
-| Deny or ask rule on `mcp__aether…` elsewhere (image managed settings, Codex, opencode) | stops denying, silently; with `bypassPermissions` or Always allow the tool runs; the release note asks for the manual step before R2 | no |
+| Connector rule `mcp__aether__aether_<tool>` in a person's own Claude Code (connector added as `aether`) | the tool is now `mcp__aether__<tool>`; the deny stops matching and a server-wide allow `mcp__aether` lets it run unprompted, unless the person added the twin | no; a hand-added twin fails the strict reading of decision 8 (open) |
+| Deny or ask rule on `mcp__aether…` elsewhere (image managed settings, Codex, opencode) | stops denying, silently; with `bypassPermissions` or Always allow the tool runs; the release note asks for the manual step before R2 | no; a hand-added twin fails the strict reading of decision 8 (open) |
 | "call aether_report" in CLAUDE.md or a prompt | tool not in the list; agent uses `report` or the CLI | no (clients refuse unlisted names) |
 | Script calling `tools/call` with an old name | works | yes |
 | Registered ChatGPT or Claude connector | works (same URL); a cached list calls old names | yes |
@@ -3593,8 +3629,9 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
   environment value and text, as the `containerCLI` tests do; a workspace
   variable `CLOUDFIELD_MCP_SERVER` does not mark a container. PR 5: a
   member-home or checkout deny on `mcp__aether__aether_send`,
-  `mcp__aether__*` or `mcp__aether` leaves the container unmarked and posts
-  the timeline line; the same with its twin present marks it; an unreadable
+  `mcp__aether__*`, `mcp__aether` or the glob `mcp__*__aether_send` leaves
+  the container unmarked and posts the timeline line; the same with its twin
+  present marks it, and so does a deny on `mcp__*` alone; an unreadable
   or invalid settings file leaves it unmarked; an allow rule alone marks it;
   an unmarked container with a deny on `mcp__cloudfield__send` and no old
   twin gets `CLOUDFIELD_MCP_LEAVE_OUT=send`, its bridge lists no
