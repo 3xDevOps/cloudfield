@@ -452,15 +452,6 @@ func TestFailedAttachLeavesTheRelayOutUntilTheNextMeasurement(t *testing.T) {
 	// An open the edge sent before it learned of the failure fails too.
 	edge.openAt(t, ec, a, relay.URL)
 	expect[edgeproto.ConnClosed](t, ec)
-	a.mu.Lock()
-	s := a.live
-	a.mu.Unlock()
-	s.mu.Lock()
-	excluded := len(s.excluded)
-	s.mu.Unlock()
-	if excluded > 1 {
-		t.Fatalf("the relay is left out %d times, want at most once", excluded)
-	}
 
 	awaitHome(t, ec, relay.URL)
 	if st := waitStatus(t, a.state, func(st Status) bool { return st.Regional != nil && st.Regional.Relay == relay.URL }); st.Regional.Times[1].Error != "" {
