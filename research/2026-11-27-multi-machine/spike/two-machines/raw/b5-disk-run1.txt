@@ -1,0 +1,15 @@
+primary: 8 CPUs, 32855580 KiB
+0	ctl.sock
+694388	homes
+4	host_key.pub
+1408	journal.jsonl
+84	packs
+4	primary_key
+4	primary_key.pub
+4	reattach.log
+37856	tunnel
+3644 journal.jsonl
+32
+2964	tunnel/b6r-claude-a-1796275058.home.sock.log
+3000	tunnel/b6r-codex-a-1796275114.home.sock.log
+3016	tunnel/b6r-codex-a-1796274930.home.sock.log

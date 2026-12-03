@@ -70,6 +70,18 @@ func TestCreateRecordsWhatAContainerWouldReport(t *testing.T) {
 	}
 }
 
+func TestCreateCapsVCPUsAtTheHostCPUs(t *testing.T) {
+	h := newHarness(t)
+	h.engine.hostCPUs = 1
+	spec := sessionSpec("run-a")
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := h.engine.load("run-a"); rec.CPUs != 1 || rec.CPULimit != 1.5 {
+		t.Errorf("CPUs = %d, CPULimit = %v; want 1, 1.5", rec.CPUs, rec.CPULimit)
+	}
+}
+
 func TestCreateRefusesAMissingImage(t *testing.T) {
 	h := newHarness(t)
 	missing := sessionSpec("run-m")

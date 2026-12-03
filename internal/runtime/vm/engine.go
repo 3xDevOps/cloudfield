@@ -95,6 +95,7 @@ type engine struct {
 	cgroupRoot string
 	procRoot   string
 	reportPoll time.Duration
+	hostCPUs   int
 
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -124,7 +125,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt:   map[string]time.Time{},
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
-		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second,
+		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
 }
 
@@ -294,7 +295,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", err
 	}
-	cpus, limit := vcpus(spec.CPULimit)
+	cpus, limit := vcpus(spec.CPULimit, e.hostCPUs)
 	rec := &record{
 		Key: key, CreationKey: spec.CreationKey, Fingerprint: spec.Fingerprint, Image: spec.Image, Base: base, Root: root, Data: data, Cache: cache, State: state,
 		User:       spec.User,
@@ -318,8 +319,7 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 
 // vcpus rounds a fractional CPU limit up to whole vCPUs and keeps the limit
 // itself as the unit's CPU quota; no limit means every host CPU.
-func vcpus(limit float64) (int, float64) {
-	host := goruntime.NumCPU()
+func vcpus(limit float64, host int) (int, float64) {
 	if limit <= 0 {
 		return host, 0
 	}

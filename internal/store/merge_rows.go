@@ -93,6 +93,9 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"memory pins", `UPDATE memory SET pinned_by = ?2 WHERE pinned_by = ?1`},
 		{"workspace grants", `UPDATE OR IGNORE workspace_grants SET member_id = ?2 WHERE member_id = ?1`},
 		{"workspace grants", `DELETE FROM workspace_grants WHERE member_id = ?1`},
+		// The absorbed member's home is not the survivor's: which hosts may
+		// serve the survivor's home stays the survivor's choice.
+		{"hosts serving the home", `DELETE FROM host_members WHERE member_id = ?1`},
 		{"workspace owners", `UPDATE workspaces SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"connectors", `UPDATE connectors SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `UPDATE OR IGNORE slack_links SET member_id = ?2 WHERE member_id = ?1`},
