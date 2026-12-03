@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files; and a hint that tells a person to type `aether` or `aether-server` and a command, a `<placeholder>` or a format verb, which says `cloudfield` or `cloudfield-server` unless a named line in `scripts/public-audit.sh` says why it stays |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
@@ -384,9 +384,9 @@ python3 -c 'from PIL import Image; d = "desktop/build/icons/"; f = [Image.open(f
 ```
 
 After the set changes, copy, render and build them again. The Play feature
-graphic still shows the Aether mark and name: `python3 scripts/make-icons.py`
-(needs `pillow` and `fonttools[woff]`) draws it from
-`web/public/aether-mark.png`.
+graphic is `web/public/cloudfield-logo-small.svg` on the dark `--canvas`;
+[android/listing/README.md](android/listing/README.md#feature-graphic) has
+the setup and the command that render it again.
 
 The dashboard's icons, favicons and logo are the Cloudfield logo set's files,
 copied unchanged from `public/cloudfield/` of `3xDevOps/aether-web`:
