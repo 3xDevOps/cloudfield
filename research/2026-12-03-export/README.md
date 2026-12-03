@@ -12,6 +12,8 @@ what could not be checked is marked "not verified".
 | [`E2-environment.md`](E2-environment.md) | How a saved environment could become compact, measured on one member's image and home |
 | [`E3-prior-art.md`](E3-prior-art.md) | How assistants export memory and how development-environment tools make an environment portable |
 | [`E4-security-privacy.md`](E4-security-privacy.md) | Authorization, secret exclusion, the import threat model, audit |
+| [`E5-logins.md`](E5-logins.md) | Where a member's sign-ins live, how they are told apart, what reads and writes them, what the docs promise (for step 4) |
+| [`E6-encryption.md`](E6-encryption.md) | Passphrase encryption formats and libraries, read at the source (for step 4) |
 | [`scripts/E2/`](scripts/E2/) | The measurement scripts that name no private path |
 | [`mock/`](mock/) | Source of the dark-mode mocks of the proposed page and dialogs |
 | [`reviews/`](reviews/) | The three reviews of the first draft: security and privacy, the developer who uses it, every claim against its source |
