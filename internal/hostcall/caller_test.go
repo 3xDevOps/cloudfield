@@ -305,6 +305,18 @@ func TestHostErrorTextIsCut(t *testing.T) {
 	if reply.GetError() != want || rec.text != want {
 		t.Fatalf("answer's error %d bytes, stored %d bytes; want both %d", len(reply.GetError()), len(rec.text), len(want))
 	}
+	if _, err = NewCaller(rec).Call(ctx, host, oddStatus{}, &hostpb.CallRequest{RunId: "run-b", Generation: 1, Op: "boot"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(rec.text, "more bytes)") || len(rec.text) > maxErrorText+32 {
+		t.Fatalf("stored %d bytes for an unknown status; want at most %d and the cut counted", len(rec.text), maxErrorText+32)
+	}
+}
+
+type oddStatus struct{ hostpb.HostClient }
+
+func (oddStatus) Call(context.Context, *hostpb.CallRequest, ...grpc.CallOption) (*hostpb.CallReply, error) {
+	return &hostpb.CallReply{Status: strings.Repeat("x", 4096)}, nil
 }
 
 // recorded keeps the last error text written to the store.

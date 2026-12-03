@@ -122,7 +122,7 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending)
 	switch state {
 	case StatusDone, StatusFailed, StatusRefused, StatusInterrupted:
 	default:
-		state, text = StatusFailed, fmt.Sprintf("the host answered with status %q: %s", state, text)
+		state, text = StatusFailed, clip(fmt.Sprintf("the host answered with status %q: %s", state, text))
 	}
 	err = c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, state, text, c.now())
 	c.mu.Lock()
