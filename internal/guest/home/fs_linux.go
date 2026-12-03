@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -99,13 +100,24 @@ type filesystem struct {
 
 type reply interface{ GetErrno() int32 }
 
+// requestIDs numbers this boot's operations; requestEpoch tells two boots
+// apart.
+var (
+	requestIDs   atomic.Uint64
+	requestEpoch = time.Now().UnixNano()
+)
+
 // call runs one operation, again after a connection that dropped under it.
 // An operation the service ran before the cut may run twice, as on NFS.
 func call[R reply](ctx context.Context, op func(context.Context) (R, error)) (R, syscall.Errno) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	// Spike: every attempt of one operation carries the operation's id and
+	// the attempt's number; a service that keeps results answers a repeat
+	// from them (docs/plans/2026-11-27-multi-machine.md, the replay gate).
+	id := strconv.FormatUint(requestIDs.Add(1), 10) + "-" + strconv.FormatInt(requestEpoch, 36)
 	for attempt := 1; ; attempt++ {
-		r, err := op(ctx)
+		r, err := op(metadata.AppendToOutgoingContext(ctx, RequestIDKey, id, AttemptKey, strconv.Itoa(attempt)))
 		if err == nil {
 			return r, syscall.Errno(r.GetErrno())
 		}

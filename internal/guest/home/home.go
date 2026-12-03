@@ -12,6 +12,12 @@ import (
 	"strings"
 )
 
+// Spike: the metadata keys that carry an operation's id and attempt.
+const (
+	RequestIDKey = "spike-request-id"
+	AttemptKey   = "spike-attempt"
+)
+
 // Port is the vsock port the helper reaches the service on; Cloud
 // Hypervisor relays it to the host socket <vsock socket>_1023.
 const Port = 1023

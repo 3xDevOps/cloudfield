@@ -47,12 +47,17 @@ const (
 // While the data filesystem is below reserve, no file takes more space than
 // it has held.
 func Serve(l net.Listener, cfg Config, reserve Reserve) error {
+	return ServeWith(l, cfg, reserve)
+}
+
+// ServeWith is Serve with more server options (spike: an interceptor).
+func ServeWith(l net.Listener, cfg Config, reserve Reserve, opts ...grpc.ServerOption) error {
 	s := newServer(cfg, reserve)
 	defer s.close()
-	g := grpc.NewServer(
+	g := grpc.NewServer(append([]grpc.ServerOption{
 		grpc.MaxRecvMsgSize(maxRequest), grpc.MaxSendMsgSize(maxMessage), grpc.MaxConcurrentStreams(maxStreams),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
-	)
+	}, opts...)...)
 	guestpb.RegisterHomeServer(g, s)
 	return g.Serve(l)
 }
