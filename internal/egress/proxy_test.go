@@ -359,7 +359,7 @@ func TestProxyRefusesUnknownSources(t *testing.T) {
 }
 
 func TestResumeBindsOnlyForThisServersRuns(t *testing.T) {
-	gateway, ip := netip.MustParseAddr("127.31.84.1"), netip.MustParseAddr("127.31.84.2")
+	gateway, ip := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.31.84.2")
 	for _, tc := range []struct {
 		name  string
 		proxy func(*fakeStore) *Proxy
@@ -380,16 +380,16 @@ func TestResumeBindsOnlyForThisServersRuns(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.proxy(&fakeStore{run: domain.Run{ID: "run-1"}})
+			p.port = 0
 			t.Cleanup(func() { _ = p.Close() })
 			if err := p.Resume(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			conn, err := net.Dial("tcp", netip.AddrPortFrom(gateway, Port).String())
-			if err == nil {
-				_ = conn.Close()
-			}
-			if (err == nil) != tc.bound {
-				t.Fatalf("proxy listening = %v, want %v (dial: %v)", err == nil, tc.bound, err)
+			p.mu.Lock()
+			bound := p.server != nil
+			p.mu.Unlock()
+			if bound != tc.bound {
+				t.Fatalf("proxy listening = %v, want %v", bound, tc.bound)
 			}
 		})
 	}

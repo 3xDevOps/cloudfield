@@ -82,6 +82,8 @@ type Proxy struct {
 	forwarder *httputil.ReverseProxy
 	lookup    func(ctx context.Context, host string) (resolved, reachable []netip.Addr, err error)
 	recheck   time.Duration
+	// port is Port; tests listen on an ephemeral one instead.
+	port uint16
 
 	mu       sync.Mutex
 	server   *http.Server
@@ -97,6 +99,7 @@ func New(network Network, store Store, bus Publisher) *Proxy {
 		bus:      bus,
 		lookup:   lookup,
 		recheck:  recheckInterval,
+		port:     Port,
 		reported: map[domain.RunID]map[string]bool{},
 	}
 	p.forwarder = &httputil.ReverseProxy{
@@ -167,7 +170,7 @@ func (p *Proxy) Resume(ctx context.Context) error {
 }
 
 func (p *Proxy) listen(gateway netip.Addr) (netip.AddrPort, error) {
-	addr := netip.AddrPortFrom(gateway, Port)
+	addr := netip.AddrPortFrom(gateway, p.port)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.server != nil && p.addr == addr {
