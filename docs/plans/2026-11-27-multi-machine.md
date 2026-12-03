@@ -463,14 +463,18 @@ scheduler look at the VM's state and may drop its saved memory
   running it freezes at once. This leaves the engine's timers as they
   are, and the spike
   did not build a freeze that outlasts an operation (spike, Not shown).
-  Each bound is a number with a test of its own: create, boot and
-  restore 30 minutes, the host's cut on every engine call
-  (`internal/hostvm/hostvm.go:79`); inside it the engine times only parts
-  of boot (90 s each for the helper's first answer and the checkout
-  setup) and of restore (60 s for the load, 90 s for the guest's answer).
-  Save: `<BOUND: save>`; its snapshot write is not cut at 30 minutes and
-  has its own timer of 2 minutes plus 1 s per 20 MiB of the VM's memory
-  (`internal/runtime/vm/save.go:152`).
+  The engine has no single timer for an operation, so each call on a host
+  declares its bound to the freeze, a named limit with a test of its
+  own: boot 2.5 minutes (the engine's 90 s boot timer plus a minute);
+  restore 3.5 minutes (60 s for the load, 90 s for the guest's answer,
+  plus a minute); save 7 minutes 40 seconds plus 1 s per 20 MiB of the
+  VM's memory, about 14.5 minutes at 8 GiB (two guest syncs and the
+  report, 100 s; the pause, 2 minutes; the snapshot write's own timer of
+  2 minutes plus 1 s per 20 MiB, `internal/runtime/vm/save.go:152`; 2
+  minutes for the steps after it, which have no timer); create
+  `<BOUND: create>`. Past its bound the freeze goes ahead and the
+  operation finishes frozen or fails; the freeze logs which operation
+  outlived it.
 - A fence not confirmed within its 5 s is reported by the host when the
   link is back, never a silent state.
 - A host agent that died in the middle of a call finds it written down
@@ -931,7 +935,15 @@ truncate to a length); it fails with EIO for an exclusive create, an
 append, a rename, an unlink. A repeat that differs from the kept call,
 or comes among calls run past the bound, fails with EIO. Results are not
 kept by time: the guest says which operations are done and the service
-drops them, up to 65,536 kept results per service. `<REPLAY RESULT>`
+drops them, up to 65,536 kept results per service. A repeat also runs
+when the guest last heard from this same service run before its first
+attempt and the call is still in flight: that service keeps every first
+attempt it admits, so the attempt never arrived. The built rule was run
+through a real mount across a restart of the file service (#1524, 20 of
+20 runs, and again on a test server): an exclusive create, an append and
+a rename that had run before the restart each ran once and the guest's
+repeat got an I/O error; an append the service never read ran once and
+succeeded.
 Speed passed to about 11 ms round trip as built, and at 41 ms only with
 the helper's exec trampoline run without preemption, which phase 1 does
 on every VM. Refresh failed for a login shared by two VMs, with
