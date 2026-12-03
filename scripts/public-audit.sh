@@ -152,21 +152,92 @@ stays_line 'packaging/systemd/aether-edge-update\.timer' 'Documentation=https://
 stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
 stays_line 'images/edge/Dockerfile' '[[:space:]]+org\.opencontainers\.image\.source="https://github\.com/3xDevOps/Aether" \\' # registries, then GitHub's redirect
 
-# Prints each git grep line on stdin whose text still holds the name Aether
-# once every excepted name in its file is replaced by @. The name stands
-# alone when no letter, digit or underscore touches it, when underscores
-# that touch it lead to the line's edge or another character (Markdown's
-# _Aether_), or when a string escape such as \n, \x1b, —, \033 or
-# PowerShell's `n comes right before it. An identifier such as AetherDesktop
-# or X_Aether_Y is not the name.
+# Hints that still tell a person to type aether or aether-server. Each
+# group is one reason the old spelling must stay, from the pull requests
+# that moved the hints to cloudfield (#1531 to #1588, "What stays").
+# The argument is or can be an aether:// link:
+stays 'cmd/aether/link\.go' 'aether link (<join link>|--claim)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'cmd/aether/(servers|status)\.go' 'aether (login, then|link --claim <code>|link <host:port>)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays '(internal/cli/config\.go|docs/terminal\.md)' 'then aether link --claim <code>' # a Windows user: cmd.exe splits an aether://claim link through cloudfield.cmd
+stays '(internal/edge/proto/refused\.go|docs/(edge|teams)\.md)' 'or run: aether link <link>' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'internal/syncd/syncd\.go' 'run aether link once' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'web/src/routes/(members/sign-ins|onboarding/connect-step|onboarding/edge-link)\.tsx' 'aether link (&apos;|--claim \$|\$)' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'docs/(agents|teams)\.md' 'aether link`? on Windows' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'docs/edge\.md' 'run `aether link <link>`' # a Windows user: cmd.exe splits an aether:// link through cloudfield.cmd
+stays 'docs/dashboard-frontend\.md' 'the `aether link` command to copy' # a Windows user: the dashboard's command, see edge-link.tsx
+# The command replays text the person typed, which cmd.exe expands or splits:
+stays 'docs/failure-handling\.md' 'aether session --agent' # a person pasting the retry cmd/aether/run.go prints with their task in it
+# Shown only on Windows:
+stays 'cmd/aether/gui_build\.go' 'aether gui build --source builds the app' # Windows: only Windows downloads the prebuilt app
+stays 'cmd/aether/init\.go' 'aether init prepares a Linux server' # Windows: the runtime.GOOS == "windows" branch
+stays '(internal/localgw/rebuild\.go|docs/local-gateway\.md)' 'run `aether gui build`, or reinstall' # Windows: the shell too old to update itself
+stays 'internal/selfupdate/update\.go' 're-run `aether update` from an elevated terminal' # Windows: the elevated-terminal branch
+stays 'docs/local-gateway\.md' 'On Windows the banner shows `aether update`' # Windows: the banner's Windows line
+stays 'web/src/components/cli-update-banner\.tsx' "windows \\? 'aether update'" # Windows: the banner's Windows line
+stays 'scripts/install\.ps1' 'aether (gui build|link|login)' # Windows: install.ps1 runs only there
+stays 'docs/install\.md' '(runs|ran) `aether gui build' # Windows: install.ps1 and the Windows removal steps
+# Run on another machine, whose install may have no cloudfield name yet:
+stays 'cmd/aether-server/install\.go' '"aether (login|link|mcp)' # a person at a computer that has not connected yet; link also takes aether:// links
+stays 'cmd/aether/init\.go' 'aether link <host>:2222' # a person at a client that has not connected yet
+stays 'internal/sshd/server\.go' '`aether (login|link)' # the first-admin banner, before any client gate; --claim also takes aether:// links
+stays 'internal/sshd/connector\.go' 'aether (mcp|member link --reviewer|member role)' # a browser on the connector consent page, for another computer
+stays 'internal/edge/proto/refused\.go' '(sudo )?aether(-server)? device (approve|list|review)' # the edge's refusal banner: nothing gates client or server version
+stays 'internal/edge/service/account\.go' '"aether member transfer' # an edge page: the edge gates no version
+stays 'internal/edge/service/pages\.go' 'run aether login again' # an edge page: the edge gates no version
+stays 'docs/edge\.md' '(sudo )?aether(-server)? device' # people comparing the edge's refusal in refused.go
+stays 'docs/install\.md' '`aether (login` and|link --claim <code>` on your computer)' # people comparing setup's steps in cmd/aether-server/install.go
+stays 'docs/quickstart\.md' ' {7}aether (login|link|mcp)' # people comparing setup's steps in cmd/aether-server/install.go
+stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether link' # the invitee, on another computer
+# A server known only over the wire, which may predate cloudfield-server (v0.8.7):
+stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
+stays '(cmd/aether/slack\.go|web/src/routes/settings/notifications\.tsx)' 'sudo aether-server slack setup' # an admin at that server's host
+stays 'web/src/(components/(connection-error|shell/connection)|routes/(devices/index|settings/connectors|onboarding/edge-link))\.tsx' 'aether-server (edge (status|claim-code)|device approve)' # an admin at that server's host
+stays 'web/src/routes/onboarding/connect-step\.tsx' 'sudo aether-server setup' # an admin at a server no client gate has checked yet
+stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings/connectors\.tsx|docs/(connectors|edge|edge-retire)\.md)' 'aether-server update' # an admin whose server is too old for connectors or this edge address
+stays 'docs/edge-retire\.md' '`aether-server install` writes' # an admin whose server is too old for this edge address
+# The binary's directory is not writable, or the server has no root unit:
+stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(selfupdate/update|localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|store/updates\.ts)|docs/(install|local-gateway|dashboard-frontend|security|edge-retire)\.md)' 'sudo aether update' # a person where the CLI could not make its cloudfield name; sudo resets HOME
+# Inside a session or sandbox, where only /opt/aether/aether-server exists:
+stays 'cmd/aether-server/main\.go' 'usage: aether-server package-exchange' # agents and people in a session
+stays 'cmd/aether-server/report\.go' 'aether-server report' # agents and people in a session
+stays 'internal/codexapp/launch\.go' 'usage: aether-server codex-app-server' # a session terminal
+stays 'internal/dictation/engine_linux\.go' 'usage: aether-server dictation engine' # the dictation container's stderr
+stays 'docs/mcp-bridge\.md' '`aether-server mcp --assistant`' # the member assistant's sandbox
+# An old client with no cloudfield name reads protocol.UpdateCommand:
+stays 'internal/protocol/protocol\.go' 'UpdateCommand = "aether update"' # a client older than the server
+stays '(CONTRIBUTING|docs/install)\.md' 'update this client first: run `aether update`' # people comparing the -32005 refusal
+stays 'docs/local-gateway\.md' '"command":"aether update"' # people comparing the 426 body
+# What an older build prints:
+stays 'docs/edge-retire\.md' '(aether-server: usage: aether-server edge|`sudo aether-server edge move|older than this one prints `aether mcp`)' # a reader on that older build
+stays 'docs/connectors\.md' '`aether mcp` is the same command under' # a reader with an older CLI
+stays 'docs/agents\.md' '`aether help agents` if `cloudfield` is not found' # an agent on a host without the cloudfield name
+# Program, process, file and unit names, not commands to type:
+stays 'cmd/aether/register\.go' '"aether server update"' # namesServerUpdate: errors from servers before the rename
+stays 'internal/serversetup/unit\.go' '"aether-server (config set <key> <value>|setup)"' # the server, against the installed unit byte for byte
+stays 'internal/edge/(client/store|service/key)\.go' '"aether (device key|edge)"' # ssh: a key comment
+stays 'cmd/aether-server/update\.go' '`aether-server serve`' # a person reading the unit's ExecStart
+stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the process's command line
+stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process
+stays 'docs/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
+stays 'scripts/install\.sh' '(`aether-server setup`|`aether gui build`|running aether-server setup)' # the installer names the file it runs; --help is printed before the links exist
+stays 'android/app/src/main/kotlin/io/aether/android/(Gateway|UpdateNotice)\.kt' '"aether (gui \$why|update --check gave no answer)' # the Android app's error about its bundled sidecar; a phone has no shell
+stays 'desktop/main\.js' 'aether gui (produced no handshake|printed an unparseable line)' # a log line nobody is told to act on
+stays '(AGENTS|CLAUDE)\.md' 'add aether gui build to package' # contributors: an example of a past commit summary
+
+# The name Aether stands alone when no letter, digit or underscore touches
+# it, when underscores that touch it lead to the line's edge or another
+# character (Markdown's _Aether_), or when a string escape such as \n,
+# \x1b, —, \033 or PowerShell's `n comes right before it. An identifier
+# such as AetherDesktop or X_Aether_Y is not the name.
+old_name='((^|[^A-Za-z0-9_])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))Aether_*([^A-Za-z0-9_]|$)'
+# Prints each git grep line on stdin whose text still matches the ERE $1
+# once every excepted name in its file is replaced by @.
 old_name_left() {
-	sed -n -E -e h -e "$stays_names" -e 's/^[^:]*:[0-9]+://' \
-		-e '/((^|[^A-Za-z0-9_])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))Aether_*([^A-Za-z0-9_]|$)/!d' \
-		-e g -e p
+	sed -n -E -e h -e "$stays_names" -e 's/^[^:]*:[0-9]+://' -e "\\%$1%!d" -e g -e p
 }
 
 check_old_name() {
-	matches=$(git grep --untracked -n -I -e Aether -- "$@" | old_name_left)
+	matches=$(git grep --untracked -n -I -e Aether -- "$@" | old_name_left "$old_name")
 	if [ -n "$matches" ]; then
 		printf '%s\n' "$matches"
 		failed=1
@@ -207,7 +278,42 @@ matches=$(git grep --untracked -n -I -e Aether -- \
 		-e '^[^:]+\.(go|js|mjs|cjs|ts|kt):[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$))' \
 		-e '^([^:]*/)?(Makefile|Dockerfile|Dockerfile\.dockerignore|config-x86_64|[^:/]+\.(sh|ps1|py|ya?ml|service|slice|timer)):[0-9]+:[[:space:]]*#' \
 		-e '^[^:]+\.(xml|html|md):[0-9]+:[[:space:]]*<!--' |
-	old_name_left)
+	old_name_left "$old_name")
+if [ -n "$matches" ]; then
+	printf '%s\n' "$matches"
+	failed=1
+fi
+
+# A hint that tells a person to type aether or aether-server and one of its
+# commands says cloudfield or cloudfield-server. The commands are the
+# client's register calls, the server's dispatch switch, and help. The
+# boundary is the old name's, and a /, . or - before it makes a path, host
+# or file name.
+registered=$(git grep -h -A1 'register(command{' -- 'cmd/aether/*.go' ':(exclude)*_test.go')
+client_commands=$(printf '%s\n' "$registered" |
+	sed -n -E 's/^[[:space:]]*name:[[:space:]]*"([^"]+)",$/\1|/p' | tr -d '\n')
+if [ "$(printf '%s\n' "$registered" | grep -c 'register(command{')" -ne \
+	"$(($(printf '%s' "$client_commands" | tr -cd '|' | wc -c)))" ]; then
+	echo 'public audit: a register(command{ in cmd/aether has no name: line right after it' >&2
+	failed=1
+fi
+server_commands=$(sed -n -E 's/^[[:space:]]case "([^"]+)".*/\1|/p' cmd/aether-server/main.go | tr -d '\n')
+typed_hint='((^|[^A-Za-z0-9_./-])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))(aether +('"$client_commands"'help)|aether-server +('"$server_commands"'help))([^A-Za-z0-9_-]|$)'
+matches=$(git grep --untracked -n -I -e aether -- \
+	'cmd/*.go' 'internal/*.go' 'web/src' 'desktop/*.js' 'android/app/src/main' \
+	'scripts/*.sh' 'scripts/*.ps1' 'docs/*.md' ':(glob)*.md' ':(exclude)docs/plans' \
+	':(exclude)*_test.go' ':(exclude)*.test.*' ':(exclude)web/src/test' \
+	':(exclude)*-test.sh' ':(exclude)*-test.ps1' ':(exclude)scripts/*-smoke.*' \
+	':(exclude)*/testdata/*' ':(exclude)internal/selfupdate/releasetest' \
+	':(exclude)internal/acphost/acpmock' ':(exclude)internal/codexapp/codexmock' \
+	':(exclude)internal/assistant/eval/fake.go' ':(exclude)internal/sessioneval/fake.go' \
+	':(exclude)internal/store/storetest' ':(exclude)internal/edge/edgetest' \
+	':(exclude)internal/testhome' ':(exclude)scripts/public-audit.sh' |
+	grep -v -E \
+		-e '^[^:]+\.(go|js|ts|tsx|kt):[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$))' \
+		-e '^[^:]+\.(sh|ps1):[0-9]+:[[:space:]]*#' \
+		-e '^[^:]+\.(xml|md):[0-9]+:[[:space:]]*<!--' |
+	old_name_left "$typed_hint")
 if [ -n "$matches" ]; then
 	printf '%s\n' "$matches"
 	failed=1
