@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"hash/maphash"
-	"log/slog"
 	"path"
 	"strconv"
 	"strings"
@@ -76,11 +75,20 @@ func operationOf(ctx context.Context) (operation, bool) {
 	n, errN := strconv.ParseUint(number, 10, 64)
 	a, errA := strconv.Atoi(attempt[0])
 	b, errB := strconv.ParseUint(below[0], 10, 64)
-	if !ok || op.boot == "" || errN != nil || n == 0 || errA != nil || a < 1 || errB != nil {
+	if !ok || !bootID(op.boot) || errN != nil || n == 0 || errA != nil || a < 1 || errB != nil {
 		return operation{}, false
 	}
 	op.n, op.attempt, op.below = n, a, b
 	return op, true
+}
+
+// bootID reports whether s is a boot id as the guest makes them: 16
+// lowercase hex digits.
+func bootID(s string) bool {
+	if len(s) != 16 {
+		return false
+	}
+	return strings.Trim(s, "0123456789abcdef") == ""
 }
 
 func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
@@ -98,9 +106,9 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 	r, run := k.admit(op, k.sum(method, req))
 	switch {
 	case r == nil && !run:
-		err := status.Errorf(codes.DataLoss, "%s %s attempt %d: its result is lost, so it is not run again", method, op.id, op.attempt)
-		slog.Warn("home: a repeated call is refused", "error", err)
-		return nil, err
+		// The guest logs it; a line here per refusal would let the VM fill
+		// the host's disk through the monitor's log.
+		return nil, status.Errorf(codes.DataLoss, "%s %s attempt %d: its result is lost, so it is not run again", method, op.id, op.attempt)
 	case !run:
 		select {
 		case <-r.done:

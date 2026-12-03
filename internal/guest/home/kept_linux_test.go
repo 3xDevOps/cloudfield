@@ -74,7 +74,7 @@ func TestRepeatIsAnsweredFromItsFirstRun(t *testing.T) {
 	dir, s := fixture(t)
 	c := &keptCall{t: t, s: s, k: newKept()}
 	appendTo := &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(1, unix.O_WRONLY|unix.O_APPEND)}
-	if errno := c.errno("b1", 1, 1, 1, appendTo); errno != 0 {
+	if errno := c.errno("00000000000000b1", 1, 1, 1, appendTo); errno != 0 {
 		t.Fatalf("open = %v", errno)
 	}
 	for _, step := range []struct {
@@ -86,12 +86,12 @@ func TestRepeatIsAnsweredFromItsFirstRun(t *testing.T) {
 		{"an exclusive create", &guestpb.HomeOpenRequest{Path: "0/new.txt", Handle: handle(2, unix.O_WRONLY|unix.O_EXCL), Create: true, Mode: 0o600}},
 	} {
 		n := uint64(c.runs + 1)
-		first, err := c.do("b1", n, n, 1, step.req)
+		first, err := c.do("00000000000000b1", n, n, 1, step.req)
 		if errnoOfReply(t, first, err) != 0 {
 			t.Fatalf("%s = %v", step.name, err)
 		}
 		runs := c.runs
-		again, err := c.do("b1", n, n, 2, step.req)
+		again, err := c.do("00000000000000b1", n, n, 2, step.req)
 		if errno := errnoOfReply(t, again, err); errno != 0 || again != first || c.runs != runs {
 			t.Errorf("%s repeated: errno %v, same reply %v, ran again %v", step.name, errno, again == first, c.runs != runs)
 		}
@@ -120,6 +120,17 @@ func TestCallWithoutAnOperationIDRunsEveryTime(t *testing.T) {
 	}
 }
 
+// An id the guest would not make is no id: the call runs as before and
+// nothing is kept, so a VM cannot grow the service or its errors with ids.
+func TestMalformedOperationIDIsNoID(t *testing.T) {
+	for _, boot := range []string{"b1", strings.Repeat("a", 1<<20), "00000000000000B1", "00000000000000g1"} {
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, boot+"-1", AttemptKey, "2", DoneBelowKey, "1"))
+		if _, ok := operationOf(ctx); ok {
+			t.Errorf("boot id %.20q was taken", boot)
+		}
+	}
+}
+
 // A repeat of a call the service never got, as when the connection dropped
 // before the call reached it, runs; one that differs from the call kept under
 // its number fails.
@@ -129,16 +140,16 @@ func TestRepeatWithoutAResultRunsAndOneThatDiffersIsRefused(t *testing.T) {
 	write := func(n uint64, data string) *guestpb.HomeWriteRequest {
 		return &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: handle(n, unix.O_WRONLY), Data: []byte(data)}
 	}
-	if _, err := c.do("b1", 5, 5, 1, write(5, "a")); err != nil {
+	if _, err := c.do("00000000000000b1", 5, 5, 1, write(5, "a")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.do("b1", 6, 5, 2, write(6, "b")); err != nil || c.runs != 2 {
+	if _, err := c.do("00000000000000b1", 6, 5, 2, write(6, "b")); err != nil || c.runs != 2 {
 		t.Errorf("a repeat of a call this service never got = %v, runs %d, want it run", err, c.runs)
 	}
-	if _, err := c.do("b1", 5, 5, 2, write(5, "other")); !lost(err) || c.runs != 2 {
+	if _, err := c.do("00000000000000b1", 5, 5, 2, write(5, "other")); !lost(err) || c.runs != 2 {
 		t.Errorf("a repeat that differs from the call under its number = %v, ran %v", err, c.runs != 2)
 	}
-	if _, err := c.do("b1", 9, 8, 1, write(9, "c")); err != nil {
+	if _, err := c.do("00000000000000b1", 9, 8, 1, write(9, "c")); err != nil {
 		t.Fatal(err)
 	}
 	if len(c.k.results) != 1 {
@@ -153,24 +164,24 @@ func TestRepeatAfterASaveAndRestoreRunsAgain(t *testing.T) {
 	dir, s := fixture(t)
 	saved := &keptCall{t: t, s: s, k: newKept()}
 	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
-	if errno := saved.errno("b1", 1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}); errno != 0 {
+	if errno := saved.errno("00000000000000b1", 1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}); errno != 0 {
 		t.Fatalf("open = %v", errno)
 	}
 	write := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("x")}
-	if errno := saved.errno("b1", 2, 1, 1, write); errno != 0 {
+	if errno := saved.errno("00000000000000b1", 2, 1, 1, write); errno != 0 {
 		t.Fatalf("write = %v", errno)
 	}
 
 	restored := &keptCall{t: t, s: newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1}), k: newKept()}
 	t.Cleanup(restored.s.close)
-	if errno := restored.errno("b1", 2, 2, 2, write); errno != 0 || restored.runs != 1 {
+	if errno := restored.errno("00000000000000b1", 2, 2, 2, write); errno != 0 || restored.runs != 1 {
 		t.Errorf("the repeat of a write cut by the save = %v, runs %d, want it run", errno, restored.runs)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "home/a.txt")); string(data) != "helloxx" {
 		t.Errorf("the file = %q, want helloxx", data)
 	}
 	read := &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: handle(12, unix.O_RDONLY)}
-	if errno := restored.errno("b2", 1, 1, 1, read); errno != 0 || len(restored.k.results) != 1 {
+	if errno := restored.errno("00000000000000b2", 1, 1, 1, read); errno != 0 || len(restored.k.results) != 1 {
 		t.Errorf("a new boot's first call = %v with %d results kept, want only its own", errno, len(restored.k.results))
 	}
 }
@@ -200,7 +211,7 @@ func TestKeptResultsFollowTheHighestDoneBelow(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Fsync"}
 	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
 	for _, op := range []struct{ n, below string }{{"1", "1"}, {"2", "1"}, {"3", "3"}, {"4", "2"}} {
-		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+op.n, AttemptKey, "1", DoneBelowKey, op.below))
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+op.n, AttemptKey, "1", DoneBelowKey, op.below))
 		if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil {
 			t.Fatal(err)
 		}
@@ -217,12 +228,12 @@ func TestLateFirstAttemptIsAnsweredFromItsRepeat(t *testing.T) {
 	dir, s := fixture(t)
 	c := &keptCall{t: t, s: s, k: newKept()}
 	h := handle(1, unix.O_WRONLY|unix.O_APPEND)
-	if errno := c.errno("b1", 1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}); errno != 0 {
+	if errno := c.errno("00000000000000b1", 1, 1, 1, &guestpb.HomeOpenRequest{Path: "0/a.txt", Handle: h}); errno != 0 {
 		t.Fatalf("open = %v", errno)
 	}
 	write := &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: h, Data: []byte("x")}
 	for _, attempt := range []int{2, 1} {
-		if errno := c.errno("b1", 2, 2, attempt, write); errno != 0 {
+		if errno := c.errno("00000000000000b1", 2, 2, attempt, write); errno != 0 {
 			t.Fatalf("attempt %d = %v", attempt, errno)
 		}
 	}
@@ -236,10 +247,10 @@ func TestLateFirstAttemptIsAnsweredFromItsRepeat(t *testing.T) {
 func TestRepeatWithOtherDataIsRefused(t *testing.T) {
 	_, s := fixture(t)
 	c := &keptCall{t: t, s: s, k: newKept()}
-	if _, err := c.do("b1", 1, 1, 1, &guestpb.HomeWriteRequest{Path: "x", Data: []byte("q")}); err != nil {
+	if _, err := c.do("00000000000000b1", 1, 1, 1, &guestpb.HomeWriteRequest{Path: "x", Data: []byte("q")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.do("b1", 1, 1, 2, &guestpb.HomeWriteRequest{Data: []byte("q\x0a\x01x")}); !lost(err) {
+	if _, err := c.do("00000000000000b1", 1, 1, 2, &guestpb.HomeWriteRequest{Data: []byte("q\x0a\x01x")}); !lost(err) {
 		t.Errorf("a repeat with other data = %v, want its result lost", err)
 	}
 }
@@ -250,7 +261,7 @@ func TestReadsDropFinishedResults(t *testing.T) {
 	k := newKept()
 	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
 	for _, call := range []struct{ method, n, below string }{{"Fsync", "1", "1"}, {"Fsync", "2", "1"}, {"Read", "3", "3"}} {
-		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+call.n, AttemptKey, "1", DoneBelowKey, call.below))
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+call.n, AttemptKey, "1", DoneBelowKey, call.below))
 		if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/" + call.method}, handler); err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +283,7 @@ func TestRepeatWaitsForItsFirstRun(t *testing.T) {
 	}
 	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Fsync"}
 	ctx := func(attempt string) context.Context {
-		return metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-1", AttemptKey, attempt, DoneBelowKey, "1"))
+		return metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-1", AttemptKey, attempt, DoneBelowKey, "1"))
 	}
 	req := &guestpb.HomeHandleRequest{Handle: handle(1, unix.O_RDONLY)}
 	first := make(chan any)
@@ -296,7 +307,7 @@ func TestKeptResultsAreBounded(t *testing.T) {
 	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Fsync"}
 	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
 	for n := 1; n <= maxKept+1; n++ {
-		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+strconv.Itoa(n), AttemptKey, "1", DoneBelowKey, "1"))
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(n), AttemptKey, "1", DoneBelowKey, "1"))
 		if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil {
 			t.Fatal(err)
 		}
@@ -304,11 +315,11 @@ func TestKeptResultsAreBounded(t *testing.T) {
 	if len(k.results) != maxKept {
 		t.Errorf("%d results kept, want %d", len(k.results), maxKept)
 	}
-	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+strconv.Itoa(maxKept+1), AttemptKey, "2", DoneBelowKey, "1"))
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(maxKept+1), AttemptKey, "2", DoneBelowKey, "1"))
 	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); !lost(err) {
 		t.Errorf("the repeat of a call past the bound = %v, want its result lost", err)
 	}
-	ctx = metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "b1-"+strconv.Itoa(maxKept+3), AttemptKey, "2", DoneBelowKey, strconv.Itoa(maxKept+2)))
+	ctx = metadata.NewIncomingContext(t.Context(), metadata.Pairs(OpIDKey, "00000000000000b1-"+strconv.Itoa(maxKept+3), AttemptKey, "2", DoneBelowKey, strconv.Itoa(maxKept+2)))
 	if _, err := k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil || k.unkeptHigh != 0 {
 		t.Errorf("once done-below passes the calls not kept, a repeat = %v with %d..%d not kept, want it run", err, k.unkeptLow, k.unkeptHigh)
 	}

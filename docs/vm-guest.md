@@ -283,8 +283,8 @@ mounted. It is package `internal/guest/home`, API
   reached the service, or reached an earlier one, as a call cut by a save
   does (a restore starts a new monitor), and then it may run twice, as on
   NFS. A repeat that differs from the call kept under its id fails with
-  `EIO`, and the VM's `monitor.log` shows `its result is lost, so it is not
-  run again`. The service keeps at most 65,536 results; a repeat numbered
+  `EIO`, and the helper logs `its result is lost, so it is not run again`
+  on the console. The service keeps at most 65,536 results; a repeat numbered
   among the calls it ran past that fails the same way.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
