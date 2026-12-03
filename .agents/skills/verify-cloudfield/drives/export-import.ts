@@ -53,7 +53,8 @@ export default async function ({ page, open, step, shot, rpc, cli, file, note, e
   const saved = file(`export-${stamp.replace(' ', '-')}.json`)
   let sha = ''
   await step('Download: the browser saves the file and the section shows its SHA-256', async () => {
-    const button = dialog.getByRole('button', { name: /^Download cloudfield-export-\d{4}-\d{2}-\d{2}\.json/ })
+    await expect(dialog).toContainText(/cloudfield-export-\d{4}-\d{2}-\d{2}\.json · \d/)
+    const button = dialog.getByRole('button', { name: 'Download', exact: true })
     const [download] = await Promise.all([page.waitForEvent('download'), press(button)])
     if (!/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename())) throw new Error(`suggested ${download.suggestedFilename()}`)
     await download.saveAs(saved)
@@ -112,9 +113,9 @@ export default async function ({ page, open, step, shot, rpc, cli, file, note, e
   await step('Import… a prepared file: map old-project to project, leave docs out', async () => {
     await (await choose()).setFiles(prepared)
     await expect(preview.getByRole('list', { name: 'Workspaces in the file' })).toContainText('No workspace you reach has this name.')
-    await press(preview.getByRole('combobox', { name: /“old-project”/ }))
+    await press(preview.getByRole('combobox', { name: /"old-project"/ }))
     await press(page.getByRole('option', { name: 'project', exact: true }))
-    await press(preview.getByRole('combobox', { name: /“docs”/ }))
+    await press(preview.getByRole('combobox', { name: /"docs"/ }))
     await press(page.getByRole('option', { name: 'Leave its items out' }))
     const prefs = preview.getByRole('list', { name: 'Preferences' })
     await expect(prefs.getByRole('listitem').filter({ hasText: imported })).toContainText('New')
