@@ -639,12 +639,17 @@ can still be skipped or refused on its own; the result lists each.
 first prints every item and what would happen to it, then asks before it
 writes; `--yes` imports without asking (required without a terminal) and
 `--dry-run` stops after the preview. `--only` narrows it as on export. The
-write imports exactly what the preview showed: if anything changed on the
-server in between, such as a note removed or a workspace renamed, it is
-refused, nothing is written, and the command asks you to run it again.
+write is checked against the preview: if what the server would do changed
+in between, such as a note removed or a workspace renamed, it is refused,
+nothing is written, and the command asks you to run it again. Past that
+check each item is written on its own, so a duplicate or lost access that
+arrives during the write leaves that item skipped or left out after others
+were added; the result lists each item as added, skipped or left out.
 A note's line shows its kind, its scope when it is `member`, and its cited
-files; text is shown with control characters blanked and format
-characters, such as bidi overrides, written as `\u202e`.
+files; text is shown with control characters blanked and every character
+a terminal draws as nothing written as an escape: format characters such
+as the bidi override `\u202e`, variation selectors (`\ufe0f`, even after
+an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
 
 - A preference is saved as yours, on or off as in the file; one you
   already keep for the same workspace is skipped.
@@ -662,7 +667,9 @@ characters, such as bidi overrides, written as `\u202e`.
   the reason reads the same whether or not such a workspace exists. A
   preference for all workspaces needs no match.
 - Every text is scanned with gitleaks again, with the workspace name,
-  kind and scope the reply would show; an item it flags is left out and
+  kind and scope the reply would show, and a preference's text once more
+  with invisible characters removed, before any other check; an item it
+  flags is left out and
   named by its place in the file (`note 2`), never its text. The limits
   of `preference add` and `memory add` hold (200 preferences of 500
   characters; a note of 1024 bytes), and each item over one is left out

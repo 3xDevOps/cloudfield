@@ -200,6 +200,6 @@ func installOMPBroker() {
 		}
 	}
 	if err != nil {
-		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `aether-server vm install` installs it", "path", f.Path, "error", err)
+		slog.Warn("session VMs: install "+f.Name+" for omp's auth broker; omp sessions in VMs cannot sign in until `cloudfield-server vm install` installs it", "path", f.Path, "error", err)
 	}
 }

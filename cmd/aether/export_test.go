@@ -77,7 +77,7 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 
 	fakeLinkedServer(t, map[string]*fakeReply{})
 	if _, err := captureStdout(t, func() error { return runExport([]string{"--out", other}) }); err == nil ||
-		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with aether server update") {
+		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with cloudfield server update") {
 		t.Fatalf("export against an older server = %v", err)
 	}
 }

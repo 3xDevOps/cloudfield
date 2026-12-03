@@ -80,19 +80,25 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var err error
-	if r.PathValue("method") == protocol.MethodConfigImport {
+	if method := r.PathValue("method"); method == protocol.MethodConfigImport || method == protocol.MethodMemberImport {
 		select {
 		case g.configImports <- struct{}{}:
 			defer func() { <-g.configImports }()
 		default:
 			// Do not let net/http drain an unread rejected HTTP/1 body.
 			w.Header().Set("Connection", "close")
+			what := "configuration"
+			if method == protocol.MethodMemberImport {
+				what = "member"
+			}
 			WriteError(w, http.StatusServiceUnavailable, &protocol.Error{
-				Code: protocol.CodeUnavailable, Message: "configuration import capacity is busy; retry later",
+				Code: protocol.CodeUnavailable, Message: what + " import capacity is busy; retry later",
 				Data: refusalData,
 			})
 			return
 		}
+	}
+	if r.PathValue("method") == protocol.MethodConfigImport {
 		var status int
 		body, status, err = g.readConfigImportBody(w, r)
 		if err != nil {

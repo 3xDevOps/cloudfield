@@ -177,16 +177,21 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	return b.String(), adds
 }
 
-// visible is printable with format characters, such as U+202E, shown as
-// escapes, so the text reads as it is stored.
+// visible is printable with every code point a terminal draws as nothing
+// shown as an escape, so the text reads as it is stored. Cf, the variation
+// selectors and Other_Default_Ignorable together are Unicode's
+// default-ignorable set.
 func visible(s string) string {
 	var b strings.Builder
 	for _, r := range printable(s) {
-		if unicode.Is(unicode.Cf, r) {
+		switch {
+		case !unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
+			b.WriteRune(r)
+		case r > 0xffff:
+			_, _ = fmt.Fprintf(&b, "\\U%08x", r)
+		default:
 			_, _ = fmt.Fprintf(&b, "\\u%04x", r)
-			continue
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }

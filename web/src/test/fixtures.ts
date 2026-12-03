@@ -941,6 +941,11 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     localUpdateStatus: vi.fn(async () => ({ phase: 'idle' as const })),
     serverUpdateStatus: vi.fn(async () => serverUpdateStatus()),
     serverCapacity: vi.fn(async () => needsOverride('serverCapacity')),
+    hostList: vi.fn<Api['hostList']>(async () => ({ hosts: [] })),
+    hostSet: vi.fn<Api['hostSet']>(async () => needsOverride('hostSet')),
+    hostRemove: vi.fn<Api['hostRemove']>(async () => needsOverride('hostRemove')),
+    hostWorkspaceSet: vi.fn<Api['hostWorkspaceSet']>(async () => needsOverride('hostWorkspaceSet')),
+    hostMemberSet: vi.fn<Api['hostMemberSet']>(async () => needsOverride('hostMemberSet')),
     serverRunLimits: vi.fn<Api['serverRunLimits']>(async () => ({ limits: {}, default: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 }, effective: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 } })),
     serverReleaseChannelSet: vi.fn<Api['serverReleaseChannelSet']>(async (channel) => ({
       channel,

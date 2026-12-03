@@ -96,7 +96,28 @@ func TestImportPreviewsThenImports(t *testing.T) {
 
 	fakeLinkedServer(t, map[string]*fakeReply{})
 	if _, err := captureStdout(t, func() error { return runImport([]string{file}) }); err == nil ||
-		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with aether server update") {
+		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with cloudfield server update") {
 		t.Fatalf("import against an older server = %v", err)
+	}
+}
+
+// The preview shows every code point a terminal draws as nothing as an
+// escape, so a note cannot carry text the person confirming it never saw.
+func TestImportPreviewShowsInvisibleCharacters(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"Use tabs.", "Use tabs."},
+		{"café naïve", "café naïve"},
+		{"e\u0301 and \U0001F600", "e\u0301 and \U0001F600"},
+		{"Use tabs.\U0001F600\ufe00\U000E0100\U000E01EF", "Use tabs.\U0001F600\\ufe00\\U000e0100\\U000e01ef"},
+		{"\u2764\ufe0f", "\u2764\\ufe0f"},
+		{"a\u202eb\u200bc\U000E0041", "a\\u202eb\\u200bc\\U000e0041"},
+		{"line\u2028para\u2029end", "line\\u2028para\\u2029end"},
+		{"a\u034fb\u115f\u1160\u3164\uffa0\u17b4", "a\\u034fb\\u115f\\u1160\\u3164\\uffa0\\u17b4"},
+		{"blank\u2800here", "blank\\u2800here"},
+		{"bell\x07", "bell "},
+	} {
+		if got := visible(c.in); got != c.want {
+			t.Errorf("visible(%+q) = %+q, want %+q", c.in, got, c.want)
+		}
 	}
 }
