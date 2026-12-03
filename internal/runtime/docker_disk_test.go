@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/moby/moby/api/types/build"
@@ -159,5 +160,66 @@ func TestContainerSizesKeepKnownWritableLayersByCreationKey(t *testing.T) {
 	want := map[string]uint64{"run-1": 47 << 30, "terminal:member-1": 0}
 	if !maps.Equal(got, want) {
 		t.Fatalf("container sizes = %v, want %v", got, want)
+	}
+}
+
+func TestDockerStorageRereadsUsageThatRacedAContainerRemoval(t *testing.T) {
+	const (
+		measured  = `{"LayersSize":100,"Images":[],"Containers":[{"Id":"c","SizeRw":30,"State":"exited"}],"Volumes":[],"BuildCache":[]}`
+		negative  = `{"LayersSize":100,"Images":[],"Containers":[{"Id":"c","SizeRw":30,"State":"exited"},{"Id":"gone","SizeRw":-1,"State":"removing"}],"Volumes":[],"BuildCache":[]}`
+		vanished  = `{"message":"failed to retrieve container list: rw layer snapshot not found for container 0123abcd"}`
+		initKey   = `{"message":"failed to calculate image disk usage: NotFound: snapshot 0123abcd-init-key does not exist: not found"}`
+		layerGone = `{"message":"failed to calculate image disk usage: NotFound: snapshot does not exist: not found"}`
+		otherFail = `{"message":"failed to retrieve container list: database is locked"}`
+	)
+	for _, tc := range []struct {
+		name      string
+		answers   []string
+		reads     int32
+		measured  bool
+		wantError string
+	}{
+		{"vanished snapshot then success", []string{vanished, measured}, 2, true, ""},
+		{"vanished init snapshot then success", []string{initKey, measured}, 2, true, ""},
+		{"vanished layer snapshot then success", []string{layerGone, measured}, 2, true, ""},
+		{"negative size then success", []string{negative, measured}, 2, true, ""},
+		{"vanished snapshot every time", []string{vanished, vanished, vanished, measured}, dockerUsageReads, false, "rw layer snapshot not found for container 0123abcd"},
+		{"negative size every time", []string{negative, negative, negative, measured}, dockerUsageReads, false, "unknown category sizes"},
+		{"other error", []string{otherFail, measured}, 1, false, "database is locked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/system/df"):
+					answer := tc.answers[reads.Add(1)-1]
+					if strings.Contains(answer, `"message"`) {
+						w.WriteHeader(http.StatusInternalServerError)
+					}
+					_, _ = io.WriteString(w, answer)
+				case strings.HasSuffix(r.URL.Path, "/info"):
+					_, _ = io.WriteString(w, `{"DockerRootDir":"/private/docker"}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer api.Close()
+			cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cli.Close() }()
+			u := (&Docker{cli: cli}).StorageUsage(t.Context(), t.TempDir())
+			if got := reads.Load(); got != tc.reads {
+				t.Fatalf("usage read %d times, want %d", got, tc.reads)
+			}
+			if got := u.ContainersBytes != nil && *u.ContainersBytes == 30 && u.ImagesBytes != nil && *u.ImagesBytes == 100; got != tc.measured {
+				t.Fatalf("layers measured = %v, want %v: %+v", got, tc.measured, u)
+			}
+			if tc.wantError == "" && strings.Contains(u.Error, "disk usage") || !strings.Contains(u.Error, tc.wantError) {
+				t.Fatalf("error = %q, want %q", u.Error, tc.wantError)
+			}
+		})
 	}
 }

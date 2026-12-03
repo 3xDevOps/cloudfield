@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,9 +24,11 @@ func (d *Docker) StorageUsage(ctx context.Context, dataDir string) disk.DockerUs
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var out disk.DockerUsage
-	usage, err := d.cli.DiskUsage(ctx, client.DiskUsageOptions{
-		Images: true, Containers: true, Volumes: true, BuildCache: true, Verbose: true,
-	})
+	opts := client.DiskUsageOptions{Images: true, Containers: true, Volumes: true, BuildCache: true, Verbose: true}
+	usage, err := d.cli.DiskUsage(ctx, opts)
+	for read := 1; read < dockerUsageReads && ctx.Err() == nil && dockerUsageRacedRemoval(usage, err); read++ {
+		usage, err = d.cli.DiskUsage(ctx, opts)
+	}
 	if err != nil {
 		out.Error = dockerStorageError("disk usage", err)
 	} else {
@@ -88,6 +91,20 @@ func containerSizes(items []container.Summary) map[string]uint64 {
 		}
 	}
 	return sizes
+}
+
+const dockerUsageReads = 3
+
+var dockerVanishedSnapshot = regexp.MustCompile(`rw layer snapshot not found for container|snapshot (\S+ )?does not exist`)
+
+// A container removed while the daemon measures it fails the whole reading
+// with a flattened 500 on daemons before moby#53921, and gets a negative size
+// on later ones. The next reading no longer lists it.
+func dockerUsageRacedRemoval(usage client.DiskUsageResult, err error) bool {
+	if err != nil {
+		return dockerVanishedSnapshot.MatchString(err.Error())
+	}
+	return slices.ContainsFunc(usage.Containers.Items, func(c container.Summary) bool { return c.SizeRw < 0 })
 }
 
 func dockerCategoryUsage(usage client.DiskUsageResult) disk.DockerUsage {
