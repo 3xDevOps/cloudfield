@@ -354,7 +354,7 @@ func serverFirst(w io.Writer, target selfupdate.Release, server linkedServer) er
 	case server.admin:
 		_, _ = fmt.Fprintf(w, "the server runs %s; update it first on the server host: %s\n", running, printable(strings.Join(server.manual, ", then ")))
 	default:
-		_, _ = fmt.Fprintf(w, "the server runs %s; ask a super admin to run: aether server update\n", running)
+		_, _ = fmt.Fprintf(w, "the server runs %s; ask a super admin to run: cloudfield server update\n", running)
 	}
 	return nil
 }

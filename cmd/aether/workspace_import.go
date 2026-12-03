@@ -227,7 +227,7 @@ func printAdoptStep(w io.Writer, ws protocol.Workspace, m protocol.WorkspaceMirr
 func adminRefusal(err error, then string) error {
 	var perr *protocol.Error
 	if errors.As(err, &perr) && perr.Code == protocol.CodeDenied {
-		return fmt.Errorf("%w; an admin must add the workspace: aether workspace import <path|url>%s", err, then)
+		return fmt.Errorf("%w; an admin must add the workspace: cloudfield workspace import <path|url>%s", err, then)
 	}
 	return err
 }

@@ -227,7 +227,7 @@ func runLink(args []string) error {
 		fmt.Printf("joined server %s as %s (%s)\n", cfg.ServerID, who, member.Role)
 	}
 	if member.Pending {
-		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: aether member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
+		fmt.Printf("linked to %s as %s (%s, pending); an admin runs: cloudfield member approve %s\n", linkTarget(cfg), who, member.Role, member.ID)
 	} else {
 		fmt.Printf("linked to %s as %s (%s)\n", linkTarget(cfg), who, member.Role)
 	}
@@ -285,7 +285,7 @@ func linkClone(cfg cli.Config, workspaceID, repo string) (string, error) {
 }
 
 func linkRepoCommand(cfg cli.Config, workspaceID, repo string) string {
-	return fmt.Sprintf("aether link %s --repo %s --workspace %s",
+	return fmt.Sprintf("cloudfield link %s --repo %s --workspace %s",
 		shellquote.Quote(cmp.Or(cfg.ServerID, cfg.Addr)), shellquote.Quote(repo), workspaceID)
 }
 
@@ -387,7 +387,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s: %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy, policyMeaning(s.AccessPolicy))
 	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on cloudfield accepts only this host key for the link, directly\n"+
 		"and through the edge. An edge that lists a false id can send a first link to another server: compare the\n"+
-		"id with the one the server's admin gives you, or that aether-server edge status prints on the server.\n", client.Host())
+		"id with the one the server's admin gives you, or that cloudfield-server edge status prints on the server.\n", client.Host())
 	if yes {
 		return nil
 	}

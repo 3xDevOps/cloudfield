@@ -47,7 +47,7 @@ func TestStatusNextStep(t *testing.T) {
 	}{
 		{"no workspace", admin, nil, nil, nil, "cloudfield workspace import <path|url>"},
 		{"no workspace, super admin", protocol.Member{Role: "super_admin"}, nil, nil, nil, "cloudfield workspace import <path|url>"},
-		{"no workspace, not an admin", protocol.Member{Role: "member"}, nil, nil, nil, "an admin runs: aether workspace import <path|url>"},
+		{"no workspace, not an admin", protocol.Member{Role: "member"}, nil, nil, nil, "an admin runs: cloudfield workspace import <path|url>"},
 		{"no agent installed", admin, ws, []protocol.AgentInfo{{Name: "claude"}}, nil, "cloudfield agent add <name>"},
 		{"no login file, device login", admin, ws, []protocol.AgentInfo{{Name: "claude"}, {Name: "codex", Installed: true, LoginFound: &missing, LoginCommand: "codex login --device-auth", LoginKind: "device"}}, nil, "cloudfield agent login codex"},
 		{"no login file, interactive login", admin, ws, []protocol.AgentInfo{{Name: "codex"}, {Name: "claude", Installed: true, LoginFound: &missing, LoginCommand: "claude auth login", LoginKind: "interactive"}}, nil, "a human runs in a terminal: cloudfield agent login claude"},
@@ -55,12 +55,12 @@ func TestStatusNextStep(t *testing.T) {
 		{"one agent signed out beside one logged in", admin, ws, []protocol.AgentInfo{{Name: "codex", Installed: true, LoginFound: &found}, {Name: "claude", Installed: true, LoginFound: &found, LoginProblem: "the agent refused", LoginCommand: "claude auth login", LoginKind: "interactive"}}, nil, "a human runs in a terminal: cloudfield agent login claude"},
 		{"one agent logged in", admin, ws, []protocol.AgentInfo{{Name: "claude", Installed: true, LoginFound: &missing}, {Name: "codex", Installed: true, LoginFound: &found}}, nil, ""},
 		{"no login path declared", admin, ws, []protocol.AgentInfo{{Name: "mine", Installed: true}}, nil, ""},
-		{"mirror fetched, not adopted", admin, ws, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "ready", Generation: 3, ObservedCommit: sha}}, "a human runs: aether workspace mirror adopt --workspace ws-1 --generation 3 --commit " + sha + " --yes"},
-		{"mirror never fetched", admin, ws, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "auth-failed", LastError: "denied"}}, "aether workspace mirror refresh --workspace ws-1"},
+		{"mirror fetched, not adopted", admin, ws, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "ready", Generation: 3, ObservedCommit: sha}}, "a human runs: cloudfield workspace mirror adopt --workspace ws-1 --generation 3 --commit " + sha + " --yes"},
+		{"mirror never fetched", admin, ws, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "auth-failed", LastError: "denied"}}, "cloudfield workspace mirror refresh --workspace ws-1"},
 		{"mirror adopted", admin, ws, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "ready", ObservedCommit: sha, AcceptedCommit: sha}}, ""},
-		{"mirror fetched, not an admin", protocol.Member{Role: "member"}, memberWS, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "ready", Generation: 3, ObservedCommit: sha}}, "an admin runs: aether workspace mirror adopt --workspace ws-1 --generation 3 --commit " + sha + " --yes"},
-		{"mirror never fetched, not an admin", protocol.Member{Role: "member"}, memberWS, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "auth-failed"}}, "an admin runs: aether workspace mirror refresh --workspace ws-1"},
-		{"mirror never fetched, older server's admin", admin, []protocol.Workspace{{ID: "ws-1", Name: "app"}}, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "auth-failed"}}, "aether workspace mirror refresh --workspace ws-1"},
+		{"mirror fetched, not an admin", protocol.Member{Role: "member"}, memberWS, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "ready", Generation: 3, ObservedCommit: sha}}, "an admin runs: cloudfield workspace mirror adopt --workspace ws-1 --generation 3 --commit " + sha + " --yes"},
+		{"mirror never fetched, not an admin", protocol.Member{Role: "member"}, memberWS, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "auth-failed"}}, "an admin runs: cloudfield workspace mirror refresh --workspace ws-1"},
+		{"mirror never fetched, older server's admin", admin, []protocol.Workspace{{ID: "ws-1", Name: "app"}}, ready, map[string]protocol.WorkspaceMirrorResult{"ws-1": {Enabled: true, Status: "auth-failed"}}, "cloudfield workspace mirror refresh --workspace ws-1"},
 	} {
 		if got := nextStep(tc.member, tc.workspaces, tc.agents, tc.mirrors, nil); got != tc.want {
 			t.Errorf("%s: next = %q, want %q", tc.name, got, tc.want)
@@ -78,8 +78,8 @@ func TestStatusNextStepSeedsAnUnpushedBase(t *testing.T) {
 		want   string
 	}{
 		{"clone linked", protocol.Member{Role: "admin"}, "/src/my app", "git -C '/src/my app' push aether main"},
-		{"no clone", protocol.Member{Role: "admin"}, "", "aether workspace import <path>"},
-		{"no clone, not an admin", protocol.Member{Role: "member"}, "", "an admin runs: aether workspace import <path>"},
+		{"no clone", protocol.Member{Role: "admin"}, "", "cloudfield workspace import <path>"},
+		{"no clone, not an admin", protocol.Member{Role: "member"}, "", "an admin runs: cloudfield workspace import <path>"},
 	} {
 		ws := ws
 		if tc.member.Role == "member" {

@@ -107,7 +107,7 @@ func TestLinkFromEdgeShowsWhatItPinsAndAsks(t *testing.T) {
 	}
 	for _, want := range []string{
 		`server "prod"`, id, ssh.FingerprintSHA256(host.PublicKey()),
-		"comes from " + client.Host(), "aether-server edge status", "link and pin this server? [y/N]",
+		"comes from " + client.Host(), "cloudfield-server edge status", "link and pin this server? [y/N]",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q lacks %q", out.String(), want)

@@ -429,7 +429,7 @@ are these:
    then through edge-new.example.com as ...` whichever path answered, since
    the direct address is tried first. To see the relay work, link once
    without `--addr`, then again with it. A member who waits for approval
-   gets `(<role>, pending); an admin runs: aether member approve <member
+   gets `(<role>, pending); an admin runs: cloudfield member approve <member
    id>`.
 
    Every `link` makes its server the default link, and `--name` also

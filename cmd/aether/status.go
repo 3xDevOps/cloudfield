@@ -179,7 +179,7 @@ func gatherStatus() (statusReport, error) {
 		return r, perr
 	}
 	if info.Member.Pending {
-		r.Next = "an admin runs: aether member approve " + info.Member.ID
+		r.Next = "an admin runs: cloudfield member approve " + info.Member.ID
 		return r, nil
 	}
 	var workspaces protocol.WorkspaceListResult
@@ -225,7 +225,7 @@ func gatherStatus() (statusReport, error) {
 func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []protocol.AgentInfo, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]string) string {
 	if len(workspaces) == 0 {
 		if !domain.Role(m.Role).Admin() {
-			return "an admin runs: aether workspace import <path|url>"
+			return "an admin runs: cloudfield workspace import <path|url>"
 		}
 		return "cloudfield workspace import <path|url>"
 	}
@@ -273,15 +273,15 @@ func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors m
 		case isUnseeded && clone != "":
 			return fmt.Sprintf("git -C %s push aether %s", shellquote.Quote(clone), shellquote.Quote(ws.BaseBranch))
 		case isUnseeded:
-			return who + "aether workspace import <path>"
+			return who + "cloudfield workspace import <path>"
 		case !m.Enabled || m.AcceptedCommit != "":
 		case m.ObservedCommit != "":
 			if admin {
 				who = "a human runs: "
 			}
-			return fmt.Sprintf("%saether workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
+			return fmt.Sprintf("%scloudfield workspace mirror adopt --workspace %s --generation %d --commit %s --yes", who, ws.ID, m.Generation, m.ObservedCommit)
 		default:
-			return who + "aether workspace mirror refresh --workspace " + ws.ID
+			return who + "cloudfield workspace mirror refresh --workspace " + ws.ID
 		}
 	}
 	return ""

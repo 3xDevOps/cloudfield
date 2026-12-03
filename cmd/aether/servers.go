@@ -53,7 +53,7 @@ func runServers(args []string) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	fmt.Println("link by the id the server's admin gave you, or that aether-server edge status printed: cloudfield link <id>")
+	fmt.Println("link by the id the server's admin gave you, or that cloudfield-server edge status printed: cloudfield link <id>")
 	fmt.Println("link from this list, which the edge supplies: cloudfield link --from-edge <id>")
 	return nil
 }

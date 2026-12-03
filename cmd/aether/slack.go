@@ -58,7 +58,7 @@ func runSlack(args []string) error {
 
 func printSlackStatus(w io.Writer, st protocol.SlackStatusResult) error {
 	if !st.Configured {
-		_, _ = fmt.Fprintln(w, "This server has no Slack bot; an admin sets one up with: sudo aether-server slack setup (docs/slack.md)")
+		_, _ = fmt.Fprintln(w, "This server has no Slack bot; an admin sets one up with: sudo cloudfield-server slack setup (docs/slack.md)")
 		return nil
 	}
 	state := "connected"

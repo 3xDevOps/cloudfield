@@ -55,7 +55,7 @@ func runMCP(args []string) error {
 func olderServer(err error) error {
 	var rpc *protocol.Error
 	if errors.As(err, &rpc) && rpc.Code == protocol.CodeMethodNotFound {
-		return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with aether server update", err)
+		return fmt.Errorf("%w; the server is older than this CLI, and an admin updates it with cloudfield server update", err)
 	}
 	return err
 }
