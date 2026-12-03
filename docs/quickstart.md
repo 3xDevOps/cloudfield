@@ -571,7 +571,7 @@ foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
 | `writing the unit and the config file needs root; re-run with sudo` | Run `sudo cloudfield-server setup`. |
 | `Docker does not answer: ...`, then `Continue without Docker` | Install or start Docker on the server (`sudo systemctl start docker`), then run setup again. |
 | `cli: dial <host>:2222: dial tcp <ip>:2222: connect: connection refused` | The server is not running, or the port is blocked. On the server, run `sudo systemctl enable --now aether-server` and check `systemctl status aether-server`. Open TCP 2222, or use the edge. |
-| `not signed in to edge.cloudfield.ai; run: aether login --edge https://edge.cloudfield.ai` | Run `cloudfield login`, then link again. |
+| `not signed in to edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` | Run `cloudfield login`, then link again. |
 | `edgeproto: claim code must look like <26-character server id>-xxxxxxxxxxxxxxxx` | The code was cut short. Copy the whole `<server id>-<secret>`, or pass the claim link in single quotes: `cloudfield link --claim '<claim link>'`. |
 | `claim code is wrong`, `claim code expired` or `claim code has no attempts left` | On the server, `sudo cloudfield-server edge claim-code` prints a new link. |
 | `... refused: server is not connected to the edge (HTTP 503)` | On the server, `sudo cloudfield-server edge status` says why: the service is stopped, still starting, or cannot reach the edge. |
@@ -584,8 +584,8 @@ foreground server with Ctrl-C, then `sudo systemctl start aether-server`.
 | **The agent is not signed in** in an Enhanced session | Log the agent in from a terminal in the session, then send your message again. |
 | `scheduler: insufficient host memory headroom: ...` | The server keeps 2 GiB (or a tenth of its memory) free, plus 512 MiB for each session that is starting and, for each saved session VM that wakes, the memory it saved. Free memory, or wait for other sessions to start. The error can instead say `the server stalled on memory for <n>% of the last 60s`: the server is blocked on memory even though some is free. See [Recover from memory pressure](failure-handling.md#recover-from-memory-pressure). |
 | `runrepo: gh exited <n>: ...` in **Publish…** | The session's account has no working `gh` login. Connect GitHub as in step 5, then click **Refresh status**. |
-| `session <id> not found; aether sessions lists sessions` | Pass a session id that `cloudfield sessions` prints; `cloudfield sessions --all` also prints the finished sessions past the newest 100. |
-| `no clone of workspace <id> is linked; in your clone of it run: aether link <server> --repo . --workspace <id>` | `cloudfield pull` writes to the clone linked for the session's workspace, not the current directory. Run the printed command in your clone, or `cloudfield workspace import <path>`. |
+| `session <id> not found; cloudfield sessions lists sessions` | Pass a session id that `cloudfield sessions` prints; `cloudfield sessions --all` also prints the finished sessions past the newest 100. |
+| `no clone of workspace <id> is linked; in your clone of it run: cloudfield link <server> --repo . --workspace <id>` | `cloudfield pull` writes to the clone linked for the session's workspace, not the current directory. Run the printed command in your clone, or `cloudfield workspace import <path>`. |
 
 Later failures, such as reboots, full disks and stalls, are in
 [failure-handling.md](failure-handling.md).

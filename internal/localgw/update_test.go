@@ -208,7 +208,7 @@ func TestUpdateApplyRefusesPackagedBuild(t *testing.T) {
 
 	rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
 	perr := decodeError(t, rec.Body.Bytes())
-	want := "this aether is part of the Android app, which installs its updates; update the Android app instead"
+	want := "this cloudfield is part of the Android app, which installs its updates; update the Android app instead"
 	if perr.Code != protocol.CodeInvalidState || perr.Message != want {
 		t.Fatalf("error = %d %q, want %d %q", perr.Code, perr.Message, protocol.CodeInvalidState, want)
 	}

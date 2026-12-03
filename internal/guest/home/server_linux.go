@@ -49,12 +49,19 @@ const (
 func Serve(l net.Listener, cfg Config, reserve Reserve) error {
 	s := newServer(cfg, reserve)
 	defer s.close()
+	k := newKept()
+	return newGRPC(s, k, k.intercept).Serve(l)
+}
+
+// newGRPC serves s through k and interceptors, the first outermost.
+func newGRPC(s *server, k *kept, interceptors ...grpc.UnaryServerInterceptor) *grpc.Server {
 	g := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxRequest), grpc.MaxSendMsgSize(maxMessage), grpc.MaxConcurrentStreams(maxStreams),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+		grpc.StatsHandler(k), grpc.ChainUnaryInterceptor(interceptors...),
 	)
 	guestpb.RegisterHomeServer(g, s)
-	return g.Serve(l)
+	return g
 }
 
 type server struct {

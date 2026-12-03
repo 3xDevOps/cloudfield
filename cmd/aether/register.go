@@ -81,8 +81,16 @@ func withControl(fn func(*protocol.Client) error) error {
 		_ = conn.Close()
 	}
 	// mcp.go wraps its own calls with olderServer already.
-	if err != nil && strings.Contains(err.Error(), "aether server update") {
+	if namesServerUpdate(err) {
 		return err
 	}
 	return olderServer(err)
+}
+
+func namesServerUpdate(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return strings.Contains(text, "cloudfield server update") || strings.Contains(text, "aether server update")
 }

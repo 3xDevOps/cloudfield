@@ -133,7 +133,7 @@ func (e *prError) Is(target error) bool {
 // otherwise.
 func (e *prError) RetryAt() time.Time { return e.retryAt }
 
-const connectFix = "run aether github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard"
+const connectFix = "run cloudfield github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard"
 
 func credentialsError(err error) *prError {
 	var api *github.APIError
@@ -224,6 +224,7 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 		var s github.Snapshot
 		if json.Unmarshal(saved.Snapshot, &s) == nil {
 			if recent = !fresh && p.now().Sub(saved.CheckedAt) < prReuse; recent && (!ci || s.RequiredRead) {
+				s.Reused = true
 				return s, false, nil
 			}
 			prev = &s
@@ -243,6 +244,8 @@ func (p *PRs) snapshot(ctx context.Context, member domain.MemberID, repo string,
 	if snap, err = p.read(ctx, member, m, repo, number, prev, ci, recent, create); err != nil {
 		return github.Snapshot{}, false, err
 	}
+	// A recent snapshot is read again only for the required checks.
+	snap.Reused = recent
 	snap.HeadSince = p.now()
 	if prev != nil && prev.HeadSHA == snap.HeadSHA && !prev.HeadSince.IsZero() {
 		snap.HeadSince = prev.HeadSince
@@ -360,7 +363,7 @@ func (p *PRs) read(ctx context.Context, member domain.MemberID, m *prMember, rep
 		if apiErr.Status == http.StatusForbidden {
 			cause = "GitHub answers 403, so your login may no longer read it"
 		}
-		msg := fmt.Sprintf("pull request %s is not reachable with your GitHub login: %s (%v); give that login access, or connect one that has it with aether github connect", ref, cause, err)
+		msg := fmt.Sprintf("pull request %s is not reachable with your GitHub login: %s (%v); give that login access, or connect one that has it with cloudfield github connect", ref, cause, err)
 		if !refusedBefore {
 			firstRefused = p.now()
 		}

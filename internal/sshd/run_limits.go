@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -53,6 +55,34 @@ func limitsReceipt(given domain.RunLimits, asked *protocol.RunLimits) (limits, l
 		limitsAsked = asked
 	}
 	return limits, limitsAsked
+}
+
+// limitsTexts names the fields a and b set. Memory is in GiB to two
+// decimals, or as many more as it takes for unequal memory to read unequal.
+func limitsTexts(a, b domain.RunLimits) (string, string) {
+	decimals := 2
+	gib := func(bytes int64) string {
+		return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(float64(bytes)/(1<<30), 'f', decimals, 64), "0"), ".")
+	}
+	for float64(a.MemoryBytes) != float64(b.MemoryBytes) && gib(a.MemoryBytes) == gib(b.MemoryBytes) {
+		decimals++
+	}
+	text := func(l domain.RunLimits) string {
+		var parts []string
+		if l.CPUs == 1 {
+			parts = append(parts, "1 CPU")
+		} else if l.CPUs > 0 {
+			parts = append(parts, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
+		}
+		if l.MemoryBytes > 0 {
+			parts = append(parts, gib(l.MemoryBytes)+" GiB memory")
+		}
+		if l.Pids > 0 {
+			parts = append(parts, strconv.FormatInt(l.Pids, 10)+" processes")
+		}
+		return strings.Join(parts, ", ")
+	}
+	return text(a), text(b)
 }
 
 func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

@@ -258,7 +258,7 @@ export async function applyClientUpdate(store: Store, client: Api): Promise<void
 
 /** What the gate offers in place of a button that could not work. */
 export function manualCommand(update: UpdateStatus | null): string {
-  return update?.install_method === 'manual' ? 'sudo aether update' : 'aether update'
+  return update?.install_method === 'manual' ? 'sudo aether update' : 'cloudfield update'
 }
 
 export function clientTarget(s: RootState): UpdateTarget {

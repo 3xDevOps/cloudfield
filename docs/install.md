@@ -109,27 +109,74 @@ exits on a kernel whose KVM lacks `KVM_CAP_USER_MEMORY2`, which 6.8 added.
 `uname -r` prints the version. Ubuntu 24.04 ships 6.8; the 6.1 Debian 12
 ships is too old.
 
-Before installing, put the data directory on a filesystem that can share
-blocks between files: XFS made with `reflink=1`, the `mkfs.xfs` default, or
-Btrfs. The server copies VM disks with `cp --reflink=auto --sparse=always`.
-On such a filesystem Save environment, a stopped session's caches becoming
-the member's newest, and a VM copying its own cache disk
+On a cloud VM, a session that has just woken from sleep runs slower until
+it has used its memory again: the guest reads each page from its saved
+memory file on first use
+([failure-handling.md](failure-handling.md#sessions-in-vms)). Measured on
+an Azure VM with an AMD EPYC 9V45, where KVM is nested under Microsoft's
+hypervisor, with a session VM of the default 8 vCPUs and 8 GiB
+(`TestKVMSleepWakeChain`):
+
+| | Time |
+| --- | --- |
+| First write to 341 MiB after a wake | 3.3 to 5.9 s, with the memory file in the host's page cache or out of it |
+| The same write again | 0.09 to 0.14 s |
+| Wake, memory file in the host's page cache | 0.4 s |
+| Wake, memory file out of the page cache | 2.5 to 3.4 s |
+| Wake, three such VMs sleeping and waking at once | 1.5 to 17.4 s, half under 4.0 s and nine in ten under 9.3 s |
+
+The data directory was XFS on a loop device over a disk that read 200 MB/s
+in sequence and 5500 single 4 KiB blocks a second. On a GitHub-hosted
+runner the first write took 5.5 to 10.8 seconds.
+
+Before installing, put the data directory on XFS made with `reflink=1`,
+the `mkfs.xfs` default. Session VMs run on no other filesystem. A VM that
+wakes from sleep maps its memory from the file its last save wrote, and the
+next save starts from a clone of that file and writes only the pages that
+changed ([vm-guest.md](vm-guest.md#save-and-restore)); a filesystem that
+cannot clone would have every sleep write all of the VM's memory. The
+server also copies VM disks with `cp --reflink=auto --sparse=always`, so
+Save environment, a stopped session's caches becoming the member's newest,
+and a VM copying its own cache disk
 ([environments.md](environments.md#sessions-in-virtual-machines)) share
-blocks with the disk they are made from, and take new space only for what
-the session wrote. ext4 works, but each of them takes longer and copies in
-full: the first two need free disk for up to all the data of the disk the
-session started from plus twice what the session wrote, the third for all
-the data of the cache disk. VM disks, checkouts and the image store must
-share one filesystem, because they hard-link each other. To check a data
-directory:
+blocks with the disk they are made from and take new space only for what
+the session wrote. VM disks, checkouts and the image store must share one
+filesystem, because they hard-link each other. To check a data directory:
 
 ```sh
-findmnt -no FSTYPE,TARGET -T /var/lib/aether   # filesystem type and mount point
-xfs_info <mount point> | grep -o 'reflink=[01]'   # only when the type is xfs
+findmnt -no FSTYPE,TARGET -T /var/lib/aether      # must print xfs
+xfs_info <mount point> | grep -o 'reflink=[01]'   # must print reflink=1
 ```
 
-`btrfs` always shares blocks, `xfs` does with `reflink=1`, and `ext4` never
-does.
+The server checks the same thing itself: it clones a file in
+`<data dir>/vm`, or in the nearest directory above it that exists, and
+reads the filesystem's type. ext4 fails the clone with the kernel's error,
+and Btrfs, which can clone, is refused by name:
+
+```
+session VMs need the data directory on XFS with reflink: clone a file in /var/lib/aether/vm: operation not supported; move the data directory to XFS made with reflink=1 (docs/install.md#moving-the-data-directory-to-xfs)
+session VMs need the data directory on XFS with reflink: /var/lib/aether/vm is on btrfs, which is not supported; move the data directory to XFS made with reflink=1 (docs/install.md#moving-the-data-directory-to-xfs)
+```
+
+The check runs in `install --session-runtime vm` and `vm install`, which
+stop with the error and write nothing, at every start of a server under
+its systemd unit, and before each new VM. An update whose first start
+fails it rolls back to the release it replaced, and the update fails with
+that error ([Update the server](#update-the-server)). On any other start
+the server logs the error and keeps serving: the VMs it has keep running,
+sleeping and waking, and every new VM fails with the error while the check
+does: a session, an environment terminal, the assistant and an agent
+update alike. Any error of the check refuses the VM, a full data disk
+included (`no space left on device`), and the next VM starts once the
+check passes again.
+
+A server set to apply releases by itself, which is off by default
+([Automatic updates](#automatic-updates)), declines the build that rolled
+back and tries the next one: on a nightly channel every new build restarts
+the server, fails its first start and rolls back again. Turn that off with
+`cloudfield server update --auto off` until the data directory has moved.
+[Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
+describes the move for a server installed on another filesystem.
 
 Install a server for it with:
 
@@ -138,8 +185,9 @@ sudo cloudfield-server install --session-runtime vm   # a new server
 sudo cloudfield-server vm install                     # a server already installed
 ```
 
-Both first open `/dev/kvm` and ask it for `KVM_CAP_USER_MEMORY2`, and stop
-with the error when either fails, such as
+Both first open `/dev/kvm` and ask it for `KVM_CAP_USER_MEMORY2`, then check
+the data directory's filesystem, and stop with the error when one of these
+fails, such as
 `session VMs need KVM: open /dev/kvm: no such file or directory` or
 `session VMs need Linux 6.8 or newer: /dev/kvm has no KVM_CAP_USER_MEMORY2, which Cloud Hypervisor v55.0 requires`;
 `install` then writes nothing. They install `qemu-img`, `mkfs.ext4`,
@@ -204,6 +252,106 @@ On AWS:
 do not fit: they cannot snapshot, pause or resume, which saving an idle
 session needs, and a sandbox's memory is fixed for its lifetime, so every
 session would hold the memory of its busiest moment.
+
+### Moving the data directory to XFS
+
+A server whose data directory is on ext4, Btrfs or XFS without reflink
+must move it before it takes a release that needs XFS with reflink: on
+such a host the update rolls back. The move stops the server. A session VM
+that is asleep comes through it; one that still runs is stopped as on a
+host reboot: its session ends as `interrupted` with its work committed and
+its branch published, and cannot be reopened
+([failure-handling.md](failure-handling.md#what-happens-when)).
+
+1. Wait until the sessions are idle and asleep. No command saves every VM
+   at once; `systemctl list-units 'aether-vm-*'` lists the VMs that still
+   run.
+2. Stop the server and what still runs:
+
+   ```sh
+   sudo systemctl stop aether-server
+   sudo systemctl stop 'aether-vm-*'
+   ```
+
+3. Make the new filesystem and mount it beside the old one:
+
+   ```sh
+   sudo mkfs.xfs -m reflink=1 /dev/<device>
+   sudo mkdir /mnt/aether-xfs
+   sudo mount /dev/<device> /mnt/aether-xfs
+   ```
+
+4. Copy the whole data directory in one pass. `-H` keeps the hard links
+   between VM disks, checkouts and the image store, `-S` the holes in disks
+   and saved memory, `-A` and `-X` ACLs and extended attributes, SELinux
+   labels among them, and `-a` owners, modes and modification times: a
+   wake that was under way when the server stopped restores its saved
+   memory again only while the VM's disks have the modification times its
+   record holds.
+
+   ```sh
+   sudo rsync -aHAXS /var/lib/aether/ /mnt/aether-xfs/
+   ```
+
+5. Mount the new filesystem at the same absolute path, with the old copy
+   out of the way. The path must not change: every saved VM's
+   `config.json` names its disks, its kernel and its sockets by absolute
+   path. `findmnt -no SOURCE /var/lib/aether` prints a device when the
+   data directory is a mount of its own, and nothing when it is a
+   directory of a larger filesystem.
+
+   A directory of a larger filesystem:
+
+   ```sh
+   sudo umount /mnt/aether-xfs
+   sudo mv /var/lib/aether /var/lib/aether.old
+   sudo mkdir /var/lib/aether
+   sudo mount /dev/<device> /var/lib/aether
+   ```
+
+   A mount of its own, which `mv` refuses with `Device or resource busy`:
+   unmount the old filesystem and leave it on its device as the old copy.
+
+   ```sh
+   sudo umount /mnt/aether-xfs
+   sudo umount /var/lib/aether
+   sudo mount /dev/<device> /var/lib/aether
+   ```
+
+   Put the new mount in `/etc/fstab`, in place of the old filesystem's
+   line if it had one, so it is there before the server starts after a
+   reboot.
+6. Check it, and start the server:
+
+   ```sh
+   findmnt -no FSTYPE,TARGET -T /var/lib/aether        # xfs /var/lib/aether
+   xfs_info /var/lib/aether | grep -o 'reflink=[01]'   # reflink=1
+   sudo cloudfield-server vm install
+   sudo systemctl start aether-server
+   ```
+
+7. Wake a session that slept through the move. Once it answers, remove
+   `/var/lib/aether.old`, or reuse the old filesystem's device.
+8. Take the release. A server that applied it by itself and rolled back on
+   the old filesystem has declined that build and waits for a newer one
+   ([Automatic updates](#automatic-updates)):
+
+   ```sh
+   sudo cloudfield-server update
+   ```
+
+   Set automatic updates back if you turned them off for the move, for
+   example `cloudfield server update --auto idle`.
+
+## More machines
+
+A server can take more machines, each a host that will run session VMs for
+it ([machines.md](machines.md)). A host installs the same `cloudfield-server`
+binary and joins with `sudo cloudfield-server host join <server host:port>`
+and a code from `sudo cloudfield-server host join-code` on the server. It runs
+`aether-host.service`, not `aether-server.service`, and needs neither Docker
+nor a database. Its data directory holds only `ssh/` (its key) and `host/`
+(the link and its status). In this release a host runs no session yet.
 
 ## The install script
 
@@ -576,16 +724,16 @@ super admin unless you pass `--tailnet-require-key`.
 With the edge on, install also prints the edge, policy and server id. It
 prints one `warning:` line naming what the host lacks (git, ssh-keygen, a
 running systemd, or the memory and disk above), without failing, and ends on
-`next:` with `sudo aether-server edge claim-code`, then `aether login` and
+`next:` with `sudo cloudfield-server edge claim-code`, then `aether login` and
 `aether link --claim <code>` on your computer.
 
 A rerun that names an option the kept config file sets differently exits 1,
-writes nothing, and prints `aether-server config set <key> <value>` for each
+writes nothing, and prints `cloudfield-server config set <key> <value>` for each
 such option (with `--config <file>` when not the default):
 
 ```
-aether-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
-  sudo aether-server config set edge-access approved-devices
+cloudfield-server: /etc/aether/server.conf exists and sets other values than you named; install keeps an existing config file, so nothing was written. Apply them with:
+  sudo cloudfield-server config set edge-access approved-devices
 or rewrite the file from these flags alone by adding --force
 ```
 
@@ -826,7 +974,7 @@ it, and restart the service. The old binaries stay as `aether-server.prev` and
 the new server does not finish starting, it restores both and records why.
 Sessions keep going. An attached terminal's stream ends: the dashboard's
 terminals reconnect and `cloudfield attach` exits. `cloudfield sync --live`
-stops with `aether: event stream lost; stopping sync`.
+stops with `cloudfield: event stream lost; stopping sync`.
 
 An update from a client or the dashboard admits no launch, wake or reopen
 from the moment it commits until the new server is up
@@ -875,6 +1023,18 @@ when the one there came from another release. That covers an update from a
 client or the dashboard, and a rollback. If it cannot during an update's first
 start, the update rolls back with the old Cloud Hypervisor still in place; on
 any other start the server logs the error and keeps serving. `AETHER_NO_UPDATE_CHECK=1` turns that check off.
+The same start checks that the data directory is on XFS with reflink
+([Hosts for VM sessions](#hosts-for-vm-sessions)), which
+`AETHER_NO_UPDATE_CHECK` does not turn off: an update on any other
+filesystem rolls back with the check's error, so
+[move the data directory](#moving-the-data-directory-to-xfs) first.
+
+A release that wakes VMs by mapping their saved memory keeps one saved
+state per VM, in the same `snapshot` directory older releases read, so a
+rollback from it still finds every sleeping VM's newest state. The older
+release wakes such a VM by loading all of its saved memory, and each later
+sleep of that VM writes all of the guest's memory, not only what it holds,
+until the session next starts from its disks.
 
 Releases from `v0.10.0-nightly.6` on left an idle session VM paused, holding
 its memory, where this release saves it to disk
@@ -883,9 +1043,9 @@ after an update from one of them saves each VM still paused that way whose
 memory fits on the data disk, while it reconnects sessions, 4 at a time. A
 VM with a checkout disk first writes its dirty data and waits up to 40
 seconds for the host to get its page cache back, so that update's wait at
-the end is longer. A wake then restores the VM from disk and reads all of
-its saved memory back first ([vm-guest.md](vm-guest.md#save-and-restore)),
-where a paused VM only resumed.
+the end is longer. A wake then restores the VM from disk, mapping its
+saved memory ([vm-guest.md](vm-guest.md#save-and-restore)), where a paused
+VM only resumed.
 
 Those saves are part of the first start, which has 5 minutes from
 migrating the database to finish. An update that cannot finish them in
@@ -934,7 +1094,7 @@ any pending update and the last update's outcome and error.
 The server refuses a release missing any client binary or the Android app,
 and names the asset. `sudo cloudfield-server update` needs an `aether-server`
 systemd unit that runs as root, and `cloudfield server update` refuses when the
-server cannot replace its own binary. On such hosts, run `sudo cloudfield update`
+server cannot replace its own binary. On such hosts, run `sudo aether update`
 and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
@@ -1112,7 +1272,7 @@ time the new server takes to reconnect its sessions. During it:
   `cloudfield attach` exits. The agent in it keeps running.
 - An SSH connection into a session is cut with `client_loop: send
   disconnect: Broken pipe`, and what ran in it is gone. `cloudfield sync`
-  stops with `aether: event stream lost; stopping sync`.
+  stops with `cloudfield: event stream lost; stopping sync`.
 - The server waits for launches it has admitted, since a restart fails
   them, as it does for a wake or a reopen under way, and looks again once
   the release has downloaded. When one is starting then, the update is put
@@ -1214,7 +1374,7 @@ a server update is already being applied: v0.9.0-nightly.13 is applying now and 
 
 An update whose download could not be undone refuses the next one until
 `cloudfield-server` restarts and puts the previous binaries back. `--when idle`
-cannot go with `--allow-downgrade`; the CLI refuses with `aether server
+cannot go with `--allow-downgrade`; the CLI refuses with `cloudfield server
 update: --allow-downgrade applies now only; drop --when idle`. A release that is not above the running build is refused
 without `--allow-downgrade`:
 
@@ -1242,13 +1402,13 @@ server, it installs the server's release instead. When the server is behind
 and you are a super admin, it refuses unless you pass `--force`:
 
 ```
-aether: update the server first: aether server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
+cloudfield: update the server first: cloudfield server update (the server runs v0.8.0 and this installs v0.9.0; --force skips this check)
 ```
 
 It never asks for privileges. A CLI in a directory you cannot write, such as
 `/usr/local/bin`, fails before anything downloads with
 ``/usr/local/bin is not writable by this user; re-run as `sudo aether update` ``.
-`sudo` resets `HOME`, so `sudo cloudfield update` cannot see your link; pass the
+`sudo` resets `HOME`, so `sudo aether update` cannot see your link; pass the
 server's version (from `cloudfield server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
 with a root unit, `sudo cloudfield update` runs `sudo cloudfield-server update`.
@@ -1275,7 +1435,7 @@ pointer mark is in `update.json` beside `config.json`.
   container uses.
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
-  `sudo aether-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
+  `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
   When only `aether.slice` is missing or differs, and a local Docker uses the
   systemd cgroup driver, the warning leaves out the restart ([Keep the server reachable under load](#keep-the-server-reachable-under-load)).
   Keep your own changes in a drop-in (`sudo systemctl edit aether-server`).

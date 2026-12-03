@@ -268,9 +268,9 @@ func (s *Server) savedLaunchDefaults(ctx context.Context, member domain.MemberID
 		}
 		i := slices.IndexFunc(agents, func(info protocol.AgentInfo) bool { return info.Name == name })
 		if problem := agents[i].LoginProblem; problem != "" {
-			way := "aether agent login " + name
+			way := "cloudfield agent login " + name
 			if agents[i].LoginCommand == "" {
-				way = "aether terminal"
+				way = "cloudfield terminal"
 			}
 			unknown("agents."+name, name, name+"'s login on this account is signed out: "+problem+"; sign in with: "+way)
 		} else if login := agents[i].LoginFound; login != nil && !*login {

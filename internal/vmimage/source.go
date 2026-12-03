@@ -14,7 +14,6 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -45,20 +44,13 @@ func (s *Store) fromDocker(ctx context.Context, ref string) (v1.Image, func(), e
 	if err != nil {
 		return nil, nil, err
 	}
-	spool, err := os.CreateTemp(s.tmpDir(), "docker-save-*.tar")
-	if err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("vmimage: spool %s: %w", ref, err), rc.Close())
-	}
-	cleanup := func() { _ = os.Remove(spool.Name()) }
-	_, err = io.Copy(spool, rc)
-	if err = errors.Join(err, rc.Close(), spool.Close()); err != nil {
+	img, cleanup, err := s.spoolImage(ref, "Docker", rc)
+	if closeErr := rc.Close(); closeErr != nil && err == nil {
 		cleanup()
-		return nil, nil, fmt.Errorf("vmimage: read %s from Docker: %w", ref, err)
+		err = fmt.Errorf("vmimage: read %s from Docker: %w", ref, closeErr)
 	}
-	img, err := tarball.ImageFromPath(spool.Name(), nil)
 	if err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("vmimage: read %s from Docker: %w", ref, err)
+		return nil, nil, err
 	}
 	return img, cleanup, nil
 }

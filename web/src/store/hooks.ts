@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
-import { deviceNeeds, type DeviceNeed, type StateContext } from '@/lib/needs-you'
+import { deviceNeeds, needsYou, type DeviceNeed, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { isSudo } from '@/lib/run-requests'
 import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
@@ -72,6 +72,16 @@ export function useRunPresentation(run: RunRecord): RunPresentation {
     const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, StateCause | undefined, RunWait | undefined]
     return { state, reason, ...(next !== undefined && { next }), ...(cause !== undefined && { cause }), ...(wait && { wait }) }
   }, [key])
+}
+
+/** When the state `run` shows began; a need counts as its sidebar row does. */
+export function useRunSince(run: RunRecord, state: PresentationState): string {
+  const now = useClock()
+  const since = useStore((s) => {
+    const ctx = stateContextOf(s, now)
+    return needsYou(run, ctx)?.since(run, ctx)
+  })
+  return since ?? (state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt)
 }
 
 /** Which of these runs need the viewer; stable while that set is. */

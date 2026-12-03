@@ -156,13 +156,13 @@ func runRun(args []string) error {
 			return err
 		}
 		if len(repos) > 0 && !slices.Contains(info.Features, protocol.FeatureMultiRepo) {
-			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with aether server update", info.ServerVersion)
+			return fmt.Errorf("--repo: server %s does not support sessions with several repositories; update the server with cloudfield server update", info.ServerVersion)
 		}
 		if *permission != "" && !slices.Contains(info.Features, protocol.FeaturePermission) {
-			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with aether server update", info.ServerVersion)
+			return fmt.Errorf("--permission: server %s runs every agent as root and has no permission tiers; update the server with cloudfield server update", info.ServerVersion)
 		}
 		if *prompts != "" && !slices.Contains(info.Features, protocol.FeatureAutoAllow) {
-			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with aether server update", info.ServerVersion)
+			return fmt.Errorf("--permission-prompts: server %s has no Always allow and asks every time; update the server with cloudfield server update", info.ServerVersion)
 		}
 		if *login != "" {
 			if err := requireLogins(info, "--login"); err != nil {
@@ -251,7 +251,7 @@ func launchWaiting(c *protocol.Client, params protocol.RunLaunchParams, w io.Wri
 	waiting, said, started := "", "", ""
 	starting := func() error {
 		// Its session exists: an interrupt leaves it, as it leaves any launch.
-		return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s has started: aether kill %s stops it", started, started)}
+		return &errWaitEnded{code: 130, text: fmt.Sprintf("interrupted; session %s has started: cloudfield kill %s stops it", started, started)}
 	}
 	// left is how a command that stops watching says where the launch is.
 	left := func(why string, code int) error {
@@ -395,16 +395,16 @@ func launchError(err error, params protocol.RunLaunchParams, fromStdin bool) err
 	case errors.As(err, &ended):
 		return &exitStatusError{code: ended.code, err: err}
 	case errors.Is(err, errInterrupted) && params.Wait:
-		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting, or waits for room when the server has none: aether sessions lists it once it has started, and aether kill <session-id> stops it then.\nto get its session id, to cancel it with Ctrl-C while it waits for room, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
+		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting, or waits for room when the server has none: cloudfield sessions lists it once it has started, and cloudfield kill <session-id> stops it then.\nto get its session id, to cancel it with Ctrl-C while it waits for room, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
 	case errors.Is(err, errInterrupted):
-		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting: aether sessions lists it, and aether kill <session-id> stops it once it is listed.\nto get its session id, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
+		return &exitStatusError{code: 130, err: fmt.Errorf("%w; a launch the server had already accepted keeps starting: cloudfield sessions lists it, and cloudfield kill <session-id> stops it once it is listed.\nto get its session id, or to launch it once if the server had not accepted it, run:\n  %s", errInterrupted, launchCommand(params, fromStdin))}
 	case errors.As(err, &rpcErr):
 		return cachedBaseLaunchError(err, params, fromStdin)
 	}
 	if params.Wait {
-		return fmt.Errorf("%w\nthe launch may still be starting, or waiting for room on the server; aether sessions lists it once it has started. To follow it without launching twice, run:\n  %s", err, launchCommand(params, fromStdin))
+		return fmt.Errorf("%w\nthe launch may still be starting, or waiting for room on the server; cloudfield sessions lists it once it has started. To follow it without launching twice, run:\n  %s", err, launchCommand(params, fromStdin))
 	}
-	return fmt.Errorf("%w\nthe launch may still be starting; aether sessions lists it. To retry without launching twice, run:\n  %s", err, launchCommand(params, fromStdin))
+	return fmt.Errorf("%w\nthe launch may still be starting; cloudfield sessions lists it. To retry without launching twice, run:\n  %s", err, launchCommand(params, fromStdin))
 }
 
 // The server fingerprints every launch param but the key, so

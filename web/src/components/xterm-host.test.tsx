@@ -41,6 +41,7 @@ function LateHostProbe({ onReady }: { onReady: (terminal: Terminal) => void }) {
 
 beforeEach(() => {
   StubSocket.install()
+  useStore.setState({ hydrated: true })
 })
 
 afterEach(() => {
@@ -767,6 +768,7 @@ describe('terminal shortcuts', () => {
         controller={{
           hostRef: () => {},
           terminal: null,
+          held: false,
           ready: false,
           geometry: () => ({ cols: 80, rows: 24 }),
           setGeometry: async () => {},
@@ -796,6 +798,7 @@ describe('the terminal toolbar', () => {
         controller={{
           hostRef: () => {},
           terminal: null,
+          held: false,
           ready: false,
           geometry: () => ({ cols: 80, rows: 24 }),
           setGeometry: async () => {},

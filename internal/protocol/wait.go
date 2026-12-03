@@ -95,6 +95,10 @@ type WaitObserved struct {
 	InMergeQueue   *bool  `json:"in_merge_queue,omitempty"`
 	ReadySince     string `json:"ready_since,omitempty"`
 	QueueCheckedAt string `json:"queue_checked_at,omitempty"`
+	// ConflictSince is when a read first said a checks wait's head
+	// conflicts with its base, unbroken since; empty when the last
+	// definite answer did not.
+	ConflictSince string `json:"conflict_since,omitempty"`
 }
 
 // WaitCondition is one condition a run registered with coord.report until.

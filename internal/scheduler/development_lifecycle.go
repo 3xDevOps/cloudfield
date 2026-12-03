@@ -304,6 +304,9 @@ func (s *Scheduler) browserSessionEnded(ctx context.Context, id domain.RunID, ru
 		if err != nil {
 			return false, err
 		}
+		if elsewhere(r) {
+			return false, nil
+		}
 		if r.Status.Terminal() {
 			return true, nil
 		}

@@ -212,6 +212,9 @@ export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
   return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
+// A request can open in a running turn, which moves no status.
+const requestOpened = (run: RunRecord) => run.needs_you_since
+
 // Checked in order; the specific requests precede the agent's own `needs-you`.
 export const needsYouConditions: NeedsYouCondition[] = [
   condition({
@@ -223,6 +226,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run) => [run.member_id],
     reason: () => 'Permission requested',
     action: () => ({ kind: 'open', label: 'Answer' }),
+    since: requestOpened,
   }),
   condition({
     id: 'permission',
@@ -232,6 +236,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Permission requested' : 'Permission: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
+    since: requestOpened,
   }),
   condition({
     id: 'question',
@@ -240,6 +245,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Question from the agent' : 'Question: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
+    since: requestOpened,
   }),
   condition({
     id: 'queued-message',

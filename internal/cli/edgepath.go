@@ -61,7 +61,7 @@ func (e *EdgePathError) Error() string {
 		ids[i] = fmt.Sprintf("%s (%s)", s.ID, s.Name)
 	}
 	return fmt.Sprintf("%s\n  this link names server %s, but %s sees these servers of %s online: %s\n"+
-		"  if one is this server under a new id, link it with: aether link --from-edge <id>",
+		"  if one is this server under a new id, link it with: cloudfield link --from-edge <id>",
 		msg, e.ServerID, e.Edge, e.Account, strings.Join(ids, ", "))
 }
 
