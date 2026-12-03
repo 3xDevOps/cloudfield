@@ -1,6 +1,10 @@
 # Trial (ii): how agents and connector clients treat rules on Cloudfield's MCP names
 
-Design only. Nothing here has been run. It is the scripted check that
+**Status.** A0.1 and A0.2 ran on 2026-12-03, with the corrections below
+marked *Corrected after the run*: results in
+[results-02-mcp.md](results-02-mcp.md). Nothing else here has run.
+
+Design. It is the scripted check that
 `docs/plans/2026-12-03-names-under-the-hood.md` ("Two migrations that need a
 trial before their steps are approved", item (ii); decision 8; "Connectors and
 MCP names", step 5) requires on a test server before MCP PRs 3 to 5 are built.
@@ -323,14 +327,21 @@ Observe: the reply in `cloudfield logs`. Expected: `HOME` is `/root` or
 `/etc/claude-code` exists in the default image is not known. Plan effect: if
 `/etc/claude-code/managed-settings.json` exists in the default image, PR 5's
 "Not covered: managed settings inside an image" is a common case, not a rare
-one, and the release note says so.
+one, and the release note says so. *Observed in the run:* `HOME=/root` for uid 1000 (`aether`);
+`/workspace/.claude` absent, as the test repository commits none;
+`/etc/claude-code` absent in the stand-in image `busybox:1.36` (the
+default image not checked).
 
 **A0.2 The bridge's served list, no sign-in** (Part B baseline; tool names).
 Command:
-`cloudfield session "run: printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"trial2\",\"version\":\"0\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}' | /opt/aether/aether-server mcp" --agent mock --mode enhanced --workspace trial2`.
+`cloudfield session "run: (printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"trial2\",\"version\":\"0\"}}}' '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}'; sleep 4) | /opt/aether/aether-server mcp" --agent mock --mode enhanced --workspace trial2`.
 Observe: the `tools/list` result names. Expected: the 12 names in section 3.
-If the bridge answers before input ends only partly, or names another
-protocol version, record it and repeat with that version. Plan effect: none
+*Corrected after the run:* the input stays open (`; sleep 4` inside the
+parentheses). With the design's first command, whose input ends at once,
+the bridge printed the `initialize` result and then `aether-server:
+mcpbridge: server is closing: EOF` before it answered `tools/list`. If the
+bridge names another protocol version, record it and repeat with that
+version. Plan effect: none
 if it matches; it is the "before" list for B1.
 
 **A1 Baseline, no rules** (Q1 control; versions). Also v0.10.0.
@@ -488,7 +499,14 @@ done
   container's. Expected if the plan's mechanism works: `mcp` present (Q9 yes).
   Q10 is yes if the bridge's names include container names such as
   `AETHER_RUN_ID` (the session variables, `coordtransport.SessionEnv`,
-  `paths.go:67`) beyond `AETHER_ROLE_CARD`.
+  `paths.go:67`) beyond `AETHER_ROLE_CARD`. *Corrected after the run:*
+  the container's own environment has `CLOUDFIELD_ROLE_CARD` and, in an
+  Enhanced (ACP) session, no `AETHER_ROLE_CARD` (A0.1): the server sets
+  every `CLOUDFIELD_` session name, empty, in each container it creates
+  (`internal/scheduler/environment.go:459-472`), while `AETHER_ROLE_CARD`
+  is set only in the bridge's `Env` (section 3). So a bridge environment
+  that holds `CLOUDFIELD_ROLE_CARD` also shows the container's environment
+  was passed.
 - A13b the assistant, if the member's assistant runs on Claude Code: the same
   probe in the assistant's container; expected `mcp --assistant` (two
   arguments).
