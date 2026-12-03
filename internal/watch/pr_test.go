@@ -75,6 +75,8 @@ type fakeGitHub struct {
 	// draft is what the pull request's own read says; GitHub's answer
 	// about merging is read after it.
 	draft bool
+	// conflict is the REST answer for a head that conflicts with its base.
+	conflict bool
 	// queueHead, when set, is the head GraphQL answers about: a push
 	// between the two reads of one poll.
 	queueHead string
@@ -162,6 +164,9 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		body = map[string]any{"number": 7, "title": "Fix login", "html_url": "https://github.com/acme/app/pull/7",
 			"state": f.state, "draft": f.draft, "merged_at": merged, "closed_at": closed, "head": map[string]string{"sha": f.head}, "base": map[string]string{"ref": "main"}}
+		if f.conflict {
+			body.(map[string]any)["mergeable"], body.(map[string]any)["mergeable_state"] = false, "dirty"
+		}
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-runs?"):
 		runs := []map[string]any{}
 		for _, c := range f.checks[f.head] {
