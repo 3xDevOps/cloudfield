@@ -28,7 +28,11 @@ func (s *Store) ImportImage(ctx context.Context, ref, id string, r io.Reader) (B
 	if digest.String() != id {
 		return Base{}, fmt.Errorf("vmimage: image %s has config digest %s, not the %s it was sent as", ref, digest, id)
 	}
-	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
+	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) {
+		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), buildTimeout)
+		defer cancel()
+		return nil, s.build(buildCtx, img, id, ref)
+	}); err != nil {
 		return Base{}, fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
 	}
 	s.mu.Lock()

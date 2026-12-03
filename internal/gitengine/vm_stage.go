@@ -27,11 +27,11 @@ func (e *Engine) BasePack(ctx context.Context, ws domain.WorkspaceID, base strin
 
 // FillCheckoutFromPack is fillPreparedCheckout on a host, which has no
 // workspace repository: it makes a repository at dir from a pack BasePack
-// wrote, checks base out on PreparedBranch and gives it to uid:gid. Its
-// origin is the repository itself: a clone's names a repository the VM
-// cannot reach either, and the VM sets the workspace's upstream when it has
-// one.
-func FillCheckoutFromPack(ctx context.Context, gitPath string, pack io.Reader, base, dir string, uid, gid int) error {
+// wrote, checks base out on PreparedBranch and gives it to uid:gid. As in
+// a clone, origin is a repository the VM cannot reach until the VM sets the
+// workspace's upstream, so a push fails rather than going nowhere, and
+// origin/<baseBranch> is the base.
+func FillCheckoutFromPack(ctx context.Context, gitPath string, pack io.Reader, base, baseBranch, dir string, uid, gid int) error {
 	if !validObjectID(base) {
 		return fmt.Errorf("%w: %q", ErrInvalidObjectID, base)
 	}
@@ -52,10 +52,15 @@ func FillCheckoutFromPack(ctx context.Context, gitPath string, pack io.Reader, b
 		return fmt.Errorf("gitengine: index the checkout's pack: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	for _, args := range [][]string{
-		{"remote", "add", "origin", "."},
+		{"remote", "add", "origin", "/dev/null"},
 		{"checkout", "--quiet", "-b", PreparedBranch, base},
 	} {
 		if _, err := e.git(ctx, dir, args...); err != nil {
+			return err
+		}
+	}
+	if baseBranch != "" {
+		if _, err := e.git(ctx, dir, "update-ref", "refs/remotes/origin/"+baseBranch, base); err != nil {
 			return err
 		}
 	}

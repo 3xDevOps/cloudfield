@@ -39,7 +39,7 @@ func TestCheckoutFromTheBasePack(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(t.TempDir(), PreparedDir)
-	if err := FillCheckoutFromPack(t.Context(), "git", &pack, base, dir, os.Getuid(), os.Getgid()); err != nil {
+	if err := FillCheckoutFromPack(t.Context(), "git", &pack, base, "main", dir, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "file.txt")); err != nil || string(data) != "one\ntwo\n" {
@@ -56,6 +56,12 @@ func TestCheckoutFromTheBasePack(t *testing.T) {
 	}
 	if out := gitc(t, dir, "status", "--porcelain"); strings.TrimSpace(out) != "" {
 		t.Errorf("the checkout is not clean:\n%s", out)
+	}
+	if got := gitc(t, dir, "rev-parse", "origin/main"); strings.TrimSpace(got) != base {
+		t.Errorf("origin/main = %q, want the base %s", got, base)
+	}
+	if out, err := e.git(t.Context(), dir, "push", "origin", "HEAD"); err == nil {
+		t.Errorf("a push to origin before the VM sets an upstream succeeded: %s", out)
 	}
 	gitc(t, dir, "remote", "set-url", "origin", "https://example.com/upstream.git")
 }
