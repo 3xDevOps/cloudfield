@@ -34,6 +34,7 @@ D=sha256:$(printf '%064d' 0 | tr 0 d)
 #   protocol    the edge protocol version --json reports (default 1)
 #   no-protocol version --json reports no protocol
 #   version-fails  docker run of the image fails
+#   pull-fails  docker pull of the image fails
 #   floor       the compat floor its migrations leave in the database
 #   legacy      the image predates version --json and release-check
 #   no-release-check  the image has version --json but not release-check
@@ -78,7 +79,10 @@ version_json() {
 }
 image=ghcr.io/3xdevops/aether-edge
 case "$1" in
-pull) exit 0 ;;
+pull)
+	[ ! -f "$w/pull-fails/${3#*@}" ] || { echo "Error response from daemon: manifest unknown" >&2; exit 1; }
+	exit 0
+	;;
 image)
 	d="${5#*@}"
 	case "$4" in
@@ -415,7 +419,7 @@ refute_denied() {
 # with that reason.
 reset() {
 	rm -rf "$world" "$state" "$compose_dir"
-	for d in version pruned prebuild label promotion reports supports protocol no-protocol version-fails floor legacy no-release-check up-fails gone-after-up term-on-up unready claimed slow fingerprint data/backups; do
+	for d in version pruned prebuild label promotion reports supports protocol no-protocol version-fails pull-fails floor legacy no-release-check up-fails gone-after-up term-on-up unready claimed slow fingerprint data/backups; do
 		mkdir -p "$world/$d"
 	done
 	mkdir -p "$compose_dir"
@@ -1377,9 +1381,24 @@ grep -qx "$A v1.0.0 " "$state/previous" || fail "previous not recorded"
 run 0 --rollback
 refute "aether-edge backup"
 refute "schema --json"
+assert_before "docker pull --quiet $image@$A" "up -d --wait --wait-timeout 180 aether-edge"
 assert_out "now running v1.0.0"
 assert_digest "$A"
 assert_denied "$B"
+
+# A relay's rollback pulls the previous image, which Compose never does:
+# one that cannot be pulled stops it before the switch.
+reset
+echo '["relay"]' >"$world/command"
+run 0
+touch "$world/pull-fails/$A"
+: >"$log"
+run 1 --rollback
+assert_out "docker pull $image@$A failed; nothing changed"
+refute " up -d"
+refute_denied "$A"
+assert_digest "$B"
+assert_state idle
 
 reset
 echo '["relay"]' >"$world/command"
@@ -1435,6 +1454,25 @@ assert_out "now running v1.0.0"
 refute "schema --json"
 refute "restore"
 assert_digest "$A"
+
+# Its state file names the edge's backup too; a relay update that fails,
+# or a signal interrupts, rolls back without restoring it.
+for how in unready term-on-up; do
+	reset
+	run 0
+	echo '["relay"]' >"$world/command"
+	echo "$D" >"$world/channel"
+	touch "$world/$how/$D" "$world/schema-fails" "$world/restore-fails"
+	: >"$log"
+	run 1
+	[ "$how" = unready ] || run 1 --recover
+	assert_out "rolled back to v1.1.0 after v1.2.0 failed"
+	refute "schema --json"
+	refute "restore"
+	[ "$(cat "$world/running")" = "$B" ] || fail "the relay does not run $B"
+	assert_digest "$B"
+	assert_state idle
+done
 
 # Without a relay URL the Compose file decides, so an unreadable one
 # stops the run before anything changes.

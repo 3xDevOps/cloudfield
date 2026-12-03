@@ -538,11 +538,16 @@ finish() {
 }
 
 # Records the fingerprint and claimed servers of the running digest $2 and
-# backs up its database as $1, except on a regional relay. A rollback
-# works on an edge that is down: it falls back to the fingerprint of the
-# last update and to a backup from a stopped container.
+# backs up its database as $1. A regional relay clears them instead: the
+# state file of a host that ran the edge before names the edge's backup,
+# which a rollback would restore. A rollback works on an edge that is
+# down: it falls back to the fingerprint of the last update and to a
+# backup from a stopped container.
 record_pre_state() {
-	! regional || return 0
+	if regional; then
+		fingerprint="" servers=0 backup=""
+		return 0
+	fi
 	if [ "$mode" != rollback ] && fp="$(public_fingerprint)"; then
 		fingerprint="$fp"
 	elif [ "$mode" = rollback ] && fp="$(edge_fingerprint)"; then
@@ -695,6 +700,9 @@ rollback() {
 	cur_json="$(version_json "$cur")" || exit 1
 	cur_version="$(printf '%s\n' "$cur_json" | jq -r .version)"
 	if regional; then
+		# Compose never pulls (pull_policy: never), and a relay runs no
+		# schema check from the image that would.
+		docker pull --quiet "$image@$prev_digest" >/dev/null || die "docker pull $image@$prev_digest failed; nothing changed"
 		prev_backup=""
 	else
 		rc=0
