@@ -1,0 +1,245 @@
+package sshd
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+func init() {
+	registerMethod(protocol.MethodHostList, (*Server).hostList)
+	registerMethod(protocol.MethodHostSet, (*Server).hostSet)
+	registerMethod(protocol.MethodHostRemove, (*Server).hostRemove)
+	registerMethod(protocol.MethodHostWorkspaceSet, (*Server).hostWorkspaceSet)
+	registerMethod(protocol.MethodHostMemberSet, (*Server).hostMemberSet)
+}
+
+// HostLinkState is what the server holds in memory of one host's link.
+type HostLinkState struct {
+	// Link is one of protocol.HostLinkConnected, HostLinkUnreachable and
+	// HostLinkNever; Since is zero for never.
+	Link               string
+	Since              time.Time
+	RoundTrip          time.Duration
+	NeedsUpdate        bool
+	SecondConnectionAt time.Time
+	// Report is nil when there is none or it is older than the grace
+	// period.
+	Report   *protocol.HostReport
+	ReportAt time.Time
+	// Refusal is why the server last refused a connection made with the
+	// host's key, until the next accepted hello.
+	Refusal   string
+	RefusalAt time.Time
+}
+
+// hostLinks is what the host methods need from the hosts' links.
+type hostLinks interface {
+	State(id domain.HostID) HostLinkState
+	// Close closes every connection of the host; a host with none is a
+	// no-op.
+	Close(id domain.HostID)
+}
+
+// noHostLinks answers for a server that holds no link: no host has
+// connected.
+type noHostLinks struct{}
+
+func (noHostLinks) State(domain.HostID) HostLinkState {
+	return HostLinkState{Link: protocol.HostLinkNever}
+}
+func (noHostLinks) Close(domain.HostID) {}
+
+func (s *Server) links() hostLinks { return noHostLinks{} }
+
+func (s *Server) hostList(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+	hosts, err := s.cfg.Store.ListHosts(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	result := protocol.HostListResult{Hosts: []protocol.Host{}}
+	if len(hosts) == 0 {
+		return result, nil
+	}
+	view, perr := s.hostView(ctx, member)
+	if perr != nil {
+		return nil, perr
+	}
+	for _, h := range hosts {
+		result.Hosts = append(result.Hosts, view.wire(h, s.links().State(h.ID)))
+	}
+	return result, nil
+}
+
+// hostView is what shapes the hosts for one caller.
+type hostView struct {
+	superAdmin bool
+	home       []domain.HostID
+	workspaces map[domain.HostID][]domain.WorkspaceID
+}
+
+func (s *Server) hostView(ctx context.Context, member domain.MemberID) (hostView, *protocol.Error) {
+	v := hostView{superAdmin: s.superAdmin(ctx, member)}
+	var err error
+	if v.home, err = s.cfg.Store.MemberHosts(ctx, member); err != nil {
+		return v, rpcError(err)
+	}
+	if v.superAdmin {
+		if v.workspaces, err = s.cfg.Store.HostWorkspaces(ctx); err != nil {
+			return v, rpcError(err)
+		}
+	}
+	return v, nil
+}
+
+func (v hostView) wire(h *domain.Host, link HostLinkState) protocol.Host {
+	out := protocol.Host{
+		ID: string(h.ID), Name: h.Name, Fingerprint: fingerprintOf(h.PublicKey), Mode: string(h.Mode),
+		SessionCap: h.SessionCap, Release: h.Release, Protocol: h.Protocol,
+		Link: link.Link, LinkSince: timePtr(link.Since), RoundTripMillis: float64(link.RoundTrip) / float64(time.Millisecond),
+		NeedsUpdate: link.NeedsUpdate, SecondConnectionAt: timePtr(link.SecondConnectionAt),
+		JoinedAt: h.JoinedAt, HomeAllowed: slices.Contains(v.home, h.ID),
+	}
+	if link.Report != nil {
+		report := *link.Report
+		// As server.capacity's errors, it can name a path of the host.
+		if report.VMHostError != "" && !v.superAdmin {
+			report.VMHostError = "this machine cannot run session VMs; a super admin sees why"
+		}
+		out.Report, out.ReportAt = &report, timePtr(link.ReportAt)
+	}
+	if v.superAdmin {
+		for _, ws := range v.workspaces[h.ID] {
+			out.Workspaces = append(out.Workspaces, string(ws))
+		}
+	}
+	return out
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// hostAsIs is host id as host.list shows it to member, the result of each
+// change.
+func (s *Server) hostAsIs(ctx context.Context, member domain.MemberID, id domain.HostID) (any, *protocol.Error) {
+	h, err := s.cfg.Store.GetHost(ctx, id)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	view, perr := s.hostView(ctx, member)
+	if perr != nil {
+		return nil, perr
+	}
+	return view.wire(h, s.links().State(id)), nil
+}
+
+// hostChange refuses method to the assistant and to a caller that is not
+// a person on an approved connection, and, when superAdmin, to anyone but
+// a super admin.
+func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method, hostID string, superAdmin bool) *protocol.Error {
+	if fromAssistant(ctx) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the assistant cannot change a host; a person does, in Settings → Machines"}
+	}
+	if superAdmin {
+		if perr := s.requireSuperAdmin(ctx, member, method); perr != nil {
+			return perr
+		}
+	}
+	if perr := s.requireApprovedCaller(ctx, method, true); perr != nil {
+		return perr
+	}
+	if hostID == "" {
+		return invalidParams(method + ": host_id is required")
+	}
+	return nil
+}
+
+func (s *Server) hostSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.HostSetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.hostChange(ctx, member, protocol.MethodHostSet, p.HostID, true); perr != nil {
+		return nil, perr
+	}
+	var change domain.HostChange
+	switch {
+	case p.Name != nil && *p.Name == "":
+		return nil, invalidParams("host.set: name cannot be empty")
+	case p.Mode != nil && *p.Mode != string(domain.HostNamed) && *p.Mode != string(domain.HostOn) && *p.Mode != string(domain.HostOff):
+		return nil, invalidParams("host.set: mode must be named, on or off, not " + *p.Mode)
+	case p.SessionCap != nil && *p.SessionCap < 0:
+		return nil, invalidParams("host.set: session_cap cannot be below 0")
+	}
+	change.Name, change.SessionCap = p.Name, p.SessionCap
+	if p.Mode != nil {
+		mode := domain.HostMode(*p.Mode)
+		change.Mode = &mode
+	}
+	if _, err := s.cfg.Store.UpdateHost(ctx, domain.HostID(p.HostID), change, member, time.Now()); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	return s.hostAsIs(ctx, member, domain.HostID(p.HostID))
+}
+
+func (s *Server) hostRemove(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.HostRemoveParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.hostChange(ctx, member, protocol.MethodHostRemove, p.HostID, true); perr != nil {
+		return nil, perr
+	}
+	if err := s.cfg.Store.RemoveHost(ctx, domain.HostID(p.HostID), member, time.Now()); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	s.links().Close(domain.HostID(p.HostID))
+	return struct{}{}, nil
+}
+
+func (s *Server) hostWorkspaceSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.HostWorkspaceSetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.hostChange(ctx, member, protocol.MethodHostWorkspaceSet, p.HostID, true); perr != nil {
+		return nil, perr
+	}
+	if p.WorkspaceID == "" {
+		return nil, invalidParams("host.workspace.set: workspace_id is required")
+	}
+	ws := domain.WorkspaceID(p.WorkspaceID)
+	if err := s.cfg.Store.SetHostWorkspace(ctx, domain.HostID(p.HostID), ws, p.Allowed, member, time.Now()); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	noteWorkspace(ctx, ws)
+	return s.hostAsIs(ctx, member, domain.HostID(p.HostID))
+}
+
+// hostMemberSet acts on the caller's own home only: the params name no
+// member, so nobody, a super admin included, sets another member's.
+func (s *Server) hostMemberSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.HostMemberSetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if perr := s.hostChange(ctx, member, protocol.MethodHostMemberSet, p.HostID, false); perr != nil {
+		return nil, perr
+	}
+	if err := s.cfg.Store.SetHostMember(ctx, domain.HostID(p.HostID), member, p.Allowed, time.Now()); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	return s.hostAsIs(ctx, member, domain.HostID(p.HostID))
+}
