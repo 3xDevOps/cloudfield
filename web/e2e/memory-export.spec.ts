@@ -164,6 +164,8 @@ test('a prepared file adds its items only after Import, into the workspace it is
     ['Prefer table output for lists', true, '', 'import'],
     ['Use British spelling in docs', false, workspaces[0].id, 'import'],
   ])
+  const left = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: workspaces[0].id, words: 'second person' })
+  expect(left.items.map((n) => n.body)).not.toContain('Write guides in the second person.')
   const { items } = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: workspaces[0].id, words: 'Docker' })
   expect(items.map((n) => n.body)).toContain('Integration tests need Docker running.')
   expect(errors).toEqual([])

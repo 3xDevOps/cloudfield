@@ -111,6 +111,20 @@ describe('export', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('keeps the sections fixed while a download runs, and shows left-out names as the CLI does', async () => {
+    const write = Promise.withResolvers<MemberExportResult>()
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run
+      ? plan({ left_out: [{ item: 'note in ev\u202eil\nname', reason: 'secret detected at 1:9 (generic-api-key)' }] })
+      : write.promise))
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    expect(await within(dialog).findByText('note in ev\\u202eil name: secret detected at 1:9 (generic-api-key)')).toBeDefined()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+    expect(within(dialog).getAllByRole('checkbox').map((c) => c.hasAttribute('disabled'))).toEqual([true, true])
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false)
+  })
+
   it('counts a section unticked before the first dry run once it is ticked again', async () => {
     const first = Promise.withResolvers<MemberExportResult>()
     const memberExport = vi.fn(async (p: { only?: string[] }) => {
@@ -247,6 +261,24 @@ describe('import', () => {
     expect(memberImport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
   })
 
+  it('stops asking for a workspace once a later preview resolves the name', async () => {
+    let previews = 0
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (!p.dry_run) throw conflict
+      return ++previews === 1
+        ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', outcome: 'leave', reason: 'no workspace named "docs-site" that you reach' })])
+        : preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id })], 'plan-2')
+    })
+    const { dialog } = await pick(memberImport)
+    expect(await within(dialog).findByText('Choose a workspace for "docs-site" to import its items.')).toBeDefined()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
+    await within(dialog).findByRole('button', { name: 'Import 2 items' })
+    expect(within(dialog).queryByText(/^Choose a workspace for/)).toBeNull()
+    expect(within(dialog).queryByText('Needs a workspace')).toBeNull()
+    expect(within(dialog).getByRole('combobox', { name: /"docs-site"/ })).toBeDefined()
+  })
+
   it('offers a name that a later preview no longer resolves', async () => {
     let previews = 0
     const memberImport = vi.fn(async (p: { dry_run?: boolean }) => {
@@ -346,6 +378,17 @@ describe('import', () => {
     await userEvent.upload(screen.getByLabelText('Export file to import'), new File([new Uint8Array(5 << 20)], 'big.json'))
     expect((await screen.findByRole('alert')).textContent).toBe('big.json is 5.0 MB, over the 4.0 MB limit of an export file (4194304 bytes)')
     expect(memberImport).not.toHaveBeenCalled()
+  })
+
+  it('offers Preview again when the upload timed out', async () => {
+    const memberImport = vi.fn(async () => {
+      if (memberImport.mock.calls.length === 1) throw new ApiError(408, 'member.import: the import body did not arrive in time', -32602)
+      return preview([item({})])
+    })
+    const { dialog } = await pick(memberImport)
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('the import body did not arrive in time')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Preview again' }))
+    expect(await within(dialog).findByRole('button', { name: 'Import 1 item' })).toBeDefined()
   })
 
   it('offers Preview again when the server is busy, and shows a lost write as it is', async () => {

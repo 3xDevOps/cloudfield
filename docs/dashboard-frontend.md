@@ -8129,10 +8129,12 @@ that matched none, or several, of the member's workspaces in any dry run,
 as the server reports it, gets a select (20, then **Show N more**) that
 maps it, by id, to one of them (`workspaces`) or leaves its items out
 (`leave_out`); a name several workspaces share is told apart by base
-branch, owner, origin and id. Until a name is chosen its rows read **Needs
-a workspace**; left out, they read **Left out**, muted, with the server's
-reason. Each choice runs the dry run again, and **Import** waits for it and
-sends the same `workspaces` and `leave_out`, which the plan covers. Text from the file
+branch, owner, origin and id. Rows of a name the latest dry run could not
+resolve, and no choice covers, read **Needs a workspace**; left out, they
+read **Left out**, muted, with the server's reason. Each choice runs the dry
+run again, and **Import** waits for it and sends the same `workspaces` and
+`leave_out`; the plan digest covers every planned item, with its workspace,
+and the `leave_out` names. Text from the file
 or the server shows as the CLI's `visible()` shows it: control characters as
 spaces, format characters as `\u` escapes. **Import** sends the same call
 without `dry_run` and with the preview's `plan`, and locks the selects and

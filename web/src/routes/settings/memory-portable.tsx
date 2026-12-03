@@ -195,6 +195,7 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
               <Checkbox
                 id={`export-${section}`}
                 checked={only.includes(section)}
+                disabled={busy}
                 onCheckedChange={(checked) => setOnly((current) => sectionRows.map((r) => r.section).filter((s) => (s === section ? checked === true : current.includes(s))))}
               />
               <label htmlFor={`export-${section}`} className="flex min-w-0 flex-1 flex-col">
@@ -210,7 +211,7 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
         {plan && plan.left_out.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
-            <CodeBlock>{plan.left_out.map((l) => `${l.item}: ${l.reason}`).join('\n')}</CodeBlock>
+            <CodeBlock>{plan.left_out.map((l) => `${visible(l.item)}: ${visible(l.reason)}`).join('\n')}</CodeBlock>
           </div>
         )}
         {plan && (
@@ -314,8 +315,8 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace)).map((it) => it.workspace!)
         setUnmatched((current) => [...new Set([...(current ?? []), ...missed])])
       },
-      // A busy server or a lost connection may answer a second try; a refused file will not.
-      (err: unknown) => live && setError({ text: errorSentence(err), again: !(err instanceof ApiError) || err.status >= 500 }),
+      // A busy server, a timed-out upload or a lost connection may answer a second try; a refused file will not.
+      (err: unknown) => live && setError({ text: errorSentence(err), again: !(err instanceof ApiError) || err.status >= 500 || err.status === 408 }),
     )
     return () => {
       live = false
@@ -358,11 +359,16 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   const fresh = preview !== null && preview.asked === choices && preview.attempt === attempt && !error?.stale
   const items = useMemo(() => preview?.result.items ?? [], [preview])
   const adds = items.filter((it) => it.outcome === 'add').length
-  const unchosen = (unmatched ?? []).filter((name) => !mapping.has(name))
+  // Names still to choose for are those the latest preview could not resolve; a select stays for every name seen.
+  const unchosen = useMemo(() => {
+    const ids = new Set(Object.values(choices.workspaces))
+    return [...new Set(items.filter((it) => it.outcome === 'leave' && it.workspace && !it.workspace_id && !ids.has(it.workspace) && !mapping.has(it.workspace)).map((it) => it.workspace!))]
+  }, [items, choices, mapping])
+  const waiting = useMemo(() => new Set(unchosen), [unchosen])
   const choice = (it: MemberImportItem): Choice => {
     if (it.outcome !== 'leave' || !it.workspace || it.workspace_id) return undefined
     if (mapping.get(it.workspace) === leaveOut) return 'chosen'
-    return !done && unchosen.includes(it.workspace) ? 'waiting' : undefined
+    return !done && waiting.has(it.workspace) ? 'waiting' : undefined
   }
   const refused = error !== null && !preview && !done
   const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
