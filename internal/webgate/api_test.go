@@ -125,23 +125,22 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 // An import request carrying a 4 MiB export file in base64 reaches the
 // server; a larger body does not.
 func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
-	backend := &stubBackend{}
-	g, err := New(Config{Authorize: admitAll(backend)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = g.Close() }()
-
+	var calls atomic.Int32
+	backend := &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+		calls.Add(1)
+		return nil, nil
+	}}
+	server := importTestServer(t, backend, time.Second, time.Minute)
 	largest := `{"content_base64":"` + strings.Repeat("A", 4*((4<<20)+2)/3) + `","workspaces":{"api":"backend"},"dry_run":true}`
-	if rec := post(g, "/api/v1/"+protocol.MethodMemberImport, largest); rec.Code != http.StatusOK {
-		t.Fatalf("4 MiB file = %d: %s", rec.Code, rec.Body)
+	if status := importTestPost(t, server, protocol.MethodMemberImport, largest); status != http.StatusOK {
+		t.Fatalf("4 MiB file = %d", status)
 	}
 	over := `{"content_base64":"` + strings.Repeat("A", maxMemberImportRequestBody) + `"}`
-	if rec := post(g, "/api/v1/"+protocol.MethodMemberImport, over); rec.Code != http.StatusBadRequest {
-		t.Fatalf("body over the import cap = %d, want 400", rec.Code)
+	if status := importTestPost(t, server, protocol.MethodMemberImport, over); status != http.StatusBadRequest {
+		t.Fatalf("body over the import cap = %d, want 400", status)
 	}
-	if len(backend.calls) != 1 {
-		t.Fatalf("calls = %+v, want only the 4 MiB file", backend.calls)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("calls = %d, want only the 4 MiB file", n)
 	}
 }
 
@@ -473,15 +472,20 @@ func TestConfigImportRefusalDoesNotMarkBackendFailuresUnstarted(t *testing.T) {
 	}
 }
 
+// Both imports share the two admission slots, so a stalled member.import
+// body must expire like a config.import one and free them.
 func TestConfigImportBodyDeadlines(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
+		method  string
 		idle    time.Duration
 		total   time.Duration
 		trickle bool
 	}{
-		{name: "idle", idle: 80 * time.Millisecond, total: time.Second},
-		{name: "whole body", idle: 3 * time.Second, total: 500 * time.Millisecond, trickle: true},
+		{name: "idle", method: protocol.MethodConfigImport, idle: 80 * time.Millisecond, total: time.Second},
+		{name: "whole body", method: protocol.MethodConfigImport, idle: 3 * time.Second, total: 500 * time.Millisecond, trickle: true},
+		{name: "member idle", method: protocol.MethodMemberImport, idle: 80 * time.Millisecond, total: time.Second},
+		{name: "member whole body", method: protocol.MethodMemberImport, idle: 3 * time.Second, total: 500 * time.Millisecond, trickle: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := importTestServer(t, &importTestBackend{}, tc.idle, tc.total)
@@ -489,7 +493,7 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 			readers := make([]*bufio.Reader, 2)
 			for i := range conns {
 				conns[i], readers[i] = importTestConn(t, server)
-				if _, err := fmt.Fprint(conns[i], "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nExpect: 100-continue\r\n\r\n"); err != nil {
+				if _, err := fmt.Fprintf(conns[i], "POST /api/v1/%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nExpect: 100-continue\r\n\r\n", tc.method); err != nil {
 					t.Fatal(err)
 				}
 				importTestResponse(t, readers[i], http.StatusContinue)
@@ -521,6 +525,42 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An admitted import whose client stops reading a large result frees its
+// slot once the write stalls past the idle limit.
+func TestImportResultWriteDeadline(t *testing.T) {
+	large := json.RawMessage(`"` + strings.Repeat("x", 32<<20) + `"`)
+	backend := &importTestBackend{call: func(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+		if method == protocol.MethodMemberImport {
+			return large, nil
+		}
+		return nil, nil
+	}}
+	server := importTestServer(t, backend, 2*time.Second, time.Minute)
+	for range 2 {
+		conn, _ := importTestConn(t, server)
+		// Without a small receive buffer the kernel may absorb the result.
+		if err := conn.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, "POST /api/v1/member.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func(want int, within time.Duration) {
+		t.Helper()
+		for end := time.Now().Add(within); ; time.Sleep(10 * time.Millisecond) {
+			if importTestPost(t, server, protocol.MethodConfigImport, "{}") == want {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("config.import never answered %d within %s", want, within)
+			}
+		}
+	}
+	wait(http.StatusServiceUnavailable, 2*time.Second)
+	wait(http.StatusOK, 8*time.Second)
 }
 
 func TestConfigImportProgressAndKeepalive(t *testing.T) {

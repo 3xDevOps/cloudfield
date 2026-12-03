@@ -683,8 +683,8 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   runs anything from the file.
 
 Only you can import, into your own preferences and notes; the same callers
-that cannot export cannot import. Each import, preview and refused file
-included, is in the audit history with the file's SHA-256 and none of its
+that cannot export cannot import. Each import that reaches the server,
+preview and refused file included, is in the audit history with the file's SHA-256 and none of its
 content.
 
 ## Agent logins
