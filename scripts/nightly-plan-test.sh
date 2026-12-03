@@ -34,8 +34,11 @@ case "$*" in
 "api --paginate repos/3xDevOps/Aether/actions/workflows/nightly.yml/runs?"*)
 	for actor in $(cat "$STATE/dispatchers"); do echo "$actor"; done
 	;;
-"api repos/3xDevOps/Aether/actions/workflows/nightly.yml/runs?status=failure&per_page=1 "*)
-	cat "$STATE/failed" 2>/dev/null || true
+"api repos/3xDevOps/Aether/actions/workflows/nightly.yml/runs?status=failure&per_page=100 "*)
+	# $STATE/failed.json is the API's answer; the script's --jq runs on it.
+	[ -f "$STATE/failed.json" ] || exit 0
+	while [ "$1" != --jq ]; do shift; done
+	jq -r "$2" "$STATE/failed.json"
 	;;
 "api repos/3xDevOps/Aether/collaborators/"*)
 	user=${2#repos/3xDevOps/Aether/collaborators/}
@@ -203,11 +206,19 @@ GIT_COMMITTER_DATE=$retry git -C "$repo" -c user.name=t -c user.email=t@example.
 plan schedule || fail "old resume: $(cat "$tmp/err")"
 want tag=v0.9.0-nightly.2 "old resume"
 # An old tag whose last run failed recently still waits an hour from that run.
-echo "$tried" >"$STATE/failed"
+# A re-run of an older run counts by its latest attempt, not its creation.
+cat >"$STATE/failed.json" <<EOF
+{"workflow_runs":[
+{"created_at":"$tried","run_started_at":"$retry"},
+{"created_at":"$retry","run_started_at":"$tried"}]}
+EOF
 plan schedule || fail "recently failed resume: $(cat "$tmp/err")"
 want run=false "recently failed resume"
 grep -q 'was last tried at' "$tmp/out" || fail "recently failed reason: $(cat "$tmp/out")"
-rm "$STATE/failed"
+echo '{"workflow_runs":[]}' >"$STATE/failed.json"
+plan schedule || fail "no failed run: $(cat "$tmp/err")"
+want tag=v0.9.0-nightly.2 "no failed run"
+rm "$STATE/failed.json"
 git -C "$repo" tag -d v0.9.0-nightly.2 >/dev/null
 
 # No green commit in the walk.

@@ -89,9 +89,10 @@ if [ -n "$resume" ]; then
 	green "$commit" || fail "$resume was tagged without a published release, but its commit $commit is not a main commit with green push CI: $(cat "$tmp/ci-err" 2>/dev/null)"
 	# A failure after tagging that persists is retried by the first run an
 	# hour or more after the tag or the newest failed run, whichever is
-	# later, usually 60 to 90 minutes; build now retries at once.
+	# later, usually 60 to 90 minutes; build now retries at once. A re-run
+	# keeps its run's created_at, so the latest attempt start counts.
 	tried=$(git for-each-ref --format='%(taggerdate:iso-strict)' "refs/tags/$resume")
-	failed=$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?status=failure&per_page=1" --jq '.workflow_runs[0] | .run_started_at // .created_at // empty')
+	failed=$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?status=failure&per_page=100" --jq '[.workflow_runs[] | .run_started_at // .created_at] | max // empty')
 	if [ -n "$failed" ] && [ -n "$tried" ] && [ "$(date -d "$failed" +%s)" -gt "$(date -d "$tried" +%s)" ]; then tried=$failed; fi
 	waited "$tried" "$retry_seconds" || skip "$resume was last tried at $tried by a run that failed; a scheduled run retries it an hour after that"
 	echo "run=true"
