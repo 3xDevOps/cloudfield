@@ -225,8 +225,11 @@ OVERRIDES = {
         "ruling": "Review 02 #1: saved deny rules on mcp__aether... stop matching; Enhanced Claude runs in "
                   "bypassPermissions (internal/harness/harness.go:454) and Always allow approves any request, so the "
                   "tool runs. PR 5 (R2) keeps the old names for a session whose member-home or checkout Claude "
-                  "settings deny or ask on an old name without its new twin; other files need the manual step "
-                  "before R2. Risk raised to high.",
+                  "settings deny or ask on an old name without its new twin, and leaves out of its bridge list a "
+                  "tool such a held session denies only under the new name (review 04 #4); other files need the "
+                  "manual step before R2, and so does every rule for the remote connector in a person's own Claude "
+                  "Code, whose tools become mcp__<registered name>__<tool> (review 04 #3); R1 docs give the twin "
+                  "forms. Risk raised to high.",
     },
     "sessions/Hook and plugin names in agents": {
         "ruling": "Review 02 #3: omp's managed aether.ts stays (module id extension-module:aether): omp honours "
@@ -237,8 +240,10 @@ OVERRIDES = {
     },
     "server-host/absolute paths persisted in the database": {
         "stays_reason": "Column names stay; migrate-names rewrites the /var/lib/aether/ prefix in the rows, in "
-                        "vm.json and in absolute alternates while the server is stopped (review 01 #1, #3), so only "
-                        "Docker's recorded bind sources of pre-move containers depend on the link",
+                        "vm.json, in launch.json and in absolute alternates while the server is stopped (review 01 "
+                        "#1, #3; review 04 #1), so only Docker's recorded bind sources of pre-move containers and the "
+                        "paths Cloud Hypervisor and qemu-img saved in a VM's snapshot, disks and socket links depend "
+                        "on the link",
     },
     "git/temp names around git": {
         "class": "a",

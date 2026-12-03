@@ -77,3 +77,79 @@ join-button timing, decision 6's numbers, the R3 removal count and the
 - Totals after the fixes, checked by summing the table: the table 103, plus
   2 copy-sweep and 2 class b PRs, is 107 (R1 85, R2 15, R3 3, outside 4);
   B-core 42 (R1 32, R2 8, R3 2).
+
+## Round 2
+
+Review 04 checked the fixes above. Each finding was checked against `main`
+at `204dfacdd`.
+
+| Report | # | Title | Severity given | Verdict | Where in the plan |
+| --- | --- | --- | --- | --- | --- |
+| 04 | 1 | A VM saved or running at the move restores from the old `launch.json` | must fix | fixed | `/var/lib/aether`: Readers (every stored VM path), step 3 (`launch.json` rewritten, `resumed` keys not), On a live server, Tests (snapshot wake); first page row and Not known; server-host Not known; Stays row |
+| 04 | 2 | The documented restore rule ends in a server that refuses to start | must fix | fixed | `/var/lib/aether`: step 1 guards (b) and (d) messages, step 3 (`store.Open` first), What breaks (restore steps), Tests, Release note; first page row |
+| 04 | 3 | Remote connector rules in a person's own Claude Code get the wrong twin | must fix | fixed | Connectors: step 2 (R1 docs), step 5 Not covered, By hand, What breaks, Cost, PR list, Release note, Not known; first page row, R1 and R2 notes, decision 8, Not known |
+| 04 | 4 | A held session ignores a deny written under the new name | must fix | fixed differently | Connectors: step 5, What breaks, Tests, PR 5 title; decision 8; first page row |
+| 04 | 5 | A failed `umount` leaves a server that refuses to start | minor | fixed | `/var/lib/aether`: By hand (order, failure lines), guard (d) message |
+| 04 | 6 | "What this overturns" leaves out decision 1 and half of decision 3 | minor | fixed | Status, What this overturns |
+
+Verdicts: 5 fixed, 1 fixed differently, 0 rejected. No pull-request count,
+risk or release changed: the totals stay 107 (R1 85, R2 15, R3 3, outside
+4) and B-core 42; `merge.py` changed only two rulings, and a sum of the
+table (83 rows, 103 PRs, core 40) and of `names.json` agree.
+
+### Reasons
+
+**04-1.** Every stored VM path was listed from the code, not only the two
+named: `vm.json`, `launch.json`, the `vsock.sock_<port>` link targets
+(`share.go:145-160`), qcow2 backing-file names (absolute,
+`vmimage/store.go:205-245`) and Cloud Hypervisor's `snapshot/config.json`.
+The move rewrites the first two, so no unit binds a path named through the
+link and systemd's ordering is no longer relied on. `resumed` in `vm.json`
+is left alone, because `restore` compares it with the paths in
+`snapshot/config.json` (`save.go:320-326`) and a mismatch drops the saved
+state. The other three keep `/var/lib/aether/...` and resolve through the
+link, which lies outside the unit's tmpfs; that is not run, so it went back
+under What we do not know, with the PR 4 case that saves, moves and wakes a
+VM, and a fallback (rewrite those three in PR 3). Rebuilding `Reveal` in
+`loadSaved` was not chosen: it changes how every saved VM restores to fix a
+one-time move.
+
+**04-2.** The steps were run with GNU tar 1.35 on a scratch tree
+(`/tmp/nuh/fix2/tartest.sh`, `tartest2.sh`, not kept): with
+`/var/lib/cloudfield` moved aside, a pre-move archive's plain `tar x` replaces the dangling link with a
+real directory, and a post-move archive restores `/var/lib/cloudfield` with
+its `aether.db` link while `/var/lib/aether` still points at it. One step
+was added the review did not name: `migrate-names` opens the database with
+`store.Open` first (`store/sqlite.go:50-72`), so a backup from an older
+release reaches PR 1's schema; the old "refuses unless the schema is at
+least PR 1's" would have refused it.
+
+**04-3.** The connector cannot hold old names for these clients. Claude Code
+names a tool by the server name the person registered, which MCP never
+sends. A hold per connector grant was considered and rejected: every connect
+creates a new connector row (`connector/token.go:98-103`), so the hold
+would end silently at the next Reconnect or after 30 days unused
+(`token.go:130`), long after anyone read a release note. The sequence is
+instead: R1's docs (MCP PR 2) and R1's release note give the twin forms
+while they are harmless; R2's release note and By hand repeat them per case.
+This stays a manual step for each person.
+
+**04-4.** Cloudfield does not evaluate Claude's rules, so it cannot make a
+new-name rule match an old name. It can control its own bridge: in a held
+session, a `mcp__cloudfield…` deny with no old twin puts the tool in
+`CLOUDFIELD_MCP_LEAVE_OUT`, set after workspace variables like the marker;
+the bridge leaves it out and refuses calls to it by either name, and the
+timeline line names it. A new-name ask rule cannot be reproduced by leaving
+a tool out, so the line only names it with the old rule to add. "Hold only
+when no new-name rule exists" was not chosen: with both kinds of rule it
+would switch names and drop the old rules.
+
+**04-5.** Applied as proposed, plus `sed -i.before-cloudfield` so a failure
+after `umount` has an exact undo, and guard (d) now says which directory
+holds a database and gives the fix for each case.
+
+**04-6.** Decision 1 is stated as partly overturned (release files, images,
+data paths, Android id; not wire names or the desktop id). For decision 3,
+the in-container paths are overturned, but `AETHER_*` stays set and read
+for good; what changes is that sessions also set `CLOUDFIELD_*`, which the
+2026-11-15 plan ruled out ("under the old name only", its line 194).
