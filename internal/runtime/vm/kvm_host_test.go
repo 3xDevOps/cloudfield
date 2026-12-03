@@ -35,13 +35,16 @@ func TestKVMEndKillsAFrozenVMAtOnce(t *testing.T) {
 	if err := host.End(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(started); took > 3*time.Second {
+	took := time.Since(started)
+	t.Logf("end took %s", took)
+	if took > 3*time.Second {
 		t.Errorf("end took %s", took)
 	}
 	vm, err := host.State(t.Context(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("after end: unit active %v, exited %v, exit code %d", vm.UnitActive, vm.Exited, vm.ExitCode)
 	if vm.UnitActive || !vm.Exited || vm.ExitCode != killedExitCode {
 		t.Errorf("state after end = %+v", vm)
 	}
