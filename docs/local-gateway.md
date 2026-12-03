@@ -2685,9 +2685,10 @@ the server snapshot from loading.
   `asset`, so the dashboard can say an update exists, and `cloudfield update
   --check --json` prints the same check for the app's own banner.
   `update.apply` refuses from the configuration, before any lookup, and
-  `cloudfield update` without `--check` refuses likewise, both with `this aether
+  `cloudfield update` without `--check` refuses likewise, with `this aether
   is part of the Android app, which installs its updates; update the Android
-  app instead`: the APK is the update unit, and the sidecar never replaces
+  app instead` and `this cloudfield is part of the Android app, ...`
+  respectively: the APK is the update unit, and the sidecar never replaces
   its own binary.
 - On Android the CLI reads `AETHER_RESOLV_CONF`, a resolv.conf path, only when
   `/etc/resolv.conf` is absent; the app writes the phone's DNS servers there.

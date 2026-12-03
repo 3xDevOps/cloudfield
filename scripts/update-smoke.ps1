@@ -765,7 +765,7 @@ exit 1
     $terminal = Invoke-Native $installed @('update') 600
     Assert ((Get-Hash $installed) -eq $newHash) 'the terminal update replaced aether.exe while the app ran from it'
     Assert (Test-Path -LiteralPath "$installed.old") 'the running sidecar image was renamed to aether.exe.old'
-    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match 'aether is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
+    Assert ($terminal.Code -ne 0 -and ($terminal.Err + $terminal.Out) -match '(aether|cloudfield) is updated, but the desktop app was not rebuilt') 'the terminal update says the CLI is updated but the running app was not rebuilt'
     Write-Host "The terminal update's message about the running app: $(($terminal.Err + $terminal.Out).Trim())"
     $app.Refresh()
     Assert (-not $app.HasExited -and (Get-Process -Id $sidecarId -ErrorAction SilentlyContinue)) 'the app and its old sidecar kept running'
