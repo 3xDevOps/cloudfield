@@ -123,6 +123,11 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 	if len(listed) > 2 {
 		return relayOptions{}, fmt.Errorf("--public-key holds %d keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma", len(listed))
 	}
+	// Base64 decoding skips CR and LF, which a single key has always been
+	// allowed to carry.
+	if len(listed) == 2 && strings.ContainsAny(*keys, "\r\n") {
+		return relayOptions{}, fmt.Errorf("--public-key %q holds a line break; set it or AETHER_EDGE_PUBLIC_KEY to two keys separated by a comma alone, on one line", *keys)
+	}
 	for _, key := range listed {
 		raw, err := base64.StdEncoding.DecodeString(key)
 		var a *edwards25519.Point

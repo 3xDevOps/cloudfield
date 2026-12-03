@@ -152,6 +152,13 @@ func TestRelayOptions(t *testing.T) {
 	if o, err = parseRelayOptions(nil, envOf(with("CLOUDFIELD_EDGE_PUBLIC_KEY", k1+","+k2))); err != nil || len(o.edgeKeys) != 2 {
 		t.Fatalf("two keys in CLOUDFIELD_EDGE_PUBLIC_KEY: %v, %v", o.edgeKeys, err)
 	}
+	// One key takes the line breaks base64 decoding skips, as before two keys.
+	for _, spelling := range []string{k1 + "\n", k1 + "\r\n", "\n" + k1, k1[:20] + "\n" + k1[20:]} {
+		if o, err = parseRelayOptions(nil, envOf(with("AETHER_EDGE_PUBLIC_KEY", spelling))); err != nil ||
+			len(o.edgeKeys) != 1 || base64.StdEncoding.EncodeToString(o.edgeKeys[0]) != k1 {
+			t.Errorf("one key written %q: %v, %v", spelling, o.edgeKeys, err)
+		}
+	}
 	// Points of order 1 and 4: passes forged without any key verify under
 	// them.
 	identity := base64.StdEncoding.EncodeToString(append([]byte{1}, make([]byte, ed25519.PublicKeySize-1)...))
@@ -175,6 +182,9 @@ func TestRelayOptions(t *testing.T) {
 		{"a key of order 4 second", with("AETHER_EDGE_PUBLIC_KEY", k1+","+zero), `--public-key "` + zero + `" is not an Ed25519 public key in base64`},
 		{"an empty second key", with("AETHER_EDGE_PUBLIC_KEY", k1+","), `--public-key "" is not an Ed25519 public key in base64`},
 		{"a space after the comma", with("AETHER_EDGE_PUBLIC_KEY", k1+", "+k2), `--public-key " ` + k2 + `" is not an Ed25519 public key in base64`},
+		{"a line feed after the comma", with("AETHER_EDGE_PUBLIC_KEY", k1+",\n"+k2), `--public-key "` + k1 + `,\n` + k2 + `" holds a line break`},
+		{"a carriage return after the comma", with("AETHER_EDGE_PUBLIC_KEY", k1+",\r\n"+k2), `--public-key "` + k1 + `,\r\n` + k2 + `" holds a line break`},
+		{"a line break inside the second key", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k2[:20]+"\n"+k2[20:]), `holds a line break`},
 		{"three keys", with("AETHER_EDGE_PUBLIC_KEY", three), "--public-key holds 3 keys; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two separated by a comma"},
 		{"one key twice", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1), "--public-key names the key " + fingerprintOf(t, k1) + " twice; set it or AETHER_EDGE_PUBLIC_KEY to one key, or two different keys"},
 		{"one key twice, written two ways", with("AETHER_EDGE_PUBLIC_KEY", k1+","+k1Again), "--public-key names the key " + fingerprintOf(t, k1) + " twice"},

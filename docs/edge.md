@@ -1690,9 +1690,11 @@ fingerprints, and the log line `aether-edge: serving` names both in
 `edge_key`. The edge and servers of this release accept a relay that holds
 their key in either place. Edges and servers of earlier releases read only
 `fingerprint`, the first key: put the key the edge's `/v1/edge` answers in
-`key` first, or they find the relay `down` with `other edge key: the relay
-holds "<first fingerprint>", this edge's is <fingerprint>` and carry its
-connections through the edge.
+`key` first. Otherwise an earlier edge finds the relay `down` with `other
+edge key: the relay holds "<first fingerprint>", this edge's is
+<fingerprint>`, and an earlier server leaves it out when it picks the
+fastest of the edge and its relays, so it may pick another relay rather
+than the edge.
 
 The relay refuses to start on a value that is not one or two keys, each a
 point of large order, with an error such as:
@@ -1703,10 +1705,27 @@ aether-edge: --public-key names the key SHA256:<fingerprint> twice; set it or AE
 aether-edge: --public-key " <key>" is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY to the key field that GET https://<edge relay host>/v1/edge answers
 ```
 
+The two keys sit on one line: a line break anywhere in a two-key value is
+refused with `--public-key "<value>" holds a line break`. A single key may
+still carry line breaks, which base64 decoding skips.
+
 A release before two keys reads the whole value as one key and refuses to
-start the same way, naming both keys. Before `aether-edge-update --rollback`
-to such a release, set `AETHER_EDGE_PUBLIC_KEY` to the one key the edge's
-`/v1/edge` answers in `key`.
+start the same way, naming both keys. The relay reads `--public-key` over
+`CLOUDFIELD_EDGE_PUBLIC_KEY` over `AETHER_EDGE_PUBLIC_KEY`. Before
+`aether-edge-update --rollback` to such a release, set each of them that
+`compose.yaml` sets to the one key the edge's `/v1/edge` answers in `key`
+now. The updater does not check this first: it starts the older release,
+whose relay exits, so `docker compose up --wait` fails, at the latest after
+180 seconds. It then switches back to the current release, checks it with
+`aether-edge healthcheck --ready`, adds the older digest to
+`/var/lib/aether-edge-update/failed` and exits 1 with:
+
+```
+edge-update: rolled back to <current release> after <older release> failed; sha256:<older digest> is in /var/lib/aether-edge-update/failed
+```
+
+The relay is down from the switch until the current release is ready again.
+Fix the setting and run `aether-edge-update --rollback` once more.
 
 #### Adding a relay to the edge
 
