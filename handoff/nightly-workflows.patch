@@ -1,0 +1,517 @@
+Handoff: nightly and release workflow changes a session cannot push
+====================================================================
+
+Session tokens lack GitHub's `workflow` scope, so these changes under
+.github/workflows/ need a person's hands. This file is one patch: the text
+up to the first "diff --git" line is ignored by git apply. It holds no
+token and no secret.
+
+This changes how releases are built: when nightlies start (a), when a
+nightly skips (b), what the edge image's release attests (c), and a new
+event that starts the nightly plan (d). Nothing changes who can sign, what
+commit is signed, or which key signs it.
+
+Base: origin/main at cb8369dc8 (after #1630 and #1647).
+
+Apply, from a clone of 3xDevOps/cloudfield on a new branch off main:
+
+  git apply --check nightly-workflows.patch
+  git apply nightly-workflows.patch
+  sh scripts/nightly-plan-test.sh
+  git commit -am "ci: start nightlies on passed push CI and attest the edge SBOM"
+
+Suggested pull request: one PR, its title as above, "Fixes #1633" and
+"Fixes #1511" in the body. Its CI runs the plan's tests (script-tests) and
+actionlint (lint).
+
+Files: .github/workflows/nightly.yml, .github/workflows/release-build.yml,
+scripts/nightly-plan.sh, scripts/nightly-plan-test.sh, CONTRIBUTING.md,
+docs/edge.md, docs/plans/2026-11-15-release-channels.md.
+
+
+(a) The schedule off the hour (withheld from #1630)
+---------------------------------------------------
+Changes: nightly.yml cron '*/30 * * * *' -> '13,43 * * * *', with a
+comment; header comment "about every hour ... prunes nightlies older than
+3 days"; the prune step's name "Prune nightlies older than 3 days".
+Why: since 2026-11-16 GitHub fired this schedule 1 to 5 times a day of 48.
+GitHub's docs say the start of every hour is when scheduled runs are most
+delayed or dropped. Unproven that the move helps.
+Checked without dispatching: actionlint; review.
+After merge: count scheduled Nightly runs per hour (gh run list --workflow
+nightly.yml --event schedule).
+
+
+(b) #1633: a waiting Promote no longer stops every nightly
+----------------------------------------------------------
+Changes: scripts/nightly-plan.sh: before anything else, if a promote.yml
+run has not ended (any status but completed, among its newest 100 runs),
+the plan prints run=false with "reason=a Promote run holds the channels
+group until it ends: <run URL>", for every event, build now included. The
+first run after the Promote ends builds. CONTRIBUTING.md and the plan doc
+say so.
+Why this and not "Promote takes channels only in its publishing job":
+GitHub's docs do not say whether a job waiting for an environment approval
+holds its job-level concurrency group, and the publishing job (release in
+release-build.yml) is the one that waits for the second release approval;
+it also signs the pointers, so it cannot leave the group. Moving the group
+there may block exactly as today.
+Two publishes still cannot interleave: every pointer writer keeps the
+channels group exactly as today (promote.yml workflow-level, nightly.yml's
+release-build job-level), and nothing here changes a concurrency block.
+The plan only declines to queue. One window stays: a Promote dispatched
+after the plan ran and before the nightly's release-build joins channels;
+that nightly waits behind it as today.
+Checked without dispatching: scripts/nightly-plan-test.sh covers a waiting
+Promote for schedule, workflow_run and workflow_dispatch (run=false, the
+URL in the reason) and an ended one (builds); each test fails when the
+skip is removed or narrowed to queued runs.
+After merge: during the next Promote, Nightly runs end green with that
+reason in the step summary, and the first run after it builds.
+
+
+(c) #1511: the edge image's SBOM
+--------------------------------
+Changes: release-build.yml, job edge-manifest, after the image is pulled
+and verified by digest: for linux/amd64 and linux/arm64,
+anchore/sbom-action pinned to v0.24.4's commit dfcb83b9 (syft v1.57.2,
+spdx-json, no workflow artifact, no release asset) scans
+ghcr.io/3xdevops/aether-edge@<platform digest>, and actions/attest (the
+SHA the workflow already pins) attests it with sbom-path on that digest,
+pushed to the registry. The verify step then requires each platform's
+SBOM attestation (--predicate-type https://spdx.dev/Document/v2.3) besides
+the provenance it already requires, so a release without them fails.
+docs/edge.md says how to fetch and verify it. `sbom: false` on the build
+step stays, for the reason its comment gives: a containerd image store
+could add unknown/unknown attestation manifests to what is pushed and
+joined.
+Adds to the release's assets: nothing. The SBOM is an attestation on each
+image digest in GHCR and in GitHub's attestation store.
+Checked without dispatching:
+- actions/attest at its pinned SHA has the sbom-path input (SPDX or
+  CycloneDX JSON, at most 16 MB); sbom-action v0.24.4's inputs and its
+  pinned syft v1.57.2 read from that tag.
+- scripts/edge-attestation.sh and promote-edge.yml verify provenance with
+  gh attestation verify's default predicate type and cosign
+  --type edge-promotion/v1, so an SBOM attestation on the same digest does
+  not change what they accept.
+- Local: docker build of images/edge/Dockerfile (linux/amd64, cold, no
+  cache: 351 s), then syft v1.57.2 (checksum verified) on it: 11.2 s and
+  10.8 s per scan; SPDX-2.3, 741,353 bytes, 26 packages (19 Go modules
+  with stdlib go1.26.11, 6 Debian packages, the image). The main module
+  is listed with version UNKNOWN.
+- Build time: about 11 s per architecture of scanning in edge-manifest,
+  plus two attestations and their verification; the image build is
+  unchanged.
+After merge: the first nightly after merge (v0.11.0-nightly.N, the next
+number after the newest when it lands) is the real proof. On it:
+  docker buildx imagetools inspect ghcr.io/3xdevops/aether-edge:<tag>
+  gh attestation verify oci://ghcr.io/3xdevops/aether-edge@<platform digest> \
+    --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3
+and the edge-manifest job's "Verify the aether-edge attestations" step.
+
+
+(d) A passed push CI on main starts the nightly plan
+----------------------------------------------------
+Changes: nightly.yml gains
+  workflow_run: {workflows: [CI], types: [completed], branches: [main]}
+The policy job's if, and an exact case-sensitive step after it, admit a
+workflow_run start only when the CI run's event is push, its conclusion
+success, its head branch main and its head repository this repository;
+anything else skips the whole run (every job needs policy). The plan
+accepts EVENT=workflow_run and gives it a scheduled run's waits (30
+minutes after the newest nightly was published; an hour before a failed
+one is retried), so a burst of merges still makes about one nightly an
+hour; a merge whose plan finds the wait unmet is built by the next start.
+Why: the schedule alone gave 1 to 5 runs a day.
+Cannot be started by a pull request or a fork: a pull_request CI run
+(including a fork's, even from a branch named main) has event
+pull_request; a merge queue run has merge_group; a push to release/X.Y has
+another head branch; a fork's own push CI runs in the fork, whose head
+repository is not this one. Each is skipped by policy before plan.
+Runs the workflow as it is on main: GitHub runs a workflow_run workflow
+from the default branch's file, with GITHUB_REF the default branch, which
+policy's "Require main" step also checks; plan and signing-key check out
+refs/heads/main and the commit plan picks, never the triggering run's
+commit or anything from its event payload.
+No new way to the signing keys: the jobs and environments are the
+schedule's: the nightly key stays in the nightly environment (branch
+policy main), used only by signing-key and release-build's release job,
+which run only when plan says run=true for main's newest green commit.
+The event payload reaches only policy's comparison step, through env.
+Checked without dispatching: actionlint on nightly.yml;
+scripts/nightly-plan-test.sh: a workflow_run start waits like a schedule
+and builds once the wait has passed; a push event is still refused; the
+wait test fails if workflow_run is treated like build now.
+After merge: a merge to main produces a "Nightly" run with event
+workflow_run within minutes of its push CI passing; runs from pull
+requests and the merge queue show no Nightly run, or one whose jobs are
+all skipped; a new nightly about an hour after the previous while green
+commits land.
+
+
+Reviews
+-------
+Round 1 (Opus, omp) and the security pass on (b) and (d): in progress.
+
+diff --git a/.github/workflows/nightly.yml b/.github/workflows/nightly.yml
+index a8f2bfac6..18492770b 100644
+--- a/.github/workflows/nightly.yml
++++ b/.github/workflows/nightly.yml
+@@ -1,9 +1,10 @@
+ name: Nightly
+ 
+-# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N, at
+-# most every 4 hours or at once by an admin's "build now", signs it with the
+-# nightly key in the nightly environment, moves nightly.json and
+-# aether-edge:nightly, and once a day prunes nightlies older than 14 days.
++# Builds the newest main commit with green push CI as vX.Y.Z-nightly.N,
++# about every hour (30 minutes after the last one was published) or at once
++# by an admin's "build now", signs it with the nightly key in the nightly
++# environment, moves nightly.json and
++# aether-edge:nightly, and once a day prunes nightlies older than 3 days.
+ # Nothing runs until an admin sets the repository variable NIGHTLY_ENABLED
+ # to true; pruning also needs NIGHTLY_PRUNE_ENABLED. CONTRIBUTING.md,
+ # Releases, says what must exist first.
+@@ -11,9 +12,20 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && 'Nightly, build now' |
+ 
+ on:
+   schedule:
+-    - cron: '*/30 * * * *'
++    # Off the hour and the half hour, when GitHub delays and drops the most
++    # scheduled runs.
++    - cron: '13,43 * * * *'
+     # The daily prune.
+     - cron: '7 4 * * *'
++  # A push CI on main that passed starts a plan at once, since GitHub fires
++  # the schedule only a few times a day; the plan's wait still holds it to
++  # about one nightly an hour. workflow_run always runs this file as it is
++  # on main, and the policy job skips any run but a push to this
++  # repository's main.
++  workflow_run:
++    workflows: [CI]
++    types: [completed]
++    branches: [main]
+   workflow_dispatch:
+ 
+ permissions: {}
+@@ -30,7 +42,11 @@ concurrency:
+ 
+ jobs:
+   policy:
+-    if: vars.NIGHTLY_ENABLED == 'true'
++    if: >-
++      vars.NIGHTLY_ENABLED == 'true' && (github.event_name != 'workflow_run' ||
++      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
++      github.event.workflow_run.head_branch == 'main' &&
++      github.event.workflow_run.head_repository.full_name == github.repository))
+     permissions:
+       contents: read
+     runs-on: ubuntu-latest
+@@ -46,6 +62,19 @@ jobs:
+             echo "::error::NIGHTLY_ENABLED is '$NIGHTLY_ENABLED', not true; set it with gh variable set NIGHTLY_ENABLED --body true, and check gh variable list --org for one of that name"
+             exit 1
+           fi
++      # The job's if compares without case; this compares exactly.
++      - name: Require a passed push CI on this repository's main
++        if: github.event_name == 'workflow_run'
++        env:
++          EVENT: ${{ github.event.workflow_run.event }}
++          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
++          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
++          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
++        run: |
++          if [ "$EVENT" != push ] || [ "$CONCLUSION" != success ] || [ "$HEAD_BRANCH" != main ] || [ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
++            echo "::error::a nightly starts only after a passed push CI on $GITHUB_REPOSITORY's main, not a $CONCLUSION $EVENT run of $HEAD_REPOSITORY's $HEAD_BRANCH"
++            exit 1
++          fi
+       - name: Require main
+         run: |
+           if [ "$GITHUB_REF" != refs/heads/main ]; then
+@@ -217,7 +246,7 @@ jobs:
+           cache: false
+       - name: Build main's nightly-plan
+         run: go build -o "$RUNNER_TEMP/nightly-plan" ./scripts/nightly-plan
+-      - name: Prune nightlies older than 14 days
++      - name: Prune nightlies older than 3 days
+         env:
+           GH_TOKEN: ${{ github.token }}
+           NIGHTLY_PLAN: ${{ runner.temp }}/nightly-plan
+diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
+index 05cec9c4c..b38b9c6c9 100644
+--- a/.github/workflows/release-build.yml
++++ b/.github/workflows/release-build.yml
+@@ -514,10 +514,43 @@ jobs:
+           subject-name: ghcr.io/3xdevops/aether-edge
+           subject-digest: ${{ steps.verify.outputs.arm64 }}
+           push-to-registry: true
++      # Scanned from the image the step above pulled by its digest.
++      - name: Generate the linux/amd64 SBOM
++        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
++        with:
++          image: ghcr.io/3xdevops/aether-edge@${{ steps.verify.outputs.amd64 }}
++          format: spdx-json
++          output-file: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
++          upload-artifact: false
++          upload-release-assets: false
++      - name: Attest the linux/amd64 SBOM
++        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
++        with:
++          subject-name: ghcr.io/3xdevops/aether-edge
++          subject-digest: ${{ steps.verify.outputs.amd64 }}
++          sbom-path: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
++          push-to-registry: true
++      # Scanned from the image the step above pulled by its digest.
++      - name: Generate the linux/arm64 SBOM
++        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
++        with:
++          image: ghcr.io/3xdevops/aether-edge@${{ steps.verify.outputs.arm64 }}
++          format: spdx-json
++          output-file: ${{ runner.temp }}/aether-edge-linux-arm64.spdx.json
++          upload-artifact: false
++          upload-release-assets: false
++      - name: Attest the linux/arm64 SBOM
++        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
++        with:
++          subject-name: ghcr.io/3xdevops/aether-edge
++          subject-digest: ${{ steps.verify.outputs.arm64 }}
++          sbom-path: ${{ runner.temp }}/aether-edge-linux-arm64.spdx.json
++          push-to-registry: true
+       - name: Verify the aether-edge attestations
+         env:
+           GH_TOKEN: ${{ github.token }}
+           DIGESTS: ${{ steps.publish.outputs.digest }} ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
++          PLATFORMS: ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
+         # The attestation API can answer a moment after the upload.
+         run: |
+           for digest in $DIGESTS; do
+@@ -529,6 +562,17 @@ jobs:
+             done
+             exit 1
+           done
++          # Each architecture's SBOM, by its own predicate type.
++          for digest in $PLATFORMS; do
++            for attempt in 1 2 3 4 5; do
++              gh attestation verify "oci://ghcr.io/3xdevops/aether-edge@$digest" --repo "$GITHUB_REPOSITORY" \
++                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
++                --source-ref "$GITHUB_REF" --deny-self-hosted-runners \
++                --predicate-type https://spdx.dev/Document/v2.3 && continue 2
++              [ "$attempt" = 5 ] || sleep 5
++            done
++            exit 1
++          done
+       # Not a release failure: the image is published and pullable with
+       # credentials. Until the package is public, users cannot pull it.
+       - name: Check anonymous availability of the edge image
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 87d685a81..6dac41bb1 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -640,7 +640,8 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
+ 
+ `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
+ admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
+-minutes it takes the newest `main` commit with green push CI, waits until
++minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
++the newest `main` commit with green push CI, waits until
+ 30 minutes after the last nightly was published unless an admin ran
+ `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
+ it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
+@@ -655,8 +656,19 @@ before an hour has passed since the later of the tag and the newest failed
+ A build publishes about 10 minutes after its run starts, so while new green
+ commits arrive a nightly starts about every hour; a scheduled run GitHub
+ starts late can put two about 45 minutes apart. GitHub delays and drops
+-scheduled runs under load, so a quiet hour can also mean a run that never
+-started.
++scheduled runs under load; the start on a passed push CI does not depend
++on the schedule, so a merge still starts a plan, which builds once the
++30-minute wait has passed or leaves the commit to the next start. A
++`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
++job skips every run but a passed `push` run of `CI` on this repository's
++`main`: never a pull request, a fork or the merge queue.
++
++A run, "build now" included, builds nothing while a `promote.yml` run has
++not ended (`reason=a Promote run holds the channels group until it ends:
++<run URL>`): a Promote holds the `channels` group through its approvals,
++and a nightly queued behind it would hold the `nightly` group, stopping
++every later nightly until the Promote is decided. The first run after the
++Promote ends builds.
+ 
+ Before it builds, the `signing-key` job refuses a nightly key `main` does not
+ trust, so a missing public key in `nightlyKeys` fails the run before
+diff --git a/docs/edge.md b/docs/edge.md
+index bf43bf20f..33a5499b6 100644
+--- a/docs/edge.md
++++ b/docs/edge.md
+@@ -1140,6 +1140,19 @@ cosign verify-attestation --new-bundle-format \
+   ghcr.io/3xdevops/aether-edge@sha256:<digest>
+ ```
+ 
++Each architecture's image of a release also carries an SPDX SBOM of what it
++contains, attested by `release-build.yml`. Releases built before
++`release-build.yml` attested it have none. Take a `linux/amd64` or
++`linux/arm64` digest from `docker buildx imagetools inspect
++ghcr.io/3xdevops/aether-edge:<release-tag>`; this verifies the SBOM and
++prints it:
++
++```sh
++gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest> \
++  --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
++  --format json --jq '.[0].verificationResult.statement.predicate'
++```
++
+ ### Configuration
+ 
+ Every option is a flag whose default comes from the environment variable beside
+diff --git a/docs/plans/2026-11-15-release-channels.md b/docs/plans/2026-11-15-release-channels.md
+index 76b784ade..c4a73b954 100644
+--- a/docs/plans/2026-11-15-release-channels.md
++++ b/docs/plans/2026-11-15-release-channels.md
+@@ -560,24 +560,29 @@ it only with that run's attestation and a passing `release-check`.
+ 
+ `nightly.yml` runs:
+ 
+-- on a schedule every 30 minutes, and
++- on a schedule every 30 minutes,
++- on `workflow_run` when a `push` run of `CI` on this repository's `main`
++  passes (the schedule fires only a few times a day), and
+ - on `workflow_dispatch` ("build now", admin only, which skips the
+   30-minute wait after the newest nightly and the hour's wait before a
+   failed one is retried).
+ 
+ Each run:
+ 
+-1. Takes `main`'s head and walks back to the newest commit whose push CI
++1. Stops if a `promote.yml` run has not ended: it holds `channels`
++   through its approvals, and a nightly queued behind it would hold the
++   `nightly` group too.
++2. Takes `main`'s head and walks back to the newest commit whose push CI
+    passes `scripts/release-ci-check.sh`.
+-2. Stops if that commit is already the newest nightly's.
+-3. Stops, unless dispatched, if the newest nightly was published less
++3. Stops if that commit is already the newest nightly's.
++4. Stops, unless dispatched, if the newest nightly was published less
+    than 30 minutes ago.
+-4. Builds and publishes it.
++5. Builds and publishes it.
+ 
+ It runs in one concurrency group with `cancel-in-progress: false`, so one
+ build runs at a time and a build is never cancelled halfway. GitHub keeps
+ one pending run and cancels the older one, so a "build now" waiting
+-behind a running build can be replaced by a scheduled run. Step 3
++behind a running build can be replaced by a scheduled run. Step 4
+ therefore also skips the wait when the Actions API lists a
+ `workflow_dispatch` run of `nightly.yml` created after the newest
+ nightly was published.
+diff --git a/scripts/nightly-plan-test.sh b/scripts/nightly-plan-test.sh
+index 2ea45724e..4a6cb0573 100644
+--- a/scripts/nightly-plan-test.sh
++++ b/scripts/nightly-plan-test.sh
+@@ -40,6 +40,12 @@ case "$*" in
+ 	while [ "$1" != --jq ]; do shift; done
+ 	jq -r "$2" "$STATE/failed.json"
+ 	;;
++"api repos/3xDevOps/Aether/actions/workflows/promote.yml/runs?per_page=100 "*)
++	# $STATE/promote.json is the API's answer; the script's --jq runs on it.
++	[ -f "$STATE/promote.json" ] || exit 0
++	while [ "$1" != --jq ]; do shift; done
++	jq -r "$2" "$STATE/promote.json"
++	;;
+ "api repos/3xDevOps/Aether/collaborators/"*)
+ 	user=${2#repos/3xDevOps/Aether/collaborators/}
+ 	user=${user%/permission}
+@@ -157,7 +163,36 @@ want "commit=$(c 4)" "admin dispatch"
+ : >"$STATE/log"
+ plan workflow_dispatch || fail "build now: $(cat "$tmp/err")"
+ want run=true "build now"
+-if grep -q 'actions/workflows' "$STATE/log"; then fail "build now looked up dispatches"; fi
++if grep -q 'nightly.yml/runs?event=workflow_dispatch' "$STATE/log"; then fail "build now looked up dispatches"; fi
++
++# A start on a passed push CI waits like a scheduled run.
++reset
++printf '%s\n' "$(c 4)" >"$STATE/green"
++set_state newest-published-at "$recent"
++plan workflow_run || fail "workflow_run wait: $(cat "$tmp/err")"
++want run=false "workflow_run wait"
++set_state newest-published-at "$old"
++plan workflow_run || fail "workflow_run: $(cat "$tmp/err")"
++want run=true workflow_run
++want "commit=$(c 4)" workflow_run
++
++# A Promote that has not ended holds the channels group: no run builds,
++# build now included, until it ends.
++reset
++printf '%s\n' "$(c 4)" >"$STATE/green"
++cat >"$STATE/promote.json" <<'EOF2'
++{"workflow_runs":[
++{"status":"waiting","html_url":"https://github.com/3xDevOps/Aether/actions/runs/7"},
++{"status":"completed","html_url":"https://github.com/3xDevOps/Aether/actions/runs/6"}]}
++EOF2
++for event in schedule workflow_run workflow_dispatch; do
++	plan "$event" || fail "promote $event: $(cat "$tmp/err")"
++	want run=false "promote $event"
++	want "reason=a Promote run holds the channels group until it ends: https://github.com/3xDevOps/Aether/actions/runs/7" "promote $event"
++done
++echo '{"workflow_runs":[{"status":"completed","html_url":"https://github.com/3xDevOps/Aether/actions/runs/6"}]}' >"$STATE/promote.json"
++plan schedule || fail "promote ended: $(cat "$tmp/err")"
++want run=true "promote ended"
+ 
+ # The first nightly: no newest, first-pointer passed on.
+ reset
+diff --git a/scripts/nightly-plan.sh b/scripts/nightly-plan.sh
+index 59d8049fb..735fa1f44 100644
+--- a/scripts/nightly-plan.sh
++++ b/scripts/nightly-plan.sh
+@@ -1,7 +1,7 @@
+ #!/bin/sh
+ # Decides what nightly.yml builds. Run in a full clone of main whose HEAD
+-# is the main commit the run started from. EVENT is schedule or
+-# workflow_dispatch; RUN_ID is this run's id. It reads the tags, the
++# is the main commit the run started from. EVENT is schedule, workflow_run
++# (a passed push CI on main) or workflow_dispatch; RUN_ID is this run's id. It reads the tags, the
+ # releases and the channels release's pointers, has nightly-plan
+ # ($NIGHTLY_PLAN, built from main) verify them, and walks main back from
+ # HEAD to the newest commit whose push CI passes release-ci-check.sh. Prints
+@@ -36,7 +36,7 @@ skip() {
+ 	exit 0
+ }
+ 
+-case $event in schedule | workflow_dispatch) ;; *) fail "event $event is not schedule or workflow_dispatch" ;; esac
++case $event in schedule | workflow_run | workflow_dispatch) ;; *) fail "event $event is not schedule, workflow_run or workflow_dispatch" ;; esac
+ 
+ tmp=$(mktemp -d)
+ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+@@ -61,12 +61,12 @@ value() {
+ 	sed -n "s/^$1=//p" "$tmp/state"
+ }
+ 
+-# A scheduled run waits $2 seconds after $1 (a time), unless an admin
+-# dispatched a run since. GitHub keeps one pending run per group and
+-# cancels the older one, so a build now waiting behind a running build can
+-# be replaced by this scheduled run.
++# A run that build now did not start waits $2 seconds after $1 (a time),
++# unless an admin dispatched a run since. GitHub keeps one pending run per
++# group and cancels the older one, so a build now waiting behind a running
++# build can be replaced by this run.
+ waited() {
+-	[ "$event" = schedule ] && [ -n "$1" ] || return 0
++	[ "$event" != workflow_dispatch ] && [ -n "$1" ] || return 0
+ 	since=$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ)
+ 	age=$(($(date +%s) - $(date -d "$since" +%s)))
+ 	[ "$age" -lt "$2" ] || return 0
+@@ -83,6 +83,15 @@ green() {
+ 	sh "$script_dir/release-ci-check.sh" "$repo" "$1" >/dev/null 2>"$tmp/ci-err"
+ }
+ 
++# A Promote holds the channels group from its start until it publishes,
++# through its approvals, and the build below joins that group while this
++# run holds the nightly group. Queuing behind a Promote that waits for a
++# person would stop every nightly until it is decided, so this run builds
++# nothing and a later run builds once the Promote has ended.
++promote=$(gh api "repos/$repo/actions/workflows/promote.yml/runs?per_page=100" \
++	--jq '[.workflow_runs[] | select(.status != "completed")][0] | .html_url // empty')
++[ -z "$promote" ] || skip "a Promote run holds the channels group until it ends: $promote"
++
+ resume=$(value resume-tag)
+ if [ -n "$resume" ]; then
+ 	commit=$(value resume-commit)
