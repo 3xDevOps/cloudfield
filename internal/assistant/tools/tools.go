@@ -13,10 +13,12 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -668,8 +670,43 @@ func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *p
 	if p.Permission != "" {
 		summary += ", permission " + p.Permission
 	}
+	if p.Limits != nil {
+		summary += limitsAsked(*p.Limits)
+	}
 	c.Summary = fmt.Sprintf("%s: \"%s\"", summary, firstLine(p.Task))
 	return nil
+}
+
+// limitsAsked names the limits a launch sets for itself; the server may
+// hold a member's launch to less. Memory is rounded to two decimals, so a
+// byte count that is no whole number of GiB stays short.
+func limitsAsked(l protocol.RunLimits) string {
+	var asked []string
+	switch {
+	case l.CPUs == 1:
+		asked = append(asked, "1 CPU")
+	case l.CPUs != 0:
+		asked = append(asked, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
+	}
+	rounded := func(n float64) string { return strconv.FormatFloat(math.Round(n*100)/100, 'f', -1, 64) }
+	switch {
+	case l.MemoryBytes >= 1<<30:
+		asked = append(asked, rounded(float64(l.MemoryBytes)/(1<<30))+" GiB memory")
+	case l.MemoryBytes >= 1<<20:
+		asked = append(asked, rounded(float64(l.MemoryBytes)/(1<<20))+" MiB memory")
+	case l.MemoryBytes != 0:
+		asked = append(asked, fmt.Sprintf("%d bytes memory", l.MemoryBytes))
+	}
+	switch {
+	case l.Pids == 1:
+		asked = append(asked, "1 process")
+	case l.Pids != 0:
+		asked = append(asked, fmt.Sprintf("%d processes", l.Pids))
+	}
+	if len(asked) == 0 {
+		return ""
+	}
+	return ", asking for limits of " + strings.Join(asked, ", ")
 }
 
 // summarizeTemplate names the template's agent, mode, model and task as the

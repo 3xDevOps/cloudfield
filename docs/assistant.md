@@ -291,7 +291,9 @@ and mode, the effort when set, the permission tier, the account, the fallback wh
 task, and how you hear back. Its title names the
 [permission tier](security.md#permission-tiers) when the launch sets one, from
 your request or your saved choices, as in `Launch claude (acp) in api,
-permission root`, and the model and effort when the launch sets them. A template launch's card shows the whole task its
+permission root`, and the model and effort when the launch sets them. When the
+launch asks for CPU, memory or process limits of its own, the title ends with
+them, as in `asking for limits of 4 CPUs, 8 GiB memory, 512 processes`. A template launch's card shows the whole task its
 parameters fill in. When the assistant gives a one-line reason for a launch,
 the card shows it as a **Reason** row above the rest. The assistant fills what you did not say from
 your [saved launch choices](teams.md#saved-launch-choices): **From your saved

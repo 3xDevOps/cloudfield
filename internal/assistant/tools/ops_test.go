@@ -250,6 +250,31 @@ func TestLaunchCardNamesChildRuns(t *testing.T) {
 	}
 }
 
+// A launch card names the limits the launch asks for, with memory in a unit
+// that keeps the number short.
+func TestLaunchCardNamesLimits(t *testing.T) {
+	var got protocol.AssistantConfirmation
+	s := &Server{Caller: &attentionCaller{}, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
+		got = c
+		return nil
+	}}
+	for limits, want := range map[protocol.RunLimits]string{
+		{CPUs: 16, MemoryBytes: 32 << 30, Pids: 8192}: ", permission root, asking for limits of 16 CPUs, 32 GiB memory, 8192 processes",
+		{CPUs: 1, MemoryBytes: 12000000000}:           ", permission root, asking for limits of 1 CPU, 11.18 GiB memory",
+		{CPUs: 0.5, MemoryBytes: 512 << 20, Pids: 1}:  ", permission root, asking for limits of 0.5 CPUs, 512 MiB memory, 1 process",
+		{MemoryBytes: 4096}:                           ", permission root, asking for limits of 4096 bytes memory",
+		{}:                                            ", permission root",
+	} {
+		raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", NoFallback: true, Permission: "root", Limits: &limits})
+		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
+			t.Fatal(perr)
+		}
+		if want := `Launch claude (default mode) in shop, no fallback` + want + `: "fix it"`; got.Summary != want {
+			t.Errorf("summary = %q, want %q", got.Summary, want)
+		}
+	}
+}
+
 type savedCaller struct {
 	attentionCaller
 	saved string
