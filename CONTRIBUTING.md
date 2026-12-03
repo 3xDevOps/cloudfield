@@ -270,10 +270,11 @@ Note the printed path. You need it to restore this copy.
 
 ### Test the latest main
 
-A nightly release is the newest `main` commit with green push CI when it was
-built ([Nightlies](#nightlies)), published and signed like any release. A
-server on the `nightly` channel installs it, and its clients follow the
-server ([docs/install.md](docs/install.md#release-channel)):
+A nightly release is a `main` commit with green push CI, normally the newest
+one when its run started ([Nightlies](#nightlies)), published and signed
+like any release. A server on the `nightly` channel installs it, and the
+CLI and desktop app follow their default linked server
+([docs/install.md](docs/install.md#release-channel)):
 
 ```sh
 sudo cloudfield-server update --channel nightly --yes
