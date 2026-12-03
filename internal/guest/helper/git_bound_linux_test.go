@@ -1,0 +1,93 @@
+package helper
+
+import (
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// boundedPair is a git pair whose workspace repository bounds a publish at
+// 20000 bytes and whose VM checkout tries to lift every git input bound.
+func boundedPair(t *testing.T) *gitPair {
+	t.Helper()
+	p := newGitPair(t, nil)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "20000")
+	for _, key := range []string{"receive.maxInputSize", "transfer.maxInputSize", "fetch.maxInputSize"} {
+		runGit(t, p.checkout, "config", key, "0")
+	}
+	data := make([]byte, 100_000)
+	_, _ = rand.Read(data)
+	if err := os.WriteFile(filepath.Join(p.checkout, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (p *gitPair) toldBodies() []string {
+	var bodies []string
+	p.told.Range(func(_, body any) bool {
+		bodies = append(bodies, body.(string))
+		return true
+	})
+	return bodies
+}
+
+func TestVMPublishOverTheWorkspaceBoundIsRefusedThenCarried(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	runGit(t, p.checkout, "add", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+	head := runGit(t, p.checkout, "rev-parse", "HEAD")
+
+	raise := "git -C " + p.repo + " config receive.maxInputSize <bytes>"
+	for range 2 {
+		if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") || !strings.Contains(err.Error(), raise) {
+			t.Fatalf("PublishRunBranch = %v, want a refusal naming the bound and %q", err, raise)
+		}
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
+		t.Fatalf("refused publish moved %s to %s", p.branch, got)
+	}
+	want := "Cloudfield did not publish branch " + p.branch + ": its new commits are over 20000 bytes, this workspace's bound. " +
+		"The commits stay in the session; the next publish after the bound is raised carries them. " +
+		"To raise it, an operator runs on the server:\n" + raise
+	if got := p.toldBodies(); len(got) != 1 || got[0] != want {
+		t.Fatalf("session told %q, want once:\n%s", got, want)
+	}
+
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+		t.Fatalf("PublishRunBranch after raising = %q, %v; want %s", got, err, head)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != head {
+		t.Fatalf("%s = %s after raising, want %s", p.branch, got, head)
+	}
+}
+
+func TestVMCommitOverTheWorkspaceBoundIsRefused(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	author := domain.GitIdentity{Name: "Test", Email: "test@localhost"}
+
+	if _, err := p.host.CommitAll(ctx, testRun, "big", author, nil); err == nil || !strings.Contains(err.Error(), "did not commit this session's changes") {
+		t.Fatalf("CommitAll = %v, want a refusal at the bound", err)
+	}
+	if got := runGit(t, p.checkout, "rev-parse", "HEAD"); got != p.base {
+		t.Fatalf("refused commit moved HEAD to %s", got)
+	}
+	want := "Cloudfield did not commit this session's changes to branch " + p.branch + ": they are over 20000 bytes, this workspace's bound. " +
+		"The changes stay in the session's checkout. To raise it, an operator runs on the server:\n" +
+		"git -C " + p.repo + " config receive.maxInputSize <bytes>"
+	if got := p.toldBodies(); len(got) != 1 || got[0] != want {
+		t.Fatalf("session told %q, want once:\n%s", got, want)
+	}
+
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if commit, err := p.host.CommitAll(ctx, testRun, "big", author, nil); err != nil || commit == "" {
+		t.Fatalf("CommitAll after raising = %q, %v", commit, err)
+	}
+}

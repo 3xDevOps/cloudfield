@@ -69,6 +69,13 @@ func runBridge() int {
 // engine's pack handlers, and returns an ext:: remote URL factory.
 func serveTransport(t *testing.T, e *Engine) func(ws domain.WorkspaceID) string {
 	t.Helper()
+	return serveTransportTo(t, e, os.Stderr)
+}
+
+// serveTransportTo is serveTransport writing the handlers' stderr, which SSH
+// carries to the client's terminal, to stderr.
+func serveTransportTo(t *testing.T, e *Engine, stderr io.Writer) func(ws domain.WorkspaceID) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -96,9 +103,9 @@ func serveTransport(t *testing.T, e *Engine) func(ws domain.WorkspaceID) string 
 				ctx := t.Context()
 				switch h.Service {
 				case "git-upload-pack":
-					_, _ = e.UploadPack(ctx, domain.WorkspaceID(h.WS), br, conn, os.Stderr)
+					_, _ = e.UploadPack(ctx, domain.WorkspaceID(h.WS), br, conn, stderr)
 				case "git-receive-pack":
-					_, _ = e.ReceivePack(ctx, domain.WorkspaceID(h.WS), br, conn, os.Stderr)
+					_, _ = e.ReceivePack(ctx, domain.WorkspaceID(h.WS), br, conn, stderr)
 				}
 				_ = conn.(*net.TCPConn).CloseWrite()
 			}()

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +48,8 @@ type gitPair struct {
 	stop     func()
 	// down makes the VM read as not running.
 	down atomic.Bool
+	// told is what the server told the session, by idempotency key.
+	told sync.Map
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -105,6 +108,10 @@ func newGitPair(t *testing.T, server func(*gitService) guestpb.GitServer) *gitPa
 			}
 			return client, nil
 		}},
+		TellRun: func(_ context.Context, _ domain.RunID, body, key string) error {
+			p.told.LoadOrStore(key, body)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

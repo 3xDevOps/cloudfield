@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -62,17 +64,27 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		return -1, configureErr
 	}
 	args := []string{"-c", "safe.directory=*"}
+	var bound int64
+	refused := new(atomic.Bool)
+	gitOut, gitErr := stdout, stderr
 	if service == "receive-pack" {
 		// The branch is the artifact: no push may delete one. Forced ref
 		// updates stay allowed everywhere except aether/run-* and
 		// cloudfield/run-*, where the repo's update hook refuses
 		// non-fast-forwards.
 		args = append(args, "-c", "receive.denyDeletes=true")
+		// The bound is the repository's own setting when it has one, so
+		// passing it with -c, which outranks that setting, changes nothing.
+		if bound, err = e.workspaceBound(ctx, repo, defaultPushBound); err != nil {
+			return -1, err
+		}
+		args = append(args, "-c", boundKey+"="+strconv.FormatInt(bound, 10))
+		gitOut, gitErr = &refusalWatch{w: stdout, seen: refused}, &refusalWatch{w: stderr, seen: refused}
 	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, append(args, service, repo)...)
 	cmd.Env = e.gitEnv()
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	cmd.Stdout = gitOut
+	cmd.Stderr = gitErr
 	cmd.WaitDelay = packWaitDelay
 	// os/exec cannot interrupt a caller-supplied Writer that blocks in
 	// Write, even when WaitDelay expires. The real SSH channel supports a
@@ -104,7 +116,7 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		_ = stdinW.Close() // unblocks a copy stuck writing to a full pipe
 	}()
 
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		return -1, fmt.Errorf("gitengine: git %s: %w", service, err)
 	}
 	// CommandContext stops watching ctx as soon as Process.Wait returns, but
@@ -123,7 +135,11 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		}
 	}()
 
-	if err := cmd.Wait(); err != nil {
+	err = cmd.Wait()
+	if refused.Load() {
+		_, _ = io.WriteString(stderr, pushRefusal(repo, bound))
+	}
+	if err != nil {
 		if errors.Is(err, exec.ErrWaitDelay) {
 			// git exited cleanly; only the stdio copies were abandoned
 			// because the client kept the channel open.

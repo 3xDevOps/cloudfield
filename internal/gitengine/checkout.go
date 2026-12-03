@@ -453,6 +453,13 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
+	bound, err := e.publishBound(ctx, run, repo, head)
+	if err != nil {
+		return "", err
+	}
+	if err = e.receiveSessionPack(ctx, run, repo, scratch, head, bound); err != nil {
+		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
+	}
 	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
 	}

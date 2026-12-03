@@ -359,6 +359,55 @@ cloudfield workspace origin --workspace myproject --clear
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
 authenticate over HTTPS only.
 
+### Push and publish bounds
+
+Each workspace's repository on the server is
+`<data-dir>/repos/<workspace-id>.git`. Branches in it are never deleted, so
+two bounds cap the compressed pack one write adds:
+
+| Write | Default bound |
+| --- | --- |
+| A member's `git push` over SSH | 2 GiB |
+| A session publishing its branch, which happens each time its HEAD moves and when it ends | 512 MiB |
+| The server's final commit of a VM session's changes (`session-runtime vm`) | 512 MiB |
+
+Over its bound, a push prints git's refusal (a larger pack adds the bound,
+as in `(2.00 GiB)`), then the bound and the command that raises it:
+
+```
+remote: fatal: pack exceeds maximum allowed size
+error: remote unpack failed: unpack-objects abnormal exit
+To <remote>
+ ! [remote rejected] HEAD -> main (unpacker error)
+error: failed to push some refs to '<remote>'
+cloudfield: this push is over 2147483648 bytes (2 GiB), the bound on what one push adds to this workspace. To raise it, an operator runs on the server:
+  git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+A refused publish or commit leaves the branch where it was and the commits
+in the session. The agent gets the refusal in its inbox, and the session's
+page shows it in Chat and under Details' **Agent messages**, once per
+published tip and bound:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are over 536870912 bytes (512 MiB), this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:
+git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+With `--conflict-coordination=false` the server writes to no session's
+inbox, and the refusal is only in the server log. While the session runs, its next check
+after the bound is raised publishes the branch. To set the bound for every write to one workspace, run that
+command on the server with a byte count (git's `k`, `m` and `g` suffixes
+work; `0` removes the bound):
+
+```sh
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 1g
+```
+
+Only the workspace repository's own config counts: the server's git reads no
+system or global config, and nothing in a session's checkout changes the
+bound.
+
 Do not put a credential in the address (`https://user:token@host/...`);
 git credentials belong in your environment home
 ([environment-home.md](environment-home.md)). The

@@ -997,8 +997,10 @@ it, and signed. `Install` then moves the staged objects into the checkout,
 adds the commit object, the only one the server sends, and makes it HEAD,
 moving HEAD only from the commit it was staged on. As on the server's disk,
 the commit has no bound on the checkout's size; its new objects, like a
-moved HEAD's, may take up to 4 GiB, and the server keeps 128 MiB of disk
-free. Each receive of a VM's objects reserves the disk it may write against
+moved HEAD's, are one pack of at most the workspace's publish bound, 512 MiB
+unless the workspace repository sets another
+([Push and publish bounds](teams.md#push-and-publish-bounds)), and the server
+keeps 128 MiB of disk free. Each receive of a VM's objects reserves the disk it may write against
 a server-wide counter, so several at once - and the second copy a published
 branch makes into the workspace repository - hold to that floor together
 rather than each spending the same free space.

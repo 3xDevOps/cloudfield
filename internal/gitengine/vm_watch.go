@@ -403,8 +403,12 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
 	// idle timeout bounds a stalled VM.
-	if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, maxVMHistoryBytes); err != nil {
+	bound, err := e.publishBound(ctx, run, repo, head)
+	if err != nil {
 		return err
+	}
+	if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, bound); err != nil {
+		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)

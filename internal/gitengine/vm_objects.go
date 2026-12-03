@@ -21,12 +21,9 @@ import (
 )
 
 // maxVMPackBytes bounds one pack of a snapshot, whose input is bounded by
-// MaxSnapshotInputBytes; maxVMHistoryBytes one pack of new commits, which a
-// checkout on the server's disk publishes whatever their size.
-const (
-	maxVMPackBytes    = MaxSnapshotInputBytes
-	maxVMHistoryBytes = 4 << 30
-)
+// MaxSnapshotInputBytes. One pack of new commits has the workspace's publish
+// bound (workspaceBound), as a checkout on the server's disk has.
+const maxVMPackBytes = MaxSnapshotInputBytes
 
 // guestReceiveAllocLimit caps a single allocation in any git command that
 // indexes objects a VM sent. index-pack streams a blob larger than it rather
@@ -34,8 +31,8 @@ const (
 // delta whose claimed result is larger aborts that one command before the
 // host memory is touched. It is git's default core.bigFileThreshold, pinned
 // here and as that config so the two cannot drift. The cap does not depend on
-// the pack-size budget: the history budget is 4 GiB, which is too much memory
-// for a few hostile pack bytes to command.
+// the pack-size budget: an operator can raise the publish bound far past what
+// is safe for a few hostile pack bytes to command.
 const guestReceiveAllocLimit = 512 << 20
 
 // guestReceiveConfig is the -c run of every such command, and guestReceiveEnv
@@ -131,7 +128,8 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 
 // fetchVMObjects copies from the VM every object reachable from wants that
 // store lacks, in a pack of at most limit bytes and of no more than leaves
-// the server's disk 128 MiB free. index-pack --strict checks every object it receives and
+// the server's disk 128 MiB free; a pack over limit itself fails with
+// errPackTooLarge. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
 // only ever holds whole histories, whatever the VM sends.
 func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64) error {
@@ -155,6 +153,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store str
 		return fmt.Errorf("gitengine: %w for objects from session %s", err, run)
 	}
 	defer e.releaseVMReceive(grant)
+	bounded := grant == limit
 	limit = grant
 	g, err := e.vmGit(ctx, run)
 	if err != nil {
@@ -197,6 +196,9 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store str
 		cancel()
 	}
 	waitErr := cmd.Wait()
+	if bounded && errors.Is(sendErr, guest.ErrPackTooLarge) {
+		return fmt.Errorf("%w: session %s: %w", errPackTooLarge, run, sendErr)
+	}
 	if sendErr != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, sendErr)
 	}

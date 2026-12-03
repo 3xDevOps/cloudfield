@@ -80,6 +80,10 @@ type Config struct {
 	// place of the bus and the workspace repository: inside a VM, where the
 	// git service runs this engine, the server publishes them.
 	Relay Relay
+	// TellRun, when set, writes body to a session's inbox, which its page
+	// shows and its agent is woken for; a repeat of key adds nothing. It
+	// tells a session its commit or branch publish was refused.
+	TellRun func(ctx context.Context, run domain.RunID, body, key string) error
 }
 
 // Relay passes on what the diff watch of a checkout reports, under the
@@ -151,6 +155,9 @@ type Engine struct {
 	// prepareNext is the newest base commit of each workspace whose
 	// checkout disks are being prepared. mu guards it.
 	prepareNext map[domain.WorkspaceID]string
+	// refused is the last publish of each checkout refused at its
+	// workspace's bound. mu guards it.
+	refused map[domain.RunID]packRefusal
 }
 
 // New validates cfg, applies defaults, and creates the repos and checkouts
@@ -195,6 +202,7 @@ func New(cfg Config) (*Engine, error) {
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
 		prepareNext:        make(map[domain.WorkspaceID]string),
+		refused:            make(map[domain.RunID]packRefusal),
 	}, nil
 }
 
