@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // B3Run is one cut or kill at one point of one operation.
@@ -103,7 +105,16 @@ func (d *daemon) b3Setup(ctx context.Context, op string) (key, marker string, er
 	return key, marker, nil
 }
 
+// b3Clean times op on a VM of its own, twice, and keeps the second: the
+// first after a restart of the agent also warms its caches.
 func (d *daemon) b3Clean(ctx context.Context, op string) (float64, error) {
+	if _, err := d.b3Clean1(ctx, op); err != nil {
+		return 0, err
+	}
+	return d.b3Clean1(ctx, op)
+}
+
+func (d *daemon) b3Clean1(ctx context.Context, op string) (float64, error) {
 	key, _, err := d.b3Setup(ctx, op)
 	defer d.b3Destroy(ctx, key)
 	if err != nil {
@@ -210,9 +221,9 @@ func (d *daemon) b3Run(ctx context.Context, op, mode string, point float64, cutF
 				again("create")
 			}
 		case "boot":
-			if _, err := d.ping(ctx, key, 3*time.Second); err != nil {
-				again("boot")
-			}
+			// The guest may have booted without the main process: boot
+			// again, which on a running unit only finishes the boot.
+			again("boot")
 		case "save":
 			if info == nil || info.State == nil || !info.State.Saved || !info.Snapshot {
 				again("save")
@@ -246,8 +257,10 @@ func (d *daemon) b3Run(ctx context.Context, op, mode string, point float64, cutF
 			problem("helper does not answer: %v", err)
 		} else if _, code, err := d.exec(ctx, key, "true"); err != nil || code != 0 {
 			problem("exec true: %d %v", code, err)
+		} else if st, err := d.mainState(ctx, key); err != nil || !st.Running {
+			problem("main process: %+v %v", st, err)
 		} else {
-			r.Checks = append(r.Checks, "helper answers, true runs")
+			r.Checks = append(r.Checks, "helper answers, true runs, the main process runs")
 		}
 	case "save":
 		if !st.Saved || !info.Snapshot {
@@ -271,6 +284,28 @@ func (d *daemon) b3Run(ctx context.Context, op, mode string, point float64, cutF
 	}
 	r.Pass = len(r.Problems) == 0
 	return r
+}
+
+type mainStatus struct {
+	Running  bool
+	Exited   bool
+	ExitCode int
+}
+
+// mainState asks the helper about the session's main process.
+func (d *daemon) mainState(ctx context.Context, key string) (mainStatus, error) {
+	c, err := d.client(key)
+	if err != nil {
+		return mainStatus{}, err
+	}
+	defer func() { _ = c.Close() }()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	st, err := c.Process(guest.MainID).Status(ctx)
+	if err != nil {
+		return mainStatus{}, err
+	}
+	return mainStatus{Running: !st.Exited, Exited: st.Exited, ExitCode: st.ExitCode}, nil
 }
 
 // b3Marker checks the memory the VM came back with is the one saved: the
