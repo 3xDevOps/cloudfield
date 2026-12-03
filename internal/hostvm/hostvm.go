@@ -210,6 +210,16 @@ func (s *Service) position(run string) (generation, seq int64) {
 // the VM's monitor to answer, with the longest each runs.
 func (s *Service) declared(ctx context.Context, req *hostpb.CallRequest) error {
 	run, kind := req.GetRunId(), req.GetOp()
+	// A primary that has moved the session to a newer generation still
+	// ends and destroys the VM of the older one; any other call of another
+	// generation would run, freeze or thaw the wrong VM.
+	switch kind {
+	case "create", "end", "destroy":
+	default:
+		if generation := s.gens.get(run); generation != 0 && req.GetGeneration() != generation {
+			return refusal{fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", run, generation, req.GetGeneration())}
+		}
+	}
 	var bound time.Duration
 	switch kind {
 	case "create":
@@ -355,10 +365,6 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		}
 		if !holdReasons[req.GetHoldReason()] {
 			return refusal{fmt.Errorf("no hold reason %q: the primary holds a VM for admin, ended or unknown", req.GetHoldReason())}
-		}
-		// A hold of another generation would replace this VM's.
-		if generation := s.gens.get(run); generation != 0 && req.GetGeneration() != generation {
-			return refusal{fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", run, generation, req.GetGeneration())}
 		}
 		if req.GetOp() == "hold" {
 			if err := s.holds.Hold(run, req.GetGeneration(), req.GetHoldReason()); err != nil {

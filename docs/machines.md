@@ -112,6 +112,16 @@ connected and 3 when not:
 sudo cloudfield-server host status
 ```
 
+## A host's session VMs
+
+The primary names each session VM it asks a host for by the session's
+generation, which grows each time the session gets a new VM. A host takes
+`end` and `destroy` at any generation, so a primary that has moved a
+session on still stops its older VM. Any other call (`boot`, `stop`,
+`pause`, `resume`, `save`, `restore`, `hold`, `release`) whose generation
+is not the VM's is refused, and a `create` for a session that still has a
+VM is refused until that VM is destroyed.
+
 ## What a host is not
 
 - It is not a member and signs in as none: a host's key under any other SSH

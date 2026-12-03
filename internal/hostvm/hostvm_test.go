@@ -554,6 +554,46 @@ func TestAHoldOfAnotherGenerationIsRefused(t *testing.T) {
 	}
 }
 
+func TestANewerGenerationOnlyEndsAndDestroysTheOlderVM(t *testing.T) {
+	f := newFixture(t)
+	f.holds = newFakeHolds()
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-ssssssssss"
+	f.call(run, "create", hostSpec(run))
+	f.call(run, "boot", nil)
+	at := func(op string, req *hostpb.CallRequest) *hostpb.CallReply {
+		t.Helper()
+		f.seq++
+		req.RunId, req.Op, req.OpId, req.Generation, req.Seq = run, op, fmt.Sprintf("op-%s-%d", op, f.seq), 2, f.seq
+		r, err := f.svc.Call(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, op := range []string{"boot", "stop", "pause", "resume", "save", "restore", "hold", "release"} {
+		if r := at(op, &hostpb.CallRequest{HoldReason: "admin"}); r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), "generation 1 on this machine, not 2") {
+			t.Errorf("%s at generation 2 = %v", op, r)
+		}
+	}
+	newer := hostSpec(run)
+	newer.EgressList.Generation = 2
+	admitted := at("admit", &hostpb.CallRequest{})
+	if r := at("create", &hostpb.CallRequest{Spec: newer, Reservation: admitted.GetReservation()}); r.GetStatus() != hostcall.StatusFailed || !strings.Contains(r.GetError(), "already has a VM") {
+		t.Errorf("create at generation 2 over generation 1's VM = %v", r)
+	}
+	for _, op := range []string{"end", "destroy"} {
+		if r := at(op, &hostpb.CallRequest{}); r.GetStatus() != hostcall.StatusDone {
+			t.Errorf("%s at generation 2 of generation 1's VM = %v", op, r)
+		}
+	}
+	admitted = at("admit", &hostpb.CallRequest{})
+	if r := at("create", &hostpb.CallRequest{Spec: newer, Reservation: admitted.GetReservation()}); r.GetStatus() != hostcall.StatusDone || r.GetState().GetGeneration() != 2 {
+		t.Errorf("create at generation 2 after the destroy = %v", r)
+	}
+}
+
 func TestAHoldAboutAnotherGenerationLeavesTheVMRunning(t *testing.T) {
 	f := newFixture(t)
 	holds := newFakeHolds()
