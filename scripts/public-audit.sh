@@ -224,8 +224,6 @@ stays 'docs/(failure-handling|install)\.md' "'aether-server serve'" # pgrep: the
 stays 'docs/failure-handling\.md' '`aether-server (serve|mcp)` process' # a person finding the process
 stays 'docs/testing\.md' 'staged `aether-server mcp` bridge' # people reading the soak test: the staged binary
 stays 'scripts/install\.sh' '(`aether-server setup`, which needs a terminal| {24}`aether gui build`$|say "running aether-server setup")' # the installer names the file it runs; --help is printed before the links exist
-stays 'android/app/src/main/kotlin/io/aether/android/(Gateway|UpdateNotice)\.kt' '"aether (gui \$why|update --check gave no answer)' # the Android app's error about its bundled sidecar; a phone has no shell
-stays 'desktop/main\.js' 'aether gui (produced no handshake|printed an unparseable line)' # a log line nobody is told to act on
 stays '(AGENTS|CLAUDE)\.md' 'add aether gui build to package' # contributors: an example of a past commit summary
 stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'runs `aether(-server serve --data-dir <run>/data| gui --json --port <port>)' # agents reading what the e2e harness runs: dist/aether-server and dist/aether by path
 stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether ' # git: the remote is named aether in every linked checkout
@@ -233,7 +231,6 @@ stays '[^:]*' 'git (-C [^ ]+ )?(remote [a-z-]+|push|fetch|pull)( -[^ ]+)* aether
 stays 'cmd/aether-server/main\.go' '"aether-server \%s serving SSH on' # an admin reading the server's journal
 stays 'cmd/aether-server/update\.go' 'aether-server +\%s( -> | +started| +restarted onto| stays on its build| to reconnect its sessions| is up to date)' # an admin reading the update's progress
 stays 'cmd/aether/update\.go' 'refusing to install aether-server \%s: it knows store schema' # an admin: the server build the CLI would install
-stays 'internal/selfupdate/update\.go' 'Cloudfield wants to replace \%s with aether \%s\. ' # a person at the password prompt: the build that replaces this one
 stays 'internal/serverupdate/serverupdate\.go' 'aether-server \%s is not older than the latest release' # an admin: the running build
 stays 'internal/serverupdate/trial\.go' 'aether-server \%s started instead of' # an admin: the build that started
 stays '(internal/edge/relay/http\.go|docs/(connectors|edge)\.md)' 'runs aether-server (\%s|<version>), which (has no MCP endpoint|does not serve the connector)' # a person reading the edge's refusal: the version that server runs
@@ -302,11 +299,12 @@ fi
 
 # A hint that tells a person to type aether or aether-server and one of its
 # commands, a <placeholder> or a format verb says cloudfield or
-# cloudfield-server; so does a code span or sudo that ends a line with the
-# old name, as a hard-wrapped hint does. The commands are the client's
-# register calls, every name on a case line of the server's dispatch
-# switch, and help. The boundary is the old name's, and a /, . or - before
-# it makes a path, host or file name. % is escaped for old_name_left's sed.
+# cloudfield-server; so does a code span, sudo, run, runs, with, type or a
+# colon that ends a line with the old name, as a hard-wrapped hint does.
+# The commands are the client's register calls, every name on a case line
+# of the server's dispatch switch, and help. The boundary is the old
+# name's, and a /, . or - before it makes a path, host or file name. % is
+# escaped for old_name_left's sed.
 registered=$(git grep --untracked -h -A1 'register(command{' -- 'cmd/aether/*.go' ':(exclude)*_test.go')
 client_commands=$(printf '%s\n' "$registered" |
 	sed -n -E 's/^[[:space:]]*name:[[:space:]]*"([^"]+)",$/\1|/p' | tr -d '\n')
@@ -317,7 +315,7 @@ if [ "$(printf '%s\n' "$registered" | grep -c 'register(command{')" -ne \
 fi
 server_commands=$(sed -n -E '/^[[:space:]]case "/{s/^[[:space:]]case (.*):.*/\1/;s/"([^"]+)"(, )?/\1|/g;p;}' cmd/aether-server/main.go | tr -d '\n')
 command_end='([^A-Za-z0-9_-]|$)|<[a-z]|\%[sqv]|\%\[[0-9]+\][sqv]'
-typed_hint='((^|[^A-Za-z0-9_./-])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))(aether +(('"$client_commands"'help)'"$command_end"')|aether-server +(('"$server_commands"'help)'"$command_end"'))|(`|sudo )aether(-server)? *$'
+typed_hint='((^|[^A-Za-z0-9_./-])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))(aether +(('"$client_commands"'help)'"$command_end"')|aether-server +(('"$server_commands"'help)'"$command_end"'))|(`|sudo )aether(-server)? *$|((^|[^A-Za-z0-9_])(runs?|with|type)|:) aether(-server)? *$'
 matches=$(git grep --untracked -n -I -e aether -- \
 	'cmd/*.go' 'internal/*.go' 'web/src' 'desktop/*.js' 'android/app/src/main' \
 	'scripts/*.sh' 'scripts/*.ps1' '*.md' ':(exclude)docs/plans' ':(exclude)research' \
