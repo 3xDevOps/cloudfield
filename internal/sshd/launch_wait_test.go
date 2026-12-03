@@ -756,6 +756,37 @@ func TestAMergedInKeyOfAStartedLaunchIsNotAnsweredToAnotherRequest(t *testing.T)
 	}
 }
 
+// A key the survivor used for a launch of its own stays that launch's: the
+// absorbed member's started launch under the same key does not answer it.
+func TestAMergedInKeyTheSurvivorUsedStaysTheSurvivors(t *testing.T) {
+	env, whois := mergeEnv(t, nil)
+	env.runs.admitInto = env.store
+	env.setRoom(false)
+	e := waitEnv{env, t}
+	tina := addTailnetMember(t, env, "tina@example.com", domain.RoleCollaborator)
+	if _, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-both"}); perr == nil || perr.Code != protocol.CodeUnavailable {
+		t.Fatalf("the survivor's launch with no room = %v, want it refused", perr)
+	}
+	waited, perr := e.launch(tina.ID, protocol.RunLaunchParams{Task: "task X", IdempotencyKey: "k-both", Wait: true})
+	if perr != nil || waited.Waiting == nil {
+		t.Fatalf("a launch that asks to wait = %+v, %v", waited, perr)
+	}
+	e.setRoom(true)
+	e.srv.startWaitingLaunches(t.Context(), e.intent(waited.Waiting.ID).CreatedAt.Add(launchRetryEvery))
+	if _, err := e.store.UpdateRunStatus(t.Context(), domain.RunID(waited.Waiting.ID), domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatalf("the waiting launch's session: %v", err)
+	}
+	admin := controlClient(t, env)
+	proposal := mustPropose(t, tailnetDial(t, env, whois, tina.TailnetLogin), mergeStart(t, admin), string(e.member.ID))
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	own, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "task Y", IdempotencyKey: "k-both"})
+	if perr != nil || own.Run.ID == "" || own.Run.ID == waited.Waiting.ID || own.Run.Task != "task Y" {
+		t.Fatalf("the survivor's retry of its own launch = session %q (%q), %v; want its own new session, not %s", own.Run.ID, own.Run.Task, perr, waited.Waiting.ID)
+	}
+}
+
 // A merge by a server that left the receipt behind brought a started
 // launch's key with nothing to compare a request to: a request under it is
 // refused, and takes no receipt that would answer the next one.

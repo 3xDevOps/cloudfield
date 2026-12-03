@@ -60,6 +60,11 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		// is of: a started launch keeps no request of its own to compare.
 		{"waiting launches' receipts", `UPDATE OR IGNORE run_launch_receipts SET member_id = ?2
 			WHERE member_id = ?1 AND idempotency_key IN (SELECT idempotency_key FROM launch_intents WHERE member_id = ?1)`},
+		// A receipt that stayed is of a key the survivor has used for a
+		// request of its own, which an ended launch under it must not answer.
+		{"waiting launches' keys", `UPDATE launch_intents SET idempotency_key = ''
+			WHERE member_id = ?1 AND state NOT IN ('waiting', 'starting')
+				AND idempotency_key IN (SELECT idempotency_key FROM run_launch_receipts WHERE member_id = ?1)`},
 		// One the survivor already has open under the same key stays, and
 		// ends refused at its next attempt.
 		{"waiting launches", `UPDATE OR IGNORE launch_intents SET member_id = ?2 WHERE member_id = ?1`},

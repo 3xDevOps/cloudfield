@@ -1321,7 +1321,9 @@ the assistant's turn, could not be checked again when it started.
   request, and answers its idempotency key for 7 days. A member merge gives
   the survivor the launch with its key: the survivor's retry of the same
   request gets the answer the absorbed member's would, and another request
-  under that key is `-32003`. A started launch merged in by an earlier
+  under that key is `-32003`. A key the survivor had used for a launch of
+  its own stays that launch's, and an ended launch of the absorbed member
+  under it answers no key. A started launch merged in by an earlier
   server, which left the key's record of its request behind, answers every
   request under the key with `-32003`.
 - **Limits.** One member may have 8 launches waiting, and 200 that waited
