@@ -692,9 +692,16 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   The preview lists where, the size, and `would write` or `would replace`.
   The same content already there is skipped; different content is left
   out unless `--overwrite`, and a file that changes between the preview
-  and the write is not replaced. Claude Code loads `CLAUDE.md` and
-  `MEMORY.md` into every session and the other files when they apply, and
-  a skill or command can run shell commands when it is used
+  and the write is not replaced. Claude Code loads `CLAUDE.md` and every
+  rule without `paths` frontmatter into every session, and the first 200
+  lines or 25KB of `MEMORY.md` into every session for its project while
+  auto memory is on
+  ([Claude Code: memory](https://code.claude.com/docs/en/memory)). Codex
+  loads the first non-empty of `AGENTS.override.md` and `AGENTS.md` at the
+  start of every run
+  ([Codex: AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)).
+  The other files load when they apply, and a skill or command can run
+  shell commands when it is used
   ([Claude Code: skills](https://code.claude.com/docs/en/skills)). Import
   runs nothing, but agent memory can be another person's agent's notes:
   read the files in the export file before you import.

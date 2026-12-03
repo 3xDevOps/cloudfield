@@ -192,10 +192,10 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
 	}
 	if files && preview {
-		b.WriteString("CLAUDE.md, AGENTS.md and MEMORY.md load into every later session as your own instructions; the other files load when they apply, and a skill or command can run shell commands then. Read them in the export file first.\n")
+		b.WriteString("CLAUDE.md, rules without paths frontmatter, and the first non-empty of AGENTS.override.md and AGENTS.md load into every later session as your own instructions; MEMORY.md, up to its first 200 lines or 25KB, loads into every later session for its project while auto memory is on; the other files load when they apply, and a skill or command can run shell commands then. Read them in the export file first.\n")
 	}
 	if memory && preview {
-		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in every later session.\n")
+		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in later sessions for that project.\n")
 	}
 	return b.String(), adds
 }
