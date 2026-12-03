@@ -218,7 +218,7 @@ const familyRank: Record<Tone, number> = {
   disconnected: 3,
   neutral: 3,
   done: 2,
-  held: 2,
+  held: 1.5,
   closed: 1,
 }
 const outcomeRank: Partial<Record<Tone, number>> = { failed: 4, done: 3, held: 2, closed: 1 }

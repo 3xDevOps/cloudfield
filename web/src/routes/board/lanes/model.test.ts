@@ -316,6 +316,8 @@ describe('buildLanes', () => {
     ])
     const both = buildLanes(input(sibling)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
     expect(both.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
+    const folded = buildLanes(input(sibling, { open: new Map([['family:run:' + workspace.id + ':parent', false]]) })).lanes.find((l): l is FamilyLane => l.kind === 'family')!
+    expect(folded.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
   })
 
   it('lays lanes out from fixed heights', () => {
