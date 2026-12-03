@@ -508,6 +508,23 @@ to disk or woken from it, or a closed session's evidence capture is made.
 Launches and wakes refused meanwhile wait for a pass under way and share its
 result instead of each running their own.
 
+Image cleanup, at server start, hourly and in these passes, removes only
+standard and browser image tags this server ran, so a test server on the same
+Docker daemon leaves a real server's images alone. While a server runs its
+build's default `ghcr.io/3xdevops/aether-standard:<tag>`, and on a release
+build its default `ghcr.io/3xdevops/aether-browser:<tag>`, it lists that tag in
+`<data-dir>/scheduler/default-images`, one per line. A listed tag is untagged
+and dropped from the list once nothing of this server uses it. A server
+started with another `--standard-image` or `--browser-image` lists no tag of
+that default. The first start after an upgrade to a version with this list
+lists the default tags this server's members and environment terminals use;
+an older tag none of them uses stays until you run `docker rmi <tag>`. When the
+file cannot be read, no image is removed and the server logs `scheduler: read
+the image record; no image is swept` with the error. When it holds a line that
+is not an image tag, no image is removed and the server logs `scheduler: the
+image record holds a line that is not an image tag; no image is swept until it
+is removed`; delete the file and the next cleanup starts a new list.
+
 With `session-runtime vm`, a session's disks are sparse files that grow as
 it writes, so a running session can take the filesystem below the reserve.
 When the Cloudfield data filesystem first falls below the reserve, the server

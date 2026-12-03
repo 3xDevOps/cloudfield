@@ -461,7 +461,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	var egressProxy scheduler.EgressProxy
 	if s.docker != nil {
-		s.egress = []*egress.Proxy{egress.New(s.docker, s.db.WithSpares(), s.bus)}
+		s.egress = []*egress.Proxy{egress.NewShared(s.docker, s.db.WithSpares(), s.bus)}
 		// Docker's proxy keeps serving the sessions started on Docker before
 		// session-runtime was vm.
 		if vms, ok := s.rt.(*vm.Runtime); ok {

@@ -706,6 +706,7 @@ func TestSweepRemovesUnusedStandardImages(t *testing.T) {
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
 	e.rt.holdImage(busy, true)
+	writeImageRecord(t, e, old, busy)
 	e.sched.sweepCaches(t.Context(), false)
 	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
 		t.Fatal("sweep removed a current, in-use or unrelated image")
@@ -722,12 +723,108 @@ func TestSweepRemovesUnusedBrowserImages(t *testing.T) {
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
 	e.rt.images = map[string]string{current: "image", old: "image", busy: "image", "registry.example/other:v1": "image"}
 	e.rt.holdImage(busy, true)
+	writeImageRecord(t, e, old, busy)
 	e.sched.sweepCaches(t.Context(), false)
 	if !e.rt.hasImage(current) || !e.rt.hasImage(busy) || !e.rt.hasImage("registry.example/other:v1") {
 		t.Fatal("sweep removed a current, in-use or unrelated browser image")
 	}
 	if e.rt.hasImage(old) {
 		t.Fatal("sweep kept an unused browser image tag")
+	}
+}
+
+func writeImageRecord(t *testing.T, e *testEnv, tags ...string) {
+	t.Helper()
+	data := ""
+	for _, tag := range tags {
+		data += tag + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(e.sched.cfg.StateDir, "default-images"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readImageRecord(t *testing.T, e *testEnv) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.sched.cfg.StateDir, "default-images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Another server on the same Docker daemon runs tags of the same
+// repository; only the tags this server recorded are its to remove.
+func TestSweepKeepsStandardImagesThisServerNeverRan(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, other := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", other: "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(other) {
+		t.Fatal("first sweep removed a tag this server never ran")
+	}
+	if got := readImageRecord(t, e); got != current+"\n" {
+		t.Fatalf("record = %q, want only the image this server runs", got)
+	}
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = repo+":v3", repo+":v3"
+	e.rt.images[repo+":v3"] = "image"
+	e.sched.sweepCaches(t.Context(), false)
+	if e.rt.hasImage(current) {
+		t.Fatal("sweep kept the replaced image this server ran")
+	}
+	if !e.rt.hasImage(other) {
+		t.Fatal("sweep removed a tag this server never ran")
+	}
+	if got := readImageRecord(t, e); got != repo+":v3\n" {
+		t.Fatalf("record = %q, want the removed tag dropped", got)
+	}
+}
+
+func TestSweepSeedsTheRecordFromThisServersReferences(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, previous := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", previous: "image"}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if got := readImageRecord(t, e); got != previous+"\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's image seeded", got)
+	}
+}
+
+func TestCustomStandardImageServerSweepsNoDefaultImage(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	def, other := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = "busybox:1.36", def
+	e.rt.images = map[string]string{def: "image", other: "image", "busybox:1.36": "image"}
+	e.sched.sweepCaches(t.Context(), false)
+	if len(e.rt.images) != 3 {
+		t.Fatalf("a custom-image server removed default images: %v", e.rt.images)
+	}
+	if got := readImageRecord(t, e); got != "" {
+		t.Fatalf("record = %q, want nothing recorded", got)
+	}
+}
+
+func TestSweepRemovesNothingWithAnUnreadableRecord(t *testing.T) {
+	e := newTestEnv(t, nil)
+	repo := "registry.example/aether-standard"
+	current, old := repo+":v2", repo+":v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", old: "image"}
+	writeImageRecord(t, e, old, "not a tag")
+	e.sched.sweepCaches(t.Context(), false)
+	if !e.rt.hasImage(old) {
+		t.Fatal("sweep removed an image while its record was unreadable")
+	}
+	if got := readImageRecord(t, e); got != old+"\nnot a tag\n" {
+		t.Fatalf("record = %q, want it left for a person to inspect", got)
 	}
 }
 

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +35,24 @@ func (f fakeNetwork) EgressCreationKey(_ context.Context, ip netip.Addr) (string
 		return key, nil
 	}
 	return "", runtime.ErrNotFound
+}
+
+// gatewayNetwork has a gateway and lists nothing, as the VM runtime's does.
+type gatewayNetwork struct {
+	fakeNetwork
+	gateway netip.Addr
+}
+
+func (g gatewayNetwork) EgressGateway(context.Context, bool) (netip.Addr, error) {
+	return g.gateway, nil
+}
+
+// daemonNetwork is a Docker daemon's egress network, which other servers'
+// containers may be on too.
+type daemonNetwork struct{ gatewayNetwork }
+
+func (d daemonNetwork) EgressCreationKeys(context.Context) ([]string, error) {
+	return slices.Collect(maps.Values(d.fakeNetwork)), nil
 }
 
 type fakeStore struct {
@@ -335,6 +355,43 @@ func TestProxyRefusesUnknownSources(t *testing.T) {
 	resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port)
 	if want := "cloudfield: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
 		t.Fatalf("CONNECT from an unknown source = %s %q, want 403 %q", resp.Status, body, want)
+	}
+}
+
+func TestResumeBindsOnlyForThisServersRuns(t *testing.T) {
+	gateway, ip := netip.MustParseAddr("127.31.84.1"), netip.MustParseAddr("127.31.84.2")
+	for _, tc := range []struct {
+		name  string
+		proxy func(*fakeStore) *Proxy
+		bound bool
+	}{
+		{"another server's run on the daemon", func(st *fakeStore) *Proxy {
+			return NewShared(daemonNetwork{gatewayNetwork{fakeNetwork{ip: "run-other"}, gateway}}, st, &fakeBus{})
+		}, false},
+		{"no run on the daemon", func(st *fakeStore) *Proxy {
+			return NewShared(daemonNetwork{gatewayNetwork{fakeNetwork{}, gateway}}, st, &fakeBus{})
+		}, false},
+		{"this server's run on the daemon", func(st *fakeStore) *Proxy {
+			return NewShared(daemonNetwork{gatewayNetwork{fakeNetwork{ip: "run-1"}, gateway}}, st, &fakeBus{})
+		}, true},
+		{"the VM network", func(st *fakeStore) *Proxy {
+			return New(gatewayNetwork{fakeNetwork{}, gateway}, st, &fakeBus{})
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := tc.proxy(&fakeStore{run: domain.Run{ID: "run-1"}})
+			t.Cleanup(func() { _ = p.Close() })
+			if err := p.Resume(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			conn, err := net.Dial("tcp", netip.AddrPortFrom(gateway, Port).String())
+			if err == nil {
+				_ = conn.Close()
+			}
+			if (err == nil) != tc.bound {
+				t.Fatalf("proxy listening = %v, want %v (dial: %v)", err == nil, tc.bound, err)
+			}
+		})
 	}
 }
 

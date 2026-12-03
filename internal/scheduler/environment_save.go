@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -168,7 +172,20 @@ func (s *Scheduler) sweepMemberImages(ctx context.Context, member domain.MemberI
 }
 
 func (s *Scheduler) currentImageReferences(ctx context.Context) (map[string]bool, error) {
-	refs := map[string]bool{s.cfg.StandardImage: true, s.cfg.DefaultStandardImage: true, s.cfg.BrowserImage: true, s.cfg.DefaultBrowserImage: true}
+	refs, err := s.storedImageReferences(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, image := range []string{s.cfg.StandardImage, s.cfg.DefaultStandardImage, s.cfg.BrowserImage, s.cfg.DefaultBrowserImage} {
+		refs[image] = true
+	}
+	return refs, nil
+}
+
+// storedImageReferences are the images this server's members, terminal
+// records and kept terminal containers use.
+func (s *Scheduler) storedImageReferences(ctx context.Context) (map[string]bool, error) {
+	refs := map[string]bool{}
 	members, err := s.cfg.Store.ListMembers(ctx)
 	if err != nil {
 		return nil, err
@@ -252,44 +269,91 @@ func (s *Scheduler) removeObsoleteMemberImages(ctx context.Context, member domai
 	return errors.Join(failures...)
 }
 
-// sweepUnusedImages untags every tag of Aether's standard and browser image
-// repositories that nothing references, so the images a server upgrade replaced
-// do not stay on disk. Only the default repositories are swept: a custom
-// --standard-image may share its repository with images Aether does not own;
-// a browser image pinned by --browser-image (a tag, digest or image ID) is never
-// swept, since removing the last tag of a pinned ID deletes the image; and a
-// source build's browser image is built locally, not pulled. Docker refuses to remove an image a container uses; that tag is kept
-// until a later sweep.
+// imageRecordFile, under the state directory, lists one tag per line: the
+// default standard and browser image tags this server ran.
+const imageRecordFile = "default-images"
+
+// sweepUnusedImages untags the default standard and browser image tags this
+// server ran and nothing references any more, so the images a server upgrade
+// replaced do not stay on disk. Another server on the same Docker daemon runs
+// tags of the same repositories, so only tags in imageRecordFile are removed.
+// A tag is recorded while it is this server's default and its image, not a
+// custom --standard-image or --browser-image, is the one in use. A missing
+// record is seeded once from this server's stored references; a record that
+// cannot be read or parsed stops the sweep until a person removes it. Only the
+// default repositories are swept: a browser image pinned by --browser-image (a
+// tag, digest or image ID) stops the browser sweep, since removing the last
+// tag of a pinned ID deletes the image, and a source build's browser image is
+// built locally, not pulled. Docker refuses to remove an image a container
+// uses; that tag stays recorded until a later sweep.
 func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
-	repos := []string{imageRepo(s.cfg.DefaultStandardImage)}
-	if s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage) {
-		repos = append(repos, imageRepo(s.cfg.DefaultBrowserImage))
+	browser := s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage)
+	repos := map[string]bool{imageRepo(s.cfg.DefaultStandardImage): true}
+	if browser {
+		repos[imageRepo(s.cfg.DefaultBrowserImage)] = true
 	}
-	var refs map[string]bool
-	for _, repo := range repos {
-		if repo == "" {
-			continue
+	delete(repos, "")
+	path := filepath.Join(s.cfg.StateDir, imageRecordFile)
+	data, err := os.ReadFile(path)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		slog.Warn("scheduler: read the image record; no image is swept", "error", err)
+		return
+	}
+	recorded := strings.Fields(string(data))
+	for _, tag := range recorded {
+		if imageRepo(tag) == "" {
+			slog.Warn("scheduler: the image record holds a line that is not an image tag; no image is swept until it is removed", "path", path, "entry", tag)
+			return
 		}
-		if refs == nil {
-			var err error
-			if refs, err = s.currentImageReferences(ctx); err != nil {
-				slog.Warn("scheduler: list image references", "error", err)
-				return
-			}
-		}
-		tags, err := s.cfg.Runtime.ListImageTags(ctx, repo)
+	}
+	refs, err := s.currentImageReferences(ctx)
+	if err != nil {
+		slog.Warn("scheduler: list image references", "error", err)
+		return
+	}
+	if missing {
+		stored, err := s.storedImageReferences(ctx)
 		if err != nil {
-			slog.Warn("scheduler: list image tags", "repo", repo, "error", err)
+			slog.Warn("scheduler: list image references", "error", err)
+			return
+		}
+		for tag := range stored {
+			if repos[imageRepo(tag)] {
+				recorded = append(recorded, tag)
+			}
+		}
+	}
+	if s.cfg.StandardImage == s.cfg.DefaultStandardImage && repos[imageRepo(s.cfg.StandardImage)] {
+		recorded = append(recorded, s.cfg.StandardImage)
+	}
+	if browser {
+		recorded = append(recorded, s.cfg.DefaultBrowserImage)
+	}
+	slices.Sort(recorded)
+	recorded = slices.Compact(recorded)
+	kept := make([]string, 0, len(recorded))
+	for _, tag := range recorded {
+		if refs[tag] || !repos[imageRepo(tag)] {
+			kept = append(kept, tag)
 			continue
 		}
-		for _, tag := range tags {
-			if refs[tag] {
-				continue
-			}
-			if err := s.cfg.Runtime.RemoveImage(ctx, tag); err != nil && !cerrdefs.IsConflict(err) {
+		if err := s.cfg.Runtime.RemoveImage(ctx, tag); err != nil {
+			if !cerrdefs.IsConflict(err) {
 				slog.Warn("scheduler: remove unused image", "tag", tag, "error", err)
 			}
+			kept = append(kept, tag)
 		}
+	}
+	record := ""
+	for _, tag := range kept {
+		record += tag + "\n"
+	}
+	if !missing && record == string(data) {
+		return
+	}
+	if err := selfupdate.WriteFileAtomic(path, []byte(record)); err != nil {
+		slog.Warn("scheduler: write the image record", "error", err)
 	}
 }
 
