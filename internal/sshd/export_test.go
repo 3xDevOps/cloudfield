@@ -138,6 +138,9 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	if _, perr := connector.Call(ctx, protocol.MethodMemberExport, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("export from a connector = %v, want denied", perr)
 	}
+	if _, perr := e.srv.Local(alice.ID).Call(domain.WithVia(ctx, "Slack"), protocol.MethodMemberExport, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("export relayed by an app = %v, want denied", perr)
+	}
 
 	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: alice.ID, Limit: 10})
 	if err != nil {
@@ -149,10 +152,10 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 			targets = append(targets, entry.Target)
 		}
 	}
-	// Newest first: the connector's refusal, the unknown section, the dry
-	// run, then the file.
-	if len(targets) != 4 || !slices.Equal(targets, []string{"", "", "", res.SHA256}) {
-		t.Fatalf("audited exports = %q, want four, the file's by its SHA-256", targets)
+	// Newest first: the app's and the connector's refusals, the unknown
+	// section, the dry run, then the file.
+	if !slices.Equal(targets, []string{"", "", "", "", res.SHA256}) {
+		t.Fatalf("audited exports = %q, want five, the file's by its SHA-256", targets)
 	}
 }
 

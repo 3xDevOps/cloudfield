@@ -613,8 +613,8 @@ line:col it matched, never its text. `--only preferences` or `--only notes`
 narrows the file; give a teammate only what they may read. `--dry-run`
 prints what the file would hold and writes nothing.
 
-The server builds the file in memory and writes nothing to the data
-directory or your home. Only you can export your data: teammates, admins,
+The server builds the file in memory and does not keep it: nothing of it
+is written to the data directory or your home. Only you can export your data: teammates, admins,
 the assistant and connected apps cannot. A session cannot either, unless
 its agent finds a `cloudfield` CLI login in your home: the server cannot
 tell that call from one you made, so keep CLI logins out of the homes your

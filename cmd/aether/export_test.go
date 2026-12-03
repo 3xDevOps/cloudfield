@@ -68,6 +68,12 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 	if _, statErr := os.Stat(other); err != nil || !os.IsNotExist(statErr) || !strings.HasSuffix(out, "would write "+other+" ("+strconv.Itoa(len(content))+" bytes); --dry-run wrote nothing\n") {
 		t.Fatalf("dry run = %q, %v, file %v", out, err, statErr)
 	}
+	if err = runExport([]string{"--only", "", "--out", other}); err == nil || !strings.HasPrefix(err.Error(), "--only names no section") {
+		t.Fatalf("export with an empty --only = %v, want a refusal", err)
+	}
+	if _, statErr := os.Stat(other); !os.IsNotExist(statErr) {
+		t.Fatalf("an empty --only wrote %s", other)
+	}
 
 	fakeLinkedServer(t, map[string]*fakeReply{})
 	if _, err := captureStdout(t, func() error { return runExport([]string{"--out", other}) }); err == nil ||
