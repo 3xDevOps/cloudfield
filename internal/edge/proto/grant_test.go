@@ -310,7 +310,7 @@ func TestSignedObjectsAreDomainSeparated(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sshSig ssh.Signature
-	if err := ssh.Unmarshal(enrollment, &sshSig); err != nil {
+	if err = ssh.Unmarshal(enrollment, &sshSig); err != nil {
 		t.Fatal(err)
 	}
 	if objects[4].msg, err = EnrollmentMessage(testOrigin, server, nonce); err != nil {
