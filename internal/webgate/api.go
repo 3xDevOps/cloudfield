@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -82,6 +83,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var err error
+	writeError := WriteError
 	method := r.PathValue("method")
 	what, admitted := importMethods[method]
 	if admitted {
@@ -97,6 +99,13 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// A read error can quote a whole trailer line, escaped to several
+		// times net/http's buffers, so every reply under the slot is bounded.
+		writeError = func(w http.ResponseWriter, status int, e *protocol.Error) {
+			var envelope bytes.Buffer
+			_ = json.NewEncoder(&envelope).Encode(ErrorBody{Error: e})
+			g.writeImportReply(w, r, status, envelope.Bytes())
+		}
 		var status int
 		body, status, err = g.readImportBody(w, r, requestBodyLimit(method))
 		if err != nil {
@@ -105,7 +114,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 			if status == http.StatusInternalServerError {
 				code = protocol.CodeInternal
 			}
-			WriteError(w, status, &protocol.Error{Code: code, Message: "read body: " + err.Error(), Data: refusalData})
+			writeError(w, status, &protocol.Error{Code: code, Message: "read body: " + err.Error(), Data: refusalData})
 			return
 		}
 	} else {
@@ -119,22 +128,16 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	if len(params) == 0 {
 		params = nil
 	} else if !json.Valid(params) {
-		WriteError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
+		writeError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
 		return
 	}
 	result, perr := backend.Call(r.Context(), method, params)
-	if admitted {
-		status := http.StatusOK
-		if perr != nil {
-			var envelope bytes.Buffer
-			_ = json.NewEncoder(&envelope).Encode(ErrorBody{Error: perr})
-			status, result = StatusFor(perr.Code), envelope.Bytes()
-		}
-		g.writeImportReply(w, r, status, result)
+	if perr != nil {
+		writeError(w, StatusFor(perr.Code), perr)
 		return
 	}
-	if perr != nil {
-		WriteError(w, StatusFor(perr.Code), perr)
+	if admitted {
+		g.writeImportReply(w, r, http.StatusOK, result)
 		return
 	}
 	writeResult(w, result)
@@ -150,20 +153,14 @@ func (g *Gateway) readImportBody(w http.ResponseWriter, r *http.Request, limit i
 		ctx:        r.Context(),
 		idle:       g.configImportIdle,
 		end:        time.Now().Add(g.configImportDuration),
+		writes:     r.ProtoMajor == 1,
 	}
 	if err := controller.SetReadDeadline(reader.deadline()); err != nil {
 		// Wrappers must expose Unwrap or SetReadDeadline. An unsupported
 		// writer is not permission to accept an unbounded-lifetime upload.
 		return nil, http.StatusInternalServerError, err
 	}
-	// The first HTTP/1 body read writes 100 Continue, and a client that
-	// stopped reading blocks that write where no read deadline reaches it.
-	// Over HTTP/2 the write is the connection's, and a stream write
-	// deadline would reset a slow but live upload.
-	if r.ProtoMajor == 1 {
-		if err := controller.SetWriteDeadline(reader.deadline()); err != nil {
-			return nil, http.StatusInternalServerError, err
-		}
+	if reader.writes {
 		defer func() { _ = controller.SetWriteDeadline(time.Time{}) }()
 	}
 	canceled := make(chan struct{})
@@ -194,19 +191,13 @@ type connKey struct{}
 
 // writeImportReply holds an import's slot only while its reply is being
 // written: each chunk gets the body's idle limit, the whole reply its total.
-// Over HTTP/2 a stream write deadline cannot free a handler whose frames
-// wait behind a full socket, so an overdue write closes the connection.
 func (g *Gateway) writeImportReply(w http.ResponseWriter, r *http.Request, status int, result []byte) {
 	t := importTransfer{controller: http.NewResponseController(w), idle: g.configImportIdle, end: time.Now().Add(g.configImportDuration)}
-	overdue := time.AfterFunc(t.idle, func() {
-		if conn, ok := r.Context().Value(connKey{}).(net.Conn); ok {
-			_ = conn.Close()
-		}
-	})
-	defer overdue.Stop()
+	overdue := newOverdueCloser(r)
+	defer overdue.disarm()
 	arm := func() error {
 		deadline := t.deadline()
-		overdue.Reset(time.Until(deadline))
+		overdue.arm(deadline)
 		return t.controller.SetWriteDeadline(deadline)
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -214,6 +205,8 @@ func (g *Gateway) writeImportReply(w http.ResponseWriter, r *http.Request, statu
 		result = []byte("{}")
 	}
 	if arm() != nil {
+		// A writer without deadlines gets no body it could block on.
+		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(status)
@@ -228,7 +221,60 @@ func (g *Gateway) writeImportReply(w http.ResponseWriter, r *http.Request, statu
 		result = result[n:]
 	}
 	if arm() == nil && t.controller.Flush() == nil {
+		overdue.disarm()
 		_ = t.controller.SetWriteDeadline(time.Time{})
+	}
+}
+
+// overdueCloser closes an HTTP/2 connection whose import reply write is
+// past its deadline: a stream write deadline cannot free a handler whose
+// frames wait behind a full socket. HTTP/1 needs none; its write deadline
+// is the socket's. The callback re-checks under the lock, so one that
+// started late does nothing once the write was re-armed or finished, and
+// disarm waits out a close in progress.
+type overdueCloser struct {
+	mu       sync.Mutex
+	conn     net.Conn
+	timer    *time.Timer
+	deadline time.Time
+}
+
+func newOverdueCloser(r *http.Request) *overdueCloser {
+	conn, ok := r.Context().Value(connKey{}).(net.Conn)
+	if r.ProtoMajor != 2 || !ok {
+		return nil
+	}
+	c := &overdueCloser{conn: conn}
+	c.timer = time.AfterFunc(time.Hour, c.fire)
+	c.timer.Stop()
+	return c
+}
+
+func (c *overdueCloser) arm(deadline time.Time) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deadline = deadline
+	c.timer.Reset(time.Until(deadline))
+}
+
+func (c *overdueCloser) disarm() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deadline = time.Time{}
+	c.timer.Stop()
+}
+
+func (c *overdueCloser) fire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) {
+		_ = c.conn.Close()
 	}
 }
 
@@ -238,6 +284,13 @@ type importTransfer struct {
 	ctx        context.Context
 	idle       time.Duration
 	end        time.Time
+	// writes is set over HTTP/1, where a body read can write: 100 Continue
+	// on the first, a TLS 1.3 KeyUpdate acknowledgement on any. A client
+	// that stopped reading blocks that write where no read deadline reaches
+	// it, and an expired TLS write fails every later one, so the write
+	// deadline moves with the read's. Over HTTP/2 those writes are the
+	// connection's, and a stream write deadline would reset a live upload.
+	writes bool
 }
 
 func (r *importTransfer) deadline() time.Time {
@@ -252,8 +305,14 @@ func (r *importTransfer) Read(p []byte) (int, error) {
 	if !time.Now().Before(r.end) {
 		return 0, os.ErrDeadlineExceeded
 	}
-	if err := r.controller.SetReadDeadline(r.deadline()); err != nil {
+	deadline := r.deadline()
+	if err := r.controller.SetReadDeadline(deadline); err != nil {
 		return 0, err
+	}
+	if r.writes {
+		if err := r.controller.SetWriteDeadline(deadline); err != nil {
+			return 0, err
+		}
 	}
 	// Check after refreshing so cancellation cannot set an expired
 	// deadline that this reader then overwrites before blocking again.

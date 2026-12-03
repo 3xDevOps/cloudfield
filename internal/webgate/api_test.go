@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -598,88 +599,193 @@ func TestImportResultWriteDeadlineOverHTTP2(t *testing.T) {
 	}
 }
 
-// continueStallListener's connections block a 100 Continue write until
-// its write deadline, as a socket whose peer stopped reading would, or
-// until the test ends.
-type continueStallListener struct {
+// stallListener's connections block every write that stall matches until
+// the write deadline, as a socket whose peer stopped reading would, or
+// until the test ends. entered and expired receive one value per such
+// write as it blocks and as its deadline passes. stale is set when the
+// connection reads while a write deadline it holds has already passed.
+type stallListener struct {
 	net.Listener
-	done chan struct{}
+	stall            func([]byte) bool
+	entered, expired chan struct{}
+	stale            *atomic.Bool
+	done             chan struct{}
 }
 
-func (l continueStallListener) Accept() (net.Conn, error) {
+func newStallListener(t *testing.T, inner net.Listener, stall func([]byte) bool) stallListener {
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	return stallListener{Listener: inner, stall: stall, entered: make(chan struct{}, 8), expired: make(chan struct{}, 8), stale: new(atomic.Bool), done: done}
+}
+
+func (l stallListener) Accept() (net.Conn, error) {
 	conn, err := l.Listener.Accept()
 	if err != nil {
 		return nil, err
 	}
-	return &continueStallConn{Conn: conn, done: l.done}, nil
+	return &stallConn{Conn: conn, l: l}, nil
 }
 
-type continueStallConn struct {
+type stallConn struct {
 	net.Conn
-	done     chan struct{}
+	l        stallListener
 	mu       sync.Mutex
 	deadline time.Time
 }
 
-func (c *continueStallConn) SetWriteDeadline(t time.Time) error {
+func (c *stallConn) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.deadline = t
 	c.mu.Unlock()
 	return c.Conn.SetWriteDeadline(t)
 }
 
-func (c *continueStallConn) SetDeadline(t time.Time) error {
+func (c *stallConn) SetDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.deadline = t
 	c.mu.Unlock()
 	return c.Conn.SetDeadline(t)
 }
 
-func (c *continueStallConn) Write(p []byte) (int, error) {
-	if !bytes.HasPrefix(p, []byte("HTTP/1.1 100 Continue")) {
+func (c *stallConn) writeDeadline() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.deadline
+}
+
+func (c *stallConn) Read(p []byte) (int, error) {
+	if d := c.writeDeadline(); !d.IsZero() && time.Now().After(d) {
+		c.l.stale.Store(true)
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *stallConn) Write(p []byte) (int, error) {
+	if !c.l.stall(p) {
 		return c.Conn.Write(p)
 	}
-	c.mu.Lock()
-	deadline := c.deadline
-	c.mu.Unlock()
+	c.l.entered <- struct{}{}
 	var expired <-chan time.Time
-	if !deadline.IsZero() {
-		expired = time.After(time.Until(deadline))
+	if d := c.writeDeadline(); !d.IsZero() {
+		expired = time.After(time.Until(d))
 	}
 	select {
 	case <-expired:
+		c.l.expired <- struct{}{}
 		return 0, os.ErrDeadlineExceeded
-	case <-c.done:
+	case <-c.l.done:
 		return 0, net.ErrClosed
 	}
 }
 
-// An HTTP/1 client that asks for 100 Continue and then stops reading
-// blocks that write, which happens inside the first body read; the slots
-// must still come free once the idle limit passes.
-func TestImportContinueWriteDeadline(t *testing.T) {
-	server := importTestUnstarted(t, &importTestBackend{}, 2*time.Second, time.Minute)
-	done := make(chan struct{})
-	t.Cleanup(func() { close(done) })
-	server.Listener = continueStallListener{Listener: server.Listener, done: done}
-	server.Start()
+// stallTwo sends request on two connections whose replies stall, waits
+// until both stalled writes have begun, checks that the two imports hold
+// both slots, then that each write's deadline passes and a slot comes free.
+func stallTwo(t *testing.T, server *httptest.Server, l stallListener, request string) {
+	t.Helper()
 	for range 2 {
 		conn, _ := importTestConn(t, server)
-		if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n"); err != nil {
+		if _, err := io.WriteString(conn, request); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for end := time.Now().Add(30 * time.Second); postImport(t, server.Client(), server.URL) != http.StatusServiceUnavailable; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the stalled imports were never admitted")
+	wait := func(ch chan struct{}, what string) {
+		t.Helper()
+		for range 2 {
+			select {
+			case <-ch:
+			case <-time.After(30 * time.Second):
+				t.Fatalf("a stalled write never %s", what)
+			}
 		}
 	}
-	// The idle limit is two seconds; the rest is slack for a loaded machine.
+	wait(l.entered, "began")
+	if status := postImport(t, server.Client(), server.URL); status != http.StatusServiceUnavailable {
+		t.Fatalf("config.import while two imports are admitted = %d, want 503", status)
+	}
+	wait(l.expired, "reached its deadline")
 	within := 30 * time.Second
 	for end := time.Now().Add(within); postImport(t, server.Client(), server.URL) != http.StatusOK; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("slots still held %s after two imports stalled on 100 Continue", within)
+			t.Fatalf("slots still held %s after the stalled writes expired", within)
 		}
+	}
+}
+
+// An HTTP/1 client that asks for 100 Continue and then stops reading
+// blocks that write, which happens inside the first body read.
+func TestImportContinueWriteDeadline(t *testing.T) {
+	server := importTestUnstarted(t, &importTestBackend{}, 2*time.Second, time.Minute)
+	l := newStallListener(t, server.Listener, func(p []byte) bool { return bytes.HasPrefix(p, []byte("HTTP/1.1 100 Continue")) })
+	server.Listener = l
+	server.Start()
+	stallTwo(t, server, l, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n")
+}
+
+// A malformed chunked trailer fails the body read with an error quoting
+// the trailer line, escaped to more than net/http buffers; its reply is
+// bounded like any other while the slot is held.
+func TestImportReadErrorReplyWriteDeadline(t *testing.T) {
+	server := importTestUnstarted(t, &importTestBackend{}, 2*time.Second, time.Minute)
+	l := newStallListener(t, server.Listener, func(p []byte) bool { return bytes.HasPrefix(p, []byte("HTTP/1.1 400")) })
+	server.Listener = l
+	server.Start()
+	stallTwo(t, server, l, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX: "+strings.Repeat("\x01", 3000)+"\r\n\r\n")
+}
+
+// A body read over HTTP/1 can write (a TLS 1.3 KeyUpdate acknowledgement;
+// Go's client cannot be made to ask for one), and an expired TLS write
+// fails every later one, so a slow, live upload must never read under a
+// write deadline that has passed.
+func TestImportBodyReadKeepsWriteDeadlineCurrent(t *testing.T) {
+	idle := 200 * time.Millisecond
+	server := importTestUnstarted(t, &importTestBackend{}, idle, time.Minute)
+	l := newStallListener(t, server.Listener, func([]byte) bool { return false })
+	server.Listener = l
+	server.Start()
+	conn, reader := importTestConn(t, server)
+	if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []byte("      {}") {
+		time.Sleep(idle / 2)
+		if _, err := conn.Write([]byte{b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	importTestResponse(t, reader, http.StatusOK)
+	if l.stale.Load() {
+		t.Fatal("the upload was read under an expired write deadline")
+	}
+}
+
+type closeCounter struct {
+	net.Conn
+	closes atomic.Int32
+}
+
+func (c *closeCounter) Close() error {
+	c.closes.Add(1)
+	return nil
+}
+
+// A timer callback can start just as the write it guards is re-armed or
+// finishes; it must then leave the connection and its other requests be.
+func TestOverdueCloserIgnoresALateCallback(t *testing.T) {
+	conn := &closeCounter{}
+	c := &overdueCloser{conn: conn, timer: time.AfterFunc(time.Hour, func() {})}
+	defer c.timer.Stop()
+	c.arm(time.Now().Add(time.Hour))
+	c.fire()
+	c.disarm()
+	c.fire()
+	if n := conn.closes.Load(); n != 0 {
+		t.Fatalf("a late callback closed the connection %d times", n)
+	}
+	c.arm(time.Now().Add(-time.Millisecond))
+	c.fire()
+	if n := conn.closes.Load(); n != 1 {
+		t.Fatalf("an overdue write closed the connection %d times, want 1", n)
 	}
 }
 
