@@ -70,6 +70,18 @@ func TestCreateRecordsWhatAContainerWouldReport(t *testing.T) {
 	}
 }
 
+func TestCreateCapsVCPUsAtTheHostCPUs(t *testing.T) {
+	h := newHarness(t)
+	h.engine.hostCPUs = 1
+	spec := sessionSpec("run-a")
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := h.engine.load("run-a"); rec.CPUs != 1 || rec.CPULimit != 1.5 {
+		t.Errorf("CPUs = %d, CPULimit = %v; want 1, 1.5", rec.CPUs, rec.CPULimit)
+	}
+}
+
 func TestCreateRefusesAMissingImage(t *testing.T) {
 	h := newHarness(t)
 	missing := sessionSpec("run-m")
@@ -633,11 +645,11 @@ func TestSaveRefusesSharesAndRestoresAVMWithout(t *testing.T) {
 	if !restored.restored || !slices.Contains(restored.called(), "vm.resume") || h.guest("run-a").clock.IsZero() {
 		t.Errorf("restore: vmm %+v calls %v", restored, restored.called())
 	}
-	if unit := h.units.last(); !slices.Contains(unit.launch.Args, "source_url=file://"+h.engine.path("run-a", snapshotDir)) {
-		t.Errorf("a restore launches %v, want one that reads all of the saved memory before the guest runs", unit.launch.Args)
+	if unit := h.units.last(); !slices.Contains(unit.launch.Args, "source_url=file://"+h.engine.path("run-a", snapshotDir)+",memory_restore_mode=copyonwrite") {
+		t.Errorf("a restore launches %v, want one that maps the saved memory copy-on-write", unit.launch.Args)
 	}
-	if _, err := os.Stat(h.engine.path("run-a", snapshotDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("snapshot kept after restore: %v", err)
+	if _, err := os.Stat(h.engine.path("run-a", snapshotDir+"/"+memoryFile)); err != nil {
+		t.Errorf("the memory file a restored guest is mapped from: %v", err)
 	}
 	if info, _ := h.engine.inspect(t.Context(), "run-a"); info.Exited {
 		t.Errorf("a restored VM inspects as %+v", info)
@@ -667,8 +679,8 @@ func TestSaveRefusesSharesAndRestoresAVMWithout(t *testing.T) {
 	if rec.Saved || h.units.vmm("run-b") == nil {
 		t.Errorf("a restore that failed after resume left saved=%v, running=%v; want the live VM kept", rec.Saved, h.units.vmm("run-b") != nil)
 	}
-	if _, err := os.Stat(h.engine.path("run-b", snapshotDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a resumed snapshot was kept: %v", err)
+	if _, err := os.Stat(h.engine.path("run-b", snapshotDir+"/"+memoryFile)); err != nil {
+		t.Errorf("the memory file a resumed guest is mapped from: %v", err)
 	}
 
 	h.createStarted("run-c", sessionSpec("run-c"))
@@ -698,7 +710,7 @@ func TestSaveRefusesSharesAndRestoresAVMWithout(t *testing.T) {
 	}
 	disk := filepath.Join(t.TempDir(), "root.img")
 	if err := errors.Join(os.WriteFile(disk, nil, 0o600),
-		os.WriteFile(h.engine.path("run-d", snapshotDir+"/config.json"), fmt.Appendf(nil, `{"disks":[{"path":%q,"readonly":false}]}`, disk), 0o600)); err != nil {
+		os.WriteFile(h.engine.path("run-d", snapshotDir+"/config.json"), fmt.Appendf(nil, `{"disks":[{"path":%q,"readonly":false}],"memory":{"shared":true}}`, disk), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	h.units.rebootOnResume = true

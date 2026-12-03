@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -224,11 +225,18 @@ func (u *cliUser) terminal(answers map[string]string, closeAt string, args ...st
 	select {
 	case waitErr = <-done:
 	case <-time.After(time.Minute):
+		goroutines := make([]byte, 8<<20)
+		goroutines = goroutines[:goruntime.Stack(goroutines, true)]
+		_ = cmd.Process.Signal(syscall.SIGQUIT)
+		select {
+		case <-read:
+		case <-time.After(10 * time.Second):
+		}
 		_ = cmd.Process.Kill()
 		mu.Lock()
 		shown := seen.String()
 		mu.Unlock()
-		t.Fatalf("aether %v on a terminal did not end; it showed:\n%s", args, shown)
+		t.Fatalf("aether %v on a terminal did not end; it showed, then its goroutines on SIGQUIT:\n%s\ngoroutines of the test process, the server's among them:\n%s", args, shown, goroutines)
 	}
 	<-read
 	code := 0
@@ -329,7 +337,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		t.Fatalf("agent logins claude --json = %d %q %q (%v); want one document: the default login, 12%% used, no sessions", code, out, stderr, err)
 	}
 	_, stderr, code = ada.cli("agent", "login", "claude")
-	if code == 0 || !strings.Contains(stderr, "claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  aether agent login claude\n") {
+	if code == 0 || !strings.Contains(stderr, "claude signs in with claude auth login, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude\n") {
 		t.Fatalf("agent login claude without a terminal = %d %q; want today's instruction", code, stderr)
 	}
 	_, stderr, code = ada.cli("agent", "login", "claude", "--as", "work")
@@ -344,18 +352,18 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	}
 	shown, code := ada.onTerminal(nil, "agent", "login", "claude", "--as=")
 	t.Logf("$ cloudfield agent login claude --as=\n%s", shown)
-	if code == 0 || shown != "aether: --as needs a name: cloudfield agent login claude --as <name>\n" {
+	if code == 0 || shown != "cloudfield: --as needs a name: cloudfield agent login claude --as <name>\n" {
 		t.Fatalf("agent login claude --as= on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "codex", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login codex --attach lgn-test1\n%s", shown)
-	if code == 0 || shown != "aether: only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
+	if code == 0 || shown != "cloudfield: only Claude Code keeps added logins, so codex has none; cloudfield agent login codex signs in its one login\n" {
 		t.Fatalf("agent login codex --attach on a terminal = %d:\n%s", code, shown)
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login claude --attach lgn-test1\n%s", shown)
 	if code != 1 || shown != "returning to the sign-in of login lgn-test1: claude auth login runs in a container of its own; follow its prompts\n"+
-		"aether: cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
+		"cloudfield: cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
 		t.Fatalf("agent login claude --attach with an unknown id = %d:\n%s", code, shown)
 	}
 	if got := rows(); len(got) != 0 {

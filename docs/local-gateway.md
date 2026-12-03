@@ -1525,6 +1525,11 @@ The dashboard also calls these methods through the same route:
 | `coord.messages.list` | `{"workspace_id":"...","run_id":"...","correlation_id":"...","before":"...","limit":50}` (only `workspace_id` required; `run_id` matches either side) | `{"messages":[{"id":"...","workspace_id":"...","from_run_id":"...","to_run_id":"...","kind":"message"\|"question"\|"reply"\|"report","correlation_id":"...","body":"...","created_at":"...","delivered_at":"...","acked_at":"...","outcome":"...","summary":"...","next_action":"..."}],"next_before":"..."}` newest first; report fields only on `report` rows. See [coordination.md](coordination.md#seeing-agent-messages) |
 | `server.disk` | none | `ServerDiskResult` - the same JSON shape the disk `GET` answers |
 | `server.capacity` | none | `ServerCapacityResult`; any member. What the server measures before it starts or wakes a session: `memory_total_bytes`, `memory_available_bytes`, `memory_floor_bytes` (what it keeps available) and `start_memory_bytes` (the least a launch needs above that); `server_stall` against `server_stall_limit` (launches refused) and `host_stall` against `host_stall_limit` (VMs saved), each absent where it is not measured (no pressure accounting, or a server in the root cgroup); `disks` (`name`, `total_bytes`, `free_bytes`, `reserve_bytes`) and `start_disk_bytes`, or `disk_unchecked` when the disk check is off; `vms` (`awake`, `frozen`, `paused`, `saved`, `stopped`, and `closed`: of closed sessions, still in memory); `last_launch_refusal` and `last_wake_refusal` within 14 days (`at`, `op`, `cause`, `text`, and `run_id` for a super admin); `day` and `fortnight`, the [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk) summed over the whole hours of the last 24 hours and 14 days (`kind`, `op`, `cause`, `count`, the byte sums, `waited_seconds`, `max_waited_seconds`, `last_at`), and `awake_vm_seconds_day` and `awake_vm_seconds_fortnight`, the time session VMs were awake or frozen over the same hours, summed over the VMs, each absent when zero. `memory_error`, `stall_error` and `disk_error` say why a measurement is missing; for a caller who is not a super admin they, and the `text` of a refusal with cause `unknown`, are a fixed sentence, since the server's error can name a path of the host |
+| `host.list` | none | `{"hosts":[Host]}`; any member. Every [host](security.md#hosts) not removed, oldest first: `id`, `name`, `fingerprint` (SHA256 of its key), `mode` (`joined`, `named`, `on` or `off`), `session_cap`, `release` and `protocol` from its last hello, `link` (`connected`, `unreachable` or `never`; the server holds it in memory) with `link_since`, `round_trip_ms`, `needs_update`, `second_connection_at`, `refusal` and `refusal_at` (why the server last refused a connection made with its key, until the next accepted one), `report` (memory, disk, CPU and VM counts under the names of `MachineReport` in `internal/hostproto/hostpb/host.proto`; absent when older than the grace period) with `report_at`, `joined_at`, and `home_allowed`, whether the caller lets it serve their home. A super admin also gets `workspaces`, the ids of the workspaces it is allowed; for anyone else `report.vm_host_error` is a fixed sentence. A server with no host answers `{"hosts":[]}` |
+| `host.set` | `{"host_id":"...","name":"...","mode":"named"\|"on"\|"off","session_cap":n}`, each but `host_id` optional; super admin only | the `Host`, as `host.list` shows it. A mode never goes back to `joined` |
+| `host.remove` | `{"host_id":"..."}`; super admin only | `{}`. The host's key is refused from then on and its connections are closed |
+| `host.workspace.set` | `{"host_id":"...","workspace_id":"...","allowed":bool}`, all required; super admin only | the `Host` |
+| `host.member.set` | `{"host_id":"...","allowed":bool}`, both required; any member, for their own home | the `Host` |
 | `server.update_status` | `{"refresh":bool}` (optional) | `ServerUpdateStatusResult`; any member. Besides the update state it carries `channel` (`stable`, `beta` or `nightly`), `channel_pending` while a new server has not chosen and follows beta, `server_build`, and `latest_build` and `latest_channel` of the newest release on the channel; `channel_wait` is true while the running build is above it, so the server stays on its build until the channel reaches it. `auto_update` is when the server applies a release by itself: `off`, `idle` or `available` ([install.md](install.md#automatic-updates)); `prompt` is the release an `off` server asks its super admins to apply, and `auto_update_note` is `off` or `dropped` on a server that updated itself before the setting existed, until a super admin chooses. `pending.by_server` marks an update the server scheduled itself and `pending.rule` the setting it applies under, `last.rule` the one the previous update applied under, `waiting.starting` how many sessions have not finished launching, `waiting.retry_at` when an `available` update tries again after a starting session undid an attempt, and `declined` (`{"version","build","hotfix"}`) is the build it no longer schedules by itself. `channel_pointers` maps `nightly`, `beta` and `stable` to `{"version","build","hotfix","published_at"}`, each only for a pointer the last check fetched and verified, so a channel whose pointer stopped moving shows its age; it is display only. Builds and hotfixes are absent for build 0 |
 | `server.auto_update_set` | `{"auto_update":"off"\|"idle"\|"available"}`; super admin only | `{"auto_update":"off","previous":"idle","retired":"v0.9.0-nightly.14"}`. `retired` is the update the server had scheduled itself, cleared because the setting is now `off`; it is not declined, so the next check prompts for it. The call clears `auto_update_note`, and the server takes the release its last check found under the new setting at once, unless scheduling that release is failing, which keeps to its backoff |
 | `server.release_channel_set` | `{"channel":"stable"\|"beta"\|"nightly","dry_run":bool}`; super admin only | `{"channel":"beta","previous":"nightly","saved":bool,"running":{"version","channel","build","hotfix"},"target":{...},"target_error":"...","wait":bool,"retired":"v0.9.0-nightly.14","kept":"v0.9.0-nightly.14","kept_error":"..."}` - what the confirmation states: the running release, the newest on `channel` by its signed pointer (`target`, or `target_error` when it cannot be read) and whether the server would wait on its build. `retired` is the pending update the new channel does not take, which saving retires as failed. `kept` is a pending update the change left in place because its manifest could not be fetched to check it, with the fetch error in `kept_error`; the server still refuses it at its idle moment if the channel does not take it. `dry_run` saves nothing; otherwise the channel is saved and checked at once. It never installs anything ([install.md](install.md#release-channel)) |
@@ -1655,6 +1660,20 @@ A write whose `expected_member_id` is not the caller fails with `-32001`
 caller already keeps for the same `workspace_id`, or for none, fails with
 `-32003` `already remembered as preference <id>`. None of these writes
 anything.
+
+### Export method
+
+`member.export` builds the caller's [portable export](privacy.md#portable-export)
+in memory and returns it. Any member may call it for their own data; a
+connector is refused (`-32001`). Every call is audited with the file's
+SHA-256 as the target.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+
+An unknown section, or a file over 4 MiB, fails with `-32602`; the second
+names the largest section to leave out with `--only`.
 
 ### Session branch and pull request methods
 
@@ -2132,9 +2151,10 @@ SQLite database (including persisted events), bare workspace repositories,
 member homes, managed package/build caches, evidence, and other data-directory contents.
 `snapshot_bytes` is a subset of `worktree_bytes`, never an additional total.
 With `session-runtime vm`, `vm_bytes` holds the VMs' disks under `vm/` and
-their saved memory, and `vm_state_bytes`, the saved memory of sleeping VMs,
-is a subset of it; both are omitted on a server without VM disks. A VM's
-sparse disks count the blocks they hold, and the disks VMs share count once.
+their memory files, and `vm_state_bytes`, the memory files of sleeping VMs
+and of woken ones, which run from theirs, is a subset of it; both are
+omitted on a server without VM disks. A VM's sparse disks count the blocks
+they hold, and the disks VMs share count once.
 The categories are not a promise that their bytes can be reclaimed.
 
 Directory accounting does not follow symlinks. It indexes file identities on
@@ -2665,9 +2685,10 @@ the server snapshot from loading.
   `asset`, so the dashboard can say an update exists, and `cloudfield update
   --check --json` prints the same check for the app's own banner.
   `update.apply` refuses from the configuration, before any lookup, and
-  `cloudfield update` without `--check` refuses likewise, both with `this aether
+  `cloudfield update` without `--check` refuses likewise, with `this aether
   is part of the Android app, which installs its updates; update the Android
-  app instead`: the APK is the update unit, and the sidecar never replaces
+  app instead` and `this cloudfield is part of the Android app, ...`
+  respectively: the APK is the update unit, and the sidecar never replaces
   its own binary.
 - On Android the CLI reads `AETHER_RESOLV_CONF`, a resolv.conf path, only when
   `/etc/resolv.conf` is absent; the app writes the phone's DNS servers there.
