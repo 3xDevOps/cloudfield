@@ -8335,8 +8335,9 @@ Categories:
     sessions`, `Off`, `Only when named`, `On`):
     - **Link**: `Connected` with the round trip, `Unreachable` since when,
       or `Not connected` since the server started; the server's last
-      refusal of the host's key (`refusal`) verbatim; and `Another machine
-      is connected with this host's key` when `second_connection_at` is set.
+      refusal of the host's key (`refusal`) verbatim; and, when
+      `second_connection_at` is set, that another machine connected with
+      the host's key while it was connected and the server closed it.
     - **Release**, with `Needs update` when `needs_update` is set.
     - **Fingerprint** of the host's key, with a copy button. A `joined`
       host says a super admin compares it with the one the join command
@@ -8363,6 +8364,8 @@ Categories:
     - **Remove this machine**, for a super admin, behind a confirmation
       that says what removing does not erase (`host.remove`).
 
+    Not connected to the server, the page says the hosts are as last read.
+    A failed read of an empty list leaves the page hostless.
     On a `joined` host the switch, the cap and the workspaces are disabled
     until a super admin picks a mode. A failed change shows the server's
     error under its control. Under the hosts: `A host runs no sessions in

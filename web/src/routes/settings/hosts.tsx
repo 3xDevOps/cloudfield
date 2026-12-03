@@ -59,9 +59,11 @@ function useChange() {
   return { busy, error, run }
 }
 
-export function Hosts({ hosts, error, client, refresh, patch }: {
+export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
   hosts: Host[] | null
   error: string
+  readAt: string
+  live: boolean
   client: HostsClient
   refresh: () => void
   /** Applies a saved change to the list before the next read; null drops the host. */
@@ -77,6 +79,7 @@ export function Hosts({ hosts, error, client, refresh, patch }: {
           <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
         </Callout>
       )}
+      {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the server, so the hosts below are as read <RelativeTime at={readAt} />.</p>}
       {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
       <p className="text-ui-sm text-muted">{noSessionsYet}</p>
     </>
@@ -131,7 +134,7 @@ function LinkRow({ host: h }: { host: Host }) {
       )}
       {h.second_connection_at && (
         <p role="alert" className="text-ui-sm text-state-failed">
-          Another machine is connected with this host&apos;s key: seen <RelativeTime at={h.second_connection_at} />.
+          Another machine connected with this host&apos;s key <RelativeTime at={h.second_connection_at} />, while this one was connected; this server closed it.
         </p>
       )}
     </SettingRow>
@@ -378,7 +381,7 @@ function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: Hos
           {change.error && <p role="alert" className={failure}>{change.error}</p>}
           <DialogFooter>
             <Button variant="secondary" disabled={change.busy} onClick={() => setAsking(false)}>Cancel</Button>
-            <Button variant="danger" disabled={change.busy} onClick={() => void change.run(() => client.hostRemove(h.id), () => saved(null))}>Remove {h.name}</Button>
+            <Button variant="danger" disabled={change.busy} onClick={() => void change.run(() => client.hostRemove(h.id), () => saved(null))}>Remove machine</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

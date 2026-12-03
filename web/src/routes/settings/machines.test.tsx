@@ -377,7 +377,7 @@ describe('Machines with hosts', () => {
     fireEvent.click(card.getByRole('button', { name: 'Remove' }))
     const remove = within(screen.getByRole('dialog', { name: 'Remove build-box?' }))
     expect(remove.getByText(/Nothing on that machine is erased/)).toBeDefined()
-    fireEvent.click(remove.getByRole('button', { name: 'Remove build-box' }))
+    fireEvent.click(remove.getByRole('button', { name: 'Remove machine' }))
     await act(async () => {})
     expect(client.hostRemove).toHaveBeenCalledWith('host-0123456789')
     expect(screen.queryByRole('region', { name: 'build-box' })).toBeNull()
@@ -417,10 +417,40 @@ describe('Machines with hosts', () => {
     expect(gone.getByText('Needs update')).toBeDefined()
     expect(gone.getByRole('alert').textContent).toBe('host protocol 0 is below this server\'s minimum 1')
     const twin = within(screen.getByRole('region', { name: 'twin-box' }))
-    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine is connected with this host's key: seen /)
+    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this host's key .*; this server closed it\.$/)
     expect(twin.getByText('open /dev/kvm: no such file or directory')).toBeDefined()
     expect(twin.getByText('Round trip 2.4 ms.')).toBeDefined()
     expect(twin.getByRole('meter', { name: 'Memory available on twin-box' }).getAttribute('aria-valuetext')).toBe('48.0 GiB free of 64.0 GiB; kept free 4.0 GiB')
+  })
+
+  test('reading the machine after the hosts keeps an open fingerprint check', async () => {
+    const client = hostsClient([host()])
+    let answer: (r: ServerCapacity) => void = () => {}
+    client.serverCapacity.mockImplementation(() => new Promise<ServerCapacity>((resolve) => { answer = resolve }))
+    await showHosts(client)
+    fireEvent.click(screen.getByRole('radio', { name: 'On' }))
+    expect(screen.getByRole('dialog', { name: 'Is this the machine you joined?' })).toBeDefined()
+    await act(async () => answer(full()))
+    expect(screen.getByText("Memory is under the launch line and the server's memory stall is at its limit.")).toBeDefined()
+    expect(screen.getByRole('dialog', { name: 'Is this the machine you joined?' })).toBeDefined()
+  })
+
+  test('a failed read of an empty host list leaves the page as it was', async () => {
+    const client = hostsClient([])
+    await showHosts(client)
+    client.hostList.mockRejectedValue(new Error('host.list: connection reset'))
+    // A reconnect reads again at once.
+    await act(async () => useStore.setState({ connection: 'offline' }))
+    await act(async () => useStore.setState({ connection: 'live' }))
+    expect(client.hostList).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('heading', { name: "The server's machine" })).toBeDefined()
+  })
+
+  test('says the hosts are as last read when the server is not connected', async () => {
+    await showHosts(hostsClient([host({ mode: 'on' })]))
+    await act(async () => useStore.setState({ connection: 'offline' }))
+    expect(screen.getByRole('status').textContent).toMatch(/^Not connected to the server, so the hosts below are as read /)
+    expect(screen.getByRole('region', { name: 'build-box' })).toBeDefined()
   })
 
   test('a refused change shows the server’s error', async () => {

@@ -105,7 +105,8 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   // With no host, nor a failed read of them, the page is the one machine it always was. A server without hosts
   // answers method not found, also when the gateway lists every method.
   const unknown = hosts.error.includes('method not found')
-  const listed = hosting !== null && !unknown && ((hosts.result?.length ?? 0) > 0 || hosts.error !== '')
+  // A failed read after an empty list keeps the page hostless; one before any list shows the error.
+  const listed = hosting !== null && !unknown && ((hosts.result?.length ?? 0) > 0 || (hosts.error !== '' && hosts.result === null))
   const title = listed ? 'This server (primary)' : "The server's machine"
   const hostList = listed && hosting && (
     <Hosts
@@ -113,6 +114,8 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
       error={hosts.error}
       client={hosting}
       refresh={hosts.refresh}
+      readAt={hosts.readAt}
+      live={hosts.live}
       patch={(id, change) => hosts.setResult((list) => list && (change ? list.map((h) => (h.id === id ? { ...h, ...change } : h)) : list.filter((h) => h.id !== id)))}
     />
   )
@@ -121,53 +124,60 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
       <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
     </Callout>
   )
-  if (!result) {
-    return (
-      <>
-        <SettingsSection title={title} id="machine">
-          <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
-        </SettingsSection>
-        {hostList}
-      </>
-    )
-  }
-  return <Machine title={title} hosts={hostList} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
+  // One fragment in every state, so the hosts keep their place, and an open dialog or a draft, when the machine is read.
+  return (
+    <>
+      {result
+        ? <Machine title={title} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
+        : (
+            <SettingsSection title={title} id="machine">
+              <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
+            </SettingsSection>
+          )}
+      {hostList}
+      {result && <History r={result} />}
+    </>
+  )
 }
 
-function Machine({ title, hosts, result: r, readAt, failed, reading, refresh, live }: { title: string; hosts: ReactNode; result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {
+function Machine({ title, result: r, readAt, failed, reading, refresh, live }: { title: string; result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {
   const refused = refusalNow(r)
   // stall_error joins the server's own read, whose failure refuses a launch, with the host's, which does not.
   const unknown = refused === null && r.stall_error !== undefined && r.stall_error !== '' && r.server_stall === undefined
   return (
-    <>
-      <SettingsSection title={title} id="machine">
-        <SettingRow
-          label="Can a session launch now?"
-          help={live
-            ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs: starts under way need more, and the server can free room for one.</>
-            : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
-          control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
-        >
-          <p className="flex items-start gap-2 text-ui">
-            {unknown ? <Badge>Not known</Badge> : refused === null ? <Badge tone="done">Fits</Badge> : <Badge tone="failed">Refused</Badge>}
-            <span className="min-w-0 flex-1">
-              {unknown ? 'A memory stall could not be read. If it is the server\u2019s own, every launch is refused; the error is below.' : refused ?? fits(r)}
-            </span>
-          </p>
-          {failed}
+    <SettingsSection title={title} id="machine">
+      <SettingRow
+        label="Can a session launch now?"
+        help={live
+          ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs: starts under way need more, and the server can free room for one.</>
+          : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
+        control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
+      >
+        <p className="flex items-start gap-2 text-ui">
+          {unknown ? <Badge>Not known</Badge> : refused === null ? <Badge tone="done">Fits</Badge> : <Badge tone="failed">Refused</Badge>}
+          <span className="min-w-0 flex-1">
+            {unknown ? 'A memory stall could not be read. If it is the server\u2019s own, every launch is refused; the error is below.' : refused ?? fits(r)}
+          </span>
+        </p>
+        {failed}
+      </SettingRow>
+      <MemoryRow r={r} />
+      <StallRow r={r} />
+      {r.disk_unchecked && <SettingRow label="Disk" help={<>Not checked: the server was started with <Code className="whitespace-nowrap">--min-free-disk</Code> negative, so no launch is refused for disk.</>} />}
+      {r.disk_error && (
+        <SettingRow label={r.disk_unchecked ? 'Container or VM runtime' : 'Disk and runtime'} help={r.disk_unchecked ? 'Could not be asked, so a launch is refused:' : 'A disk could not be measured or the container or VM runtime could not be asked, so a launch is refused:'} control={<Badge tone="failed">Launch refused</Badge>}>
+          <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.disk_error}</p>
         </SettingRow>
-        <MemoryRow r={r} />
-        <StallRow r={r} />
-        {r.disk_unchecked && <SettingRow label="Disk" help={<>Not checked: the server was started with <Code className="whitespace-nowrap">--min-free-disk</Code> negative, so no launch is refused for disk.</>} />}
-        {r.disk_error && (
-          <SettingRow label={r.disk_unchecked ? 'Container or VM runtime' : 'Disk and runtime'} help={r.disk_unchecked ? 'Could not be asked, so a launch is refused:' : 'A disk could not be measured or the container or VM runtime could not be asked, so a launch is refused:'} control={<Badge tone="failed">Launch refused</Badge>}>
-            <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.disk_error}</p>
-          </SettingRow>
-        )}
-        {r.disks.map((d) => <DiskRow key={d.name} disk={d} need={r.start_disk_bytes} />)}
-        <VMsRow vms={r.vms} />
-      </SettingsSection>
-      {hosts}
+      )}
+      {r.disks.map((d) => <DiskRow key={d.name} disk={d} need={r.start_disk_bytes} />)}
+      <VMsRow vms={r.vms} />
+    </SettingsSection>
+  )
+}
+
+function History({ r }: { r: ServerCapacity }) {
+  return (
+    <>
       <SettingsSection title="Last refusals">
         <RefusalRow what="launch" refusal={r.last_launch_refusal} />
         <RefusalRow what="wake" refusal={r.last_wake_refusal} />

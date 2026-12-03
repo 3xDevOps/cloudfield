@@ -91,7 +91,7 @@ test('a super admin turns a joined host on after comparing its fingerprint, sets
   await card(page).getByRole('button', { name: 'Remove' }).click()
   const remove = page.getByRole('dialog', { name: 'Remove build-box?' })
   await expect(remove.getByText(/Nothing on that machine is erased/)).toBeVisible()
-  await remove.getByRole('button', { name: 'Remove build-box' }).click()
+  await remove.getByRole('button', { name: 'Remove machine' }).click()
   await expect(card(page)).toHaveCount(0)
   await expect(page.getByRole('heading', { name: "The server's machine" })).toBeVisible()
 
