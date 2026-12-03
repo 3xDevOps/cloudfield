@@ -43,9 +43,9 @@ was read.
    data it carries allows and that has the most room, and stays there. A
    launch that fits nowhere for now waits in a queue in the primary's
    database; it is not refused.
-4. A host that loses its link for longer than a grace period fences its
-   VMs' network at once and freezes them, as soon as no engine operation
-   is running, until the link is back, and Cloudfield never starts a second copy
+4. A host that loses its link for longer than a grace period freezes its
+   VMs until the link is back (while an engine operation runs, it cuts
+   their network instead and freezes them when the operation ends), and Cloudfield never starts a second copy
    of a session by itself. Work on a host pauses when the primary is down
    for longer than that.
 5. No job queue product. Ship the single-machine half first (a waiting
@@ -456,10 +456,11 @@ scheduler look at the VM's state and may drop its saved memory
   outlives its timer kills the VM, and the wake then drops the saved
   memory and starts from disk (`internal/runtime/vm/save.go:330-343`,
   `internal/scheduler/sleep_vm.go:261-295`), and the engine's boot and
-  restore timers (90 s and 60 s) keep counting in a frozen group. So a
-  host that loses the primary fences the VMs' network at once and
-  freezes the group when no engine operation is running, a wait bounded
-  by the operation's own timer; this leaves the engine's timers as they
+  restore timers (90 s and 60 s) keep counting in a frozen group. So
+  when the grace period ends while an engine operation runs, the host
+  cuts the VMs' network at once and freezes the group when the operation
+  ends, a wait bounded by the operation's own timer; with no operation
+  running it freezes at once. This leaves the engine's timers as they
   are, and the spike
   did not build a freeze that outlasts an operation (spike, Not shown).
 - A host agent that died in the middle of a call finds it written down
@@ -980,8 +981,8 @@ primary's host key.
 
 Three rules.
 
-**A host with no link fences, then freezes its VMs.** It cuts their
-network at once and freezes them when no engine operation is running
+**A host with no link freezes its VMs.** While an engine operation runs
+it cuts their network instead and freezes them when the operation ends
 ([Calls to a host](#calls-to-a-host)). Not each VM: the group that holds
 them all. A cgroup that is frozen freezes "all descendant cgroups", and "if
 any of ancestor cgroups is frozen, the cgroup will remain frozen"
@@ -1082,8 +1083,9 @@ stateDiagram-v2
     [*] --> frozen: host serve starts with the group frozen
     connected --> grace: no answer to a heartbeat
     grace --> reattaching: the link returns within the grace period
-    grace --> fenced: the grace period passes, the VMs' network is cut
-    fenced --> frozen: no engine operation is running, the group is frozen
+    grace --> frozen: the grace period passes, the group is frozen
+    grace --> fenced: an engine operation is running, or the freeze is not confirmed
+    fenced --> frozen: the operation ended
     fenced --> reattaching: the link returns
     frozen --> reattaching: the link returns
     reattaching --> connected: List, VMs to hold or end handled, egress lists, Group thaw, sessions attached again
@@ -1106,7 +1108,7 @@ never reaches these states.
 | What happens | What is lost | What recovers by itself | What a person does |
 | --- | --- | --- | --- |
 | The link drops for less than the grace period (30 s proposed) | In-flight calls end as *unavailable* and are retried | Streams reattach | Nothing |
-| The link is down longer | Time; requests in flight inside the VMs | The host fences the VMs' network, then freezes the group. Reattaching thaws it | Nothing |
+| The link is down longer | Time; requests in flight inside the VMs | The host freezes the group, or cuts the VMs' network until a running engine operation ends and then freezes it. Reattaching thaws it | Nothing |
 | The primary restarts or updates | A restart shorter than the grace period: nothing; the VMs ran that long with no supervisor. Longer: the same as a link drop, on every host at once | As above, per host | Nothing |
 | The primary's machine dies | Control of everything, until it is back | Hosts stay frozen | Restore the primary from its backup ([install.md](../install.md#what-lives-in-the-data-directory)). It is a single point of failure, as the server is today |
 | The primary is restored from an older backup | Sessions newer than the backup are unknown to it. Hosts removed since the backup are known to it again | Nothing is deleted: a VM the primary does not know is held and listed | An admin decides per VM, and removes again any host removed since the backup. The old primary must be off before the restored one is started |
@@ -1120,12 +1122,12 @@ never reaches these states.
 - One scheduler issues every `create`, with a generation written first.
 - A placement is never rewritten. A session's disks exist on one machine.
 - Cloudfield never starts a second copy by itself.
-- A host without the primary fences, then freezes its VMs after the
-  grace period. A timer in systemd that the host agent pushes back while the link is up
+- A host without the primary freezes its VMs after the grace period,
+  or when a running engine operation ends. A timer in systemd that the host agent pushes back while the link is up
   does the freeze, so it happens when the agent is the part that died; a
   VM lives in its own unit and outlives the agent
   (`internal/runtime/vm/unit.go:20-21`). The timer then checks the
-  group's `frozen` event. If it cannot confirm the freeze it cuts the
+  group's `frozen` event. If it cannot confirm the freeze within 5 s it cuts the
   VMs' network at the host firewall and keeps trying, which bounds what a
   running copy can reach without ending its processes.
 
@@ -1444,9 +1446,10 @@ delegated them: each as recommended.
    cut to examine is a host that supervises its own sessions.
    **Decided: yes.** A host freezes its VMs when it loses the primary, and
    on a primary restart, if the spike passes.
-   **Changed after the spike; awaiting the owner's confirmation:** the host
-   fences its VMs' network at once and freezes the group when no engine
-   operation is running, since the engine's boot and restore timers keep
+   **Changed after the spike; awaiting the owner's confirmation:** while
+   an engine operation is running when the grace period ends, the host
+   cuts its VMs' network at once and freezes the group when the operation
+   ends, since the engine's boot and restore timers keep
    counting in a frozen group ([Calls to a host](#calls-to-a-host)).
 2. **One home served from the primary, or a home and a sign-in per
    machine?** Recommended: one home, for machines the team trusts as much
