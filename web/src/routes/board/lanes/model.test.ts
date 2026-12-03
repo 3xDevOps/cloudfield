@@ -4,7 +4,7 @@ import { agoLabel, tickStep, ticks, widerWindow, windowSpan } from '@/routes/boa
 import { laneEdges, mailOf, type LaneEdge } from '@/routes/board/lanes/edges'
 import { addLiveMail, liveMailCap, liveShapes, type Arrival } from '@/routes/board/lanes/live-mail'
 import { bundleWords, conversationWords, conversationsByLane, mailMarks } from '@/routes/board/lanes/mail'
-import { buildLanes, layoutLanes, fineMetrics, type LanesInput, type FamilyLane, type RunLane } from '@/routes/board/lanes/model'
+import { buildLanes, layoutLanes, fineMetrics, type LanesInput, type FamilyLane, type RunLane, type SummaryLane } from '@/routes/board/lanes/model'
 import { runSegments, segmentTone, statusChanges, strongest } from '@/routes/board/lanes/segments'
 import { mapRuns } from '@/routes/board/selectors'
 import { toRecord } from '@/store/runs'
@@ -49,6 +49,7 @@ function input(ctx: StateContext, over: Partial<LanesInput> = {}): LanesInput {
     agents: {},
     canShowAgents: () => false,
     archived: false,
+    hideFinished: false,
     unread: { rows: 0, mine: 0 },
     ...over,
   }
@@ -136,7 +137,7 @@ describe('buildLanes', () => {
     ])
     const { lanes, inWindow, drawn } = buildLanes(input(ctx))
     expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'section' || l.kind === 'summary' ? l.label : l.kind))).toEqual([
-      'Working', 'w2', 'w1', 'Finished', '2 finished · 1 failed',
+      'Working', 'w2', 'w1', 'Finished', '1 finished · 1 failed',
     ])
     expect(inWindow).toBe(4)
     expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, beforeAtLeast: false, open: false })
@@ -157,7 +158,7 @@ describe('buildLanes', () => {
     expect(sections('owner')).toMatchObject([{ before: 291 + 400, beforeAtLeast: true }])
   })
 
-  it('groups a run with its child runs as a family, open while live and folded on request', () => {
+  it('groups a run with its child runs as a family, open while live with its finished ones folded, and folded on request', () => {
     const ctx = ctxOf([
       run({ id: 'parent', task: 'parent work', created_at: at(5), started_at: at(5) }),
       run({ id: 'c1', parent_run_id: 'parent', task: 'first', created_at: at(10), started_at: at(10) }),
@@ -166,9 +167,12 @@ describe('buildLanes', () => {
     ])
     const { lanes } = buildLanes(input(ctx))
     expect(lanes.map((l) => l.kind === 'section' ? l.label : l.kind === 'run' ? [l.card.run.id, l.level] : l.kind)).toEqual([
-      'Needs you', 'family', ['parent', 3], ['c1', 3], ['c2', 3], ['g1', 3],
+      'Needs you', 'family', ['parent', 3], ['c1', 3], ['g1', 3], 'summary',
     ])
     const header = lanes.find((l): l is FamilyLane => l.kind === 'family')!
+    expect(lanes.at(-1)).toMatchObject({ key: `${header.key}:finished`, label: '1 finished', open: false, level: 3, parentKey: header.key })
+    const unfolded = buildLanes(input(ctx, { open: new Map([[`${header.key}:finished`, true]]) })).lanes
+    expect(unfolded.slice(-2).map((l) => (l.kind === 'run' ? [l.card.run.id, l.level, l.parentKey] : l.kind === 'summary' ? [l.kind, l.open] : l.kind))).toEqual([['summary', true], ['c2', 4, `${header.key}:finished`]])
     expect(header).toMatchObject({ open: true, parentID: 'parent', detail: '3 subsessions · 1 needs you · 1 working · 1 finished' })
     const folded = buildLanes(input(ctx, { open: new Map([[header.key, false]]) })).lanes
     expect(folded.filter((l) => l.kind === 'run').map((l) => (l as RunLane).card.run.id)).toEqual(['g1'])
@@ -250,6 +254,70 @@ describe('buildLanes', () => {
     ])
     const { lanes } = buildLanes(input(ctx, { group: 'owner' }))
     expect(lanes.filter((l) => l.kind === 'section').map((l) => l.kind === 'section' && l.label)).toEqual([`${alice.display_name} (you)`, bob.display_name])
+  })
+
+  it('folds each owner\'s finished sessions into one lane, and a folded owner still lists who needs you', () => {
+    const ctx = ctxOf([
+      run({ id: 'a', member_id: alice.id, created_at: at(20) }),
+      run({ id: 'ask', member_id: alice.id, status: 'needs-attention', state: 'needs-you', created_at: at(25), started_at: at(25) }),
+      run({ id: 'd1', member_id: alice.id, status: 'merged', state: undefined, created_at: at(10), finished_at: at(30) }),
+      run({ id: 'd2', member_id: alice.id, status: 'failed', state: undefined, created_at: at(12), finished_at: at(15) }),
+    ])
+    const key = 'section:' + alice.id
+    const { lanes, drawn } = buildLanes(input(ctx, { group: 'owner' }))
+    expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'summary' ? l.label : l.kind))).toEqual(['section', 'ask', 'a', '1 finished · 1 failed'])
+    expect(drawn.get('d1')).toBe(`${key}:finished`)
+    const open = buildLanes(input(ctx, { group: 'owner', open: new Map([[`${key}:finished`, true]]) })).lanes
+    expect(open.filter((l): l is RunLane => l.kind === 'run' && l.parentKey === `${key}:finished`).map((l) => [l.card.run.id, l.level])).toEqual([['d2', 3], ['d1', 3]])
+    const folded = buildLanes(input(ctx, { group: 'owner', open: new Map([[key, false]]) })).lanes
+    expect(folded.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'ask'])
+  })
+
+  it('leaves finished sessions out when they are hidden, and counts only what a wider window would bring back', () => {
+    const ctx = ctxOf([
+      run({ id: 'parent', task: 'parent work', created_at: at(5), started_at: at(5) }),
+      run({ id: 'c1', parent_run_id: 'parent', task: 'first', created_at: at(10), started_at: at(10) }),
+      run({ id: 'c2', parent_run_id: 'parent', task: 'second', status: 'completed', state: undefined, created_at: at(12), finished_at: at(20) }),
+      run({ id: 'c3', parent_run_id: 'parent', task: 'third', status: 'completed', state: undefined, created_at: at(-50), finished_at: at(-40) }),
+      run({ id: 'done', status: 'merged', state: undefined, created_at: at(10), finished_at: at(20) }),
+      run({ id: 'review', status: 'completed', state: undefined, review: 'ready', created_at: at(-50), finished_at: at(-40) }),
+    ])
+    ctx.runs.parent = { ...ctx.runs.parent, subsessionsLeft: { finished: 7, failed: 0, read: false } }
+    const model = buildLanes(input(ctx, { hideFinished: true, unread: { rows: 30, mine: 30 } }))
+    expect(model.lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'section' ? [l.label, l.before] : l.kind))).toEqual([
+      ['Finished: review', 1], ['Working', 0], 'family', 'parent', 'c1',
+    ])
+    expect(model.hidden).toBe(2)
+    expect(model.inWindow).toBe(2)
+  })
+
+  it('lists a live family\'s ended parent as itself when no subsession reaches the window', () => {
+    const ctx = ctxOf([
+      run({ id: 'parent', status: 'completed', state: undefined, created_at: at(0), started_at: at(0), finished_at: at(30) }),
+      run({ id: 'c1', parent_run_id: 'parent', created_at: at(20), started_at: at(20) }),
+    ])
+    const window = { start: t0 - 10 * min, end: t0 + 10 * min }
+    expect(buildLanes(input(ctx, { window })).lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind))).toEqual(['section', 'parent'])
+    expect(buildLanes(input(ctx, { window, hideFinished: true }))).toMatchObject({ lanes: [], hidden: 1, inWindow: 0 })
+  })
+
+  it('draws reported subsessions on a family\'s finished strip, below Done', () => {
+    const family = [
+      run({ id: 'parent', created_at: at(0), started_at: at(0) }),
+      run({ id: 'c1', parent_run_id: 'parent', state: 'finished', review: 'ready', created_at: at(10), started_at: at(10) }),
+    ]
+    const ctx = ctxOf(family)
+    const summary = buildLanes(input(ctx)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
+    expect(summary.label).toBe('1 finished')
+    expect(summary.strip.map((s) => s.tone)).toEqual(['held'])
+    const sibling = ctxOf([
+      ...family,
+      run({ id: 'c2', parent_run_id: 'parent', status: 'completed', state: undefined, created_at: at(20), started_at: at(20), finished_at: at(30) }),
+    ])
+    const both = buildLanes(input(sibling)).lanes.find((l): l is SummaryLane => l.kind === 'summary')!
+    expect(both.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
+    const folded = buildLanes(input(sibling, { open: new Map([['family:run:' + workspace.id + ':parent', false]]) })).lanes.find((l): l is FamilyLane => l.kind === 'family')!
+    expect(folded.strip.map((s) => s.tone)).toEqual(['held', 'done', 'held'])
   })
 
   it('lays lanes out from fixed heights', () => {

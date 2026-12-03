@@ -260,7 +260,12 @@ export const LaneRow = memo(function LaneRow({ lane, top, height, g, now, tree, 
       break
     }
     case 'summary':
-      label = <span className="min-w-0 truncate text-ui-sm text-muted">{lane.label}</span>
+      label = (
+        <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+          <Chevron open={lane.open} />
+          <span className="min-w-0 truncate">{lane.label}</span>
+        </span>
+      )
       track = <Strip strip={lane.strip} g={g} height={8} />
       break
     case 'family':

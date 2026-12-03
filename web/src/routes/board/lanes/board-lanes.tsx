@@ -93,6 +93,8 @@ function WindowControl({ value, custom, onChange }: { value: LaneWindow; custom:
   )
 }
 
+const needsKey = 'section:needs-you'
+
 export function BoardLanes({ agentNames }: { agentNames: Record<string, string> }) {
   const workspace = useStore((s) => s.activeWorkspace)
   const workspaceName = useStore((s) => s.workspaces[s.activeWorkspace]?.name ?? s.activeWorkspace)
@@ -104,7 +106,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const dead = useStore((s) => s.streamDead)
   const prefs = useStore(useShallow((s) => ({ window: s.laneWindow, group: s.laneGroup, hidden: s.laneHidden })))
-  const { setLaneWindow, setLaneGroup, setLaneHidden } = useStore.getState()
+  const { setLaneWindow, setLaneGroup, setLaneHidden, setLaneOpen, setLaneFinishedHidden } = useStore.getState()
   const overlaps = useStore((s) => s.overlaps)
   const ctx = useStateContext()
   const scope = allWorkspaces ? '' : workspace
@@ -113,6 +115,10 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   useEffect(() => { setShowArchived(false) }, [scope])
   const archivedCount = archivedCards.length + useOlderRuns(scope, true, showArchived).left
   useEffect(() => { if (!archivedCount) setShowArchived(false) }, [archivedCount])
+  const laneScope = useStore((s) => s.laneScopes[scope])
+  const finishedHidden = laneScope?.finishedHidden === true
+  // Archived lists only finished sessions, so asking for it shows them.
+  const hideFinished = finishedHidden && !showArchived
   const visible = useMemo(
     () => (showArchived ? [...cards.filter((card) => card.group !== 'finished'), ...archivedCards] : cards),
     [showArchived, cards, archivedCards],
@@ -149,7 +155,13 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   useEffect(() => { if (!history.loading) setMore(false) }, [history.loading])
   const loadingMore = more && history.loading
   const { agents, toggle: toggleAgents, retry: retryAgents } = useLaneAgents()
-  const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  // Needs you is folded for this visit only: a remembered fold would hide the next session to need you.
+  const [needsOpen, setNeedsOpen] = useState<boolean>()
+  const open = useMemo(() => {
+    const out = new Map(Object.entries(laneScope?.open ?? {}))
+    if (needsOpen !== undefined) out.set(needsKey, needsOpen)
+    return out
+  }, [laneScope?.open, needsOpen])
 
   const changes = useMemo(() => statusChanges(history.events), [history.events])
   const floor = useCallback((id: string) => {
@@ -182,10 +194,11 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
       agents,
       canShowAgents,
       archived: showArchived,
+      hideFinished,
       unread,
     }), previousModel.current)
     return previousModel.current
-  }, [visible, ctx, changes, floor, timeWindow, now, prefs.group, open, agents, showArchived, unread])
+  }, [visible, ctx, changes, floor, timeWindow, now, prefs.group, open, agents, showArchived, hideFinished, unread])
   const g = useMemo(() => ({ window: timeWindow, width, labelWidth, compact, metrics }), [timeWindow, width, labelWidth, compact, metrics])
 
   const hidden = useMemo(() => new Set<LaneEdgeKind>(prefs.hidden), [prefs.hidden])
@@ -238,8 +251,17 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
       <>
         {model.inWindow === 0 && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3 text-ui-sm text-muted">
-            <p>Nothing ran in {windowWord}.</p>
-            {wider && <Button variant="link" size="sm" onClick={() => choose(wider)}>Show {wider}</Button>}
+            {model.hidden > 0 ? (
+              <>
+                <p>Only finished sessions ran in {windowWord}.</p>
+                <Button variant="link" size="sm" onClick={() => setLaneFinishedHidden(scope, false)}>Show finished</Button>
+              </>
+            ) : (
+              <>
+                <p>Nothing ran in {windowWord}.</p>
+                {wider && <Button variant="link" size="sm" onClick={() => choose(wider)}>Show {wider}</Button>}
+              </>
+            )}
           </div>
         )}
         <LanesView
@@ -252,7 +274,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
           agentNames={agentNames}
           widen={wider}
           onWiden={() => wider && choose(wider)}
-          onToggle={(key, value) => setOpen((current) => new Map(current).set(key, value))}
+          onToggle={(key, value) => (key === needsKey ? setNeedsOpen(value) : setLaneOpen(scope, key, value))}
           onAgents={toggleAgents}
           onRetryAgents={(runID) => void retryAgents(runID)}
           canShowAgents={(lane: RunLane) => canShowAgents(lane.card)}
@@ -274,7 +296,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
     )
   }
 
-  const filtersOn = Number(allWorkspaces && workspace !== '') + Number(mineOnly) + Number(showArchived) + prefs.hidden.length + Number(prefs.group === 'owner')
+  const filtersOn = Number(allWorkspaces && workspace !== '') + Number(mineOnly) + Number(showArchived) + prefs.hidden.length + Number(prefs.group === 'owner') + Number(hideFinished)
   const scopeControl = (
     <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>
       <SelectTrigger id="lanes-scope" aria-label={compact ? undefined : 'Lanes workspace scope'} className={compact ? 'w-full' : 'w-40'}><SelectValue /></SelectTrigger>
@@ -309,6 +331,12 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
       </MenuContent>
     </Menu>
   )
+  const finishedControl = (
+    <div className="flex items-center gap-2">
+      <Switch id="lanes-finished" checked={!hideFinished} disabled={showArchived} onCheckedChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
+      <Label htmlFor="lanes-finished" className="text-ui-sm">Show finished</Label>
+    </div>
+  )
   const groupControl = (
     <Select value={prefs.group} onValueChange={(value) => setLaneGroup(value === 'owner' ? 'owner' : 'status')}>
       <SelectTrigger id="lanes-group" aria-label={compact ? undefined : 'Group lanes by'} className={compact ? 'w-full' : 'w-28'}><SelectValue /></SelectTrigger>
@@ -329,6 +357,8 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
             <PhoneFilters
               filtersOn={filtersOn}
               onReset={() => {
+                setLaneFinishedHidden(scope, false)
+                setLaneFinishedHidden(workspace, false)
                 setAllWorkspaces(false)
                 setMineOnly(false)
                 setShowArchived(false)
@@ -353,6 +383,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
               )}
               <fieldset className="flex flex-col gap-1">
                 <legend className="mb-1 text-ui-sm text-muted">Show</legend>
+                <SwitchRow id="lanes-finished" label="Finished sessions" checked={!hideFinished} disabled={showArchived} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
                 {laneEdgeKinds.map((kind) => (
                   <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-2 text-ui">
                     <Checkbox checked={!hidden.has(kind)} onCheckedChange={(checked) => setLaneHidden(checked === true ? prefs.hidden.filter((k) => k !== kind) : [...prefs.hidden, kind])} />
@@ -370,6 +401,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
             <WindowControl value={preset} custom={custom !== null} onChange={choose} />
             {showControl}
             {groupControl}
+            {finishedControl}
             <Legend />
           </>
         )}
@@ -403,11 +435,11 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   )
 }
 
-function SwitchRow({ id, label, checked, onChange }: { id: string; label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+function SwitchRow({ id, label, checked, disabled, onChange }: { id: string; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-3">
       <Label htmlFor={id}>{label}</Label>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   )
 }

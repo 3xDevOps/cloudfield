@@ -30,6 +30,13 @@ export function historyBudgetFor(span: number): number {
 }
 
 const arrivalsKept = 64
+const foldsKept = 200
+
+/** One scope's Lanes choices: disclosures by lane key, and whether finished sessions are hidden. */
+export interface LaneScope {
+  open: Record<string, boolean>
+  finishedHidden?: true
+}
 
 /** One workspace's history, read backward from the log head. */
 export interface LaneHistory {
@@ -59,6 +66,8 @@ export interface LanesSlice {
   laneHidden: LaneEdgeKind[]
   /** The phone's Sessions tab shows lanes instead of the list. */
   sessionsLanes: boolean
+  /** By scope: a workspace id, or '' for All workspaces. */
+  laneScopes: Record<string, LaneScope>
   holdLanes: () => () => void
   /** Raises the budget to `budget`; it never falls while a view holds history. */
   raiseLaneBudget: (budget: number) => void
@@ -68,6 +77,8 @@ export interface LanesSlice {
   setLaneGroup: (group: LaneGroup) => void
   setLaneHidden: (hidden: LaneEdgeKind[]) => void
   setSessionsLanes: (lanes: boolean) => void
+  setLaneOpen: (scope: string, key: string, open: boolean) => void
+  setLaneFinishedHidden: (scope: string, hidden: boolean) => void
 }
 
 export const emptyLaneHistory: LaneHistory = { events: [], floor: Infinity, loading: false, error: null, capped: false }
@@ -78,6 +89,18 @@ export function normalizeLaneWindow(value: unknown): LaneWindow | null {
 
 export function normalizeLaneHidden(value: unknown): LaneEdgeKind[] {
   return Array.isArray(value) ? laneEdgeKinds.filter((kind) => value.includes(kind)) : []
+}
+
+export function normalizeLaneScopes(value: unknown): Record<string, LaneScope> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const scopes: [string, LaneScope][] = []
+  for (const [scope, candidate] of Object.entries(value)) {
+    if (!candidate || typeof candidate !== 'object') continue
+    const { open, finishedHidden } = candidate as { open?: unknown; finishedHidden?: unknown }
+    const folds = open && typeof open === 'object' ? Object.entries(open).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean') : []
+    scopes.push([scope, { open: Object.fromEntries(folds), ...(finishedHidden === true && { finishedHidden: true as const }) }])
+  }
+  return Object.fromEntries(scopes)
 }
 
 function merged(events: Event[], more: Event[]): Event[] {
@@ -95,6 +118,7 @@ export const createLanesSlice: SliceCreator<LanesSlice> = (set, get) => ({
   laneGroup: 'status',
   laneHidden: [],
   sessionsLanes: false,
+  laneScopes: {},
   // The last view to leave drops the history: nothing appends to it unheld.
   holdLanes: () => {
     set((s) => ({ laneViews: s.laneViews + 1 }))
@@ -131,4 +155,18 @@ export const createLanesSlice: SliceCreator<LanesSlice> = (set, get) => ({
   setLaneGroup: (laneGroup) => set({ laneGroup }),
   setLaneHidden: (laneHidden) => set({ laneHidden }),
   setSessionsLanes: (sessionsLanes) => set({ sessionsLanes }),
+  // Section keys are few and stay; other keys name sessions that come and go, so only the latest are kept.
+  setLaneOpen: (scope, key, open) =>
+    set((s) => {
+      const current = s.laneScopes[scope] ?? { open: {} }
+      const others = Object.entries(current.open).filter(([k]) => k !== key)
+      const sections = others.filter(([k]) => k.startsWith('section:'))
+      const sessions = others.filter(([k]) => !k.startsWith('section:')).slice(1 - foldsKept)
+      return { laneScopes: { ...s.laneScopes, [scope]: { ...current, open: Object.fromEntries([...sections, ...sessions, [key, open]]) } } }
+    }),
+  setLaneFinishedHidden: (scope, hidden) =>
+    set((s) => {
+      const open = s.laneScopes[scope]?.open ?? {}
+      return { laneScopes: { ...s.laneScopes, [scope]: { open, ...(hidden && { finishedHidden: true as const }) } } }
+    }),
 })

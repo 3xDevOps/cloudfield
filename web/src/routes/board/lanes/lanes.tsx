@@ -84,8 +84,7 @@ function treeLabel(lane: Lane, now: number): string {
 }
 
 function expandedOf(lane: Lane): boolean | undefined {
-  if (lane.kind === 'section' || lane.kind === 'family') return lane.open
-  if (lane.kind === 'summary') return false
+  if (lane.kind === 'section' || lane.kind === 'family' || lane.kind === 'summary') return lane.open
   if (lane.kind === 'run') return lane.agentsOpen
   return undefined
 }
@@ -450,7 +449,7 @@ export function LanesView(props: LanesViewProps) {
 
   const toggle = (lane: Lane, open: boolean) => {
     if (lane.kind === 'section' || lane.kind === 'family') props.onToggle(lane.key, open)
-    else if (lane.kind === 'summary') props.onToggle(lane.parentKey!, true)
+    else if (lane.kind === 'summary') props.onToggle(lane.fold, open)
     else if (lane.kind === 'run' && (lane.agentsOpen !== undefined || props.canShowAgents(lane))) props.onAgents(lane.card.run.id, open)
   }
 
@@ -459,7 +458,7 @@ export function LanesView(props: LanesViewProps) {
     switch (lane.kind) {
       case 'section':
       case 'summary':
-        toggle(lane, lane.kind === 'summary' || !lane.open)
+        toggle(lane, !lane.open)
         break
       case 'family':
         if (chevron || x === undefined) toggle(lane, !lane.open)
@@ -549,7 +548,7 @@ export function LanesView(props: LanesViewProps) {
         else if (expanded) moveTo(index + 1)
         break
       case 'ArrowLeft':
-        if (expanded && lane.kind !== 'summary') toggle(lane, false)
+        if (expanded) toggle(lane, false)
         else if (lane.parentKey) moveTo(model.lanes.findIndex((item) => item.key === lane.parentKey))
         break
       case 'Enter':
