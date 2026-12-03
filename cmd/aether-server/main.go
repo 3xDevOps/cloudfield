@@ -349,7 +349,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.webPort = fs.Int("web-port", 0,
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
 	o.standardImage = fs.String("standard-image", server.DefaultStandardImage,
-		"published standard environment image recommended at workspace creation")
+		"standard environment image: what environments and sessions start from until a member saves their own")
 	browserImage := envname.Getenv("AETHER_BROWSER_IMAGE")
 	if browserImage == "" {
 		browserImage = server.DefaultBrowserImage

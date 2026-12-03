@@ -241,8 +241,10 @@ Cloudfield does not fall back to the standard image silently. Run `cloudfield en
 
 A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
 and run yourself. It is how your environment moves to a newer standard image
-or to another server, where a saved image cannot follow. Cloudfield never runs
-it.
+or to another Cloudfield server, where a saved image cannot follow (a server
+moved to hardware of the same CPU architecture can carry it:
+[install.md](install.md#what-lives-in-the-data-directory)). Cloudfield never
+runs it.
 
 Draft one from what your environment holds:
 
@@ -715,7 +717,8 @@ marked **secret**.
 An admin edits both under **Environment** on the workspace's settings page
 (workspace switcher → **Workspace settings**, or the workspace's **Settings**
 in **Manage workspaces**), or with `cloudfield workspace env`. Every
-member can read the script, the variable names and the non-secret values.
+member who reaches the workspace can read the script, the variable names and
+the non-secret values.
 
 A change applies to sessions launched afterwards. An existing container keeps its
 variables and never reruns the script, so pausing, reopening or switching the

@@ -398,7 +398,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	wantCalls := []string{
 		"auth status --hostname github.com --json hosts",
 		"auth setup-git --hostname github.com",
-		"ssh-key add .ssh/aether_signing.pub --type signing --title aether " + string(member.ID),
+		"ssh-key add .ssh/aether_signing.pub --type signing --title cloudfield " + string(member.ID),
 		"ssh-key list",
 	}
 	// Every probe and every connect asks the version first; what this
