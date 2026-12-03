@@ -802,10 +802,17 @@ func (s *Scheduler) closeDone(entry *supervised) {
 // RetainsContainer reports whether a durable terminal row still owns a
 // container. It ignores in-memory state, TTL and close reason: coordination
 // recovery calls it on a fresh boot, and a sidecar with a container ID stays
-// an ownership reference until destruction is confirmed.
+// an ownership reference until destruction is confirmed. A row on another
+// machine counts as retained whatever its status: this server cannot tell.
 func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool {
 	r, err := s.cfg.Store.GetRun(ctx, run)
-	if err != nil || !r.Status.Terminal() {
+	if err != nil {
+		return false
+	}
+	if elsewhere(r) {
+		return true
+	}
+	if !r.Status.Terminal() {
 		return false
 	}
 	sc, err := s.readSidecar(run)

@@ -154,7 +154,7 @@ func TestRunActionsPrintTheStatusAndNameMissingRuns(t *testing.T) {
 	if err := actOnRun(c, &out, protocol.MethodRunPause, "r1"); err != nil || out.String() != "session r1 paused\n" {
 		t.Fatalf("pause printed %q (%v), want session r1 paused", out.String(), err)
 	}
-	if err := actOnRun(c, &out, protocol.MethodRunKill, "r9"); err == nil || err.Error() != "session r9 not found; aether sessions lists sessions" {
+	if err := actOnRun(c, &out, protocol.MethodRunKill, "r9"); err == nil || err.Error() != "session r9 not found; cloudfield sessions lists sessions" {
 		t.Fatalf("kill of an unknown run = %v", err)
 	}
 	if strings.Contains(out.String(), "r9") {

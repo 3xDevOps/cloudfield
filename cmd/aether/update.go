@@ -51,7 +51,7 @@ func runUpdate(args []string) error {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	if *jsonOut && !*check {
-		return errors.New("--json only reports a check; re-run as: aether update --check --json")
+		return errors.New("--json only reports a check; re-run as: cloudfield update --check --json")
 	}
 	if *check && *tag != "" {
 		return errors.New("--version installs a tag and --check installs nothing; pick one")
@@ -69,7 +69,7 @@ func runUpdate(args []string) error {
 		return reportCheck(ctx, *jsonOut)
 	}
 	if app := envname.Getenv(selfupdate.PackagedEnv); app != "" {
-		return fmt.Errorf("this aether is part of the %s, which installs its updates; update the %s instead", app, app)
+		return fmt.Errorf("this cloudfield is part of the %s, which installs its updates; update the %s instead", app, app)
 	}
 
 	if handed, err := handOffToServerUpdate(ctx, *tag, os.Stdout); handed || err != nil {
@@ -128,7 +128,7 @@ func runUpdate(args []string) error {
 	if err = selfupdate.CheckWritable(filepath.Dir(self)); err != nil {
 		return err
 	}
-	fmt.Printf("updating aether %s -> %s\n", version.String(), *tag)
+	fmt.Printf("updating cloudfield %s -> %s\n", version.String(), *tag)
 	replaced, err := selfUpdate(ctx, base, *tag)
 	for _, path := range replaced {
 		fmt.Printf("updated %s\n", path)
@@ -142,7 +142,7 @@ func runUpdate(args []string) error {
 	if len(replaced) > 1 {
 		fmt.Printf("aether-server on disk is now %s; the running server keeps its old version until you restart it: sudo systemctl restart %s\n", *tag, serverunit.RestartName())
 		if offerSysbox(ctx, "/etc/os-release", dockerRuntimes) {
-			fmt.Println("Let agents use Docker inside sessions: sudo aether-server sysbox install (or Settings → Server in the dashboard)")
+			fmt.Println("Let agents use Docker inside sessions: sudo cloudfield-server sysbox install (or Settings → Server in the dashboard)")
 		}
 	}
 	warnShadowed(os.Stderr, replaced[0])
@@ -349,12 +349,12 @@ func serverFirst(w io.Writer, target selfupdate.Release, server linkedServer) er
 	running := printable(server.version)
 	switch {
 	case cli.ServerFirst(server.release(), target, server.admin, server.capable):
-		return fmt.Errorf("update the server first: aether server update (the server runs %s and this installs %s; --force skips this check)",
+		return fmt.Errorf("update the server first: cloudfield server update (the server runs %s and this installs %s; --force skips this check)",
 			running, target.Version)
 	case server.admin:
 		_, _ = fmt.Fprintf(w, "the server runs %s; update it first on the server host: %s\n", running, printable(strings.Join(server.manual, ", then ")))
 	default:
-		_, _ = fmt.Fprintf(w, "the server runs %s; ask a super admin to run: aether server update\n", running)
+		_, _ = fmt.Fprintf(w, "the server runs %s; ask a super admin to run: cloudfield server update\n", running)
 	}
 	return nil
 }
@@ -452,7 +452,7 @@ func updateCommand() string {
 		self, err = filepath.EvalSymlinks(self)
 	}
 	if err != nil {
-		return "aether update"
+		return "cloudfield update"
 	}
 	return updateCommandIn(filepath.Dir(self))
 }
@@ -461,7 +461,7 @@ func updateCommandIn(dir string) string {
 	if errors.Is(selfupdate.CheckWritable(dir), os.ErrPermission) {
 		return "sudo aether update"
 	}
-	return "aether update"
+	return "cloudfield update"
 }
 
 func printCheck(got selfupdate.Check) {

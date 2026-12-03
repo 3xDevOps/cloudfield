@@ -47,15 +47,15 @@ The arguments are joined with spaces and run by a login shell in your home, so
 `$HOME` and `PATH` match a tab. Quote the command so your local shell does not
 expand it. A stopped environment is started. The command has no terminal and no
 input. When it ends, its output is written to yours and `cloudfield` exits with its
-exit code. If `cloudfield` itself fails it exits 1 and prints `aether: <error>`.
+exit code. If `cloudfield` itself fails it exits 1 and prints `cloudfield: <error>`.
 
 Two limits apply. Passing either fails the call and returns none of the
 output:
 
 | Limit | Error |
 | --- | --- |
-| 10 minutes. The command and its subsessions are killed. | `aether: rpc error -32603: terminal exec: the command passed the 10m0s time limit` |
-| 1 MiB of stdout and stderr together. The command may keep running. Redirect long output to a file. | `aether: rpc error -32603: terminal exec: exec output: output passed the 1048576 byte limit` |
+| 10 minutes. The command and its subsessions are killed. | `cloudfield: rpc error -32603: terminal exec: the command passed the 10m0s time limit` |
+| 1 MiB of stdout and stderr together. The command may keep running. Redirect long output to a file. | `cloudfield: rpc error -32603: terminal exec: exec output: output passed the 1048576 byte limit` |
 
 Output is returned as text. Bytes that are not valid UTF-8 arrive as U+FFFD.
 Interrupting `cloudfield` does not stop the command.
@@ -350,15 +350,15 @@ by UNKNOWN port 65535`:
 
 | Message | What to do |
 | --- | --- |
-| `aether: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
+| `cloudfield: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
 | `... permission denied: session is protected: only its owner or an admin may steer` | Ask the owner or an admin. |
 | `... permission denied: member <member-id> has not shared their account with you` | The session uses that member's agent account. |
 | `... scheduler: the session has no live environment: the session is paused` | Resume the session. A finished session says its sandbox is gone. |
 | `... you already have 8 SSH connections open to session <session-id>, the most one member takes` | Close one of yours. |
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |
-| `aether: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
+| `cloudfield: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
 | `start the port forwarding relay: the helper exited 125: dev-exec: expected ...` | The session was created before this server version. Launch a new session. |
-| `aether: not linked; run aether link <host:port>, or aether login and then aether link --claim <code>` | Link this computer first. |
+| `cloudfield: not linked; run aether link <host:port>, or aether login and then aether link --claim <code>` | Link this computer first. |
 | `ssh: Could not resolve hostname <session-id>.aether` | Run `cloudfield ssh-config`. |
 
 ## Sign in to agents and set up GitHub

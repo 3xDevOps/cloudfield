@@ -1582,7 +1582,10 @@ The clients those jobs build embed the dashboard that the workflow's
 `dashboard for the Windows jobs` job builds once on Linux from the same
 commit. `.github/actions/dashboard-artifact` waits for that run's
 `windows-dashboard` artifact and unpacks it into `web/dist`, and fails when
-the build ended without one.
+the build ended without one. When the download fails, it logs a warning and
+downloads once more after 10 s: GitHub's artifact service can list an
+artifact and, a moment later, not find it by id
+([actions/download-artifact#505](https://github.com/actions/download-artifact/issues/505)).
 
 When `update-smoke.ps1` cannot move `aether.exe` because another process
 holds it open, it prints the processes Windows Restart Manager names and

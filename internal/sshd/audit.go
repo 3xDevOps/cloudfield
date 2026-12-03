@@ -63,6 +63,12 @@ var auditedMethods = map[string]bool{
 	protocol.MethodWorkspaceOwnerSet:     true,
 	protocol.MethodRunAutoAllowSet:       true,
 	protocol.MethodPermissionPromptsSet:  true,
+	protocol.MethodMemberExport:          true,
+
+	protocol.MethodHostSet:          true,
+	protocol.MethodHostRemove:       true,
+	protocol.MethodHostWorkspaceSet: true,
+	protocol.MethodHostMemberSet:    true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -145,6 +151,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		DeviceID    string `json:"device_id"`
 		ProposalID  string `json:"proposal_id"`
 		State       string `json:"state"`
+		HostID      string `json:"host_id"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -152,9 +159,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		WorkspaceID string `json:"workspace_id"`
 	}
 	var res struct {
-		Run   made `json:"run"`
-		Item  made `json:"item"`
-		Merge struct {
+		SHA256 string `json:"sha256"`
+		Run    made   `json:"run"`
+		Item   made   `json:"item"`
+		Merge  struct {
 			AbsorbedID string `json:"absorbed_id"`
 		} `json:"merge"`
 		Link struct {
@@ -181,6 +189,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
+	case protocol.MethodMemberExport:
+		target = res.SHA256
+	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
+		target = ids.HostID
 	}
 	if workspace == "" && ids.RunID != "" {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {

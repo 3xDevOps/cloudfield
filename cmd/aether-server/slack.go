@@ -84,6 +84,6 @@ func slackSetup(ctx context.Context, w io.Writer, stdin io.Reader, dir string) e
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "Slack bot %s in workspace %s; its tokens are in %s\napply it with:\n  %s\n", name, team, dir, serversetup.RestartCommand)
-	_, _ = fmt.Fprintln(w, "then each member links their Slack account with: aether slack link")
+	_, _ = fmt.Fprintln(w, "then each member links their Slack account with: cloudfield slack link")
 	return nil
 }
