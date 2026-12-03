@@ -1218,7 +1218,7 @@ item 1 was. It passes or fails, and failing sends the plan to
 
 | Step | After it a person can |
 | --- | --- |
-| 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts | Nothing new. Needed by everything after |
+| 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts. **Merged:** #1436, #1459 | Nothing new. Needed by everything after |
 | 1b. Join, the host identity and its handler, the two connections, heartbeat, reports, the Machines page, the allow lists and caps | See a second machine in **Settings → Machines**. It runs nothing yet |
 | 1c. The first whole slice: numbered host calls, the tunnel, image and checkout staging, per-host network, egress and DNS, the group freeze, reattaching, the home path the spike chose, *declare lost* and *fork* | Start a session on machine two by naming it, use it, lose the link and get it back, and lose the machine |
 | 1d. Placement by room, the queue across machines, a primary that takes no sessions | Stop choosing machines |
