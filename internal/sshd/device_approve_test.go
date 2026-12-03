@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -123,7 +124,7 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 	approveAsAdmin(t, e, e.refusedForApproval(t, mallory(), malloryKey, "mallory-phone"))
 	malloryPhone := device(malloryKey)
 	laptopKey := newSigner(t)
-	e.refusedForApproval(t, octo, laptopKey, "laptop")
+	laptopCode := e.refusedForApproval(t, octo, laptopKey, "laptop")
 	laptop := device(laptopKey)
 
 	raw, _ := json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)})
@@ -131,6 +132,9 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 		t.Fatalf("collaborator approving another member's device = %v, want CodeDenied", perr)
 	}
 	admin := controlClient(t, e)
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: laptopCode}, nil); err == nil {
+		t.Fatal("approving with the approval code as device id succeeded")
+	}
 	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)}, nil); err != nil {
 		t.Fatalf("approve by id: %v", err)
 	}
@@ -154,8 +158,10 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 		if a.Method != protocol.MethodMemberDeviceApprove {
 			continue
 		}
-		if strings.Contains(a.Target, code) {
-			t.Errorf("audit target %q holds the approval code", a.Target)
+		for _, c := range []string{code, laptopCode} {
+			if strings.Contains(a.Target, c) {
+				t.Errorf("audit target %q holds the approval code", a.Target)
+			}
 		}
 		got = append(got, row{a.Member, a.Via, a.Target, a.Code, a.Security})
 	}
@@ -163,11 +169,56 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 		{e.member.ID, ViaCLI, string(phone.ID), 0, true},
 		{e.member.ID, ViaCLI, string(malloryPhone.ID), 0, true},
 		{malloryPhone.Member, ViaCLI, string(laptop.ID), protocol.CodeDenied, false},
+		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
 		{e.member.ID, ViaCLI, string(laptop.ID), 0, true},
 		{e.member.ID, ViaCLI, "dev-unknown", protocol.CodeNotFound, false},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("member.device.approve audit rows =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// readbackFails fails every device read, as a request cancelled right
+// after its approval was written would.
+type readbackFails struct{ store.IdentityStore }
+
+func (readbackFails) GetDevice(context.Context, domain.DeviceID) (*domain.Device, error) {
+	return nil, context.Canceled
+}
+
+// An approval that was written is a change even when reading the device
+// back fails, for a member's device and for one waiting on an invitation.
+func TestDeviceApprovalWrittenIsAChange(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleAdmin})
+	invitedKey := newSigner(t)
+	e.refusedForApproval(t, octo, invitedKey, "phone")
+	invited, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(invitedKey.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"invitation", "member"} {
+		note := new(auditNote)
+		dev := invited
+		if step == "member" {
+			key := newSigner(t)
+			e.refusedForApproval(t, octo, key, "laptop")
+			if dev, err = identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(key.PublicKey())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := ApproveDevice(context.WithValue(ctx, auditNoteKey{}, note), readbackFails{identities(t, e)}, e.db, dev, e.member.ID); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s device: ApproveDevice = %v, want the readback's error", step, err)
+		}
+		if got, err := identities(t, e).GetDevice(ctx, dev.ID); err != nil || got.Status != domain.DeviceApproved {
+			t.Fatalf("%s device after ApproveDevice = %+v, %v; want it approved", step, got, err)
+		}
+		if !note.changed {
+			t.Errorf("%s device: an approval written before its readback failed is not marked as a change", step)
+		}
 	}
 }
 

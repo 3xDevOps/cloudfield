@@ -1123,7 +1123,10 @@ The server also keeps a durable audit history of:
   device is unlinked or deleted (`connector.removed`)
 - account shares and revocations, member approvals, removals and role changes,
   device approvals and revocations, edge sign-in removals, member merge
-  acceptances, and Slack link codes and unlinks, however they were made
+  acceptances, and Slack link codes and unlinks, however they were made;
+  a device approved with `cloudfield-server device approve` or
+  `cloudfield-server device review` on the server is written to the
+  database directly and is not recorded
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made

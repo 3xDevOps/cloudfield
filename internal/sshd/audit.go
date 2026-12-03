@@ -183,7 +183,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke, protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID
 	case protocol.MethodMemberDeviceApprove, protocol.MethodMemberDeviceRevoke:
-		target = ids.DeviceID
+		// A refused call may carry a live approval code as its device id.
+		if !store.IsApprovalCode(ids.DeviceID) {
+			target = ids.DeviceID
+		}
 	case protocol.MethodMemberMergeAccept:
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)
 	case protocol.MethodSlackUnlink:

@@ -373,7 +373,6 @@ func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID
 	if dev, err = ApproveDevice(ctx, ids, s.cfg.Store, dev, member); err != nil {
 		return nil, rpcError(err)
 	}
-	noteChange(ctx)
 	if invitation != "" {
 		s.accessChanged()
 		s.notifyDirectory()
@@ -390,11 +389,14 @@ func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID
 // or binds the account to the member a link names, and uses the
 // invitation up. A device that joined with another invitation's link since
 // dev was read has a new id, so dev is not found and nothing is approved.
+// The call behind ctx is marked as a change once the approval is written,
+// even if reading the device back then fails.
 func ApproveDevice(ctx context.Context, ids store.IdentityStore, members MemberLister, dev *domain.Device, approver domain.MemberID) (*domain.Device, error) {
 	if dev.Invitation == "" {
 		if err := ids.ApproveDevice(ctx, dev.ID, approver); err != nil {
 			return nil, notApproved(dev, err)
 		}
+		noteChange(ctx)
 		return ids.GetDevice(ctx, dev.ID)
 	}
 	all, err := members.ListMembers(ctx)
@@ -407,6 +409,7 @@ func ApproveDevice(ctx context.Context, ids store.IdentityStore, members MemberL
 	if err != nil {
 		return nil, notApproved(dev, err)
 	}
+	noteChange(ctx)
 	slog.Info("sshd: invitation accepted by approving its device", "invitation", dev.Invitation, "member", m.ID,
 		"role", m.Role, "device", dev.ID, "approver", approver, "provider", dev.Provider, "subject", dev.Subject)
 	return ids.GetDevice(ctx, dev.ID)
