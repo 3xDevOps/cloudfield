@@ -66,7 +66,7 @@ fi
 stays_names=''
 stays() {
 	stays_names="$stays_names
-\\%^$1:% s%$2%@%g"
+\\%^$1:[0-9]+:% s%$2%@%g"
 }
 stays_line() {
 	stays_names="$stays_names
@@ -152,15 +152,21 @@ stays_line 'packaging/systemd/aether-edge-update\.timer' 'Documentation=https://
 stays_line 'packaging/systemd/aether-edge-update-recover\.service' 'Documentation=https://github\.com/3xDevOps/Aether/blob/main/docs/edge\.md#automatic-updates' # systemctl, then GitHub's redirect
 stays_line 'images/edge/Dockerfile' '[[:space:]]+org\.opencontainers\.image\.source="https://github\.com/3xDevOps/Aether" \\' # registries, then GitHub's redirect
 
-# Prints each git grep line on stdin whose text still holds the word Aether
-# once every excepted name in its file is replaced by @.
+# Prints each git grep line on stdin whose text still holds the name Aether
+# once every excepted name in its file is replaced by @. The name stands
+# alone when no letter, digit or underscore touches it, when underscores
+# that touch it lead to the line's edge or another character (Markdown's
+# _Aether_), or when a string escape such as \n, \x1b, —, \033 or
+# PowerShell's `n comes right before it. An identifier such as AetherDesktop
+# or X_Aether_Y is not the name.
 old_name_left() {
 	sed -n -E -e h -e "$stays_names" -e 's/^[^:]*:[0-9]+://' \
-		-e '/(^|[^A-Za-z0-9_])Aether([^A-Za-z0-9_]|$)/!d' -e g -e p
+		-e '/((^|[^A-Za-z0-9_])_*|(\\|`)[A-Za-z]|\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{1,3}))Aether_*([^A-Za-z0-9_]|$)/!d' \
+		-e g -e p
 }
 
 check_old_name() {
-	matches=$(git grep --untracked -n -I -w -e Aether -- "$@" | old_name_left)
+	matches=$(git grep --untracked -n -I -e Aether -- "$@" | old_name_left)
 	if [ -n "$matches" ]; then
 		printf '%s\n' "$matches"
 		failed=1
@@ -178,22 +184,28 @@ if matches=$(check_old_name 'web/src' 'web/public/sw.js' ':(exclude)web/src/test
 fi
 
 # Strings in Go, the desktop and Android apps, scripts, images and unit
-# files, and the root guides. Tests and smoke scripts hold fixtures of old
-# installs. A comment line is not copy, and only a file whose language
-# starts a comment with that marker drops it: Markdown keeps every line
-# but <!--. A line inside a string that starts with its language's marker
-# still passes, such as // in a Go raw string or # in a shell heredoc.
-matches=$(git grep --untracked -n -I -w -e Aether -- \
+# files, and the root guides. Tests, smoke checks and the mocks, fakes and
+# helpers only tests build hold fixtures of old installs. A comment line is
+# not copy, and only a file whose language starts a comment with that
+# marker drops it: Markdown keeps every line but <!--. A line inside a
+# string that starts with its language's marker still passes, such as //
+# in a Go raw string or # in a shell heredoc.
+matches=$(git grep --untracked -n -I -e Aether -- \
 	'cmd' 'internal' 'desktop' 'android/app/src/main' 'scripts' 'images' \
 	'packaging/systemd' 'web/dev-server.mjs' 'Makefile' '*.md' \
 	':(exclude)docs' ':(exclude)research' ':(exclude)android/listing' \
-	':(exclude)*_test.go' ':(exclude)*.test.js' ':(exclude)*_test.mjs' \
-	':(exclude)*-test.sh' ':(exclude)*-test.ps1' ':(exclude)scripts/*-smoke.*' \
-	':(exclude)internal/selfupdate/releasetest' ':(exclude)*/testdata/*' \
-	':(exclude)scripts/public-audit.sh' |
+	':(exclude)*_test.go' ':(exclude)*.test.js' ':(exclude)*.test.mjs' \
+	':(exclude)*_test.mjs' ':(exclude)*-test.sh' ':(exclude)*-test.ps1' \
+	':(exclude)scripts/*-smoke.*' ':(exclude)scripts/update-smoke-app.cjs' \
+	':(exclude)images/browser/smoke.mjs' ':(exclude)images/smoke' \
+	':(exclude)*/testdata/*' ':(exclude)internal/selfupdate/releasetest' \
+	':(exclude)internal/acphost/acpmock' ':(exclude)internal/codexapp/codexmock' \
+	':(exclude)internal/assistant/eval/fake.go' ':(exclude)internal/sessioneval/fake.go' \
+	':(exclude)internal/store/storetest' ':(exclude)internal/edge/edgetest' \
+	':(exclude)internal/testhome' ':(exclude)scripts/public-audit.sh' |
 	grep -v -E \
 		-e '^[^:]+\.(go|js|mjs|cjs|ts|kt):[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$))' \
-		-e '^([^:]*/)?(Makefile|Dockerfile[^:/]*|config-x86_64|[^:/]+\.(sh|ps1|py|ya?ml|service|slice|timer)):[0-9]+:[[:space:]]*#' \
+		-e '^([^:]*/)?(Makefile|Dockerfile|Dockerfile\.dockerignore|config-x86_64|[^:/]+\.(sh|ps1|py|ya?ml|service|slice|timer)):[0-9]+:[[:space:]]*#' \
 		-e '^[^:]+\.(xml|html|md):[0-9]+:[[:space:]]*<!--' |
 	old_name_left)
 if [ -n "$matches" ]; then
