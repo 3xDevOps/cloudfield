@@ -715,7 +715,8 @@ marked **secret**.
 An admin edits both under **Environment** on the workspace's settings page
 (workspace switcher → **Workspace settings**, or the workspace's **Settings**
 in **Manage workspaces**), or with `cloudfield workspace env`. Every
-member can read the script, the variable names and the non-secret values.
+member who reaches the workspace can read the script, the variable names and
+the non-secret values.
 
 A change applies to sessions launched afterwards. An existing container keeps its
 variables and never reruns the script, so pausing, reopening or switching the
