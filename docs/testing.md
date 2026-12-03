@@ -1460,7 +1460,28 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_KERNEL` | `dist/aether-vmlinux-x86_64` | The guest kernel |
 | `KVM_IMAGE` | `ghcr.io/3xdevops/aether-standard:latest` | The image the store and helper tests boot; the engine tests boot `ubuntu:24.04` |
 | `KVM_RUN` | `^TestKVM` | Passed to `go test -run` |
+| `KVM_SKIP_TESTS` | none | Passed to `go test -skip` |
 | `KVM_SKIP` | none | Packages to leave out |
+| `KVM_SHARD` | none | One shard of the table below; it sets the three above |
+
+CI's `kvm` job runs the tests in seven shards, each on a runner of its own
+and one package at a time there. A shard is the tests it names, so
+`make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
+
+| `KVM_SHARD` | Package | Tests, each after `TestKVM` |
+| --- | --- | --- |
+| `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
+| `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `LoginFileNow`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `WakeLoadsBackWhatWasSaved`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
+| `packages` | Every other package | All of them, which is where a new package lands |
+
+The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
+together. `make test-scripts` (`scripts/kvm-shards-test.sh`) fails when a
+test is in no shard or in two, when a list names a test that does not
+exist, or when `kvm.yml` runs other shards than `vm.mk` defines.
 
 The target builds the test binaries and `aether-server` with
 `CGO_ENABLED=0`: the binaries also run inside the VMs, where there are no
@@ -1661,7 +1682,7 @@ for it, prints `df -h /` and fails the job if `rm` failed.
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cloudfield gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm` | [VM tests](#vm-tests) on a hosted runner, which has `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [seven shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
@@ -1699,9 +1720,13 @@ the VM tests on every pull request. The merge queue classifies the files
 GitHub's compare lists between `main` and the group, because a group also
 carries the entries ahead of it; a push compares with the commit before it;
 past its 300-file limit, or when the lookup fails, `kvm` runs. The guest
-kernel takes up to six minutes to build, so `kvm` restores it from a cache
-keyed by a hash of `images/kernel/` and the `make kernel` recipe, and builds
-it only on a miss; runs on `main` save it.
+kernel takes up to six minutes to build, so `kvm`'s `guest kernel` job gets
+it once for every shard. It is an artifact named by a hash of
+`images/kernel/` and the `make kernel` recipe: the job takes the one an
+earlier run on `main` or on its own branch uploaded, and builds only when
+there is none. A run on `main` keeps its artifact for 30 days and the
+nightly run renews it. It is not in the Actions cache, which is over its
+size limit and evicted it within a day.
 
 The classifier runs from the pull request's (or merge group's) base revision,
 so a pull request cannot change its own classification, and a renamed file
