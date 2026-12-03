@@ -9,6 +9,7 @@ function controller(over: Partial<XtermController> = {}): XtermController {
   return {
     hostRef: () => {},
     terminal: null,
+    held: false,
     ready: false,
     geometry: () => ({ cols: 80, rows: 24 }),
     setGeometry: () => {},
