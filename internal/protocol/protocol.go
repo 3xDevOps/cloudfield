@@ -84,6 +84,9 @@ const (
 	MethodEnvSave = "env.save"
 	// MethodEnvReset stops the caller's environment terminal and returns it to the standard image.
 	MethodEnvReset = "env.reset"
+	// MethodEnvDraft drafts an environment recipe from what the caller's
+	// environment terminal holds, and writes it unless one exists.
+	MethodEnvDraft = "env.draft"
 	// MethodGitHubConnect finishes the GitHub login the caller started
 	// with gh auth login in their environment terminal.
 	MethodGitHubConnect = "github.connect"

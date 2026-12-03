@@ -281,7 +281,7 @@ func callBound(method string) time.Duration {
 		return protocol.AssistantStartTimeout + callTimeout
 	case protocol.MethodHomeUpload, protocol.MethodHomeDownload, protocol.MethodTerminalFile, protocol.MethodWorkspaceImport, protocol.MethodFilesUpload:
 		return transferTimeout
-	case protocol.MethodTerminalExec:
+	case protocol.MethodTerminalExec, protocol.MethodEnvDraft:
 		return protocol.TerminalExecTimeout + callTimeout
 	case protocol.MethodDictationTranscribe:
 		return protocol.DictationTimeout + callTimeout
@@ -548,6 +548,7 @@ var noReplay = map[string]bool{
 	protocol.MethodTerminalImage: true,
 	protocol.MethodTerminalFile:  true,
 	protocol.MethodEnvSave:       true,
+	protocol.MethodEnvDraft:      true,
 
 	protocol.MethodAssistantStart:       true,
 	protocol.MethodAssistantPrompt:      true,
