@@ -22,6 +22,7 @@ import (
 type fakeEngine struct {
 	mu           sync.Mutex
 	stopErr      error
+	saveErr      error
 	bootDeadline bool
 	// halfMake leaves a create's VM half made, as an agent that stopped
 	// in the middle of it does.
@@ -82,7 +83,15 @@ func (f *fakeEngine) End(_ context.Context, key string) error {
 }
 
 func (f *fakeEngine) Save(_ context.Context, key string) error {
-	f.record("save", key).Saved = true
+	v := f.record("save", key)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		// As the engine: thawed for the save, resumed after it failed.
+		v.Frozen = false
+		return f.saveErr
+	}
+	v.Saved = true
 	return nil
 }
 
@@ -464,6 +473,21 @@ func TestAHeldVMIsFrozenAndRunsOnlyOnceReleased(t *testing.T) {
 	}
 }
 
+func TestAHeldVMIsFrozenAgainAfterAFailedSave(t *testing.T) {
+	f := newFixture(t)
+	f.holds = newFakeHolds()
+	_ = f.svc.Close()
+	f.open()
+	const run = "run-nnnnnnnnnn"
+	f.call(run, "create", hostSpec(run))
+	f.call(run, "boot", nil)
+	f.send(&hostpb.CallRequest{RunId: run, Op: "hold", HoldReason: "admin"})
+	f.engine.saveErr = errors.New("snapshot failed")
+	if r := f.call(run, "save", nil); r.GetStatus() != hostcall.StatusFailed || !r.GetState().GetFrozen() {
+		t.Errorf("failed save of a held VM = %v; want it frozen again", r)
+	}
+}
+
 func TestAHoldAboutAnotherGenerationLeavesTheVMRunning(t *testing.T) {
 	f := newFixture(t)
 	holds := newFakeHolds()
@@ -493,7 +517,10 @@ func TestEachOperationTellsTheFreezeHowLongItRuns(t *testing.T) {
 			t.Fatalf("%s = %v", op, r)
 		}
 	}
-	want := []string{"create " + opTimeout.String(), "boot " + vm.BootBound.String(), "save " + vm.SaveBound(2048).String(), "restore " + vm.RestoreBound.String()}
+	want := []string{
+		"create " + opTimeout.String(), "boot " + vm.BootBound.String(), "pause " + vm.PauseBound.String(), "resume " + vm.ResumeBound.String(),
+		"save " + vm.SaveBound(2048).String(), "restore " + vm.RestoreBound.String(), "stop " + vm.StopBound.String(), "destroy " + vm.DestroyBound.String(),
+	}
 	holds.mu.Lock()
 	defer holds.mu.Unlock()
 	if !slices.Equal(holds.ops, want) || holds.open != 0 {

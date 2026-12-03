@@ -145,6 +145,15 @@ func TestHostEndKillsAVMWhoseLockAStuckCallHolds(t *testing.T) {
 		t.Fatalf("end returned before the call let go of the VM: %v", err)
 	default:
 	}
+	// The call that holds the lock starts the unit again before it lets go,
+	// once the first kill has seen the unit go.
+	time.Sleep(20 * powerOffPoll)
+	last := h.units.last()
+	if err := h.units.Start(t.Context(), last.name, last.argv, last.properties); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	killedByKernel(t, h.units, "run-a")
 	unlock()
 	if err := <-ended; err != nil {
 		t.Fatal(err)

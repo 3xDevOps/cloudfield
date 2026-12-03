@@ -296,11 +296,9 @@ func (e *engine) end(ctx context.Context, key string) error {
 		return err
 	}
 	// The lock may be held by a boot stuck in its guest, which only the
-	// kill ends; under the lock the kill is repeated for a unit that call
-	// started after the first.
-	if err := e.cut(ctx, key); err != nil {
-		return err
-	}
+	// kill ends. That call may start the unit again while the first kill
+	// waits, so it is the kill under the lock that answers.
+	_ = e.cut(ctx, key)
 	unlock := e.lock(key)
 	defer unlock()
 	e.forgetHelper(key)

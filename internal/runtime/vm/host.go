@@ -50,12 +50,18 @@ func (h *Host) Restore(ctx context.Context, key string) error { return h.e.resto
 func (h *Host) Pause(ctx context.Context, key string) error   { return h.e.pause(ctx, key) }
 func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resume(ctx, key) }
 
-// The longest a boot, a restore and a save run on a host, past which the
-// group freeze waits for them no longer: their own timers, some of which
-// run on after their caller gave up, and a minute for the rest.
+// The longest each call that needs a VM's monitor runs on a host, past
+// which the group freeze waits for it no longer: its own timers, some of
+// which run on after their caller gave up, and a minute for the untimed
+// rest (systemctl, fsync). A stop asks for the guest's state, resumes it,
+// thaws its session, signals Main twice and powers it off.
 const (
 	BootBound    = bootTimeout + time.Minute
 	RestoreBound = restoreTimeout + bootTimeout + time.Minute
+	PauseBound   = chAPITimeout + time.Minute
+	ResumeBound  = 2*chAPITimeout + sessionFreezeTimeout + time.Minute
+	StopBound    = 2*chAPITimeout + sessionFreezeTimeout + 2*helperCallTimeout + defaultStopGrace + killGrace + powerOffTimeout + time.Minute
+	DestroyBound = destroySyncTimeout + powerOffTimeout + time.Minute
 )
 
 // SaveBound is a save's of a VM whose unit has memoryMiB (VM.MemoryMiB): two

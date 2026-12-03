@@ -204,6 +204,14 @@ func (s *Service) declared(ctx context.Context, req *hostpb.CallRequest) error {
 		bound = vm.BootBound
 	case "restore":
 		bound = vm.RestoreBound
+	case "pause":
+		bound = vm.PauseBound
+	case "resume":
+		bound = vm.ResumeBound
+	case "stop":
+		bound = vm.StopBound
+	case "destroy":
+		bound = vm.DestroyBound
 	case "save":
 		v, err := s.engine.State(ctx, run)
 		if err != nil {
@@ -295,7 +303,11 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	case "stop":
 		return s.engine.Stop(ctx, run, -1)
 	case "save":
-		return s.engine.Save(ctx, run)
+		// A save that fails runs the guest again, held or not.
+		if err := s.engine.Save(ctx, run); err != nil {
+			return errors.Join(err, s.applyHolds(ctx, run))
+		}
+		return nil
 	case "restore":
 		return s.engine.Restore(ctx, run)
 	case "pause":
