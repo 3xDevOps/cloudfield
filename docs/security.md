@@ -39,6 +39,7 @@ credentials out of the report.
 | [Push notifications](#push-notifications) | The server posts only to public HTTPS endpoints, and the payload is encrypted to your browser. | A notice shows run text (title and reason) on your device. |
 | [Agent configuration and Files](#agent-configuration-and-files) | `cloudfield config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
+| [Hosts](#hosts) | A machine joins only with a single-use code printed by root on the server, after proving its key. It pins the server's key, signs in as a reserved user no member can use, and reaches only its heartbeat and report calls. | Whoever is root on a host holds its key. Compare its fingerprint before turning it on. |
 | [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership. By default a person approves every new device. | Under `edge-access account`, a taken-over GitHub account or edge admits a device. The edge sees connection metadata. |
 | [Connectors](#chatgpt-and-claude-connectors) | A connector acts as one member through the tools of the scopes they granted, with that member's permissions. | TLS ends at the edge, so a compromised edge sees connector traffic and tokens. Under `edge-access account` a GitHub sign-in at the edge authorizes one without a code. |
 | [Linear](#linear) | Each member's personal Linear API key stays in a `0600` file on the server, outside the database, and never reaches a container or an agent. Each member's methods use only their own key. | The key has the access you gave it in Linear, usually your whole Linear workspace, and the server administrator can read it. Removing a member deletes the file but does not revoke the key in Linear. |
@@ -234,7 +235,7 @@ which is deleted with the container. Changes made to your home elsewhere while
 it runs may not show inside it. Its network reaches only the agent hosts in the
 [egress list](environments.md#egress-control), through the egress proxy, and
 everything else is refused with
-`aether: egress to <host> denied; an isolated session reaches only the agents' own hosts`.
+`cloudfield: egress to <host> denied; an isolated session reaches only the agents' own hosts`.
 `sudo` fails with `sudo: an isolated session cannot run commands as root`, in the
 workspace setup script too, which then fails the launch. `cloudfield-internal
 send`, `ask`, `reply` and `memory add` fail with
@@ -510,7 +511,7 @@ A member's own agent definition (`cloudfield agent add`) is refused on a shared
 account:
 
 ```
-scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (aether-server --agent-definitions) can declare the login it shares
+scheduler: harness "<name>" is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares
 ```
 
 Sharing needs Docker Engine 26.0 or newer. An older engine refuses every
@@ -1022,6 +1023,38 @@ The desktop app opens only exact editor links to a session, such as
 redirects to a loopback address, the local dashboard binds that port on your
 machine and forwards it only to the terminal the link appeared in.
 
+## Hosts
+
+A [host](machines.md) is a machine that joined this server to run session VMs
+for it. In this release it runs none: it joins and keeps a link.
+
+- It joins only with a code printed by root on the server (`sudo
+  cloudfield-server host join-code`): single use, 30 minutes, 5 attempts,
+  only its hash stored. No dashboard or API call issues one. An attempt is
+  spent only after the joining machine proved it holds its key, so a scan
+  cannot use the code up without one.
+- The host checks the server's SSH host key against the server id in the
+  code at the join and at every reconnection, before it authenticates.
+- It signs in as the reserved SSH user `host`, which no member can use and
+  which never reaches member sign-in, the first-admin bootstrap, invites or
+  tailnet identity. A host's key under any other user name is refused. A
+  host's key signs in no member or device, and a member's or a device's
+  key cannot join as a host.
+- On its connections it may say hello, send heartbeats and report its
+  memory, disk and load, and hold one more connection open. Every other
+  channel, call and request is refused: it cannot open a terminal, reach a
+  workspace or a session, or call a dashboard method.
+- A second machine with a copy of the key is refused while the first is
+  connected, and the server records when.
+- Removing a host marks its row removed and its key stays refused; a
+  connected host is disconnected within a few seconds.
+
+What a host cannot protect yet: a new host is in mode `joined` and the server
+sends it nothing, and a super admin compares the fingerprint `host join`
+printed with the one the server lists before turning it on; the list and
+turning a host on come in a later release. Whoever is root on a host holds
+its key.
+
 ## Edge remote access
 
 The [edge](edge.md) relays SSH for members with no tailnet or direct route to
@@ -1480,7 +1513,7 @@ verified before either is replaced.
 only) runs the Sysbox installer built into the server binary as root, the same
 one `sudo cloudfield-server sysbox install` runs; the dashboard sends no script or
 URL. A server that is not root refuses with `the server does not run as root;
-on the host run: sudo aether-server sysbox install`.
+on the host run: sudo cloudfield-server sysbox install`.
 
 ### Client self-update on macOS
 

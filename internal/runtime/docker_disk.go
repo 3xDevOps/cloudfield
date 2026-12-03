@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,13 +24,26 @@ func (d *Docker) StorageUsage(ctx context.Context, dataDir string) disk.DockerUs
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var out disk.DockerUsage
-	usage, err := d.cli.DiskUsage(ctx, client.DiskUsageOptions{
-		Images: true, Containers: true, Volumes: true, BuildCache: true, Verbose: true,
-	})
-	if err != nil {
-		out.Error = dockerStorageError("disk usage", err)
-	} else {
+	opts := client.DiskUsageOptions{Images: true, Containers: true, Volumes: true, BuildCache: true, Verbose: true}
+	usage, err := d.cli.DiskUsage(ctx, opts)
+	measured := err == nil
+	for read := 1; read < dockerUsageReads && dockerUsageRacedRemoval(usage, err); read++ {
+		select {
+		case <-ctx.Done():
+		case <-time.After(dockerUsageRereadPause):
+			next, nextErr := d.cli.DiskUsage(ctx, opts)
+			if err = nextErr; err == nil {
+				usage, measured = next, true
+			}
+			continue
+		}
+		break
+	}
+	if measured {
 		out = dockerCategoryUsage(usage)
+	}
+	if err != nil {
+		out.Error = strings.TrimSpace(out.Error + " " + dockerStorageError("disk usage", err))
 	}
 	info, err := d.cli.Info(ctx, client.InfoOptions{})
 	if err != nil {
@@ -88,6 +102,27 @@ func containerSizes(items []container.Summary) map[string]uint64 {
 		}
 	}
 	return sizes
+}
+
+// The daemon keeps a removed container listed for a while after its layer is
+// gone, and a reading taken at once fails on the same container again. On one
+// loaded CPU that window was 219 ms at p99. Three readings and two pauses fit
+// the 5 s limit.
+const (
+	dockerUsageReads       = 3
+	dockerUsageRereadPause = 300 * time.Millisecond
+)
+
+var dockerVanishedSnapshot = regexp.MustCompile(`rw layer snapshot not found for container|snapshot (\S+ )?does not exist`)
+
+// A container removed while the daemon measures it fails the whole reading
+// with a flattened 500 on daemons before moby#53921, and gets a negative size
+// on later ones. The next reading no longer lists it.
+func dockerUsageRacedRemoval(usage client.DiskUsageResult, err error) bool {
+	if err != nil {
+		return dockerVanishedSnapshot.MatchString(err.Error())
+	}
+	return slices.ContainsFunc(usage.Containers.Items, func(c container.Summary) bool { return c.SizeRw < 0 })
 }
 
 func dockerCategoryUsage(usage client.DiskUsageResult) disk.DockerUsage {

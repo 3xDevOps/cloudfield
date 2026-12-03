@@ -88,7 +88,7 @@ function LinkRows({ client }: { client: Api }) {
                 )
               : caps.hasLocal('edge.link')
                 ? 'No server yet.'
-                : <>No server yet. Run <Code>aether link</Code> in a terminal.</>
+                : <>No server yet. Run <Code>cloudfield link</Code> in a terminal.</>
         }
         control={caps.hasLocal('edge.link') && (
           <Button
@@ -296,7 +296,7 @@ function ResetSection({ client }: { client: Api }) {
               Deletes <Code>config.json</Code>, the edge device key and tokens, and this app's saved settings.
               This computer disconnects from its server and onboarding starts over. Your SSH key, your clone and the
               server's data stay. The edge keeps this device approved until you revoke it on its Devices page, or run{' '}
-              <Code>aether logout</Code> first.
+              <Code>cloudfield logout</Code> first.
             </>
           )}
           action="Clear local state"

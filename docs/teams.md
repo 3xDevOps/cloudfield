@@ -35,7 +35,7 @@ Tailscale proves who they are, and the server adds them as a pending
 collaborator with no workspaces. `cloudfield link` prints `linked to <server> as <name> (collaborator,
 pending); an admin runs: cloudfield member approve <member-id>`. Until an admin
 does, their commands fail with `membership pending admin approval; ask an admin
-to run: aether member approve <member-id>`.
+to run: cloudfield member approve <member-id>`.
 
 ```sh
 cloudfield member list              # the PENDING column marks who waits
@@ -388,7 +388,7 @@ cloudfield workspace mirror refresh --workspace myproject
 is enough) or `deploy-key` (Cloudfield prints a public key to add as a read-only
 deploy key). A new mirror starts pending: verify it and adopt its first revision
 before the first session. While it is pending, `refresh`, `status` and every
-refused launch print the exact `aether workspace mirror adopt` command for the
+refused launch print the exact `cloudfield workspace mirror adopt` command for the
 observed revision. Fast-forward updates apply on their own. If upstream
 rewrote history, the base stays put until an admin reviews the candidate and runs
 `cloudfield workspace mirror adopt --workspace myproject --generation <n> --commit
@@ -397,7 +397,7 @@ rewrote history, the base stays put until an admin reviews the candidate and run
 Pushing a mirrored base branch is rejected. Update the upstream and refresh:
 
 ```
-aether: rejected write to protected ref refs/heads/<base>: this mirrored base is owned by the upstream; use the configured upstream to update it
+cloudfield: rejected write to protected ref refs/heads/<base>: this mirrored base is owned by the upstream; use the configured upstream to update it
 ```
 
 A scheduled session refreshes the mirror first and creates no session if that fails. See
@@ -433,7 +433,7 @@ a schedule in the workspace, counting a session handed off from them that still
 runs on their home or agent account. A live session whose home member loses the
 workspace another way, such as a role change, is stopped; one on a shared account
 whose owner loses it moves off that account. A `git fetch` or `git push` over
-SSH in progress stops when its member loses the workspace, with `aether: git
+SSH in progress stops when its member loses the workspace, with `cloudfield: git
 receive-pack: stopped: access ended: ...` on stderr.
 
 Invitations and invite codes carry `--workspace` grants
