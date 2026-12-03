@@ -281,7 +281,8 @@ mounted. It is package `internal/guest/home`, API
 - The helper repeats an operation whose connection dropped under it, with
   the operation's id and attempt number. The service keeps the result of
   every call that changes something (`Open`, `Write`, `Release`, `Fsync`,
-  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`) until the
+  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`,
+  `LockRelease`) until the
   helper reports the operation finished, and answers a repeat from it, so
   an exclusive create, an append or a rename runs once. A repeat it holds
   no result for is decided by one rule:
@@ -300,17 +301,24 @@ mounted. It is package `internal/guest/home`, API
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
-  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs` (always) | |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
-  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
+  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`, `LockRelease` |
 
   A repeat that differs from the call kept under its id fails
   with `EIO` too, as does a repeat numbered among the calls the service ran
   past the 65,536 results it keeps. For each such failure the helper logs
   `its result is lost, so it is not run again` on the console. A program
   sees `EIO` from its `write`, `open`, `rename` or other call.
+- The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
+  `flock` and `fcntl` locks as host locks, which conflict across VMs and
+  with containers, but no guest calls them yet, so the next point holds.
+  A lock call on a handle the service does not hold, as after the service
+  restarted, answers `EBADFD` and changes nothing. The service does not
+  yet end the locks of a guest that boots again while it runs, which is
+  one reason no guest calls them.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
