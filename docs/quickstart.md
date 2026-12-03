@@ -509,8 +509,10 @@ an `answered` report or no report or it went silent, and a message continues it 
 <session-id> "<reply>"`), 5 when its wait broke (a condition it waited on resolved
 and the wake never reached the agent, or its source went unread for an hour; see [Waits Cloudfield can
 check](failure-handling.md#waits-cloudfield-can-check)) or it is
-[stalled](failure-handling.md#stalled) (mail it was to be woken by sat unread
-for 10 minutes and no turn started), and 124 on timeout.
+[stalled](failure-handling.md#stalled) by `owed-wake` (mail it was to be
+woken by sat unread for 10 minutes and no turn started) or `ready-not-queued`
+(a pull request it waits on can merge and nobody queued it; a
+`message-behind-turn` stall exits 3), and 124 on timeout.
 Before exiting it prints `session
 <session-id> <state>: <reason>`, with the state as `cloudfield sessions` labels it. It keeps waiting
 while the session waits on agents, CI or a process. When Cloudfield cannot vouch for that wait

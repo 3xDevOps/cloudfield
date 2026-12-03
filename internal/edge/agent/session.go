@@ -62,8 +62,9 @@ type session struct {
 	// measured wakes it to write a new measurement.
 	beats    chan time.Time
 	measured chan struct{}
-	// homeMu orders the Home messages, so that none sent after
-	// excludeRegional names the relay it left out.
+	// homeMu orders the Home messages and the changes to excluded, so that
+	// none sent after excludeRegional names the relay it left out, until a
+	// measurement that began after it.
 	homeMu sync.Mutex
 
 	mu sync.Mutex
@@ -72,8 +73,8 @@ type session struct {
 	transfers map[string]chan edgeproto.OwnerTransferResult
 	// regional is the latest measurement of the edge and its regional
 	// relays, nil before the first. excluded are the relays the server
-	// could not attach a connection at during the session, each with that
-	// failure.
+	// could not attach a connection at since chooseRegional began its
+	// latest measurement, each with that failure.
 	regional *Regional
 	excluded []Timing
 }
