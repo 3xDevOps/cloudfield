@@ -443,17 +443,22 @@ a moment after a push, so name the commit after pushing.
 GitHub starts no `pull_request` workflow for a pull request that conflicts
 with its base branch; `pull_request_target` workflows and apps may still
 report checks. When the pull request's own read says it is open and
-conflicts (`mergeable: false`, `mergeable_state: dirty`) and no counted
-check, finished or pending, is on its head commit, the summary ends
+conflicts (`mergeable: false`, `mergeable_state: dirty`), no counted
+check, finished or pending, is on its head commit, and no check or commit
+status on it is pending or running, whether the branch requires it or not,
+the summary ends
 `; acme/app#7 read as conflicting with its base branch since
 2026-12-03T10:00:00Z, and GitHub starts no pull_request workflow while it
 conflicts`. That time, `observed.conflict_since`, is the first read that
 found the conflict on that head. The condition resolves as `conflicting` at
-the first such read 5 minutes or more after it, and the wake's `Next:` line
+the first such read 5 minutes or more after it that asked GitHub, not one
+that reused another read's answer from the last 15 seconds, and the wake's `Next:` line
 says to merge the base branch in, push, and wait on the new head's checks.
 An answer GitHub has not finished computing (`mergeable: null`) keeps that
 time and resolves nothing; any other answer, or a new head commit, starts
-it over. A conflicting head with a counted check on it resolves as above.
+it over. A conflicting head with a counted check on it resolves as above;
+a finished check the branch does not require, such as a skipped app check,
+does not hold the conflict back.
 
 The report is recorded first, then its conditions are read as they stand,
 for at most 10 seconds, without taking that state as already seen. A

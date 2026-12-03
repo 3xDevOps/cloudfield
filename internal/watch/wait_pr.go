@@ -193,7 +193,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			r.observed.ConflictSince = now.UTC().Format(time.RFC3339)
 		}
 		since, sinceErr := time.Parse(time.RFC3339, r.observed.ConflictSince)
-		stuck := conflict && sinceErr == nil && snap.State == "open" && checks.Passed+checks.Failed+checks.Cancelled+checks.Pending == 0
+		stuck := conflict && sinceErr == nil && snap.State == "open" && checks.Passed+checks.Failed+checks.Cancelled+checks.Pending == 0 &&
+			(checks.All == nil || checks.All.Pending == 0)
 		conflicting := ""
 		if stuck {
 			conflicting = "; " + ref + " read as conflicting with its base branch since " + r.observed.ConflictSince + ", and GitHub starts no pull_request workflow while it conflicts"
@@ -214,7 +215,7 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			r.done, r.outcome, r.summary = true, "cancelled", counts+on
 		case final:
 			r.done, r.outcome, r.summary = true, "passed", counts+on
-		case stuck && now.Sub(since) >= conflictGrace:
+		case stuck && !snap.Reused && now.Sub(since) >= conflictGrace:
 			r.done, r.outcome, r.observation = true, "conflicting", "conflicting:"+snap.HeadSHA
 			r.summary = "no checks on head commit " + short(snap.HeadSHA) + conflicting
 			if len(checks.Missing) > 0 {
@@ -228,7 +229,11 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			r.summary = counts + on
 		}
 		if stuck && !r.done {
-			r.next = minTime(r.next, since.Add(conflictGrace))
+			due := since.Add(conflictGrace)
+			if snap.Reused && due.Before(now.Add(prReuse)) {
+				due = now.Add(prReuse)
+			}
+			r.next = minTime(r.next, due)
 		}
 		if r.done && !named {
 			r.head = snap.HeadSHA

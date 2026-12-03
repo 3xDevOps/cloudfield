@@ -1565,7 +1565,7 @@ func TestAConflictingHeadWithNoChecksResolvesAsConflicting(t *testing.T) {
 			}
 			h.restart()
 			h.clock.advance(PRPollIdle + PRPollIdle/5)
-			h.awaitWake(owner.ID)
+			h.awaitConflictWake(owner.ID, first.SourceCheckedAt)
 			w := h.only(owner.ID)
 			body := h.inbox.messages(owner.ID)[0].body
 			t.Logf("wake:\n%s", body)
@@ -1604,6 +1604,57 @@ func TestAConflictNeverEndsAChecksWaitWithChecksOnItsHead(t *testing.T) {
 	if w := h.only(running.ID); w.State != protocol.WaitPending || w.Summary != "checks 0 passed, 1 pending on head commit 1111111 (all checks)" || len(h.inbox.messages(running.ID)) != 0 {
 		t.Fatalf("wait = %+v, want pending on the running check", w)
 	}
+	gh.set(func(f *fakeGitHub) {
+		f.required = []string{"CI gate"}
+		f.checks[shaOne] = nil
+		f.statuses = []map[string]any{{"id": 5, "context": "jenkins/build", "state": "pending", "updated_at": "2026-10-27T00:00:00Z"}}
+	})
+	optional := h.run(h.ada, "A build the branch does not require")
+	h.mustReport(optional, "pr:acme/app#7:checks@"+shaOne)
+	before := h.only(optional.ID).SourceCheckedAt
+	h.clock.advance(PRPollIdle + PRPollIdle/5)
+	h.eventually("a later read", func() bool { return h.only(optional.ID).SourceCheckedAt != before })
+	if w := h.only(optional.ID); w.State != protocol.WaitPending || len(h.inbox.messages(optional.ID)) != 0 {
+		t.Fatalf("wait = %+v, want pending on the pending status the branch does not require", w)
+	}
+}
+
+// awaitConflictWake waits for the read due after the clock moved. A read
+// that reused a snapshot made moments before, as a retry after a
+// concurrent evaluation does, cannot resolve a conflict, so the clock then
+// moves past the reuse.
+func (h *waitHarness) awaitConflictWake(run domain.RunID, before string) {
+	h.t.Helper()
+	h.eventually("a later read", func() bool { return h.only(run).SourceCheckedAt != before })
+	if h.only(run).State == protocol.WaitPending {
+		h.clock.advance(prReuse + time.Second)
+	}
+	h.awaitWake(run)
+}
+
+// A conflict resolves a wait only on GitHub's answer to that wait's own
+// read: a snapshot another read made seconds earlier may show a head a
+// push has since replaced.
+func TestAConflictNeverResolvesOnAReusedRead(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	gh.set(func(f *fakeGitHub) { f.conflict = true })
+	owner := h.run(h.ada, "Pushed 1111")
+	h.mustReport(owner, "pr:acme/app#7:checks@"+shaOne)
+	h.clock.advance(namedHeadGrace - 5*time.Second)
+	h.settle()
+	h.mustReport(h.run(h.ada, "Reads the same pull request"), "pr:acme/app#7:checks")
+	gh.set(func(f *fakeGitHub) { f.head, f.conflict = shaTwo, false })
+	before := h.only(owner.ID).SourceCheckedAt
+	h.clock.advance(6 * time.Second)
+	h.eventually("a read reusing the last snapshot", func() bool { return h.only(owner.ID).SourceCheckedAt != before })
+	if w := h.only(owner.ID); w.State != protocol.WaitPending {
+		t.Fatalf("wait = %+v, want pending until GitHub is asked", w)
+	}
+	h.clock.advance(prReuse + time.Second)
+	h.awaitWake(owner.ID)
+	if w := h.only(owner.ID); w.Outcome != "superseded" {
+		t.Fatalf("wait = %+v, want superseded by the push", w)
+	}
 }
 
 // The 5 minutes run from the first read that found the conflict on the
@@ -1640,7 +1691,7 @@ func TestAConflictCountsFromTheFirstReadOfItOnTheHead(t *testing.T) {
 				gh.set(step)
 				h.clock.advance(PRPollIdle + PRPollIdle/5)
 				if i == len(tc.steps)-1 {
-					h.awaitWake(owner.ID)
+					h.awaitConflictWake(owner.ID, reads[len(reads)-1])
 				} else {
 					h.eventually("a later read", func() bool { return h.only(owner.ID).SourceCheckedAt != reads[len(reads)-1] })
 				}

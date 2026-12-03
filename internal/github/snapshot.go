@@ -50,6 +50,9 @@ type Snapshot struct {
 	// false and "dirty" for a conflict.
 	Mergeable      *bool  `json:"mergeable,omitempty"`
 	MergeableState string `json:"mergeable_state,omitempty"`
+	// Reused marks a snapshot a caller returned from its own store without
+	// asking GitHub.
+	Reused bool `json:"-"`
 
 	CheckRuns []CheckRun     `json:"check_runs"`
 	Suites    []CheckSuite   `json:"check_suites"`

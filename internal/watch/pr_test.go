@@ -66,6 +66,8 @@ type fakeGitHub struct {
 	reviews  []fakeReview
 	required []string
 	suites   []map[string]any
+	// statuses are the commit statuses on the head.
+	statuses []map[string]any
 	gone     bool
 	// queued is the last merge queue event GraphQL answers, if any;
 	// queueErr, when set, is the GraphQL error it answers instead.
@@ -191,7 +193,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-suites?"):
 		body = map[string]any{"total_count": len(f.suites), "check_suites": append([]map[string]any{}, f.suites...)}
 	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/status?"):
-		body = map[string]any{"state": "success", "statuses": []any{}}
+		body = map[string]any{"state": "success", "statuses": append([]map[string]any{}, f.statuses...)}
 	case path == "/repos/acme/app/branches/main":
 		checks := []map[string]any{}
 		for _, name := range f.required {
