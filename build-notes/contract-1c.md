@@ -61,6 +61,14 @@ picks another option alone.
     new after every sleep and wake, so the draft's rule failed calls main
     re-runs, and a 3-minute timer bounds neither memory nor a long sleep.
 
+13. **A saved environment cannot be launched on a host in 1c** (the net
+    and staging stream's finding: a saved environment is a base disk, not
+    a Docker image, so the staging of images does not carry it). L1
+    refuses with `run.launch: machine %s cannot run saved environment %s
+    yet`; sending base disks is an issue for after phase 1. Staged keys:
+    `image:<config digest>`, `program:sha256:<disk bytes>`,
+    `pack:<base commit id>`.
+
 Rule for every pull request, unchanged: a server with no host row behaves
 exactly as today, and its recovery does not wait for anything; a test
 proves it. Nothing reaches a host until L1. Migration numbers are
