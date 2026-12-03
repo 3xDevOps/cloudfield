@@ -30,7 +30,20 @@ runs:
           fi
           sleep 3
         done
-    - uses: actions/download-artifact@v4
+    - id: download
+      uses: actions/download-artifact@v4
+      continue-on-error: true
+      with:
+        name: windows-dashboard
+        path: web/dist
+    - name: Wait before downloading again
+      if: steps.download.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::warning::The first download of the windows-dashboard artifact failed (error above); trying once more in 10 s. The artifact service can list an artifact and then not find it: actions/download-artifact#505."
+        sleep 10
+    - if: steps.download.outcome == 'failure'
+      uses: actions/download-artifact@v4
       with:
         name: windows-dashboard
         path: web/dist
