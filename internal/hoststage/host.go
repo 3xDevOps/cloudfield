@@ -54,8 +54,9 @@ func (s *Stager) PackPath(commit string) string {
 	return filepath.Join(s.Dir, "packs", commit+".pack")
 }
 
-// keep writes body to path only when its sha256 is h.Digest; a file there
-// already is kept as it is.
+// keep writes body to path only when its sha256 is h.Digest, and syncs it
+// before the host answers: Staged lists it from then on, so the primary
+// never sends it again. A file there already is kept as it is.
 func (s *Stager) keep(body io.Reader, h Header, path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
@@ -75,13 +76,23 @@ func (s *Stager) keep(body io.Reader, h Header, path string) error {
 	if err == nil {
 		err = tmp.Chmod(0o444)
 	}
+	if err == nil {
+		err = tmp.Sync()
+	}
 	if err = errors.Join(err, tmp.Close()); err != nil {
 		return fmt.Errorf("receive %s: %w", h.Staged(), err)
 	}
 	if got := "sha256:" + hex.EncodeToString(sum.Sum(nil)); got != h.Digest {
 		return fmt.Errorf("receive %s: its bytes have digest %s", h.Staged(), got)
 	}
-	return os.Rename(tmp.Name(), path)
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 // Staged lists what the host holds, as the entries of its report.
