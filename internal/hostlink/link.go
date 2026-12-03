@@ -29,11 +29,13 @@ const (
 
 // Guard keeps a host's VMs from running while the link is down. Up runs
 // once a link is set up, Answered after each answered heartbeat, Down when
-// the link ends; an error from Up or Answered ends the link.
+// the link ends; an error from Up or Answered ends the link. Unconfirmed
+// goes into each report as fence_unconfirmed.
 type Guard interface {
 	Up() error
 	Answered() error
 	Down()
+	Unconfirmed() string
 }
 
 // ServeOptions is what a host does with its link beyond keeping it.
@@ -321,7 +323,11 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 func (l *linker) sendReport(ctx context.Context, pc hostpb.PrimaryClient) error {
 	ctx, cancel := context.WithTimeout(ctx, l.grace/3)
 	defer cancel()
-	_, err := pc.Report(ctx, measure(l.dataDir, l.minFreeDisk))
+	m := measure(l.dataDir, l.minFreeDisk)
+	if l.guard != nil {
+		m.FenceUnconfirmed = l.guard.Unconfirmed()
+	}
+	_, err := pc.Report(ctx, m)
 	var r *Refused
 	if errors.As(callError(err), &r) {
 		return r

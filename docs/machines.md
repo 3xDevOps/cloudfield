@@ -145,8 +145,10 @@ packet to and from the VMs' network devices (the nft table
 `inet aether_host_fence`), and the timer's freeze keeps trying for 10
 minutes. Until a freeze is confirmed or the primary thaws the VMs,
 `host status` prints `session VMs: freeze not confirmed, since <time>:
-<error>` (the error says whether the fence failed too), and the host says
-the same to the primary in each report once the link is back.
+<error>` (the error says whether the fence failed too). Once the link is
+back, the host sends the same text to the primary in the
+`fence_unconfirmed` field of each report; the primary does not show it
+yet.
 
 A freeze that comes while the host creates, boots, saves or restores a VM
 cuts the VMs' network at once and freezes when that operation ends, or

@@ -379,3 +379,8 @@ func Unconfirmed(dataDir string) string {
 	}
 	return "since " + u.Since.Format(time.RFC3339) + ": " + u.Error
 }
+
+// Unconfirmed is Unconfirmed for this host, which its link reports.
+func (f *Freezer) Unconfirmed() string {
+	return Unconfirmed(f.dataDir)
+}

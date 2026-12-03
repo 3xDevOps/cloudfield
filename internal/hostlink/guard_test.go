@@ -8,6 +8,8 @@ import (
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"google.golang.org/grpc"
 )
 
 type countingGuard struct {
@@ -38,6 +40,10 @@ func (g *countingGuard) Down() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.downs++
+}
+
+func (g *countingGuard) Unconfirmed() string {
+	return "since 2026-12-03T10:00:00Z: nft: Operation not permitted"
 }
 
 func (g *countingGuard) counts() (int, int, int) {
@@ -87,5 +93,28 @@ func TestGuardErrorEndsTheLink(t *testing.T) {
 	}
 	if n := p.hellos.Load(); n < 2 {
 		t.Fatalf("hellos = %d; want a new link after the guard's error", n)
+	}
+}
+
+type reportClient struct {
+	hostpb.PrimaryClient
+	got *hostpb.MachineReport
+}
+
+func (c *reportClient) Report(_ context.Context, r *hostpb.MachineReport, _ ...grpc.CallOption) (*hostpb.ReportReply, error) {
+	c.got = r
+	return &hostpb.ReportReply{}, nil
+}
+
+// Each report tells the primary of a freeze not confirmed.
+func TestTheReportCarriesAnUnconfirmedFreeze(t *testing.T) {
+	t.Parallel()
+	l := &linker{dataDir: t.TempDir(), guard: &countingGuard{}, grace: time.Second}
+	c := &reportClient{}
+	if err := l.sendReport(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.got.GetFenceUnconfirmed(), "since 2026-12-03T10:00:00Z: nft: Operation not permitted"; got != want {
+		t.Fatalf("fence_unconfirmed = %q, want %q", got, want)
 	}
 }
