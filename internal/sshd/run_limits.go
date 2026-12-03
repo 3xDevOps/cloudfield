@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -53,6 +56,21 @@ func limitsReceipt(given domain.RunLimits, asked *protocol.RunLimits) (limits, l
 		limitsAsked = asked
 	}
 	return limits, limitsAsked
+}
+
+// limitsText names the fields l sets, memory in GiB to two decimals.
+func limitsText(l domain.RunLimits) string {
+	var parts []string
+	if l.CPUs > 0 {
+		parts = append(parts, strconv.FormatFloat(l.CPUs, 'f', -1, 64)+" CPUs")
+	}
+	if l.MemoryBytes > 0 {
+		parts = append(parts, strconv.FormatFloat(math.Round(float64(l.MemoryBytes)/(1<<30)*100)/100, 'f', -1, 64)+" GiB memory")
+	}
+	if l.Pids > 0 {
+		parts = append(parts, strconv.FormatInt(l.Pids, 10)+" processes")
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *Server) serverRunLimits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
