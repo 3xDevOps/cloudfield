@@ -268,7 +268,7 @@ func TestStartHostNetwork(t *testing.T) {
 	}
 
 	empty := newHarness(t)
-	if err = (&Runtime{vms: empty.engine}).StartHostNetwork(t.Context(), []netip.Addr{netip.MustParseAddr("192.0.2.7")}); err != nil {
+	if err = empty.engine.startHostNetwork(t.Context(), []netip.Addr{netip.MustParseAddr("192.0.2.7")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, statErr := os.Stat(filepath.Join(empty.engine.root, firewallFile)); !errors.Is(statErr, os.ErrNotExist) || empty.engine.dns != nil {
@@ -278,7 +278,7 @@ func TestStartHostNetwork(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	restarted := h.newEngine(h.engine.cfg.DataDir)
 	primary := []netip.Addr{netip.MustParseAddr("198.51.100.4"), netip.MustParseAddr("::ffff:192.0.2.7"), netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("192.0.2.7")}
-	if err = (&Runtime{vms: restarted}).StartHostNetwork(t.Context(), primary); err != nil {
+	if err = restarted.startHostNetwork(t.Context(), primary); err != nil {
 		t.Fatal(err)
 	}
 	if restarted.dns == nil {

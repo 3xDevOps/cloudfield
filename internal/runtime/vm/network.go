@@ -279,12 +279,12 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 	return nil
 }
 
-// StartHostNetwork runs when a host agent starts, before it creates or
+// startHostNetwork runs when a host agent starts, before it creates or
 // boots a VM: from then on the firewall rejects VM traffic to the primary's
 // addresses. VMs that outlived the agent get their network, DNS relay
 // included, set up again now; otherwise only a boot or restore would.
 // VMs have no IPv6, so only IPv4 addresses are kept.
-func (r *Runtime) StartHostNetwork(ctx context.Context, primary []netip.Addr) error {
+func (e *engine) startHostNetwork(ctx context.Context, primary []netip.Addr) error {
 	var v4 []netip.Addr
 	for _, a := range primary {
 		if a = a.Unmap(); a.Is4() {
@@ -292,7 +292,6 @@ func (r *Runtime) StartHostNetwork(ctx context.Context, primary []netip.Addr) er
 		}
 	}
 	slices.SortFunc(v4, netip.Addr.Compare)
-	e := r.vms
 	e.netMu.Lock()
 	e.primary = slices.Compact(v4)
 	e.netMu.Unlock()
