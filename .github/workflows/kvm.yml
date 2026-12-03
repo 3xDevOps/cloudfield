@@ -55,8 +55,10 @@ jobs:
           while read -r artifact run sha; do
             event=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .event) || continue
             case $event in push | schedule | workflow_dispatch) ;; *) continue ;; esac
-            on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status) || continue
-            case $on_main in behind | identical) id=$artifact; break ;; esac
+            # main seen from that commit: ahead of it or the same when main
+            # contains it, diverged or behind when it has commits main lacks.
+            main_is=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status) || continue
+            case $main_is in ahead | identical) id=$artifact; break ;; esac
           done < "$RUNNER_TEMP/candidates"
           if [ -z "$id" ]; then
             echo "No run on main has uploaded $ARTIFACT."
