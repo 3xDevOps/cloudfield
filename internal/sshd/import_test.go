@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +53,18 @@ func mustCall(t *testing.T, c *protocol.Client, method string, params, out any) 
 	if err := c.Call(method, params, out); err != nil {
 		t.Fatalf("%s: %v", method, err)
 	}
+}
+
+// confirmed previews p, then writes it with the preview's plan, as the
+// CLI does once the member says yes.
+func confirmed(t *testing.T, c *protocol.Client, p protocol.MemberImportParams) protocol.MemberImportResult {
+	t.Helper()
+	var preview, done protocol.MemberImportResult
+	p.DryRun = true
+	mustCall(t, c, protocol.MethodMemberImport, p, &preview)
+	p.DryRun, p.Plan = false, preview.Plan
+	mustCall(t, c, protocol.MethodMemberImport, p, &done)
+	return done
 }
 
 func outcomes(res protocol.MemberImportResult) []string {
@@ -119,9 +132,26 @@ func TestMemberImportRoundTripsAfterAPreview(t *testing.T) {
 		t.Fatalf("the preview wrote preferences %q and notes %q", prefs, notes)
 	}
 
-	var done protocol.MemberImportResult
-	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content}, &done)
-	if !slices.Equal(outcomes(done), want) || !done.Items[2].PinnedForMe || done.Items[2].ID == "" {
+	if err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content}, nil); rpcCode(err) != protocol.CodeInvalidParams {
+		t.Fatalf("a write without a preview = %v, want invalid params", err)
+	}
+	// The store changes between the preview and the yes: the write is
+	// refused whole, since it would not be what the preview showed.
+	var mine protocol.PreferenceResult
+	mustCall(t, danaC, protocol.MethodPreferenceAdd, protocol.PreferenceAddParams{Text: "Prefer table output for lists"}, &mine)
+	stale := protocol.MemberImportParams{Content: exported.Content, Plan: preview.Plan}
+	if err := danaC.Call(protocol.MethodMemberImport, stale, nil); rpcCode(err) != protocol.CodeConflict ||
+		!strings.Contains(err.Error(), "changed since the preview, so nothing was imported") {
+		t.Fatalf("a write after the store changed = %v, want a conflict", err)
+	}
+	if prefs, notes := stored(t, two, dana.ID); len(prefs) != 1 || len(notes) != 0 {
+		t.Fatalf("a refused write left preferences %q and notes %q", prefs, notes)
+	}
+	mustCall(t, danaC, protocol.MethodPreferenceDelete, protocol.PreferenceDeleteParams{ID: mine.Preference.ID}, nil)
+
+	done := confirmed(t, danaC, protocol.MemberImportParams{Content: exported.Content})
+	if !slices.Equal(outcomes(done), want) || !done.Items[2].PinnedForMe || done.Items[2].ID == "" ||
+		done.Items[2].WorkspaceID != string(two.ws.ID) || done.Items[2].Scope != "member" || !slices.Equal(done.Items[2].Files, []string{"web/package.json"}) {
 		t.Fatalf("import = %+v", done)
 	}
 	ws := string(two.ws.ID)
@@ -153,8 +183,7 @@ func TestMemberImportRoundTripsAfterAPreview(t *testing.T) {
 		t.Fatalf("round trip: exported %+v %+v, again %+v %+v", a.Preferences, a.Notes, b.Preferences, b.Notes)
 	}
 
-	var second protocol.MemberImportResult
-	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content}, &second)
+	second := confirmed(t, danaC, protocol.MemberImportParams{Content: exported.Content})
 	skipped := []string{"preference 1 skip already saved", "preference 2 skip already saved", "note 1 skip already a note", "note 2 skip already a note"}
 	if !slices.Equal(outcomes(second), skipped) {
 		t.Fatalf("second import = %q, want %q", outcomes(second), skipped)
@@ -163,7 +192,7 @@ func TestMemberImportRoundTripsAfterAPreview(t *testing.T) {
 		t.Fatalf("second import changed preferences to %q", again)
 	}
 
-	entries, err := two.db.ListAudit(context.Background(), store.AuditQuery{Member: dana.ID, Limit: 10})
+	entries, err := two.db.ListAudit(context.Background(), store.AuditQuery{Member: dana.ID, Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +202,8 @@ func TestMemberImportRoundTripsAfterAPreview(t *testing.T) {
 			targets = append(targets, entry.Target)
 		}
 	}
-	if !slices.Equal(targets, []string{exported.SHA256, exported.SHA256, exported.SHA256}) {
-		t.Fatalf("audited imports = %q, want three by the file's SHA-256", targets)
+	if len(targets) != 7 || slices.ContainsFunc(targets, func(s string) bool { return s != exported.SHA256 }) {
+		t.Fatalf("audited imports = %q, want seven by the file's SHA-256, refusals included", targets)
 	}
 }
 
@@ -223,11 +252,11 @@ func TestMemberImportAddsNothingOutsideYourReach(t *testing.T) {
 		"note 3 leave memory.add: text is 1025 bytes; a note holds at most 1024",
 	}
 	var replies []byte
-	for _, dry := range []bool{true, false} {
-		var res protocol.MemberImportResult
-		mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(file), DryRun: dry}, &res)
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(file), DryRun: true}, &preview)
+	for _, res := range []protocol.MemberImportResult{preview, confirmed(t, danaC, protocol.MemberImportParams{Content: []byte(file)})} {
 		if !slices.Equal(outcomes(res), wantItems) || !slices.Equal(res.LeftAlone, []string{"recipe"}) {
-			t.Fatalf("dry run %v: %q, left alone %q; want %q", dry, outcomes(res), res.LeftAlone, wantItems)
+			t.Fatalf("%q, left alone %q; want %q", outcomes(res), res.LeftAlone, wantItems)
 		}
 		raw, err := json.Marshal(res)
 		if err != nil {
@@ -255,12 +284,12 @@ func TestMemberImportAddsNothingOutsideYourReach(t *testing.T) {
 		"over limit":   `{"format":"cloudfield-export","version":1}` + strings.Repeat(" ", portable.MaxBytes),
 	}
 	for name, content := range refused {
-		err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(content)}, nil)
+		err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(content), DryRun: true}, nil)
 		if rpcCode(err) != protocol.CodeInvalidParams {
 			t.Errorf("%s: %v, want invalid params", name, err)
 		}
 	}
-	if err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(refused["over limit"])}, nil); err == nil ||
+	if err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(refused["over limit"]), DryRun: true}, nil); err == nil ||
 		!strings.Contains(err.Error(), "over the 4194304-byte limit of an export file") {
 		t.Fatalf("over the limit: %v", err)
 	}
@@ -311,17 +340,94 @@ func TestMemberImportLeavesAnAmbiguousNameOut(t *testing.T) {
 	danaC, dana := memberIn(t, e, "Dana", first.ID, second.ID)
 	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"dup","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
 	var res protocol.MemberImportResult
-	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file}, &res)
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file, DryRun: true}, &res)
 	want := `note 1 leave 2 workspaces you reach are named "dup"; pick one by id with --workspace dup=<id> (cloudfield workspace list shows ids)`
 	if got := outcomes(res); len(got) != 1 || got[0] != want {
 		t.Fatalf("import = %q, want %q", got, want)
 	}
-	res = protocol.MemberImportResult{}
-	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"dup": string(second.ID)}}, &res)
-	if got := outcomes(res); len(got) != 1 || got[0] != "note 1 add " || res.Items[0].Workspace != "dup" {
+	// Losing the workspace between the preview and the yes refuses the write.
+	mapped := protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"dup": string(second.ID)}, DryRun: true}
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, mapped, &preview)
+	if err := e.db.RevokeWorkspaceGrant(ctx, second.ID, dana.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	mapped.DryRun, mapped.Plan = false, preview.Plan
+	if err := danaC.Call(protocol.MethodMemberImport, mapped, nil); rpcCode(err) != protocol.CodeConflict {
+		t.Fatalf("a write after losing the workspace = %v, want a conflict", err)
+	}
+	if err := e.db.GrantWorkspace(ctx, second.ID, dana.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	res = confirmed(t, danaC, protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"dup": string(second.ID)}})
+	if got := outcomes(res); len(got) != 1 || got[0] != "note 1 add " || res.Items[0].Workspace != "dup" || res.Items[0].WorkspaceID != string(second.ID) {
 		t.Fatalf("import mapped by id = %+v", res)
 	}
 	if _, notes := stored(t, e, dana.ID); len(notes) != 1 || !strings.HasPrefix(notes[0], string(second.ID)+"|") {
 		t.Fatalf("notes = %q, want one in %s", notes, second.ID)
+	}
+}
+
+// A credential anywhere in a crafted file the reply would echo, not only
+// in a text, leaves the item out named by its place alone, and appears in
+// no reply, refusal or audit entry: in a workspace name, a kind, a scope,
+// a text the scanner flags only once cleaned, a section name, a key the
+// reader refuses or a value it cannot read.
+func TestMemberImportNeverEchoesASecret(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	token := "token=" + secret
+	hiddenInText := "Deploy with token=Qm\\u200bFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	file := `{"format":"cloudfield-export","version":1,"` + token + `":{},
+	"preferences":[
+		{"text":"Prefer table output for lists","enabled":true,"workspace":"` + token + `"},
+		{"text":"` + hiddenInText + `","enabled":true,"workspace":""}],
+	"notes":[
+		{"workspace":"` + token + `","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"proj","kind":"` + token + `","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"proj","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"` + token + `","pinned_for_me":false}]}`
+	var replies []byte
+	var res protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(file), DryRun: true}, &res)
+	for _, it := range res.Items {
+		if it.Outcome != protocol.ImportLeave || !reflect.DeepEqual(it, protocol.MemberImportItem{Item: it.Item, Outcome: it.Outcome, Reason: it.Reason}) {
+			t.Errorf("item %+v holds more than its place and reason", it)
+		}
+	}
+	if len(res.Items) != 5 || !slices.Equal(res.LeftAlone, []string{"a section whose name the secret scanner flags"}) {
+		t.Fatalf("import = %+v", res)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replies = append(replies, raw...)
+	for _, bad := range []string{
+		`{"format":"cloudfield-export","version":1,"notes":[{"` + token + `":1}]}`,
+		`{"format":"cloudfield-export","version":1,"exported_at":"` + token + `"}`,
+		`{"format":"cloudfield-export","version":1,"preferences":[{"text":1,"` + token + `":1}]}`,
+		`{"format":"cloudfield-export","version":1} ` + token,
+	} {
+		callErr := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(bad), DryRun: true}, nil)
+		if rpcCode(callErr) != protocol.CodeInvalidParams {
+			t.Errorf("import of %s = %v, want invalid params", bad, callErr)
+		}
+		replies = append(replies, callErr.Error()...)
+	}
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: dana.ID, Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"replies": replies, "audit": audit} {
+		if strings.Contains(string(b), secret) || strings.Contains(string(b), "FzZTY0") {
+			t.Errorf("the %s hold the secret: %s", name, b)
+		}
 	}
 }

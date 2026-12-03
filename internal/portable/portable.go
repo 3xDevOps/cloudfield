@@ -126,12 +126,12 @@ func (f *File) AddNote(item string, n Note) {
 }
 
 // Secret is why the scanner leaves p out, empty when it finds nothing.
-func (p Preference) Secret() string { return secret(p.Text) }
+func (p Preference) Secret() string { return Secret(p.Text) }
 
 // Secret is why the scanner leaves n out, its text and files scanned
 // together as memory.add scans them; empty when it finds nothing.
 func (n Note) Secret() string {
-	return secret(strings.Join(append([]string{n.Text}, n.Files...), "\n"))
+	return Secret(strings.Join(append([]string{n.Text}, n.Files...), "\n"))
 }
 
 // Leave records item as left out for reason.
@@ -153,9 +153,9 @@ func (f *File) clean(item, reason string) bool {
 	return false
 }
 
-// secret scans text without a path, since gitleaks skips whole paths when
-// given one.
-func secret(text string) string {
+// Secret is why the scanner leaves text out, empty when it finds nothing.
+// It scans without a path, since gitleaks skips whole paths when given one.
+func Secret(text string) string {
 	hits := secretscan.Scan("", []byte(text))
 	if len(hits) == 0 {
 		return ""

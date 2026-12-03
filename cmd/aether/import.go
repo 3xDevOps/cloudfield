@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/term"
 
@@ -50,14 +51,7 @@ func runImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(fs.Arg(0))
-	if err != nil {
-		return err
-	}
-	if info.Size() > portable.MaxBytes {
-		return fmt.Errorf("%s is %d bytes, over the %d-byte limit of an export file", fs.Arg(0), info.Size(), portable.MaxBytes)
-	}
-	content, err := os.ReadFile(fs.Arg(0))
+	content, err := readExportFile(fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -67,18 +61,49 @@ func runImport(args []string) error {
 	})
 }
 
+// readExportFile reads a regular file of at most portable.MaxBytes,
+// refusing anything else before it reads, so a FIFO cannot hang it.
+func readExportFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	content, err := io.ReadAll(io.LimitReader(f, portable.MaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(content) > portable.MaxBytes {
+		return nil, fmt.Errorf("%s is over the %d-byte limit of an export file", path, portable.MaxBytes)
+	}
+	return content, nil
+}
+
 // importFile prints the server's preview of p and, once confirmed, imports
-// it and prints what happened.
+// what the preview showed and prints what happened. The write carries the
+// preview's plan, which the server refuses if it no longer holds.
 func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, interactive bool, in io.Reader, out io.Writer) error {
 	p.DryRun = true
 	var preview protocol.MemberImportResult
 	if err := c.Call(protocol.MethodMemberImport, p, &preview); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "from: exported %s, format %d, sha256 %s\n", preview.ExportedAt.Format(time.DateOnly), preview.Version, preview.SHA256)
-	adds := printImport(out, preview, true)
+	shown, adds := renderImport(preview, true)
+	shown = fmt.Sprintf("from: exported %s, format %d, sha256 %s\n", preview.ExportedAt.Format(time.DateOnly), preview.Version, preview.SHA256) + shown
 	if adds == 0 || dryRun {
-		_, _ = fmt.Fprintln(out, "nothing was imported")
+		shown += "nothing was imported\n"
+	}
+	if _, err := io.WriteString(out, shown); err != nil {
+		return fmt.Errorf("print the preview: %w; nothing was imported", err)
+	}
+	if adds == 0 || dryRun {
 		return nil
 	}
 	if !yes {
@@ -90,29 +115,40 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 			return errors.New("cloudfield import: nothing was imported")
 		}
 	}
-	p.DryRun = false
+	p.DryRun, p.Plan = false, preview.Plan
 	var res protocol.MemberImportResult
 	if err := c.Call(protocol.MethodMemberImport, p, &res); err != nil {
 		return err
 	}
-	printImport(out, res, false)
-	return nil
+	done, _ := renderImport(res, false)
+	_, err := io.WriteString(out, done)
+	return err
 }
 
-// printImport prints one line per item, as a preview or as done, and
-// returns how many would be or were added.
-func printImport(w io.Writer, res protocol.MemberImportResult, preview bool) int {
+// renderImport is one line per item, as a preview or as done, and how many
+// would be or were added. Text from the file is shown with its controls
+// blanked and its format characters, such as bidi overrides, escaped.
+func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	labels := map[string]string{protocol.ImportAdd: "added", protocol.ImportSkip: "skipped: ", protocol.ImportLeave: "left out: "}
 	if preview {
 		labels = map[string]string{protocol.ImportAdd: "would add", protocol.ImportSkip: "would skip: ", protocol.ImportLeave: "would leave out: "}
 	}
+	var b strings.Builder
 	adds, notes := 0, false
 	for _, it := range res.Items {
 		status, text := labels[it.Outcome]+it.Reason, it.Text
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
+		case it.Text == "":
 		case note:
-			text = it.Kind + ": " + text
+			scope := ""
+			if it.Scope == protocol.MemoryScopeMember {
+				scope = " (scope member)"
+			}
+			text = it.Kind + scope + ": " + text
+			if len(it.Files) > 0 {
+				text += " [files: " + strings.Join(it.Files, ", ") + "]"
+			}
 		case it.Workspace != "":
 			text += " (in " + it.Workspace + ")"
 		}
@@ -123,23 +159,34 @@ func printImport(w io.Writer, res protocol.MemberImportResult, preview bool) int
 			case note && it.PinnedForMe && preview:
 				status, text = status+" to "+it.Workspace, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
-				status, text = status+" to "+it.Workspace, text+"; pin it again: cloudfield memory pin --workspace "+it.Workspace+" --me "+it.ID
+				status, text = status+" to "+it.Workspace, text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
 			case note:
 				status += " to " + it.Workspace
 			case !it.Enabled:
 				status += ", turned off"
 			}
 		}
-		if it.Text == "" {
-			text = ""
-		}
-		_, _ = fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-14s %-34s %s", it.Item, printable(status), printable(text)), " "))
+		b.WriteString(strings.TrimRight(fmt.Sprintf("%-14s %-34s %s", it.Item, visible(status), visible(text)), " ") + "\n")
 	}
 	for _, s := range res.LeftAlone {
-		_, _ = fmt.Fprintf(w, "%-14s %s: this server does not read this section\n", "left alone", printable(s))
+		_, _ = fmt.Fprintf(&b, "%-14s %s: this server does not read this section\n", "left alone", visible(s))
 	}
 	if notes && preview {
-		_, _ = fmt.Fprintln(w, "Imported notes are yours, unpinned, and readable by everyone in their workspace.")
+		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
 	}
-	return adds
+	return b.String(), adds
+}
+
+// visible is printable with format characters, such as U+202E, shown as
+// escapes, so the text reads as it is stored.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range printable(s) {
+		if unicode.Is(unicode.Cf, r) {
+			_, _ = fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

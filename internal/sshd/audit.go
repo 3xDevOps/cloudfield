@@ -3,6 +3,8 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -184,8 +186,17 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
-	case protocol.MethodMemberExport, protocol.MethodMemberImport:
+	case protocol.MethodMemberExport:
 		target = res.SHA256
+	case protocol.MethodMemberImport:
+		// The file arrived even when the import refused it.
+		var in struct {
+			Content []byte `json:"content_base64"`
+		}
+		if json.Unmarshal(params, &in) == nil {
+			sum := sha256.Sum256(in.Content)
+			target = hex.EncodeToString(sum[:])
+		}
 	}
 	if workspace == "" && ids.RunID != "" {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {

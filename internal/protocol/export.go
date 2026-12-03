@@ -40,12 +40,14 @@ type MemberExportResult struct {
 
 // MemberImportParams carries an export file. Only narrows it to some of
 // portable.Sections; Workspaces maps a workspace name in the file to one
-// on this server. DryRun reports the same items and writes nothing.
+// on this server, by name or id. DryRun reports the items and writes
+// nothing; a write must carry the Plan its preview returned.
 type MemberImportParams struct {
 	Content    []byte            `json:"content_base64"`
 	Only       []string          `json:"only,omitempty"`
 	Workspaces map[string]string `json:"workspaces,omitempty"`
 	DryRun     bool              `json:"dry_run,omitempty"`
+	Plan       string            `json:"plan,omitempty"`
 }
 
 // What import does with an item.
@@ -56,25 +58,32 @@ const (
 )
 
 // MemberImportItem is one preference or note of the file and its outcome.
-// Item names it by its place in the file; Text is absent when the secret
-// scanner left it out. Workspace is the name on this server, after any
-// mapping. ID is the preference or note added, or the one it duplicates.
+// Item names it by its place in the file; when the secret scanner flags
+// anything of it, Item, Outcome and Reason are all it holds. Text is a
+// preference as it would be saved. Workspace and WorkspaceID are the
+// workspace on this server, after any mapping. ID is the preference or
+// note added, or the one it duplicates.
 type MemberImportItem struct {
-	Item        string `json:"item"`
-	Text        string `json:"text,omitempty"`
-	Workspace   string `json:"workspace,omitempty"`
-	Kind        string `json:"kind,omitempty"`
-	Enabled     bool   `json:"enabled,omitempty"`
-	PinnedForMe bool   `json:"pinned_for_me,omitempty"`
-	Outcome     string `json:"outcome"`
-	Reason      string `json:"reason,omitempty"`
-	ID          string `json:"id,omitempty"`
+	Item        string   `json:"item"`
+	Text        string   `json:"text,omitempty"`
+	Workspace   string   `json:"workspace,omitempty"`
+	WorkspaceID string   `json:"workspace_id,omitempty"`
+	Kind        string   `json:"kind,omitempty"`
+	Scope       string   `json:"scope,omitempty"`
+	Files       []string `json:"files,omitempty"`
+	Enabled     bool     `json:"enabled,omitempty"`
+	PinnedForMe bool     `json:"pinned_for_me,omitempty"`
+	Outcome     string   `json:"outcome"`
+	Reason      string   `json:"reason,omitempty"`
+	ID          string   `json:"id,omitempty"`
 }
 
-// MemberImportResult is every item of the sections read. LeftAlone names
-// the file's sections this server does not know.
+// MemberImportResult is every item of the sections read. Plan is the
+// digest of the items as planned, before any write. LeftAlone names the
+// file's sections this server does not know.
 type MemberImportResult struct {
 	SHA256     string             `json:"sha256"`
+	Plan       string             `json:"plan"`
 	ExportedAt time.Time          `json:"exported_at"`
 	Version    int                `json:"version"`
 	Items      []MemberImportItem `json:"items"`

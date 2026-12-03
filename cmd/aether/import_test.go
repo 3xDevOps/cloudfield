@@ -25,12 +25,13 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		if dry {
 			id = ""
 		}
-		return protocol.MemberImportResult{SHA256: "9f2c", ExportedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Version: 1, LeftAlone: []string{"recipe"},
+		return protocol.MemberImportResult{SHA256: "9f2c", Plan: "plan-1", ExportedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Version: 1, LeftAlone: []string{"recipe"},
 			Items: []protocol.MemberImportItem{
 				{Item: "preference 1", Text: "Use British spelling in docs", Outcome: add},
 				{Item: "preference 2", Text: "Always open pull requests as drafts", Outcome: protocol.ImportSkip, Reason: "already saved"},
 				{Item: "preference 3", Outcome: protocol.ImportLeave, Reason: "secret detected at 0:13 (generic-api-key)"},
-				{Item: "note 1", Text: "Use bun in web/.\x1b[2J", Kind: "convention", Workspace: "backend", PinnedForMe: true, Outcome: add, ID: id},
+				{Item: "note 1", Text: "Use bun in web/.\x1b[2J \u202egnp.", Kind: "convention", Workspace: "backend", WorkspaceID: "ws-0123456789",
+					Scope: "member", Files: []string{"web/package.json", "web/bun.lock"}, PinnedForMe: true, Outcome: add, ID: id},
 			}}
 	}
 	var calls []bool
@@ -38,6 +39,9 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		var p protocol.MemberImportParams
 		_ = json.Unmarshal(raw, &p)
 		calls = append(calls, p.DryRun)
+		if !p.DryRun && p.Plan != "plan-1" {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "the write did not carry the preview's plan"}
+		}
 		if string(p.Content) != `{"format":"cloudfield-export","version":1}` || p.Workspaces["api"] != "backend" || len(p.Only) != 2 {
 			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "unexpected params " + string(raw)}
 		}
@@ -57,13 +61,13 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		"preference 1   would add, turned off              Use British spelling in docs\n" +
 		"preference 2   would skip: already saved          Always open pull requests as drafts\n" +
 		"preference 3   would leave out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         would add to backend               convention: Use bun in web/. [2J (was pinned for you)\n" +
+		"note 1         would add to backend               convention (scope member): Use bun in web/. [2J \\u202egnp. [files: web/package.json, web/bun.lock] (was pinned for you)\n" +
 		"left alone     recipe: this server does not read this section\n" +
 		"Imported notes are yours, unpinned, and readable by everyone in their workspace.\n"
 	done := "preference 1   added, turned off                  Use British spelling in docs\n" +
 		"preference 2   skipped: already saved             Always open pull requests as drafts\n" +
 		"preference 3   left out: secret detected at 0:13 (generic-api-key)\n" +
-		"note 1         added to backend                   convention: Use bun in web/. [2J; pin it again: cloudfield memory pin --workspace backend --me note-7vdys4dfm4\n" +
+		"note 1         added to backend                   convention (scope member): Use bun in web/. [2J \\u202egnp. [files: web/package.json, web/bun.lock]; pin it again: cloudfield memory pin --workspace ws-0123456789 --me note-7vdys4dfm4\n" +
 		"left alone     recipe: this server does not read this section\n"
 	if out != preview+done || len(calls) != 3 || !calls[1] || calls[2] {
 		t.Fatalf("output =\n%s\nwant\n%s\ncalls %v", out, preview+done, calls)
@@ -72,6 +76,22 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	out, err = captureStdout(t, func() error { return runImport(append(args, "--dry-run", "--yes")) })
 	if err != nil || out != preview+"nothing was imported\n" || len(calls) != 4 {
 		t.Fatalf("dry run = %q, %v, calls %v", out, err, calls)
+	}
+
+	// A preview that cannot be printed is not confirmed by --yes.
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = closed.Close()
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+	p := protocol.MemberImportParams{Content: []byte(`{"format":"cloudfield-export","version":1}`), Only: []string{"preferences", "notes"}, Workspaces: map[string]string{"api": "backend"}}
+	if err := importFile(c, p, false, true, false, nil, closed); err == nil || !strings.Contains(err.Error(), "print the preview") || len(calls) != 5 || !calls[4] {
+		t.Fatalf("import with an unwritable output = %v, calls %v; want a refusal before the write", err, calls)
+	}
+
+	if _, err := captureStdout(t, func() error { return runImport([]string{t.TempDir()}) }); err == nil || !strings.HasSuffix(err.Error(), "is not a regular file") {
+		t.Fatalf("import of a directory = %v", err)
 	}
 
 	fakeLinkedServer(t, map[string]*fakeReply{})

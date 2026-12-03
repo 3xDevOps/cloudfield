@@ -629,13 +629,20 @@ removing a note later does not reach it. Delete it yourself.
 `cloudfield import FILE` adds a file's preferences and notes as yours. It
 first prints every item and what would happen to it, then asks before it
 writes; `--yes` imports without asking (required without a terminal) and
-`--dry-run` stops after the preview. `--only` narrows it as on export.
+`--dry-run` stops after the preview. `--only` narrows it as on export. The
+write imports exactly what the preview showed: if anything changed on the
+server in between, such as a note removed or a workspace renamed, it is
+refused, nothing is written, and the command asks you to run it again.
+A note's line shows its kind, its scope when it is `member`, and its cited
+files; text is shown with control characters blanked and format
+characters, such as bidi overrides, written as `\u202e`.
 
 - A preference is saved as yours, on or off as in the file; one you
   already keep for the same workspace is skipped.
 - A note is added as a note you typed, now, with a new id and its scope,
   and never pinned: one you had pinned for yourself is listed with the
-  `cloudfield memory pin --me` command that pins it again. Everyone in its
+  `cloudfield memory pin --workspace <id> --me` command that pins it
+  again. Everyone in its
   workspace can read it. A note whose text is already in the workspace,
   ignoring case and spacing, is skipped. Adding one needs the right to push
   there, as `cloudfield memory add` does.
@@ -645,20 +652,24 @@ writes; `--yes` imports without asking (required without a terminal) and
   `cloudfield workspace list`. An item with no single match is left out;
   the reason reads the same whether or not such a workspace exists. A
   preference for all workspaces needs no match.
-- Every text is scanned with gitleaks again; an item it flags is left out
-  and named by its place in the file (`note 2`), never its text. The limits
+- Every text is scanned with gitleaks again, with the workspace name,
+  kind and scope the reply would show; an item it flags is left out and
+  named by its place in the file (`note 2`), never its text. The limits
   of `preference add` and `memory add` hold (200 preferences of 500
   characters; a note of 1024 bytes), and each item over one is left out
   with the store's own reason.
-- A file over 4 MiB, of another format or version, or with a key a
-  preference or note does not have, such as an id, is refused whole and
-  nothing is written. A section this server does not know is listed as
+- A file over 4 MiB, not valid UTF-8, of another format or version, with
+  more items than an export of that size can hold (53,773 preferences or
+  27,413 notes), or with a key a preference or note does not have, such
+  as an id, is refused whole and nothing is written; the message never
+  quotes the file. A section this server does not know is listed as
   left alone. Import never deletes, replaces or pins anything and never
   runs anything from the file.
 
 Only you can import, into your own preferences and notes; the same callers
-that cannot export cannot import. Each import, preview included, is in the
-audit history with the file's SHA-256 and none of its content.
+that cannot export cannot import. Each import, preview and refused file
+included, is in the audit history with the file's SHA-256 and none of its
+content.
 
 ## Agent logins
 

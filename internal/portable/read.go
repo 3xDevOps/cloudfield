@@ -7,15 +7,29 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// The most items a section of a real export can hold: MaxBytes over the
+// fewest bytes Encode spends on one (a one-character text, the shortest
+// kind and scope), 78 for a preference and 153 for a note.
+const (
+	MaxPreferenceItems = MaxBytes / 78
+	MaxNoteItems       = MaxBytes / 153
 )
 
 // Read parses a version 1 file, refusing it whole when it is over
-// MaxBytes, is not one, names another version, or holds a key a known
-// section does not have. It returns, sorted, the top-level keys it does
-// not know: sections of a newer Cloudfield, left alone.
+// MaxBytes, is not valid UTF-8, is not one, names another version, holds
+// more items than an export can, or holds a key a known section does not
+// have. It returns, sorted, the top-level keys it does not know: sections
+// of a newer Cloudfield, left alone. An error never quotes the file.
 func Read(b []byte) (*File, []string, error) {
 	if len(b) > MaxBytes {
 		return nil, nil, fmt.Errorf("the file is %d bytes, over the %d-byte limit of an export file", len(b), MaxBytes)
+	}
+	if !utf8.Valid(b) {
+		return nil, nil, errors.New("not a Cloudfield export file: it is not valid UTF-8")
 	}
 	var top map[string]json.RawMessage
 	if err := strict(b, &top); err != nil {
@@ -33,6 +47,11 @@ func Read(b []byte) (*File, []string, error) {
 	}
 	if f.Version != Version {
 		return nil, nil, fmt.Errorf("the export file is version %d; this Cloudfield reads version %d, and a newer one may read it", f.Version, Version)
+	}
+	for key, most := range map[string]int{SectionPreferences: MaxPreferenceItems, SectionNotes: MaxNoteItems} {
+		if n := items(top[key], most); n > most {
+			return nil, nil, fmt.Errorf("the export file's %s hold more than %d items, more than an export file can", key, most)
+		}
 	}
 	known := map[string]any{"format": nil, "version": nil, "exported_at": &f.ExportedAt, "server_version": &f.ServerVersion,
 		"scan": &f.Scan, SectionPreferences: &f.Preferences, SectionNotes: &f.Notes, "left_out": &f.LeftOut, "never_included": &f.NeverIncluded}
@@ -54,11 +73,41 @@ func Read(b []byte) (*File, []string, error) {
 	return &f, unknown, nil
 }
 
+// items counts the elements of a JSON array, stopping past most; anything
+// else counts as none and is left to the strict decode.
+func items(raw json.RawMessage, most int) int {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return 0
+	}
+	n := 0
+	for ; dec.More() && n <= most; n++ {
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return 0
+		}
+	}
+	return n
+}
+
+// strict decodes b into v, refusing unknown keys and trailing data. Its
+// errors name a field or a byte offset within b, never a value or key from
+// it.
 func strict(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return err
+		var syntax *json.SyntaxError
+		var typ *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syntax):
+			return fmt.Errorf("not valid JSON at byte %d", syntax.Offset)
+		case errors.As(err, &typ):
+			return fmt.Errorf("%s has the wrong type at byte %d", typ.Field[strings.LastIndex(typ.Field, ".")+1:], typ.Offset)
+		case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+			return errors.New("the JSON ends early")
+		}
+		return fmt.Errorf("a key it does not have, or a value it cannot read, before byte %d", dec.InputOffset())
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("data after the end of the JSON")
