@@ -118,6 +118,7 @@ func TestHostJoinRefusals(t *testing.T) {
 		want                   string
 	}{
 		{"no port", t.TempDir(), "server.example", code, true, "want the server's host:port"},
+		{"code as the address", t.TempDir(), code, code, true, "that is the join code"},
 		{"server data dir", server, "server.example:2222", code, true, "a Cloudfield server's data directory"},
 		{"stdin without --yes", t.TempDir(), "server.example:2222", code, false, "add --yes"},
 		{"not a code", t.TempDir(), "server.example:2222", "hello", true, "join code"},
@@ -137,7 +138,7 @@ func TestHostStatus(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	dir := t.TempDir()
-	if err := hostStatus(&bytes.Buffer{}, dir, now); err == nil || !strings.Contains(err.Error(), "has not joined") {
+	if err := hostStatus(&bytes.Buffer{}, dir, now); !errors.Is(err, errHostNotLinked) || !strings.Contains(err.Error(), "has not joined") {
 		t.Fatalf("status before a join = %v", err)
 	}
 	write := func(name string, v any) {

@@ -170,7 +170,7 @@ func (l *linker) session(ctx context.Context) error {
 		return err
 	}
 	l.mu.Lock()
-	l.status.Mode, l.status.PrimaryRelease = reply.GetMode(), reply.GetRelease()
+	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
 	l.setState(StateConnected, "")
 	slog.Info("hostlink: linked to the primary", "primary", l.link.Primary, "host", reply.GetHostId(), "mode", reply.GetMode(), "release", reply.GetRelease())

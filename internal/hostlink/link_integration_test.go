@@ -218,18 +218,28 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 
 	// Heartbeats and a report reach the primary.
 	serve := func() *proc { return start(t, "host", "serve", "--data-dir", hostDir) }
-	connected := func() bool { return strings.HasPrefix(hostStatus(t, hostDir), "link: connected") }
+	// connectedSince is true once host serve wrote a link that came up
+	// after t0, so a status file an earlier link left does not count.
+	connectedSince := func(t0 time.Time) func() bool {
+		return func() bool {
+			st, serr := hostlink.ReadStatus(hostDir)
+			return serr == nil && st.State == hostlink.StateConnected && st.Since.After(t0)
+		}
+	}
+	t0 := time.Now()
 	host := serve()
-	eventually(t, "the host links up", 30*time.Second, connected)
+	eventually(t, "the host links up", 30*time.Second, connectedSince(t0))
+	if out := hostStatus(t, hostDir); !strings.HasPrefix(out, "link: connected") || !strings.Contains(out, "this machine: host "+string(hosts[0].ID)) {
+		t.Fatalf("host status:\n%s", out)
+	}
 	eventually(t, "the primary logs the host's report", 30*time.Second, func() bool {
 		return strings.Contains(p.proc.out.String(), "sshd: host reported")
 	})
 
 	// A cut link comes back by itself; a slow one stays up.
+	t0 = time.Now()
 	proxy.Cut()
-	eventually(t, "the host links up again after a cut", 30*time.Second, func() bool {
-		return strings.Count(p.proc.out.String(), "sshd: host connected") >= 2 && connected()
-	})
+	eventually(t, "the host links up again after a cut", 30*time.Second, connectedSince(t0))
 	proxy.SetDelay(100 * time.Millisecond)
 	eventually(t, "the round trip shows the delay", 30*time.Second, func() bool {
 		m := regexp.MustCompile(`round trip ([0-9.]+) ms`).FindStringSubmatch(hostStatus(t, hostDir))
@@ -249,12 +259,14 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	})
 
 	// The host reconnects by itself after the primary restarts.
-	host = serve()
-	eventually(t, "the host links up after its restart", 30*time.Second, connected)
+	t0 = time.Now()
+	serve()
+	eventually(t, "the host links up after its restart", 30*time.Second, connectedSince(t0))
 	p.proc.stop(syscall.SIGTERM)
+	t0 = time.Now()
 	p.start()
 	eventually(t, "the host links up to the restarted primary", 60*time.Second, func() bool {
-		return strings.Contains(p.proc.out.String(), "sshd: host connected") && connected()
+		return strings.Contains(p.proc.out.String(), "sshd: host connected") && connectedSince(t0)()
 	})
 
 	// A removed host is refused with the primary's words.

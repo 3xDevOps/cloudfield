@@ -54,8 +54,10 @@ port (2222 unless you set `addr`).
      code names, before it sends anything: a code from another server, or a
      machine pretending to be the primary, is refused;
    - joins, writes `<data-dir>/host/link.json` (the primary's address, its
-     server id, this host's id; mode `0600`);
-   - installs and starts `aether-host.service`, which runs
+     server id, this host's id; mode `0600`). The server joins the key as
+     soon as it authenticates: if the first hello fails after that, the
+     command says so and carries on, and `host serve` says hello again;
+   - installs and restarts `aether-host.service`, which runs
      `cloudfield-server host serve --data-dir <data-dir>`. With
      `--no-service` it does neither, and you run `host serve` yourself;
    - prints this machine's key fingerprint.

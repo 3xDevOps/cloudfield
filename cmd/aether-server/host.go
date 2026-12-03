@@ -170,6 +170,9 @@ func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now
 // from the terminal, input hidden, or from stdin: never an argument, which
 // would leave it in the shell's history and the process list.
 func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr string, yes, noService bool) error {
+	if _, _, err := hostproto.ParseJoinCode(addr); err == nil {
+		return errors.New("that is the join code, not the server's address: give the host:port `cloudfield-server host join-code` printed, and paste the code when asked")
+	}
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return fmt.Errorf("%q: want the server's host:port, as `cloudfield-server host join-code` printed it: %w", addr, err)
 	}
@@ -218,11 +221,15 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "joined as host %s, mode %s; the server runs %s\n", joined.HostID, joined.Mode, joined.PrimaryRelease)
+	if joined.HelloErr != nil {
+		_, _ = fmt.Fprintf(w, "joined, but the first hello failed: %v\nthe code is spent and the server holds this machine's key; host serve says hello again\n", joined.HelloErr)
+	} else {
+		_, _ = fmt.Fprintf(w, "joined as host %s, mode %s; the server runs %s\n", joined.HostID, joined.Mode, joined.PrimaryRelease)
+	}
 	if noService {
 		_, _ = fmt.Fprintf(w, "keep the link with:\n  cloudfield-server host serve --data-dir %s\n", dataDir)
 	} else if err := startHostService(w, dataDir); err != nil {
-		return fmt.Errorf("joined as host %s, but %w", joined.HostID, err)
+		return fmt.Errorf("joined, but %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "this machine's key: %s\nkeep it: a super admin compares it with the key the server holds for this host before turning this machine on\n", joined.Fingerprint)
 	return nil
@@ -246,7 +253,7 @@ func startHostService(w io.Writer, dataDir string) error {
 func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	link, err := hostlink.ReadLink(dataDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errHostNotLinked, err)
 	}
 	st, err := hostlink.ReadStatus(dataDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -271,7 +278,11 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	if st.PrimaryRelease != "" {
 		_, _ = fmt.Fprintf(w, ", release %s", st.PrimaryRelease)
 	}
-	_, _ = fmt.Fprintf(w, "\nthis machine: host %s", link.HostID)
+	hostID := st.HostID
+	if hostID == "" {
+		hostID = link.HostID
+	}
+	_, _ = fmt.Fprintf(w, "\nthis machine: host %s", hostID)
 	if st.Mode != "" {
 		_, _ = fmt.Fprintf(w, ", mode %s", st.Mode)
 	}

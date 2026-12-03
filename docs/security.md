@@ -1037,8 +1037,9 @@ for it. In this release it runs none: it joins and keeps a link.
   code at the join and at every reconnection, before it authenticates.
 - It signs in as the reserved SSH user `host`, which no member can use and
   which never reaches member sign-in, the first-admin bootstrap, invites or
-  tailnet identity. A host's key under any other user name is refused. One
-  key signs in one member, device or host.
+  tailnet identity. A host's key under any other user name is refused. A
+  host's key signs in no member or device, and a member's or a device's
+  key cannot join as a host.
 - On its connections it may say hello, send heartbeats and report its
   memory, disk and load, and hold one more connection open. Every other
   channel, call and request is refused: it cannot open a terminal, reach a

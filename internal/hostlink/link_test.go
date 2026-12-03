@@ -58,7 +58,7 @@ func startPrimary(t *testing.T) *fakePrimary {
 	}
 	p := &fakePrimary{key: newKey(t), ln: ln}
 	cfg := &ssh.ServerConfig{PublicKeyCallback: func(cm ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
-		if cm.User() != hostproto.UserLink {
+		if kind, _ := hostproto.ParseUser(cm.User()); kind == hostproto.UserMember {
 			return nil, errors.New("not a host")
 		}
 		return &ssh.Permissions{}, nil
@@ -105,7 +105,7 @@ func (p *fakePrimary) Hello(context.Context, *hostpb.HelloRequest) (*hostpb.Hell
 		return nil, p.refuse
 	}
 	p.hellos.Add(1)
-	return &hostpb.HelloReply{HostId: "host-test", ServerId: edgeproto.ServerID(p.key.PublicKey()),
+	return &hostpb.HelloReply{HostId: "host-hello", ServerId: edgeproto.ServerID(p.key.PublicKey()),
 		Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion, Mode: "joined", Release: "v1.0.0 (test)"}, nil
 }
 
@@ -274,5 +274,36 @@ func TestStalledPrimaryKeepsStatusFreshAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("host serve did not stop while a channel open stalled")
+	}
+}
+
+// A join whose Hello fails after the primary joined the key still writes
+// the link, so host serve can finish it: the code is spent and the key is
+// held, and joining again would be refused.
+func TestJoinKeepsTheLinkWhenHelloFails(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.refuse = status.Error(codes.Unavailable, "the database is busy")
+	serverID := edgeproto.ServerID(p.key.PublicKey())
+	code, err := hostproto.NewJoinCode(serverID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	j, err := Join(context.Background(), dir, p.ln.Addr().String(), code)
+	if err != nil || j.HelloErr == nil || j.HostID != "" {
+		t.Fatalf("join = %+v, %v; want joined with the hello error", j, err)
+	}
+	link, err := ReadLink(dir)
+	if err != nil || link.Primary != p.ln.Addr().String() || link.ServerID != serverID {
+		t.Fatalf("link.json = %+v, %v", link, err)
+	}
+	p.mu.Lock()
+	p.refuse = nil
+	p.mu.Unlock()
+	l := startLink(t, link.Primary, link.ServerID)
+	st := waitStatus(t, l, "connected with the primary's host id", func(s Status) bool { return s.State == StateConnected && s.HostID == "host-hello" })
+	if st.Mode != "joined" {
+		t.Fatalf("status = %+v", st)
 	}
 }

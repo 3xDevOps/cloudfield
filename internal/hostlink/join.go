@@ -21,11 +21,16 @@ type Joined struct {
 	Fingerprint    string
 	Mode           string
 	PrimaryRelease string
+	// HelloErr is why the first Hello failed after the primary had already
+	// joined this machine; `host serve` says Hello again.
+	HelloErr error
 }
 
 // Join joins the primary at addr with code, as a person typed it, creating
 // this machine's key under dataDir, and writes the link `host serve`
-// keeps.
+// keeps. The primary joins the key when the SSH connection authenticates,
+// so from then on the link is written even if Hello fails: the code is
+// spent and the key is held, and only `host serve` can finish.
 func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 	if err := RefuseServerDataDir(dataDir); err != nil {
 		return nil, err
@@ -43,27 +48,27 @@ func Join(ctx context.Context, dataDir, addr, code string) (*Joined, error) {
 	if err != nil {
 		return nil, fmt.Errorf("join %s: %w", addr, err)
 	}
-	pc, closePC, err := primaryClient(client)
-	defer func() {
-		_ = client.Close()
-		if closePC != nil {
-			closePC()
-		}
-	}()
-	if err != nil {
-		return nil, fmt.Errorf("join %s: %w", addr, err)
+	defer client.Close() //nolint:errcheck // the join is over either way
+	j := &Joined{
+		Link:        Link{Primary: addr, ServerID: serverID},
+		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
 	}
+	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
+		return nil, fmt.Errorf("the primary joined this machine, but %w", err)
+	}
+	pc, closePC, err := primaryClient(client)
+	if err != nil {
+		j.HelloErr = err
+		return j, nil
+	}
+	defer closePC()
 	reply, err := hello(ctx, pc, version.String(), hostname, bootID())
 	if err != nil {
-		return nil, fmt.Errorf("join %s: %w", addr, err)
+		j.HelloErr = err
+		return j, nil
 	}
-	j := &Joined{
-		Link:           Link{Primary: addr, ServerID: serverID, HostID: reply.GetHostId()},
-		Fingerprint:    ssh.FingerprintSHA256(signer.PublicKey()),
-		Mode:           reply.GetMode(),
-		PrimaryRelease: reply.GetRelease(),
-	}
-	if err := writeJSON(linkPath(dataDir), j.Link); err != nil {
+	j.HostID, j.Mode, j.PrimaryRelease = reply.GetHostId(), reply.GetMode(), reply.GetRelease()
+	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
 		return nil, fmt.Errorf("the primary lists this machine as %s, but %w", j.HostID, err)
 	}
 	return j, nil
