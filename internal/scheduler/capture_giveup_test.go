@@ -248,8 +248,7 @@ func TestAnOpenSessionsFailingCaptureIsGivenUpBeforeItsSandboxRemoval(t *testing
 	if err = e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &destroyRetryRuntime{Runtime: e.rt}
+	s2 := e.newScheduler(t, &destroyRetryRuntime{Runtime: e.rt}, newFakePTY())
 	if err = s2.recoverRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
