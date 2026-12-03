@@ -1,0 +1,253 @@
+/* Static mock of Settings > Memory with Export and Import. Values are copied
+   from web/src/index.css (.dark tokens, @theme static) and the class strings
+   in web/src/components/ui/*.tsx; nothing here is a new look. */
+
+@font-face {
+  font-family: 'DM Sans Variable';
+  font-weight: 100 1000;
+  src: url('../../../internal/edge/service/templates/fonts/dm-sans-latin-wght-normal.woff2') format('woff2-variations');
+}
+@font-face {
+  font-family: 'Open Sans Variable';
+  font-weight: 300 800;
+  src: url('../../../internal/edge/service/templates/fonts/open-sans-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+:root {
+  color-scheme: dark;
+  --top-bar-height: 48px;
+  --canvas: #181825;
+  --chrome: #11111b;
+  --hover: #252536;
+  --hover-chrome: #2a2b3c;
+  --raised: #222233;
+  --seam: rgb(205 214 244 / 0.1);
+  --control-border: #8c91a8;
+  --text: #cdd6f4;
+  --text-muted: #a6adc8;
+  --icon-faint: #7f849c;
+  --accent-fill: #fab387;
+  --accent-mark: #89dceb;
+  --accent-text: #89dceb;
+  --on-accent: #11111b;
+  --selection: #314351;
+  --state-done: #a6e3a1;
+  --state-failed: #f38ba8;
+  --tone-soft: 12%;
+  --button-shadow: 0 2px 3.5px -1px rgb(0 0 0 / 0.67);
+  --overlay-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --dialog-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  --scrim: rgb(0 0 0 / 0.56);
+  --radius-chip: 5px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --font-sans: 'DM Sans Variable', system-ui, sans-serif;
+  --font-title: 'Open Sans Variable', 'DM Sans Variable', sans-serif;
+  /* The dashboard's stack plus Liberation Mono, so a Linux screenshot host without the named faces still draws a plain monospace. */
+  --font-code: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid var(--seam); }
+html, body { height: 100%; }
+body {
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, textarea { font: inherit; color: inherit; background: none; }
+ul { list-style: none; }
+[data-icon] { display: inline-flex; flex-shrink: 0; width: 14px; height: 14px; }
+[data-icon] svg { width: 100%; height: 100%; }
+
+.text-ui-sm { font-size: 12px; line-height: 16px; }
+.muted { color: var(--text-muted); }
+.medium { font-weight: 500; }
+.title { font-family: var(--font-title); font-size: 16px; line-height: 24px; font-weight: 600; }
+.code { font-family: var(--font-code); font-size: 12px; line-height: 16px; }
+
+/* Button: components/ui/button.tsx */
+.btn {
+  display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 6px;
+  white-space: nowrap; border-radius: var(--radius-control); font-weight: 500;
+  height: 28px; padding: 0 10px; font-size: 13px; line-height: 20px;
+}
+.btn.sm { height: 24px; padding: 0 8px; font-size: 12px; line-height: 16px; }
+.btn.icon { width: 28px; padding: 0; }
+.btn.icon [data-icon] { width: 16px; height: 16px; }
+.btn.icon-sm { width: 24px; height: 24px; padding: 0; }
+.btn.primary { background: var(--accent-fill); color: var(--on-accent); }
+.btn.secondary { border-width: 1px; background: var(--raised); color: var(--text); box-shadow: var(--button-shadow); }
+.btn.ghost { color: var(--text-muted); }
+.btn.disabled { opacity: 0.5; }
+
+/* Badge, tone neutral and done: components/ui/badge.tsx, status-dot.tsx */
+.badge {
+  display: inline-flex; flex-shrink: 0; align-items: center; height: 20px; max-width: 100%;
+  border-radius: var(--radius-chip); padding: 0 6px; font-size: 12px; line-height: 16px; font-weight: 500;
+  white-space: nowrap; color: var(--text-muted); background: var(--chrome);
+}
+.badge.done { color: var(--state-done); background: color-mix(in srgb, var(--state-done) var(--tone-soft), transparent); }
+
+/* Field: lib/utils.ts `field` */
+.field {
+  display: flex; align-items: center; height: 28px; width: 100%; border-radius: var(--radius-control);
+  border: 1px solid var(--control-border); background: var(--canvas); padding: 0 8px; color: var(--text-muted);
+}
+.field.area { height: auto; min-height: 64px; align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+
+/* Checkbox: components/ui/checkbox.tsx */
+.checkbox {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px;
+  border-radius: var(--radius-chip); border: 1px solid var(--control-border); background: var(--canvas); color: var(--on-accent);
+}
+.checkbox.checked { border-color: var(--accent-mark); background: var(--accent-mark); }
+.checkbox [data-icon] { width: 12px; height: 12px; }
+.checkbox:not(.checked) [data-icon] { visibility: hidden; }
+
+/* App shell: components/shell/app-shell.tsx, top-bar.tsx, sidebar.tsx */
+.app { display: flex; flex-direction: column; height: 100%; }
+.top-bar { flex-shrink: 0; background: var(--chrome); border-bottom-width: 1px; }
+.top-bar .desktop-row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; }
+.top-bar img { width: 28px; height: 28px; }
+.top-bar nav ul { display: flex; align-items: center; gap: 4px; }
+.list-row {
+  display: flex; align-items: center; gap: 8px; height: 28px; min-width: 0; padding: 0 8px;
+  border-radius: var(--radius-control); color: var(--text);
+}
+.list-row [data-icon] { color: var(--text-muted); }
+.list-row.selected { background: var(--selection); }
+.list-row .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-body { display: flex; flex: 1; min-height: 0; }
+.sidebar { display: flex; flex-direction: column; width: 260px; flex-shrink: 0; background: var(--chrome); border-right-width: 1px; }
+.sidebar .head { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; flex-shrink: 0; }
+.sidebar .switcher { display: flex; flex: 1; align-items: baseline; gap: 6px; padding: 0 10px; }
+.sidebar .launch { display: flex; align-items: center; gap: 4px; padding: 0 8px 4px; }
+.sidebar .launch .primary { flex: 1; }
+.sidebar .runs { flex: 1; }
+.sidebar .admin { border-top-width: 1px; padding: 8px; }
+.sidebar .footer { border-top-width: 1px; padding: 8px; }
+.avatar {
+  display: grid; place-items: center; width: 20px; height: 20px; border-radius: 9999px;
+  border: 1.5px solid var(--state-failed); font-size: 10px; line-height: 1; color: var(--text);
+}
+.main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.pane-header { display: flex; align-items: center; height: 44px; flex-shrink: 0; padding: 0 16px; border-bottom-width: 1px; }
+.settings { display: flex; flex: 1; min-height: 0; }
+.settings-nav { display: flex; flex-direction: column; gap: 12px; width: 224px; flex-shrink: 0; padding: 12px; border-right-width: 1px; overflow: hidden; }
+.settings-nav .group-label { padding: 0 8px 4px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-muted); }
+.content { flex: 1; min-width: 0; overflow: hidden; }
+
+/* PageBody width md: components/ui/page-body.tsx */
+.page-body { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 48rem; margin: 0 auto; padding: 24px; }
+.page-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.stack-4 { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.stack-3 { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.stack-2 { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.stack-1 { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.row-2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+
+/* SettingsSection, SettingRow: routes/settings/layout.tsx */
+.panel { border-width: 1px; border-radius: var(--radius-panel); }
+.setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 12px 16px; }
+.setting-row .words { display: flex; flex: 1 1 10rem; flex-direction: column; gap: 2px; min-width: 0; }
+.setting-row .control { display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
+
+/* RadioPills: components/ui/radio-pills.tsx */
+.pills { display: flex; gap: 4px; }
+.pill {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: var(--radius-control);
+  border: 1px solid var(--seam); font-weight: 500; color: var(--text-muted); white-space: nowrap;
+}
+.pill.checked { border-color: transparent; color: var(--text); background: var(--hover-chrome); box-shadow: inset 0 0 0 1px var(--seam); }
+
+/* InsetList and PreferenceRow: components/ui/inset-list.tsx, routes/settings/memory-row.tsx */
+.inset-list { display: flex; flex-direction: column; border-width: 1px; border-radius: var(--radius-panel); overflow: hidden; }
+.inset-list > li + li { border-top-width: 1px; }
+.pref { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; }
+.pref .words { display: flex; flex: 1 1 14rem; flex-direction: column; gap: 2px; min-width: 0; }
+.pref .meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.pref .row-actions { display: flex; flex-shrink: 0; gap: 4px; }
+.pref .off { color: var(--text-muted); text-decoration: line-through; }
+
+/* Dialog, variant center: components/ui/dialog.tsx */
+.scrim { position: fixed; inset: 0; z-index: 50; background: var(--scrim); }
+.dialog {
+  position: fixed; z-index: 50; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; gap: 12px; width: calc(100% - 2rem); max-width: 32rem; max-height: calc(100dvh - 2rem);
+  padding: 16px; border-width: 1px; border-radius: var(--radius-panel); background: var(--raised); color: var(--text);
+  box-shadow: var(--dialog-shadow);
+}
+.dialog .close { position: absolute; top: 8px; right: 8px; }
+.dialog .header { display: flex; flex-direction: column; gap: 4px; padding-right: 24px; }
+/* Proposed: the body scrolls and the footer stays in view, so the action is never below the fold of a long plan. */
+.dialog .body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+.dialog .body > * { flex-shrink: 0; }
+.dialog .footer { display: flex; flex-direction: row; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+.scrim, .dialog { display: none; }
+body[data-screen='export'] .scrim, body[data-screen='import'] .scrim { display: block; }
+body[data-screen='export'] #export, body[data-screen='import'] #import { display: flex; }
+
+.check-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; }
+.check-row .checkbox { margin-top: 2px; }
+.check-row .words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.check-row .count { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--text-muted); text-align: right; }
+.disclosure { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 4px; border-radius: var(--radius-control); }
+.disclosure [data-icon] { width: 12px; height: 12px; color: var(--text-muted); transform: rotate(90deg); }
+/* CodeBlock: components/ui/code.tsx, wrapped here so a long path stays readable in a narrow sheet. */
+.code-block {
+  border-width: 1px; border-radius: var(--radius-control); background: var(--chrome); padding: 12px;
+  font-family: var(--font-code); font-size: 12px; line-height: 18px; color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.code-block p { padding-left: 2ch; text-indent: -2ch; }
+.plan-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.plan-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 12px; }
+.plan-row .words { display: flex; flex: 1 1 12rem; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.plan-row.skipped .text { color: var(--text-muted); }
+
+.tab-bar { display: none; }
+
+/* Phone: the md breakpoint turns a centred dialog into a bottom sheet, and a
+   coarse pointer gives controls their 44px sizes. */
+@media (max-width: 767px) {
+  .desktop-only { display: none !important; }
+  .top-bar .phone-row { display: flex; align-items: center; gap: 4px; height: 47px; padding: 0 4px 0 12px; }
+  .top-bar .phone-row p { flex: 1; font-weight: 500; }
+  .btn { height: 44px; padding: 0 12px; }
+  .btn.sm { height: 44px; padding: 0 12px; }
+  .btn.icon, .btn.icon-sm { width: 44px; height: 44px; padding: 0; }
+  .field { height: 44px; }
+  .pill { height: 44px; padding: 0 12px; }
+  .disclosure { min-height: 44px; }
+  .page-body { padding: 24px 16px; }
+  /* SettingRow's stackControl: the control takes its own row under the text. */
+  .setting-row .stack-control { flex-basis: 100%; }
+  .setting-row .stack-control .btn { flex: 1; }
+  .content { overflow: hidden; }
+  .back { margin: 0 0 8px -8px; }
+  .tab-bar { display: block; flex-shrink: 0; background: var(--chrome); border-top-width: 1px; }
+  .tab-bar ul { display: flex; align-items: stretch; padding: 0 4px; }
+  .tab-bar li {
+    display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 56px; font-size: 11px; line-height: 16px; color: var(--text-muted);
+  }
+  .tab-bar li .glyph { display: flex; align-items: center; justify-content: center; width: 44px; height: 28px; }
+  .tab-bar li [data-icon] { width: 20px; height: 20px; }
+  .tab-bar li .glyph.filled { width: 28px; border-radius: 9999px; background: var(--accent-fill); color: var(--on-accent); }
+  .dialog {
+    top: auto; left: 0; right: 0; bottom: 0; transform: none; width: 100%; max-width: none; max-height: 85dvh;
+    border-left-width: 0; border-right-width: 0; border-bottom-width: 0;
+    border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+  }
+  .dialog .footer { flex-direction: column-reverse; }
+  .dialog .footer .btn { white-space: normal; }
+}
+@media (min-width: 768px) {
+  .phone-only { display: none !important; }
+  .dialog#import { max-width: 36rem; }
+  .plan-row .words { flex-basis: 16rem; }
+}
