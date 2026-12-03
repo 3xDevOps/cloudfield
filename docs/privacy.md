@@ -716,7 +716,8 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   of `preference add` and `memory add` hold (200 preferences of 500
   characters; a note of 1024 bytes), and each item over one is left out
   with the store's own reason.
-- A file over 4 MiB, not valid UTF-8, of another format or version, with
+- A file over 4 MiB, not valid UTF-8 or escaping half of a UTF-16
+  surrogate pair, of another format or version, with
   more items than an export of that size can hold (53,773 preferences,
   27,413 notes or 22,795 files), or with a key a preference, note or file
   does not have, such as an id, is refused whole and nothing is written;

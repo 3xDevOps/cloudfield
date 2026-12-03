@@ -304,7 +304,7 @@ function AccountInvite({ draft, error, pending, onClose, onInvite }: {
           </p>
           <p className="text-ui-sm text-muted">
             When the server admits approved devices only, their device waits until an admin clicks Approve on its card in Needs you, or
-            runs <Code>aether device approve</Code>.
+            runs <Code>cloudfield device approve</Code>.
           </p>
           <p className="text-ui-sm text-muted">Invitations expire after 7 days.</p>
         </CollapsibleContent>

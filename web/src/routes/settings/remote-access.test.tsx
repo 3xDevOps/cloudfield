@@ -58,7 +58,7 @@ it('offers Connect my GitHub account only to an admin of a server with no owner'
   seed('super_admin', ownerless, [])
   render(<RemoteAccessSection client={api()} />)
   expect(screen.queryByRole('button', { name: 'Connect my GitHub account' })).toBeNull()
-  expect(screen.getByText('Run aether edge connect from a linked terminal')).toBeTruthy()
+  expect(screen.getByText('Run cloudfield edge connect from a linked terminal')).toBeTruthy()
 })
 
 it('claims with the code server.edge.claimcode issues and shows the new owner', async () => {

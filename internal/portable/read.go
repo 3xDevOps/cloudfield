@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,16 +23,21 @@ const (
 )
 
 // Read parses a version 1 file, refusing it whole when it is over
-// MaxBytes, is not valid UTF-8, is not one, names another version, holds
-// more items than an export can, or holds a key a known section does not
-// have, a key twice, or a key not spelled exactly as Encode writes it. It returns, sorted, the top-level keys it does not know: sections
-// of a newer Cloudfield, left alone. An error never quotes the file.
+// MaxBytes, is not valid UTF-8, escapes half a UTF-16 surrogate pair, is
+// not one, names another version, holds more items than an export can, or
+// holds, in a section it reads, a key that section does not have, a key
+// twice, or a key not spelled exactly as Encode writes it. It returns,
+// sorted, the top-level keys it does not know: sections of a newer
+// Cloudfield, left alone. An error never quotes the file.
 func Read(b []byte) (*File, []string, error) {
 	if len(b) > MaxBytes {
 		return nil, nil, fmt.Errorf("the file is %d bytes, over the %d-byte limit of an export file", len(b), MaxBytes)
 	}
 	if !utf8.Valid(b) {
 		return nil, nil, errors.New("not a Cloudfield export file: it is not valid UTF-8")
+	}
+	if at := loneSurrogate(b); at >= 0 {
+		return nil, nil, fmt.Errorf("not a Cloudfield export file: an escaped UTF-16 surrogate without its pair at byte %d", at)
 	}
 	var top map[string]json.RawMessage
 	if err := strict(b, &top); err != nil {
@@ -79,6 +85,42 @@ func Read(b []byte) (*File, []string, error) {
 	}
 	slices.Sort(unknown)
 	return &f, unknown, nil
+}
+
+// loneSurrogate is the offset of a \u escape of a UTF-16 surrogate that is
+// not half of a pair, or -1. Go reads one as U+FFFD and JavaScript keeps
+// it, so two workspace names a browser tells apart would be one here.
+func loneSurrogate(b []byte) int {
+	escaped := func(at int) rune {
+		if at+6 > len(b) || b[at] != '\\' || b[at+1] != 'u' {
+			return -1
+		}
+		r, err := strconv.ParseUint(string(b[at+2:at+6]), 16, 16)
+		if err != nil {
+			return -1
+		}
+		return rune(r)
+	}
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' {
+			continue
+		}
+		r := escaped(i)
+		switch {
+		case r >= 0xd800 && r < 0xdc00:
+			if low := escaped(i + 6); low < 0xdc00 || low >= 0xe000 {
+				return i
+			}
+			i += 11
+		case r >= 0xdc00 && r < 0xe000:
+			return i
+		case r >= 0:
+			i += 5
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 // items counts the elements of a JSON array, stopping past most; anything

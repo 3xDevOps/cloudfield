@@ -117,7 +117,7 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	}
 	if !yes {
 		if !interactive {
-			return errors.New("--yes is required without a terminal, since cloudfield import adds these items as yours: cloudfield import --yes <file>; nothing was imported")
+			return errors.New("--yes is required without a terminal, since cloudfield import adds these items as yours: run the same command again with --yes; nothing was imported")
 		}
 		_, _ = fmt.Fprintf(out, "Import %s? [y/N]: ", counted(adds, "item"))
 		if !yesAnswer(bufio.NewReader(in)) {

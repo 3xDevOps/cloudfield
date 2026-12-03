@@ -286,6 +286,6 @@ func (a *Agent) logPolicy() {
 }
 
 func pinMismatch(pinned, offered ed25519.PublicKey) error {
-	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`",
+	return fmt.Errorf("edge key changed: pinned %s, edge presents %s; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`",
 		edgeproto.EdgeKeyFingerprint(pinned), edgeproto.EdgeKeyFingerprint(offered))
 }

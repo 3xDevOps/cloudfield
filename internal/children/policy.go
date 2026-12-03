@@ -61,7 +61,7 @@ func (s *Service) resolve(ctx context.Context, parentID domain.RunID) (*policy, 
 	case parent.Children == domain.ChildrenOff:
 		p.refusal = "subsessions are off for this session; its owner can allow them from the session's More menu (Allow subsessions)"
 	case !memberAllows(parent, p.settings):
-		p.refusal = "subsessions are off for this session's owner; they can turn them on in Settings → Subsessions (aether subsessions on) or allow them for this session only from the session's More menu (Allow subsessions)"
+		p.refusal = "subsessions are off for this session's owner; they can turn them on in Settings → Subsessions (cloudfield subsessions on) or allow them for this session only from the session's More menu (Allow subsessions)"
 	}
 	return p, nil
 }

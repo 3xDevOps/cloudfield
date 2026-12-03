@@ -246,7 +246,7 @@ func freePort() (string, error) {
 // theirs, so their owner on the host never changes for Docker sessions.
 func (m *Manager) start(ctx context.Context, home string, a Account, b *broker) error {
 	if _, err := os.Stat(m.cfg.Binary); err != nil {
-		return fmt.Errorf("the pinned omp is not installed (aether-server vm install puts it there): %w", err)
+		return fmt.Errorf("the pinned omp is not installed (cloudfield-server vm install puts it there): %w", err)
 	}
 	name := unitName(a.ID)
 	if err := m.cfg.Units.Stop(ctx, name); err != nil {

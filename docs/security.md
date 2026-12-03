@@ -235,7 +235,7 @@ which is deleted with the container. Changes made to your home elsewhere while
 it runs may not show inside it. Its network reaches only the agent hosts in the
 [egress list](environments.md#egress-control), through the egress proxy, and
 everything else is refused with
-`aether: egress to <host> denied; an isolated session reaches only the agents' own hosts`.
+`cloudfield: egress to <host> denied; an isolated session reaches only the agents' own hosts`.
 `sudo` fails with `sudo: an isolated session cannot run commands as root`, in the
 workspace setup script too, which then fails the launch. `cloudfield-internal
 send`, `ask`, `reply` and `memory add` fail with
@@ -1520,7 +1520,7 @@ verified before either is replaced.
 only) runs the Sysbox installer built into the server binary as root, the same
 one `sudo cloudfield-server sysbox install` runs; the dashboard sends no script or
 URL. A server that is not root refuses with `the server does not run as root;
-on the host run: sudo aether-server sysbox install`.
+on the host run: sudo cloudfield-server sysbox install`.
 
 ### Client self-update on macOS
 

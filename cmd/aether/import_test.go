@@ -51,7 +51,7 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
 	args := []string{file, "--workspace", "api=backend", "--only", "preferences, notes", "--leave-out", "web", "--leave-out", "ops"}
 
-	if _, err := captureStdout(t, func() error { return runImport(args) }); err == nil || !strings.HasPrefix(err.Error(), "--yes is required without a terminal") || len(calls) != 1 || !calls[0] {
+	if _, err := captureStdout(t, func() error { return runImport(args) }); err == nil || !strings.HasPrefix(err.Error(), "--yes is required without a terminal") || !strings.Contains(err.Error(), "run the same command again with --yes;") || len(calls) != 1 || !calls[0] {
 		t.Fatalf("import without a terminal = %v, calls %v; want a refusal after the preview", err, calls)
 	}
 	out, err := captureStdout(t, func() error { return runImport(append(args, "--yes")) })

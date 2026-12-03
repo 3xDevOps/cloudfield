@@ -169,7 +169,7 @@ func TestPrintWorkspaceMirrorPendingNamesTheAdoptStep(t *testing.T) {
 	}
 	want := "sessions cannot launch until an admin adopts revision " + observed + "\n" +
 		"check that it is the upstream commit you expect on dev, then run:\n" +
-		"  aether workspace mirror adopt --workspace ws_1 --generation 3 --commit " + observed + " --yes\n"
+		"  cloudfield workspace mirror adopt --workspace ws_1 --generation 3 --commit " + observed + " --yes\n"
 	if !strings.HasSuffix(out.String(), want) {
 		t.Fatalf("pending output = %q, want suffix %q", out.String(), want)
 	}

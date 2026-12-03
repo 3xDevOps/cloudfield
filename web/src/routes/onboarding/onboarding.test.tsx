@@ -288,7 +288,7 @@ describe('onboarding wizard', () => {
 
     const callout = (await screen.findByText('Waiting for an admin to approve you')).closest('[data-tone]')
     expect(callout?.textContent).toContain('Linked to box:2222 as Sam (collaborator, pending).')
-    expect(callout?.textContent).toContain('aether member approve mem_sam')
+    expect(callout?.textContent).toContain('cloudfield member approve mem_sam')
     expect(useStore.getState().connectionEpoch).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(useStore.getState().connectionEpoch).toBe(1)

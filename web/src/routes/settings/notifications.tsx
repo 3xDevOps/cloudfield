@@ -40,7 +40,7 @@ function help(state: PushState | null, gateway: string | undefined, hinted = fal
     case 'desktop':
       return <>The desktop app notifies you itself while it is open. To be notified on another device, open {hosted} there and turn this on.</>
     case 'gateway':
-      return <><Code>aether gui</Code> serves this dashboard from your computer, where a notification could not open it later. Open {hosted} on the device and turn this on there.</>
+      return <><Code>cloudfield gui</Code> serves this dashboard from your computer, where a notification could not open it later. Open {hosted} on the device and turn this on there.</>
     case 'home-screen':
       if (hinted) return 'On iPhone and iPad, only the home-screen app gets notifications.'
       return <>On iPhone and iPad, notifications reach Cloudfield only when it is opened from the home screen. <Guide to="add-it-to-your-home-screen">Add it to your home screen</Guide>, open it from there and turn this on.</>

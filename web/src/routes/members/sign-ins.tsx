@@ -274,7 +274,7 @@ function LinkDialog({ client, self, onClose }: { client: Api; self: Member; onCl
             </p>
             <p className="text-ui-sm text-muted">
               That device then waits until you approve it from here: <strong>Approve</strong> on its Needs you card, or{' '}
-              <Code>aether device approve &lt;device id&gt;</Code>. Approving binds the account to {self.display_name}. A new link replaces this one;
+              <Code>cloudfield device approve &lt;device id&gt;</Code>. Approving binds the account to {self.display_name}. A new link replaces this one;
               the link expires <RelativeTime at={created.invitation.expires_at} />.
             </p>
             <DialogFooter>
@@ -364,7 +364,7 @@ function GetCode({ client, self, onMerged }: { client: Api; self: Member; onMerg
           <p role="timer" aria-live="off" className="text-ui-sm tabular-nums text-muted">This code {countdown}. It works once.</p>
           <p className="text-ui text-text">
             On your other sign-in, open Profile › Sign-ins › Merge with another member › I have a merge code, or run{' '}
-            <Code>aether member merge {code.code}</Code>.
+            <Code>cloudfield member merge {code.code}</Code>.
           </p>
           <p className="text-ui-sm text-muted">
             Anyone who enters this code can propose joining their sign-ins to {self.display_name}; you will be asked to accept here.
@@ -469,8 +469,8 @@ function EnterCode({ client, self }: { client: Api; self: Member }) {
 function Proposed({ proposal, minted }: { proposal: MergeProposal; minted: MergeMember }) {
   return (
     <Callout tone="done" role="status" title="Merge proposed">
-      {minted.display_name} must accept it on the other sign-in: Profile › Sign-ins, or <Code>aether member merge accept</Code>. Until then nothing
-      changes. The proposal is open until <RelativeTime at={proposal.expires_at} />; <Code>aether member merge cancel</Code> drops it.
+      {minted.display_name} must accept it on the other sign-in: Profile › Sign-ins, or <Code>cloudfield member merge accept</Code>. Until then nothing
+      changes. The proposal is open until <RelativeTime at={proposal.expires_at} />; <Code>cloudfield member merge cancel</Code> drops it.
     </Callout>
   )
 }
