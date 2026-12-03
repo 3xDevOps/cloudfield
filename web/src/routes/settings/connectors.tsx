@@ -254,10 +254,12 @@ type Target = { kind: 'move' | 'reconnect'; replaces: Connector; at?: string; id
 
 // Keyed by identity: a code and the connector list belong to the member who
 // was signed in when they were read. Rendered once hydration has set it, so
-// that first change does not remount a dialog or a move already started.
+// that first change does not remount a dialog or a move already started. A
+// saved state paints an identity that the live one may replace, so it waits too.
 export function ConnectorsSection({ client }: { client: Api }) {
   const identity = useStore((s) => s.identityKey)
-  if (!useIdentityKnown()) {
+  const saved = useStore((s) => s.staleSince !== null)
+  if (!useIdentityKnown() || saved) {
     return (
       <SettingsSection title="ChatGPT and Claude" id={CONNECTORS_SECTION_ID}>
         <SettingRow label="Connect ChatGPT or Claude" help="Loading…" />
