@@ -18,8 +18,8 @@ import (
 // TestUpdateWithNothingToInstallLinks runs this binary installed as
 // aether (aether.exe on Windows), the layout an updater from before the second names leaves:
 // `aether update` that finds it is already on the release still creates
-// cloudfield (cloudfield.cmd on Windows) beside it, and says nothing where it may not, since it would
-// say it again on every run.
+// cloudfield (cloudfield.cmd on Windows) beside it. Where it may not, the start of the CLI
+// prints the command that does, once, and no run after that repeats it.
 func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 	if argv := os.Getenv("AETHER_CLI_TEST_ARGV"); argv != "" {
 		os.Args = strings.Split(argv, "\x1f")
@@ -49,10 +49,10 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
+	home := t.TempDir()
 	update := func() string {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(dir, bin), "-test.run=^TestUpdateWithNothingToInstallLinks$")
-		home := t.TempDir()
 		for _, kv := range os.Environ() {
 			if !strings.HasPrefix(kv, "AETHER_") {
 				cmd.Env = append(cmd.Env, kv)
@@ -73,8 +73,11 @@ func TestUpdateWithNothingToInstallLinks(t *testing.T) {
 		if err = os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
 		}
+		if out := update(); strings.Count(out, "warning") != 1 || strings.Count(out, "ln -s aether "+filepath.Join(dir, "cloudfield")) != 1 {
+			t.Fatalf("the first start in a directory it may not write printed:\n%s\nwant the ln -s line once", out)
+		}
 		if out := update(); strings.Contains(out, "warning") || strings.Contains(out, "ln -s") {
-			t.Fatalf("update with nothing to install in a directory it may not write printed:\n%s", out)
+			t.Fatalf("a later run in a directory it may not write printed:\n%s", out)
 		}
 		if err = os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
