@@ -151,9 +151,10 @@ func TestKVMTerminalTmpWorksForEveryUser(t *testing.T) {
 	for _, user := range []string{"42:65534", "65534:65534"} {
 		var out, errOut strings.Builder
 		code, err := vms.ExecAttached(ctx, runtime.ID(terminal.ContainerID), runtime.AttachedExec{
-			Argv:   []string{"/bin/sh", "-c", `f=$(mktemp /tmp/apt.sig.XXXXXX) && echo signed > "$f" && touch "$f" && cat "$f" && rm "$f"`},
-			User:   user,
-			Stdout: &out, Stderr: &errOut,
+			Argv:       []string{"/bin/sh", "-c", `f=$(mktemp /tmp/apt.sig.XXXXXX) && echo signed > "$f" && touch "$f" && cat "$f" && rm "$f"`},
+			User:       user,
+			WorkingDir: "/",
+			Stdout:     &out, Stderr: &errOut,
 		})
 		if err != nil || code != 0 || out.String() != "signed\n" {
 			t.Errorf("user %s in /tmp: %d %q %q %v", user, code, out.String(), errOut.String(), err)
