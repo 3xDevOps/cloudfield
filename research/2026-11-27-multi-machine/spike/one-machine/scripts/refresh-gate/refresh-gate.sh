@@ -52,13 +52,14 @@ for n in A B; do
   [ -s "$out/id.$n" ] || { log "REFRESH GATE: fail, session $n did not start: $(cat "$out/launch.$n.txt")"; exit 1; }
 done
 log "launched A=$(cat "$out/id.A") B=$(cat "$out/id.B")"
-settle() { # name: wait until the session is no longer Working
+unobserved=
+settle() { # name: wait until the session is no longer Working; records what could not be observed
   w=0
   while cloudfield sessions "$(cat "$out/id.$1")" 2>/dev/null | grep -q '^status *Working'; do
     sleep 5; w=$((w + 5)); [ $w -ge 600 ] && break
   done
-  cloudfield sessions "$(cat "$out/id.$1")" > "$out/status.$1.txt" 2>&1 || log "$1: cloudfield sessions failed: $(cat "$out/status.$1.txt")"
-  [ $w -lt 600 ] || log "$1 was still Working after 600 s"
+  cloudfield sessions "$(cat "$out/id.$1")" > "$out/status.$1.txt" 2>&1 || { log "$1: cloudfield sessions failed: $(cat "$out/status.$1.txt")"; unobserved="$unobserved $1 (status unreadable)"; }
+  [ $w -lt 600 ] || { log "$1 was still Working after 600 s"; unobserved="$unobserved $1 (still Working after 600 s)"; }
   cloudfield logs "$(cat "$out/id.$1")" > "$out/log.$1.txt" 2>&1
   log "$1 settled: $(sed -n 's/^status *//p' "$out/status.$1.txt") $(sed -n 's/^reason *//p' "$out/status.$1.txt")"
 }
@@ -78,5 +79,7 @@ grep -qi '^assistant:.*\bok\b' "$out/log.C.txt" && ! grep -qi "$signin" "$out/st
 ab_ok=0
 for n in A B; do grep -qi "$signin" "$out/status.$n.txt" "$out/log.$n.txt" && ab_ok=1 && log "$n shows a sign-in error"; done
 for n in A B C; do cloudfield kill "$(cat "$out/id.$n")" >> "$out/kill.log" 2>&1; done
+for n in A B; do [ -s "$out/log.$n.txt" ] || unobserved="$unobserved $n (empty log)"; done
+if [ -n "$unobserved" ]; then log "REFRESH GATE: fail, not observed to finish:$unobserved"; exit 1; fi
 if [ "$cut_ok" != 0 ]; then log "REFRESH GATE: not run, the cut did not happen (see $out/cut.log)"; exit 1; fi
 if [ "$file_ok" = 0 ] && [ "$c_ok" = 0 ] && [ "$ab_ok" = 0 ]; then log "REFRESH GATE: pass"; else log "REFRESH GATE: fail (login file ok=$((1 - file_ok)), C answered=$((1 - c_ok)), A and B free of sign-in errors=$((1 - ab_ok)))"; exit 1; fi

@@ -153,7 +153,7 @@ baseline)
   log "C2 after reopen: $(line C2 | tr -s ' ' | cut -c1-80)"
   cloudfield close "$(id C2)" --outcome abandoned --force >> "$O/close.txt" 2>&1
   wait_line C2 Closed 60
-  sh "$0" drive main-drive
+  sh "$0" drive main-drive || { fail=1; log "the main-build drive failed (see out/main-drive/steps.log)"; }
   O=$HOME/verify/out/baseline
   wait_line S '(asleep)' 600
   snap before-restarts
