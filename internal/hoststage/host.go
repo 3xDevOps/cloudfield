@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
 
@@ -23,15 +24,19 @@ type Images interface {
 
 // Stager keeps on a host what its primary sends: images in the image
 // store, program disks and packs as files under Dir, named by digest and
-// by commit.
+// by commit. MinFree is the server's free-disk reserve override.
 type Stager struct {
-	Dir    string
-	Images Images
+	Dir     string
+	Images  Images
+	MinFree int64
 }
 
 // Receive is Serve's receive on a host.
 func (s *Stager) Receive(ctx context.Context) func(Header, io.Reader) error {
 	return func(h Header, body io.Reader) error {
+		if err := s.room(h); err != nil {
+			return err
+		}
 		switch h.Kind {
 		case KindImage:
 			_, err := s.Images.ImportImage(ctx, h.Ref, h.Digest, body)
@@ -42,6 +47,45 @@ func (s *Stager) Receive(ctx context.Context) func(Header, io.Reader) error {
 			return s.keep(body, h, s.PackPath(h.Commit))
 		}
 	}
+}
+
+// room refuses a transfer the filesystem under Dir cannot hold above its
+// reserve, before any of it is written. An image takes about three times
+// its size while it is built: the archive, its unpacked files and the disk.
+func (s *Stager) room(h Header) error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	usage, err := disk.Filesystem(s.Dir)
+	if err != nil {
+		return fmt.Errorf("receive %s: %w", h.Staged(), err)
+	}
+	need := uint64(h.Size)
+	if h.Kind == KindImage {
+		need *= 3
+	}
+	floor := disk.Reserve(usage.TotalBytes, s.MinFree)
+	if usage.FreeBytes < floor+need {
+		return fmt.Errorf("receive %s: it needs %d bytes, and %s has %d free with %d to keep free", h.Staged(), need, s.Dir, usage.FreeBytes, floor)
+	}
+	return nil
+}
+
+// RemoveLeftovers deletes what transfers cut off by a stop of the host
+// agent left behind. The agent runs it before it serves any transfer.
+func (s *Stager) RemoveLeftovers() error {
+	for _, dir := range []string{"programs", "packs"} {
+		leftovers, err := filepath.Glob(filepath.Join(s.Dir, dir, ".receive-*"))
+		if err != nil {
+			return err
+		}
+		for _, f := range leftovers {
+			if err = os.Remove(f); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ProgramPath is where the program disk of digest is kept.

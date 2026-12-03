@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func digest(data string) string {
 // and Serve's result.
 func serve(t *testing.T) (*Stager, net.Conn, <-chan error) {
 	t.Helper()
-	s := &Stager{Dir: t.TempDir(), Images: &fakeImages{imported: map[string]string{}}}
+	s := &Stager{Dir: t.TempDir(), Images: &fakeImages{imported: map[string]string{}}, MinFree: 1}
 	primary, host := net.Pipe()
 	t.Cleanup(func() { _ = primary.Close() })
 	served := make(chan error, 1)
@@ -91,7 +92,7 @@ func TestTransfersAreKeptOnlyWhenTheirDigestMatches(t *testing.T) {
 	if err = Send(ch, Header{Kind: KindProgram, Digest: digest(program), Size: int64(len(program))}, strings.NewReader(program)); err != nil {
 		t.Fatalf("a program the host holds already = %v", err)
 	}
-	if err = Send(ch, Header{Kind: KindProgram, Digest: digest(program), Size: 100}, strings.NewReader(program)); err == nil || !strings.Contains(err.Error(), "the body ended after 12 of 100 bytes") {
+	if err = Send(ch, Header{Kind: KindProgram, Digest: digest("new program"), Size: 100}, strings.NewReader("new program")); err == nil || !strings.Contains(err.Error(), "the body ended after 11 of 100 bytes") {
 		t.Fatalf("a body shorter than its size = %v", err)
 	}
 
@@ -170,5 +171,43 @@ func TestServeRefusesBadHeaders(t *testing.T) {
 	}
 	if err := <-served; err == nil || !strings.Contains(err.Error(), "invalid character") {
 		t.Fatalf("Serve after a header that is not JSON = %v, want it ended", err)
+	}
+}
+
+func TestStagerRefusesWhatItHasNoRoomFor(t *testing.T) {
+	s, ch, _ := serve(t)
+	s.MinFree = 1 << 62
+	err := Send(ch, Header{Kind: KindProgram, Digest: digest("p"), Size: 1}, strings.NewReader("p"))
+	if err == nil || !strings.Contains(err.Error(), "receive program:"+digest("p")+": it needs 1 bytes, and "+s.Dir+" has ") {
+		t.Fatalf("a transfer with no room = %v", err)
+	}
+	if _, statErr := os.Stat(s.ProgramPath(digest("p"))); statErr == nil {
+		t.Error("a transfer with no room was kept")
+	}
+}
+
+func TestRemoveLeftovers(t *testing.T) {
+	s := &Stager{Dir: t.TempDir()}
+	if err := s.RemoveLeftovers(); err != nil {
+		t.Fatalf("RemoveLeftovers with nothing staged = %v", err)
+	}
+	pack := s.PackPath(commit)
+	if err := os.MkdirAll(filepath.Dir(pack), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(filepath.Dir(pack), ".receive-123")
+	for _, f := range []string{pack, leftover} {
+		if err := os.WriteFile(f, []byte("x"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RemoveLeftovers(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(leftover); err == nil {
+		t.Error("a cut transfer's file is still there")
+	}
+	if _, err := os.Stat(pack); err != nil {
+		t.Errorf("a staged pack went with the leftovers: %v", err)
 	}
 }
