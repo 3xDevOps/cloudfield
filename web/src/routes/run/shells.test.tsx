@@ -24,7 +24,7 @@ const ownShell = (n: number): DevTerminal => ({
 beforeEach(() => {
   StubSocket.install()
   useStore.getState().upsertRun(run())
-  useStore.setState({ info: serverInfo, pausedRuns: { run_1: false }, shellDocks: {
+  useStore.setState({ hydrated: true, staleSince: null, info: serverInfo, pausedRuns: { run_1: false }, shellDocks: {
     run_1: { ...initialRunShellDock, shellShown: true },
   } })
   vi.spyOn(api, 'devTerminalList').mockResolvedValue({ terminals: [process] })
@@ -91,6 +91,19 @@ it('discovers an agent command without creating a process, taking control or res
   expect(screen.queryByRole('button', { name: 'Take control' })).toBeNull()
   expect(api.devTerminalStart).not.toHaveBeenCalled()
   expect(api.devTerminalResize).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('holds a shell while the page shows saved state, then attaches once fresh state lands', async () => {
+  useStore.setState({ staleSince: Date.now() })
+  const view = render(<Shells />)
+  expect(await screen.findByRole('status', { name: 'Loading the latest state' })).toBeTruthy()
+  expect(await screen.findByRole('tab', { name: 'Agent command, started by the agent' })).toBeTruthy()
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)) })
+  expect(StubSocket.opened).toHaveLength(0)
+  act(() => useStore.setState({ staleSince: null }))
+  await attach()
+  expect(screen.queryByRole('status', { name: 'Loading the latest state' })).toBeNull()
   view.unmount()
 })
 

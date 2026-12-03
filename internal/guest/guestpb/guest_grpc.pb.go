@@ -71,7 +71,8 @@ type GuestClient interface {
 	// the state. The helper and its git service run outside the session.
 	FreezeSession(ctx context.Context, in *FreezeSessionRequest, opts ...grpc.CallOption) (*FreezeSessionReply, error)
 	// Sync writes every filesystem's dirty data to its disk, then drops the
-	// page cache, before a save.
+	// page cache, before a save. Asked to, it then lists the page frames the
+	// kernel holds free; a list it cannot make is not a failed Sync.
 	Sync(ctx context.Context, in *SyncRequest, opts ...grpc.CallOption) (*SyncReply, error)
 	// CacheUse counts what the cache volume has free. A session that leaves
 	// both counts as it found them added nothing to its caches.
@@ -289,7 +290,8 @@ type GuestServer interface {
 	// the state. The helper and its git service run outside the session.
 	FreezeSession(context.Context, *FreezeSessionRequest) (*FreezeSessionReply, error)
 	// Sync writes every filesystem's dirty data to its disk, then drops the
-	// page cache, before a save.
+	// page cache, before a save. Asked to, it then lists the page frames the
+	// kernel holds free; a list it cannot make is not a failed Sync.
 	Sync(context.Context, *SyncRequest) (*SyncReply, error)
 	// CacheUse counts what the cache volume has free. A session that leaves
 	// both counts as it found them added nothing to its caches.
