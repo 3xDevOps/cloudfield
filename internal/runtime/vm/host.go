@@ -56,9 +56,10 @@ func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resum
 // rest (systemctl, fsync). A pause or resume of the monitor is two of its
 // calls when the first fails (chAPI.move); a resume and a stop first ask
 // for its state. A stop then thaws the session, signals Main twice and
-// powers the VM off.
+// powers the VM off. A boot waits for the guest's helper, then sets up its
+// checkouts, each for up to bootTimeout.
 const (
-	BootBound    = bootTimeout + time.Minute
+	BootBound    = 2*bootTimeout + time.Minute
 	RestoreBound = restoreTimeout + bootTimeout + time.Minute
 	PauseBound   = 2*chAPITimeout + time.Minute
 	ResumeBound  = 3*chAPITimeout + sessionFreezeTimeout + time.Minute
