@@ -52,6 +52,7 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	vms, err := vm.New(vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
 		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
+		HostCheck: func() error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
