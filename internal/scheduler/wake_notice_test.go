@@ -20,11 +20,13 @@ func TestAWakeRecordsItsNoticeBeforeItReleasesItsCallers(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	e.sched.mu.Unlock()
 
-	var atNotice []SleepState
+	var heldAtNotice []bool
 	e.pty.mu.Lock()
 	e.pty.onAnnotate = func(r domain.RunID, _ string) {
 		if r == run.ID {
-			atNotice = append(atNotice, e.sched.Sleep(run.ID))
+			e.sched.mu.Lock()
+			heldAtNotice = append(heldAtNotice, entry.waking != nil)
+			e.sched.mu.Unlock()
 		}
 	}
 	e.pty.mu.Unlock()
@@ -55,8 +57,8 @@ func TestAWakeRecordsItsNoticeBeforeItReleasesItsCallers(t *testing.T) {
 	if w.err != nil {
 		t.Fatalf("the caller that waited on the wake: %v", w.err)
 	}
-	if len(atNotice) != 1 || !atNotice[0].Waking || atNotice[0].AsleepSince == nil {
-		t.Fatalf("the session read as %+v when the wake recorded its notice, want once, still asleep and waking", atNotice)
+	if len(heldAtNotice) != 1 || !heldAtNotice[0] {
+		t.Fatalf("the wake still held its callers when it recorded its notice: %v, want once, true", heldAtNotice)
 	}
 	if !noticed("Woke from sleep", "")(w.items) {
 		t.Fatal("WakeRun returned to the caller that waited on the wake before the wake's notice was in the conversation")

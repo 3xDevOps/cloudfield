@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -162,20 +164,20 @@ func TestAFinishedSubsessionIsClosedAfterADayIdle(t *testing.T) {
 	}
 }
 
-// wokeBus runs woke as a run is published awake, which a wake does once it
-// has let go of the session.
-type wokeBus struct {
-	events.Bus
-	woke atomic.Pointer[func(domain.RunID)]
+// wakeNotedPTY runs noted as a wake is noted in its session's terminal, by
+// when the wake has let go of the session.
+type wakeNotedPTY struct {
+	PTYHost
+	noted atomic.Pointer[func(domain.RunID)]
 }
 
-func (b *wokeBus) Publish(ctx context.Context, e events.Event) (events.Event, error) {
-	if woke := b.woke.Load(); woke != nil {
-		if p, ok := e.Payload.(events.RunSleepPayload); ok && p.AsleepSince == nil && !p.Waking {
-			(*woke)(e.RunID)
+func (p *wakeNotedPTY) Annotate(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error {
+	if noted := p.noted.Load(); noted != nil {
+		if run, ok := key.Run(); ok {
+			(*noted)(run)
 		}
 	}
-	return b.Bus.Publish(ctx, e)
+	return p.PTYHost.Annotate(ctx, key, actorName, actorColor, message)
 }
 
 // The sweep wakes a sleeping session to commit in it before it closes it. A
@@ -183,23 +185,25 @@ func (b *wokeBus) Publish(ctx context.Context, e events.Event) (events.Event, er
 // server 24 hours after its report, with a commit the server never made.
 func TestAnIdleCloseNotesOnlyASessionItClosed(t *testing.T) {
 	t.Parallel()
-	bus := &wokeBus{}
-	e, _, _ := newSaveEnv(t, false, func(cfg *Config) { bus.Bus, cfg.Bus = cfg.Bus, bus })
+	pty := &wakeNotedPTY{}
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) { pty.PTYHost, cfg.PTY = cfg.PTY, pty })
 	parent := e.launchACP(t, "lead")
 	waitItems(t, e.sched, parent.ID, "the lead's turn", turnEnded("end_turn", 1))
 	child := subsession(t, e, parent, "fake", "closed by its owner", "say pong")
 	reportSuccess(t, e, child.ID)
 	e.sleepRun(t, child.ID)
-	var closed atomic.Bool
+	var once sync.Once
 	ownerCloses := func(run domain.RunID) {
-		if run != child.ID || !closed.CompareAndSwap(false, true) {
+		if run != child.ID {
 			return
 		}
-		if err := e.sched.CloseRun(context.Background(), child.ID, e.member.ID, domain.RunMerged); err != nil {
-			t.Errorf("the owner's close during the wake: %v", err)
-		}
+		once.Do(func() {
+			if err := e.sched.CloseRun(context.Background(), child.ID, e.member.ID, domain.RunMerged); err != nil {
+				t.Errorf("the owner's close during the wake: %v", err)
+			}
+		})
 	}
-	bus.woke.Store(&ownerCloses)
+	pty.noted.Store(&ownerCloses)
 	sub := e.subscribe(t)
 
 	e.sched.closeIdleRuns(t.Context(), time.Now().UTC().Add(finishedCloseAfter+time.Hour))

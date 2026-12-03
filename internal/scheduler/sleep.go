@@ -171,7 +171,7 @@ func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release fu
 			s.mu.Unlock()
 			return func() {}, nil
 		}
-		if !entry.sleeping && entry.asleepSince.IsZero() {
+		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil {
 			entry.awake++
 			s.mu.Unlock()
 			return func() {
@@ -215,9 +215,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 				return fmt.Errorf("wait for the session to finish falling asleep: %w", ctx.Err())
 			}
 			continue
-		case entry.asleepSince.IsZero():
-			s.mu.Unlock()
-			return nil
+		// A wake clears asleepSince before it posts its notice and lets its
+		// callers go after: one let in on asleepSince alone could deliver a
+		// prompt ahead of the notice.
 		case entry.waking != nil:
 			done := entry.waking
 			s.mu.Unlock()
@@ -234,6 +234,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 				return failed
 			}
 			continue
+		case entry.asleepSince.IsZero():
+			s.mu.Unlock()
+			return nil
 		case entry.retained:
 			s.mu.Unlock()
 			return ErrClosedAsleep
@@ -251,10 +254,12 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		}
 		wakeCtx, cancel := context.WithTimeout(timed, limit)
 		runtime.Step(wakeCtx, "wait_for_save")
-		err := s.wakeLive(wakeCtx, entry)
+		how, err := s.wakeLive(wakeCtx, entry)
 		cancel()
 		if err != nil {
 			err = fmt.Errorf("wake the session: %w", err)
+		} else {
+			s.noteWake(ctx, entry.runID, how)
 		}
 		s.mu.Lock()
 		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
@@ -326,20 +331,20 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 // wakeLive starts or restores an open session's container and takes up its
 // agent again, as Relaunch reopens a closed one. A failure puts the run back
 // to sleep, with nothing half started.
-func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) error {
+func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, error) {
 	if err := entry.lockLifecycle(ctx); err != nil {
-		return err
+		return woke{}, err
 	}
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || entry.asleepSince.IsZero() || entry.finalizing || entry.killRequested || entry.retained || entry.destroyPending {
 		s.mu.Unlock()
-		return fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
+		return woke{}, fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
 	}
 	cid := entry.containerID
 	s.mu.Unlock()
 	if err := s.checkWakeLogin(ctx, entry); err != nil {
-		return err
+		return woke{}, err
 	}
 	s.mu.Lock()
 	entry.admitting = true
@@ -354,7 +359,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) error {
 	entry.admitting = false
 	s.mu.Unlock()
 	if err != nil {
-		return err
+		return woke{}, err
 	}
 	runtime.Step(ctx, "admission")
 	how, err := s.startAsleep(ctx, entry)
@@ -362,9 +367,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) error {
 		if errors.Is(err, runtime.ErrNotFound) {
 			// As for any container that disappears under a session.
 			s.finalizeAsleep(entry, -1)
-			return fmt.Errorf("the session's container was removed while it slept, so the session ends; its checkout and branch are kept: %w", err)
+			return woke{}, fmt.Errorf("the session's container was removed while it slept, so the session ends; its checkout and branch are kept: %w", err)
 		}
-		return err
+		return woke{}, err
 	}
 	up, stop := s.untilExit(ctx, cid)
 	err = s.reattach(up, entry, how.restored)
@@ -382,11 +387,8 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) error {
 			restore, _, _ := strings.Cut(how.restoreErr.Error(), "\n")
 			err = fmt.Errorf("%w; the session had started again from its disk without its processes, as its restore failed: %s", err, restore)
 		}
-		return errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
+		return woke{}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
-	// Before the session reads as awake: the callers the wake held back
-	// deliver their prompts as soon as it does.
-	s.noteWake(ctx, entry.runID, how)
 	s.mu.Lock()
 	asleepSince, memorySaved := entry.asleepSince, entry.memorySaved
 	entry.asleepSince = time.Time{}
@@ -401,9 +403,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) error {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		return errors.Join(fmt.Errorf("record the wake: %w", err), s.stopAsleep(context.WithoutCancel(ctx), entry))
+		return woke{}, errors.Join(fmt.Errorf("record the wake: %w", err), s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
-	return nil
+	return how, nil
 }
 
 // checkWakeLogin refuses to wake a session whose container mounts a login
