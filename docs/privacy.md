@@ -615,7 +615,10 @@ prints what the file would hold and writes nothing.
 
 The server builds the file in memory and writes nothing to the data
 directory or your home. Only you can export your data: teammates, admins,
-your sessions, the assistant and connected apps cannot. Each export is
+the assistant and connected apps cannot. A session cannot either, unless
+its agent finds a `cloudfield` CLI login in your home: the server cannot
+tell that call from one you made, so keep CLI logins out of the homes your
+sessions mount ([security.md](security.md#always-allow)). Each export is
 recorded in the audit history (`cloudfield audit`), which you and super
 admins read, with the file's SHA-256 as its target and none of its content.
 
