@@ -251,11 +251,27 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	if err != nil {
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
+	var needs []need
+	for slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
+		needs = s.runNeeds(run)
+		// The scheduler writes a run's open requests and its row together
+		// under the lock PendingInputs takes, so a row read after them is
+		// at least as new; an unchanged status_seq means the first read
+		// matched them.
+		again, err := s.store.GetRun(ctx, w.RunID)
+		if err != nil {
+			return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
+		}
+		if again.StatusSeq == run.StatusSeq {
+			break
+		}
+		run = again
+	}
 	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final()}
 	link := RunLink(run.ID)
 	r.observed = protocol.WatchObserved{RunStatus: string(run.Status), Activity: string(run.Activity)}
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
-		for i, n := range s.runNeeds(run) {
+		for i, n := range needs {
 			if i == 0 {
 				r.observed.Need = n.body
 			}
