@@ -8830,7 +8830,7 @@ code, and **Open link** opens it as a handed-over link, so a join or claim
 link can be given before signing in; anything else answers
 `That is not an invitation or claim link.` A join or claim link entered in
 the Tailscale or SSH address field opens the same way. A link whose member
-is pending says **Waiting for an admin to approve you** with the `aether
+is pending says **Waiting for an admin to approve you** with the `cloudfield
 member approve` command instead of **Connected**, and reconnects only on
 **Continue**, because a pending member's hydration fails. The relay panel
 stays mounted, hidden, while another card is shown, so a link in flight
@@ -9230,7 +9230,7 @@ that runs a newer release than a client refuses that client
   after the re-checks report this machine as current:
   - the paths replaced;
   - the `restart_command` for a co-located `cloudfield-server`;
-  - a rebuild still running, or its real error with `aether gui build`.
+  - a rebuild still running, or its real error with `cloudfield gui build`.
 
   A `403` answer means the macOS dialog was cancelled or the password
   refused: *Update cancelled, nothing was changed.*, muted, with the
