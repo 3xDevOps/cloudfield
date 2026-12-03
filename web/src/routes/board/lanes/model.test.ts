@@ -60,7 +60,7 @@ describe('runSegments', () => {
 
   it('draws a starting prefix, then each status change, and the viewer\'s state since the last one', () => {
     const changes = statusChanges([status('r', 10, 'running', 'needs-attention', 'needs-you'), status('r', 20, 'needs-attention', 'running', 'working')]).get('r')!
-    const segments = runSegments({ run: { ...live, stateChangedAt: at(20) }, shown: 'working', changes, now, floor: -Infinity })
+    const segments = runSegments({ run: { ...live, stateChangedAt: at(20) }, shown: 'working', since: at(20), changes, now, floor: -Infinity })
     expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
       ['starting', 0, 2],
       ['running', 2, 10],
@@ -76,26 +76,57 @@ describe('runSegments', () => {
     }
     const changes = statusChanges([status('r', 10, 'running', 'needs-attention', 'waiting-ci'), reread(20), reread(30)]).get('r')!
     expect(changes).toHaveLength(1)
-    const segments = runSegments({ run: { ...live, status: 'needs-attention', stateChangedAt: at(10) }, shown: 'needs-you', changes, now, floor: -Infinity })
+    const segments = runSegments({ run: { ...live, status: 'needs-attention', stateChangedAt: at(10) }, shown: 'needs-you', since: at(10), changes, now, floor: -Infinity })
     expect(segments.at(-1)).toEqual({ state: 'needs-you', start: t0 + 10 * min, end: now })
   })
 
-  it('starts a request\'s Needs you when the request opened, and the turn runs until then', () => {
+  it('starts a request\'s Needs you when the request opened, and the turn keeps its own state until then', () => {
     const asked = { ...live, stateChangedAt: at(10), needs_you_since: at(50) }
-    const segments = runSegments({ run: asked, shown: 'needs-you', changes: [], now, floor: -Infinity })
+    const segments = runSegments({ run: asked, shown: 'needs-you', since: at(50), changes: [], now, floor: -Infinity })
     expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
       ['starting', 0, 2],
-      ['running', 2, 50],
+      ['working', 2, 50],
       ['needs-you', 50, 60],
     ])
-    expect(runSegments({ run: { ...asked, needs_you_since: undefined }, shown: 'needs-you', changes: [], now, floor: -Infinity }).at(-1))
+    expect(runSegments({ run: { ...asked, needs_you_since: undefined }, shown: 'needs-you', since: at(10), changes: [], now, floor: -Infinity }).at(-1))
       .toEqual({ state: 'needs-you', start: t0 + 2 * min, end: now })
-    expect(runSegments({ run: { ...asked, status: 'completed', finished_at: at(55) }, shown: 'completed', changes: [], now, floor: -Infinity }).at(-1))
+    expect(runSegments({ run: { ...asked, status: 'completed', finished_at: at(55) }, shown: 'completed', since: at(10), changes: [], now, floor: -Infinity }).at(-1))
       .toEqual({ state: 'running', start: t0 + 2 * min, end: t0 + 55 * min })
   })
 
+  it('draws an open request as one Needs you to now, over the history that follows it', () => {
+    const changes = statusChanges([status('r', 30 + 0.05 / 60, 'running', 'running', 'working', 1), status('r', 40, 'running', 'needs-attention', 'needs-you', 2)]).get('r')!
+    const parked = { ...live, status: 'needs-attention' as const, state: 'needs-you' as const, stateChangedAt: at(40), needs_you_since: at(30) }
+    const segments = runSegments({ run: parked, shown: 'needs-you', since: at(30), changes, now, floor: -Infinity })
+    expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
+      ['starting', 0, 2],
+      ['running', 2, 30],
+      ['needs-you', 30, 60],
+    ])
+    expect(runSegments({ run: parked, shown: 'needs-you', since: at(30), changes, now, floor: t0 + 45 * min }).map((s) => [s.state, (s.start - t0) / min]))
+      .toEqual([['unloaded', 0], ['needs-you', 45]])
+  })
+
+  it('keeps what history recorded before the open request', () => {
+    const changes = statusChanges([status('r', 10, 'running', 'needs-attention', 'needs-you')]).get('r')!
+    const second = { ...live, status: 'needs-attention' as const, state: 'needs-you' as const, stateChangedAt: at(10), needs_you_since: at(30) }
+    const segments = runSegments({ run: second, shown: 'needs-you', since: at(30), changes, now, floor: -Infinity })
+    expect(segments.map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min])).toEqual([
+      ['starting', 0, 2],
+      ['running', 2, 10],
+      ['needed-attention', 10, 30],
+      ['needs-you', 30, 60],
+    ])
+  })
+
+  it('dates Needs you by the card\'s own request, not the run\'s earliest one', () => {
+    const steered = { ...live, stateChangedAt: at(10), needs_you_since: at(55) }
+    expect(runSegments({ run: steered, shown: 'needs-you', since: at(59), changes: [], now, floor: -Infinity }).slice(-2).map((s) => [s.state, (s.start - t0) / min]))
+      .toEqual([['working', 2], ['needs-you', 59]])
+  })
+
   it('leaves the span before the read history unloaded, even when the last status change is older', () => {
-    const segments = runSegments({ run: { ...live, stateChangedAt: at(40) }, shown: 'working', changes: [], now, floor: t0 + 50 * min })
+    const segments = runSegments({ run: { ...live, stateChangedAt: at(40) }, shown: 'working', since: at(40), changes: [], now, floor: t0 + 50 * min })
     expect(segments.map((s) => s.state)).toEqual(['unloaded', 'working'])
     expect(segments[0].end).toBe(t0 + 50 * min)
   })

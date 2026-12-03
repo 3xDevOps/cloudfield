@@ -329,7 +329,7 @@ test.describe('a request opened in a running turn', () => {
       await page.keyboard.press('Escape')
       await expect(card).toBeHidden()
       await page.mouse.click(track.x + track.width / 2, track.y + track.height / 2)
-      await expect(card).toContainText(`Running ${started} AM–11:59 AM`)
+      await expect(card).toContainText(`Working ${started} AM–11:59 AM`)
     })
   }
 })

@@ -53,6 +53,8 @@ interface SegmentInput {
   run: RunRecord
   /** The viewer's presentation of the run now. */
   shown: PresentationState
+  /** When the viewer's presentation began: the card's `since`. */
+  since: string
   changes: StatusChange[]
   now: number
   /** History before this time was not read. */
@@ -62,34 +64,33 @@ interface SegmentInput {
 /**
  * The run's bar from creation to its end or now. Status history sets each
  * span; the span since the last change shows the viewer's own presentation,
- * which alone knows Needs you, Paused and Finished: review. A request's Needs
- * you starts when it opened, as a request in a running turn changes no
- * status; the turn is running until then. Spans before the
- * history floor are unloaded: `stateChangedAt` moves on status changes only,
- * so it cannot vouch for activity changes the unread history may hold.
+ * which alone knows Needs you, Paused and Finished: review. A request in a
+ * running turn changes no status, so a Needs you the card dates by its
+ * request (`since`) runs from that time to now, and the span before it keeps
+ * the server's state. Spans before the history floor are unloaded:
+ * `stateChangedAt` moves on status changes only, so it cannot vouch for
+ * activity changes the unread history may hold.
  */
-export function runSegments({ run, shown, changes, now, floor }: SegmentInput): Segment[] {
+export function runSegments({ run, shown, since, changes, now, floor }: SegmentInput): Segment[] {
   const created = Date.parse(run.created_at)
   const finished = run.finished_at ? Date.parse(run.finished_at) : undefined
   const end = Math.max(created, finished ?? now)
   const live = !isTerminal(run.status)
   const current: SegmentState = run.status === 'queued' || run.status === 'provisioning' ? 'starting' : shown
   const clamp = (t: number) => Math.min(end, Math.max(created, t))
+  const asked = live && current === 'needs-you' && since !== run.stateChangedAt ? clamp(Date.parse(since)) : undefined
+  const served = asked === undefined ? current : stateOf(run.status, run.state)
   const inside = changes.filter((change) => change.t >= created - 1000 && change.t <= end + 1000)
-  const points: { t: number; state: SegmentState }[] = [{ t: created, state: 'starting' }]
+  let points: { t: number; state: SegmentState }[] = [{ t: created, state: 'starting' }]
   const started = run.started_at ? clamp(Date.parse(run.started_at)) : undefined
   if (started !== undefined) {
     const next = inside.find((change) => change.t > started)
-    points.push({ t: started, state: next?.from ? stateOf(next.from) : live ? current : 'running' })
+    points.push({ t: started, state: next?.from ? stateOf(next.from) : live ? served : 'running' })
   }
   for (const change of inside) points.push({ t: clamp(change.t), state: stateOf(change.to, change.state) })
   const changedAt = clamp(Date.parse(run.stateChangedAt))
-  if (live) points.push({ t: Math.max(changedAt, inside.at(-1)?.t ?? created), state: current })
-  if (live && current === 'needs-you' && run.needs_you_since) {
-    const asked = clamp(Date.parse(run.needs_you_since))
-    for (const point of points) if (point.state === 'needs-you' && point.t < asked) point.state = 'running'
-    points.push({ t: asked, state: current })
-  }
+  if (live) points.push({ t: Math.max(changedAt, inside.at(-1)?.t ?? created), state: served })
+  if (asked !== undefined) points = [...points.filter((point) => point.t < asked), { t: asked, state: current }]
   points.sort((a, b) => a.t - b.t)
   const segments: Segment[] = []
   const push = (start: number, stop: number, state: SegmentState) => {
