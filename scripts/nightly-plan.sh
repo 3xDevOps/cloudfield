@@ -91,7 +91,7 @@ if [ -n "$resume" ]; then
 	# hour or more after the tag or the newest failed run, whichever is
 	# later, usually 60 to 90 minutes; build now retries at once.
 	tried=$(git for-each-ref --format='%(taggerdate:iso-strict)' "refs/tags/$resume")
-	failed=$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?status=failure&per_page=1" --jq '.workflow_runs[0].created_at // empty')
+	failed=$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?status=failure&per_page=1" --jq '.workflow_runs[0] | .run_started_at // .created_at // empty')
 	if [ -n "$failed" ] && [ -n "$tried" ] && [ "$(date -d "$failed" +%s)" -gt "$(date -d "$tried" +%s)" ]; then tried=$failed; fi
 	waited "$tried" "$retry_seconds" || skip "$resume was last tried at $tried by a run that failed; a scheduled run retries it an hour after that"
 	echo "run=true"

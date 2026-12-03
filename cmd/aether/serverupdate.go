@@ -63,7 +63,7 @@ var autoUpdateMeaning = map[string]string{
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
 		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour and the server checks every 6 hours, " +
-		"so on nightly it takes about 4 a day by itself, more when someone checks for updates by hand or a release is rolled back",
+		"so on nightly it installs up to about 4 a day on its own, more when someone checks for updates by hand or a release is rolled back",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status

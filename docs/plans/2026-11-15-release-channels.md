@@ -562,7 +562,8 @@ it only with that run's attestation and a passing `release-check`.
 
 - on a schedule every 30 minutes, and
 - on `workflow_dispatch` ("build now", admin only, which skips the
-  4-hour wait).
+  30-minute wait after the newest nightly and the hour's wait before a
+  failed one is retried).
 
 Each run:
 
@@ -584,10 +585,12 @@ nightly was published.
 A build publishes about 10 minutes after its run starts, so with runs
 every 30 minutes a nightly starts about every hour while new green commits
 arrive, and a late scheduled run can put two about 45 minutes apart. At
-most about 24 nightlies a day, and fewer on quiet days. One build took 67
-billable runner-minutes on GitHub-hosted runners (run 47016408105 on
-2026-12-03), so 24 come to about 27 runner-hours. A merge is in a nightly
-within about 1.5 hours, or at once by "build now".
+most about 24 nightlies a day, and fewer on quiet days. One build ran 31
+jobs on GitHub-hosted runners for 47.7 runner-minutes, 67 with each job
+rounded up to a whole minute (run 47016408105 on 2026-12-03), so 24 come
+to about 19 to 27 runner-hours. Once its push CI is green, a merge is in a
+nightly within about 1.5 hours when the scheduled runs come on time and
+the build succeeds; "build now" skips the wait, not the build.
 
 ### Tagging
 
@@ -632,8 +635,8 @@ verify keeps every nightly published before it. It prunes
 nothing while `stable.json` or `nightly.json` cannot be read and
 verified. Every nightly
 since the last stable is therefore kept, so storage grows with the time
-between stables. A server that stays on a nightly at or below
-`stable.json` for 3 days, because its update check is off or its updates
+between stables. A server that stays for 3 days on a nightly at or below
+`stable.json` that no beta or stable was promoted from, because its update check is off or its updates
 keep failing, loses that nightly's assets, and its clients cannot install
 it until the server updates. Accepted.
 

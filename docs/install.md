@@ -172,8 +172,9 @@ check passes again.
 
 A server set to apply releases by itself, which is off by default
 ([Automatic updates](#automatic-updates)), declines the build that rolled
-back and tries the next one: on a nightly channel every new build restarts
-the server, fails its first start and rolls back again. Turn that off with
+back and tries the next one: on a nightly channel each newer build its
+check finds restarts the server, fails its first start and rolls back
+again. Turn that off with
 `cloudfield server update --auto off` until the data directory has moved.
 [Moving the data directory to XFS](#moving-the-data-directory-to-xfs)
 describes the move for a server installed on another filesystem.
@@ -1301,7 +1302,7 @@ time the new server takes to reconnect its sessions. During it:
 
 On the nightly channel a scheduled release is published at most about every hour,
 but the server checks only every 6 hours, so this setting restarts it
-about 4 times a day by itself, and once more for each check someone runs
+up to about 4 times a day by itself, and once more for each check someone runs
 by hand (**Check now**, or **Check for Updates…** in the desktop app) that
 finds a newer nightly.
 
