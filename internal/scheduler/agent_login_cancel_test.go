@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -128,5 +130,96 @@ func TestCancellingAFinishedSignInKeepsItsLogin(t *testing.T) {
 	}
 	if logins, _ := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude"); len(logins) != 2 {
 		t.Fatalf("logins = %+v; want default and work", logins)
+	}
+}
+
+// A sign-in whose transcript cannot be removed adds nothing and keeps its
+// directory, through which the next reconcile removes the transcript.
+func TestASignInWhoseTranscriptStaysAddsNothing(t *testing.T) {
+	e := newSignInEnv(t)
+	var dir string
+	id, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
+		dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
+		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
+		e.pty.mu.Lock()
+		e.pty.removeTranscriptErr = errors.New("test: transcript unavailable")
+		e.pty.mu.Unlock()
+	})
+	if err == nil || !strings.Contains(err.Error(), "its terminal transcript could not be removed") {
+		t.Fatalf("sign-in error = %v; want the kept transcript named", err)
+	}
+	if logins, _ := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude"); len(logins) != 0 {
+		t.Fatalf("logins = %+v; want none added", logins)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Fatalf("the directory of a sign-in whose transcript stays: %v; want it kept", statErr)
+	}
+	e.pty.mu.Lock()
+	e.pty.removeTranscriptErr = nil
+	e.pty.mu.Unlock()
+	if err := e.sched.ReconcileLogins(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	e.pty.mu.Lock()
+	removed := slices.Contains(e.pty.removedTranscripts, ptyhost.LoginSignInSession(e.member.ID, id))
+	e.pty.mu.Unlock()
+	if _, statErr := os.Lstat(dir); !errors.Is(statErr, fs.ErrNotExist) || !removed {
+		t.Fatalf("after reconcile: directory %v, transcript removed %v; want both gone", statErr, removed)
+	}
+}
+
+// A sign-in whose cleanup ran out of time while the runtime failed to
+// answer a removal it went on to finish keeps its directory, a cancel names
+// what was left, and the next reconcile removes the transcript.
+func TestASignInWhoseCleanupRanOutOfTimeKeepsItsDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.execTTYHook = func(context.Context, runtime.ID, []string, string, uint, uint) (runtime.Attachment, error) {
+		return newSignInAttachment(), nil
+	}
+	e.rt.mu.Unlock()
+	if _, err := e.sched.StartLoginSignIn(t.Context(), e.member.ID, id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := e.logins.Path(e.member.ID, "claude", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New("test: destroy timed out")
+	e.rt.destroyHook = func(cid runtime.ID) {
+		e.rt.mu.Lock()
+		delete(e.rt.containers, cid)
+		e.rt.mu.Unlock()
+	}
+	e.rt.mu.Unlock()
+	e.sched.mu.Lock()
+	sign := e.sched.loginSignIns[id]
+	e.sched.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	e.sched.endLoginSignIn(sign, domain.AgentLogin{}, e.sched.cleanUpSignIn(ctx, sign))
+	if err := e.sched.CancelLoginSignIn(t.Context(), e.member.ID, "claude", id); err == nil || !strings.Contains(err.Error(), "its container could not be removed") {
+		t.Fatalf("cancel = %v; want the kept container named", err)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Fatalf("the directory of a sign-in whose container may live: %v; want it kept", statErr)
+	}
+	e.rt.mu.Lock()
+	e.rt.destroyErr = nil
+	e.rt.mu.Unlock()
+	if err := e.sched.ReconcileLogins(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	e.pty.mu.Lock()
+	removed := slices.Contains(e.pty.removedTranscripts, ptyhost.LoginSignInSession(e.member.ID, id))
+	e.pty.mu.Unlock()
+	if _, statErr := os.Lstat(dir); !errors.Is(statErr, fs.ErrNotExist) || !removed {
+		t.Fatalf("after reconcile: directory %v, transcript removed %v; want both gone", statErr, removed)
 	}
 }

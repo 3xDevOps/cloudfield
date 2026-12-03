@@ -295,10 +295,12 @@ func (s *Scheduler) signInGoes(ctx context.Context, sign *loginSignIn) error {
 
 // cleanUpSignIn removes a sign-in's container, retrying a failed removal,
 // and only once it is gone releases the member's container user and the
-// sign-in's transcript. While the container may live, its directory stays:
-// the next start finds the container by it.
+// sign-in's transcript. While the container may live or the transcript
+// stays, nothing is added and its directory stays: the next start finds
+// both by it.
 func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error {
 	var err error
+retry:
 	for wait := time.Second; ; wait *= 2 {
 		if err = s.removeByCreationKey(ctx, loginSignInCreationKey(sign.id)); err == nil || wait > 4*time.Second {
 			break
@@ -306,25 +308,25 @@ func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error 
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
+			err = errors.Join(err, ctx.Err())
+			break retry
 		}
 	}
 	if err != nil {
 		err = fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
+	} else {
+		s.releaseTerminalReservation(sign.holder)
+		if err = s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
+			err = fmt.Errorf("its terminal transcript could not be removed, so nothing was added; the server removes it at its next start: %w", err)
+		}
+	}
+	if err != nil {
 		s.mu.Lock()
 		sign.created = false
 		sign.left = errors.Join(sign.left, err)
 		s.mu.Unlock()
-		return err
 	}
-	s.releaseTerminalReservation(sign.holder)
-	if err := s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
-		slog.Warn("scheduler: remove a sign-in's transcript", "login", sign.id, "error", err)
-		s.mu.Lock()
-		sign.left = errors.Join(sign.left, fmt.Errorf("its terminal transcript could not be removed: %w", err))
-		s.mu.Unlock()
-	}
-	return nil
+	return err
 }
 
 // finishLoginSignIn runs once the sign-in command ended: it removes the

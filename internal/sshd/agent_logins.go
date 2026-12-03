@@ -100,6 +100,12 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	// The sign-in is read before the rows, so one that adds its login
+	// between the two reads is listed as the login.
+	out := protocol.AgentLoginListResult{Agent: p.Agent}
+	if s.cfg.LoginSignIns != nil {
+		out.SignIn = s.cfg.LoginSignIns.RunningLoginSignIn(member, p.Agent)
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
@@ -107,12 +113,12 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true}}
 	}
-	out := protocol.AgentLoginListResult{Agent: p.Agent, Logins: make([]protocol.AgentLogin, 0, len(logins))}
+	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		out.Logins = append(out.Logins, s.agentLoginWire(l))
-	}
-	if s.cfg.LoginSignIns != nil {
-		out.SignIn = s.cfg.LoginSignIns.RunningLoginSignIn(member, p.Agent)
+		if out.SignIn != nil && string(l.ID) == out.SignIn.LoginID {
+			out.SignIn = nil
+		}
 	}
 	return out, nil
 }
@@ -131,6 +137,9 @@ func (s *Server) agentLoginWire(l domain.AgentLogin) protocol.AgentLogin {
 		identity, err = s.cfg.Logins.Identity(l.MemberID, l.Agent, l.ID)
 		if err == nil {
 			problem, err = scheduler.AddedLoginProblem(s.cfg.Logins, domain.Account{Member: l.MemberID, Login: l.ID}, l.Agent)
+			if err != nil {
+				problem = err.Error()
+			}
 		}
 	case !l.ID.Added() && s.cfg.Homes != nil:
 		identity, err = s.cfg.Homes.DefaultIdentity(l.MemberID, l.Agent)
