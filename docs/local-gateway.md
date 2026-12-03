@@ -1676,8 +1676,12 @@ also fails with `-32602`, writing nothing, for a file that is not format
 an export can, or holds a key a preference or note does not have; its
 message never quotes the file. A write without a `plan` fails with
 `-32602`, and one whose `plan` differs from what the server would now do
-fails with `-32003`, writing nothing. The gateway admits a `member.import` body of up to 6.3 MiB, room
-for a 4 MiB file in base64.
+fails with `-32003`, writing nothing; past that check each item is written
+on its own and reported with its outcome. The gateway admits a
+`member.import` body of up to 6.3 MiB, room for a 4 MiB file in base64,
+and counts it against the two import slots `config.import` uses: a third
+concurrent import gets HTTP 503 (`member import capacity is busy; retry
+later`).
 
 ### Session branch and pull request methods
 
@@ -1995,7 +1999,8 @@ The generic HTTP proxy caps ordinary `/api/v1` JSON bodies at 1 MiB,
 and `config.import`, `home.upload`, `files.upload` and `terminal.file` at 96 MiB. The 64 MiB file and
 per-request import limits remain authoritative after JSON decoding. The SSH control-channel line cap is
 96 MiB, allowing base64 import requests without unbounded framing.
-The HTTP gateway admits at most two imports at once, before reading their
+The HTTP gateway admits at most two imports (`config.import` and
+`member.import` together) at once, before reading their
 bodies, and retains admission through backend processing and the response.
 Excess requests receive HTTP 503 (`configuration import capacity is busy;
 retry later`) without being read. An import body must make progress within

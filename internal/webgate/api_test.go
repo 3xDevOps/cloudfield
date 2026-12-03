@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,6 +142,60 @@ func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
 	}
 	if len(backend.calls) != 1 {
 		t.Fatalf("calls = %+v, want only the 4 MiB file", backend.calls)
+	}
+}
+
+// member.import shares config.import's two admission slots, held through
+// the backend call: the server dashboard reaches the server in-process,
+// past the SSH large-frame slots.
+func TestMemberImportSharesTheImportAdmission(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{}, 2)
+	defer close(release)
+	var admitted atomic.Int32
+	backend := &importTestBackend{call: func(ctx context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+		if method != protocol.MethodMemberImport {
+			return nil, nil
+		}
+		if admitted.Add(1) > 2 {
+			return nil, nil
+		}
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil, nil
+	}}
+	server := importTestServer(t, backend, time.Second, time.Minute)
+	done := make(chan int, 2)
+	for range 2 {
+		go func() {
+			res, err := server.Client().Post(server.URL+"/api/v1/"+protocol.MethodMemberImport, "application/json", strings.NewReader("{}"))
+			if err != nil {
+				done <- 0
+				return
+			}
+			_ = res.Body.Close()
+			done <- res.StatusCode
+		}()
+		<-entered
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberImport, "{}"); status != http.StatusServiceUnavailable {
+		t.Fatalf("third concurrent member.import = %d, want 503", status)
+	}
+	if status := importTestPost(t, server, protocol.MethodConfigImport, "{}"); status != http.StatusServiceUnavailable {
+		t.Fatalf("config.import while two member imports run = %d, want 503", status)
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	for range 2 {
+		if status := <-done; status != http.StatusOK {
+			t.Fatalf("admitted member.import = %d", status)
+		}
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberImport, "{}"); status != http.StatusOK {
+		t.Fatalf("member.import after the others finished = %d", status)
 	}
 }
 
