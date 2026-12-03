@@ -132,7 +132,7 @@ func TestParseDetectionRefusesOutputNotFramedByTheScript(t *testing.T) {
 
 // runDetection runs the real script with /etc/apt at apt and the baseline
 // at baseline, apt-mark replaced by aptMark.
-func runDetection(t *testing.T, apt, baseline, aptMark string) string {
+func runDetection(t *testing.T, apt, baseline, aptMark string, replace ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("sha256sum"); err != nil {
 		t.Skip("the detection script needs GNU coreutils and findutils")
@@ -141,7 +141,7 @@ func runDetection(t *testing.T, apt, baseline, aptMark string) string {
 	if err := os.WriteFile(filepath.Join(stubs, "apt-mark"), []byte("#!/bin/sh\n"+aptMark+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.NewReplacer("a=/etc/apt", "a="+apt, "b=/usr/share/aether/baseline", "b="+baseline).Replace(draftDetectionScript)
+	script := strings.NewReplacer(append([]string{"a=/etc/apt", "a=" + apt, "b=/usr/share/aether/baseline", "b=" + baseline}, replace...)...).Replace(draftDetectionScript)
 	cmd := exec.Command("/bin/sh", "-c", script, "sh", "MARK")
 	cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "HOME=" + t.TempDir()}
 	out, err := cmd.Output()
@@ -184,6 +184,40 @@ func TestDraftNeverCopiesAnAptSource(t *testing.T) {
 	}
 	if !strings.Contains(draft, "# TODO: add the apt source in /etc/apt/sources.list.d/private.list by hand") || !strings.Contains(draft, "sudo apt-get install -y example-cli\n") {
 		t.Fatalf("draft:\n%s", draft)
+	}
+}
+
+func TestDraftListsATreeItCanOnlyPartlyRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	apt, baseline, root := t.TempDir(), t.TempDir(), t.TempDir()
+	writeFiles(t, apt, map[string]string{"sources.list": ""})
+	if err := os.Mkdir(filepath.Join(apt, "sources.list.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, baseline, map[string]string{"apt-manual": "bash\n", "apt-sources": "", "paths": ""})
+	writeFiles(t, root, map[string]string{"opt/vendor/bin/tool": "x", "opt/sealed/lib/x": "x"})
+	locked := []string{filepath.Join(root, "opt/vendor/bin"), filepath.Join(root, "opt/sealed")}
+	for _, dir := range locked {
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	}
+	out := runDetection(t, apt, baseline, "true", "find /usr/local /opt", "find "+root+"/opt")
+	d, err := parseDetection(out, "MARK")
+	if err != nil {
+		t.Fatalf("parseDetection: %v\n%s", err, out)
+	}
+	draft := draftRecipe(d, "the standard image busybox:1.36", "", draftTime)
+	for _, want := range []string{"#   " + root + "/opt/vendor (", "#   " + root + "/opt/sealed ("} {
+		if !strings.Contains(draft, want) {
+			t.Errorf("draft lacks %q:\n%s", want, draft)
+		}
+	}
+	if strings.Contains(draft, "Could not read the paths") {
+		t.Errorf("draft says a partly read tree could not be read:\n%s", draft)
 	}
 }
 

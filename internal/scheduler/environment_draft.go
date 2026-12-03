@@ -39,9 +39,9 @@ sources() ( cd "$a" && { [ ! -e sources.list ] || sha256sum sources.list; } && f
 npm_dir() { [ ! -e "$1" ] || find "$1" -mindepth 1 -maxdepth 2 ! -name '.*' \( -type d -o -type l \) -printf '%y %P\n'; }
 image_npm() { node=$(command -v node) && node=$(readlink -f "$node") && npm_dir "$(dirname "$(dirname "$node")")/lib/node_modules"; }
 trees() {
-	found=$(find /usr/local /opt -mindepth 1 -maxdepth 2) || return
+	found=$(find /usr/local /opt -mindepth 1 -maxdepth 2) || [ -n "$found" ] || return
 	printf '%s\n' "$found" | sort | comm -13 "$b/paths" - | while IFS= read -r p; do
-		dpkg-query -S "$p" >/dev/null 2>&1 || du -sk "$p" || exit
+		dpkg-query -S "$p" >/dev/null 2>&1 || du -sk "$p" || [ -e "$p" ] || exit
 	done
 }
 section apt-manual apt-mark showmanual
