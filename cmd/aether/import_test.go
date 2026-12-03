@@ -100,3 +100,24 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		t.Fatalf("import against an older server = %v", err)
 	}
 }
+
+// The preview shows every code point a terminal draws as nothing as an
+// escape, so a note cannot carry text the person confirming it never saw.
+func TestImportPreviewShowsInvisibleCharacters(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"Use tabs.", "Use tabs."},
+		{"café naïve", "café naïve"},
+		{"é and \U0001F600", "é and \U0001F600"},
+		{"Use tabs.\U0001F600︀\U000E0100\U000E01EF", "Use tabs.\U0001F600\\ufe00\\U000e0100\\U000e01ef"},
+		{"❤️", "❤\\ufe0f"},
+		{"a‮b​c\U000E0041", "a\\u202eb\\u200bc\\U000e0041"},
+		{"line para end", "line\\u2028para\\u2029end"},
+		{"a͏bᅟᅠㅤﾠ឴", "a\\u034fb\\u115f\\u1160\\u3164\\uffa0\\u17b4"},
+		{"blank⠀here", "blank\\u2800here"},
+		{"bell\x07", "bell "},
+	} {
+		if got := visible(c.in); got != c.want {
+			t.Errorf("visible(%+q) = %+q, want %+q", c.in, got, c.want)
+		}
+	}
+}
