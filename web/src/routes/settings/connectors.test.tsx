@@ -24,6 +24,7 @@ function show(over: Partial<Api> = {}, params: Record<string, string> = {}) {
     ...useStore.getInitialState(),
     route: { name: 'settings', params },
     capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    identityKey: 'alice',
   }, true)
   const client = fakeApi(over)
   render(<ConnectorsSection client={client} />)

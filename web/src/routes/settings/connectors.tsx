@@ -15,7 +15,7 @@ import type { Connector, ConnectorCode, ConnectorList, ServerEdge } from '@/lib/
 import { randomID } from '@/lib/utils'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useIdentityKnown } from '@/store/hooks'
 
 /** The section's element id and its `section` route param. */
 export const CONNECTORS_SECTION_ID = 'connectors'
@@ -253,9 +253,18 @@ const watchMs = 10 * 60_000
 type Target = { kind: 'move' | 'reconnect'; replaces: Connector; at?: string; id?: string; known?: Set<string> }
 
 // Keyed by identity: a code and the connector list belong to the member who
-// was signed in when they were read.
+// was signed in when they were read. Rendered once hydration has set it, so
+// that first change does not remount a dialog or a move already started.
 export function ConnectorsSection({ client }: { client: Api }) {
-  return <Connectors key={useStore((s) => s.identityKey)} client={client} />
+  const identity = useStore((s) => s.identityKey)
+  if (!useIdentityKnown()) {
+    return (
+      <SettingsSection title="ChatGPT and Claude" id={CONNECTORS_SECTION_ID}>
+        <SettingRow label="Connect ChatGPT or Claude" help="Loading…" />
+      </SettingsSection>
+    )
+  }
+  return <Connectors key={identity} client={client} />
 }
 
 function Connectors({ client }: { client: Api }) {
