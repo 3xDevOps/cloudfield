@@ -79,7 +79,7 @@ func scanDeviceAuth(row *sql.Row) (DeviceAuth, error) {
 // PendingDeviceAuth returns the pending, unexpired authorization whose user
 // code hashes to userCodeHash.
 func (s *Store) PendingDeviceAuth(ctx context.Context, userCodeHash string, now time.Time) (DeviceAuth, error) {
-	a, err := scanDeviceAuth(s.db.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
+	a, err := scanDeviceAuth(s.rdb.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
 		FROM device_authorizations WHERE user_code_hash = ? AND status = ? AND expires_at > ?`,
 		userCodeHash, AuthPending, unix(now)))
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -107,7 +107,7 @@ func (s *Store) DecideDeviceAuth(ctx context.Context, userCodeHash string, accou
 // DeviceAuth returns the authorization under codeHash without recording
 // a poll.
 func (s *Store) DeviceAuth(ctx context.Context, codeHash string) (DeviceAuth, error) {
-	a, err := scanDeviceAuth(s.db.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
+	a, err := scanDeviceAuth(s.rdb.QueryRowContext(ctx, `SELECT `+deviceAuthCols+`
 		FROM device_authorizations WHERE code_hash = ?`, codeHash))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: find device authorization: %w", err)
@@ -247,7 +247,7 @@ func (s *Store) UseDevice(ctx context.Context, tokenHash, signin string, now tim
 	if err != nil {
 		return Device{}, fmt.Errorf("edgestore: use device: %w", err)
 	}
-	d, err := scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+`
+	d, err := scanDevice(s.rdb.QueryRowContext(ctx, `SELECT `+deviceCols+`
 		FROM devices d JOIN accounts a ON a.id = d.account_id WHERE d.token_hash = ?`, tokenHash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, ErrNotFound
@@ -265,7 +265,7 @@ var useDeviceQuery = `UPDATE devices SET last_used_at = ?, ` + seenAt + `
 
 // Devices lists an account's devices, newest first.
 func (s *Store) Devices(ctx context.Context, accountID int64) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deviceCols+`
+	rows, err := s.rdb.QueryContext(ctx, `SELECT `+deviceCols+`
 		FROM devices d JOIN accounts a ON a.id = d.account_id
 		WHERE d.account_id = ? ORDER BY d.created_at DESC, d.id`, accountID)
 	if err != nil {

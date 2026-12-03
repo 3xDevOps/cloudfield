@@ -121,7 +121,7 @@ func (s *Store) UseSession(ctx context.Context, tokenHash, signin string, now, e
 	}
 	sess.SignedInAt = fromUnix(created)
 	var id int64
-	if err := s.db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`,
+	if err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`,
 		sess.AccountID).Scan(accountDest(&id, &sess.Account)...); err != nil {
 		return Session{}, fmt.Errorf("edgestore: use session: %w", err)
 	}

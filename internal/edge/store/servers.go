@@ -25,7 +25,7 @@ type Server struct {
 func (s *Store) Server(ctx context.Context, id string) (Server, error) {
 	var srv Server
 	var ownerID sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, kind, access_policy, owner_account_id
+	err := s.rdb.QueryRowContext(ctx, `SELECT id, name, kind, access_policy, owner_account_id
 		FROM servers WHERE id = ?`, id).Scan(&srv.ID, &srv.Name, &srv.Kind, &srv.AccessPolicy, &ownerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Server{}, ErrNotFound
@@ -36,7 +36,7 @@ func (s *Store) Server(ctx context.Context, id string) (Server, error) {
 	if ownerID.Valid {
 		srv.Owner = new(edgeproto.AccountInfo)
 		var rowID int64
-		if err := s.db.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`, ownerID.Int64).
+		if err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`, ownerID.Int64).
 			Scan(accountDest(&rowID, srv.Owner)...); err != nil {
 			return Server{}, fmt.Errorf("edgestore: get server: owner: %w", err)
 		}
@@ -194,7 +194,7 @@ func (s *Store) DropOwner(ctx context.Context, id string) error {
 // not claimed has none.
 func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 	var owned bool
-	err := s.db.QueryRowContext(ctx, `SELECT owner_account_id IS NOT NULL FROM servers WHERE id = ?`, id).Scan(&owned)
+	err := s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NOT NULL FROM servers WHERE id = ?`, id).Scan(&owned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -313,7 +313,7 @@ func accessQuery(where string) string {
 
 func (s *Store) access(ctx context.Context, a edgeproto.Account, where string, whereArgs ...any) ([]Access, error) {
 	args := append([]any{a.Provider, a.Subject, a.Provider, a.Subject, a.Login, a.Email}, whereArgs...)
-	rows, err := s.db.QueryContext(ctx, accessQuery(where), args...)
+	rows, err := s.rdb.QueryContext(ctx, accessQuery(where), args...)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: read access: %w", err)
 	}

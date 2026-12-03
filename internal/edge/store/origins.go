@@ -141,7 +141,7 @@ func deleteSignIns(ctx context.Context, tx *sql.Tx, origins []string) (SignIns, 
 // SignInOrigins lists the sign-in origins that device tokens, sessions and
 // device authorizations record.
 func (s *Store) SignInOrigins(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT signin_origin FROM devices WHERE signin_origin IS NOT NULL
+	rows, err := s.rdb.QueryContext(ctx, `SELECT signin_origin FROM devices WHERE signin_origin IS NOT NULL
 		UNION SELECT signin_origin FROM web_sessions WHERE signin_origin IS NOT NULL
 		UNION SELECT signin_origin FROM device_authorizations WHERE signin_origin IS NOT NULL ORDER BY 1`)
 	if err != nil {
@@ -173,7 +173,7 @@ type Pairing struct {
 // Pairings lists every pairing the edge recorded serving, current and
 // earlier.
 func (s *Store) Pairings(ctx context.Context) ([]Pairing, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT relay_origin, signin_origin, seq FROM origin_pair_history ORDER BY 1, 2`)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT relay_origin, signin_origin, seq FROM origin_pair_history ORDER BY 1, 2`)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: list origin pairings: %w", err)
 	}
@@ -195,7 +195,7 @@ func (s *Store) Pairings(ctx context.Context) ([]Pairing, error) {
 // Recorded reports whether the edge ever began a recording period.
 func (s *Store) Recorded(ctx context.Context) (bool, error) {
 	var ok bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM origin_recording)`).Scan(&ok); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM origin_recording)`).Scan(&ok); err != nil {
 		return false, fmt.Errorf("edgestore: read the recording period: %w", err)
 	}
 	return ok, nil
@@ -205,7 +205,7 @@ func (s *Store) Recorded(ctx context.Context) (bool, error) {
 // authorizations that have no recorded sign-in origin.
 func (s *Store) SignInsWithoutOrigin(ctx context.Context) (SignIns, error) {
 	var out SignIns
-	if err := s.db.QueryRowContext(ctx, `SELECT
+	if err := s.rdb.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM devices WHERE signin_origin IS NULL),
 		(SELECT COUNT(*) FROM web_sessions WHERE signin_origin IS NULL),
 		(SELECT COUNT(*) FROM device_authorizations WHERE signin_origin IS NULL)`).

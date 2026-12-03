@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"runtime"
 	"time"
 
 	sqlite "modernc.org/sqlite" // pure-Go sqlite driver
@@ -39,9 +40,14 @@ var (
 	ErrHasOwner  = errors.New("edgestore: server has an owner")
 )
 
-// Store is the edge database.
+// Store is the edge database. Every write goes through db, which holds one
+// connection, so writers wait for it in Go rather than each holding a
+// connection that polls SQLite's write lock; reads go through rdb, a pool
+// of read-only connections, so they never wait behind a write. No method
+// may use db while it holds a transaction on db: that would wait forever.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	rdb *sql.DB
 }
 
 // Open opens (creating if necessary) the database at path and applies
@@ -62,7 +68,7 @@ func open(path string, steps []migration) (*Store, error) {
 		db.Close() //nolint:errcheck // the migration error takes precedence
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return withReaders(db, path)
 }
 
 // OpenCurrent opens the existing database at path without migrating it,
@@ -82,7 +88,26 @@ func OpenCurrent(path string) (*Store, error) {
 		db.Close() //nolint:errcheck // the schema error takes precedence
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return withReaders(db, path)
+}
+
+// withReaders limits the writer db to one connection and opens the read
+// pool on path, once db has migrated it. modernc's SQLite runs on the
+// calling goroutine, so readers beyond GOMAXPROCS add contention, not
+// throughput; idle readers stay open, because a new connection reads the
+// schema again.
+func withReaders(db *sql.DB, path string) (*Store, error) {
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	rdb, err := openRO(path)
+	if err != nil {
+		db.Close() //nolint:errcheck // the open error takes precedence
+		return nil, err
+	}
+	n := runtime.GOMAXPROCS(0)
+	rdb.SetMaxOpenConns(n)
+	rdb.SetMaxIdleConns(n)
+	return &Store{db: db, rdb: rdb}, nil
 }
 
 func openRW(path string) (*sql.DB, error) {
@@ -109,7 +134,7 @@ func openRW(path string) (*sql.DB, error) {
 // claimed server, which the edge's signing key vouches for.
 func (s *Store) HasIdentities(ctx context.Context) (bool, error) {
 	var has bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts) OR EXISTS (SELECT 1 FROM servers)`).Scan(&has); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM accounts) OR EXISTS (SELECT 1 FROM servers)`).Scan(&has); err != nil {
 		return false, fmt.Errorf("edgestore: read accounts and servers: %w", err)
 	}
 	return has, nil
@@ -118,15 +143,16 @@ func (s *Store) HasIdentities(ctx context.Context) (bool, error) {
 // Ping checks that the database answers a read.
 func (s *Store) Ping(ctx context.Context) error {
 	var v int
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
 		return fmt.Errorf("edgestore: ping: %w", err)
 	}
 	return nil
 }
 
-// Close closes the database.
+// Close closes the database. The writer closes last: SQLite's final
+// checkpoint needs a connection that may write.
 func (s *Store) Close() error {
-	if err := s.db.Close(); err != nil {
+	if err := errors.Join(s.rdb.Close(), s.db.Close()); err != nil {
 		return fmt.Errorf("edgestore: close: %w", err)
 	}
 	return nil

@@ -14,7 +14,7 @@ import (
 // ServerBlocked reports whether the operator blocked server id.
 func (s *Store) ServerBlocked(ctx context.Context, id string) (bool, error) {
 	var blocked bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_servers WHERE id = ?)`, id).
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM blocked_servers WHERE id = ?)`, id).
 		Scan(&blocked); err != nil {
 		return false, fmt.Errorf("edgestore: read block of server %s: %w", id, err)
 	}
@@ -66,7 +66,7 @@ type ServerRow struct {
 // ListServers returns the claimed servers, then the blocked server ids,
 // each ordered by id.
 func (s *Store) ListServers(ctx context.Context) ([]ServerRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT 0, s.id, s.name, s.claimed_at,
+	rows, err := s.rdb.QueryContext(ctx, `SELECT 0, s.id, s.name, s.claimed_at,
 			COALESCE(a.provider, ''), COALESCE(a.subject, ''), COALESCE(a.email, ''), COALESCE(a.login, '')
 		FROM servers s LEFT JOIN accounts a ON a.id = s.owner_account_id
 		UNION ALL
@@ -148,7 +148,7 @@ type AccountRow struct {
 // ListAccounts returns every account, then every blocked account without
 // an account row, each ordered by provider and subject.
 func (s *Store) ListAccounts(ctx context.Context) ([]AccountRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.provider, a.subject, a.email, a.login, a.name, a.created_at,
+	rows, err := s.rdb.QueryContext(ctx, `SELECT a.provider, a.subject, a.email, a.login, a.name, a.created_at,
 			(SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id),
 			(SELECT COUNT(*) FROM servers s WHERE s.owner_account_id = a.id),
 			EXISTS (SELECT 1 FROM blocked_accounts b WHERE b.provider = a.provider AND b.subject = a.subject),

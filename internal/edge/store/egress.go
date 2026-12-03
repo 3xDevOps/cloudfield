@@ -10,7 +10,7 @@ import (
 // Egress returns the bytes the relay sent in month, "2006-01" in UTC.
 func (s *Store) Egress(ctx context.Context, month string) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT bytes FROM egress WHERE month = ?`, month).Scan(&n)
+	err := s.rdb.QueryRowContext(ctx, `SELECT bytes FROM egress WHERE month = ?`, month).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
