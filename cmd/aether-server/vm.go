@@ -44,7 +44,7 @@ func vmCmd(args []string) error {
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return prepareVMHost(ctx, os.Stdout, selfupdate.DefaultChecker().BaseURL(), *o.vmKernel)
+	return prepareVMHost(ctx, os.Stdout, selfupdate.DefaultChecker().BaseURL(), *o.vmKernel, *o.dataDir)
 }
 
 func vmHostSupported() error {
@@ -54,13 +54,17 @@ func vmHostSupported() error {
 	return nil
 }
 
-// prepareVMHost checks for KVM, then installs the tools, Cloud Hypervisor
-// and guest kernel session VMs need, printing one line per step.
-func prepareVMHost(ctx context.Context, w io.Writer, baseURL, kernel string) error {
+// prepareVMHost checks for KVM and that dataDir is on XFS with reflink,
+// then installs the tools, Cloud Hypervisor and guest kernel session VMs
+// need, printing one line per step.
+func prepareVMHost(ctx context.Context, w io.Writer, baseURL, kernel, dataDir string) error {
 	if err := vmHostSupported(); err != nil {
 		return err
 	}
 	if err := step(w, "checking "+kvmDevice, func() error { return serversetup.CheckKVM(kvmDevice) }); err != nil {
+		return err
+	}
+	if err := step(w, "checking that "+dataDir+" is on XFS with reflink", func() error { return serversetup.CheckReflink(dataDir) }); err != nil {
 		return err
 	}
 	if path, err := serversetup.ExcludeVMsFromNeedrestart(serversetup.NeedrestartDir); err != nil {

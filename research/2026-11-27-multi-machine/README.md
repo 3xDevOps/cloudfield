@@ -91,6 +91,7 @@ has not been reviewed again.
 | [`evidence/05-job-queues.md`](evidence/05-job-queues.md) | BullMQ, River, asynq, NATS JetStream, Temporal |
 | [`evidence/06-dev-environments-runners-orchestrators.md`](evidence/06-dev-environments-runners-orchestrators.md) | Coder, Gitpod, CI runner fleets, agent runners, Tailscale |
 | [`evidence/07-seam-analysis.md`](evidence/07-seam-analysis.md) | Where the code can be cut between primary and host. It changed the plan's recommendation |
+| [`evidence/08-t3code.md`](evidence/08-t3code.md) | T3 Code, read from its source on 2026-12-03: a full server per machine, joined in the client, with optional one-way links between servers |
 | [`reviews/`](reviews/) | The three attacks on the plan and what changed |
 
 The collectors' rules are in

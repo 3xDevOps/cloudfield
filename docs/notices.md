@@ -7,9 +7,9 @@ first screen links to. The source for the exact build a release ships is the
 tag that release was cut from.
 
 These notices cover the Android APK, dashboard assets, the edge binary
-(`aether-edge`), and the separately distributed standard-environment and
-browser-companion images. The APK does not
-contain the server or these container images. Each bundled dependency keeps its
+(`aether-edge`), the separately distributed standard-environment and
+browser-companion images, and the agent skills in the repository. The APK
+does not contain the server or these container images. Each bundled dependency keeps its
 own license; Cloudfield's GPL-3.0 license does not replace those terms.
 
 ## In the APK
@@ -206,6 +206,23 @@ The image build keeps npm package license files and distribution package
 copyright records. Consult those records and Chromium's third-party notices
 when redistributing an image. This inventory does not assert that every
 transitive component has been independently license-audited.
+
+## In the repository's agent skills
+
+Two skills under `.agents/skills/` are adapted from
+[pstack](https://github.com/cursor/plugins/tree/ee0b0d82edfc0b352f78943a4703b7866d0f98e6/pstack)
+in `cursor/plugins`, read at commit
+`ee0b0d82edfc0b352f78943a4703b7866d0f98e6`, under the
+[MIT licence](https://github.com/cursor/plugins/blob/ee0b0d82edfc0b352f78943a4703b7866d0f98e6/pstack/LICENSE),
+Copyright (c) 2026 Lauren Tan:
+
+| Skill | Source | What changed |
+| --- | --- | --- |
+| [`create-verification-skill`](../.agents/skills/create-verification-skill/SKILL.md), with `references/feature-map-example/` | `pstack/skills/create-verification-skill/` | `.cursor/skills/` paths name `.agents/skills/`; the pointer to the maintenance skill names its file instead of a slash command. The example is unchanged. |
+| [`maintain-verification-skill`](../.agents/skills/maintain-verification-skill/SKILL.md) | `pstack/skills/maintain-verification-skill/SKILL.md` | `.cursor/skills/` paths name `.agents/skills/`; the two pointers to the creation skill name the skill instead of a slash command. |
+
+The licence text and copyright notice are the `LICENSE` file in each of the
+two directories.
 
 ## Not distributed by the app
 

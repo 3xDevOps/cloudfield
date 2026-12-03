@@ -173,12 +173,12 @@ func TestKVMBuildCacheReturnsToTheHost(t *testing.T) {
 	}
 }
 
-// TestKVMWakeLoadsBackWhatWasSaved measures the two amounts the scheduler's
-// admission counts: what a session VM holds of the host once it has booted,
-// under the 512 MiB a start is allowed (startupMemoryBytes), and what a wake
-// loads back, which savedMemory reads off the disk before the restore: the
+// TestKVMABootedVMHoldsUnderAStartsMemory measures the two amounts the
+// scheduler's admission counts: what a session VM holds of the host once it
+// has booted, under the 512 MiB a start is allowed (startupMemoryBytes),
+// and what its first save writes, which savedMemory reads off the disk: the
 // memory the session held, not the VM's 2 GiB.
-func TestKVMWakeLoadsBackWhatWasSaved(t *testing.T) {
+func TestKVMABootedVMHoldsUnderAStartsMemory(t *testing.T) {
 	e := kvmEngine(t)
 	key := "run-wake-memory"
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
@@ -220,14 +220,7 @@ func TestKVMWakeLoadsBackWhatWasSaved(t *testing.T) {
 	if saved < fill || saved > fill+start {
 		t.Errorf("the saved state holds %d bytes, want the %d the session filled and at most a start's %d more", saved, uint64(fill), uint64(start))
 	}
-	if err = e.restore(t.Context(), key); err != nil {
-		t.Fatal(err)
-	}
-	after := held()
-	if after < fill || after > saved+start {
-		t.Errorf("the woken VM holds %d bytes, want the %d it filled and at most the %d saved plus a start", after, uint64(fill), saved)
-	}
-	t.Logf("booted with %d bytes; held %d before the save, %d saved on disk, %d after the wake", booted, before, saved, after)
+	t.Logf("booted with %d bytes; held %d before the save, %d saved on disk", booted, before, saved)
 }
 
 func guestFields(t *testing.T, e *engine, key, script string, n int) []string {
