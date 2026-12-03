@@ -95,7 +95,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 	}
 	if run != nil && p.Pin {
 		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied,
-			Message: "memory.add: agents cannot pin notes; ask a member to pin it (aether memory pin ID)"}
+			Message: "memory.add: agents cannot pin notes; ask a member to pin it (cloudfield memory pin ID)"}
 	}
 	if hits := secretscan.Scan("", []byte(strings.Join(append([]string{text}, p.Files...), "\n"))); len(hits) > 0 {
 		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
@@ -118,7 +118,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 		}
 		if written >= protocol.MemoryMaxAgentNotesPerRun {
 			return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-				"memory.add: session %s already wrote %d notes, the most one session may write; ask a member to add more (aether memory add)",
+				"memory.add: session %s already wrote %d notes, the most one session may write; ask a member to add more (cloudfield memory add)",
 				run.ID, written)}
 		}
 		var head string
@@ -239,7 +239,7 @@ func agentMayReplace(run *domain.Run) func(*store.Memory) error {
 			standing = "was written by " + name(old.AuthorName, string(old.AuthorID))
 		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"memory.add: %s %s; ask a member to replace it (aether memory add --supersedes %s)", old.ID, standing, old.ID)}
+			"memory.add: %s %s; ask a member to replace it (cloudfield memory add --supersedes %s)", old.ID, standing, old.ID)}
 	}
 }
 

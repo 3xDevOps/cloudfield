@@ -117,7 +117,7 @@ https://edge-old.example.com/mcp`, or `.../mcp/<server id>` for a server's
 own URL, until the server is updated (step 1). At `/mcp`, a build from
 before edge protocol 4 cannot be chosen; its member sees it listed, while
 it is connected, as `its aether-server is too old for this URL; an admin
-runs sudo aether-server update`.
+runs sudo cloudfield-server update`.
 
 1. Update the server ([install.md](install.md#update-the-server)). The
    update restarts the service, which ends every relayed connection. It
@@ -367,7 +367,7 @@ link. `https://edge-old.example.com:443` is the same address as
 `https://edge-old.example.com`, and the token file keeps the spelling it
 was signed in with: note it as printed, and give `--edge` that spelling
 in the last command. Another spelling selects the token stored under
-it, or with none answers `not signed in to <host>; run: aether login
+it, or with none answers `not signed in to <host>; run: cloudfield login
 --edge <origin>`. That command asks the edge: it lists
 your servers when the token for the old address still works. An entry in
 the file does not show that.

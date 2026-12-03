@@ -211,7 +211,7 @@ func TestHTTPRefusals(t *testing.T) {
 		{"offline", edgeproto.MCPPath(offline), http.StatusServiceUnavailable, "server is not connected to the edge"},
 		{"unclaimed", edgeproto.MCPPath(unclaimed.id), http.StatusConflict, "server is connected to the edge but not claimed"},
 		{"version 1", "/.well-known/oauth-protected-resource" + edgeproto.MCPPath(old.id), http.StatusNotImplemented,
-			"server devbox (" + old.id + ") runs aether-server test, which has no MCP endpoint; upgrade it: sudo aether-server update"},
+			"server devbox (" + old.id + ") runs aether-server test, which has no MCP endpoint; upgrade it: sudo cloudfield-server update"},
 	} {
 		resp, err := http.Post(e.base+tt.path, "application/json", strings.NewReader("{}"))
 		if err != nil {
@@ -255,7 +255,7 @@ func TestUniversalRefusesAnOlderServer(t *testing.T) {
 	w := httptest.NewRecorder()
 	e.r.ForwardUniversal(w, httptest.NewRequest(http.MethodPost, edgeproto.PathUniversalMCP, nil), old.id, nil, "")
 	want := "server devbox (" + old.id + ") runs aether-server test, which does not serve the connector at " + e.origin + "/mcp; " +
-		"upgrade it: sudo aether-server update, or use its own connector URL " + e.origin + edgeproto.MCPPath(old.id)
+		"upgrade it: sudo cloudfield-server update, or use its own connector URL " + e.origin + edgeproto.MCPPath(old.id)
 	if w.Code != http.StatusNotImplemented || strings.TrimSpace(w.Body.String()) != want {
 		t.Fatalf("universal request to a protocol-2 server: %d %q, want 501 %q", w.Code, w.Body.String(), want)
 	}

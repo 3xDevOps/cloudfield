@@ -14,7 +14,7 @@ as Claude Code or Codex. A session's **mode** is `tui` (the agent's terminal UI)
 `headless` (structured output) or `acp` (Enhanced: driven over the Agent
 Client Protocol and shown in the dashboard).
 The member's **environment** is their personal container, opened with
-`aether terminal`, with their home at `$HOME`; it is where you run.
+`cloudfield terminal`, with their home at `$HOME`; it is where you run.
 
 ## Tools
 

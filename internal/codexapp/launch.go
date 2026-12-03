@@ -70,7 +70,7 @@ func Launch(args []string, stderr io.Writer) int {
 func launch(args []string) (int, error) {
 	split := slices.Index(args, "--")
 	if split < 0 || split == len(args)-1 {
-		return 2, errors.New("usage: aether-server codex-app-server [app-server-argument ...] -- codex [argument ...]")
+		return 2, errors.New("usage: cloudfield-server codex-app-server [app-server-argument ...] -- codex [argument ...]")
 	}
 	serverArgs, tui := args[:split], args[split+1:]
 	exe, err := exec.LookPath(tui[0])

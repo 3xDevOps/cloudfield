@@ -196,9 +196,9 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowed(runHosts(run, ws), host) {
-		msg := fmt.Sprintf("aether: egress to %s denied; allow it with aether workspace env egress allow --workspace %s %s", host, ws.ID, host)
+		msg := fmt.Sprintf("cloudfield: egress to %s denied; allow it with cloudfield workspace env egress allow --workspace %s %s", host, ws.ID, host)
 		if run.Permission == domain.PermissionIsolated {
-			msg = fmt.Sprintf("aether: egress to %s denied; an isolated session reaches only the agents' own hosts", host)
+			msg = fmt.Sprintf("cloudfield: egress to %s denied; an isolated session reaches only the agents' own hosts", host)
 		}
 		p.deny(w, r, run, host, msg)
 		return
@@ -209,7 +209,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(addrs) == 0 {
-		p.deny(w, r, run, host, fmt.Sprintf("aether: egress to %s denied: it resolves to %s, and the proxy never connects to loopback, private, link-local or this server's addresses", host, joinAddrs(resolved)))
+		p.deny(w, r, run, host, fmt.Sprintf("cloudfield: egress to %s denied: it resolves to %s, and the proxy never connects to loopback, private, link-local or this server's addresses", host, joinAddrs(resolved)))
 		return
 	}
 	if r.Method == http.MethodConnect {

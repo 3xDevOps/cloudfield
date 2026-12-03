@@ -397,7 +397,7 @@ rewrote history, the base stays put until an admin reviews the candidate and run
 Pushing a mirrored base branch is rejected. Update the upstream and refresh:
 
 ```
-aether: rejected write to protected ref refs/heads/<base>: this mirrored base is owned by the upstream; use the configured upstream to update it
+cloudfield: rejected write to protected ref refs/heads/<base>: this mirrored base is owned by the upstream; use the configured upstream to update it
 ```
 
 A scheduled session refreshes the mirror first and creates no session if that fails. See

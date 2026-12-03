@@ -92,7 +92,7 @@ func TestAccountPageDeletes(t *testing.T) {
 	f := newAccountFixture(t, h)
 
 	resp, page := f.b.get(t, "/account")
-	for _, want := range []string{f.owned, f.member, html.EscapeString(transferCommand), "sudo aether-server edge claim-code",
+	for _, want := range []string{f.owned, f.member, html.EscapeString(transferCommand), "sudo cloudfield-server edge claim-code",
 		"keeps working until an admin removes it there", "Type <strong>owner</strong> to confirm", f.tok.Account.ID} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(page, want) {
 			t.Errorf("account page lacks %q:\n%s", want, page)

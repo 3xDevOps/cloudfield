@@ -183,8 +183,8 @@ func (r *Refused) Error() string {
 			if r.MemberID != "" {
 				who += ", or you do, from an approved device of yours"
 			}
-			return fmt.Sprintf("%sdevice %q, signed in as %s, %s. %s, or with:\n  aether device approve %s\n"+
-				"or on the server:\n  sudo aether-server device review",
+			return fmt.Sprintf("%sdevice %q, signed in as %s, %s. %s, or with:\n  cloudfield device approve %s\n"+
+				"or on the server:\n  sudo cloudfield-server device review",
 				link, r.Device, r.Account, state, who, r.DeviceID)
 		}
 		who := "from an approved device, SSH key or tailnet connection of this account, or as an admin"
@@ -192,7 +192,7 @@ func (r *Refused) Error() string {
 			who = "as an admin, or as the member an account link names; approving it accepts the invitation"
 		}
 		return fmt.Sprintf("%sdevice %q, signed in as %s, %s. Approve it %s:\n"+
-			"  aether device approve %s\nor on the server:\n  sudo aether-server device approve %s",
+			"  cloudfield device approve %s\nor on the server:\n  sudo cloudfield-server device approve %s",
 			link, r.Device, r.Account, state, who, r.ApprovalCode, r.ApprovalCode)
 	case RefusedDeviceRevoked:
 		return fmt.Sprintf("device %q was revoked on this server", r.Device)
@@ -203,7 +203,7 @@ func (r *Refused) Error() string {
 		return r.Account + " is not a member of this server"
 	case RefusedTooManyWaiting:
 		return fmt.Sprintf("%d devices of %s are waiting for approval on this server already, so no new one is recorded. "+
-			"An admin approves or revokes them with:\n  aether device list\nor on the server:\n  sudo aether-server device review",
+			"An admin approves or revokes them with:\n  cloudfield device list\nor on the server:\n  sudo cloudfield-server device review",
 			r.Waiting, r.Account)
 	case RefusedKeyOfAnotherAccount:
 		return "this device key is registered to another account on this server"

@@ -1121,13 +1121,13 @@ func (s *serverNode) pendingCode(t *testing.T, what string, r *edgeproto.Refused
 		t.Fatalf("%s: %v, want a device waiting for approval", what, text)
 	}
 	if r.ApprovalCode != "" {
-		if !strings.Contains(text, "aether device approve "+r.ApprovalCode) ||
-			!strings.Contains(text, "sudo aether-server device approve "+r.ApprovalCode) {
+		if !strings.Contains(text, "cloudfield device approve "+r.ApprovalCode) ||
+			!strings.Contains(text, "sudo cloudfield-server device approve "+r.ApprovalCode) {
 			t.Fatalf("%s: %v, want the commands that approve it", what, text)
 		}
 		return r.ApprovalCode
 	}
-	if r.DeviceID == "" || !strings.Contains(text, "aether device approve "+r.DeviceID+"\n") {
+	if r.DeviceID == "" || !strings.Contains(text, "cloudfield device approve "+r.DeviceID+"\n") {
 		t.Fatalf("%s: %v, want the device id to approve it by", what, text)
 	}
 	dev, err := s.console(t).GetDevice(context.Background(), domain.DeviceID(r.DeviceID))

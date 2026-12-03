@@ -235,7 +235,7 @@ func TestEdgeRefusalCarriesTheServersMessage(t *testing.T) {
 	if !errors.As(err, &refused) || *refused != *want {
 		t.Fatalf("DialLinked = %#v, want the server's refusal %#v", err, want)
 	}
-	if msg := err.Error(); msg != want.Error() || !strings.Contains(msg, "\n  aether device approve ABCD-EFGH\n") {
+	if msg := err.Error(); msg != want.Error() || !strings.Contains(msg, "\n  cloudfield device approve ABCD-EFGH\n") {
 		t.Fatalf("error %q, want the refusal's prose %q alone", msg, want.Error())
 	}
 }

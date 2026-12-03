@@ -51,7 +51,7 @@ Cloudfield home, the one `cloudfield github connect` sets up (see
 watch is created in the `error` state with the real error and the fix:
 
 ```text
-no usable GitHub login in your Cloudfield home (github: no native gh login found; run aether github connect); run aether github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard
+no usable GitHub login in your Cloudfield home (github: no native gh login found; run cloudfield github connect); run cloudfield github connect on your computer, or use Onboarding → Agent → GitHub → Connect GitHub in the dashboard
 ```
 
 It recovers on its own once you log in. `watch.create` refuses a pull

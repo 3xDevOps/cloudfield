@@ -36,7 +36,7 @@ func dictationVM(owner string) string { return "dictation-" + owner }
 // listens.
 func (r *Runtime) StartDictation(ctx context.Context, spec runtime.DictationSpec) (_ runtime.ID, err error) {
 	if spec.GPU {
-		return "", errors.New("vm runtime: the dictation engine cannot use a GPU in a VM; install it without --gpu: aether-server dictation install")
+		return "", errors.New("vm runtime: the dictation engine cannot use a GPU in a VM; install it without --gpu: cloudfield-server dictation install")
 	}
 	if len(spec.Writable) != 1 || spec.Socket == "" || spec.Socket != filepath.Base(spec.Socket) {
 		return "", errors.New("vm runtime: the dictation engine needs one writable directory for its socket, and the socket's name")

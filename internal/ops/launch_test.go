@@ -163,7 +163,7 @@ func TestConnectorLaunchOptions(t *testing.T) {
 func TestConnectorLaunchOptionsNamesASignedOutLogin(t *testing.T) {
 	found := true
 	const problem = "~/.claude/.credentials.json: Claude OAuth access token is missing or invalid"
-	const way = "; the account's owner signs in again on the dashboard's Agents page or with: aether agent login claude"
+	const way = "; the account's owner signs in again on the dashboard's Agents page or with: cloudfield agent login claude"
 	f := newFake(t)
 	f.answers[protocol.MethodAgentList] = returns(protocol.AgentListResult{Agents: []protocol.AgentInfo{
 		{Name: "claude", Installed: true, LoginFound: &found, LoginProblem: problem, LoginBlocksLaunch: true, LoginCommand: "claude auth login"},
@@ -178,7 +178,7 @@ func TestConnectorLaunchOptionsNamesASignedOutLogin(t *testing.T) {
 	if want := problem + way + "; a launch is refused until then, unless a workspace variable signs the agent in"; claude["signed_in"] != false || claude["signed_out"] != want || claude["refused"] != nil {
 		t.Errorf("claude = %s, want signed out with %q and not refused", jsonOf(t, claude), want)
 	}
-	if want := "the agent refused: Authentication required; the account's owner signs in again from: aether terminal"; mine["signed_in"] != false || mine["signed_out"] != want {
+	if want := "the agent refused: Authentication required; the account's owner signs in again from: cloudfield terminal"; mine["signed_in"] != false || mine["signed_out"] != want {
 		t.Errorf("mine = %s, want signed out with %q: a member's own agent has no login command", jsonOf(t, mine), want)
 	}
 	if gemini["signed_in"] != true || gemini["signed_out"] != nil {

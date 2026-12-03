@@ -764,7 +764,7 @@ server's own, so an allowed name cannot lead to the host or your LAN. A refused
 request gets a 403 that reads, in its body and, for `CONNECT`, its status line:
 
 ```
-aether: egress to example.org denied; allow it with aether workspace env egress allow --workspace <workspace-id> example.org
+cloudfield: egress to example.org denied; allow it with cloudfield workspace env egress allow --workspace <workspace-id> example.org
 ```
 
 The session's timeline gets the same line once per host, for up to 20 hosts.

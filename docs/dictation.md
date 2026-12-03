@@ -27,7 +27,7 @@ The text goes where your cursor was when you started, replacing any selected
 text, and is never sent on its own: read it, edit it, then press **Send**. A
 failure shows on the button as the browser or server reported it, such as
 `Microphone: NotAllowedError: Permission denied` when microphone access is
-blocked, or the server's `run: sudo aether-server dictation install` when
+blocked, or the server's `run: sudo cloudfield-server dictation install` when
 dictation is not installed. Browsers offer the microphone only on `https` pages
 and on `localhost`, so a dashboard opened over plain `http` from another
 machine has no microphone.
@@ -147,7 +147,7 @@ Limits:
 | Code | Message starts with | Meaning |
 | --- | --- | --- |
 | `-32602` | `audio is 48000 Hz; dictation needs 16000 Hz mono PCM16 WAV`, `audio is 130.0 s; ...`, `audio is not a RIFF WAVE file`, `hints has 201 entries` | The request is wrong; the message names the problem. |
-| `-32004` | `dictation is not installed: /var/lib/aether/dictation/install.json is missing; run: sudo aether-server dictation install` | Install it. |
+| `-32004` | `dictation is not installed: /var/lib/aether/dictation/install.json is missing; run: sudo cloudfield-server dictation install` | Install it. |
 | `-32004` | `not enough memory for dictation: the engine needs 2.0 GiB available and MemAvailable is 1.3 GiB` | Free memory, for example by closing sessions, and try again. |
 | `-32004` | `start the dictation engine: runtime: ...` | Docker refused the container; the message carries Docker's error. For `--gpu` without the NVIDIA Container Toolkit, Docker reports that it cannot select a device driver with the `gpu` capability. |
 | `-32004` | `the dictation engine exited with status N: ...` | The engine failed; the message ends with the last 3 lines of its output. A missing CUDA library shows here. |

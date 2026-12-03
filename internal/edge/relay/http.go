@@ -65,7 +65,7 @@ var errHTTPLimit = fmt.Errorf("this server already has %d MCP connector requests
 type noMCPEndpoint struct{ name, id, agentVersion string }
 
 func (e noMCPEndpoint) Error() string {
-	return fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo aether-server update",
+	return fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo cloudfield-server update",
 		e.name, e.id, e.agentVersion)
 }
 
@@ -174,7 +174,7 @@ func (r *Relay) ForwardUniversal(w http.ResponseWriter, req *http.Request, serve
 type noUniversalEndpoint struct{ name, id, agentVersion, origin string }
 
 func (e noUniversalEndpoint) Error() string {
-	return fmt.Sprintf("server %s (%s) runs aether-server %s, which does not serve the connector at %s%s; upgrade it: sudo aether-server update, "+
+	return fmt.Sprintf("server %s (%s) runs aether-server %s, which does not serve the connector at %s%s; upgrade it: sudo cloudfield-server update, "+
 		"or use its own connector URL %s%s", e.name, e.id, e.agentVersion, e.origin, edgeproto.PathUniversalMCP, e.origin, edgeproto.MCPPath(e.id))
 }
 

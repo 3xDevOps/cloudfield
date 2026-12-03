@@ -170,7 +170,7 @@ func (c *connectorClient) consent(ctx context.Context, authURL, code string, sco
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Content-Security-Policy") != connectorCSP ||
-		!strings.Contains(page, "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or aether mcp, and paste it here.") {
+		!strings.Contains(page, "That code is wrong, expired or already used. Get a new one from Settings → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.") {
 		return nil, fmt.Errorf("wrong code: %s %v\n%s", resp.Status, resp.Header, page)
 	}
 	if resp, page, err = send(http.MethodPost, url.Values{"request": {m[1]}, "code": {code}, "scope": scopes}); err != nil {
@@ -398,7 +398,7 @@ func TestConnectorAtEdgeProtocol1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo aether-server update", name, s.id, version.Version)
+	want := fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo cloudfield-server update", name, s.id, version.Version)
 	for _, path := range []string{edgeproto.MCPPath(s.id), "/.well-known/oauth-protected-resource" + edgeproto.MCPPath(s.id)} {
 		if resp, body := mcpRequest(t, http.MethodGet, h.relayURL+path, nil, nil); resp.StatusCode != http.StatusNotImplemented || strings.TrimSpace(body) != want {
 			t.Errorf("GET %s: %s %q, want 501 %q", path, resp.Status, body, want)

@@ -159,7 +159,7 @@ the request came in on, which the edge still announces. Device tokens are
 stored per address, though, and join links, claim codes and connector URLs
 the server issues after the move name the new address. A member whose
 machine holds a token only for the old address gets `not signed in to
-edge.cloudfield.ai; run: aether login --edge https://edge.cloudfield.ai` from
+edge.cloudfield.ai; run: cloudfield login --edge https://edge.cloudfield.ai` from
 such a link, and runs that once.
 
 `edge move <address>` works for any edge that serves
@@ -391,7 +391,7 @@ When the edge's key changed, the server keeps retrying and logs this. Run `edge
 trust` only after the edge's operator confirms the new fingerprint:
 
 ```
-edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `aether-server edge trust`
+edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's operator rotated its key, or edge-url now names another edge, run `cloudfield-server edge trust`
 ```
 
 The server has no owner under a key it was not claimed with, so it reports itself
@@ -455,9 +455,9 @@ requires approval, fails with:
 
 ```
 device "dana-laptop", signed in as github account dana, is waiting for approval. An admin approves it from the dashboard's Needs you card, or you do, from an approved device of yours, or with:
-  aether device approve <device id>
+  cloudfield device approve <device id>
 or on the server:
-  sudo aether-server device review
+  sudo cloudfield-server device review
 ```
 
 If the device would be the server's only super admin and that super admin has no approved
@@ -798,7 +798,7 @@ Edge protocol 4 brings the binding. Mixed versions behave as follows:
 | --- | --- | --- |
 | 4 | 4 | Bound to the browser, as above |
 | 3 | 4 | The edge hands off with the assertion in the URL, as protocol 3 did. The server accepts it while its edge speaks 3 and refuses it once the edge speaks 4 |
-| 4 | 3 | **Choose a server** lists it as too old: `its aether-server is too old for this URL; an admin runs sudo aether-server update`. Connectors added before keep working, and `/mcp/<server id>` with a code works |
+| 4 | 3 | **Choose a server** lists it as too old: `its aether-server is too old for this URL; an admin runs sudo cloudfield-server update`. Connectors added before keep working, and `/mcp/<server id>` with a code works |
 
 Update servers before their edge where one operator runs both. On a shared
 edge, update the edge once its servers can follow; servers still at protocol
@@ -865,7 +865,7 @@ grant.
 The edge answers `404 unknown server`, `503 server is not connected to the edge`,
 `409 server is connected to the edge but not claimed` (retry), `501 server <name>
 (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo
-aether-server update`, `403 this server does not serve MCP connectors`, `503 this
+cloudfield-server update`, `403 this server does not serve MCP connectors`, `503 this
 server already has 8 MCP connector requests in progress through the edge; retry
 shortly` for a request that waited 15 seconds for one of them to finish or found
 16 others already waiting, with `Retry-After: 5`, and
@@ -2017,7 +2017,7 @@ docker exec aether-edge aether-edge backup - > edge-$(date -u +%Y%m%d).db
 rotate them and copy them off the machine. A lost `edge.db` forgets every
 account, device token and owner: each client runs `cloudfield login` again, and each
 server drops its owner and logs ``edge: the edge does not know this server's
-owner; claim it again with a code from `aether-server edge claim-code` ``.
+owner; claim it again with a code from `cloudfield-server edge claim-code` ``.
 Members, roles and devices live on the servers and survive. Restoring an older
 backup brings back device tokens revoked since; a device revoked on a server
 stays revoked there.

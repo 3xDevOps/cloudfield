@@ -8037,7 +8037,7 @@ the script printed (`components/launch/setup-output.tsx`, from the error's
 `setup_output`).
 When the refusal is a pending source mirror with a revision to adopt (error
 data `adopt_command`), the New session dialog shows the server's reason with
-its closing `aether workspace mirror adopt` command moved into a code block
+its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
 **Review source mirror → Adopt candidate**; other members read where an admin
 adopts it.
@@ -8364,7 +8364,7 @@ Categories:
   after an install the admin started from it; it never shows for a plain
   `on` or `unsupported`. Dismissal is persisted as `sysboxNudgeDismissed`.
   Non-admins and older servers see neither. An `off` reason is shown
-  verbatim; the not-root reason, which contains `sudo aether-server sysbox
+  verbatim; the not-root reason, which contains `sudo cloudfield-server sysbox
   install`, hides **Install** and offers that command with a copy button.
 - **Remote access**, when the server answers `server.edge` (the `edge`
   store slice, read at hydration): the **Edge** URL or `Off`, the copyable

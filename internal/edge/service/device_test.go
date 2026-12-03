@@ -340,7 +340,7 @@ func TestPagesRender(t *testing.T) {
 	b.post(t, "/device/confirm", url.Values{"user_code": {start.UserCode}, "decision": {"approve"}})
 	pollDevice(t, h, start.DeviceCode)
 	for path, want := range map[string]string{
-		"/device":   "aether login",
+		"/device":   "cloudfield login",
 		"/servers":  "No servers yet",
 		"/devices":  "laptop",
 		"/account":  "Delete this account",
