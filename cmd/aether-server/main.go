@@ -206,6 +206,8 @@ example:
        cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
+       cloudfield-server host list [--config <file>]
+       cloudfield-server host remove <host-id> [--config <file>]
 
 a host is a machine that runs session VMs for a Cloudfield server, its
 primary (docs/machines.md)
@@ -220,6 +222,9 @@ the server's key against it, joins, and installs and starts
 aether-host.service; --no-service leaves running host serve to you
 
 serve keeps the link; status prints it and exits 0 when connected, 3 when not
+
+list, on the server, prints every host and its link; remove refuses a
+host's key from then on and disconnects it
 
 example:
   sudo cloudfield-server host join-code --address server.example:2222
@@ -281,7 +286,7 @@ commands:
   edge     status | claim-code | trust | leave
   device   approve <code> | review: approve or revoke members' edge devices
   member   role <member-id> <role>: set a member's role
-  host     join-code | join <address> | serve | status: add a machine that runs session VMs (docs/machines.md)
+  host     join-code | join <address> | serve | status | list | remove: add a machine that runs session VMs (docs/machines.md)
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)

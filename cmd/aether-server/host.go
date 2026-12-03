@@ -30,7 +30,9 @@ import (
 const hostUsage = `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
        cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
        cloudfield-server host serve [--data-dir <dir>]
-       cloudfield-server host status [--data-dir <dir>]`
+       cloudfield-server host status [--data-dir <dir>]
+       cloudfield-server host list [--config <file>]
+       cloudfield-server host remove <host-id> [--config <file>]`
 
 // errHostNotLinked makes host status exit 3, as edge status does when not
 // connected.
@@ -41,8 +43,13 @@ func hostCmd(args []string) error {
 		return errors.New(hostUsage)
 	}
 	sub, args := args[0], args[1:]
-	if sub == "join-code" {
+	switch sub {
+	case "join-code":
 		return hostJoinCodeCmd(args)
+	case "list":
+		return hostList(args)
+	case "remove":
+		return hostRemove(args)
 	}
 	var primary string
 	if sub == "join" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
