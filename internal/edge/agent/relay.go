@@ -182,6 +182,18 @@ func (a *Agent) closeRelayed() {
 // keeps the rest past the end of the control connection before s.
 func (a *Agent) carried(s *session, m edgeproto.Carried) error {
 	a.mu.Lock()
+	gone := a.carriedLocked(m)
+	a.mu.Unlock()
+	for _, id := range gone {
+		if err := s.send(edgeproto.ConnClosed{ConnID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// carriedLocked is carried's work under a.mu, which the caller holds.
+func (a *Agent) carriedLocked(m edgeproto.Carried) []string {
 	if a.grace != nil {
 		a.grace.Stop()
 		a.grace = nil
@@ -199,13 +211,7 @@ func (a *Agent) carried(s *session, m edgeproto.Carried) error {
 			cancel()
 		}
 	}
-	a.mu.Unlock()
-	for _, id := range gone {
-		if err := s.send(edgeproto.ConnClosed{ConnID: id}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return gone
 }
 
 // sessionEnded starts the grace of the connections attached at regional

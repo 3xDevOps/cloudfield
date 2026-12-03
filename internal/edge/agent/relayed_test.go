@@ -284,10 +284,8 @@ func TestCarriedEndsAGraceThatFired(t *testing.T) {
 
 	a.mu.Lock()
 	time.Sleep(3 * a.carriedGrace)
+	a.carriedLocked(edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: connID}}})
 	a.mu.Unlock()
-	if err := a.carried(nil, edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: connID}}}); err != nil {
-		t.Fatal(err)
-	}
 	select {
 	case <-ctx.Done():
 		t.Fatal("the grace closed a connection the edge listed")
