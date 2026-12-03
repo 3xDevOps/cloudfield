@@ -135,6 +135,8 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 // _apt user does with the signatures it checks.
 func TestKVMTerminalTmpWorksForEveryUser(t *testing.T) {
 	e, vms := kvmScheduler(t, nil)
+	// ExecAttached runs through the coordination CLI in the guest.
+	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	terminal, err := e.sched.EnsureTerminal(ctx, e.member.ID)
@@ -146,12 +148,15 @@ func TestKVMTerminalTmpWorksForEveryUser(t *testing.T) {
 		defer ccancel()
 		_ = vms.Destroy(cctx, runtime.ID(terminal.ContainerID))
 	})
-	for _, uid := range []string{"42", "65534"} {
-		script := `f=$(mktemp /tmp/apt.sig.XXXXXX) && echo signed > "$f" && touch "$f" && cat "$f" && rm "$f"`
-		argv := []string{"setpriv", "--reuid=" + uid, "--regid=65534", "--clear-groups", "/bin/sh", "-c", script}
-		code, out, errOut, execErr := vms.Exec(ctx, runtime.ID(terminal.ContainerID), argv, "/")
-		if execErr != nil || code != 0 || out != "signed\n" {
-			t.Errorf("uid %s in /tmp: %d %q %q %v", uid, code, out, errOut, execErr)
+	for _, user := range []string{"42:65534", "65534:65534"} {
+		var out, errOut strings.Builder
+		code, err := vms.ExecAttached(ctx, runtime.ID(terminal.ContainerID), runtime.AttachedExec{
+			Argv:   []string{"/bin/sh", "-c", `f=$(mktemp /tmp/apt.sig.XXXXXX) && echo signed > "$f" && touch "$f" && cat "$f" && rm "$f"`},
+			User:   user,
+			Stdout: &out, Stderr: &errOut,
+		})
+		if err != nil || code != 0 || out.String() != "signed\n" {
+			t.Errorf("user %s in /tmp: %d %q %q %v", user, code, out.String(), errOut.String(), err)
 		}
 	}
 }
