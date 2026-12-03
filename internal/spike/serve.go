@@ -154,6 +154,7 @@ func (d *daemon) command(ctx context.Context, w io.Writer, args []string) error 
 	mem := fs.Int64("mem", 0, "VM memory, MiB")
 	cpus := fs.Float64("cpus", 0, "VM CPUs")
 	home := fs.Bool("remote-home", false, "serve the VM's home from the primary")
+	localHome := fs.Bool("local-home", false, "give the VM a home served on the host, as today")
 	kill := fs.Float64("kill-after", 0, "ms: the host agent kills itself mid-call")
 	cutAfter := fs.Float64("cut-after", 0, "ms: cut the link after sending")
 	cutFor := fs.Float64("cut-for", 3000, "ms the cut lasts")
@@ -193,7 +194,7 @@ func (d *daemon) command(ctx context.Context, w io.Writer, args []string) error 
 		if err := need(1); err != nil {
 			return err
 		}
-		l, err := d.launch(ctx, rest[0], *mem, *cpus, *home)
+		l, err := d.launchHome(ctx, rest[0], *mem, *cpus, *home || *localHome, *home)
 		printJSON(w, map[string]any{"launch": l, "error": errString(err)})
 		return nil
 	case "destroy":
@@ -260,8 +261,12 @@ func errString(err error) string {
 
 // launch creates and boots a VM and waits for its helper to answer.
 func (d *daemon) launch(ctx context.Context, key string, mem int64, cpus float64, home bool) (map[string]any, error) {
+	return d.launchHome(ctx, key, mem, cpus, home, home)
+}
+
+func (d *daemon) launchHome(ctx context.Context, key string, mem int64, cpus float64, home, remote bool) (map[string]any, error) {
 	start := time.Now()
-	_, res, _, err := d.p.Do(ctx, key, "create", callOpts{spec: vmSpec(key, mem, cpus, home), remoteHome: home})
+	_, res, _, err := d.p.Do(ctx, key, "create", callOpts{spec: vmSpec(key, mem, cpus, home), remoteHome: remote})
 	if err == nil && res.Status != StatusDone {
 		err = fmt.Errorf("create: %s: %s", res.Status, res.Err)
 	}
