@@ -2891,7 +2891,7 @@ the temp directory so it never holds the app directory open), and exits
     and no dialog to install through - Linux, or a macOS gateway with no
     GUI session (started over SSH), which `update.check` already reported
     as `manual`: the same refusal the command prints, ending in ``re-run as
-    `sudo cloudfield update` ``, before anything is downloaded. If osascript
+    `sudo aether update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
     macOS authorization dialog in: ... (-1713); run `sudo aether update` in
     a terminal on this Mac``. Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`

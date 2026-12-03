@@ -27,7 +27,7 @@ func TestUpdateRefusesUnwritableDirectory(t *testing.T) {
 	if !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("err = %v, want one wrapping os.ErrPermission", err)
 	}
-	if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "sudo cloudfield update") {
-		t.Fatalf("err = %v, want it to name %s and sudo cloudfield update", err, dir)
+	if !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "sudo aether update") {
+		t.Fatalf("err = %v, want it to name %s and sudo aether update", err, dir)
 	}
 }

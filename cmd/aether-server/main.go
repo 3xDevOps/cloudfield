@@ -92,7 +92,7 @@ func main() {
 		exitOn(codexapp.Bridge(context.Background(), os.Stdin, os.Stdout))
 	case "package-exchange":
 		if len(args) != 2 {
-			exitOn(fmt.Errorf("usage: cloudfield-server package-exchange <installed> <staged>"))
+			exitOn(fmt.Errorf("usage: aether-server package-exchange <installed> <staged>"))
 		}
 		exitOn(harness.ExchangePackages(args[0], args[1]))
 	case "serve":
@@ -122,7 +122,7 @@ func main() {
 	case "status":
 		exitOn(statusCmd(args))
 	default:
-		_, _ = fmt.Fprintf(os.Stderr, "cloudfield-server: unknown command %q\n", cmd)
+		_, _ = fmt.Fprintf(os.Stderr, "%s: unknown command %q\n", filepath.Base(os.Args[0]), cmd)
 		usage(os.Stderr)
 		os.Exit(2)
 	}
@@ -233,7 +233,7 @@ func exitOn(err error) {
 	if err == nil {
 		return
 	}
-	_, _ = fmt.Fprintln(os.Stderr, "cloudfield-server:", err)
+	_, _ = fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)

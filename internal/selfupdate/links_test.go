@@ -310,7 +310,7 @@ func TestUpdateProbesTheDirectoryALinkedCompanionResolvesTo(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(elsewhere, 0o755) })
 
 	_, err := UpdateBinaries(t.Context(), srv.URL, "v1.3.0", filepath.Join(dir, "aether"), "aether", "aether-server")
-	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), elsewhere+" is not writable by this user; re-run as `sudo cloudfield update`") {
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), elsewhere+" is not writable by this user; re-run as `sudo aether update`") {
 		t.Fatalf("UpdateBinaries = %v, want the unwritable directory and the sudo command", err)
 	}
 }

@@ -352,7 +352,7 @@ func CheckWritable(dir string) error {
 		if errors.Is(err, os.ErrPermission) {
 			// The wrapped error comes first so the command to copy ends
 			// the sentence instead of running into a second colon.
-			rerun := "re-run as `sudo cloudfield update`"
+			rerun := "re-run as `sudo aether update`"
 			if runtime.GOOS == "windows" {
 				rerun = "re-run `aether update` from an elevated terminal"
 			}

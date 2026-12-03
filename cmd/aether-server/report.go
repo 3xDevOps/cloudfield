@@ -29,9 +29,9 @@ var reportBudget = 4 * time.Second
 // agent's own turn boundary, and is far above any real tool call.
 const maxHookPayload = 8 << 20
 
-const reportUsage = `report: usage: cloudfield-server report claude   (hook JSON on stdin)
-                     cloudfield-server report pi --json <report JSON>
-                     cloudfield-server report opencode --json <report JSON>`
+const reportUsage = `report: usage: aether-server report claude   (hook JSON on stdin)
+                     aether-server report pi --json <report JSON>
+                     aether-server report opencode --json <report JSON>`
 
 // report tells the server what the agent is doing. Like mcp it is absent
 // from the usage text: no operator runs it. The server stages this binary
@@ -165,5 +165,5 @@ func readHookPayload(ctx context.Context, r io.Reader) ([]byte, error) {
 }
 
 func warn(format string, args ...any) {
-	_, _ = fmt.Fprintf(os.Stderr, "cloudfield-server "+format+"\n", args...)
+	_, _ = fmt.Fprintf(os.Stderr, "aether-server "+format+"\n", args...)
 }

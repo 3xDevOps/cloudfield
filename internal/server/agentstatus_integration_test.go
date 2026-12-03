@@ -142,7 +142,7 @@ func TestIntegrationAgentStatusReporterInContainer(t *testing.T) {
 		t.Fatalf("resume reason = %q, want %q", p.Reason, agentstatus.ReasonResumed)
 	}
 
-	if out := att.output(); strings.Contains(out, "cloudfield-server report") {
+	if out := att.output(); strings.Contains(out, "aether-server report") {
 		t.Errorf("the reporter wrote an error into the agent's terminal: %q", out)
 	}
 
@@ -309,7 +309,7 @@ func TestIntegrationOpenCodeStatusReporterInContainer(t *testing.T) {
 		t.Fatalf("resume reason = %q, want %q", p.Reason, agentstatus.ReasonResumed)
 	}
 
-	if out := att.output(); strings.Contains(out, "cloudfield-server report") {
+	if out := att.output(); strings.Contains(out, "aether-server report") {
 		t.Errorf("the reporter wrote an error into the agent's terminal: %q", out)
 	}
 }

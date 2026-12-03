@@ -176,8 +176,8 @@ func TestUpdateWithoutAuthorizerKeepsTheSudoCommand(t *testing.T) {
 		return nil
 	})
 	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, nil)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
 	}
 }
 
@@ -190,8 +190,8 @@ func TestUpdateWithAuthorizationOffMacKeepsTheSudoCommand(t *testing.T) {
 		return nil
 	})
 	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, adminInstall)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
 	}
 }
 
@@ -204,8 +204,8 @@ func TestUpdateWithAuthorizationNeedsAGUISession(t *testing.T) {
 		return nil
 	})
 	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, adminInstall)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
 	}
 	if got, _ := access(dst); got.Method != MethodManual {
 		t.Fatalf("method without a GUI session = %s, want manual", got.Method)
@@ -227,8 +227,8 @@ func TestUpdateWithAuthorizationRefusesADirectoryOthersCanWrite(t *testing.T) {
 		return nil
 	})
 	_, err := updateBinaries(t.Context(), "http://unused.invalid", "v1.3.0", dst, "aether", nil, adminInstall)
-	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo cloudfield update") {
-		t.Fatalf("err = %v, want the permission refusal naming sudo cloudfield update", err)
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "sudo aether update") {
+		t.Fatalf("err = %v, want the permission refusal naming sudo aether update", err)
 	}
 	if got, _ := access(dst); got.Method != MethodManual {
 		t.Fatalf("method for a group-writable directory = %s, want manual", got.Method)
