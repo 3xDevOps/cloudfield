@@ -16,6 +16,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -125,6 +126,9 @@ func memberColorsOf(members []*domain.Member) []string {
 // nodes, resolver failures, and TailnetRequireKey carry a banner
 // explaining why a key is required.
 func (s *Server) authenticateTailnet(cm ssh.ConnMetadata) (*ssh.Permissions, error) {
+	if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
+		return nil, errors.New("sshd: a host signs in with its key, never by tailnet identity")
+	}
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
 	id, err := s.tailnetIdentity(ctx, cm.RemoteAddr().String())
@@ -171,6 +175,13 @@ func (s *Server) tailnetIdentity(ctx context.Context, remoteAddr string) (WhoIsI
 	}
 	if id.Tagged || id.Login == "" {
 		return WhoIsIdentity{}, ErrTaggedNode
+	}
+	host, err := s.hostAtAddress(ctx, remoteAddr)
+	if err != nil {
+		return WhoIsIdentity{}, err
+	}
+	if host {
+		return WhoIsIdentity{}, fmt.Errorf("%w: %s is a host's address", ErrTaggedNode, remoteAddr)
 	}
 	return id, nil
 }
