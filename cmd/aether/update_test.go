@@ -111,7 +111,7 @@ func TestUpdatePackagedChecksButNeverApplies(t *testing.T) {
 func TestServerFirstRefusesWhenAnAdminCanUpdateTheServer(t *testing.T) {
 	var out bytes.Buffer
 	err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, linkedServer{reachable: true, version: "v0.8.0", admin: true, capable: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "update the server first: aether server update") {
+	if err == nil || !strings.HasPrefix(err.Error(), "update the server first: cloudfield server update") {
 		t.Fatalf("err = %v, want the server-first refusal", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestServerFirstProceeds(t *testing.T) {
 		"ahead":         {reachable: true, version: "v0.9.1", admin: true, capable: true},
 		"dev server":    {reachable: true, version: "dev", admin: true, capable: true},
 		"member":        {reachable: true, version: "v0.8.0"},
-		"manual server": {reachable: true, version: "v0.8.0", admin: true, manual: []string{"sudo aether update"}},
+		"manual server": {reachable: true, version: "v0.8.0", admin: true, manual: []string{"sudo cloudfield update"}},
 	} {
 		var out bytes.Buffer
 		if err := serverFirst(&out, selfupdate.Release{Version: "v0.9.0"}, server); err != nil {
@@ -238,7 +238,7 @@ func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 		t.Skip("root writes anywhere")
 	}
 	dir := t.TempDir()
-	if got := updateCommandIn(dir); got != "aether update" {
+	if got := updateCommandIn(dir); got != "cloudfield update" {
 		t.Fatalf("writable dir: %q", got)
 	}
 	if err := os.Chmod(dir, 0o555); err != nil {

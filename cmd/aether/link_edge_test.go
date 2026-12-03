@@ -118,7 +118,7 @@ func TestLinkFromEdgeShowsWhatItPinsAndAsks(t *testing.T) {
 		t.Fatalf("link answered with Enter = %v, want it refused", err)
 	}
 	err := confirmFromEdge(ctx, client, id, false, false, strings.NewReader("y\n"), &out)
-	if err == nil || !strings.Contains(err.Error(), "aether link "+id) || !strings.Contains(err.Error(), "--yes") {
+	if err == nil || !strings.Contains(err.Error(), "cloudfield link "+id) || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("link without a terminal = %v, want a refusal naming aether link <id> and --yes", err)
 	}
 	if err := confirmFromEdge(ctx, client, id, true, false, strings.NewReader(""), &out); err != nil {

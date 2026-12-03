@@ -45,6 +45,14 @@ type Snapshot struct {
 	// HeadSince is when the caller first read HeadSHA; PullRequestSnapshot
 	// leaves it unset.
 	HeadSince time.Time `json:"head_since,omitzero"`
+	// Mergeable and MergeableState are GitHub's answer on whether the head
+	// merges into the base: nil and "unknown" while GitHub computes it,
+	// false and "dirty" for a conflict.
+	Mergeable      *bool  `json:"mergeable,omitempty"`
+	MergeableState string `json:"mergeable_state,omitempty"`
+	// Reused marks a snapshot a caller returned from its own store without
+	// asking GitHub.
+	Reused bool `json:"-"`
 
 	CheckRuns []CheckRun     `json:"check_runs"`
 	Suites    []CheckSuite   `json:"check_suites"`
@@ -188,10 +196,13 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		} `json:"base"`
 		RequestedReviewers []json.RawMessage `json:"requested_reviewers"`
 		RequestedTeams     []json.RawMessage `json:"requested_teams"`
+		Mergeable          *bool             `json:"mergeable"`
+		MergeableState     string            `json:"mergeable_state"`
 	}
 	old, cached := prev.page(pullPath)
 	etag := ""
-	if cached {
+	// A snapshot saved before mergeability was read has none a 304 could keep.
+	if cached && prev.MergeableState != "" {
 		etag = old.ETag
 	}
 	header, notModified, err := fetch(ctx, pullPath, etag, &pull)
@@ -202,6 +213,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.BaseRef = prev.State, prev.MergedAt, prev.Draft, prev.Title, prev.URL, prev.HeadSHA, prev.BaseRef
 		snap.ClosedAt = prev.ClosedAt
 		snap.ReviewRequested = prev.ReviewRequested
+		snap.Mergeable, snap.MergeableState = prev.Mergeable, prev.MergeableState
 	} else {
 		if pull.Number != number || pull.State != "open" && pull.State != "closed" || !validSHA(pull.Head.SHA) || !strings.HasPrefix(pull.URL, "https://github.com/") {
 			return Snapshot{}, errors.New("github: API returned invalid pull request metadata")
@@ -209,6 +221,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		snap.State, snap.MergedAt, snap.Draft, snap.Title, snap.URL, snap.HeadSHA, snap.BaseRef = pull.State, pull.MergedAt, pull.Draft, pull.Title, pull.URL, pull.Head.SHA, pull.Base.Ref
 		snap.ClosedAt = pull.ClosedAt
 		snap.ReviewRequested = len(pull.RequestedReviewers)+len(pull.RequestedTeams) > 0
+		snap.Mergeable, snap.MergeableState = pull.Mergeable, pull.MergeableState
 		if snap.MergedAt != nil {
 			snap.State = "merged"
 		}

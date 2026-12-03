@@ -66,11 +66,11 @@ func agentLogin(args []string) error {
 	}
 	switch {
 	case !found:
-		return fmt.Errorf("no agent %q; aether agent list shows yours", name)
+		return fmt.Errorf("no agent %q; cloudfield agent list shows yours", name)
 	case agent.LoginCommand == "":
-		return fmt.Errorf("agent %s has no sign-in command Cloudfield knows; run its own login in aether terminal", agent.Name)
+		return fmt.Errorf("agent %s has no sign-in command Cloudfield knows; run its own login in cloudfield terminal", agent.Name)
 	case !agent.Installed:
-		return fmt.Errorf("agent %s is not installed in your environment; run aether agent add %s first", agent.Name, agent.Name)
+		return fmt.Errorf("agent %s is not installed in your environment; run cloudfield agent add %s first", agent.Name, agent.Name)
 	}
 	if adding || attaching {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
@@ -90,7 +90,7 @@ func agentLogin(args []string) error {
 	}
 	if agent.LoginKind != "device" {
 		return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n"+
-			"  aether agent login %s\n"+
+			"  cloudfield agent login %s\n"+
 			"An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key", agent.Name, agent.LoginCommand, agent.Name)
 	}
 	return deviceLogin(os.Stdout, agent)
@@ -144,9 +144,9 @@ func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
 	}
 	switch {
 	case exit < 0:
-		return fmt.Errorf("the sign-in in terminal tab %s ended before %s did; run aether agent login %s again", tab, agent.LoginCommand, agent.Name)
+		return fmt.Errorf("the sign-in in terminal tab %s ended before %s did; run cloudfield agent login %s again", tab, agent.LoginCommand, agent.Name)
 	case exit != 0:
-		return fmt.Errorf("%s exited %d; its output is above. Run aether agent login %s to try again", agent.LoginCommand, exit, agent.Name)
+		return fmt.Errorf("%s exited %d; its output is above. Run cloudfield agent login %s to try again", agent.LoginCommand, exit, agent.Name)
 	}
 
 	c, err := conn.Control()
@@ -162,11 +162,11 @@ func deviceLogin(out io.Writer, agent protocol.AgentInfo) error {
 	case after.LoginFound == nil:
 		_, err = fmt.Fprintf(out, "%s exited 0\n", agent.LoginCommand)
 	case !*after.LoginFound:
-		return fmt.Errorf("%s exited 0, but %s's login file is not in your home; run aether agent login %s again", agent.LoginCommand, agent.Name, agent.Name)
+		return fmt.Errorf("%s exited 0, but %s's login file is not in your home; run cloudfield agent login %s again", agent.LoginCommand, agent.Name, agent.Name)
 	case after.LoginProblem != "":
-		return fmt.Errorf("%s exited 0, but %s is still signed out: %s; run aether agent login %s again", agent.LoginCommand, agent.Name, after.LoginProblem, agent.Name)
+		return fmt.Errorf("%s exited 0, but %s is still signed out: %s; run cloudfield agent login %s again", agent.LoginCommand, agent.Name, after.LoginProblem, agent.Name)
 	default:
-		_, err = fmt.Fprintf(out, "%s: login file found; aether account usage checks that the vendor accepts it\n", agent.Name)
+		_, err = fmt.Fprintf(out, "%s: login file found; cloudfield account usage checks that the vendor accepts it\n", agent.Name)
 	}
 	return err
 }
