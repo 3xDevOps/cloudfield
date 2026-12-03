@@ -27,9 +27,11 @@ port (2222 unless you set `addr`).
    prints this machine's name and the SSH port. The code is
    `<server id>-<secret>`: the server id names the primary's SSH host key,
    and the host pins it. The code works once, for 30 minutes and 5
-   attempts, and replaces any earlier code. Only its hash is stored. The command refuses to run while the database is older than the
-   binary (`update the server first`), because it must not change the
-   schema under a running server.
+   attempts, and replaces any earlier code: four wrong tries answer
+   `wrong join code`, and the fifth already answers `this join code has no
+   attempts left`. Only its hash is stored. The command refuses to run
+   while the database is older than the binary (`update the server
+   first`), because it must not change the schema under a running server.
 
 2. On the new machine, install the `cloudfield-server` binary without
    setting up a server ([install.md](install.md#the-install-script)):
