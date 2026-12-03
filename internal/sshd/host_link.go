@@ -170,11 +170,13 @@ func (s *Server) hostDisconnected(id domain.HostID, c *hostConn) {
 	if !wasUp || heard.IsZero() {
 		return
 	}
-	if !c.join {
-		slog.Info("sshd: host disconnected; its link is unreachable", "host", id, "last_heard", heard)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), authTimeout)
 	defer cancel()
+	if h, err := s.cfg.Store.GetHost(ctx, id); errors.Is(err, store.ErrNotFound) || err == nil && h.RemovedAt != nil {
+		slog.Info("sshd: removed host disconnected", "host", id, "last_heard", heard)
+	} else if !c.join {
+		slog.Info("sshd: host disconnected; its link is unreachable", "host", id, "last_heard", heard)
+	}
 	if err := s.cfg.Store.TouchHost(ctx, id, heard); err != nil {
 		slog.Warn("sshd: record when a host was last seen", "host", id, "error", err)
 	}
