@@ -92,7 +92,7 @@ func (s *Spike) Path(key, name string) string { return s.e.path(key, name) }
 
 // Freeze and Thaw are the memory brake's per-VM freeze (freeze.go).
 func (s *Spike) Freeze(key string) (bool, error) { return s.e.freeze(key) }
-func (s *Spike) Thaw(key string) error            { return s.e.thaw(key) }
+func (s *Spike) Thaw(key string) error           { return s.e.thaw(key) }
 
 // FreezeFile is the per-VM cgroup.freeze the brake writes.
 func (s *Spike) FreezeFile(key string) string { return s.e.freezeFile(key) }
