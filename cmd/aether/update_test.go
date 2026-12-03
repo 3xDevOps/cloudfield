@@ -244,7 +244,7 @@ func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	if got := updateCommandIn(dir); got != "sudo cloudfield update" {
+	if got := updateCommandIn(dir); got != "sudo aether update" {
 		t.Fatalf("read-only dir: %q", got)
 	}
 }

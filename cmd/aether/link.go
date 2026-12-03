@@ -387,7 +387,7 @@ func confirmFromEdge(ctx context.Context, client *edgeclient.Client, serverID st
 	_, _ = fmt.Fprintf(out, "server %q\n  id:       %s\n  host key: %s\n  access:   %s: %s\n", s.Name, s.ID, fingerprint, s.AccessPolicy, policyMeaning(s.AccessPolicy))
 	_, _ = fmt.Fprintf(out, "This id comes from %s. From now on cloudfield accepts only this host key for the link, directly\n"+
 		"and through the edge. An edge that lists a false id can send a first link to another server: compare the\n"+
-		"id with the one the server's admin gives you, or that cloudfield-server edge status prints on the server.\n", client.Host())
+		"id with the one the server's admin gives you, or that aether-server edge status prints on the server.\n", client.Host())
 	if yes {
 		return nil
 	}

@@ -459,7 +459,7 @@ func updateCommand() string {
 
 func updateCommandIn(dir string) string {
 	if errors.Is(selfupdate.CheckWritable(dir), os.ErrPermission) {
-		return "sudo cloudfield update"
+		return "sudo aether update"
 	}
 	return "cloudfield update"
 }
