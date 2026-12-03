@@ -1,0 +1,1132 @@
+$ uptime
+ 07:53:42 up  4:24,  0 user,  load average: 3.69, 4.75, 5.25
+[exit 0, 0s]
+$ git -C /tmp/vc2 rev-parse HEAD
+077acb139aa2c50b3f55e616b7f888e734a1d6be
+[exit 0, 0s]
+$ /tmp/vc2/dist/aether version
+aether 077acb139-dirty (077acb139)
+[exit 0, 0s]
+$ ls -l /tmp/vc2-link
+lrwxrwxrwx 1 ubuntu ubuntu 8 Dec  3 07:53 /tmp/vc2-link -> /tmp/vc2
+[exit 0, 0s]
+## 1. The loop by the real path
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield launch
+run       /tmp/cfv-xKzvdM
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-xKzvdM/stack.log
+server    127.0.0.1:13500 (pid 5000, data /tmp/cfv-xKzvdM/data)
+gateway   127.0.0.1:13501 (pid 5037); its tokened URL stays in /tmp/cfv-xKzvdM/state.json
+member    alice mem-rc8dvbmpdr
+workspace project ws-157rvy2ae7, clone /tmp/cfv-xKzvdM/repos/project
+agent     mock (the acpmock agent, Enhanced mode)
+next: /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-xKzvdM
+[exit 0, 9s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-xKzvdM
+ok   supervisor pid 4978 runs cfv.ts stack /tmp/cfv-xKzvdM
+ok   server pid 5000 serves 127.0.0.1:13500 from /tmp/cfv-xKzvdM/data
+ok   gateway pid 5037 serves 127.0.0.1:13501
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:13501
+ok   dist/aether is built from 077acb139; checkout HEAD 077acb139aa2; launched at 077acb139aa2
+ok   gateway is linked to 127.0.0.1:13500, this run's server is 127.0.0.1:13500
+ok   gateway answers this run's token; it serves the dashboard of 077acb139-dirty (077acb139)
+ok   signed in as alice mem-rc8dvbmpdr (super_admin) on server 077acb139-dirty in 1 ms
+ok   workspace project ws-157rvy2ae7 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+worth driving
+[exit 0, 0s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield drive /tmp/cfv-xKzvdM /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop
+2026-12-03T07:53:54.264Z drive /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts on desktop (1280x720, dark), run /tmp/cfv-xKzvdM
+2026-12-03T07:53:54.267Z step open the dashboard
+2026-12-03T07:53:55.187Z   ok (920 ms)
+2026-12-03T07:53:55.187Z step a link with new=1&prompt= opens New session with the task filled, without launching
+2026-12-03T07:53:57.503Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop/01-linked-prompt.png
+2026-12-03T07:53:57.831Z   ok (2644 ms)
+2026-12-03T07:53:57.838Z step launch-dashboard: n opens New session
+2026-12-03T07:53:58.255Z   ok (417 ms)
+2026-12-03T07:53:58.255Z step open New session
+2026-12-03T07:53:58.405Z   ok (150 ms)
+2026-12-03T07:53:58.507Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop/02-launch-form.png
+2026-12-03T07:53:58.507Z step launch
+2026-12-03T07:54:02.901Z   ok (4394 ms)
+2026-12-03T07:54:02.901Z step watch the first reply
+2026-12-03T07:54:02.906Z   ok (5 ms)
+2026-12-03T07:54:03.017Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop/03-first-reply.png
+2026-12-03T07:54:03.017Z step send demo and watch the turn finish
+2026-12-03T07:54:07.781Z   ok (4764 ms)
+2026-12-03T07:54:07.866Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop/04-turn-finished.png
+2026-12-03T07:54:07.867Z step second view: run.get and cloudfield sessions <id> agree
+2026-12-03T07:54:07.979Z cli cloudfield sessions run-gxjc6npz21 -> exit 0
+2026-12-03T07:54:07.979Z   ok (112 ms)
+2026-12-03T07:54:07.979Z step launch-lists: Sessions and the board list it
+2026-12-03T07:54:08.521Z cli cloudfield sessions -> exit 0
+2026-12-03T07:54:08.522Z   ok (543 ms)
+2026-12-03T07:54:08.901Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop/05-board-working.png
+2026-12-03T07:54:08.901Z step launch-cli: cloudfield session, then wait and logs
+2026-12-03T07:54:10.477Z cli cloudfield session Summarize the README from the CLI mx79dg0q --agent mock --no-wait -> exit 0
+2026-12-03T07:54:11.076Z cli cloudfield wait run-dbkqtt8rba --timeout 3m -> exit 4
+2026-12-03T07:54:11.199Z cli cloudfield logs run-dbkqtt8rba -> exit 0
+2026-12-03T07:54:11.920Z   ok (3019 ms)
+2026-12-03T07:54:12.149Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop/06-cli-session.png
+2026-12-03T07:54:12.448Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-desktop
+[exit 0, 21s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield drive /tmp/cfv-xKzvdM /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts --viewport phone
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone
+2026-12-03T07:54:14.209Z drive /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts on phone (412x839, dark), run /tmp/cfv-xKzvdM
+2026-12-03T07:54:14.212Z step open the dashboard
+2026-12-03T07:54:14.770Z   ok (558 ms)
+2026-12-03T07:54:14.770Z step a link with new=1&prompt= opens New session with the task filled, without launching
+2026-12-03T07:54:15.869Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone/01-linked-prompt.png
+2026-12-03T07:54:16.130Z   ok (1360 ms)
+2026-12-03T07:54:16.131Z unreached: key n (New session): needs a keyboard; a phone has none
+2026-12-03T07:54:16.131Z step open New session
+2026-12-03T07:54:16.317Z   ok (186 ms)
+2026-12-03T07:54:16.448Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone/02-launch-form.png
+2026-12-03T07:54:16.448Z step launch
+2026-12-03T07:54:19.170Z   ok (2722 ms)
+2026-12-03T07:54:19.170Z step watch the first reply
+2026-12-03T07:54:19.412Z   ok (242 ms)
+2026-12-03T07:54:19.525Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone/03-first-reply.png
+2026-12-03T07:54:19.525Z step send demo and watch the turn finish
+2026-12-03T07:54:28.776Z   ok (9251 ms)
+2026-12-03T07:54:28.945Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone/04-turn-finished.png
+2026-12-03T07:54:28.945Z step second view: run.get and cloudfield sessions <id> agree
+2026-12-03T07:54:29.032Z cli cloudfield sessions run-k5h6pk15hj -> exit 0
+2026-12-03T07:54:29.032Z   ok (87 ms)
+2026-12-03T07:54:29.033Z step launch-lists: Sessions and the board list it
+2026-12-03T07:54:29.865Z cli cloudfield sessions -> exit 0
+2026-12-03T07:54:29.865Z   ok (832 ms)
+2026-12-03T07:54:30.258Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone/05-board-working.png
+2026-12-03T07:54:30.258Z step launch-cli: cloudfield session, then wait and logs
+2026-12-03T07:54:32.129Z cli cloudfield session Summarize the README from the CLI mx79dves --agent mock --no-wait -> exit 0
+2026-12-03T07:54:33.237Z cli cloudfield wait run-5mcr8z2067 --timeout 3m -> exit 4
+2026-12-03T07:54:33.413Z cli cloudfield logs run-5mcr8z2067 -> exit 0
+2026-12-03T07:54:34.004Z   ok (3746 ms)
+2026-12-03T07:54:34.135Z shot /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone/06-cli-session.png
+2026-12-03T07:54:34.235Z partial (1 entry points unreached, listed in values.json); evidence in /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM/launch-session-phone
+[exit 0, 22s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cli /tmp/cfv-xKzvdM -- cloudfield status
+client      077acb139-dirty (077acb139)
+config      /tmp/cfv-xKzvdM/alice/config/aether/config.json
+edge        not signed in
+link        127.0.0.1:13500
+server      077acb139-dirty
+member      admin (mem-rc8dvbmpdr), super_admin
+workspace   project (ws-157rvy2ae7)
+repo        /tmp/cfv-xKzvdM/repos/project -> workspace project (ws-157rvy2ae7)
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       mock: installed, declares no login file
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        none
+[exit 0, 0s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cli /tmp/cfv-xKzvdM -- cloudfield sessions
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                                       TASK
+run-gxjc6npz21  Waiting  mock   enhanced  admin   admin                           Summarize the README mx79dg0q               Summarize the README mx79dg0q
+run-dbkqtt8rba  Waiting  mock   enhanced  admin   admin                           Summarize the README from the CLI mx79dg0q  Summarize the README from the CLI mx79dg0q
+run-k5h6pk15hj  Waiting  mock   enhanced  admin   admin                           Summarize the README from a phone mx79dves  Summarize the README from a phone mx79dves
+run-5mcr8z2067  Waiting  mock   enhanced  admin   admin                           Summarize the README from the CLI mx79dves  Summarize the README from the CLI mx79dves
+[exit 0, 0s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-xKzvdM
+stopping the stack (pid 4978); it stops the gateway, the server and their containers
+removed /tmp/cfv-xKzvdM
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM:
+  cli-transcript.txt
+  server.log
+  stack.log
+  launch-session-desktop
+  launch-session-phone
+[exit 0, 5s]
+$ ls -d /tmp/cfv-xKzvdM
+ls: cannot access '/tmp/cfv-xKzvdM': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-xKzvdM
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 2s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## 2. The loop through the symlinked checkout
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield launch
+run       /tmp/cfv-KR0EVF
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-KR0EVF/stack.log
+server    127.0.0.1:11000 (pid 8017, data /tmp/cfv-KR0EVF/data)
+gateway   127.0.0.1:11001 (pid 8031); its tokened URL stays in /tmp/cfv-KR0EVF/state.json
+member    alice mem-xh57fmknda
+workspace project ws-2f0z96btw1, clone /tmp/cfv-KR0EVF/repos/project
+agent     mock (the acpmock agent, Enhanced mode)
+next: /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-KR0EVF
+[exit 0, 4s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-KR0EVF
+ok   supervisor pid 7997 runs cfv.ts stack /tmp/cfv-KR0EVF
+ok   server pid 8017 serves 127.0.0.1:11000 from /tmp/cfv-KR0EVF/data
+ok   gateway pid 8031 serves 127.0.0.1:11001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:11001
+ok   dist/aether is built from 077acb139; checkout HEAD 077acb139aa2; launched at 077acb139aa2
+ok   gateway is linked to 127.0.0.1:11000, this run's server is 127.0.0.1:11000
+ok   gateway answers this run's token; it serves the dashboard of 077acb139-dirty (077acb139)
+ok   signed in as alice mem-xh57fmknda (super_admin) on server 077acb139-dirty in 1 ms
+ok   workspace project ws-2f0z96btw1 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 9.91 on 8 CPUs, server.info took 1 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0, 0s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield drive /tmp/cfv-KR0EVF /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop
+2026-12-03T07:54:46.738Z drive /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts on desktop (1280x720, dark), run /tmp/cfv-KR0EVF
+2026-12-03T07:54:46.746Z step open the dashboard
+2026-12-03T07:54:47.468Z   ok (722 ms)
+2026-12-03T07:54:47.468Z step a link with new=1&prompt= opens New session with the task filled, without launching
+2026-12-03T07:54:48.831Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop/01-linked-prompt.png
+2026-12-03T07:54:49.094Z   ok (1626 ms)
+2026-12-03T07:54:49.094Z step launch-dashboard: n opens New session
+2026-12-03T07:54:49.416Z   ok (322 ms)
+2026-12-03T07:54:49.416Z step open New session
+2026-12-03T07:54:49.571Z   ok (155 ms)
+2026-12-03T07:54:49.682Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop/02-launch-form.png
+2026-12-03T07:54:49.685Z step launch
+2026-12-03T07:54:54.513Z   ok (4827 ms)
+2026-12-03T07:54:54.513Z step watch the first reply
+2026-12-03T07:54:54.517Z   ok (4 ms)
+2026-12-03T07:54:54.751Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop/03-first-reply.png
+2026-12-03T07:54:54.753Z step send demo and watch the turn finish
+2026-12-03T07:54:59.532Z   ok (4779 ms)
+2026-12-03T07:54:59.673Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop/04-turn-finished.png
+2026-12-03T07:54:59.673Z step second view: run.get and cloudfield sessions <id> agree
+2026-12-03T07:54:59.788Z cli cloudfield sessions run-9v26awd6by -> exit 0
+2026-12-03T07:54:59.788Z   ok (115 ms)
+2026-12-03T07:54:59.788Z step launch-lists: Sessions and the board list it
+2026-12-03T07:55:00.328Z cli cloudfield sessions -> exit 0
+2026-12-03T07:55:00.328Z   ok (540 ms)
+2026-12-03T07:55:00.471Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop/05-board-working.png
+2026-12-03T07:55:00.471Z step launch-cli: cloudfield session, then wait and logs
+2026-12-03T07:55:02.803Z cli cloudfield session Summarize the README from the CLI mx79ekii --agent mock --no-wait -> exit 0
+2026-12-03T07:55:03.450Z cli cloudfield wait run-bhpep5xwr2 --timeout 3m -> exit 4
+2026-12-03T07:55:03.579Z cli cloudfield logs run-bhpep5xwr2 -> exit 0
+2026-12-03T07:55:04.317Z   ok (3846 ms)
+2026-12-03T07:55:04.573Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop/06-cli-session.png
+2026-12-03T07:55:04.726Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-desktop
+[exit 0, 19s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield drive /tmp/cfv-KR0EVF /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts --viewport phone
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone
+2026-12-03T07:55:05.165Z drive /tmp/vc2/.agents/skills/verify-cloudfield/drives/launch-session.ts on phone (412x839, dark), run /tmp/cfv-KR0EVF
+2026-12-03T07:55:05.166Z step open the dashboard
+2026-12-03T07:55:06.357Z   ok (1191 ms)
+2026-12-03T07:55:06.357Z step a link with new=1&prompt= opens New session with the task filled, without launching
+2026-12-03T07:55:07.474Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone/01-linked-prompt.png
+2026-12-03T07:55:07.909Z   ok (1552 ms)
+2026-12-03T07:55:07.913Z unreached: key n (New session): needs a keyboard; a phone has none
+2026-12-03T07:55:07.913Z step open New session
+2026-12-03T07:55:08.142Z   ok (229 ms)
+2026-12-03T07:55:08.317Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone/02-launch-form.png
+2026-12-03T07:55:08.317Z step launch
+2026-12-03T07:55:11.182Z   ok (2865 ms)
+2026-12-03T07:55:11.182Z step watch the first reply
+2026-12-03T07:55:11.566Z   ok (384 ms)
+2026-12-03T07:55:11.768Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone/03-first-reply.png
+2026-12-03T07:55:11.768Z step send demo and watch the turn finish
+2026-12-03T07:55:20.584Z   ok (8816 ms)
+2026-12-03T07:55:20.856Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone/04-turn-finished.png
+2026-12-03T07:55:20.856Z step second view: run.get and cloudfield sessions <id> agree
+2026-12-03T07:55:23.630Z cli cloudfield sessions run-vzedhkk65r -> exit 0
+2026-12-03T07:55:23.630Z   ok (2774 ms)
+2026-12-03T07:55:23.630Z step launch-lists: Sessions and the board list it
+2026-12-03T07:55:24.420Z cli cloudfield sessions -> exit 0
+2026-12-03T07:55:24.420Z   ok (790 ms)
+2026-12-03T07:55:24.573Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone/05-board-working.png
+2026-12-03T07:55:24.573Z step launch-cli: cloudfield session, then wait and logs
+2026-12-03T07:55:32.450Z cli cloudfield session Summarize the README from the CLI mx79eyq6 --agent mock --no-wait -> exit 0
+2026-12-03T07:55:33.065Z cli cloudfield wait run-y62e5nfzyx --timeout 3m -> exit 4
+2026-12-03T07:55:33.150Z cli cloudfield logs run-y62e5nfzyx -> exit 0
+2026-12-03T07:55:34.105Z   ok (9532 ms)
+2026-12-03T07:55:34.274Z shot /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone/06-cli-session.png
+2026-12-03T07:55:34.397Z partial (1 entry points unreached, listed in values.json); evidence in /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF/launch-session-phone
+[exit 0, 30s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cli /tmp/cfv-KR0EVF -- cloudfield status
+client      077acb139-dirty (077acb139)
+config      /tmp/cfv-KR0EVF/alice/config/aether/config.json
+edge        not signed in
+link        127.0.0.1:11000
+server      077acb139-dirty
+member      admin (mem-xh57fmknda), super_admin
+workspace   project (ws-2f0z96btw1)
+repo        /tmp/cfv-KR0EVF/repos/project -> workspace project (ws-2f0z96btw1)
+agent       antigravity: not installed
+agent       claude: not installed
+agent       codex: not installed
+agent       copilot: not installed
+agent       cursor: not installed
+agent       gemini: not installed
+agent       mock: installed, declares no login file
+agent       omp: not installed
+agent       opencode: not installed
+agent       pi: not installed
+next        none
+[exit 0, 0s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cli /tmp/cfv-KR0EVF -- cloudfield sessions
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                                       TASK
+run-9v26awd6by  Waiting  mock   enhanced  admin   admin                           Summarize the README mx79ekii               Summarize the README mx79ekii
+run-bhpep5xwr2  Waiting  mock   enhanced  admin   admin                           Summarize the README from the CLI mx79ekii  Summarize the README from the CLI mx79ekii
+run-vzedhkk65r  Waiting  mock   enhanced  admin   admin                           Summarize the README from a phone mx79eyq6  Summarize the README from a phone mx79eyq6
+run-y62e5nfzyx  Waiting  mock   enhanced  admin   admin                           Summarize the README from the CLI mx79eyq6  Summarize the README from the CLI mx79eyq6
+[exit 0, 0s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-KR0EVF
+stopping the stack (pid 7997); it stops the gateway, the server and their containers
+removed /tmp/cfv-KR0EVF
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-KR0EVF:
+  cli-transcript.txt
+  server.log
+  stack.log
+  launch-session-desktop
+  launch-session-phone
+[exit 0, 6s]
+$ ls -d /tmp/cfv-KR0EVF
+ls: cannot access '/tmp/cfv-KR0EVF': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-KR0EVF
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## 3. Through the link: cleanup at 0, 1, 2, 3 s into a launch
+## cleanup 0 s into launch 10765 of /tmp/cfv-pFdRhz (both through the link)
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-pFdRhz
+control-cloudfield: launch 10765 is still starting /tmp/cfv-pFdRhz; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 10765` or `kill -TERM 10765` and it cleans up after itself
+[exit 1, 1s]
+launch exited 0; its output:
+run       /tmp/cfv-pFdRhz
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-pFdRhz/stack.log
+server    127.0.0.1:18500 (pid 11037, data /tmp/cfv-pFdRhz/data)
+gateway   127.0.0.1:18501 (pid 11050); its tokened URL stays in /tmp/cfv-pFdRhz/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-pFdRhz
+stopping the stack (pid 11020); it stops the gateway, the server and their containers
+removed /tmp/cfv-pFdRhz
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-pFdRhz:
+  server.log
+  stack.log
+[exit 0, 2s]
+$ ls -d /tmp/cfv-pFdRhz
+ls: cannot access '/tmp/cfv-pFdRhz': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-pFdRhz
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## cleanup 1 s into launch 11321 of /tmp/cfv-dVRHzb (both through the link)
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-dVRHzb
+control-cloudfield: launch 11321 is still starting /tmp/cfv-dVRHzb; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 11321` or `kill -TERM 11321` and it cleans up after itself
+[exit 1, 1s]
+launch exited 0; its output:
+run       /tmp/cfv-dVRHzb
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-dVRHzb/stack.log
+server    127.0.0.1:13000 (pid 11539, data /tmp/cfv-dVRHzb/data)
+gateway   127.0.0.1:13001 (pid 11630); its tokened URL stays in /tmp/cfv-dVRHzb/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-dVRHzb
+stopping the stack (pid 11523); it stops the gateway, the server and their containers
+removed /tmp/cfv-dVRHzb
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-dVRHzb:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-dVRHzb
+ls: cannot access '/tmp/cfv-dVRHzb': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-dVRHzb
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## cleanup 2 s into launch 11900 of /tmp/cfv-Dd3yv3 (both through the link)
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-Dd3yv3
+control-cloudfield: launch 11900 is still starting /tmp/cfv-Dd3yv3; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 11900` or `kill -TERM 11900` and it cleans up after itself
+[exit 1, 1s]
+launch exited 0; its output:
+run       /tmp/cfv-Dd3yv3
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-Dd3yv3/stack.log
+server    127.0.0.1:13000 (pid 12128, data /tmp/cfv-Dd3yv3/data)
+gateway   127.0.0.1:13001 (pid 12180); its tokened URL stays in /tmp/cfv-Dd3yv3/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-Dd3yv3
+stopping the stack (pid 12111); it stops the gateway, the server and their containers
+removed /tmp/cfv-Dd3yv3
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-Dd3yv3:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-Dd3yv3
+ls: cannot access '/tmp/cfv-Dd3yv3': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-Dd3yv3
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## cleanup 3 s into launch 12452 of /tmp/cfv-waY8fm (both through the link)
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-waY8fm
+control-cloudfield: launch 12452 is still starting /tmp/cfv-waY8fm; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 12452` or `kill -TERM 12452` and it cleans up after itself
+[exit 1, 0s]
+launch exited 0; its output:
+run       /tmp/cfv-waY8fm
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-waY8fm/stack.log
+server    127.0.0.1:21500 (pid 12674, data /tmp/cfv-waY8fm/data)
+gateway   127.0.0.1:21501 (pid 12701); its tokened URL stays in /tmp/cfv-waY8fm/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-waY8fm
+stopping the stack (pid 12658); it stops the gateway, the server and their containers
+removed /tmp/cfv-waY8fm
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-waY8fm:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-waY8fm
+ls: cannot access '/tmp/cfv-waY8fm': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-waY8fm
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## 4. Crossed paths
+## launch 13031 through the link, cleanup of /tmp/cfv-GL6mNl through the real path 1 s in
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-GL6mNl
+control-cloudfield: launch 13031 is still starting /tmp/cfv-GL6mNl; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 13031` or `kill -TERM 13031` and it cleans up after itself
+[exit 1, 0s]
+launch exited 0; its output:
+run       /tmp/cfv-GL6mNl
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-GL6mNl/stack.log
+server    127.0.0.1:15500 (pid 13280, data /tmp/cfv-GL6mNl/data)
+gateway   127.0.0.1:15501 (pid 13331); its tokened URL stays in /tmp/cfv-GL6mNl/state.json
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-GL6mNl
+stopping the stack (pid 13264); it stops the gateway, the server and their containers
+removed /tmp/cfv-GL6mNl
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-GL6mNl:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-GL6mNl
+ls: cannot access '/tmp/cfv-GL6mNl': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-GL6mNl
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## launch 13606 through the real path, cleanup of /tmp/cfv-WJSKfv through the link 1 s in
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-WJSKfv
+control-cloudfield: launch 13606 is still starting /tmp/cfv-WJSKfv; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 13606` or `kill -TERM 13606` and it cleans up after itself
+[exit 1, 0s]
+launch exited 0; its output:
+run       /tmp/cfv-WJSKfv
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-WJSKfv/stack.log
+server    127.0.0.1:20000 (pid 13854, data /tmp/cfv-WJSKfv/data)
+gateway   127.0.0.1:20001 (pid 13907); its tokened URL stays in /tmp/cfv-WJSKfv/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-WJSKfv
+stopping the stack (pid 13826); it stops the gateway, the server and their containers
+removed /tmp/cfv-WJSKfv
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-WJSKfv:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-WJSKfv
+ls: cannot access '/tmp/cfv-WJSKfv': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-WJSKfv
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## 5. Signals to a launch started through the link
+## SIGINT to launch 14185 0.5 s into /tmp/cfv-tN6rHJ
+launch exited 1; its output:
+run       /tmp/cfv-tN6rHJ
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+control-cloudfield: launch stopped by SIGINT
+cleaning up
+removed /tmp/cfv-tN6rHJ
+no root-owned file in /tmp/vc2
+$ ls -d /tmp/cfv-tN6rHJ
+ls: cannot access '/tmp/cfv-tN6rHJ': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-tN6rHJ
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGINT to launch 14511 1 s into /tmp/cfv-DGiepd
+launch exited 1; its output:
+run       /tmp/cfv-DGiepd
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+control-cloudfield: launch stopped by SIGINT
+cleaning up
+removed /tmp/cfv-DGiepd
+no root-owned file in /tmp/vc2
+$ ls -d /tmp/cfv-DGiepd
+ls: cannot access '/tmp/cfv-DGiepd': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-DGiepd
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGINT to launch 14851 2 s into /tmp/cfv-8YOgnV
+launch exited 1; its output:
+run       /tmp/cfv-8YOgnV
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-8YOgnV/stack.log
+control-cloudfield: launch stopped by SIGINT
+cleaning up
+stopping the stack (pid 15060); it stops the gateway, the server and their containers
+removed /tmp/cfv-8YOgnV
+no root-owned file in /tmp/vc2
+  stack.log
+$ ls -d /tmp/cfv-8YOgnV
+ls: cannot access '/tmp/cfv-8YOgnV': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-8YOgnV
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGINT to launch 15209 3 s into /tmp/cfv-kbCuTV
+launch exited 1; its output:
+run       /tmp/cfv-kbCuTV
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-kbCuTV/stack.log
+control-cloudfield: launch stopped by SIGINT
+cleaning up
+stopping the stack (pid 15423); it stops the gateway, the server and their containers
+removed /tmp/cfv-kbCuTV
+no root-owned file in /tmp/vc2
+  server.log
+  stack.log
+$ ls -d /tmp/cfv-kbCuTV
+ls: cannot access '/tmp/cfv-kbCuTV': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-kbCuTV
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGINT to launch 15693 as it printed readiness for /tmp/cfv-5vvYPn
+/tmp/vs-notes/scripts/vc2-proof.sh: line 117: kill: (15693) - No such process
+launch exited 0; its output:
+run       /tmp/cfv-5vvYPn
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-5vvYPn/stack.log
+server    127.0.0.1:18500 (pid 15963, data /tmp/cfv-5vvYPn/data)
+gateway   127.0.0.1:18501 (pid 15998); its tokened URL stays in /tmp/cfv-5vvYPn/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-5vvYPn
+stopping the stack (pid 15947); it stops the gateway, the server and their containers
+removed /tmp/cfv-5vvYPn
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-5vvYPn:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-5vvYPn
+ls: cannot access '/tmp/cfv-5vvYPn': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-5vvYPn
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGTERM to launch 16320 0.5 s into /tmp/cfv-obEuFP
+launch exited 1; its output:
+run       /tmp/cfv-obEuFP
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+control-cloudfield: launch stopped by SIGTERM
+cleaning up
+removed /tmp/cfv-obEuFP
+no root-owned file in /tmp/vc2
+$ ls -d /tmp/cfv-obEuFP
+ls: cannot access '/tmp/cfv-obEuFP': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-obEuFP
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGTERM to launch 16616 1 s into /tmp/cfv-HKF6l2
+launch exited 1; its output:
+run       /tmp/cfv-HKF6l2
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+control-cloudfield: launch stopped by SIGTERM
+cleaning up
+removed /tmp/cfv-HKF6l2
+no root-owned file in /tmp/vc2
+$ ls -d /tmp/cfv-HKF6l2
+ls: cannot access '/tmp/cfv-HKF6l2': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-HKF6l2
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGTERM to launch 16967 2 s into /tmp/cfv-qZqddA
+launch exited 1; its output:
+run       /tmp/cfv-qZqddA
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-qZqddA/stack.log
+control-cloudfield: launch stopped by SIGTERM
+cleaning up
+stopping the stack (pid 17183); it stops the gateway, the server and their containers
+removed /tmp/cfv-qZqddA
+no root-owned file in /tmp/vc2
+  stack.log
+$ ls -d /tmp/cfv-qZqddA
+ls: cannot access '/tmp/cfv-qZqddA': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-qZqddA
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## SIGTERM to launch 17334 3 s into /tmp/cfv-L6nQg9
+launch exited 0; its output:
+run       /tmp/cfv-L6nQg9
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-L6nQg9/stack.log
+server    127.0.0.1:23000 (pid 17565, data /tmp/cfv-L6nQg9/data)
+gateway   127.0.0.1:23001 (pid 17578); its tokened URL stays in /tmp/cfv-L6nQg9/state.json
+$ ls -d /tmp/cfv-L6nQg9
+/tmp/cfv-L6nQg9
+[exit 0, 0s]
+$ pgrep -af cfv-L6nQg9
+17547 sudo -n env -i PATH=/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/tmp/cfv-L6nQg9/home BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 CLOUDFIELD_E2E_PORT_BASE=23000 AETHER_NO_UPDATE_CHECK=1 CFV_OWNER=1000:1000 CFV_LAUNCH=9fe7cf6950dda25bf73c6c3385e5f7d9 /root/.bun/bin/bun /tmp/vc2/.agents/skills/verify-cloudfield/cfv.ts stack /tmp/cfv-L6nQg9
+17548 /root/.bun/bin/bun /tmp/vc2/.agents/skills/verify-cloudfield/cfv.ts stack /tmp/cfv-L6nQg9
+17565 /tmp/vc2/dist/aether-server serve --data-dir /tmp/cfv-L6nQg9/data --addr 127.0.0.1:23000 --config /tmp/cfv-L6nQg9/server-options --standard-image busybox:1.36
+[exit 0, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 23000 23001 
+## SIGTERM to launch 17735 as it printed readiness for /tmp/cfv-Z85KRc
+/tmp/vs-notes/scripts/vc2-proof.sh: line 117: kill: (17735) - No such process
+launch exited 0; its output:
+run       /tmp/cfv-Z85KRc
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-Z85KRc/stack.log
+server    127.0.0.1:14000 (pid 18027, data /tmp/cfv-Z85KRc/data)
+gateway   127.0.0.1:14001 (pid 18081); its tokened URL stays in /tmp/cfv-Z85KRc/state.json
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-Z85KRc
+stopping the stack (pid 18009); it stops the gateway, the server and their containers
+removed /tmp/cfv-Z85KRc
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-Z85KRc:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-Z85KRc
+ls: cannot access '/tmp/cfv-Z85KRc': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-Z85KRc
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## 6. SIGKILL during a cold build (fresh GOCACHE), then cleanup
+$ pgrep -a -g 18558
+18558 go build -o /tmp/cfv-gDXSdJ/bin/acp-mock ./internal/acphost/acpmock/agent
+19900 [compile] <defunct>
+19985 /usr/local/go/pkg/tool/linux_amd64/compile -o /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b157/_pkg_.a -trimpath /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b157=> -p crypto/internal/fips140/nistec/fiat -lang=go1.27 -std -complete -buildid de9kpfhrybZ_4k8pxe0T/de9kpfhrybZ_4k8pxe0T -goversion go1.27.0 -c=6 -nolocalimports -importcfg /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b157/importcfg -pack /usr/local/go/src/crypto/internal/fips140/nistec/fiat/cast.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p224.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p224_fiat64.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p224_invert.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p256.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p256_fiat64.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p256_invert.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p384.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p384_fiat64.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p384_invert.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p521.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p521_fiat64.go /usr/local/go/src/crypto/internal/fips140/nistec/fiat/p521_invert.go
+19993 /usr/local/go/pkg/tool/linux_amd64/compile -o /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b050/_pkg_.a -trimpath /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b050=> -p os -lang=go1.27 -std -buildid 7X3n6WQhfsI5c6SZb7Vo/7X3n6WQhfsI5c6SZb7Vo -goversion go1.27.0 -c=5 -nolocalimports -importcfg /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b050/importcfg -pack /usr/local/go/src/os/dir.go /usr/local/go/src/os/dir_unix.go /usr/local/go/src/os/dirent_linux.go /usr/local/go/src/os/eloop_other.go /usr/local/go/src/os/env.go /usr/local/go/src/os/error.go /usr/local/go/src/os/error_errno.go /usr/local/go/src/os/exec.go /usr/local/go/src/os/exec_linux.go /usr/local/go/src/os/exec_posix.go /usr/local/go/src/os/exec_unix.go /usr/local/go/src/os/executable.go /usr/local/go/src/os/executable_procfs.go /usr/local/go/src/os/file.go /usr/local/go/src/os/file_open_unix.go /usr/local/go/src/os/file_posix.go /usr/local/go/src/os/file_unix.go /usr/local/go/src/os/getwd.go /usr/local/go/src/os/path.go /usr/local/go/src/os/path_unix.go /usr/local/go/src/os/pidfd_linux.go /usr/local/go/src/os/pipe2_unix.go /usr/local/go/src/os/proc.go /usr/local/go/src/os/rawconn.go /usr/local/go/src/os/removeall_at.go /usr/local/go/src/os/removeall_unix.go /usr/local/go/src/os/root.go /usr/local/go/src/os/root_nonwindows.go /usr/local/go/src/os/root_openat.go /usr/local/go/src/os/root_unix.go /usr/local/go/src/os/stat.go /usr/local/go/src/os/stat_linux.go /usr/local/go/src/os/stat_unix.go /usr/local/go/src/os/statat.go /usr/local/go/src/os/statat_unix.go /usr/local/go/src/os/sticky_notbsd.go /usr/local/go/src/os/sys.go /usr/local/go/src/os/sys_linux.go /usr/local/go/src/os/sys_unix.go /usr/local/go/src/os/tempfile.go /usr/local/go/src/os/types.go /usr/local/go/src/os/types_unix.go /usr/local/go/src/os/wait_waitid.go /usr/local/go/src/os/zero_copy_linux.go /usr/local/go/src/os/zero_copy_posix.go
+20055 /usr/local/go/pkg/tool/linux_amd64/compile -o /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b137/_pkg_.a -trimpath /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b137=> -p crypto/internal/fips140/edwards25519 -lang=go1.27 -std -complete -buildid yO002bZ0_iMIfi3O4PEg/yO002bZ0_iMIfi3O4PEg -goversion go1.27.0 -c=5 -nolocalimports -importcfg /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b137/importcfg -pack /usr/local/go/src/crypto/internal/fips140/edwards25519/doc.go /usr/local/go/src/crypto/internal/fips140/edwards25519/edwards25519.go /usr/local/go/src/crypto/internal/fips140/edwards25519/scalar.go /usr/local/go/src/crypto/internal/fips140/edwards25519/scalar_fiat.go /usr/local/go/src/crypto/internal/fips140/edwards25519/scalarmult.go /usr/local/go/src/crypto/internal/fips140/edwards25519/tables.go
+20113 [compile] <defunct>
+20120 /usr/local/go/pkg/tool/linux_amd64/compile -o /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b373/_pkg_.a -trimpath /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b373=> -p compress/bzip2 -lang=go1.27 -std -complete -buildid 2WK4YF344lle4Ya5FdMo/2WK4YF344lle4Ya5FdMo -goversion go1.27.0 -c=5 -nolocalimports -importcfg /tmp/cfv-gDXSdJ/go-tmp/go-build1615516689/b373/importcfg -pack /usr/local/go/src/compress/bzip2/bit_reader.go /usr/local/go/src/compress/bzip2/bzip2.go /usr/local/go/src/compress/bzip2/huffman.go /usr/local/go/src/compress/bzip2/move_to_front.go
+[exit 0, 0s]
+## SIGKILL to launch 18396 6 s into a cold build of /tmp/cfv-gDXSdJ
+launch exited 137; its output:
+run       /tmp/cfv-gDXSdJ
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+$ ls /tmp/cfv-gDXSdJ
+bin
+build.pid
+go-tmp
+launching
+meta.json
+[exit 0, 0s]
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-gDXSdJ
+stopping the mock agent build of the dead launch (process group 18558)
+removed /tmp/cfv-gDXSdJ
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-gDXSdJ:
+[exit 0, 10s]
+$ ls -d /tmp/cfv-gDXSdJ
+ls: cannot access '/tmp/cfv-gDXSdJ': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-gDXSdJ
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+$ ls -A /tmp/vs-notes/coldcache
+00
+01
+02
+03
+04
+05
+06
+07
+08
+09
+0a
+0b
+0c
+0d
+0e
+0f
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+1a
+1b
+1c
+1d
+1e
+1f
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+2a
+2b
+2c
+2d
+2e
+2f
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+3a
+3b
+3c
+3d
+3e
+3f
+40
+41
+42
+43
+44
+45
+46
+47
+48
+49
+4a
+4b
+4c
+4d
+4e
+4f
+50
+51
+52
+53
+54
+55
+56
+57
+58
+59
+5a
+5b
+5c
+5d
+5e
+5f
+60
+61
+62
+63
+64
+65
+66
+67
+68
+69
+6a
+6b
+6c
+6d
+6e
+6f
+70
+71
+72
+73
+74
+75
+76
+77
+78
+79
+7a
+7b
+7c
+7d
+7e
+7f
+80
+81
+82
+83
+84
+85
+86
+87
+88
+89
+8a
+8b
+8c
+8d
+8e
+8f
+90
+91
+92
+93
+94
+95
+96
+97
+98
+99
+9a
+9b
+9c
+9d
+9e
+9f
+README
+a0
+a1
+a2
+a3
+a4
+a5
+a6
+a7
+a8
+a9
+aa
+ab
+ac
+ad
+ae
+af
+b0
+b1
+b2
+b3
+b4
+b5
+b6
+b7
+b8
+b9
+ba
+bb
+bc
+bd
+be
+bf
+c0
+c1
+c2
+c3
+c4
+c5
+c6
+c7
+c8
+c9
+ca
+cb
+cc
+cd
+ce
+cf
+d0
+d1
+d2
+d3
+d4
+d5
+d6
+d7
+d8
+d9
+da
+db
+dc
+dd
+de
+df
+e0
+e1
+e2
+e3
+e4
+e5
+e6
+e7
+e8
+e9
+ea
+eb
+ec
+ed
+ee
+ef
+f0
+f1
+f2
+f3
+f4
+f5
+f6
+f7
+f8
+f9
+fa
+fb
+fc
+fd
+fe
+ff
+[exit 0, 0s]
+## 6b. SIGKILL during the stack's startup, then cleanup
+## SIGKILL to launch 20406 1 s after it started the stack for /tmp/cfv-7JX9ot
+launch exited 137; its output:
+run       /tmp/cfv-7JX9ot
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-7JX9ot/stack.log
+$ pgrep -af cfv-7JX9ot
+20675 sudo -n env -i PATH=/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/tmp/cfv-7JX9ot/home BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 CLOUDFIELD_E2E_PORT_BASE=13000 AETHER_NO_UPDATE_CHECK=1 CFV_OWNER=1000:1000 CFV_LAUNCH=8731d00b0f41c85b0a12ad76d3b9b6a3 /root/.bun/bin/bun /tmp/vc2/.agents/skills/verify-cloudfield/cfv.ts stack /tmp/cfv-7JX9ot
+20676 /root/.bun/bin/bun /tmp/vc2/.agents/skills/verify-cloudfield/cfv.ts stack /tmp/cfv-7JX9ot
+20696 /tmp/vc2/dist/aether-server serve --data-dir /tmp/cfv-7JX9ot/data --addr 127.0.0.1:13000 --config /tmp/cfv-7JX9ot/server-options --standard-image busybox:1.36
+20761 git -C /tmp/cfv-7JX9ot/repos/project push --no-follow-tags -u aether refs/heads/main:refs/heads/main
+20763 /bin/sh -c ssh -i '/tmp/cfv-7JX9ot/alice/home/.ssh/id_ed25519' -o IdentitiesOnly=yes -o 'UserKnownHostsFile="/tmp/cfv-7JX9ot/alice/home/.ssh/known_hosts"' -o BatchMode=yes "$@" ssh -i '/tmp/cfv-7JX9ot/alice/home/.ssh/id_ed25519' -o IdentitiesOnly=yes -o 'UserKnownHostsFile="/tmp/cfv-7JX9ot/alice/home/.ssh/known_hosts"' -o BatchMode=yes -p 13000 aether@127.0.0.1 git-receive-pack '/ws-p0tkd3ab36.git'
+20766 ssh -i /tmp/cfv-7JX9ot/alice/home/.ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile="/tmp/cfv-7JX9ot/alice/home/.ssh/known_hosts" -o BatchMode=yes -p 13000 aether@127.0.0.1 git-receive-pack '/ws-p0tkd3ab36.git'
+[exit 0, 0s]
+$ /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-7JX9ot
+stopping the stack (pid 20676); it stops the gateway, the server and their containers
+removed /tmp/cfv-7JX9ot
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-7JX9ot:
+  server.log
+  stack.log
+[exit 0, 1s]
+$ ls -d /tmp/cfv-7JX9ot
+ls: cannot access '/tmp/cfv-7JX9ot': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-7JX9ot
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## 7. Slowed docker (ps after 2 s and 6 s) for cleanup
+## cleanup of /tmp/cfv-mRnl97 1 s into launch 20986, docker ps slowed by 2 s
+$ env CFV_SLOW=2 PATH=/tmp/vs-notes/slowdocker:/root/.bun/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-mRnl97
+control-cloudfield: launch 20986 is still starting /tmp/cfv-mRnl97; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 20986` or `kill -TERM 20986` and it cleans up after itself
+[exit 1, 0s]
+launch exited 0; its output:
+run       /tmp/cfv-mRnl97
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-mRnl97/stack.log
+server    127.0.0.1:22500 (pid 21216, data /tmp/cfv-mRnl97/data)
+gateway   127.0.0.1:22501 (pid 21275); its tokened URL stays in /tmp/cfv-mRnl97/state.json
+$ env CFV_SLOW=2 PATH=/tmp/vs-notes/slowdocker:/root/.bun/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-mRnl97
+stopping the stack (pid 21199); it stops the gateway, the server and their containers
+removed /tmp/cfv-mRnl97
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-mRnl97:
+  server.log
+  stack.log
+[exit 0, 3s]
+$ ls -d /tmp/cfv-mRnl97
+ls: cannot access '/tmp/cfv-mRnl97': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-mRnl97
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## cleanup of /tmp/cfv-iquHGw 1 s into launch 21549, docker ps slowed by 6 s
+$ env CFV_SLOW=6 PATH=/tmp/vs-notes/slowdocker:/root/.bun/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-iquHGw
+control-cloudfield: launch 21549 is still starting /tmp/cfv-iquHGw; wait for it to finish or fail (the stack gets 180 s after the mock agent builds), or stop it with `kill -INT 21549` or `kill -TERM 21549` and it cleans up after itself
+[exit 1, 0s]
+launch exited 0; its output:
+run       /tmp/cfv-iquHGw
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-iquHGw/stack.log
+server    127.0.0.1:17500 (pid 21810, data /tmp/cfv-iquHGw/data)
+gateway   127.0.0.1:17501 (pid 21836); its tokened URL stays in /tmp/cfv-iquHGw/state.json
+$ env CFV_SLOW=6 PATH=/tmp/vs-notes/slowdocker:/root/.bun/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /tmp/vc2-link/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-iquHGw
+stopping the stack (pid 21796); it stops the gateway, the server and their containers
+removed /tmp/cfv-iquHGw
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-iquHGw:
+  server.log
+  stack.log
+[exit 0, 7s]
+$ ls -d /tmp/cfv-iquHGw
+ls: cannot access '/tmp/cfv-iquHGw': No such file or directory
+[exit 2, 0s]
+$ pgrep -af cfv-iquHGw
+[exit 1, 0s]
+$ docker ps -a --filter label=aether.managed=true --format {{.Names}} {{.Mounts}}
+[exit 0, 0s]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0, 0s]
+go-build directories added in /tmp: 
+port claims added and left: 
+## After
+$ docker ps -a --format {{.Names}} {{.Image}}
+[exit 0, 0s]
+$ git -C /tmp/vc2 status --short
+ M .agents/skills/verify-cloudfield/SKILL.md
+ M .agents/skills/verify-cloudfield/cfv.ts
+[exit 0, 0s]
+$ grep -rlE token[=] /tmp/cloudfield-verify-evidence-1000/cfv-xKzvdM
+[exit 1, 0s]
+$ rm /tmp/vc2-link
+[exit 0, 0s]
+$ ls -d /tmp/vc2-link
+ls: cannot access '/tmp/vc2-link': No such file or directory
+[exit 2, 0s]
+$ uptime
+ 07:58:04 up  4:28,  0 user,  load average: 4.73, 6.21, 5.88
+[exit 0, 0s]
+## Note: the launch of /tmp/cfv-L6nQg9 printed readiness and exited 0 before the 3 s SIGTERM arrived (/tmp/vs-notes/followup-proof/s-TERM-3.out), so its instance stayed up as a finished launch's should. Removed here:
+$ /tmp/vc2/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-L6nQg9
+stopping the stack (pid 17548); it stops the gateway, the server and their containers
+removed /tmp/cfv-L6nQg9
+no root-owned file in /tmp/vc2
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-L6nQg9:
+  server.log
+  stack.log
+[exit 0]
+$ ls -d /tmp/cfv-L6nQg9
+ls: cannot access '/tmp/cfv-L6nQg9': No such file or directory
+[exit 2]
+$ pgrep -af cfv-L6nQg9
+[exit 1]
+$ ls /tmp/aether-e2e-ports/23000 /tmp/aether-e2e-ports/23001
+ls: cannot access '/tmp/aether-e2e-ports/23000': No such file or directory
+ls: cannot access '/tmp/aether-e2e-ports/23001': No such file or directory
+[exit 2]
+$ docker ps -a --format {{.Names}} {{.Image}}
+[exit 0]
+$ sudo -n find /tmp/vc2 -xdev -path /tmp/vc2/.git -prune -o -uid 0 -print
+[exit 0]
