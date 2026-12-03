@@ -182,8 +182,9 @@ func newHostKey(t *testing.T) ssh.Signer {
 	return signer
 }
 
-// The first line is what v0.10.0 and earlier record; every later key goes
-// under both names into both files, and OpenSSH finds each under either.
+// The first line is what v0.10.0 and earlier record, here without the final
+// newline OpenSSH does not need; every later key goes under both names into
+// both files, and OpenSSH finds each under either.
 func TestTrustRunHostKeyRecordsEachKeyOnceUnderBothNames(t *testing.T) {
 	home := testhome.Isolate(t)
 	one, two := newHostKey(t).PublicKey(), newHostKey(t).PublicKey()
@@ -191,7 +192,7 @@ func TestTrustRunHostKeyRecordsEachKeyOnceUnderBothNames(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	released := "aether " + string(ssh.MarshalAuthorizedKey(one))
+	released := strings.TrimSuffix("aether "+string(ssh.MarshalAuthorizedKey(one)), "\n")
 	if err := os.WriteFile(old, []byte(released), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestTrustRunHostKeyRecordsEachKeyOnceUnderBothNames(t *testing.T) {
 		}
 	}
 	both := "cloudfield,aether " + string(ssh.MarshalAuthorizedKey(one)) + "cloudfield,aether " + string(ssh.MarshalAuthorizedKey(two))
-	for file, want := range map[string]string{"aether_known_hosts": released + both, "cloudfield_known_hosts": both} {
+	for file, want := range map[string]string{"aether_known_hosts": released + "\n" + both, "cloudfield_known_hosts": both} {
 		path := filepath.Join(home, ".ssh", file)
 		known, err := os.ReadFile(path)
 		if err != nil {

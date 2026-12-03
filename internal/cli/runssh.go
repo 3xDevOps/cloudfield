@@ -307,7 +307,7 @@ func TrustRunHostKey(key ssh.PublicKey, warn io.Writer) error {
 	line := []byte(knownhosts.Line(runHostKeyNames, key))
 	active := filepath.Join(dir, runKnownHostsFile)
 	if err = addKnownHost(dir, active, line); err != nil {
-		if pinned, _ := hasKnownHost(active, []byte(knownhosts.Line([]string{runHostKeyAlias}, key))); !pinned {
+		if pinned, _, _ := hasKnownHost(active, []byte(knownhosts.Line([]string{runHostKeyAlias}, key))); !pinned {
 			return err
 		}
 		_, _ = fmt.Fprintln(warn, "cloudfield:", err)
@@ -318,18 +318,22 @@ func TrustRunHostKey(key ssh.PublicKey, warn io.Writer) error {
 	return nil
 }
 
-func hasKnownHost(path string, line []byte) (bool, error) {
+func hasKnownHost(path string, line []byte) (bool, []byte, error) {
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return false, fmt.Errorf("cli: read %s: %w", path, err)
+		return false, nil, fmt.Errorf("cli: read %s: %w", path, err)
 	}
-	return slices.ContainsFunc(bytes.Split(existing, []byte("\n")), func(l []byte) bool { return bytes.Equal(l, line) }), nil
+	return slices.ContainsFunc(bytes.Split(existing, []byte("\n")), func(l []byte) bool { return bytes.Equal(l, line) }), existing, nil
 }
 
 func addKnownHost(dir, path string, line []byte) error {
-	known, err := hasKnownHost(path, line)
+	known, existing, err := hasKnownHost(path, line)
 	if err != nil || known {
 		return err
+	}
+	record := append(line, '\n')
+	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+		record = append([]byte{'\n'}, record...)
 	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("cli: create %s: %w", dir, err)
@@ -338,7 +342,7 @@ func addKnownHost(dir, path string, line []byte) error {
 	if err != nil {
 		return fmt.Errorf("cli: update %s: %w", path, err)
 	}
-	_, err = f.Write(append(line, '\n'))
+	_, err = f.Write(record)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
