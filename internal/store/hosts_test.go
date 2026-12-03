@@ -175,24 +175,24 @@ func TestJoinHostSpendsTheCode(t *testing.T) {
 		!got.JoinedAt.Equal(now) || got.EnabledAt != nil || got.RemovedAt != nil || got.PublicKey != h.PublicKey {
 		t.Fatalf("joined host = %+v", got)
 	}
-	if byKey, err := db.GetHostByPublicKey(ctx, h.PublicKey+" a comment"); err != nil || byKey.ID != h.ID {
-		t.Fatalf("GetHostByPublicKey = %+v, %v", byKey, err)
+	if byKey, gerr := db.GetHostByPublicKey(ctx, h.PublicKey+" a comment"); gerr != nil || byKey.ID != h.ID {
+		t.Fatalf("GetHostByPublicKey = %+v, %v", byKey, gerr)
 	}
-	if _, err := join(testJoinHash, now); !errors.Is(err, ErrNoJoinCode) {
+	if _, err = join(testJoinHash, now); !errors.Is(err, ErrNoJoinCode) {
 		t.Fatalf("a code used once = %v, want ErrNoJoinCode", err)
 	}
 
 	// The SSH join carries no hostname: the first hello names the host,
 	// and a later one does not rename it.
-	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5); err != nil {
+	if err = db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Minute), 5); err != nil {
 		t.Fatal(err)
 	}
 	unnamed := &domain.Host{PublicKey: testKey(t, "")}
-	if err := db.JoinHost(ctx, testJoinHash, unnamed, now); err != nil {
+	if err = db.JoinHost(ctx, testJoinHash, unnamed, now); err != nil {
 		t.Fatalf("JoinHost without a name: %v", err)
 	}
 	for _, hostname := range []string{"rack-9", "renamed"} {
-		if err := db.SetHostHello(ctx, unnamed.ID, hostname, "v0.12.0", 1, ""); err != nil {
+		if err = db.SetHostHello(ctx, unnamed.ID, hostname, "v0.12.0", 1, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
