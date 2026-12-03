@@ -84,7 +84,7 @@ written.
 process, not from the files, which may hold edits not yet applied. The
 `grep -o` lines print setting names only, never values (an ACME setting
 holds an email address, and one setting can hold the GitHub secret
-inline, `docs/plans/2026-11-27-retire-onaether-runbook.md:233-235`); the
+inline, `docs/plans/2026-11-27-retire-onaether-runbook.md:234-235`); the
 other lines print only the data directory and the metrics listener:
 
 ```sh
@@ -101,9 +101,9 @@ sudo docker inspect aether-edge --format '{{range .Config.Env}}{{println .}}{{en
 ```
 
 (`<pid>` is the `MainPID` the first line prints; `docker inspect ...
-.Path ... .Args` as in `docs/plans/2026-11-27-retire-onaether-runbook.md:229`.)
+.Path ... .Args` as in `docs/plans/2026-11-27-retire-onaether-runbook.md:230`.)
 The edge uses `CLOUDFIELD_EDGE_<NAME>` when it is not empty, else
-`AETHER_EDGE_<NAME>` (`docs/plans/2026-11-27-retire-onaether-runbook.md:237-241`).
+`AETHER_EDGE_<NAME>` (`docs/plans/2026-11-27-retire-onaether-runbook.md:238-240`).
 Stop and tell the liaison, because a flag or another directory would
 override what the steps below assume, when:
 
@@ -112,7 +112,7 @@ override what the steps below assume, when:
   `packaging/systemd/aether-edge.service:9-11`), or `EnvironmentFiles`
   does not name `/etc/aether-edge/aether-edge.env`;
 - Compose: the arguments are anything but `["serve"]`
-  (`docs/plans/2026-11-27-retire-onaether-runbook.md:241`), or a `DATA`
+  (`docs/plans/2026-11-27-retire-onaether-runbook.md:242-243`), or a `DATA`
   setting is printed (the data directory must be the mount above).
 
 Then fix two values for the rest of this handoff:
@@ -1039,8 +1039,8 @@ on the old key, as below.
    stop aether-edge`, rename `<data dir>`, `sudo systemctl start
    aether-edge` (`docs/edge.md:2030-2032`;
    `packaging/systemd/aether-edge.service:32-33` recreates
-   `/var/lib/aether-edge`, and any other `<data dir>` you create, owned by
-   `aether-edge`, mode 0700); Compose, `sudo docker compose stop
+   `/var/lib/aether-edge` owned by `aether-edge`, mode 0700; create any
+   other `<data dir>` the same way first); Compose, `sudo docker compose stop
    aether-edge` in `/opt/aether-edge`, rename `<data dir>`, create a new
    one owned by uid 65532 with mode 0700 (`docs/edge.md:1087-1089`), `sudo
    docker compose up -d --wait aether-edge` (`docs/edge.md:2183-2186`).
