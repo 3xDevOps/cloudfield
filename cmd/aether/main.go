@@ -20,6 +20,7 @@ import (
 
 func main() {
 	selfupdate.RemoveOld()
+	linkSecondName(os.Stderr)
 	useResolvConfEnv()
 	err := dispatch(os.Args[1:])
 	var silent exitCode

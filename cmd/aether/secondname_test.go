@@ -1,0 +1,73 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+)
+
+func TestLinkSecondNamePrintsTheCommandOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no command to print")
+	}
+	config := t.TempDir()
+	t.Setenv(cli.ConfigDirEnv, config)
+	t.Setenv(envname.New(cli.ConfigDirEnv), config)
+	calls := 0
+	refused := fmt.Errorf("symlink aether /opt/bin/cloudfield: %w\nrun: sudo ln -s aether /opt/bin/cloudfield", fs.ErrPermission)
+	linkSecondNames = func(string) error { calls++; return refused }
+	t.Cleanup(func() { linkSecondNames = selfupdate.Link })
+
+	var first, second bytes.Buffer
+	linkSecondName(&first)
+	linkSecondName(&second)
+	if calls != 2 {
+		t.Fatalf("tried the link %d times, want at every start", calls)
+	}
+	if got := first.String(); !strings.HasPrefix(got, "warning: ") || !strings.HasSuffix(got, "run: sudo ln -s aether /opt/bin/cloudfield\n") {
+		t.Errorf("first start printed %q", got)
+	}
+	if second.Len() != 0 {
+		t.Errorf("second start printed %q, want nothing", second.String())
+	}
+
+	// Another directory is another command to run.
+	if err := os.WriteFile(filepath.Join(config, "aether", "second-name-hint"), []byte("/elsewhere"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var moved bytes.Buffer
+	linkSecondName(&moved)
+	if moved.Len() == 0 {
+		t.Error("a CLI in another directory printed nothing")
+	}
+}
+
+func TestLinkSecondNameIsSilentWhenItNeedNotSpeak(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv(cli.ConfigDirEnv, config)
+	t.Setenv(envname.New(cli.ConfigDirEnv), config)
+	t.Cleanup(func() { linkSecondNames = selfupdate.Link })
+	for name, err := range map[string]error{
+		"linked":        nil,
+		"another error": fmt.Errorf("symlink: %w", fs.ErrInvalid),
+	} {
+		linkSecondNames = func(string) error { return err }
+		var out bytes.Buffer
+		linkSecondName(&out)
+		if out.Len() != 0 {
+			t.Errorf("%s: printed %q", name, out.String())
+		}
+		if _, statErr := os.Stat(filepath.Join(config, "aether", "second-name-hint")); statErr == nil {
+			t.Errorf("%s: remembered a hint it never gave", name)
+		}
+	}
+}
