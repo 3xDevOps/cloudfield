@@ -1,0 +1,804 @@
+[
+ {
+  "name": "aether:// claim and join links",
+  "members": [
+   "aether://claim printed by cloudfield-server setup and edge claim-code (internal/edge/proto/join.go:52)",
+   "aether://join on the edge join page's Open in Cloudfield button (internal/edge/service/pages.go:232)",
+   "parsers: edgeproto.ParseClaimLink/ParseJoinLink (join.go:60,88), web/src/lib/claim-link.ts:20,47, cmd/aether/link.go:112",
+   "onboarding help web/src/routes/onboarding/edge-link.tsx:696",
+   "aether://run in android/listing/full-description.txt:10 (nothing emits it)"
+  ],
+  "class": "a",
+  "where_met": "claim link printed on the server and pasted into the Connect page or cloudfield link --claim; join page button and the browser's open-app prompt",
+  "advice": "rename",
+  "advice_reason": "apps from v0.8.7 already open cloudfield://; parsers accept both first, then emitters switch; aether:// read for good",
+  "risk": "medium",
+  "cost_prs": 2,
+  "moves_with": [
+   "onboarding help text",
+   "Play description line",
+   "claim-link lines in docs/edge.md and docs/install.md"
+  ],
+  "release_step": "2",
+  "release_step_reason": "emitters switch in a release after the stable release whose parsers accept both; the join button changes when the hosted edge deploys it",
+  "release_note": "Claim and join links now start with cloudfield://; aether:// links keep working.",
+  "owner_decision": "Join page button: (a) switch to cloudfield://join at step 2, apps from before v0.8.7 use the copy link beside it [pick]; (b) keep aether://join on the button for good.",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: aether:// and cloudfield:// link schemes (aether, cloudfield)",
+   "release-history.json: aether:// link scheme (and cloudfield://)",
+   "coverage.json uncovered_not_names: aether%3A%2F%2Fjoin... and aether%3A%2F%2Fclaim... (URL-encoded test data)"
+  ]
+ },
+ {
+  "name": "old-scheme registrations kept",
+  "members": [
+   "x-scheme-handler/aether in the launcher (internal/localops/desktop.go:726)",
+   "HKCU\\Software\\Classes\\aether and macOS CFBundleURLSchemes aether (desktop/electron-builder.yml:39-46, desktop/main.js:611)",
+   "Android intent filters for aether (AndroidManifest.xml:60-68)",
+   "shells re-spell links as aether: for the dashboard (desktop/deep-link.js:59, DeepLink.kt:89)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "they are how old links in mail, chat and old edge pages keep opening",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "aether:// claim and join links"
+  ],
+  "release_step": "never",
+  "release_step_reason": "kept for good",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "old links must keep opening; the re-spelled fragment is internal to the app",
+  "how_to_see_it": "xdg-mime query default x-scheme-handler/aether; reg query HKCU\\Software\\Classes\\aether; the app's Info.plist",
+  "source_records": [
+   "desktop-phone-syncd.gaps.json: x-scheme-handler/aether as an installed Linux MIME association (update-desktop-database / mimeinfo cache)"
+  ]
+ },
+ {
+  "name": "desktop app process, launcher and data directory aether-desktop",
+  "members": [
+   "desktop/package.json name aether-desktop = app.name",
+   "data directory ~/.config/aether-desktop, ~/Library/Application Support/aether-desktop, %APPDATA%\\aether-desktop",
+   "executable aether-desktop / aether-desktop.exe (electron-builder.yml:61,67; desktop_prebuilt.go:24) and the Windows zip root",
+   "launcher aether-desktop.desktop (electron-builder.yml:15) and icon aether-desktop.png (desktop.go:126)",
+   "StartupWMClass=Aether (desktop.go:727), set to the measured WM_CLASS",
+   "renderer flag --aether-shell-version= (main.js:490, preload.js:28)",
+   "readers that must know both: DesktopAppExe, DesktopFromZip, oldApp, desktop_handoff.go:97, scripts/install.ps1:745,1213"
+  ],
+  "class": "a",
+  "where_met": "ps and the system monitor, Task Manager > Details, the launcher path gui build prints, ~/.config and %APPDATA% listings, docs/install.md uninstall",
+  "advice": "rename",
+  "advice_reason": "built per CLI version, so only code that finds another version's app needs both names; CLI moves the data directory when no app runs",
+  "risk": "medium",
+  "cost_prs": 2,
+  "moves_with": [
+   "desktop zip asset name (group releases)",
+   "CLI probe paths in desktop/main.js:79,83,127 (group client)",
+   "docs/install.md:428,440,1441-1495,1550-1554",
+   "CONTRIBUTING.md:358-361"
+  ],
+  "release_step": "2",
+  "release_step_reason": "the switch ships in a release after the stable release that finds both names, so a downgrade to the previous stable still finds the app",
+  "release_note": "The desktop app now runs as cloudfield-desktop with its data in cloudfield-desktop; pin it to the dock or taskbar again.",
+  "owner_decision": "Data directory: (a) the CLI renames aether-desktop to cloudfield-desktop when no app runs [pick]; (b) keep using aether-desktop through the existing fallback, so machines installed before keep the old name.",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: aether-desktop (Electron app.name, package.json name, userData directory)",
+   "desktop-phone-syncd.json: aether-desktop (Linux executable) and aether-desktop.desktop (launcher file)",
+   "desktop-phone-syncd.json: aether-desktop.exe and aether-desktop-windows-<arch>.zip (exe part; asset name: group releases)",
+   "desktop-phone-syncd.json: StartupWMClass=Aether",
+   "desktop-phone-syncd.json: window.aetherDesktop and --aether-shell-version= (Electron preload bridge) (the flag)",
+   "desktop-phone-syncd.gaps.json: aether-desktop as the macOS application-menu label (roles-only menu uses app.name): not shown, labels set at desktop/main.js:306,312,316",
+   "desktop-phone-syncd.gaps.json wrong_claims: aether-desktop (Electron app.name, package.json name, userData directory)",
+   "release-history.json: io.aether.android, io.aether.desktop and the desktop/Android file names (desktop file names)",
+   "coverage.json conflicts: aether-desktop"
+  ]
+ },
+ {
+  "name": "desktop app id io.aether.desktop",
+  "members": [
+   "appId io.aether.desktop (desktop/electron-builder.yml:8)",
+   "oldApp bundle id check (internal/localops/rebuild.go:355)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "only macOS reads it; a rename re-asks notification and microphone permission, twice on a downgrade",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "Bundle id: (a) leave [pick]; (b) rename to ai.cloudfield.desktop in 1 pull request with oldApp accepting both; macOS asks again for notification and microphone permission.",
+  "stays_reason": "macOS identity of the bundle; the app UI never shows it",
+  "how_to_see_it": "mdls -name kCFBundleIdentifier /Applications/Cloudfield.app, or io.aether.desktop files under ~/Library/Preferences (expected, not checked)",
+  "source_records": [
+   "desktop-phone-syncd.json: io.aether.desktop",
+   "release-history.json: io.aether.android, io.aether.desktop and the desktop/Android file names (io.aether.desktop)"
+  ]
+ },
+ {
+  "name": "Android application id io.aether.android",
+  "members": [
+   "applicationId (android/app/build.gradle.kts:50)",
+   "shortcuts.xml targetPackage (res/xml/shortcuts.xml:14-15)",
+   "Play address ?id=io.aether.android (android/listing/README.md:59, unpublished)",
+   "developer verification registration (android/listing/README.md:134)"
+  ],
+  "class": "c",
+  "where_met": "adb shell pm list packages today; the Play address for good once published",
+  "advice": "rename",
+  "advice_reason": "not yet on Play: the last moment a new id costs only a reinstall and sign-in on a handful of sideloaded phones",
+  "risk": "high",
+  "cost_prs": 4,
+  "moves_with": [
+   "APK asset names (group releases): cloudfield-android.apk carries the new id, aether-android.apk the old one",
+   "Play listing android/listing/",
+   "docs/install.md:460-520"
+  ],
+  "release_step": "1",
+  "release_step_reason": "can ship alone; must ship before the first Play upload and before the package name is registered for developer verification",
+  "release_note": "The Android app is now ai.cloudfield.android: install cloudfield-android.apk, sign in, then remove the old app.",
+  "owner_decision": "(a) rename to ai.cloudfield.android before the first Play upload, old app built from the same source shows a move banner [pick]; (b) keep io.aether.android for good (plan decision 5). If (a): old app stops getting releases at group releases' old-name floor [pick].",
+  "stays_reason": "a different id is a different app: new storage, new device key, sign in again",
+  "how_to_see_it": "adb shell pm list packages | grep aether",
+  "source_records": [
+   "desktop-phone-syncd.json: io.aether.android (applicationId, namespace, source package, shortcut target)",
+   "release-history.json: io.aether.android, io.aether.desktop and the desktop/Android file names (io.aether.android)"
+  ]
+ },
+ {
+  "name": "Android internal names",
+  "members": [
+   "namespace and Kotlin package io.aether.android (build.gradle.kts:43)",
+   "SharedPreferences file aether (Prefs.kt:5,170)",
+   "libaether.so (Gateway.kt:123, Makefile:476-478)",
+   "AetherPushService (AndroidManifest.xml:103), io.aether.android.* actions and extras (Notifications.kt:25-34)",
+   "aether-push (Notifications.kt:202,206), notification tag aether (PushNotice.kt:57)",
+   "logcat tag aether (MainActivity.kt:47, Notifications.kt:20), thread aether-gateway (Gateway.kt:105)",
+   "Theme.Aether, Theme.Aether.Page (res/values/themes.xml:7,13)",
+   "ic_stat_aether (Notifications.kt:164; drawing already the Cloudfield mark)",
+   "rootProject.name aether-android (settings.gradle.kts:17), aetherVersionName/aetherVersionCode (build.gradle.kts:8-9)",
+   "channel ids needs-you and updates (no old name)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "only Android and the app read them; the prefs name must stay while the old-id APK is built from the same source",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "read by Android and the app only",
+  "how_to_see_it": "adb logcat -s aether, adb shell dumpsys notification, or unpacking the APK",
+  "source_records": [
+   "desktop-phone-syncd.json: SharedPreferences file \"aether\" (shared_prefs/aether.xml)",
+   "desktop-phone-syncd.json: libaether.so (bundled CLI executable inside the APK)",
+   "desktop-phone-syncd.json: Android notification channel ids needs-you and updates, PushService class AetherPushService, intent actions/extras io.aether.android.*",
+   "desktop-phone-syncd.json: Theme.Aether, Theme.Aether.Page (Android styles)",
+   "desktop-phone-syncd.json: aether-android (Gradle rootProject.name) and aetherVersionName/aetherVersionCode (Gradle properties)",
+   "desktop-phone-syncd.json: io.aether.android (namespace and source package members)",
+   "desktop-phone-syncd.gaps.json: aether-push (Android URI scheme that makes each notification's PendingIntent unique)",
+   "desktop-phone-syncd.gaps.json: ic_stat_aether (Android status-bar notification icon resource)",
+   "desktop-phone-syncd.gaps.json: logcat tag \"aether\" and sidecar thread name \"aether-gateway\" (Android app)",
+   "desktop-phone-syncd.gaps.json wrong_claims: Android notification channel ids ... (member 'TAG/FALLBACK_TAG \"aether\"')"
+  ]
+ },
+ {
+  "name": "dashboard storage keys",
+  "members": [
+   "localStorage aether.ui, aether.server-too-old-continued, aether.preferences.undone[.<member>], aether.launch-draft.v1:<id>, aether.snapshot.v1:<origin>, aether:connector-move-claims, aether.ios-install-hint.dismissed, aether.assistant.sent",
+   "sessionStorage aether.token, aether.script-reload, aether.launchSplashShown, aether.update-gate-reloaded",
+   "IndexedDB aether-terminal-history (web/src/routes/terminal/history-cache.ts:90)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "a rolled-back server serves the old dashboard on the same origin, so a rename drops drafts and view state each time",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "read by the dashboard of the same origin only",
+  "how_to_see_it": "browser developer tools > Application > Local Storage, Session Storage, IndexedDB",
+  "source_records": [
+   "desktop-phone-syncd.json: Dashboard localStorage keys with the aether prefix",
+   "desktop-phone-syncd.json: Dashboard sessionStorage keys with the aether prefix",
+   "desktop-phone-syncd.json: IndexedDB database aether-terminal-history",
+   "release-history.json: dashboard storage keys and service-worker message types (aether.token, aether.ui, aether:open-run, ...) (storage keys)"
+  ]
+ },
+ {
+  "name": "service-worker messages and notification tag",
+  "members": [
+   "aether:open-run, aether:open-workspace, aether:open-url (web/public/sw.js:122-125)",
+   "window event aether:push-changed (web/src/lib/push.ts:21)",
+   "notification tag fallback aether (sw.js:55)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "a cached worker and an open tab can be different builds; a rename needs both names sent for a release, for nothing visible",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "exchanged between the service worker and the page",
+  "how_to_see_it": "browser developer tools > Application > Service workers, or a breakpoint in sw.js",
+  "source_records": [
+   "desktop-phone-syncd.json: Service-worker messages aether:open-run, aether:open-workspace, aether:open-url, event aether:push-changed, notification tag 'aether'",
+   "release-history.json: dashboard storage keys and service-worker message types (aether.token, aether.ui, aether:open-run, ...) (message types)"
+  ]
+ },
+ {
+  "name": "dashboard identifiers aether-dictation, application/x-aether-home-path, aether-sudo",
+  "members": [
+   "AudioWorklet processor aether-dictation (web/src/components/dictation/capture.ts:41,65)",
+   "drag type application/x-aether-home-path (web/src/routes/files/home.tsx:18)",
+   "run input session id aether-sudo (web/src/lib/run-requests.ts:15; server domain.SudoSessionID internal/domain/input.go:24)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "the first two never leave the page; aether-sudo is an API value an older server or dashboard sends",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "registered and read inside the page, or exchanged with the server",
+  "how_to_see_it": "browser developer tools; aether-sudo in the run input request JSON",
+  "source_records": [
+   "desktop-phone-syncd.json: AudioWorklet processor aether-dictation, drag MIME application/x-aether-home-path, run input session id aether-sudo"
+  ]
+ },
+ {
+  "name": "font families Aether Symbols and Aether Nerd Symbols",
+  "members": [
+   "web/src/index.css:71,78,85,383-385"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "nothing outside the dashboard's own CSS reads them; renaming is free but buys nothing visible",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "CSS-internal aliases for two symbol fonts",
+  "how_to_see_it": "browser developer tools > Computed > font-family",
+  "source_records": [
+   "desktop-phone-syncd.json: CSS font families 'Aether Symbols' and 'Aether Nerd Symbols'"
+  ]
+ },
+ {
+  "name": "shell bridges window.aetherDesktop and window.AetherAndroid",
+  "members": [
+   "window.aetherDesktop (desktop/preload.js:55; web/src/components/shell/window-bar.tsx:34)",
+   "window.AetherAndroid (PushBridge.kt:19; web/src/lib/android-push.ts:19)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "installed shells expose only these names, so a dashboard would read both for good",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "JavaScript objects the shells hand the dashboard",
+  "how_to_see_it": "browser developer tools console in the app",
+  "source_records": [
+   "desktop-phone-syncd.json: window.aetherDesktop and --aether-shell-version= (Electron preload bridge) (the bridge)",
+   "desktop-phone-syncd.json: window.AetherAndroid (WebView JavaScript bridge)",
+   "desktop-phone-syncd.gaps.json wrong_claims: window.aetherDesktop and --aether-shell-version="
+  ]
+ },
+ {
+  "name": "desktop binding file resources/aether-cli.json and package keys aetherCliPath, aetherCliVersion",
+  "members": [
+   "resources/aether-cli.json holding key path (internal/localops/desktop.go:392, desktop/cli-binding.js:12,22)",
+   "package.json keys aetherCliPath, aetherCliVersion (desktop.go:337-342, cli-binding.js:18, main.js:29)",
+   "oldApp recognises an installed app by the binding file (rebuild.go:358)"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "inside the app folder; oldApp uses the file to recognise apps of every version",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "written by the CLI into the app, read by the app and the retire check",
+  "how_to_see_it": "open the app's resources folder or resources/app.asar",
+  "source_records": [
+   "desktop-phone-syncd.json: resources/aether-cli.json (binding file) with keys aetherCliPath and aetherCliVersion (inventory places the keys in the binding file; they are in package.json)"
+  ]
+ },
+ {
+  "name": "deb maintainer address aether@users.noreply.github.com",
+  "members": [
+   "desktop/electron-builder.yml:70",
+   "desktop/package.json:10"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "a GitHub noreply address, not a name this project chooses; only a hand-built deb carries it",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "metadata of a deb nobody publishes (publish: null, electron-builder.yml:88)",
+  "how_to_see_it": "dpkg -s on a deb built by hand with electron-builder",
+  "source_records": [
+   "desktop-phone-syncd.json: aether@users.noreply.github.com (desktop package author/maintainer e-mail)"
+  ]
+ },
+ {
+  "name": "inbox-wake pattern in stored transcripts",
+  "members": [
+   "web/src/store/session-rows.ts:80 /^(?:Aether|Cloudfield) has \\d+ unacknowledged inbox item\\(s\\)\\./"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "already reads both words; old transcripts keep the old one",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "hides the server's own wake prompt in old session histories",
+  "how_to_see_it": "read web/src/store/session-rows.ts",
+  "source_records": [
+   "desktop-phone-syncd.gaps.json: Cloudfield|Aether wake prompt prefix 'has N unacknowledged inbox item(s).' (dashboard regex)"
+  ]
+ },
+ {
+  "name": "cookies set by the dashboard",
+  "members": [],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "none exist: no document.cookie in web/src, no http.Cookie in internal/localgw, internal/server, internal/gui, internal/push",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "nothing to keep: the dashboard sets no cookie; the __Host-aether_edge_* cookies are the edge's",
+  "how_to_see_it": "grep -rni cookie web/src internal/localgw internal/server",
+  "source_records": []
+ },
+ {
+  "name": "brand files aether-mark.png and the Play feature graphic",
+  "members": [
+   "web/public/aether-mark.png (old Aether mark, served at /aether-mark.png)",
+   "scripts/make-icons.py:21 SOURCE and :37 FEATURE_WORDMARK = \"aether\"",
+   "android/listing/feature-graphic.png (shows the Aether mark and name)"
+  ],
+  "class": "a",
+  "where_met": "CONTRIBUTING.md:385-389 for contributors; the Play listing's feature graphic once published",
+  "advice": "rename",
+  "advice_reason": "nothing reads the PNG at run time; replace it with the Cloudfield mark and redraw the graphic",
+  "risk": "low",
+  "cost_prs": 1,
+  "moves_with": [
+   "Play listing (android/listing/README.md:87-88)"
+  ],
+  "release_step": "1",
+  "release_step_reason": "no reader to wait for; must land before the first Play upload",
+  "release_note": "The Play graphic shows the Cloudfield mark.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: web/public/aether-mark.png and web/package.json name aether-dashboard (the PNG)"
+  ]
+ },
+ {
+  "name": "make android caches ~/.cache/aether/android-gradle and android-cli",
+  "members": [
+   "ANDROID_GRADLE_HOME default (Makefile:125)",
+   "ANDROID_CLI_CACHE default (Makefile:177)"
+  ],
+  "class": "a",
+  "where_met": "a contributor's ~/.cache after make android",
+  "advice": "rename",
+  "advice_reason": "two make defaults nobody else reads; costs one cold build",
+  "risk": "low",
+  "cost_prs": 1,
+  "moves_with": [
+   "client cache directories <cache>/aether/update, node, desktop-build (group client)"
+  ],
+  "release_step": "1",
+  "release_step_reason": "source only; no installed reader",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.gaps.json: ~/.cache/aether/android-gradle and ~/.cache/aether/android-cli (make android build caches)"
+  ]
+ },
+ {
+  "name": "old desktop product names Aether, Aether.app, Aether Desktop, Aether.lnk, ~/.local/share/aether/desktop",
+  "members": [
+   "legacyProductName (internal/localops/desktop.go:45)",
+   "RetireLegacyDesktop (internal/localops/rebuild.go:274-343)"
+  ],
+  "class": "a",
+  "where_met": "machines that had the app before v0.9.0, until the Cloudfield app first starts",
+  "advice": "rename",
+  "advice_reason": "already migrated by RetireLegacyDesktop (#1010, in v0.9.0); the literal stays as the retire target",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "1",
+  "release_step_reason": "shipped in v0.9.0",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: Aether, Aether.app, Aether Desktop, Aether.lnk, ~/.local/share/aether/desktop (legacy product names the code retires)"
+  ]
+ },
+ {
+  "name": "leftover text in the dashboard, desktop shell and Android app",
+  "members": [
+   "web/src: 82 lines in 35 files (connection-error.tsx, shell/connection.tsx, cli-update-banner.tsx, update-banner.tsx, onboarding/*, members/sign-ins.tsx, settings/*)",
+   "desktop/main.js:150,151,158,161,162,163,188,206,264,267",
+   "android: res/values/strings.xml:39, Gateway.kt:125,193, UpdateNotice.kt:225",
+   "android/listing: full-description.txt:10, README.md:20,49,59,87,88,134, data-safety.md:20,48"
+  ],
+  "class": "leftover-text",
+  "where_met": "dashboard banners and Copy buttons, desktop error dialogs, Android error and update text, Play listing",
+  "advice": "fix copy",
+  "advice_reason": "104 lines; commands follow the renames of the binaries, unit and remote they name",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "settings/connectors.tsx lines also counted by group connectors"
+  ],
+  "release_step": "1",
+  "release_step_reason": "copy sweep",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.gaps.json: Dashboard copy-and-paste commands and prose that name aether (CopyableCommand, <Code>, error text)"
+  ]
+ },
+ {
+  "name": "CLI install folder and binary the shell probes",
+  "members": [
+   "%LOCALAPPDATA%\\Programs\\Aether\\aether.exe",
+   "aether.exe.old*",
+   "/usr/local/bin/aether",
+   "~/.local/bin/aether"
+  ],
+  "class": "a",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: %LOCALAPPDATA%\\Programs\\Aether (CLI directory) with aether.exe, and ~/.local/bin/aether, /usr/local/bin/aether defaults the shell probes"
+  ]
+ },
+ {
+  "name": "AETHER_BIN",
+  "members": [
+   "AETHER_BIN (desktop/main.js:31; CLOUDFIELD_BIN already wins)"
+  ],
+  "class": "a",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: AETHER_BIN"
+  ]
+ },
+ {
+  "name": "shell and Android internal variables",
+  "members": [
+   "AETHER_SHELL_EXE",
+   "AETHER_SHELL_QUITS_ON_76",
+   "AETHER_PACKAGED",
+   "AETHER_RESOLV_CONF"
+  ],
+  "class": "b",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: AETHER_SHELL_EXE and AETHER_SHELL_QUITS_ON_76 (shell to sidecar handshake)",
+   "desktop-phone-syncd.json: AETHER_PACKAGED and AETHER_RESOLV_CONF (set inside the Android app for the bundled CLI)"
+  ]
+ },
+ {
+  "name": "desktop build and Node caches",
+  "members": [
+   "<cache>/aether/desktop-build",
+   "<cache>/aether/node"
+  ],
+  "class": "a",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: ~/.cache/aether/desktop-build and ~/.cache/aether/node (build and Node caches)"
+  ]
+ },
+ {
+  "name": "dot-prefixed working names",
+  "members": [
+   ".aether-staging-*",
+   ".aether-old-*",
+   ".aether-retired-*",
+   ".aether-probe-*",
+   ".aether-desktop-*.zip"
+  ],
+  "class": "b",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: .aether-staging-*, .aether-old-*, .aether-retired-*, .aether-probe-*, .aether-desktop-*.zip (dot-prefixed working names)"
+  ]
+ },
+ {
+  "name": "Android CLI config directory files/.config/aether",
+  "members": [
+   "files/.config/aether"
+  ],
+  "class": "b",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: files/.config/aether (the bundled CLI's config directory on Android; HOME = filesDir)"
+  ]
+ },
+ {
+  "name": "session host suffix .aether",
+  "members": [
+   "<run-id>.aether",
+   "desktop/main.js:520 editor-link allow-list"
+  ],
+  "class": "a",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: <run-id>.aether (ssh host suffix for sessions)"
+  ]
+ },
+ {
+  "name": "sync daemon names",
+  "members": [
+   "aether-daemon",
+   "com.aether.daemon",
+   "git remote aether",
+   "SSH user aether",
+   "aether-events",
+   "aether daemon output"
+  ],
+  "class": "a",
+  "where_met": "designed by group client",
+  "advice": "see group client",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group client",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: aether-daemon (systemd user unit / Windows Scheduled Task) and com.aether.daemon (launchd label)",
+   "desktop-phone-syncd.json: aether (git remote name, daemon --remote default) and refs/remotes/aether/*",
+   "desktop-phone-syncd.json: SSH user aether and the aether-events SSH subsystem (sync daemon connection)",
+   "desktop-phone-syncd.json: aether (daemon/gui/CLI program name) as printed: 'aether daemon: syncing ...', 'aether: stopping sync', usage strings, error text",
+   "desktop-phone-syncd.gaps.json wrong_claims: aether-daemon (systemd user unit / Windows Scheduled Task) and com.aether.daemon (launchd label)"
+  ]
+ },
+ {
+  "name": "Windows CLI resources",
+  "members": [
+   "io.aether.client",
+   "InternalName aether",
+   "OriginalFilename aether.exe"
+  ],
+  "class": "b",
+  "where_met": "designed by group releases",
+  "advice": "see group releases",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group releases",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: io.aether.client (Windows manifest) and aether.exe / InternalName aether (version info)"
+  ]
+ },
+ {
+  "name": "app release asset names",
+  "members": [
+   "aether-android.apk",
+   "aether-android.aab",
+   "aether-android-unsigned.apk/.aab",
+   "aether-android-debug.apk",
+   "aether-desktop-windows-<arch>.zip"
+  ],
+  "class": "a",
+  "where_met": "designed by group releases",
+  "advice": "see group releases",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group releases",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: aether-android.apk, aether-android.aab (release asset names)",
+   "desktop-phone-syncd.json: aether-desktop.exe and aether-desktop-windows-<arch>.zip (asset name)",
+   "release-history.json: aether-release.json (and .sig, checksums.txt) and the release file names (app assets)",
+   "coverage.json uncovered_not_names: dist/aether-android-unsigned.apk, dist/aether-android-unsigned.aab, aether-android-unsigned.aab"
+  ]
+ },
+ {
+  "name": "assistant tool names and server name in the dashboard",
+  "members": [
+   "aether_*",
+   "server name aether"
+  ],
+  "class": "a",
+  "where_met": "designed by group connectors",
+  "advice": "see group connectors",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group connectors",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: assistant tool names aether_* in the dashboard (aether_launch_session, aether_report, ...) and server name 'aether'"
+  ]
+ },
+ {
+  "name": "dashboard package name aether-dashboard",
+  "members": [
+   "web/package.json:2"
+  ],
+  "class": "b",
+  "where_met": "designed by group source-repo",
+  "advice": "see group source-repo",
+  "advice_reason": "not designed here",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "owned by group source-repo",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "desktop-phone-syncd.json: web/public/aether-mark.png and web/package.json name aether-dashboard (the package name)",
+   "coverage.json conflicts: aether-dashboard"
+  ]
+ }
+]
