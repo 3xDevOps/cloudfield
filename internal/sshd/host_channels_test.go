@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -232,5 +234,56 @@ func TestUnrecordedHelloOpensNothing(t *testing.T) {
 	prohibited(t, "stream after an unrecorded hello", err, errHostChannelEarly)
 	if _, err = e.srv.OpenHostGuest(context.Background(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) {
 		t.Fatalf("guest stream after an unrecorded hello = %v", err)
+	}
+}
+
+// slowHosts reads a host slowly and counts the reads at once.
+type slowHosts struct {
+	store.Store
+	store.HandoffOutboxStore
+	slow      atomic.Bool
+	now, most atomic.Int32
+}
+
+func (s *slowHosts) GetHost(ctx context.Context, id domain.HostID) (*domain.Host, error) {
+	if s.slow.Load() {
+		n := s.now.Add(1)
+		defer s.now.Add(-1)
+		for m := s.most.Load(); n > m && !s.most.CompareAndSwap(m, n); m = s.most.Load() {
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return s.Store.GetHost(ctx, id)
+}
+
+// A host opening its down channel many times at once costs the server
+// one read of the host, not one per open.
+func TestDownChannelFloodReadsOnce(t *testing.T) {
+	t.Parallel()
+	var hosts *slowHosts
+	e := newTestEnv(t, func(c *Config) {
+		hosts = &slowHosts{Store: c.Store, HandoffOutboxStore: c.Store.(store.HandoffOutboxStore)}
+		c.Store = hosts
+	})
+	signer, _ := e.joinHost(t)
+	client := e.linkHost(t, signer)
+	pc, err := openControl(t, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	hosts.slow.Store(true)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if _, oerr := openRaw(t, client, hostproto.ChannelDown, nil); oerr == nil {
+				t.Error("a joined host's down channel was accepted")
+			}
+		})
+	}
+	wg.Wait()
+	// One for the opens, one for a removal check that may run beside it.
+	if most := hosts.most.Load(); most > 2 {
+		t.Fatalf("%d reads of the host at once for 50 opens; want at most 2", most)
 	}
 }

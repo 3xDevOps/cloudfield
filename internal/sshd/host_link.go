@@ -110,19 +110,21 @@ func (s *Server) hostChannel(ctx context.Context, id domain.HostID, c *hostConn,
 		s.cfg.HostStreams(ctx, id, nc)
 		return
 	}
+	// Claimed before the store is read, so a host opening many at once
+	// costs one read; the claim is given back when the open is refused.
+	if why := s.hosts.claimDown(id, c); why != "" {
+		_ = nc.Reject(ssh.Prohibited, why)
+		return
+	}
 	h, err := s.cfg.Store.GetHost(ctx, id)
 	if err != nil {
+		s.hosts.releaseDown(c)
 		_ = nc.Reject(ssh.ConnectionFailed, fmt.Sprintf("read this host: %v", err))
 		return
 	}
 	if h.Mode == domain.HostJoined {
+		s.hosts.releaseDown(c)
 		_ = nc.Reject(ssh.Prohibited, "this host takes no calls until it is turned on")
-		return
-	}
-	// Claimed again under the registry's lock: the connection may have
-	// lost its role since.
-	if why := s.hosts.claimDown(id, c); why != "" {
-		_ = nc.Reject(ssh.Prohibited, why)
 		return
 	}
 	ch, chReqs, err := nc.Accept()

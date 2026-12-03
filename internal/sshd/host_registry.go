@@ -38,8 +38,8 @@ type hostConn struct {
 	// joining machine said Hello.
 	join bool
 	// greeted is set once the host's Hello on this control connection was
-	// answered; down once it opened its down channel on it, and calls is
-	// the client of the calls it serves there.
+	// answered; down while its down channel on it is being opened or is
+	// open, and calls is the client of the calls it serves there.
 	greeted bool
 	down    bool
 	calls   hostpb.HostClient
@@ -271,6 +271,12 @@ func (r *hostRegistry) claimDown(id domain.HostID, c *hostConn) string {
 	}
 	c.down = true
 	return ""
+}
+
+func (r *hostRegistry) releaseDown(c *hostConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.down = false
 }
 
 func (r *hostRegistry) setCalls(c *hostConn, calls hostpb.HostClient) {
