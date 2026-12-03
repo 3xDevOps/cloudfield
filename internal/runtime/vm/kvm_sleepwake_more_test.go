@@ -63,15 +63,23 @@ func TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched(t *testing.T) {
 // to see what a memory file does over hundreds of sleeps: the median save
 // and wake of the last 50 cycles must stay within 1.25 times that of
 // cycles 11 to 60, the file's size after the last cycle within 1.25 times
-// its size after cycle 50, and its extents under maxExtents.
+// its size after cycle 50, and its extents under maxExtents. With
+// AETHER_VM_TEST_LONG_CHAIN_VMS it runs that many such VMs at once.
 func TestKVMSleepWakeLongChain(t *testing.T) {
-	cycles, _ := strconv.Atoi(os.Getenv("AETHER_VM_TEST_LONG_CHAIN"))
-	limitMiB, _ := strconv.Atoi(os.Getenv("AETHER_VM_TEST_LONG_CHAIN_MIB"))
+	cycles, limitMiB := envInt("AETHER_VM_TEST_LONG_CHAIN", 0), envInt("AETHER_VM_TEST_LONG_CHAIN_MIB", 0)
 	if cycles < 110 || limitMiB == 0 {
 		t.Skip("set AETHER_VM_TEST_LONG_CHAIN to 110 cycles or more and AETHER_VM_TEST_LONG_CHAIN_MIB to the VM's memory")
 	}
-	const key = "run-sleepwake-long"
 	e := kvmEngine(t)
+	for n := range envInt("AETHER_VM_TEST_LONG_CHAIN_VMS", 1) {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			t.Parallel()
+			longChain(t, e, "run-sleepwake-long-"+strconv.Itoa(n), cycles, limitMiB)
+		})
+	}
+}
+
+func longChain(t *testing.T, e *engine, key string, cycles, limitMiB int) {
 	s := startSleepWake(t, e, key, limitMiB, limitMiB/5)
 	memory := filepath.Join(e.path(key, snapshotDir), memoryFile)
 	saves, wakes, sizes := make([]time.Duration, cycles+1), make([]time.Duration, cycles+1), make([]uint64, cycles+1)

@@ -1481,11 +1481,15 @@ about 28 minutes.
 applies the settings of every unit on the host again, so leave it unset on
 a host that runs sessions.
 
-One test runs only when asked:
+One test runs only when asked, and three more variables shape the sleep
+and wake chains:
 
 | Variable | Test |
 | --- | --- |
 | `AETHER_VM_TEST_LONG_CHAIN=<cycles>` and `AETHER_VM_TEST_LONG_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeLongChain` saves and wakes one VM that many times, 110 at least, and fails if the median save or wake of the last 50 cycles is over 1.25 times that of cycles 11 to 60, the memory file after the last cycle over 1.25 times its size after cycle 50, or its extents over 100000. `gh workflow run kvm.yml --ref <branch> -f long_chain=300` runs it on a 2 GiB and an 8 GiB VM; give `make test-kvm` a `KVM_TIMEOUT` to match. |
+| `AETHER_VM_TEST_LONG_CHAIN_VMS=<n>` | `TestKVMSleepWakeLongChain` runs that many such VMs at once, each through all the cycles. |
+| `AETHER_VM_TEST_CHAIN_CPUS=<n>` | The VMs of `TestKVMSleepWakeChain`, `TestKVMSleepWakeLongChain` and `TestKVMAGuestWithAnOlderHelperSleepsAndWakesUnpunched` get that many vCPUs in place of 2. |
+| `AETHER_VM_TEST_CHAIN_MIB=<MiB>` | `TestKVMSleepWakeChain` gives its VM that memory limit in place of 5120. A session's default, 8 vCPUs and 8192 MiB, is `AETHER_VM_TEST_CHAIN_CPUS=8 AETHER_VM_TEST_CHAIN_MIB=8192`. |
 
 On a KVM host without Go, build on your machine, copy the directory over,
 and run each test binary there with the variables `make test-kvm` sets.

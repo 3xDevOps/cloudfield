@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,9 +51,18 @@ type sleepWake struct {
 	high bool
 }
 
-// startSleepWake boots a session VM with limitMiB of memory and starts the
-// checker in it over patternMiB of pattern. The checker runs from the VM's
-// own disk, so no page of it comes through the file service.
+// envInt is the number in the environment variable name, or otherwise.
+func envInt(name string, otherwise int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
+		return n
+	}
+	return otherwise
+}
+
+// startSleepWake boots a session VM with limitMiB of memory and 2 vCPUs,
+// or AETHER_VM_TEST_CHAIN_CPUS, and starts the checker in it over
+// patternMiB of pattern. The checker runs from the VM's own disk, so no
+// page of it comes through the file service.
 func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB int) *sleepWake {
 	t.Helper()
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
@@ -62,7 +72,7 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 	}
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 2, MemoryLimitBytes: int64(limitMiB) << 20,
+		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: float64(envInt("AETHER_VM_TEST_CHAIN_CPUS", 2)), MemoryLimitBytes: int64(limitMiB) << 20,
 		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}},
 	}
 	if _, err = e.create(t.Context(), key, spec, options{}); err != nil {
@@ -90,7 +100,8 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 	}
 }
 
-// TestKVMSleepWakeChain saves and wakes one 5 GiB session VM twelve times
+// TestKVMSleepWakeChain saves and wakes one session VM of 5 GiB, or of
+// AETHER_VM_TEST_CHAIN_MIB, twelve times
 // and checks after every wake that the guest is the one that went to
 // sleep: the same boot and processes, a 1024 MiB pattern in which every
 // page names its index and the generation that last wrote it, the sha256
@@ -119,12 +130,13 @@ func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB in
 // MiB must be reported by the check of the guest's memory, and the guest
 // woken from that save must fail its checks.
 func TestKVMSleepWakeChain(t *testing.T) {
-	const key, limitMiB, patternMiB = "run-sleepwake", 5120, 1024
+	const key, patternMiB = "run-sleepwake", 1024
+	limitMiB := envInt("AETHER_VM_TEST_CHAIN_MIB", 5120)
 	e := kvmEngine(t)
 	s := startSleepWake(t, e, key, limitMiB, patternMiB)
 	dir, older, again := e.path(key, snapshotDir), e.path(key, "snapshot.older"), e.path(key, "snapshot.again")
 	memory := filepath.Join(dir, memoryFile)
-	guestRAM := uint64(guestMiB(limitMiB)) << 20
+	guestRAM := uint64(guestMiB(int64(limitMiB))) << 20
 	// before is what the pattern held at the last save of the chain.
 	var before []uint64
 	for cycle := 1; cycle <= sleepWakeCycles; cycle++ {
