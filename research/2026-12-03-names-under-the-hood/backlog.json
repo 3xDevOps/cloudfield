@@ -791,7 +791,8 @@
   "audit_exception": "",
   "tests": "bun run test: assistant-actions, session-rows, stall-recovery, action-cards tests for both schemes and both leads.",
   "size": "M",
-  "who": "sonnet"
+  "who": "sonnet",
+  "state": "not built: decision 8, names stay (2026-12-03)"
  },
  {
   "id": "MCP-2",
@@ -819,7 +820,8 @@
   "audit_exception": "",
   "tests": "internal/ops: every old name dispatches to the same op on connector and assistant, TestConnectorToolList budget; internal/scheduler marker tests; trial Part A on v0.11.0-nightly.5 and \"also v0.10.0\" cases.",
   "size": "L",
-  "who": "opus"
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
  },
  {
   "id": "MCP-3",
@@ -846,7 +848,8 @@
   "audit_exception": "",
   "tests": "TestConnectorToolList at 14492 bytes; old names dispatch; evals (sessioneval, assistant scenarios); trial connector part on a branch build of this PR (ChatGPT and Claude connectors added before, used after).",
   "size": "L",
-  "who": "opus"
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
  },
  {
   "id": "MCP-5",
@@ -872,7 +875,8 @@
   "audit_exception": "",
   "tests": "Each deny/ask/twin/unreadable/allow case marks or holds as specified; leave-out for Docker and VM; upgrade test: a session launched after the switch with the deny saved calls aether_send and is refused.",
   "size": "L",
-  "who": "opus"
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
  },
  {
   "id": "MCP-4",
@@ -904,7 +908,8 @@
   "audit_exception": "",
   "tests": "TestIntegrationUpgradeFromReleaseMidTurn from v0.10.0: old session keeps aether, new gets cloudfield; rollback case keeps the marked container on cloudfield; restart acceptance with coordagent/soakagent taking names from tools/list.",
   "size": "L",
-  "who": "opus"
+  "who": "opus",
+  "state": "not built: decision 8, names stay (2026-12-03)"
  },
  {
   "id": "GIT-1",

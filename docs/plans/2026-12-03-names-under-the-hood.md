@@ -5,9 +5,9 @@ or using Cloudfield, keep each old name working, and leave alone the names
 only programs read.
 
 **Status.** Approved by the owner on 2026-12-03: B-core first, plus the
-Android id now; the MCP names only if their trial passes; existing servers
-move by `migrate-names` only if the harness trial passes (see
-[Decided](#decided-2026-12-03)). Nothing is built. Three
+Android id now; the MCP names stay (decision 8, settled the same day);
+existing servers move by `migrate-names` only if the harness trial passes
+(see [Decided](#decided-2026-12-03)). Nothing is built. Three
 adversarial reviews of the whole plan, two more rounds on the fixes, and the
 answers to them are in `research/2026-12-03-names-under-the-hood/reviews/`.
 The fixes made after the last round are not reviewed.
@@ -23,10 +23,11 @@ containers stop getting it in R3, and the other `/run/aether-*` and
 `/tmp/aether-*` session paths are not in new containers from the release
 that ships their row, which is not in the first build; sessions set
 `CLOUDFIELD_*` beside `AETHER_*`, which stay set and read for good), 5 (the
-Android id; the desktop id stays), 6 (release files and images), 8 (MCP
-names), 9 (VM names) and the "What stays `aether`" list of
+Android id; the desktop id stays), 6 (release files and images), 9 (VM
+names) and the "What stays `aether`" list of
 `docs/plans/2026-11-15-cloudfield-rename.md`, except the names this plan marks
-*leave*. Where the two plans disagree, this one holds.
+*leave*. Its decision 8 (MCP names stay `aether`) stands. Where the two plans
+disagree, this one holds.
 
 ## The rule
 
@@ -43,7 +44,7 @@ names), 9 (VM names) and the "What stays `aether`" list of
 The owner's choice for each of the 18 decisions in
 [Decisions that are the owner's](#decisions-that-are-the-owners):
 
-1. Size: B-core first (the rows marked core, 42 pull requests). The other
+1. Size: B-core first (the rows marked core, 37 pull requests). The other
    rows follow later at the owner's word; nothing in core may make them
    harder.
 2. Existing servers: (a) `sudo cloudfield-server migrate-names` after R2, if
@@ -53,11 +54,10 @@ The owner's choice for each of the 18 decisions in
 5. Real binary files: (a), the plan's pick.
 6. When old-name release files stop: (b), the plan's pick.
 7. `aether-release.json`: (a), the plan's pick.
-8. MCP names: (a) only if the scripted trial shows that saved deny and ask
-   rules stay protected; else (e), the names stay as they are. Open, with
-   the owner: whether a rule that stays protected only once a person adds
-   its twin by hand counts; until the answer the plan reads it as not
-   protected (see decision 8).
+8. MCP names: (e), the server `aether` and the `aether_*` tools stay. A
+   rule that stays protected only once a person adds its twin by hand is
+   not protected, so the rename cannot keep saved deny and ask rules
+   protected; MCP pull requests 1 to 5 are not built (see decision 8).
 9. Android id: (a), now, before the first Play upload, although outside
    core.
 10. Git remote in existing clones: (a), the plan's pick.
@@ -75,10 +75,10 @@ The owner's choice for each of the 18 decisions in
 The first build is B-core (the rows marked *yes* in the table) and the
 Android id row (marked *now*). Every other row waits for the owner's word.
 
-1. The two trials, before the pull requests that depend on them: the
-   systemd harness (server-host PR 4, its cases against `v0.10.0` first)
-   and the MCP deny-rule script (in MCP PR 2; Part A before PRs 3 to 5 are
-   built, Part B on their branch build before they merge). Designs:
+1. The systemd harness trial (server-host PR 4, its cases against
+   `v0.10.0` first), before the pull requests that depend on it. Of the MCP
+   deny-rule trial only the cases that need no sign-in (A0.1, A0.2) run,
+   as evidence for decision 8; they gate nothing. Designs:
    [trials/](../../research/2026-12-03-names-under-the-hood/trials/README.md).
 2. R1's core rows: everything that is an alias, accept-both,
    new-install-only or text. Each row is its own small pull request through
@@ -99,10 +99,11 @@ Rules for every pull request of the build:
 - Unit files for VM sessions are not touched until the pull request that
   changes the VM unit's sandbox settings (multi-machine work) has merged.
 
-The first build is **46 pull requests**: core 42 (R1 32, R2 8, R3 2, the 2
+The first build is **41 pull requests**: core 37 (R1 30, R2 5, R3 2, the 2
 copy-sweep pull requests included) and the Android id's 4 (R1). By release:
-R1 36, R2 8, R3 2. The Android id also needs releases PR 2, so the
-tracker schedules 47 (R1 37); see below.
+R1 34, R2 5, R3 2. The Android id also needs releases PR 2, so the
+tracker schedules 42 (R1 35); see below. Decision 8 took the MCP row's 5
+pull requests (R1 2, R2 3) out of core, which held 42 (R1 32, R2 8) before.
 
 Core rows that pull a non-core row with them: none. Each core row whose
 *Moves with* names a non-core row is built without it:
@@ -125,17 +126,13 @@ Core rows that pull a non-core row with them: none. Each core row whose
   is set to the path as it is.
 - The laptop's real file (moves with the Windows rows): Windows keeps
   `aether.exe` either way (decision 5).
-- The MCP row (moves with the listings): the listing packages row is not
-  needed to build it. Submitting the Claude and ChatGPT listings after R2
-  without that row would cost a second directory review when it is built,
-  so the submission waits for the owner's word on that row.
 
 The Android id row, outside core, pulls one pull request of a non-core row:
 releases PR 2 (`feat(android)`: each app updates only from its own file).
 Without it the new app's update check fetches `aether-android.apk`, the old
 id's build. The other release files are not needed: the Android row's own
 PR 3 publishes `cloudfield-android.apk`. Counted as the owner counted, the
-first build is 46; counting releases PR 2 on its own, it is 47 (R1 37).
+first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
 
 ## How to read this
 
@@ -226,7 +223,7 @@ first build is 46; counting releases PR 2 on its own, it is 47 (R1 37).
 | `edge.onaether.dev`, `auth.onaether.dev` | `cloudfield-server edge status` on old enrolments | already moved; retirement runbook | none | 0 | outside | - | |
 | `Aether-Edge-Browser` in one consent error; `/var/lib/aether-edge` inside the container | a rare error; `compose.yaml` bind line | leave: wire name forgeable via old edges; installed updaters hard-code the path | none | 0 | - | - | |
 | **Connectors** | | | | | | | |
-| MCP server `aether`, tools `aether_*`, `claude mcp add ... aether` in docs | permission prompts, `/mcp`, ChatGPT and Claude tool lists | rename: server `cloudfield`, tools unprefixed; old names still accepted in calls. Saved deny rules on `mcp__aether…` stop matching, and sessions run with prompts skipped, so a denied tool would run: a session whose Claude settings Cloudfield can read deny or ask on an old name with no new-name twin keeps the old names, and such a session or a micro VM session leaves out of its list a tool denied only under its new name. The protection waits for a trial (see below the order). Risk raised from medium: rules in files Cloudfield cannot read, and every rule for the remote connector in a person's own Claude Code (it becomes `mcp__<their server name>__<tool>`, or `mcp__claude_ai_<server>__<tool>` for a claude.ai connector), must be copied by hand before R2. Built only if the MCP trial passes (decision 8) | high | 5 | R1->R2 | listings | yes |
+| MCP server `aether`, tools `aether_*`, `claude mcp add ... aether` in docs | permission prompts, `/mcp`, ChatGPT and Claude tool lists | leave (decision 8, 2026-12-03): a rename would make a saved deny or ask rule on `mcp__aether…` stop matching with nothing to tell the person, and sessions run with prompts skipped, so a denied tool would run; rules in files Cloudfield cannot read, and every rule for the remote connector in a person's own Claude Code, would stay protected only if the person added a twin by hand, which does not count | none | 0 | - | - | |
 | listing packages (`aether` in `plugin.json`, `mcp.json`, dist zips, `aether-demo`) | OpenAI portal, `dist/` | rename before submission | low | 1 | R1 (main) | - | |
 | **Apps** | | | | | | | |
 | `aether://claim`, `aether://join` | setup output, edge join page button | rename; `aether://` read forever | medium | 2 | R1->R2 (button: hosted edge) | onboarding text | |
@@ -259,19 +256,22 @@ first build is 46; counting releases PR 2 on its own, it is 47 (R1 37).
 
 **Totals.** 106 class a records in 83 rows (27 records advised leave, alias
 and stop, or fix copy), 14 leftover-text families, 70 class b, 6 class c.
-Full B: **107 pull requests**: R1 85 (8 of them `main` only: 7 in the
-table's `(main)` rows and the class b identifiers PR), R2 15, R3 3, outside
-4. The table sums to 103; the other 4 are 2 copy-sweep PRs (CLI, edge) and 2
-class b renames (source identifiers, a header). The rest of the copy sweep
+Decision 8 keeps the MCP row's 2 class a records (the server and tool
+family, and the `claude mcp add` line in docs), which `names.json` still
+advises renaming. Full B: **102 pull requests**: R1 83 (8 of them `main`
+only: 7 in the table's `(main)` rows and the class b identifiers PR), R2
+12, R3 3, outside 4. The table sums to 98; the other 4 are 2 copy-sweep PRs
+(CLI, edge) and 2 class b renames (source identifiers, a header). The rest of the copy sweep
 rides inside the rename PRs; the designers counted no extra PRs for it, which
 is optimistic. The nine designs summed to 110; 5 PRs were counted twice (edge
 release files, edge image, Play graphic, signing key, update text) and the
 switch gate (1) had no row; the reviews then added 2 (MCP deny rules R2, the
 R3 removal of old host install files) and removed 1 (the R3 profile-ignore
-text). B-core: **42** (the table's core rows 40, plus the 2 copy-sweep PRs):
-R1 32, R2 8, R3 2. First build: **46**, B-core and the Android id's 4: R1
-36, R2 8, R3 2 (47 if releases PR 2 is counted on its own; see
-[Decided](#decided-2026-12-03)).
+text), which made 107 (R1 85, R2 15); decision 8 then removed the MCP
+row's 5 (R1 2, R2 3). B-core: **37** (the table's core rows 35, plus the 2
+copy-sweep PRs): R1 30, R2 5, R3 2. First build: **41**, B-core and the
+Android id's 4: R1 34, R2 5, R3 2 (42 if releases PR 2 is counted on its
+own; see [Decided](#decided-2026-12-03)).
 
 ## The order
 
@@ -348,34 +348,19 @@ are published under both names; the copy sweep; contributor renames.
 
 Release note: *"New servers install as `cloudfield-server` in
 `/var/lib/cloudfield`; sessions, release files and images use Cloudfield
-names; every `aether` name you already use keeps working. Next release the
-MCP tools lose their `aether_` prefix: beside each deny or ask rule on a
-Cloudfield tool, add its new form now (`docs/connectors.md` gives each
-form: session settings, the remote connector in your own Claude Code, and
-a claude.ai connector, `mcp__claude_ai_<server>__<tool>`)."*
-
-The note's MCP sentence, from "Next release", ships only if the MCP
-trial's Part A has passed (decision 8); otherwise R1's note ends at "keeps
-working".
+names; every `aether` name you already use keeps working."* The MCP server
+and tool names do not change (decision 8), so no note asks for new rules.
 
 ### R2: switches that need R1 in every program that reads them
 
-`sudo cloudfield-server migrate-names` for existing servers; MCP server and
-tools; git remote, user and edge host; claim and join links; desktop app;
+`sudo cloudfield-server migrate-names` for existing servers; git remote,
+user and edge host; claim and join links; desktop app;
 ssh config files; sync daemon; Windows install folder; fallback author; VM
 units; edge docs, Compose example and opt-in host moves.
 
 Release note: *"Run `sudo cloudfield-server migrate-names` to move an
-existing server to the Cloudfield names; agents now see the `cloudfield` MCP
-server; your clone's `aether` remote becomes `cloudfield` the next time
-Cloudfield pulls or pushes. Before you update, save each deny or ask rule
-on a Cloudfield tool again beside it in its new form, or that tool can run
-unprompted: in a session's settings, `mcp__aether__aether_<tool>` gets
-`mcp__cloudfield__<tool>`; in your own Claude Code, where you added the
-remote connector as `<name>` (`aether` in our docs), `mcp__<name>__aether_<tool>`
-gets `mcp__<name>__<tool>`; for a claude.ai connector named `<server>`,
-`mcp__claude_ai_<server>__aether_<tool>` gets
-`mcp__claude_ai_<server>__<tool>`."*
+existing server to the Cloudfield names; your clone's `aether` remote
+becomes `cloudfield` the next time Cloudfield pulls or pushes."*
 
 ### R3: emitters whose readers must already be in a stable on every laptop
 
@@ -416,10 +401,10 @@ plan; rounds 2 and 3 reviewed only the fixes, and found nothing outside these
 two except the wording of "What this overturns". The fixes after round 3 are
 not reviewed.
 
-What the owner can approve now: the direction and the names of both (the
-Server host rows and the MCP row of the table, decisions 2 and 8). What he should not take as settled: the exact steps of
-either, in "The detail". The first pull request of each is a trial. Both
-trials are designed down to commands, cases and expected results in
+The owner approved the direction and the names of (i) (the Server host
+rows, decision 2); its exact steps, in "The detail", are not settled, and
+its first pull request is the trial. (ii) was settled without its trial:
+decision 8 keeps the MCP names. Both trials are designed down to commands, cases and expected results in
 [research/2026-12-03-names-under-the-hood/trials/](../../research/2026-12-03-names-under-the-hood/trials/README.md):
 [01-systemd-harness.md](../../research/2026-12-03-names-under-the-hood/trials/01-systemd-harness.md)
 for (i) and
@@ -446,13 +431,10 @@ for (ii). Neither has run.
   12, which carry 249 and 252, are older (not checked; the trial records
   `uname -r`).
 - **(ii) A scripted check on a test server, in two parts**, with a real
-  Enhanced Claude Code session and a ChatGPT and a Claude connector. The
-  script is written in MCP PR 2, and Part A runs from that branch before
-  PR 2 merges and before PRs 3 to 5 are built. Part A runs on
-  `v0.11.0-nightly.5`, because Always allow is not in `v0.10.0`; the cases
-  marked "also v0.10.0" are run on the stable release too. Part B needs
-  the new names served, so it runs on an unmerged branch build of PRs 2 to
-  5 on the test server, before any of PRs 3 to 5 merges. It must answer:
+  Enhanced Claude Code session and a ChatGPT and a Claude connector,
+  designed for MCP PR 2: Part A on today's names, on `v0.11.0-nightly.5`
+  (Always allow is not in `v0.10.0`), Part B on a branch build of MCP PRs 2
+  to 5 serving the new names. It was to answer:
   does Claude Code apply a `permissions.deny` on an MCP tool in
   `bypassPermissions` (documented yes, to be checked by case A2), and an ask
   rule; which forms match (`mcp__<server>`,
@@ -464,38 +446,38 @@ for (ii). Neither has run.
   answer writes, and where; how ChatGPT and Claude key Always allow and a
   per-tool off switch, whether they cache `tools/list`, whether bare tool
   names collide across connectors; how Codex and opencode store a per-tool
-  deny. If the answers show that deny rules cannot be protected, decision 8
-  turns to keeping the names (its option (e)). While the owner's answer on
-  hand-added twins is open (decision 8, **Decided**), a case whose
-  protection depends on a twin a person adds by hand does not pass.
+  deny.
 
-  The twin-rule paragraph of MCP PR 2 (`docs/connectors.md`,
-  `docs/mcp-bridge.md`) and the MCP sentence of R1's release note ship only
-  after Part A passes, so no person is told to add new-name rules for names
-  the owner has not taken. If the names stay (e): PRs 3 to 5 are not built;
-  PR 2 does not merge, and its script and Part A's results stay with the
-  trial; PR 1 is not built, or, if it has merged, stays, as it only reads
-  names nothing serves. If Part B turns decision 8 to (e) after R1 carried
-  the sentence, the paragraph is removed and the next release note says the
-  names stay; the twins people added are harmless (case A11).
+  Settled on 2026-12-03 without the run (decision 8): a rule that stays
+  protected only once a person adds its twin by hand is not protected. The
+  remote connector in a person's own Claude Code, a claude.ai connector,
+  and Codex and Gemini rules in sessions (trial cases B14, B18, B20) could
+  be kept only that way, so the names stay, MCP PRs 1 to 5 are not built,
+  and Part B is not run. No docs paragraph or release note asks anyone to
+  add new-name rules. The cases that need no sign-in, A0.1 and A0.2, are
+  still run on a test server, as evidence.
 
-Neither adds a pull request: the harness is server-host PR 4, the script is
-part of MCP PR 2.
+  Pending: the results of A0.1 and A0.2, added here by a later pull request
+  that holds the trial results.
+
+Neither adds a pull request to the build: the harness is server-host PR 4,
+and the MCP trial's results come in that later pull request.
 
 ## Size: full B or B-core
 
-**Full B** is the table: 107 pull requests over R1, R2, R3 and the outside
+**Full B** is the table: 102 pull requests over R1, R2, R3 and the outside
 steps. After it, the old names a person can still meet are the ones marked
 *leave* or *alias and stop*, each with its reason, plus old links and
 aliases kept so nothing breaks.
 
-**B-core** (rows marked *yes*, 42 pull requests: R1 32, R2 8, R3 2) is the
+**B-core** (rows marked *yes*, 37 pull requests: R1 30, R2 5, R3 2) is the
 names an operator or member meets every day: the server unit, journal, data
 and config paths, the binaries in `ps` and `ls`; the CLI file and its help;
 the ssh host and config; the in-session command, `/run` and `/opt` paths,
 container names; the session images; the update text; the edge command and
-settings; the MCP server and tools; the git remote, committer, subject prefix
-and refusal prefix; the whole copy sweep; and the switch gate.
+settings; the git remote, committer, subject prefix and refusal prefix; the
+whole copy sweep; and the switch gate. The MCP server and tools, also met
+every day, stay `aether` (decision 8).
 
 B-core leaves 52 class a records advised *rename* (70 counting those left or
 aliased) that a person can still meet, less often:
@@ -506,17 +488,17 @@ mounts), hook and plugin names, `/home/aether` and `~/.aether`, the
 `/aether-cache` path, broker units, signing key titles, checkout keys, the
 edge's host layout, image and metrics, and the contributor names. That does
 **not** meet "no old name a person meets"; it meets "no old name a person
-meets every day". Each of those can follow later at the cost in the table,
-because B-core's rows do not depend on them.
+meets every day" except the MCP names. Each of those can follow later at
+the cost in the table, because B-core's rows do not depend on them.
 
 **Chosen** (decision 1): B-core first, with the Android id added (decision
-9): 46 pull requests, R1 36, R2 8, R3 2. The Android id is then no longer
+9): 41 pull requests, R1 34, R2 5, R3 2. The Android id is then no longer
 among the names left for later.
 
 ## Decisions that are the owner's
 
 1. **Size.** (a) Full B, 107 PRs; (b) B-core, 42 PRs, 52 renames left for
-   later. Pick: (a), it is what "Aether is no longer used anywhere" asks.
+   later (as offered; decision 8 has since made them 102 and 37). Pick: (a), it is what "Aether is no longer used anywhere" asks.
    **Decided:** (b), B-core first; the other rows follow at the owner's
    word, and nothing in core may make them harder.
 2. **How existing servers move.** (a) the operator runs
@@ -624,24 +606,27 @@ among the names left for later.
    trial"). Keeping (e) is the better call if the trial shows deny rules
    cannot be protected.
    **Decided:** (a) only if the scripted trial shows that saved deny and ask
-   rules stay protected; else (e), the names stay as they are.
-   **Open, with the owner:** does a held rename with an instruction to add
-   twins count as protected? Until the answer the plan reads it strictly: a
-   rule that stays protected only once a person adds its twin by hand is
-   not protected, and a trial case that depends on such a twin does not
-   pass. Under this reading the remote-connector cases (trial cases B14 and
-   B18) cannot pass on paper, because the server never learns the name a
-   person registered the connector under, nor can Codex and Gemini rules in
-   sessions (B20). Strict answer: decision 8 turns to (e), and MCP PRs 1 to
-   5 follow "If the names stay (e)" under "Two migrations that need a
-   trial": PRs 3 to 5 are not built, PR 2 does not merge, PR 1 is not built
-   or, if merged, stays. The plan does not treat the in-session server
-   separately; renaming it alone, whose Claude rules in the files PR 5
-   reads are held with no action by a person, while the connector keeps its
-   names, is only an option, not offered by decision 8, and would need a new
-   owner decision. Lenient answer: the plan as written; the twins are a
-   by-hand step in R1's docs and both release notes, and the trial decides
-   the rest.
+   rules stay protected; else (e), the names stay as they are. Then, on
+   2026-12-03, what "protected" means: strictly. A rule that keeps working
+   only after a person adds its twin by hand is not protected: the day the
+   name changes, a saved deny or ask rule stops matching and nothing tells
+   the person, which weakens a safety check for other people; decision 8
+   rules that out. Rules for the remote connector in a person's own Claude
+   Code and for a claude.ai connector (trial cases B14, B18), whose
+   registered name the server never learns, and Codex and Gemini rules in
+   sessions (B20) can be kept only that way. So decision 8 is (e): the MCP
+   server and tools stay `aether`, MCP pull requests 1 to 5 are not built,
+   and the rest of B-core goes ahead as planned. Renaming only the
+   in-session server while the connector keeps its names is not built
+   either: two names for one server is worse than one old name. The trial's
+   cases that need no sign-in (A0.1, A0.2) still run; pending: their
+   results, added to "Two migrations that need a trial" by a later pull
+   request that holds the trial results.
+
+   A later rename would need clients that match a permission rule on an
+   alias the server declares, so that a saved rule on the old name still
+   matches the new one; MCP has no alias field today (`Tool`, go-sdk v1.7.0,
+   `mcp/protocol.go:1898`). This plan has no code for it.
 9. **Android id.** (a) `ai.cloudfield.android` before the first Play upload:
    each sideloaded phone installs the new app and signs in once; the old
    app shows a move banner and stops at the floor (4 PRs); each app updates
@@ -719,7 +704,8 @@ among the names left for later.
   file, `aether.exe.old` and `OriginalFilename`; `Aether-Edge-Browser`;
   `/var/lib/aether-edge` inside the edge container; omp's managed
   `aether.ts`; `refs/aether/*` and the temp names the uninstall line
-  removes; the dashboard storage keys. Named beside the new name for good:
+  removes; the dashboard storage keys; the MCP server `aether` and its
+  `aether_*` tools (decision 8). Named beside the new name for good:
   `.aether-profile-ignore`. Reasons in the table.
 - Old names kept working on purpose, with no end date unless a decision
   above sets one: every link (`/var/lib/aether`, `/etc/aether`,
@@ -761,17 +747,10 @@ Each could change a decision above; each says how it is found out.
 - **Windows junctions**: what `filepath.EvalSymlinks` and `os.Executable`
   return through a junction. Found by a test in the `windows-install`
   workflow. Decision 12.
-- **Connector clients**: how ChatGPT and Claude key "Always allow" and a
-  per-tool off switch (if by name, a tool switched off comes back), whether
-  they cache `tools/list`, whether bare tool names collide across
-  connectors, and what the Claude Code and Codex adapters write for
-  `allow_always`. Found with a connector added on a test server before and
-  after the switch. Decision 8.
-- **Deny rules outside Claude's settings files**: how Codex and opencode
-  store a per-tool deny for an MCP server, and whether a managed settings
-  file in a member's image denies an `mcp__aether` tool. Found by reading
-  each tool's permission documentation in connectors PR 5; until then the
-  R2 release note asks people to copy such rules by hand. Decision 8.
+- **Connector clients and rules outside Claude's settings files**: how
+  ChatGPT and Claude key "Always allow" and a per-tool off switch, and how
+  Codex and opencode store a per-tool deny. These no longer decide
+  anything: decision 8 keeps the MCP names.
 - **Disable lists of Gemini and Copilot**: whether the server can read a
   member's `hooksConfig.disabled` reliably enough to carry an
   `aether-inbox` disable to `cloudfield-inbox`, and whether Copilot has a
@@ -805,19 +784,18 @@ Each could change a decision above; each says how it is found out.
   run (they lack `cloudfield-internal`). Count with `docker ps` and
   `docker inspect` on a server, as `design/sessions.md` shows.
 
-Documented, to be confirmed by the MCP trial:
+Documented, and no longer checked, because decision 8 keeps the names and
+the trial cases that would check them (A2, A9, A15) need a sign-in:
 
 - **Deny rules in `bypassPermissions`.** Claude Code's permission-modes
   documentation says deny rules block in every mode, `bypassPermissions`
-  included; the protection in decision 8 rests on it. To be checked by
-  trial case A2. Decision 8.
+  included.
 - **Ask rules under Always allow.** An ask rule still prompts in
   `bypassPermissions`, and Always allow answers that prompt with allow
   (`internal/scheduler/auto_allow.go:25-73`), so an ask rule stops nothing
-  there, before or after the rename. Trial case A9. Decision 8.
+  there.
 - **A third rule form.** Claude Code names a claude.ai connector's tools
-  `mcp__claude_ai_<server>__<tool>`; the exact `<server>` text for a
-  connector named Cloudfield is found by trial case A15. Decision 8.
+  `mcp__claude_ai_<server>__<tool>`.
 
 Settled by the reviews, so no longer open:
 
@@ -829,10 +807,6 @@ Settled by the reviews, so no longer open:
 - **How a VM session gets its MCP bridge binary.** A `MountServerBinary`
   mount becomes the helper volume at the mount's own target path
   (`internal/runtime/vm/share.go:76-78`), so a new path reaches VMs too.
-  VM sessions still keep the old MCP names in R2: the marker is read from a
-  Docker container's environment, and carrying it in the VM record is not
-  in this plan's pull requests. So connectors PR 5 gives every VM session
-  the leave-out list a held session gets.
 
 # The detail
 
@@ -2155,7 +2129,7 @@ Shared facts for every subsection, stated once:
 **What breaks.** An agent that types `cloudfield-internal` meets one new approval prompt where only `Bash(aether-internal:*)` was allowed. A hook copied from the new `hook file` output fails in a container made before `v0.8.7-beta.15`. Not rewriting hook copies in homes is deliberate: it would edit members' agent settings and make every Codex user re-trust the hooks (`internal/coordcli/hook_install.go:199`).
 **Tests.** `internal/coordhooks/guide_test.go` keeps `old-name.golden`; add a VM case to the `containerCLI` tests; base tests.
 **Cost and risk.** 2 PRs: (1) per-container text including VM sessions; (2) execs and `hook file`. Low: the old path never goes away.
-**Moves with.** The gate's per-container choice; hooks and plugins below; the connectors group's MCP marker `CLOUDFIELD_MCP_SERVER=cloudfield` is a separate marker on purpose (R2).
+**Moves with.** The gate's per-container choice; hooks and plugins below. The MCP names do not move (decision 8).
 **Release note.** Agents in new sessions are told `cloudfield-internal`; `aether-internal` keeps working everywhere.
 
 ### `/opt/aether/aether-server mcp` -> `/opt/cloudfield/cloudfield-server`
@@ -2416,7 +2390,7 @@ Members: `CONFIG_LOCALVERSION="-aether"` (`images/kernel/config-x86_64:6`), `KBU
 
 ### Owned by other groups
 
-`aether.slice` (server host, owner decision 4); system user `aether-omp` (server host, `migrate-names`); signing key file and title (git); label `aether.test` and `--- AETHER ATTACHMENTS ---` (source); MCP server name and tools (connectors); `ghcr.io/3xdevops/aether-standard`, `aether-browser` (releases); SSH subsystems and banner (edge, left).
+`aether.slice` (server host, owner decision 4); system user `aether-omp` (server host, `migrate-names`); signing key file and title (git); label `aether.test` and `--- AETHER ATTACHMENTS ---` (source); MCP server name and tools (connectors; they stay, decision 8); `ghcr.io/3xdevops/aether-standard`, `aether-browser` (releases); SSH subsystems and banner (edge, left).
 
 ### Stays: only programs read these
 
@@ -3336,18 +3310,18 @@ counted. `scripts/public-audit.sh` checks `Aether` only in docs and templates
 Today an agent in a session calls `mcp__aether__aether_report`, Codex titles
 the call `mcp.aether.aether_report`, ChatGPT and Claude list `aether_*` tools
 under the Cloudfield connector, and `docs/connectors.md:335` tells a person to
-`claude mcp add ... aether`. After R2 new sessions and connector lists show
-the MCP server `cloudfield` with unprefixed tools (`mcp__cloudfield__report`,
-`launch_session`); old names still work in calls and in sessions started
-before, and a session whose saved Claude deny or ask rules name the old
-tools keeps the old names (PR 5). The ChatGPT listing package stops saying `aether` before it is
+`claude mcp add ... aether`. These stay: decision 8 keeps the MCP server
+`aether` and its `aether_*` tools, so none of the five pull requests below
+is built. The ChatGPT listing package stops saying `aether` before it is
 submitted.
 
 Every file:line below was read on `main` at `204dfacdd`.
 
-### MCP server `aether`, tools `aether_*`, `claude mcp add ... aether` -> server `cloudfield`, tools unprefixed
+### MCP server `aether`, tools `aether_*`, `claude mcp add ... aether`: not renamed
 
-Owner decision 8 (scheme) is the choice; pick (a). B-core.
+Decided (decision 8, 2026-12-03): (e), the names stay. What follows is the
+rename as designed, kept as the record of what it would take and why it
+was not built; it is not scheduled, and no release ships any of it.
 
 **What the name is.** Two literals make the prefix an agent shows. The ACP
 config name `Name: "aether"` (`internal/scheduler/acp_driver.go:635` for
@@ -3529,9 +3503,9 @@ middleware (`AddReceivingMiddleware`, `mcp/server.go:1770`) rewrites it first.
    (`internal/connector/token.go:98-103`), so the hold would end silently at
    the next Reconnect or when a refresh token lapses after 30 days unused
    (`token.go:130`). For all of these, R1's docs and both release notes
-   give the manual step, which under the strict reading of decision 8 (open
-   with the owner) does not count as protection. Cloudfield never edits
-   these files.
+   give the manual step, which under decision 8's strict reading does not
+   count as protection; this is why the rename is not built. Cloudfield
+   never edits these files.
 6. Old names stop being written to new containers in R2; containers created
    before keep them for as long as each lives. They are never stopped being
    read: transcripts keep `mcp__aether__aether_*` and the alias table costs
@@ -3570,7 +3544,8 @@ turn because the container's `CLAUDE_CODE_TERMINAL_MCP_TOOLS` names
 are written together at container creation, so a container is wholly old or
 wholly new. A failed update is the trial's rollback. Nothing to finish.
 
-**By hand.**
+**By hand.** Nothing, as the names stay. Under the rename that is not
+built:
 
 - Server operator: nothing.
 - Claude Code users of the connector, optional:
@@ -3605,7 +3580,8 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
 - ChatGPT and Claude users: nothing required; a write tool may ask for
   approval again (not known).
 
-**What breaks.**
+**What breaks.** Nothing, as the names stay. Under the rename that is not
+built:
 
 | Hard-coded | Result | Alias covers it |
 | --- | --- | --- |
@@ -3613,8 +3589,8 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
 | Deny or ask rule in a file PR 5 reads that matches a tool's old name and no rule matches its new one (`mcp__aether…`, or a glob such as `mcp__*__aether_send`) | the session keeps the old names, with a timeline line | held, not aliased |
 | Deny on `mcp__cloudfield…` with no old twin, in a session held by another rule or a micro VM session created after the update | the bridge leaves that tool out; an ask rule is only named in the timeline line | deny: yes; ask: no |
 | Deny on `mcp__cloudfield…` with no old twin, in a session whose container or VM was created before the update | its older bridge cannot leave the tool out; the deny matches nothing and the tool runs; the R2 release note says to keep the old rule until those sessions end | no |
-| Connector rule `mcp__aether__aether_<tool>` in a person's own Claude Code (connector added as `aether`) | the tool is now `mcp__aether__<tool>`; the deny stops matching and a server-wide allow `mcp__aether` lets it run unprompted, unless the person added the twin | no; a hand-added twin fails the strict reading of decision 8 (open) |
-| Deny or ask rule on `mcp__aether…` elsewhere (image managed settings, Codex, opencode) | stops denying, silently; with `bypassPermissions` or Always allow the tool runs; the release note asks for the manual step before R2 | no; a hand-added twin fails the strict reading of decision 8 (open) |
+| Connector rule `mcp__aether__aether_<tool>` in a person's own Claude Code (connector added as `aether`) | the tool is now `mcp__aether__<tool>`; the deny stops matching and a server-wide allow `mcp__aether` lets it run unprompted, unless the person added the twin | no; a hand-added twin fails decision 8's strict reading |
+| Deny or ask rule on `mcp__aether…` elsewhere (image managed settings, Codex, opencode) | stops denying, silently; with `bypassPermissions` or Always allow the tool runs; the release note asks for the manual step before R2 | no; a hand-added twin fails decision 8's strict reading |
 | "call aether_report" in CLAUDE.md or a prompt | tool not in the list; agent uses `report` or the CLI | no (clients refuse unlisted names) |
 | Script calling `tools/call` with an old name | works | yes |
 | Registered ChatGPT or Claude connector | works (same URL); a cached list calls old names | yes |
@@ -3664,12 +3640,11 @@ wholly new. A failed update is the trial's rollback. Nothing to finish.
   `internal/assistant/eval/testdata/scenarios.json`.
 - By the owner, once, on a test server: a ChatGPT and a Claude connector added
   before R2 and used after it (list refresh, a call by old name, approval
-  prompts). This is the connector part of the trial PR 2's script runs
-  (Part A before PRs 3 to 5 are built, Part B on their branch build before
-  they merge) ("Two migrations that need a trial", first
-  page).
+  prompts). This was the connector part of the trial; it is not run, as
+  decision 8 settled without it ("Two migrations that need a trial").
 
-**Cost and risk.** 5 PRs, **high** (raised from medium by review 02): nothing
+**Cost and risk.** 0 PRs: not built. The rename would have cost 5 PRs,
+**high** (raised from medium by review 02): nothing
 stored moves, but other people's agent settings do not follow. An allow rule
 that no longer matches costs a repeated prompt; a deny rule that no longer
 matches lets the tool run with no prompt at all. PR 5 holds the old names
@@ -3678,8 +3653,10 @@ the new name; a rule elsewhere, including every rule for the remote
 connector in a person's own Claude Code, depends on the manual step before
 R2.
 
+The five pull requests, none of them built (decision 8):
+
 1. `feat(dashboard)`: read both server names, tool schemes and reminder leads (R1).
-2. `feat(server)`: names table, per-container marker choice, both leads, call alias, the deny-rule twin paragraph in `docs/connectors.md` and `docs/mcp-bridge.md` (only if the trial's Part A passed), and the script of the trial on the first page, whose Part A is run by hand on a test server from this branch before it merges (R1; if the names stay, it does not merge, see the first page).
+2. `feat(server)`: names table, per-container marker choice, both leads, call alias, the deny-rule twin paragraph in `docs/connectors.md` and `docs/mcp-bridge.md`, and the script of the trial on the first page (R1).
 3. `feat(connector)`: new tool names in ops, connector, assistant, `ServerName`, evals, connector docs, `claude mcp add ... cloudfield` (R2).
 4. `feat(scheduler)`: marker behind the gate, bridge names, ACP name, environment value, coordhooks text, schema step, `docs/mcp-bridge.md`, `docs/harnesses.md`, `docs/coordination.md` (R2).
 5. `fix(scheduler)`: keep the aether MCP names for a session whose saved deny or ask rules name them, and leave out a tool that such a session or a micro VM session denies only under the new name (R2, merged before PR 4).
@@ -3698,33 +3675,15 @@ change fails the test, and it reads twice. (c) `cf_*`: 14630, but refused by
 decision 2 of `docs/plans/2026-11-15-cloudfield-rename.md`; reads as
 Cloudflare. (d) both lists: about 70 tools in about 29600 bytes, fails the
 40-tool and 15000-byte limits. Keeping `aether` (decision 8 (e)): no work
-and no re-approval, but the owner asked for no old name a person meets; it
-becomes the pick if the trial shows deny rules cannot be protected.
+and no re-approval, but people keep meeting `aether`; decided, because the
+rename cannot keep saved deny rules protected without a step by hand.
 
-**Listings.** Submit the Claude and ChatGPT listings only after R2 (decision
-8): a published listing's tool change needs re-review
-(`docs/plans/2026-11-15-cloudfield-rename.md`, "Resubmitting the listings").
+**Listings.** The MCP names do not change, so the Claude and ChatGPT
+listings wait for no MCP release; a published listing's tool change would
+need re-review (`docs/plans/2026-11-15-cloudfield-rename.md`,
+"Resubmitting the listings").
 
-**Release note (R2).** "Cloudfield's MCP server is now `cloudfield` and its
-tools drop the `aether_` prefix (`mcp__cloudfield__report`); sessions started
-before keep the old names, and old names still work in calls. Before you
-update, add a twin beside every deny or ask rule on a Cloudfield tool. In
-session settings, `mcp__aether__aether_<tool>` gets
-`mcp__cloudfield__<tool>` and `mcp__aether` gets `mcp__cloudfield`.
-In your own Claude Code, where you added the remote connector as `aether`,
-`mcp__aether__aether_<tool>` gets `mcp__aether__<tool>`; under another
-name, `mcp__<name>__aether_<tool>` gets `mcp__<name>__<tool>`; for a
-claude.ai connector named `<server>`, `mcp__claude_ai_<server>__aether_<tool>`
-gets `mcp__claude_ai_<server>__<tool>`. Cloudfield
-keeps the old names for a session whose `~/.claude/settings.json` or project
-`.claude/settings*.json` holds an old rule without its twin, and leaves out
-a tool such a session, or a micro VM session, denies only under its new
-name. Keep each old rule until the sessions started before the update have
-ended: they keep the old names and cannot leave a tool out. Cloudfield
-cannot see a rule in an image's managed settings, in Codex or opencode, or
-for the connector in your own Claude Code; without its twin that tool runs
-unprompted.
-Allow rules must be saved again."
+**Release note.** None; the names stay.
 
 ### Listing packages `aether`, `aether-demo` -> `cloudfield`, `cloudfield-demo`
 
@@ -3816,32 +3775,14 @@ relaunches (`internal/ops/act.go:41`).
 
 ### Not known
 
-- How ChatGPT and Claude key "Always allow" (`docs/connectors.md:1078-1080`)
-  and a per-tool off switch (if by name, a tool someone switched off comes
-  back after R2, the connector counterpart of a lost deny rule), whether they cache `tools/list` and when they refresh, whether they show
-  `serverInfo.name`, and whether bare names (`answer`, `watch`) collide
-  across connectors. Found with a connector added on a test server before R2
-  and used after it. Decision 8.
-- What the Claude Code and Codex ACP adapters write for `allow_always`, and
-  where. Read the adapters' source, or answer one in a test session and run
-  `grep -rn mcp__aether__ ~/.claude .claude`.
+- What the rename left open (how ChatGPT and Claude key "Always allow" and
+  a per-tool off switch, whether they cache `tools/list`, what the adapters
+  write for `allow_always`, whether an adapter starts the bridge with the
+  container's environment, how Codex and opencode store a per-tool deny)
+  no longer decides anything: decision 8 keeps the names.
 - Settled by review 03: a VM's guest gets the bridge as the helper volume at
   the mount's own target path (`internal/runtime/vm/share.go:76-78`), so a new
-  path reaches VMs. VM sessions still keep the old MCP names, as they keep the
-  old CLI name (`internal/scheduler/coordination.go:321-342`), because the
-  marker is read from a Docker container's environment; PR 5 gives them the
-  leave-out list.
-- Whether an agent's adapter starts the bridge with the container's
-  environment. The code does not show it (the ACP config carries a command,
-  arguments and one variable, `acp_driver.go:634-636`), so PR 5 passes the
-  leave-out list as an argument. Found by the trial on the first page.
-- Documented, to be confirmed by trial case A2: Claude Code applies
-  `permissions.deny` in `bypassPermissions` mode; its permission-modes
-  documentation says deny rules block in every mode, `bypassPermissions`
-  included. PR 5 rests on it (if it did not hold, today's rules deny nothing
-  either). Not known: how Codex and opencode store a per-tool deny for an
-  MCP server; read each tool's permission documentation (trial cases A18
-  and A19).
+  path reaches VMs.
 - Whether ChatGPT users see the `mcp.json` server key, and whether an Aether
   plugin already exists in the OpenAI portal. The owner checks the portal
   (decision 18).

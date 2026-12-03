@@ -6,6 +6,8 @@ trial before their steps are approved", item (ii); decision 8; "Connectors and
 MCP names", step 5) requires on a test server before MCP PRs 3 to 5 are built.
 It answers the questions that reviews 02 (finding 1), 04 (findings 3, 4) and
 05 (finding 2) raised and that `reviews/RESPONSE.md` left to a run.
+On 2026-12-03 decision 8 was settled by section 1, answer 4: the names stay,
+and only the cases that need no sign-in, A0.1 and A0.2, are still run.
 
 - **Part A** runs on a released build with no new code. It answers every
   question that today's names, `mcp__aether__aether_*`, can answer.
@@ -61,15 +63,16 @@ Any one of these:
    This turns only the connector half; keeping the connector's names while
    renaming the session names is not an option decision 8 offers and needs a
    new owner decision.
-4. Strict reading of decision 8, open with the owner (plan, decision 8,
+4. Decided on 2026-12-03, strict reading of decision 8 (plan, decision 8,
    **Decided**): a case whose protection depends on a twin rule a person
    adds by hand does not pass. Those are B14 and B18 (the remote connector
    in a person's own Claude Code, and a claude.ai connector in Claude
    Code), which cannot pass on paper because the server never learns the
    name a person registered the connector under, and B20 (Codex and Gemini
-   rules in sessions). If the owner answers that a held rename with an
-   instruction to add twins counts as protected, this answer is dropped and
-   those cases are checked as listed.
+   rules in sessions). So decision 8 is (e): the names stay, MCP PRs 1 to 5
+   are not built, and Part B is not run. The cases that need no sign-in,
+   A0.1 and A0.2 (section 4, "Without any sign-in"), are still run on
+   Part A's build, and their results go into the plan as the evidence.
 
 A Q1 "no" (deny is not applied in `bypassPermissions`) does **not** turn to
 (e): today's deny rules then protect nothing, the rename loses no protection,
@@ -636,9 +639,9 @@ Decision, in plain words:
   Claude Code, Codex and opencode (Q9); A14 matches the twin forms; and Part
   B's B2 to B13, B2b included, behave as listed, and B16 and B17 show the
   clients keep per-tool settings across the switch or name the change to the
-  person. While the owner's answer on hand-added twins is open, B14, B18 and
-  B20 do not pass (section 1, answer 4), so the protection cannot be found
-  to work.
+  person. B14, B18 and B20 do not pass under the strict reading decided on
+  2026-12-03 (section 1, answer 4), so the protection cannot be found to
+  work.
 - **Works with changes**, each change named by its cause:
   - A9 approves an ask-rule call under Always allow: say in decision 8 and
     the release note that ask rules do not stop a tool under Always allow;
@@ -660,7 +663,8 @@ Decision, in plain words:
   - B16 or B17 show a switched-off tool back on: a release note line and a
     by-hand step before R2, if the owner accepts that (else see below).
 - **Keep the names (decision 8 (e))**: any answer listed in section 1,
-  "Answers that turn decision 8 to (e)", answer 4 included while it holds.
+  "Answers that turn decision 8 to (e)". Answer 4 holds, so this is the
+  result: the names stay, and only A0.1 and A0.2 are run, as evidence.
 
 ## 8. What a person does by hand, and how long
 
