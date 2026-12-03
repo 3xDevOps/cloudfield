@@ -7,7 +7,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
@@ -82,6 +81,7 @@ func TestReservationsNobodyFinishesExpire(t *testing.T) {
 	if err := a.spend("run-a", spent); err != nil {
 		t.Fatal(err)
 	}
+	a.created("run-a")
 	for _, run := range []string{"run-b", "run-c", "run-d"} {
 		if _, _, err := a.admit(run); err != nil {
 			t.Fatal(err)
@@ -100,6 +100,56 @@ func TestReservationsNobodyFinishesExpire(t *testing.T) {
 	c.now = c.now.Add(startHold)
 	if _, _, err := a.admit("run-h"); err != nil {
 		t.Errorf("admit after a start nobody booted = %v", err)
+	}
+}
+
+func TestACreateHoldsItsRoomForAsLongAsItRuns(t *testing.T) {
+	a, c := newTestAdmission(roomy)
+	spent, _, _ := a.admit("run-a")
+	if err := a.spend("run-a", spent); err != nil {
+		t.Fatal(err)
+	}
+	c.now = c.now.Add(time.Hour)
+	for _, run := range []string{"run-b", "run-c", "run-d"} {
+		if _, _, err := a.admit(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := a.admit("run-e"); err == nil {
+		t.Fatal("a create still running gave its room away")
+	}
+	a.created("run-a")
+	c.now = c.now.Add(startHold + time.Second)
+	if _, _, err := a.admit("run-e"); err != nil {
+		t.Errorf("admit after the made VM's start hold = %v", err)
+	}
+}
+
+func TestReleaseGivesBackARunsUnspentRoomToo(t *testing.T) {
+	a, _ := newTestAdmission(roomy)
+	for _, run := range []string{"run-a", "run-b", "run-c", "run-d"} {
+		if _, _, err := a.admit(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.release("run-a")
+	if _, _, err := a.admit("run-e"); err != nil {
+		t.Errorf("admit after run-a's destroy = %v", err)
+	}
+}
+
+func TestAdmitMeasuresUnderItsLock(t *testing.T) {
+	var a *admission
+	unlocked := false
+	a = newAdmission(func() scheduler.MachineStatus {
+		if a.mu.TryLock() {
+			unlocked = true
+			a.mu.Unlock()
+		}
+		return roomy
+	}, time.Now)
+	if _, _, err := a.admit("run-a"); err != nil || unlocked {
+		t.Errorf("admit = %v; measured without the lock: %v", err, unlocked)
 	}
 }
 
@@ -138,6 +188,24 @@ func TestACreateWithoutAReservationIsRefused(t *testing.T) {
 	}
 }
 
+func TestACreateForASessionWithAVMKeepsItsRoom(t *testing.T) {
+	f := newFixture(t)
+	const run = "run-p0000000000"
+	f.call(run, "create", hostSpec(run))
+	if r := f.call(run, "create", hostSpec(run)); r.GetStatus() != hostcall.StatusFailed || !strings.Contains(r.GetError(), "already has a VM") {
+		t.Fatalf("second create = %v", r)
+	}
+	// Held: the VM's start and the second create's unspent admit.
+	for _, other := range []string{"run-p0000000001", "run-p0000000002"} {
+		if r := f.send(&hostpb.CallRequest{RunId: other, Op: "admit"}); r.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("admit %s = %v", other, r)
+		}
+	}
+	if r := f.send(&hostpb.CallRequest{RunId: "run-p0000000003", Op: "admit"}); r.GetStatus() != hostcall.StatusRefused {
+		t.Errorf("a refused second create gave the VM's room away: %v", r)
+	}
+}
+
 func TestTheServiceGivesRoomBackWhenAStartEnds(t *testing.T) {
 	for _, end := range []string{"boot", "end", "destroy", "failed create"} {
 		t.Run(end, func(t *testing.T) {
@@ -156,8 +224,7 @@ func TestTheServiceGivesRoomBackWhenAStartEnds(t *testing.T) {
 				t.Fatalf("a fifth start was admitted while four hold room: %v", r)
 			}
 			if end == "failed create" {
-				// A VM already there makes the engine refuse the create.
-				f.engine.vms[runs[0]] = &vm.VM{Key: runs[0]}
+				f.engine.halfMake = true
 				f.send(&hostpb.CallRequest{RunId: runs[0], Op: "create", Spec: hostSpec(runs[0]), Reservation: first.GetReservation()})
 			} else {
 				f.call(runs[0], end, nil)

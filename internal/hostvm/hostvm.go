@@ -208,24 +208,26 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 			return refusal{fmt.Errorf("the egress list is for session %q generation %d, not this create's %q generation %d",
 				list.GetRunId(), list.GetGeneration(), run, req.GetGeneration())}
 		}
+		// A VM that exists keeps its generation, its list and the room its
+		// own create spent: this create is refused before it spends any.
+		if _, err = s.engine.State(ctx, run); err == nil {
+			return fmt.Errorf("session %s already has a VM on this machine", run)
+		} else if !errors.Is(err, runtime.ErrNotFound) {
+			return err
+		}
 		if err = s.admit.spend(run, req.GetReservation()); err != nil {
 			return refusal{err}
 		}
-		// A VM that exists keeps its generation and its list: this create
-		// is refused. Otherwise the generation is recorded first, so a VM
-		// the agent stops in the middle of making is still named by the
-		// create that made it.
-		if _, err = s.engine.State(ctx, run); err == nil {
-			err = fmt.Errorf("session %s already has a VM on this machine", run)
-		} else if errors.Is(err, runtime.ErrNotFound) {
-			if err = s.gens.set(run, req.GetGeneration()); err == nil {
-				err = s.engine.Create(ctx, spec)
-			}
+		// The generation is recorded first, so a VM the agent stops in the
+		// middle of making is still named by the create that made it.
+		if err = s.gens.set(run, req.GetGeneration()); err == nil {
+			err = s.engine.Create(ctx, spec)
 		}
 		if err != nil {
 			s.admit.release(run)
 			return err
 		}
+		s.admit.created(run)
 		if list != nil {
 			_, err = s.egress.Set(list)
 		}

@@ -11,8 +11,8 @@ import (
 )
 
 // reservationTTL is how long an admission holds room for the create that
-// spends it; startHold how much longer a spent one holds it for a boot
-// that is never asked for.
+// spends it; startHold how long a made VM holds it for a boot that is never
+// asked for. A create holds it for as long as it runs.
 const (
 	reservationTTL = 2 * time.Minute
 	startHold      = 10 * time.Minute
@@ -21,7 +21,7 @@ const (
 // admission is the host's own: the machine as the scheduler measures it,
 // less what admitted starts have yet to take. A reservation holds room
 // from admit until its run's boot ends, the run's VM is destroyed or
-// ended, or it expires unspent.
+// ended, or it expires unspent, or startHold after its create.
 type admission struct {
 	measure func() scheduler.MachineStatus
 	now     func() time.Time
@@ -32,8 +32,9 @@ type admission struct {
 }
 
 type reservation struct {
-	token   string
-	run     string
+	token string
+	run   string
+	// expires is zero while the create that spent it runs.
 	expires time.Time
 	spent   bool
 }
@@ -45,12 +46,14 @@ func newAdmission(measure func() scheduler.MachineStatus, now func() time.Time) 
 // admit refuses a start the machine has no room for, in the scheduler's
 // words, and otherwise returns a token for run's create.
 func (a *admission) admit(run string) ([]byte, time.Time, error) {
-	m := a.measure()
+	// Measured under the lock: a boot that ends between a measure and the
+	// lock leaves the measure without its VM and the count without its hold.
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	m := a.measure()
 	now := a.now()
 	for token, r := range a.held {
-		if now.After(r.expires) && (!r.spent || now.After(r.expires.Add(startHold))) {
+		if !r.expires.IsZero() && now.After(r.expires) {
 			delete(a.held, token)
 			if a.byRun[r.run] == r {
 				delete(a.byRun, r.run)
@@ -96,7 +99,7 @@ func (a *admission) spend(run string, token []byte) error {
 		delete(a.held, r.token)
 		return fmt.Errorf("this create's reservation expired %s after its admit; admit again", reservationTTL)
 	}
-	r.spent = true
+	r.spent, r.expires = true, time.Time{}
 	if old := a.byRun[run]; old != nil {
 		delete(a.held, old.token)
 	}
@@ -104,12 +107,23 @@ func (a *admission) spend(run string, token []byte) error {
 	return nil
 }
 
-// release lets go of the room run's start held.
-func (a *admission) release(run string) {
+// created starts startHold for the boot of run's VM.
+func (a *admission) created(run string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if r := a.byRun[run]; r != nil {
-		delete(a.held, r.token)
-		delete(a.byRun, run)
+		r.expires = a.now().Add(startHold)
 	}
+}
+
+// release lets go of the room run's start held, spent or not.
+func (a *admission) release(run string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for token, r := range a.held {
+		if r.run == run {
+			delete(a.held, token)
+		}
+	}
+	delete(a.byRun, run)
 }
