@@ -1,12 +1,16 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -703,4 +707,90 @@ func TestPublishRunBranchFlagsRewrittenHistoryAsForced(t *testing.T) {
 	if third.Previous != second.Commit || !third.Forced {
 		t.Fatalf("amended payload = %+v, want previous %s and forced", third, second.Commit)
 	}
+}
+
+// looseObjectPack is a pack of n distinct blobs that unpack-objects turns
+// into n loose objects no ref reaches, which gc --prune=now deletes.
+func looseObjectPack(t *testing.T, e *Engine, n int) []byte {
+	t.Helper()
+	scratch := t.TempDir()
+	if _, err := e.git(t.Context(), "", "init", "--bare", "-q", scratch); err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	for i := range n {
+		data := fmt.Sprintf("loose object %d\n", i)
+		fmt.Fprintf(&stream, "blob\ndata %d\n%s\n", len(data), data)
+	}
+	if _, err := e.gitInput(t.Context(), scratch, e.gitEnv(), stream.Bytes(), "fast-import", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(scratch, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("fast-import packs = %v, %v", packs, err)
+	}
+	pack, err := os.ReadFile(packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack
+}
+
+func TestLaunchClonesSurviveAnEvidencePrune(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := e.git(ctx, repo, "rev-parse", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := looseObjectPack(t, e, 1000)
+	var clones atomic.Int64
+	for round := range 5 {
+		if _, unpackErr := e.gitInput(ctx, repo, e.gitEnv(), pack, "unpack-objects", "-q"); unpackErr != nil {
+			t.Fatal(unpackErr)
+		}
+		pruned := make(chan struct{})
+		var pruneErr error
+		go func() {
+			pruneErr = e.pruneEvidence(ctx, "ws1")
+			close(pruned)
+		}()
+		var launches sync.WaitGroup
+		for worker := range 4 {
+			launches.Go(func() {
+				for {
+					select {
+					case <-pruned:
+						return
+					default:
+					}
+					n := clones.Add(1)
+					var err error
+					if worker%2 == 0 {
+						_, _, err = e.CreateRunCheckout(ctx, "ws1", domain.RunID(fmt.Sprintf("run-%d", n)), "main", "launch", "")
+					} else {
+						err = e.fillPreparedCheckout(ctx, "ws1", repo, base, filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+					}
+					if err != nil {
+						t.Errorf("round %d, clone %d during an evidence prune: %v", round, n, err)
+						return
+					}
+				}
+			})
+		}
+		launches.Wait()
+		<-pruned
+		if pruneErr != nil {
+			t.Fatal(pruneErr)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+	t.Logf("%d clones ran during the prunes", clones.Load())
 }

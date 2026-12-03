@@ -154,7 +154,7 @@ func preparedSlot(uid, gid int) string { return strconv.Itoa(uid) + "-" + strcon
 func (e *Engine) preparedCheckout(ws domain.WorkspaceID, repo, base string, uid, gid int) (string, func(context.Context, string) error) {
 	key := "checkout-" + string(ws) + "-" + base + "-" + preparedSlot(uid, gid)
 	return key, func(ctx context.Context, dir string) error {
-		return e.fillPreparedCheckout(ctx, repo, base, filepath.Join(dir, PreparedDir), uid, gid)
+		return e.fillPreparedCheckout(ctx, ws, repo, base, filepath.Join(dir, PreparedDir), uid, gid)
 	}
 }
 
@@ -219,8 +219,12 @@ func (e *Engine) prepareSlots(ws domain.WorkspaceID, repo, base string) {
 // self-contained clone at base on PreparedBranch, owned by uid:gid. The
 // clone copies the objects, so the ownership change never reaches the
 // workspace repository.
-func (e *Engine) fillPreparedCheckout(ctx context.Context, repo, base, dir string, uid, gid int) error {
-	if _, err := e.git(ctx, "", "clone", "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
+func (e *Engine) fillPreparedCheckout(ctx context.Context, ws domain.WorkspaceID, repo, base, dir string, uid, gid int) error {
+	lock := e.repoLock(ws)
+	lock.RLock()
+	_, err := e.git(ctx, "", "clone", "--quiet", "--no-hardlinks", "--no-checkout", repo, dir)
+	lock.RUnlock()
+	if err != nil {
 		return err
 	}
 	if _, err := e.git(ctx, dir, "checkout", "--quiet", "-b", PreparedBranch, base); err != nil {

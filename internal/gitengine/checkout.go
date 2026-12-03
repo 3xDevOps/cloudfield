@@ -171,7 +171,11 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
-	if _, cloneErr := e.git(ctx, "", "clone", "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
+	lock := e.repoLock(ws)
+	lock.RLock()
+	_, cloneErr := e.git(ctx, "", "clone", "--local", "--no-checkout", repo, checkoutPath)
+	lock.RUnlock()
+	if cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }

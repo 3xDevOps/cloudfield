@@ -383,7 +383,11 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	cmd.Stderr = &stderr
 	// gc's repack, pack-objects and prune children outlive a killed gc and
 	// would keep rewriting the repository after the locks are released.
-	if runErr := runInProcessGroup(cmd); runErr != nil {
+	lock := e.repoLock(ws)
+	lock.Lock()
+	runErr := runInProcessGroup(cmd)
+	lock.Unlock()
+	if runErr != nil {
 		return fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
