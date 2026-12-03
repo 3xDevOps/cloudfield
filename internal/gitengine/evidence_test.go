@@ -794,3 +794,32 @@ func TestLaunchClonesSurviveAnEvidencePrune(t *testing.T) {
 	}
 	t.Logf("%d clones ran during the prunes", clones.Load())
 }
+
+func TestEvidencePruneWaitsForClonesHoldingNoEngineLock(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	clone := e.repoLock("ws1")
+	clone.RLock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(t.Context(), "ws1") }()
+	deadline := time.Now().Add(10 * time.Second)
+	for clone.TryRLock() {
+		clone.RUnlock()
+		if time.Now().After(deadline) {
+			clone.RUnlock()
+			t.Fatal("the prune never waited for the clone")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for name, mu := range map[string]*sync.Mutex{"fileWriteMu": &e.fileWriteMu, "repoMaintenanceMu": &e.repoMaintenanceMu} {
+		if !mu.TryLock() {
+			t.Errorf("a prune waiting for a clone holds %s, which every workspace needs", name)
+			continue
+		}
+		mu.Unlock()
+	}
+	clone.RUnlock()
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
+	}
+}

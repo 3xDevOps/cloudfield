@@ -366,6 +366,9 @@ func (e *Engine) runEvidencePrune(ws domain.WorkspaceID, p *evidencePrune) {
 // It holds RemoveEvidence's locks, so clearing the pending marker cannot
 // drop a removal made while the gc ran.
 func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error {
+	lock := e.repoLock(ws)
+	lock.Lock()
+	defer lock.Unlock()
 	e.fileWriteMu.Lock()
 	defer e.fileWriteMu.Unlock()
 	e.repoMaintenanceMu.Lock()
@@ -383,11 +386,7 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	cmd.Stderr = &stderr
 	// gc's repack, pack-objects and prune children outlive a killed gc and
 	// would keep rewriting the repository after the locks are released.
-	lock := e.repoLock(ws)
-	lock.Lock()
-	runErr := runInProcessGroup(cmd)
-	lock.Unlock()
-	if runErr != nil {
+	if runErr := runInProcessGroup(cmd); runErr != nil {
 		return fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

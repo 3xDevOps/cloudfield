@@ -130,8 +130,10 @@ type Engine struct {
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
 	// repository, which links or copies each object file it lists, holds it
-	// shared; the evidence gc, which deletes object files, holds it alone,
-	// inside repoMaintenanceMu. mu guards the map.
+	// shared; the evidence gc, which deletes object files, holds it alone.
+	// It is taken before fileWriteMu and repoMaintenanceMu, never under
+	// them or mu, so waiting for one workspace's clones holds up no other
+	// workspace. mu guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
@@ -143,8 +145,9 @@ type Engine struct {
 	vmReceiveMu       sync.Mutex
 	vmReceiveReserved int64
 	// evidencePrunes holds each workspace's debounced object prune. mu
-	// guards it and may be taken under fileWriteMu and repoMaintenanceMu,
-	// never the reverse. Close cancels pruneCtx and waits for prunesRunning.
+	// guards it and may be taken under repoLocks, fileWriteMu and
+	// repoMaintenanceMu, never the reverse. Close cancels pruneCtx and
+	// waits for prunesRunning.
 	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
 	evidencePruneDelay time.Duration
 	pruneCtx           context.Context
