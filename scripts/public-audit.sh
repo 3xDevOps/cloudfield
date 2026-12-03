@@ -62,7 +62,7 @@ fi
 # The product is named Cloudfield. Each exception below names something
 # that is still called Aether: the wake prompt in a session's stored
 # history, which the dashboard still has to recognise, the symbol fonts,
-# two listing images not yet shot again, the edge's headers, and the old
+# the edge's headers, and the old
 # desktop app and CLI directory that install.md tells people to find and
 # remove.
 check_old_name() {

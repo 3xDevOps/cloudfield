@@ -1,9 +1,7 @@
 // Writes feature-graphic.png beside this file: web/public/cloudfield-logo-small.svg,
 // unmodified, centred on the dashboard's dark --canvas, rendered by the
-// Playwright Chromium the dashboard tests use. Run from the repository root
-// after `bun install` in web/:
-//
-//   bun android/listing/make-feature-graphic.ts
+// Playwright Chromium the dashboard tests use. The setup and the command are in
+// android/listing/README.md, under "Feature graphic".
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -14,7 +12,7 @@ const { chromium } = createRequire(`${root}web/package.json`)('@playwright/test'
 
 const width = 1024
 const height = 500
-const logoWidth = 640
+const logoWidth = 800
 
 const css = readFileSync(`${root}web/src/index.css`, 'utf8')
 const canvas = /\n\.dark \{[^}]*?--canvas: (#[0-9a-f]{6});/.exec(css)?.[1]
