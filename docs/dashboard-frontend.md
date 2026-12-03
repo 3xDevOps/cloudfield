@@ -8025,7 +8025,7 @@ read with `workspace.environment.get` when the page opens. A link that opens
 the page with `section: 'environment'` scrolls that section into view once it
 has loaded.
 
-- An admin edits the **Setup script** in a monospace field and each variable
+- The workspace's owner or a super admin edits the **Setup script** in a monospace field and each variable
   as a row: name, value, a **Secret** checkbox and **Remove**. A saved secret
   shows a fixed row of dots, since the page never holds its value: its name is
   read-only, **Replace** swaps the dots for an empty field and **Keep
