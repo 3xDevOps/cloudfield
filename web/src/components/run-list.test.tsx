@@ -131,7 +131,7 @@ describe('run list empty states', () => {
       streamDead: true,
     })
     render(<RunList runs={[]} empty="No sessions yet" />)
-    expect(screen.getByText(/aether gui/)).toBeDefined()
+    expect(screen.getByText(/cloudfield gui/)).toBeDefined()
     expect(screen.queryByText(/Retrying/)).toBeNull()
   })
 
