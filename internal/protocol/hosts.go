@@ -48,6 +48,10 @@ type Host struct {
 	// NeedsUpdate says the host's protocol is accepted and its release is
 	// older than the server's.
 	NeedsUpdate bool `json:"needs_update,omitempty"`
+	// Refusal is the last reason the server refused a connection of this
+	// host, and RefusalAt when.
+	Refusal   string     `json:"refusal,omitempty"`
+	RefusalAt *time.Time `json:"refusal_at,omitempty"`
 	// SecondConnectionAt is when another machine last connected with this
 	// host's key while the host was connected.
 	SecondConnectionAt *time.Time `json:"second_connection_at,omitempty"`

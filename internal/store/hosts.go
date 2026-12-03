@@ -12,6 +12,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
+// ErrKeyHeld refuses a host's public key, removed hosts included, as a
+// member's or a device's, and a member's or a device's as a host's. It is
+// not an ErrConflict: callers read that as a row a concurrent call of
+// theirs created, and read it back.
+var ErrKeyHeld = errors.New("store: this key already signs in a member, a device or a host")
+
 // Why JoinHost refused a join code.
 var (
 	ErrNoJoinCode        = errors.New("store: no host join code is waiting")
@@ -30,10 +36,12 @@ type HostStore interface {
 	SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error
 	// JoinHost spends one attempt of the join code and, when hash is its
 	// hash, creates h from its Name, PublicKey and JoinedAddr in mode
-	// joined and deletes the code, in one transaction. A refused code is
-	// one of the ErrJoinCode errors or ErrNoJoinCode; a key that is a
-	// member's, a device's or another host's is ErrConflict, and leaves
-	// the code as it was.
+	// joined and deletes the code, in one transaction. The name may be
+	// empty: the first SetHostHello gives it. A refused code is one of
+	// the ErrJoinCode errors or ErrNoJoinCode; the wrong try that spends
+	// the last attempt is ErrJoinCodeExhausted. A key that is a member's,
+	// a device's or another host's is ErrKeyHeld, and leaves the code as
+	// it was.
 	JoinHost(ctx context.Context, hash string, h *domain.Host, now time.Time) error
 	// GetHost and GetHostByPublicKey return removed hosts too.
 	GetHost(ctx context.Context, id domain.HostID) (*domain.Host, error)
@@ -48,8 +56,9 @@ type HostStore interface {
 	// RemoveHost marks the host removed and drops its allow lists, on
 	// behalf of by, whose authority is decided as for UpdateHost.
 	RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error
-	// SetHostHello records what a host said when it connected from addr.
-	SetHostHello(ctx context.Context, id domain.HostID, release string, protocol int, addr string) error
+	// SetHostHello records what a host said when it connected from addr,
+	// and names a host that has no name yet after hostname.
+	SetHostHello(ctx context.Context, id domain.HostID, hostname, release string, protocol int, addr string) error
 	// TouchHost records that the host was last heard from at at.
 	TouchHost(ctx context.Context, id domain.HostID, at time.Time) error
 	// SetHostWorkspace allows the host to run sessions of ws, or withdraws
@@ -66,37 +75,38 @@ type HostStore interface {
 }
 
 // keyHolders are the tables whose column holds a public key that signs a
-// principal in, all in the form normalizePublicKey returns. One key is one
-// principal: a member, a device or a host, removed hosts included.
+// principal in, all in the form normalizePublicKey returns. A host's key,
+// removed hosts included, is no member's and no device's.
 var keyHolders = [][2]string{{"members", "public_key"}, {"member_devices", "credential"}, {"hosts", "public_key"}}
 
-// keyFree is the SQL condition that the key bound to param is in no table
-// of keyHolders but own. Each table's own index keeps a key unique within
-// it; this is checked in the statement or transaction that writes the key.
+// keyFree is the SQL condition that the key bound to param, about to be
+// written to own, keeps hosts apart from members and devices: a host's key
+// is in neither of the other tables, and a member's or a device's is no
+// host's. A member's key may be a device's, as before there were hosts, so
+// with no host row a member or device write is never refused. Each table's
+// own index keeps a key unique within it; this is checked in the statement
+// or transaction that writes the key.
 func keyFree(own, param string) string {
 	var conds []string
 	for _, h := range keyHolders {
-		if h[0] != own {
+		if h[0] != own && (own == "hosts" || h[0] == "hosts") {
 			conds = append(conds, fmt.Sprintf("NOT EXISTS (SELECT 1 FROM %s WHERE %s = %s)", h[0], h[1], param))
 		}
 	}
 	return "(" + strings.Join(conds, " AND ") + ")"
 }
 
-// refuseKeyHeld returns ErrConflict when key is in a table of keyHolders
-// other than own.
+// refuseKeyHeld returns ErrKeyHeld when keyFree does not hold for key.
 func refuseKeyHeld(ctx context.Context, tx *sql.Tx, own, key string) error {
 	var free bool
 	if err := tx.QueryRowContext(ctx, `SELECT `+keyFree(own, "?1"), key).Scan(&free); err != nil {
 		return fmt.Errorf("store: look for the key elsewhere: %w", err)
 	}
 	if !free {
-		return errKeyHeld
+		return ErrKeyHeld
 	}
 	return nil
 }
-
-var errKeyHeld = fmt.Errorf("%w: this key already signs in a member, a device or a host", ErrConflict)
 
 func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error {
 	if hash == "" || attempts < 1 {
@@ -116,9 +126,6 @@ func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Ti
 }
 
 func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time.Time) error {
-	if h.Name == "" {
-		return errors.New("store: join host: a name is required")
-	}
 	key, err := normalizePublicKey(h.PublicKey)
 	if err != nil {
 		return fmt.Errorf("store: join host: %w", err)
@@ -167,7 +174,11 @@ func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time
 		return ErrJoinCodeExhausted
 	case subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1:
 		// The last wrong try also forgets the hash.
-		return refuse(ErrJoinCodeWrong, `UPDATE host_join_codes SET attempts_left = attempts_left - 1,
+		reason := ErrJoinCodeWrong
+		if attempts == 1 {
+			reason = ErrJoinCodeExhausted
+		}
+		return refuse(reason, `UPDATE host_join_codes SET attempts_left = attempts_left - 1,
 			hash = CASE WHEN attempts_left <= 1 THEN '' ELSE hash END`)
 	}
 	if err = refuseKeyHeld(ctx, tx, "hosts", key); err != nil {
@@ -176,7 +187,10 @@ func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO hosts (id, name, public_key, joined_at, joined_addr) VALUES (?, ?, ?, ?, ?)`,
 		id, h.Name, key, nowNS, h.JoinedAddr); err != nil {
-		return fmt.Errorf("store: join host: %w", mapConstraint(err, ErrNotFound))
+		if errors.Is(mapConstraint(err, ErrNotFound), ErrConflict) {
+			err = ErrKeyHeld
+		}
+		return fmt.Errorf("store: join host: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM host_join_codes`); err != nil {
 		return fmt.Errorf("store: join host: delete the join code: %w", err)
@@ -325,10 +339,11 @@ func (d *DB) RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberI
 	return nil
 }
 
-func (d *DB) SetHostHello(ctx context.Context, id domain.HostID, release string, protocol int, addr string) error {
+func (d *DB) SetHostHello(ctx context.Context, id domain.HostID, hostname, release string, protocol int, addr string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE hosts SET release = ?, protocol = ?, last_addr = ? WHERE id = ? AND removed_at IS NULL`,
-		release, protocol, addr, id))
+		`UPDATE hosts SET name = CASE WHEN name = '' THEN ?1 ELSE name END, release = ?2, protocol = ?3, last_addr = ?4
+		 WHERE id = ?5 AND removed_at IS NULL`,
+		hostname, release, protocol, addr, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: set host hello: %w", err)
 	}
