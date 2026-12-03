@@ -521,7 +521,10 @@ func TestALaunchCancelsAStartingSpareAndDoesNotWaitForItsRemoval(t *testing.T) {
 	next := e.waitSpare(t)
 	waitFor(t, "the cancelled spare's session to go", func() bool {
 		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
-		return err == nil && len(spares) == 1 && spares[0].ID == next
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(spares) == 1 && spares[0].ID == next
 	})
 }
 
