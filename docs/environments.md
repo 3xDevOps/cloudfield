@@ -241,8 +241,10 @@ Cloudfield does not fall back to the standard image silently. Run `cloudfield en
 
 A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
 and run yourself. It is how your environment moves to a newer standard image
-or to another server, where a saved image cannot follow. Cloudfield never runs
-it.
+or to another Cloudfield server, where a saved image cannot follow (a server
+moved to hardware of the same CPU architecture can carry it:
+[install.md](install.md#what-lives-in-the-data-directory)). Cloudfield never
+runs it.
 
 Draft one from what your environment holds:
 
