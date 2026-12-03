@@ -25,6 +25,7 @@ type askAssistant struct {
 	sent    []string
 
 	slowIn, slowDeadline time.Time
+	slowReads            int
 }
 
 func (a *askAssistant) Prompt(ctx context.Context, _ domain.MemberID, text, key string, _ *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error) {
@@ -77,6 +78,9 @@ func (a *askAssistant) GrantTurn(_ context.Context, _ domain.MemberID, grant, te
 func (a *askAssistant) Entry(_ context.Context, _ domain.MemberID, id string) (assistant.Entry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if id == "turn-slow" {
+		a.slowReads++
+	}
 	e, ok := a.entries[id]
 	if !ok {
 		return assistant.Entry{}, fmt.Errorf("%w: %s", assistant.ErrNoEntry, id)
@@ -196,6 +200,9 @@ func TestAssistantAskWaitsThenPolls(t *testing.T) {
 	}
 	if svc.slowDeadline.Before(start.Add(askWait)) || svc.slowDeadline.After(svc.slowIn.Add(askWait)) {
 		t.Fatalf("Prompt's deadline was %s after the ask began, want the ask's wait of %s", svc.slowDeadline.Sub(start), askWait)
+	}
+	if svc.slowReads != 0 {
+		t.Fatalf("the ask read turn-slow %d times after Prompt used up its wait, want none", svc.slowReads)
 	}
 	if _, perr = ask(conA, protocol.AssistantAskParams{Prompt: "x", TurnID: "turn-1"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("two modes = %v, want invalid params", perr)
