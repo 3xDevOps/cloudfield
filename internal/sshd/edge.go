@@ -139,6 +139,8 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 				user = "join:…"
 			} else if strings.HasPrefix(user, "claim:") {
 				user = "claim:…"
+			} else if strings.HasPrefix(user, "host-join:") {
+				user = "host-join:…"
 			}
 			if user != want {
 				return nil, refusal(fmt.Errorf("sshd: relayed connection as %q with a grant for %s", user, want),

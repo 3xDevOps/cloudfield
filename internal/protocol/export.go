@@ -57,14 +57,17 @@ type MemberExportResult struct {
 // replaces a different file already there. DryRun reports the items and
 // writes nothing; a write must carry the Plan its preview returned.
 type MemberImportParams struct {
-	Content     []byte            `json:"content_base64"`
-	Only        []string          `json:"only,omitempty"`
-	Workspaces  map[string]string `json:"workspaces,omitempty"`
-	AgentFiles  bool              `json:"agent_files,omitempty"`
-	AgentMemory bool              `json:"agent_memory,omitempty"`
-	Overwrite   bool              `json:"overwrite,omitempty"`
-	DryRun      bool              `json:"dry_run,omitempty"`
-	Plan        string            `json:"plan,omitempty"`
+	Content    []byte            `json:"content_base64"`
+	Only       []string          `json:"only,omitempty"`
+	Workspaces map[string]string `json:"workspaces,omitempty"`
+	// LeaveOut names workspaces, as the file names them, whose items are
+	// left out whatever they would match.
+	LeaveOut    []string `json:"leave_out,omitempty"`
+	AgentFiles  bool     `json:"agent_files,omitempty"`
+	AgentMemory bool     `json:"agent_memory,omitempty"`
+	Overwrite   bool     `json:"overwrite,omitempty"`
+	DryRun      bool     `json:"dry_run,omitempty"`
+	Plan        string   `json:"plan,omitempty"`
 }
 
 // What import does with an item.

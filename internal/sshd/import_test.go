@@ -371,6 +371,89 @@ func TestMemberImportLeavesAnAmbiguousNameOut(t *testing.T) {
 	}
 }
 
+// A workspace name the person chose to leave out keeps every item of it
+// out, on the preview and the write, whatever it would match then: here
+// two reached workspaces share the name, and one is lost before the yes.
+// The list is part of the plan, so a write sending another list is
+// refused, and an entry that is empty, repeated, mapped or not a name in
+// the file is refused whole.
+func TestMemberImportLeavesOutWhatThePersonChose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := portableEnv(t)
+	first, second := &domain.Workspace{Name: "b", BaseBranch: "main"}, &domain.Workspace{Name: "b", BaseBranch: "main"}
+	for _, ws := range []*domain.Workspace{first, second} {
+		if err := e.db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID, first.ID, second.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,
+	"preferences":[{"text":"Prefer table output for lists","enabled":true,"workspace":"b"}],
+	"notes":[
+		{"workspace":"a","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"b","kind":"gotcha","text":"Integration tests need Docker running.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	p := protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"a": string(e.ws.ID)}, LeaveOut: []string{"b"}, DryRun: true}
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &preview)
+	chosen := []string{`preference 1 leave you chose to leave out workspace "b"`, "note 1 add ", `note 2 leave you chose to leave out workspace "b"`}
+	if got := outcomes(preview); !slices.Equal(got, chosen) {
+		t.Fatalf("preview = %q, want %q", got, chosen)
+	}
+	other := p
+	other.DryRun, other.Plan, other.LeaveOut = false, preview.Plan, nil
+	if err := danaC.Call(protocol.MethodMemberImport, other, nil); rpcCode(err) != protocol.CodeConflict {
+		t.Fatalf("a write with another leave_out than the preview's = %v, want a conflict", err)
+	}
+	if prefs, notes := stored(t, e, dana.ID); len(prefs)+len(notes) != 0 {
+		t.Fatalf("after a refused write: preferences %q, notes %q", prefs, notes)
+	}
+	if err := e.db.RevokeWorkspaceGrant(ctx, second.ID, dana.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.DryRun, p.Plan = false, preview.Plan
+	var res protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, p, &res)
+	if got := outcomes(res); !slices.Equal(got, chosen) {
+		t.Fatalf("write = %q, want %q", got, chosen)
+	}
+	if prefs, notes := stored(t, e, dana.ID); len(prefs) != 0 || len(notes) != 1 || !strings.HasPrefix(notes[0], string(e.ws.ID)+"|") {
+		t.Fatalf("stored preferences %q, notes %q; want only note 1, in %s", prefs, notes, e.ws.ID)
+	}
+	for list, want := range map[string]string{
+		"":      "leave_out entry 1 is empty",
+		"b b":   "leave_out entry 2 repeats an earlier one",
+		"a":     "leave_out entry 1 is also mapped in workspaces; leave it out or map it, not both",
+		"B":     "leave_out entry 1 is not the workspace of any item imported from the file; names must match the file exactly, case included",
+		"b zzz": "leave_out entry 2 is not the workspace of any item imported from the file; names must match the file exactly, case included",
+	} {
+		bad := protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"a": string(e.ws.ID)}, LeaveOut: strings.Split(list, " "), DryRun: true}
+		if err := danaC.Call(protocol.MethodMemberImport, bad, nil); rpcCode(err) != protocol.CodeInvalidParams || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("leave_out %q = %v, want %q", list, err, want)
+		}
+	}
+}
+
+// A note whose keys differ only in case reads as one workspace to Go and
+// another to a JavaScript reader, so the dialog's leave-out choice could
+// name the wrong one: the file is refused whole and nothing is written.
+func TestMemberImportRefusesKeysThatDifferInCase(t *testing.T) {
+	t.Parallel()
+	e := portableEnv(t)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"q","WORKSPACE":"b","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	for _, dry := range []bool{true, false} {
+		p := protocol.MemberImportParams{Content: file, LeaveOut: []string{"b"}, DryRun: dry, Plan: "any"}
+		if err := danaC.Call(protocol.MethodMemberImport, p, nil); rpcCode(err) != protocol.CodeInvalidParams ||
+			!strings.HasSuffix(err.Error(), "the export file's notes: a key twice, or a key not written as cloudfield export writes it, before byte 29") {
+			t.Fatalf("import of a note with keys differing in case (dry run %v) = %v", dry, err)
+		}
+	}
+	if prefs, notes := stored(t, e, dana.ID); len(prefs)+len(notes) != 0 {
+		t.Fatalf("stored preferences %q, notes %q", prefs, notes)
+	}
+}
+
 // A credential anywhere in a crafted file the reply would echo, not only
 // in a text, leaves the item out named by its place alone, and appears in
 // no reply, refusal or audit entry: in a workspace name, a kind, a scope,

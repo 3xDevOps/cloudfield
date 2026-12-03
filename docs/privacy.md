@@ -652,7 +652,10 @@ removing a note later does not reach it. Delete it yourself.
 `cloudfield import FILE` adds a file's preferences and notes as yours. It
 first prints every item and what would happen to it, then asks before it
 writes; `--yes` imports without asking (required without a terminal) and
-`--dry-run` stops after the preview. `--only` narrows it as on export. The
+`--dry-run` stops after the preview. `--only` narrows it as on export.
+`--leave-out NAME` (repeatable) leaves out every item the file has in
+workspace `NAME`, spelled exactly as in the file, whatever it would match
+on this server; a name no imported item has is refused. The
 write is checked against the preview: if what the server would do changed
 in between, such as a note removed or a workspace renamed, it is refused,
 nothing is written, and the command asks you to run it again. Past that
@@ -713,9 +716,9 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   file.
 
 Only you can import, into your own preferences, notes and home; the same callers
-that cannot export cannot import. Each import, preview and refused file
-included, is in the audit history with the file's SHA-256 and none of its
-content.
+that cannot export cannot import. Each import the server dispatches,
+preview and refused file included, is in the audit history with none of
+its content, and with the file's SHA-256 when the file's bytes decode.
 
 ## Agent logins
 

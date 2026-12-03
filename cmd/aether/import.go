@@ -17,7 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]"
+const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--leave-out <name>]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]"
 
 func init() {
 	register(command{
@@ -36,6 +36,8 @@ func runImport(args []string) error {
 	only := fs.String("only", "", "the sections to import, comma-separated: "+strings.Join(portable.Sections, ", ")+"; default all")
 	workspaces := kvFlag{}
 	fs.Var(workspaces, "workspace", "import what the file has in workspace old into workspace new on this server, by name or id: old=new (repeatable)")
+	var leaveOut stringList
+	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
 	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
 	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs")
@@ -58,7 +60,7 @@ func runImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces,
+	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces, LeaveOut: leaveOut,
 		AgentFiles: *agentFiles, AgentMemory: *agentMemory, Overwrite: *overwrite}
 	return withControl(func(c *protocol.Client) error {
 		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)

@@ -161,6 +161,14 @@ func mapConstraint(err, fkErr error) error {
 	return err
 }
 
+// IsInterrupted reports whether err is SQLITE_INTERRUPT. The driver interrupts
+// a statement when its context ends, and a later rows.Next can return the
+// interrupt instead of the context's error.
+func IsInterrupted(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_INTERRUPT
+}
+
 // normalizePublicKey canonicalizes an authorized_keys line to
 // "type base64", stripping options, comment, and surrounding whitespace,
 // so key equality (and the UNIQUE index) follows the physical key.

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -45,6 +46,10 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 	if err != nil {
 		return protocol.MemberImportResult{}, invalid(err.Error())
 	}
+	leaveOut, err := leaveOutNames(f, include, p)
+	if err != nil {
+		return protocol.MemberImportResult{}, invalid(err.Error())
+	}
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return protocol.MemberImportResult{}, err
@@ -68,6 +73,9 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 	// the caller's own mapping may name a workspace by id, since names are
 	// not unique.
 	workspace := func(old string) (string, domain.WorkspaceID, string) {
+		if leaveOut[old] {
+			return old, "", fmt.Sprintf("you chose to leave out workspace %q", old)
+		}
 		name := old
 		if to, ok := p.Workspaces[old]; ok {
 			if mapped, isID := byID[to]; isID {
@@ -111,7 +119,15 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 	}
 	files, contents := s.planFiles(member, f.Files, p)
 	out.Items = append(out.Items, files...)
-	plan, err := json.Marshal(out.Items)
+	var chosen []string
+	for name := range leaveOut {
+		chosen = append(chosen, name)
+	}
+	slices.Sort(chosen)
+	plan, err := json.Marshal(struct {
+		Items    []protocol.MemberImportItem
+		LeaveOut []string
+	}{out.Items, chosen})
 	if err != nil {
 		return protocol.MemberImportResult{}, err
 	}
@@ -135,6 +151,41 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		}
 	}
 	return out, nil
+}
+
+// leaveOutNames is p's leave_out as a set, refusing an entry that is
+// empty, repeated, also mapped, or the workspace of no item in the
+// sections imported: a typo or a case slip would otherwise import what the
+// person meant to leave out. Refusals name the entry by position, never by
+// its text.
+func leaveOutNames(f *portable.File, include map[string]bool, p protocol.MemberImportParams) (map[string]bool, error) {
+	inFile := map[string]bool{}
+	if include[portable.SectionPreferences] {
+		for _, pref := range f.Preferences {
+			inFile[pref.Workspace] = true
+		}
+	}
+	if include[portable.SectionNotes] {
+		for _, n := range f.Notes {
+			inFile[n.Workspace] = true
+		}
+	}
+	set := map[string]bool{}
+	for i, name := range p.LeaveOut {
+		_, mapped := p.Workspaces[name]
+		switch {
+		case name == "":
+			return nil, fmt.Errorf("leave_out entry %d is empty", i+1)
+		case set[name]:
+			return nil, fmt.Errorf("leave_out entry %d repeats an earlier one", i+1)
+		case mapped:
+			return nil, fmt.Errorf("leave_out entry %d is also mapped in workspaces; leave it out or map it, not both", i+1)
+		case !inFile[name]:
+			return nil, fmt.Errorf("leave_out entry %d is not the workspace of any item imported from the file; names must match the file exactly, case included", i+1)
+		}
+		set[name] = true
+	}
+	return set, nil
 }
 
 // importItem writes one planned item and records what happened. A scoped

@@ -24,7 +24,7 @@ const (
 // Read parses a version 1 file, refusing it whole when it is over
 // MaxBytes, is not valid UTF-8, is not one, names another version, holds
 // more items than an export can, or holds a key a known section does not
-// have. It returns, sorted, the top-level keys it does not know: sections
+// have, a key twice, or a key not spelled exactly as Encode writes it. It returns, sorted, the top-level keys it does not know: sections
 // of a newer Cloudfield, left alone. An error never quotes the file.
 func Read(b []byte) (*File, []string, error) {
 	if len(b) > MaxBytes {
@@ -67,6 +67,9 @@ func Read(b []byte) (*File, []string, error) {
 		if dst == nil {
 			continue
 		}
+		if err := plainKeys(raw); err != nil {
+			return nil, nil, fmt.Errorf("the export file's %s: %w", key, err)
+		}
 		if err := strict(raw, dst); err != nil {
 			return nil, nil, fmt.Errorf("the export file's %s: %w", key, err)
 		}
@@ -93,6 +96,52 @@ func items(raw json.RawMessage, most int) int {
 		}
 	}
 	return n
+}
+
+// plainKeys refuses an object in raw with a key twice or a key that is not
+// lowercase ASCII, as every key Encode writes is. encoding/json matches a
+// struct field's key ignoring case, so {"workspace":"q","WORKSPACE":"b"}
+// reads as b here and as q to a JavaScript reader; this refuses both.
+func plainKeys(raw json.RawMessage) error {
+	type frame struct {
+		object, wantKey bool
+		seen            map[string]bool
+	}
+	var stack []*frame
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return nil // strict reports it with its offset
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if key, ok := tok.(string); ok && top != nil && top.object && top.wantKey {
+			if top.seen[key] || strings.IndexFunc(key, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' }) >= 0 {
+				return fmt.Errorf("a key twice, or a key not written as cloudfield export writes it, before byte %d", dec.InputOffset())
+			}
+			top.seen[key], top.wantKey = true, false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{object: true, wantKey: true, seen: map[string]bool{}})
+			continue
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) > 0 && stack[len(stack)-1].object {
+			stack[len(stack)-1].wantKey = true
+		}
+	}
 }
 
 // strict decodes b into v, refusing unknown keys and trailing data. Its

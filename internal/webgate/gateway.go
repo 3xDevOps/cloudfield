@@ -130,7 +130,10 @@ func New(cfg Config) (*Gateway, error) {
 			static.ServeHTTP(w, r)
 		}
 	}))
-	g.srv = &http.Server{Handler: g, ReadHeaderTimeout: httpReadHeaderTimeout}
+	g.srv = &http.Server{Handler: g, ReadHeaderTimeout: httpReadHeaderTimeout,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return context.WithValue(ctx, connKey{}, c)
+		}}
 	return g, nil
 }
 
