@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ const addedLoginsAgent = "claude"
 // addLogin reserves the login, runs its sign-in in the terminal the server
 // opens for it, and prints the login the server added or its refusal.
 func addLogin(out io.Writer, agent protocol.AgentInfo, name string) error {
-	return withSignIn(func(conn *cli.Conn, c *protocol.Client) error {
+	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
 		var added protocol.AgentLoginAddResult
 		if err := c.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: agent.Name, Name: name}, &added); err != nil {
 			return addRefused(olderServer(err), agent.Name)
@@ -39,17 +40,17 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string) error {
 			name, added.LoginID, agent.LoginCommand, attachCommand(agent.Name, added.LoginID)); err != nil {
 			return err
 		}
-		return signIn(out, conn, c, agent.Name, added.LoginID)
+		return signIn(out, cfg, conn, c, agent.Name, added.LoginID)
 	})
 }
 
 // attachLogin reopens the terminal of a sign-in addLogin started.
 func attachLogin(out io.Writer, agent protocol.AgentInfo, id string) error {
-	return withSignIn(func(conn *cli.Conn, c *protocol.Client) error {
+	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
 		if _, err := fmt.Fprintf(out, "returning to the sign-in of login %s: %s runs in a container of its own; follow its prompts\n", id, agent.LoginCommand); err != nil {
 			return err
 		}
-		return signIn(out, conn, c, agent.Name, id)
+		return signIn(out, cfg, conn, c, agent.Name, id)
 	})
 }
 
@@ -66,7 +67,7 @@ func attachCommand(agent, id string) string {
 // withSignIn runs fn on a connection and its control channel. An
 // interrupted call may be stuck writing to SSH, so the connection closes
 // before the channel.
-func withSignIn(fn func(conn *cli.Conn, c *protocol.Client) error) error {
+func withSignIn(fn func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error) error {
 	cfg, err := cli.Load()
 	if err != nil {
 		return err
@@ -80,7 +81,7 @@ func withSignIn(fn func(conn *cli.Conn, c *protocol.Client) error) error {
 	if err != nil {
 		return err
 	}
-	err = fn(conn, c)
+	err = fn(cfg, conn, c)
 	if errors.Is(err, errInterrupted) {
 		_ = conn.Close()
 	}
@@ -91,11 +92,25 @@ func withSignIn(fn func(conn *cli.Conn, c *protocol.Client) error) error {
 // signIn opens the sign-in terminal of login id, then prints the login
 // the server added. Whenever the sign-in may still be running, the error
 // names the command that returns to it.
-func signIn(out io.Writer, conn *cli.Conn, c *protocol.Client, agent, id string) error {
+func signIn(out io.Writer, cfg cli.Config, conn *cli.Conn, c *protocol.Client, agent, id string) error {
 	cols, rows := termSize()
 	return followSignIn(out, os.Stderr, c, agent, id, func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
 		return conn.TerminalStream(protocol.TerminalRequest{AgentLogin: id, Cols: cols, Rows: rows})
-	})
+	}, redialer(cfg))
+}
+
+// redialer opens a control channel on a new connection to the server of
+// cfg, the config the sign-in opened with: another shell may have linked
+// to another server since. The connection closes when ctx ends.
+func redialer(cfg cli.Config) func(context.Context) (*protocol.Client, error) {
+	return func(ctx context.Context) (*protocol.Client, error) {
+		conn, err := cli.DialContext(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		context.AfterFunc(ctx, func() { _ = conn.Close() })
+		return conn.Control()
+	}
 }
 
 // signInRetryPause is how long a refused sign-in terminal waits for the
@@ -106,10 +121,11 @@ var (
 	signInRetryLimit = time.Minute
 )
 
-// signInControl runs a call on a new connection: the server aborts a whole
-// SSH connection when closing one of its channels stalls for a second, as
-// on a loaded host, even one still waiting for a sign-in's result.
-var signInControl = withControl
+// signInAskAgainLimit bounds asking for a sign-in's result on a new
+// connection, the dial included: the server aborts a whole SSH connection
+// when closing one of its channels stalls for a second, as on a loaded
+// host, and a sign-in still running answers only when it ends.
+var signInAskAgainLimit = 30 * time.Second
 
 var (
 	errNotEnded      = errors.New("the sign-in has not ended")
@@ -121,12 +137,38 @@ var (
 // same code, and only one that ended has a result. A terminal refused as
 // unavailable belongs to a sign-in that is ending, which has a result
 // soon.
-func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, open func() (*cli.TerminalStream, protocol.TerminalResponse, error)) error {
+func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, open func() (*cli.TerminalStream, protocol.TerminalResponse, error), redial func(context.Context) (*protocol.Client, error)) error {
 	var login protocol.AgentLogin
+	params := protocol.AgentLoginParams{Agent: agent, LoginID: id}
 	result := make(chan error, 1)
 	go func() {
-		result <- c.Call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: agent, LoginID: id}, &login)
+		result <- c.Call(protocol.MethodAgentLoginResult, params, &login)
 	}()
+	settle := func(err error) error {
+		var rpc *protocol.Error
+		if err == nil || errors.Is(err, errInterrupted) || errors.As(err, &rpc) {
+			return signInEnded(out, agent, id, &login, err)
+		}
+		if _, werr := fmt.Fprintf(errOut, "%v\nasking for its result on a new connection for up to %v; Ctrl-C stops asking\n", mayStillRun(err, agent, id), signInAskAgainLimit); werr != nil {
+			return werr
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), signInAskAgainLimit)
+		defer cancel()
+		again := interruptibly(func() error {
+			fresh, derr := redial(ctx)
+			if derr != nil {
+				return derr
+			}
+			return fresh.Call(protocol.MethodAgentLoginResult, params, &login)
+		})
+		if again == nil {
+			return signInEnded(out, agent, id, &login, nil)
+		}
+		if ctx.Err() != nil && !errors.Is(again, errInterrupted) {
+			again = fmt.Errorf("no result after %v", signInAskAgainLimit)
+		}
+		return signInEnded(out, agent, id, &login, fmt.Errorf("%w; asking again on a new connection: %w", err, again))
+	}
 	ended := func(wait <-chan time.Time) error {
 		return interruptibly(func() error {
 			select {
@@ -177,7 +219,7 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 			resultErr := ended(time.After(wait))
 			switch {
 			case !errors.Is(resultErr, errNotEnded):
-				return signInEnded(out, agent, id, &login, resultErr)
+				return settle(resultErr)
 			case !starting:
 				return err
 			case deadline.IsZero():
@@ -197,20 +239,7 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 				return werr
 			}
 		}
-		err = ended(nil)
-		var rpc *protocol.Error
-		if err != nil && !errors.Is(err, errInterrupted) && !errors.As(err, &rpc) {
-			again := interruptibly(func() error {
-				return signInControl(func(fresh *protocol.Client) error {
-					return fresh.Call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: agent, LoginID: id}, &login)
-				})
-			})
-			if again != nil {
-				again = fmt.Errorf("%w; asking again on a new connection: %w", err, again)
-			}
-			err = again
-		}
-		return signInEnded(out, agent, id, &login, err)
+		return settle(ended(nil))
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -142,7 +143,7 @@ func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	lost := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
 		return nil, protocol.TerminalResponse{}, errors.New("cli: write terminal header: EOF")
 	}
-	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", lost); err != nil {
+	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", lost, noRedial(t)); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := errOut.String(), "cli: write terminal header: EOF\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
@@ -158,7 +159,7 @@ func TestFollowSignInRefusesAnUnknownIDWithoutWaiting(t *testing.T) {
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, "store: not found: no sign-in of a login lgn-test1"))
+	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeNotFound, "store: not found: no sign-in of a login lgn-test1"), noRedial(t))
 	if err == nil || err.Error() != "cli: terminal: store: not found: no sign-in of a login lgn-test1" {
 		t.Errorf("followSignIn = %v; want the server's refusal alone", err)
 	}
@@ -173,7 +174,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
 	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
-	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended); err != nil {
+	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended, noRedial(t)); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "added login work: subscription, plan max\n" || errOut.Len() != 0 {
@@ -182,7 +183,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 
 	result.err = &protocol.Error{Code: protocol.CodeInternal, Message: "the sign-in ended before Claude Code saved a login; nothing was added"}
 	out.Reset()
-	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended)
+	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended, noRedial(t))
 	if err == nil || err.Error() != "rpc error -32603: the sign-in ended before Claude Code saved a login; nothing was added" {
 		t.Errorf("followSignIn = %v; want the server's reason", err)
 	}
@@ -197,7 +198,7 @@ func TestFollowSignInShowsAFailedStartOnce(t *testing.T) {
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
-	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeInternal, failed))
+	err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", refusedTerminal(&opened, protocol.CodeInternal, failed), noRedial(t))
 	if err == nil || err.Error() != "rpc error -32603: "+failed {
 		t.Errorf("followSignIn = %v; want the failed start", err)
 	}
@@ -256,7 +257,7 @@ func TestFollowSignInRetriesASignInStillStarting(t *testing.T) {
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
 	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
-	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting)
+	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
 	if err == nil || err.Error() != "the sign-in of login lgn-test1 is still starting after 30ms; open its terminal again with:\n  cloudfield agent login claude --attach lgn-test1" {
 		t.Errorf("followSignIn = %v; want the command to run again", err)
 	}
@@ -276,7 +277,7 @@ func TestFollowSignInRetriesOnceAfterAFirstPauseAsLongAsItsLimit(t *testing.T) {
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
 	starting := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 is starting; open its terminal again in a moment")
-	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting)
+	err := followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", starting, noRedial(t))
 	if err == nil || !strings.HasPrefix(err.Error(), "the sign-in of login lgn-test1 is still starting after 20ms;") {
 		t.Errorf("followSignIn = %v; want it to give up at the deadline", err)
 	}
@@ -304,7 +305,7 @@ func TestFollowSignInStopsRetryingAtItsDeadlineWhileAnOpenHangs(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var out, errOut bytes.Buffer
-		done <- followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", open)
+		done <- followSignIn(&out, &errOut, silentControl(t), "claude", "lgn-test1", open, noRedial(t))
 	}()
 	select {
 	case err := <-done:
@@ -406,7 +407,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	var out, errOut bytes.Buffer
 	var opened atomic.Int32
 	ending := refusedTerminal(&opened, protocol.CodeUnavailable, "ptyhost: terminal ended")
-	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending); err != nil {
+	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ending, noRedial(t)); err != nil {
 		t.Fatalf("followSignIn = %v; want it to wait for the result", err)
 	}
 	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
@@ -421,32 +422,145 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 // ended while its connection went: the result call fails with EOF, and a
 // new connection collects the login the server kept for it.
 func TestFollowSignInAsksAgainOnANewConnectionAfterALostOne(t *testing.T) {
+	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
+	var dialed atomic.Int32
+	redial := redialTo(fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result}), &dialed)
+	var out, errOut bytes.Buffer
+	lost := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
+		return nil, protocol.TerminalResponse{}, errors.New("cli: terminal: EOF")
+	}
+	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", lost, redial); err != nil {
+		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
+	}
+	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want || dialed.Load() != 1 {
+		t.Errorf("stdout = %q after %d new connections, want %q after 1", got, dialed.Load(), want)
+	}
+	if got := string(result.params()); got != `{"agent":"claude","login_id":"lgn-test1"}` {
+		t.Errorf("agent.login.result params = %s", got)
+	}
+	if got, want := errOut.String(), "cli: terminal: EOF\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"+
+		askingAgain+"asking for its result on a new connection for up to 30s; Ctrl-C stops asking\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+// TestFollowSignInNamesTheAttachCommandWhileASignInRuns is a connection
+// lost while the sign-in still waits for its code: the CLI names the
+// --attach command at once, and the new connection, which would answer
+// only when the sign-in ends, is closed at the limit.
+func TestFollowSignInNamesTheAttachCommandWhileASignInRuns(t *testing.T) {
+	old := signInAskAgainLimit
+	signInAskAgainLimit = 50 * time.Millisecond
+	t.Cleanup(func() { signInAskAgainLimit = old })
+	running := silentControl(t)
+	var dialed atomic.Int32
+	var out, errOut bytes.Buffer
+	ended := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
+		return nil, protocol.TerminalResponse{}, errors.New("cli: terminal: EOF")
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redialTo(running, &dialed))
+	}()
+	select {
+	case err := <-done:
+		want := "protocol: read response: EOF; asking again on a new connection: no result after 50ms\n" +
+			"the sign-in of login lgn-test1 may still be running on the server; return to it with:\n" +
+			"  cloudfield agent login claude --attach lgn-test1"
+		if err == nil || err.Error() != want {
+			t.Errorf("followSignIn = %v; want %q", err, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("followSignIn waited past its limit for a sign-in still running")
+	}
+	if got := errOut.String(); !strings.HasSuffix(got, askingAgain+"asking for its result on a new connection for up to 50ms; Ctrl-C stops asking\n") {
+		t.Errorf("stderr = %q; want the --attach command before asking again", got)
+	}
+	if err := running.Call(protocol.MethodAgentLoginResult, nil, nil); err == nil || dialed.Load() != 1 || out.Len() != 0 {
+		t.Errorf("new connection after the limit: call = %v, dialed %d, stdout %q; want it closed after one dial and nothing added", err, dialed.Load(), out.String())
+	}
+}
+
+// TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult is --attach
+// to a sign-in that ended, on a connection that went before its result
+// arrived.
+func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
+	retryTimes(t, time.Minute, time.Minute)
+	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
+	var dialed atomic.Int32
+	redial := redialTo(fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result}), &dialed)
+	var out, errOut bytes.Buffer
+	var opened atomic.Int32
+	ended := refusedTerminal(&opened, protocol.CodeConflict, "store: conflict: the sign-in of login lgn-test1 has ended; add the login again")
+	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redial); err != nil {
+		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
+	}
+	if out.String() != "added login work: subscription, plan max\n" || dialed.Load() != 1 || opened.Load() != 1 {
+		t.Errorf("stdout %q after %d opens and %d new connections; want the added login after one of each", out.String(), opened.Load(), dialed.Load())
+	}
+}
+
+// TestRedialerDialsTheServerTheSignInOpenedOn is a sign-in on one server
+// while another shell links to another: asking again goes to the first.
+func TestRedialerDialsTheServerTheSignInOpenedOn(t *testing.T) {
+	unlinked(t)
+	opened, relinked := closedAddr(t), closedAddr(t)
+	if err := cli.Save(cli.Config{Addr: relinked}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := redialer(cli.Config{Addr: opened})(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "cli: dial "+opened+":") {
+		t.Errorf("redialer = %v; want a dial to %s, the server the sign-in opened on", err, opened)
+	}
+}
+
+// noRedial fails a test whose sign-in should not ask for its result on a
+// new connection.
+func noRedial(t *testing.T) func(context.Context) (*protocol.Client, error) {
+	return func(context.Context) (*protocol.Client, error) {
+		t.Error("asked for the result on a new connection")
+		return nil, errors.New("no new connection in this test")
+	}
+}
+
+// lostControl is a control channel whose connection goes after the server
+// reads the first request, so that call fails with EOF.
+func lostControl(t *testing.T) *protocol.Client {
 	server, client := net.Pipe()
 	go func() {
 		_, _ = protocol.ReadLine(bufio.NewReader(server))
 		_ = server.Close()
 	}()
-	lostControl := protocol.NewClient(client)
-	t.Cleanup(func() { _ = lostControl.Close() })
-	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
-	again := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
-	dialed := 0
-	old := signInControl
-	signInControl = func(fn func(*protocol.Client) error) error { dialed++; return fn(again) }
-	t.Cleanup(func() { signInControl = old })
-	var out, errOut bytes.Buffer
-	lost := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
-		return nil, protocol.TerminalResponse{}, errors.New("cli: terminal: EOF")
+	c := protocol.NewClient(client)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// redialTo stands in for a new connection to a fresh control channel,
+// which closes when the asking ends, as redialer's does.
+func redialTo(fresh *protocol.Client, dialed *atomic.Int32) func(context.Context) (*protocol.Client, error) {
+	return func(ctx context.Context) (*protocol.Client, error) {
+		dialed.Add(1)
+		context.AfterFunc(ctx, func() { _ = fresh.Close() })
+		return fresh, nil
 	}
-	if err := followSignIn(&out, &errOut, lostControl, "claude", "lgn-test1", lost); err != nil {
-		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
+}
+
+const askingAgain = "protocol: read response: EOF\n" +
+	"the sign-in of login lgn-test1 may still be running on the server; return to it with:\n" +
+	"  cloudfield agent login claude --attach lgn-test1\n"
+
+// closedAddr is a local address nothing listens on.
+func closedAddr(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want || dialed != 1 {
-		t.Errorf("stdout = %q after %d new connections, want %q after 1", got, dialed, want)
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if got := string(result.params()); got != `{"agent":"claude","login_id":"lgn-test1"}` {
-		t.Errorf("agent.login.result params = %s", got)
-	}
+	return addr
 }
 
 func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
