@@ -1,0 +1,488 @@
+$ $H launch
+run       /tmp/cfv-czMKvP
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-czMKvP/stack.log
+server    127.0.0.1:23000 (pid 12859, data /tmp/cfv-czMKvP/data)
+gateway   127.0.0.1:23001 (pid 12873); its tokened URL stays in /tmp/cfv-czMKvP/state.json
+member    alice mem-4qjh44c4gn
+workspace project ws-0sn5c95vh4, clone /tmp/cfv-czMKvP/repos/project
+agent     mock (the acpmock agent, Enhanced mode)
+next: <checkout>/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-czMKvP
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 2 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 11.07 on 8 CPUs, server.info took 2 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0]
+
+$ $H drive /tmp/cfv-czMKvP <checkout>/.agents/skills/verify-cloudfield/drives/launch-session.ts --viewport desktop
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop
+2026-12-03T10:17:55.140Z drive <checkout>/.agents/skills/verify-cloudfield/drives/launch-session.ts on desktop (1280x720, dark), run /tmp/cfv-czMKvP
+2026-12-03T10:17:55.146Z step open the dashboard
+2026-12-03T10:17:56.865Z   ok (1719 ms)
+2026-12-03T10:17:56.866Z step a link with new=1&prompt= opens New session with the task filled, without launching
+2026-12-03T10:17:58.602Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop/01-linked-prompt.png
+2026-12-03T10:17:58.877Z   ok (2011 ms)
+2026-12-03T10:17:58.877Z step launch-dashboard: n opens New session
+2026-12-03T10:17:59.291Z   ok (414 ms)
+2026-12-03T10:17:59.291Z step open New session
+2026-12-03T10:17:59.519Z   ok (228 ms)
+2026-12-03T10:17:59.659Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop/02-launch-form.png
+2026-12-03T10:17:59.660Z step launch
+2026-12-03T10:18:04.046Z   ok (4386 ms)
+2026-12-03T10:18:04.046Z step watch the first reply
+2026-12-03T10:18:04.070Z   ok (24 ms)
+2026-12-03T10:18:04.182Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop/03-first-reply.png
+2026-12-03T10:18:04.184Z step send demo and watch the turn finish
+2026-12-03T10:18:09.481Z   ok (5297 ms)
+2026-12-03T10:18:09.664Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop/04-turn-finished.png
+2026-12-03T10:18:09.674Z step second view: run.get and cloudfield sessions <id> agree
+2026-12-03T10:18:09.836Z cli cloudfield sessions run-swwj6z30ry -> exit 0
+2026-12-03T10:18:09.836Z   ok (162 ms)
+2026-12-03T10:18:09.836Z step launch-lists: Sessions and the board list it
+2026-12-03T10:18:10.511Z cli cloudfield sessions -> exit 0
+2026-12-03T10:18:10.512Z   ok (676 ms)
+2026-12-03T10:18:10.880Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop/05-board-working.png
+2026-12-03T10:18:10.881Z step launch-cli: cloudfield session, then wait and logs
+2026-12-03T10:18:12.295Z cli cloudfield session Summarize the README from the CLI mx7eind6 --agent mock --no-wait -> exit 0
+2026-12-03T10:18:12.608Z cli cloudfield wait run-kg6p6xtnak --timeout 3m -> exit 4
+2026-12-03T10:18:12.706Z cli cloudfield logs run-kg6p6xtnak -> exit 0
+2026-12-03T10:18:13.537Z   ok (2656 ms)
+2026-12-03T10:18:13.645Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop/06-cli-session.png
+2026-12-03T10:18:13.865Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-desktop
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 1 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 8.6 on 8 CPUs, server.info took 1 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0]
+
+$ $H drive /tmp/cfv-czMKvP <checkout>/.agents/skills/verify-cloudfield/drives/launch-session.ts --viewport phone
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone
+2026-12-03T10:18:18.911Z drive <checkout>/.agents/skills/verify-cloudfield/drives/launch-session.ts on phone (412x839, dark), run /tmp/cfv-czMKvP
+2026-12-03T10:18:18.921Z step open the dashboard
+2026-12-03T10:18:20.107Z   ok (1186 ms)
+2026-12-03T10:18:20.107Z step a link with new=1&prompt= opens New session with the task filled, without launching
+2026-12-03T10:18:21.656Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone/01-linked-prompt.png
+2026-12-03T10:18:21.754Z   ok (1647 ms)
+2026-12-03T10:18:21.754Z unreached: key n (New session): needs a keyboard; a phone has none
+2026-12-03T10:18:21.754Z step open New session
+2026-12-03T10:18:21.944Z   ok (190 ms)
+2026-12-03T10:18:22.103Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone/02-launch-form.png
+2026-12-03T10:18:22.103Z step launch
+2026-12-03T10:18:25.580Z   ok (3477 ms)
+2026-12-03T10:18:25.580Z step watch the first reply
+2026-12-03T10:18:26.007Z   ok (427 ms)
+2026-12-03T10:18:26.207Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone/03-first-reply.png
+2026-12-03T10:18:26.207Z step send demo and watch the turn finish
+2026-12-03T10:18:34.874Z   ok (8667 ms)
+2026-12-03T10:18:35.080Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone/04-turn-finished.png
+2026-12-03T10:18:35.081Z step second view: run.get and cloudfield sessions <id> agree
+2026-12-03T10:18:35.740Z cli cloudfield sessions run-e8d57sgtyn -> exit 0
+2026-12-03T10:18:35.740Z   ok (659 ms)
+2026-12-03T10:18:35.745Z step launch-lists: Sessions and the board list it
+2026-12-03T10:18:36.792Z cli cloudfield sessions -> exit 0
+2026-12-03T10:18:36.793Z   ok (1048 ms)
+2026-12-03T10:18:37.019Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone/05-board-working.png
+2026-12-03T10:18:37.020Z step launch-cli: cloudfield session, then wait and logs
+2026-12-03T10:18:39.292Z cli cloudfield session Summarize the README from the CLI mx7ej5pk --agent mock --no-wait -> exit 0
+2026-12-03T10:18:39.617Z cli cloudfield wait run-ncafgjz4wn --timeout 3m -> exit 4
+2026-12-03T10:18:39.789Z cli cloudfield logs run-ncafgjz4wn -> exit 0
+2026-12-03T10:18:40.808Z   ok (3788 ms)
+2026-12-03T10:18:41.182Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone/06-cli-session.png
+2026-12-03T10:18:41.511Z partial (1 entry points unreached, listed in values.json); evidence in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/launch-session-phone
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 1 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+worth driving
+[exit 0]
+
+$ $H drive /tmp/cfv-czMKvP <checkout>/.agents/skills/verify-cloudfield/drives/message-permission.ts --viewport desktop
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop
+2026-12-03T10:18:45.430Z drive <checkout>/.agents/skills/verify-cloudfield/drives/message-permission.ts on desktop (1280x720, dark), run /tmp/cfv-czMKvP
+2026-12-03T10:18:45.442Z unreached: cloudfield message --steer: the mock accepts a steer and does not change its turn, so steering is not provable here
+2026-12-03T10:18:47.281Z step open the session; the first reply is pong
+2026-12-03T10:18:54.430Z   ok (7149 ms)
+2026-12-03T10:18:54.430Z step message-send: demo from the composer
+2026-12-03T10:19:00.124Z   ok (5694 ms)
+2026-12-03T10:19:01.278Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/01-message-send.png
+2026-12-03T10:19:01.278Z step permission: ask; card, page status and Chat
+2026-12-03T10:19:03.485Z   ok (2207 ms)
+2026-12-03T10:19:04.248Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/02-permission-card.png
+2026-12-03T10:19:04.258Z step permission-needs-you: attention.list has the request
+2026-12-03T10:19:05.024Z   ok (766 ms)
+2026-12-03T10:19:05.024Z step permission-needs-you: page Needs you lists the session
+2026-12-03T10:19:06.154Z   ok (1130 ms)
+2026-12-03T10:19:06.570Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/03-needs-you-page.png
+2026-12-03T10:19:06.571Z step permission-needs-you: board column Needs you holds the session
+2026-12-03T10:19:08.136Z   ok (1565 ms)
+2026-12-03T10:19:08.368Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/04-board-needs-you.png
+2026-12-03T10:19:08.368Z step permission-needs-you: u opens the session that needs you
+2026-12-03T10:19:08.749Z   ok (381 ms)
+2026-12-03T10:19:08.750Z step permission-dashboard: Answer focuses the card, 2 rejects
+2026-12-03T10:19:09.458Z   ok (708 ms)
+2026-12-03T10:19:10.018Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/05-answered-key-2.png
+2026-12-03T10:19:10.022Z step permission-dashboard: ask again, Answer, 1 allows
+2026-12-03T10:19:11.608Z   ok (1586 ms)
+2026-12-03T10:19:11.768Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/06-answered-key-1.png
+2026-12-03T10:19:11.768Z step permission-dashboard: ask again, click Reject
+2026-12-03T10:19:12.861Z   ok (1093 ms)
+2026-12-03T10:19:13.308Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/07-answered-reject.png
+2026-12-03T10:19:13.308Z step message-queue: type during a running turn
+2026-12-03T10:19:15.307Z   ok (1999 ms)
+2026-12-03T10:19:15.307Z step message-queue: Ctrl/Cmd+Shift+Enter queues
+2026-12-03T10:19:15.511Z   ok (204 ms)
+2026-12-03T10:19:15.714Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/08-queued.png
+2026-12-03T10:19:15.714Z step message-interrupt: Interrupt the agent
+2026-12-03T10:19:15.879Z   ok (165 ms)
+2026-12-03T10:19:15.880Z step message-queue: the queued message is delivered after the interrupt
+2026-12-03T10:19:15.952Z   ok (72 ms)
+2026-12-03T10:19:16.196Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/09-interrupted.png
+2026-12-03T10:19:16.196Z step message-cli: cloudfield message
+2026-12-03T10:19:17.402Z cli cloudfield message run-10ghxea5gq hello from the terminal -> exit 0
+2026-12-03T10:19:17.556Z   ok (1360 ms)
+2026-12-03T10:19:17.863Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/10-cli-message.png
+2026-12-03T10:19:17.863Z step permission-cli: cloudfield sessions shows the waiting request
+2026-12-03T10:19:18.068Z cli cloudfield message run-10ghxea5gq ask permission -> exit 0
+2026-12-03T10:19:18.565Z cli cloudfield sessions --needs-you -> exit 0
+2026-12-03T10:19:18.775Z cli cloudfield sessions run-10ghxea5gq -> exit 0
+2026-12-03T10:19:18.905Z cli cloudfield answer run-10ghxea5gq YMZVUY3QEEBWSRAP3ADGGZXHKR allow-always -> exit 1
+2026-12-03T10:19:18.906Z   ok (1043 ms)
+2026-12-03T10:19:19.119Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/11-cli-permission-card.png
+2026-12-03T10:19:19.119Z step permission-cli: cloudfield answer allow
+2026-12-03T10:19:19.454Z cli cloudfield answer run-10ghxea5gq YMZVUY3QEEBWSRAP3ADGGZXHKR allow -> exit 0
+2026-12-03T10:19:19.806Z   ok (687 ms)
+2026-12-03T10:19:20.006Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/12-cli-answered.png
+2026-12-03T10:19:20.006Z step message-cli: cloudfield interrupt
+2026-12-03T10:19:22.198Z cli cloudfield interrupt run-10ghxea5gq -> exit 0
+2026-12-03T10:19:22.225Z   ok (2219 ms)
+2026-12-03T10:19:22.393Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop/13-cli-interrupted.png
+2026-12-03T10:19:24.811Z partial (1 entry points unreached, listed in values.json); evidence in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-desktop
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 3 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 15.11 on 8 CPUs, server.info took 3 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0]
+
+$ $H drive /tmp/cfv-czMKvP <checkout>/.agents/skills/verify-cloudfield/drives/message-permission.ts --viewport phone
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone
+2026-12-03T10:19:30.524Z drive <checkout>/.agents/skills/verify-cloudfield/drives/message-permission.ts on phone (412x839, dark), run /tmp/cfv-czMKvP
+2026-12-03T10:19:30.573Z unreached: cloudfield message --steer: the mock accepts a steer and does not change its turn, so steering is not provable here
+2026-12-03T10:19:32.632Z step open the session; the first reply is pong
+2026-12-03T10:19:35.487Z   ok (2855 ms)
+2026-12-03T10:19:35.487Z step message-send: demo from the composer
+2026-12-03T10:19:42.499Z   ok (7012 ms)
+2026-12-03T10:19:42.733Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/01-message-send.png
+2026-12-03T10:19:42.734Z step permission: ask; card, page status and Chat
+2026-12-03T10:19:42.966Z   ok (232 ms)
+2026-12-03T10:19:43.186Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/02-permission-card.png
+2026-12-03T10:19:43.186Z step permission-needs-you: attention.list has the request
+2026-12-03T10:19:43.221Z   ok (35 ms)
+2026-12-03T10:19:43.221Z step permission-needs-you: page Needs you lists the session
+2026-12-03T10:19:43.687Z   ok (466 ms)
+2026-12-03T10:19:46.031Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/03-needs-you-page.png
+2026-12-03T10:19:46.031Z step permission-needs-you: board column Needs you holds the session
+2026-12-03T10:19:46.431Z   ok (400 ms)
+2026-12-03T10:19:46.659Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/04-board-needs-you.png
+2026-12-03T10:19:46.660Z unreached: u (next session that needs you): needs a keyboard; a phone has none
+2026-12-03T10:19:46.660Z step reopen the session
+2026-12-03T10:19:47.222Z   ok (562 ms)
+2026-12-03T10:19:47.222Z unreached: keys 1 and 2 on the card: need a keyboard; a phone has none
+2026-12-03T10:19:47.222Z step permission-dashboard: tap Answer, then Allow on the card
+2026-12-03T10:19:49.929Z   ok (2707 ms)
+2026-12-03T10:19:50.136Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/05-answered-allow.png
+2026-12-03T10:19:50.137Z step permission-dashboard: ask again, click Reject
+2026-12-03T10:19:50.828Z   ok (691 ms)
+2026-12-03T10:19:51.037Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/06-answered-reject.png
+2026-12-03T10:19:51.037Z step message-queue: type during a running turn
+2026-12-03T10:19:53.609Z   ok (2572 ms)
+2026-12-03T10:19:53.609Z step message-queue: a phone has no Queue control
+2026-12-03T10:19:53.617Z   ok (8 ms)
+2026-12-03T10:19:53.618Z unreached: message-queue: a coarse pointer has no Queue control: the pill reads Steer while the agent steers, and Ctrl/Cmd+Shift+Enter needs a keyboard
+2026-12-03T10:19:53.825Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/07-queue-unreached.png
+2026-12-03T10:19:53.873Z step message-interrupt: Interrupt the agent
+2026-12-03T10:19:53.966Z   ok (93 ms)
+2026-12-03T10:19:54.094Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/08-interrupted.png
+2026-12-03T10:19:54.099Z step message-cli: cloudfield message
+2026-12-03T10:19:54.286Z cli cloudfield message run-96dge6xhfq hello from the terminal -> exit 0
+2026-12-03T10:19:54.348Z   ok (249 ms)
+2026-12-03T10:19:54.525Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/09-cli-message.png
+2026-12-03T10:19:54.525Z step permission-cli: cloudfield sessions shows the waiting request
+2026-12-03T10:19:54.724Z cli cloudfield message run-96dge6xhfq ask permission -> exit 0
+2026-12-03T10:19:56.502Z cli cloudfield sessions --needs-you -> exit 0
+2026-12-03T10:19:56.679Z cli cloudfield sessions run-96dge6xhfq -> exit 0
+2026-12-03T10:19:56.867Z cli cloudfield answer run-96dge6xhfq MASI77QKEB6EI66YZUEQUY3ZZO allow-always -> exit 1
+2026-12-03T10:19:56.867Z   ok (2342 ms)
+2026-12-03T10:19:57.131Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/10-cli-permission-card.png
+2026-12-03T10:19:57.131Z step permission-cli: cloudfield answer allow
+2026-12-03T10:19:57.631Z cli cloudfield answer run-96dge6xhfq MASI77QKEB6EI66YZUEQUY3ZZO allow -> exit 0
+2026-12-03T10:19:57.991Z   ok (860 ms)
+2026-12-03T10:19:58.373Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/11-cli-answered.png
+2026-12-03T10:19:58.373Z step message-cli: cloudfield interrupt
+2026-12-03T10:20:03.079Z cli cloudfield interrupt run-96dge6xhfq -> exit 0
+2026-12-03T10:20:03.126Z   ok (4753 ms)
+2026-12-03T10:20:03.327Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone/12-cli-interrupted.png
+2026-12-03T10:20:03.532Z partial (4 entry points unreached, listed in values.json); evidence in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/message-permission-phone
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 1 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 24.92 on 8 CPUs, server.info took 1 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0]
+
+$ $H drive /tmp/cfv-czMKvP /tmp/vs-notes/maintain/round1-drives/steer-deliver.ts --viewport phone
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/steer-deliver-phone
+2026-12-03T10:20:08.956Z drive /tmp/vs-notes/maintain/round1-drives/steer-deliver.ts on phone (412x839, dark), run /tmp/cfv-czMKvP
+2026-12-03T10:20:12.104Z step open the session; the first reply is pong
+2026-12-03T10:20:14.149Z   ok (2045 ms)
+2026-12-03T10:20:14.149Z step start a wait turn from the composer
+2026-12-03T10:20:17.552Z   ok (3403 ms)
+2026-12-03T10:20:17.552Z step cloudfield message --steer during the turn
+2026-12-03T10:20:17.682Z cli cloudfield message --steer run-r5ve6czqjf steer text from the terminal -> exit 0
+2026-12-03T10:20:22.826Z   ok (5274 ms)
+2026-12-03T10:20:23.011Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/steer-deliver-phone/01-after-steer.png
+2026-12-03T10:20:23.011Z step plain cloudfield message during the turn shows Deliver now
+2026-12-03T10:20:23.107Z cli cloudfield message run-r5ve6czqjf queued text from the terminal -> exit 0
+2026-12-03T10:20:23.145Z   ok (134 ms)
+2026-12-03T10:20:23.315Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/steer-deliver-phone/02-deliver-now-shown.png
+2026-12-03T10:20:23.315Z step Deliver now
+2026-12-03T10:20:23.715Z   ok (400 ms)
+2026-12-03T10:20:23.874Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/steer-deliver-phone/03-deliver-now-pressed.png
+2026-12-03T10:20:23.874Z step interrupt the turn
+2026-12-03T10:20:27.019Z   ok (3145 ms)
+2026-12-03T10:20:27.128Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/steer-deliver-phone/04-interrupted.png
+2026-12-03T10:20:27.271Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/steer-deliver-phone
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 1 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 29.03 on 8 CPUs, server.info took 1 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0]
+
+$ $H cli /tmp/cfv-czMKvP -- cloudfield terminal exec uname -a
+Linux 22b763b5b52a 6.18.63-aether #1 SMP 1970-01-01 00:00:00 UTC x86_64 GNU/Linux
+[exit 0]
+
+saved aether/member-mem-4qjh44c4gn:4hvpk7my444vzy5z7ruzju3sj2
+new sessions and terminals start from this environment
+saved image: aether/member-mem-4qjh44c4gn:4hvpk7my444vzy5z7ruzju3sj2
+$ $H cli /tmp/cfv-czMKvP -- cloudfield terminal status
+status	running
+image	busybox:1.36
+saved image	aether/member-mem-4qjh44c4gn:4hvpk7my444vzy5z7ruzju3sj2
+started	2026-12-03T10:20:36Z
+tabs	main
+[exit 0]
+
+$ $H cli /tmp/cfv-czMKvP -- cloudfield session "Env image probe 1796293240" --agent mock --no-wait
+session run-71kr9m2yza running
+run id: run-71kr9m2yza
+$ $H cli /tmp/cfv-czMKvP -- cloudfield wait run-71kr9m2yza --timeout 3m
+session run-71kr9m2yza Waiting: turn ended without a report
+  aether message run-71kr9m2yza "<reply>"
+aether: session run-71kr9m2yza is parked and waits for a message
+[exit 4]
+
+$ sudo docker inspect aether-run-run-71kr9m2yza --format '{{.Config.Image}} {{.Image}}'
+aether/member-mem-4qjh44c4gn:4hvpk7my444vzy5z7ruzju3sj2 sha256:7674a11934f9c020d1949d575855206c51c060c3e37d3881fabeef1af4a8094f
+[exit 0]
+$ sudo docker image inspect aether/member-mem-4qjh44c4gn:4hvpk7my444vzy5z7ruzju3sj2 --format '{{.Id}}'
+sha256:7674a11934f9c020d1949d575855206c51c060c3e37d3881fabeef1af4a8094f
+[exit 0]
+$ sudo docker image inspect busybox:1.36 --format '{{.Id}}'
+sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+[exit 0]
+$ $H cli /tmp/cfv-czMKvP -- cloudfield close run-71kr9m2yza --outcome abandoned
+session run-71kr9m2yza abandoned
+[exit 0]
+
+$ $H cli /tmp/cfv-czMKvP -- cloudfield env reset --yes
+environment reset to the standard image
+[exit 0]
+
+$ $H cli /tmp/cfv-czMKvP -- cloudfield terminal status
+status	stopped
+[exit 0]
+
+$ $H doctor /tmp/cfv-czMKvP
+ok   supervisor pid 12831 runs cfv.ts stack /tmp/cfv-czMKvP
+ok   server pid 12859 serves 127.0.0.1:23000 from /tmp/cfv-czMKvP/data
+ok   gateway pid 12873 serves 127.0.0.1:23001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:23001
+ok   dist/aether is built from 2742daf0b; checkout HEAD 2742daf0b2e3; launched at 2742daf0b2e3
+ok   gateway is linked to 127.0.0.1:23000, this run's server is 127.0.0.1:23000
+ok   gateway answers this run's token; it serves the dashboard of 2742daf0b-dirty (2742daf0b)
+ok   signed in as alice mem-4qjh44c4gn (super_admin) on server 2742daf0b-dirty in 1 ms
+ok   workspace project ws-0sn5c95vh4 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 25.19 on 8 CPUs, server.info took 1 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+[exit 0]
+
+$ $H drive /tmp/cfv-czMKvP /tmp/vs-notes/maintain/round1-drives/memory-replace.ts
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/memory-replace-desktop
+2026-12-03T10:21:04.515Z drive /tmp/vs-notes/maintain/round1-drives/memory-replace.ts on desktop (1280x720, dark), run /tmp/cfv-czMKvP
+2026-12-03T10:21:04.524Z step CLI: add and pin a gotcha, add and pin a decision
+2026-12-03T10:21:04.823Z cli cloudfield memory add --kind gotcha Run make build before the e2e suite mx7emphn. -> exit 0
+2026-12-03T10:21:04.956Z cli cloudfield memory add --kind decision Keep the CLI output stable mx7emphn. -> exit 0
+2026-12-03T10:21:05.131Z cli cloudfield memory pin note-j9t8g37kcf -> exit 0
+2026-12-03T10:21:05.267Z cli cloudfield memory pin note-g8nf2c2x38 -> exit 0
+2026-12-03T10:21:05.268Z   ok (744 ms)
+2026-12-03T10:21:05.268Z step open Memory
+2026-12-03T10:21:07.314Z   ok (2046 ms)
+2026-12-03T10:21:07.316Z step row Replace, then Superseded
+2026-12-03T10:21:08.693Z   ok (1377 ms)
+2026-12-03T10:21:08.857Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/memory-replace-desktop/01-superseded.png
+2026-12-03T10:21:08.860Z step All, then Remove the gotcha row and Undo
+2026-12-03T10:21:09.587Z shot /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/memory-replace-desktop/02-removed.png
+2026-12-03T10:21:09.695Z   ok (835 ms)
+2026-12-03T10:21:09.695Z step memory ls and memory show
+2026-12-03T10:21:09.795Z cli cloudfield memory ls -> exit 0
+2026-12-03T10:21:09.889Z cli cloudfield memory show note-gmzwzxmsk0 -> exit 0
+2026-12-03T10:21:09.976Z cli cloudfield memory show note-g8nf2c2x38 -> exit 0
+2026-12-03T10:21:10.483Z cli cloudfield memory show note-j9t8g37kcf -> exit 0
+2026-12-03T10:21:10.485Z   ok (790 ms)
+2026-12-03T10:21:10.805Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP/memory-replace-desktop
+[exit 0]
+
+$ bun /tmp/vs-notes/scripts/r1-match-check.ts <evidence>/message-permission-<viewport>/values.json <evidence>/cli-transcript.txt
+== desktop
+real output       allow: true, allow --always: true, reject: true
+allow line gone   allow: false, allow --always: true, reject: true
+allow-always note {"code":1,"stdout":"aether: option allow-always is not allow once or reject once, and aether answer never answers for always: pick one of allow, reject, or decide it in the Cloudfield dashboard\n","stderr":""}
+== phone
+real output       allow: true, allow --always: true, reject: true
+allow line gone   allow: false, allow --always: true, reject: true
+allow-always note {"code":1,"stdout":"aether: option allow-always is not allow once or reject once, and aether answer never answers for always: pick one of allow, reject, or decide it in the Cloudfield dashboard\n","stderr":""}
+$ $H cleanup /tmp/cfv-czMKvP
+stopping the stack (pid 12831); it stops the gateway, the server and their containers
+removed /tmp/cfv-czMKvP
+no root-owned file in /tmp/vc
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP:
+  cli-transcript.txt
+  memory-replace-desktop
+  message-permission-phone
+  steer-deliver-phone
+  server.log
+  stack.log
+  launch-session-desktop
+  launch-session-phone
+  message-permission-desktop
+[exit 0]
+
+$ ls -d /tmp/cfv-czMKvP
+ls: cannot access '/tmp/cfv-czMKvP': No such file or directory
+[exit 2]
+
+$ ls -d /tmp/cfv-*
+ls: cannot access '/tmp/cfv-*': No such file or directory
+[exit 2]
+
+$ ps -eo pid,user,args | grep -F cfv-czMKvP | grep -v grep
+[exit 1]
+
+$ sudo docker ps -a --format {{.Names}} {{.Image}} {{.Status}}
+[exit 0]
+
+$ sudo docker images --format {{.Repository}}:{{.Tag}}
+busybox:1.36
+[exit 0]
+
+$ ls /tmp/aether-e2e-ports | wc -l
+9
+
+$ sudo find /tmp/vc -user root -print -quit
+[exit 0]
+
+$ git -C /tmp/vc status --short
+ M .agents/skills/verify-cloudfield/drives/message-permission.ts
+ M .agents/skills/verify-cloudfield/features/README.md
+ M .agents/skills/verify-cloudfield/features/environment.md
+ M .agents/skills/verify-cloudfield/features/launch-session.md
+ M .agents/skills/verify-cloudfield/features/memory.md
+ M .agents/skills/verify-cloudfield/features/message-and-permission.md
+
+$ ls /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP
+cli-transcript.txt
+launch-session-desktop
+launch-session-phone
+memory-replace-desktop
+message-permission-desktop
+message-permission-phone
+server.log
+stack.log
+steer-deliver-phone
+[exit 0]
+
+$ grep -rl 'token=' /tmp/cloudfield-verify-evidence-1000/cfv-czMKvP
+[exit 1]
+(the nine claim files date from 03:46-03:49, before this run; this run's block was 23000-23499 and none of its claims is left)
