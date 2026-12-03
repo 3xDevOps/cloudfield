@@ -448,10 +448,14 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 
 type deadlineConn struct {
 	net.Conn
-	mu      sync.Mutex
-	pending time.Time
-	fault   error
-	reads   chan struct{}
+	mu        sync.Mutex
+	read      int
+	bodyStart int
+	bodyEnd   int
+	deadline  time.Time
+	pending   time.Time
+	fault     error
+	reads     chan struct{}
 }
 
 func (c *deadlineConn) Read(p []byte) (int, error) {
@@ -459,15 +463,22 @@ func (c *deadlineConn) Read(p []byte) (int, error) {
 	if !c.pending.IsZero() && c.fault == nil {
 		c.fault = fmt.Errorf("read blocked on a deadline not refreshed after the read that returned at %v", c.pending)
 	}
+	if c.read >= c.bodyEnd && c.deadline.After(time.Now()) && c.fault == nil {
+		c.fault = fmt.Errorf("read after the import body blocked on deadline %v", c.deadline)
+	}
 	c.mu.Unlock()
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.mu.Lock()
+		c.read += n
 		c.pending = time.Now()
+		headerRead := c.read >= c.bodyStart
 		c.mu.Unlock()
-		select {
-		case c.reads <- struct{}{}:
-		default:
+		if headerRead {
+			select {
+			case c.reads <- struct{}{}:
+			default:
+			}
 		}
 	}
 	return n, err
@@ -475,12 +486,18 @@ func (c *deadlineConn) Read(p []byte) (int, error) {
 
 func (c *deadlineConn) SetReadDeadline(deadline time.Time) error {
 	c.mu.Lock()
-	if deadline.After(time.Now().Add(configImportTestIdle)) && c.fault == nil {
+	outstanding := c.read > c.bodyStart && c.read < c.bodyEnd
+	switch {
+	case c.fault != nil:
+	case deadline.IsZero() && outstanding:
+		c.fault = fmt.Errorf("read deadline cleared after %d of %d request bytes", c.read, c.bodyEnd)
+	case deadline.After(time.Now().Add(configImportTestIdle)):
 		c.fault = fmt.Errorf("read deadline %v is further out than the idle limit", deadline)
 	}
-	if deadline.IsZero() || !deadline.Before(c.pending.Add(configImportTestIdle)) {
+	if (deadline.IsZero() && !outstanding) || !deadline.Before(c.pending.Add(configImportTestIdle)) {
 		c.pending = time.Time{}
 	}
+	c.deadline = deadline
 	c.mu.Unlock()
 	return c.Conn.SetReadDeadline(deadline)
 }
@@ -519,7 +536,12 @@ func TestConfigImportProgressAndKeepalive(t *testing.T) {
 	})
 	conn, reader := importTestConn(t, server)
 	serverConn := <-listener.conns
-	if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n"); err != nil {
+	const header = "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n"
+	serverConn.mu.Lock()
+	serverConn.bodyStart = len(header)
+	serverConn.bodyEnd = len(header) + 8
+	serverConn.mu.Unlock()
+	if _, err := io.WriteString(conn, header); err != nil {
 		t.Fatal(err)
 	}
 	// Write each byte after the server has read the one before, so every
