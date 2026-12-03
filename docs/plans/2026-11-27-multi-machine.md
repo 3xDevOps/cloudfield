@@ -255,9 +255,9 @@ supervises it (E8 §6).
   remote launch carries no attachments, a linked thread's files stay on
   its machine, and a call whose reply is lost is handed to the agent as
   "outcome unknown" (E8 §4, §6). The cut does not change.
-- *Placement in the client.* Most Cloudfield launches that need a second
-  machine come from agents starting sub-sessions, with no client
-  involved, and a launch that fits nowhere must wait
+- *Placement in the client.* A Cloudfield launch can come from an agent
+  starting a sub-session, with no client involved, and a launch that fits
+  nowhere must wait
   ([When nothing fits](#when-nothing-fits)). Placement stays in the
   primary.
 - *A login per machine.* It works there and it is this plan's fallback
@@ -265,9 +265,9 @@ supervises it (E8 §6).
 - *Identity by a self-reported id.* T3 Code compares an id the server
   reports about itself, over TLS or a tailnet (E8 §10). The link here
   pins SSH keys both ways, which is stronger.
-- *A link over a hosted relay.* T3 Code allows it and pays with waits cut
-  to 45 s and special handling of a tunnel's 5xx answers (E8 §6). It
-  supports decision 3.
+- *A link over a hosted relay.* T3 Code allows it and has to read a
+  tunnel's 5xx answer as a peer that is down (E8 §6). It supports
+  decision 3.
 
 **What Cloudfield takes.**
 
@@ -276,8 +276,11 @@ supervises it (E8 §6).
    key, and the host refuses a primary whose key does not hash to it. The
    same check runs at every redial, before the host authenticates, and
    the primary accepts one connection per host key
-   ([Who can join](#who-can-join)). T3 Code's rule that an address cannot
-   take over an existing link (E8 §10) is that last point.
+   ([What a person installs on machine two](#what-a-person-installs-on-machine-two),
+   [Who can join](#who-can-join)). T3 Code refuses an address that would
+   take over an existing link unless the person picked that machine
+   (E8 §10); here a second connection with a connected key is never
+   served.
 2. *Resume by a cursor with a cap, then one snapshot.* It is the rule for
    each stream kind in [Reattaching](#reattaching): a terminal resumes at
    its byte offset and marks what the VM no longer holds as a gap; a git
@@ -343,7 +346,8 @@ flowchart LR
 4. The host appears in **Settings → Machines** as *joined, not taking
    sessions*, with its fingerprint and the round-trip time of its link. A
    super admin compares the fingerprint with the one the command printed
-   and turns the host on. Until then the primary sends it nothing: no
+   and turns the host on, or sets it to *only when named*, which takes a
+   session only when the launch names the machine. Until then the primary sends it nothing: no
    image, no source, no secret. A code tells the primary that somebody
    held it, not which machine joined; the fingerprint check is what binds
    the machine.
@@ -487,10 +491,12 @@ Who runs what on a host:
 ### Where a new session goes
 
 Each host reports every few seconds and on change: memory available, the
-floor, the stall figure, free disk, and how many VMs are awake, paused,
+floor, the stall figure, free disk, its CPU count and load, and how many VMs are awake, paused,
 frozen and saved.
 
-1. **Filter.** Keep the machines that are connected and turned on, run a
+1. **Filter.** Keep the machines that are connected, whose last report
+   the primary received within the grace period, that are turned on (or
+   named by the launch, when set to *only when named*), run a
    compatible release, are under the session cap a super admin set for
    them, and are allowed by everyone whose data the session carries
    ([Limiting where things run](#limiting-where-things-run)).

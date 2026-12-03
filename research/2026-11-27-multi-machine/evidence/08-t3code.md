@@ -186,7 +186,7 @@ Peer link:
 - **Design** Server, at linking: when the user picked a machine, only addresses whose descriptor answers with that `environmentId` receive the pairing code; one that "answered as another environment" is rejected, and this machine's own loopback is never accepted. `apps/server/src/peer/PeerLinks.ts:454-482,518-527`
 - **Design** Server, at every call: `resolve` probes the link's addresses and "The token goes only to an address that still answers as this peer". `apps/server/src/peer/PeerLinks.ts:754-773`
 - **Design** Server, at revoke: "only the linked peer may see the token". `apps/server/src/peer/PeerLinks.ts:676-687`
-- **Design** An address that answers as an already linked machine cannot move that link; the user must forget the link first. `apps/server/src/peer/PeerLinks.ts:535-546`
+- **Design** When the user typed an address and did not pick a machine, an address that answers as an already linked machine cannot move that link; the user must forget the link first. When the user picked the machine (`expectedEnvironmentId` set), the check is skipped and the link's addresses are replaced. `apps/server/src/peer/PeerLinks.ts:535-546`
 - **Design** The check is the descriptor's self-reported id, fetched without credentials, bounded at 3 s on loopback and 10 s elsewhere and retried once. `apps/server/src/peer/PeerLinks.ts:55-56,276-300`
 - **Not established:** a cryptographic proof of the server's identity in that check (a pinned key or signature on the descriptor). Read `apps/server/src/peer/PeerLinks.ts:276-300` and `packages/client-runtime/src/authorization/service.ts:226-257`; both compare `environmentId` from the descriptor response. TLS is what authenticates an `https` route (`apps/server/src/peer/PeerLinks.ts:60-75` classifies certificate failures).
 
@@ -226,7 +226,7 @@ One home served from the primary:
 No link through a hosted relay:
 
 - T3 Code's hosted relay is not in the data path for client traffic; traffic goes through a tunnel to the environment. `docs/internals/06_t3-connect.md:3-5`
-- A peer link may run over a relayed route; the code gives such a route a 10 s probe and cuts waits to 45 s because of the tunnel's idle drop of about 100 s. `apps/server/src/peer/PeerLinks.ts:51-56`, `apps/server/src/peer/PeerForwarding.ts:32-34`
+- A peer link may run over a relayed route; the code gives such a route a 10 s probe. A forwarded wait is capped at 45 s, the cap local waits already have for MCP client timeouts; the comment also names the tunnel's idle drop of about 100 s. `apps/server/src/peer/PeerLinks.ts:51-56`, `apps/server/src/peer/PeerForwarding.ts:32-34`, `apps/server/src/mcp/OrchestratorMcpService.ts:149-151`
 - A 5xx on a link is read as the tunnel or proxy answering for a peer that is down. `apps/server/src/peer/PeerMcpClient.ts:103-108`
 - The relay is documented as a trusted broker whose compromised signing key DPoP does not protect against. `docs/internals/06_t3-connect.md:27-28`
 
@@ -244,4 +244,4 @@ Trust boundary:
 - A full-access link is not fenced, on the stated ground that its agents already run as the receiving OS user. `docs/internals/05_remote.md:37-38`
 - The receiving side lists, expires and revokes the link as one of its own sessions. `docs/internals/05_remote.md:25-26`, `apps/server/src/auth/EnvironmentAuth.ts:88-96`
 - Credentials are sent only to an address that currently answers as the expected environment; the identity checked is the self-reported `environmentId` over TLS, loopback or a tailnet, not a pinned key. `apps/server/src/peer/PeerLinks.ts:172-201,754-773`
-- A machine picked by the user is linked only through addresses that answer as it, and an address cannot take over an existing link. `apps/server/src/peer/PeerLinks.ts:518-546`
+- A machine picked by the user is linked only through addresses that answer as it, and an address typed without picking a machine cannot take over an existing link. `apps/server/src/peer/PeerLinks.ts:518-546`
