@@ -82,7 +82,7 @@ part before the `@` becomes the display name.
 - Everyone after that joins as a pending collaborator. `cloudfield link` prints
   `linked to <server> as <name> (collaborator, pending); an admin runs: aether
   member approve <member-id>`, and every other command fails with `membership
-  pending admin approval; ask an admin to run: aether member approve
+  pending admin approval; ask an admin to run: cloudfield member approve
   <member-id>` until one does. Roles change with `cloudfield member role`
   ([teams.md](teams.md)).
 - `--tailnet-auto-join` skips approval, for teams whose tailnet already is the

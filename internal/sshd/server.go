@@ -433,8 +433,8 @@ func firstAdminBanner(origin string, cm ssh.ConnMetadata) string {
 	}
 	_, port, _ := net.SplitHostPort(cm.LocalAddr().String())
 	return fmt.Sprintf("%[3]s, so it takes its first admin by SSH key only from itself or through an SSH tunnel.\n"+
-		"Claim it with a code instead: on the server run `sudo aether-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
-		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `aether link 127.0.0.1:%[2]s`.\n",
+		"Claim it with a code instead: on the server run `sudo cloudfield-server edge claim-code`; on this machine run `aether login%[1]s`, then `aether link --claim <code>%[1]s`.\n"+
+		"Or tunnel: run `ssh -L %[2]s:127.0.0.1:%[2]s <user>@<server>`, then in another terminal `cloudfield link 127.0.0.1:%[2]s`.\n",
 		edge, port, protocol.FirstAdminRefusal)
 }
 

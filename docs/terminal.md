@@ -358,7 +358,7 @@ by UNKNOWN port 65535`:
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |
 | `aether: "<host>" does not name a session: a session id holds only lowercase letters, digits and hyphens` | Use `<run-id>.aether`. |
 | `start the port forwarding relay: the helper exited 125: dev-exec: expected ...` | The session was created before this server version. Launch a new session. |
-| `aether: not linked; run aether link <host:port>, or aether login and then aether link --claim <code>` | Link this computer first. |
+| `aether: not linked; run cloudfield link <host:port>, or cloudfield login and then aether link --claim <code>` | Link this computer first. |
 | `ssh: Could not resolve hostname <session-id>.aether` | Run `cloudfield ssh-config`. |
 
 ## Sign in to agents and set up GitHub

@@ -58,7 +58,7 @@ fresh token, has no usable credential. Both cases answer `401` with
 
 ```json
 {"error":{"code":-32001,
-  "message":"a valid gateway token is required; restart `aether gui` for a fresh URL"}}
+  "message":"a valid gateway token is required; restart `cloudfield gui` for a fresh URL"}}
 ```
 
 which the dashboard reports as an expired link, showing that message, rather
@@ -186,7 +186,7 @@ A shell says it understands 76 by setting `AETHER_SHELL_QUITS_ON_76=1` in
 the sidecar's environment. An older shell respawns on 76 and never quits, so
 without that variable a supervised Windows gateway starts no helper: it
 records "this desktop app is too old to update itself on Windows: quit it
-and run `cloudfield gui build`, or reinstall the desktop app" as the build
+and run `aether gui build`, or reinstall the desktop app" as the build
 error, exits **0**, and the older shell respawns on the new CLI.
 
 ## Design
@@ -332,7 +332,7 @@ device is signed in to that edge as. `online`, only for
 `server-registration`, lists the other servers of that account the edge
 sees online, each as the edge's server list reports it: a server
 reinstalled under a new id shows up there while the link still names the
-old one, and the message names `aether link --from-edge <id>`.
+old one, and the message names `cloudfield link --from-edge <id>`.
 
 A link with an address carries `edge_path` only when a dial fails on both
 paths, with the edge path's layer. A failure on a connection already open
@@ -2269,7 +2269,7 @@ exceeds the 64 MiB limit`.
   server's own standard image is the one without a usable gh:
 
   ```json
-  {"status":"missing","minimum":"2.81.0","detail":"OCI runtime exec failed: exec failed: unable to start container process: exec: \"gh\": executable file not found in $PATH","image":"ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5","remedy":"aether terminal stop","admin_remedy":"aether server update"}
+  {"status":"missing","minimum":"2.81.0","detail":"OCI runtime exec failed: exec failed: unable to start container process: exec: \"gh\": executable file not found in $PATH","image":"ghcr.io/3xdevops/aether-standard:v0.2.0-alpha.5","remedy":"cloudfield terminal stop","admin_remedy":"cloudfield server update"}
   ```
 
   `status`, `minimum` and `image` are always there; `version`, `detail`,
@@ -2894,13 +2894,13 @@ the temp directory so it never holds the app directory open), and exits
     as `manual`: the same refusal the command prints, ending in ``re-run as
     `sudo aether update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
-    macOS authorization dialog in: ... (-1713); run `sudo aether update` in
+    macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
     a terminal on this Mac``. Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
     set, Windows, and nothing to install: `already on <latest>, the newest
     release` when neither the server nor the latest release is ahead of
     this build (downloading it over itself would report success for work
     that changed nothing, and restart the app for nothing), or `no signed
-    release is published yet; this aether stays on <version>` when no
+    release is published yet; this cloudfield stays on <version>` when no
     release has a signed manifest and the server names none.
   - `-32003` (conflict, 409): `a release lookup or install is already
     running in this gateway` - a second click from another tab while the dialog is up.

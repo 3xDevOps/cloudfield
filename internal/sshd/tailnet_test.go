@@ -410,10 +410,10 @@ func TestKeyBootstrapWithAnEdgeNeedsLoopback(t *testing.T) {
 		t.Fatalf("first key from %s with an edge was admitted", public)
 	}
 	for _, want := range []string{
-		"`sudo aether-server edge claim-code`",
+		"`sudo cloudfield-server edge claim-code`",
 		"`aether login --edge https://edge.example`",
 		"`aether link --claim <code> --edge https://edge.example`",
-		"`aether link 127.0.0.1:",
+		"`cloudfield link 127.0.0.1:",
 	} {
 		if !strings.Contains(banner, want) {
 			t.Errorf("banner = %q, want %s", banner, want)

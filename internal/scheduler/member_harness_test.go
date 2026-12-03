@@ -135,7 +135,7 @@ func TestUnknownHarnessErrorNamesAgentAdd(t *testing.T) {
 	if err == nil {
 		t.Fatal("unknown harness accepted")
 	}
-	if !strings.Contains(err.Error(), "aether agent add nope") {
+	if !strings.Contains(err.Error(), "cloudfield agent add nope") {
 		t.Fatalf("error %q does not name the onboarding command", err)
 	}
 }

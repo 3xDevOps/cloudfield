@@ -215,7 +215,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 	// replaced only by its app, whether or not GitHub answers.
 	if app := g.cfg.Packaged; app != "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "this aether is part of the " + app + ", which installs its updates; update the " + app + " instead"}
+			Message: "this cloudfield is part of the " + app + ", which installs its updates; update the " + app + " instead"}
 	}
 	// One install at a time: a second click from another tab while the
 	// dialog is up would stack a second dialog and a second copy. Claimed
@@ -239,10 +239,10 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 			Message: "release checks are off: " + selfupdate.OptOutEnv + " is set in this process's environment"}
 	case g.serverFirst(r, info, targetRelease(check, info, target)):
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "update the server first: aether server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
+			Message: "update the server first: cloudfield server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
 	case target == "" && check.Latest == "":
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "no signed release is published yet; this aether stays on " + check.Version}
+			Message: "no signed release is published yet; this cloudfield stays on " + check.Version}
 	case target == "":
 		// Nothing to install. Downloading the running version over itself
 		// would answer success for work that changed nothing, and on a
@@ -286,7 +286,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 	// then say the app was rebuilt, when it was built from the tag before.
 	rebuilding := outcome == rebuildStarted || outcome == rebuildBusy
 
-	note := "rerun aether gui to use the new binary"
+	note := "rerun cloudfield gui to use the new binary"
 	switch {
 	case rebuilt:
 		note = "the desktop app was rebuilt; restart it to use the new version"
@@ -345,7 +345,7 @@ func applyError(err error, latest string) *protocol.Error {
 		// to show the dialog; the terminal it was started from does have
 		// sudo.
 		return &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: err.Error() + "; run `sudo aether update` in a terminal on this Mac"}
+			Message: err.Error() + "; run `sudo cloudfield update` in a terminal on this Mac"}
 	case errors.Is(err, os.ErrPermission):
 		// Linux: the message already ends with the sudo command.
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
