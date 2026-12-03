@@ -1,6 +1,7 @@
 package portable
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -44,5 +45,25 @@ func TestReadIsStrict(t *testing.T) {
 	}
 	if _, _, err := Read([]byte(`{"format":"cloudfield-export","version":1,"notes":[` + strings.TrimSuffix(strings.Repeat("{},", MaxNoteItems), ",") + `]}`)); err != nil {
 		t.Errorf("Read of %d notes = %v", MaxNoteItems, err)
+	}
+}
+
+// A browser keeps an escaped half of a surrogate pair and Go reads it as
+// U+FFFD, so "team\ud800" and "team\ufffd" would be one workspace here.
+func TestReadRefusesHalfASurrogatePair(t *testing.T) {
+	note := func(workspace string) []byte {
+		return []byte(`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"` + workspace + `","kind":"gotcha","text":"x","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	}
+	for workspace, at := range map[string]int{`team\ud800`: 69, `team\udc00`: 69, `\ud800\u0041`: 65, `\ud83d`: 65} {
+		want := fmt.Sprintf("not a Cloudfield export file: an escaped UTF-16 surrogate without its pair at byte %d", at)
+		if _, _, err := Read(note(workspace)); err == nil || err.Error() != want {
+			t.Errorf("Read(workspace %s) = %v, want %q", workspace, err, want)
+		}
+	}
+	for workspace, want := range map[string]string{`\ud83d\ude00`: "\U0001F600", "team\ufffd": "team\ufffd", `\\ud800`: `\ud800`, `\ufffd`: "\ufffd"} {
+		f, _, err := Read(note(workspace))
+		if err != nil || f.Notes[0].Workspace != want {
+			t.Errorf("Read(workspace %s) = %v, %v; want workspace %q", workspace, f, err, want)
+		}
 	}
 }
