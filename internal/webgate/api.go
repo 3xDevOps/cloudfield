@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -135,7 +136,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(&envelope).Encode(ErrorBody{Error: perr})
 			status, result = StatusFor(perr.Code), envelope.Bytes()
 		}
-		g.writeImportReply(w, status, result)
+		g.writeImportReply(w, r, status, result)
 		return
 	}
 	if perr != nil {
@@ -161,6 +162,16 @@ func (g *Gateway) readImportBody(w http.ResponseWriter, r *http.Request, limit i
 		// writer is not permission to accept an unbounded-lifetime upload.
 		return nil, http.StatusInternalServerError, err
 	}
+	// The first HTTP/1 body read writes 100 Continue, and a client that
+	// stopped reading blocks that write where no read deadline reaches it.
+	// Over HTTP/2 the write is the connection's, and a stream write
+	// deadline would reset a slow but live upload.
+	if r.ProtoMajor == 1 {
+		if err := controller.SetWriteDeadline(reader.deadline()); err != nil {
+			return nil, http.StatusInternalServerError, err
+		}
+		defer func() { _ = controller.SetWriteDeadline(time.Time{}) }()
+	}
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(r.Context(), func() {
 		_ = controller.SetReadDeadline(time.Now())
@@ -185,21 +196,36 @@ func (g *Gateway) readImportBody(w http.ResponseWriter, r *http.Request, limit i
 	return body, http.StatusOK, nil
 }
 
+type connKey struct{}
+
 // writeImportReply holds an import's slot only while its reply is being
 // written: each chunk gets the body's idle limit, the whole reply its total.
-func (g *Gateway) writeImportReply(w http.ResponseWriter, status int, result []byte) {
+// Over HTTP/2 a stream write deadline cannot free a handler whose frames
+// wait behind a full socket, so an overdue write closes the connection.
+func (g *Gateway) writeImportReply(w http.ResponseWriter, r *http.Request, status int, result []byte) {
 	t := importTransfer{controller: http.NewResponseController(w), idle: g.configImportIdle, end: time.Now().Add(g.configImportDuration)}
+	overdue := time.AfterFunc(t.idle, func() {
+		if conn, ok := r.Context().Value(connKey{}).(net.Conn); ok {
+			_ = conn.Close()
+		}
+	})
+	defer overdue.Stop()
+	arm := func() error {
+		deadline := t.deadline()
+		overdue.Reset(time.Until(deadline))
+		return t.controller.SetWriteDeadline(deadline)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if len(result) == 0 {
 		result = []byte("{}")
 	}
-	if t.controller.SetWriteDeadline(t.deadline()) != nil {
+	if arm() != nil {
 		return
 	}
 	w.WriteHeader(status)
 	for len(result) > 0 {
 		n := min(len(result), 64<<10)
-		if t.controller.SetWriteDeadline(t.deadline()) != nil {
+		if arm() != nil {
 			return
 		}
 		if _, err := w.Write(result[:n]); err != nil {
@@ -207,7 +233,7 @@ func (g *Gateway) writeImportReply(w http.ResponseWriter, status int, result []b
 		}
 		result = result[n:]
 	}
-	if t.controller.SetWriteDeadline(t.deadline()) == nil && t.controller.Flush() == nil {
+	if arm() == nil && t.controller.Flush() == nil {
 		_ = t.controller.SetWriteDeadline(time.Time{})
 	}
 }
