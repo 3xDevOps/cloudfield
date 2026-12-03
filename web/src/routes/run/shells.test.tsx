@@ -98,6 +98,8 @@ it('holds a shell while the page shows saved state, then attaches once fresh sta
   useStore.setState({ staleSince: Date.now() })
   const view = render(<Shells />)
   expect(await screen.findByRole('status', { name: 'Loading the latest state' })).toBeTruthy()
+  expect(await screen.findByRole('tab', { name: 'Agent command, started by the agent' })).toBeTruthy()
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)) })
   expect(StubSocket.opened).toHaveLength(0)
   act(() => useStore.setState({ staleSince: null }))
   await attach()
