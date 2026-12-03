@@ -417,6 +417,38 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	}
 }
 
+// TestFollowSignInAsksAgainOnANewConnectionAfterALostOne is a sign-in that
+// ended while its connection went: the result call fails with EOF, and a
+// new connection collects the login the server kept for it.
+func TestFollowSignInAsksAgainOnANewConnectionAfterALostOne(t *testing.T) {
+	server, client := net.Pipe()
+	go func() {
+		_, _ = protocol.ReadLine(bufio.NewReader(server))
+		_ = server.Close()
+	}()
+	lostControl := protocol.NewClient(client)
+	t.Cleanup(func() { _ = lostControl.Close() })
+	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
+	again := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
+	dialed := 0
+	old := signInControl
+	signInControl = func(fn func(*protocol.Client) error) error { dialed++; return fn(again) }
+	t.Cleanup(func() { signInControl = old })
+	var out, errOut bytes.Buffer
+	lost := func() (*cli.TerminalStream, protocol.TerminalResponse, error) {
+		return nil, protocol.TerminalResponse{}, errors.New("cli: terminal: EOF")
+	}
+	if err := followSignIn(&out, &errOut, lostControl, "claude", "lgn-test1", lost); err != nil {
+		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
+	}
+	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want || dialed != 1 {
+		t.Errorf("stdout = %q after %d new connections, want %q after 1", got, dialed, want)
+	}
+	if got := string(result.params()); got != `{"agent":"claude","login_id":"lgn-test1"}` {
+		t.Errorf("agent.login.result params = %s", got)
+	}
+}
+
 func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 	unlinked(t)
 	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, and --idempotency-key"

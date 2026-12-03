@@ -106,6 +106,11 @@ var (
 	signInRetryLimit = time.Minute
 )
 
+// signInControl runs a call on a new connection: the server aborts a whole
+// SSH connection when closing one of its channels stalls for a second, as
+// on a loaded host, even one still waiting for a sign-in's result.
+var signInControl = withControl
+
 var (
 	errNotEnded      = errors.New("the sign-in has not ended")
 	errStillStarting = errors.New("the sign-in is still starting")
@@ -192,7 +197,20 @@ func followSignIn(out, errOut io.Writer, c *protocol.Client, agent, id string, o
 				return werr
 			}
 		}
-		return signInEnded(out, agent, id, &login, ended(nil))
+		err = ended(nil)
+		var rpc *protocol.Error
+		if err != nil && !errors.Is(err, errInterrupted) && !errors.As(err, &rpc) {
+			again := interruptibly(func() error {
+				return signInControl(func(fresh *protocol.Client) error {
+					return fresh.Call(protocol.MethodAgentLoginResult, protocol.AgentLoginParams{Agent: agent, LoginID: id}, &login)
+				})
+			})
+			if again != nil {
+				again = fmt.Errorf("%w; asking again on a new connection: %w", err, again)
+			}
+			err = again
+		}
+		return signInEnded(out, agent, id, &login, err)
 	}
 }
 

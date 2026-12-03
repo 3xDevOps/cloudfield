@@ -429,7 +429,9 @@ nothing added; one still running 15 minutes after its container started,
 which can be minutes after its terminal opened, is stopped. Closing
 your terminal does not end it: `cloudfield agent login claude --attach
 <login-id>` returns to it, or, for 10 minutes after it ended, prints how it
-ended. The server keeps a running sign-in and its outcome in memory: after a
+ended. A connection lost while the CLI waits for that outcome is retried once
+on a new connection; when that also fails, the error names both failures and
+the `--attach` command. The server keeps a running sign-in and its outcome in memory: after a
 server restart, run `cloudfield agent logins` and, if the login is not listed,
 add it again.
 
