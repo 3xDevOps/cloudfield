@@ -218,51 +218,6 @@ func TestPruneOnAServerWithNoHost(t *testing.T) {
 	}
 }
 
-// A resend while the call itself is still on its way sends the whole
-// request, and the one answer is recorded once.
-func TestResendRacingTheCall(t *testing.T) {
-	t.Parallel()
-	db, host, l := setup(t)
-	ctx := context.Background()
-	release, arrived := make(chan struct{}), make(chan *hostpb.CallRequest, 2)
-	l.seen = func(q *hostpb.CallRequest) {
-		arrived <- q
-		<-release
-	}
-	c := NewCaller(db)
-	first := make(chan error)
-	go func() {
-		_, err := c.Call(ctx, host, l, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create", Spec: &hostpb.HostSpec{Image: "ubuntu"}})
-		first <- err
-	}()
-	<-arrived
-	open, err := db.OpenHostOps(ctx, host)
-	if err != nil || len(open) != 1 {
-		t.Fatalf("open records = %v, %v", states(t, db, host), err)
-	}
-	resent := make(chan error)
-	go func() {
-		reply, err := c.Resend(ctx, l, open[0])
-		if err == nil && reply.GetStatus() != StatusDone {
-			err = errors.New("status " + reply.GetStatus())
-		}
-		resent <- err
-	}()
-	if q := <-arrived; q.GetSpec().GetImage() != "ubuntu" {
-		t.Fatalf("the resend carried %v; want the whole request", q)
-	}
-	close(release)
-	if err = <-first; err != nil {
-		t.Fatalf("Call = %v", err)
-	}
-	if err = <-resent; err != nil {
-		t.Fatalf("Resend = %v; want done", err)
-	}
-	if got := states(t, db, host); len(got) != 0 {
-		t.Fatalf("open records = %v; want none", got)
-	}
-}
-
 // Reusing one request for a second call leaves the first one's resend
 // alone.
 func TestReusedRequestKeepsEachCallApart(t *testing.T) {
@@ -293,109 +248,37 @@ func TestReusedRequestKeepsEachCallApart(t *testing.T) {
 	}
 }
 
-// The call fails late on the old link after a resend on the new one got
-// its answer: the call returns that answer, not ErrUnknown.
-func TestLateFailureAfterAResendAnswered(t *testing.T) {
+// A call on its way cannot be resent; once its link failed, it can.
+func TestResendRefusedWhileOnItsWay(t *testing.T) {
 	t.Parallel()
-	db, host, old := setup(t)
+	db, host, l := setup(t)
 	ctx := context.Background()
-	release, arrived := make(chan struct{}), make(chan struct{})
-	old.drop = true
-	old.seen = func(*hostpb.CallRequest) {
-		close(arrived)
-		<-release
-	}
-	fresh := &link{runner: old.runner}
-	c := NewCaller(db)
-	type result struct {
-		reply *hostpb.CallReply
-		err   error
-	}
-	first := make(chan result)
-	go func() {
-		reply, err := c.Call(ctx, host, old, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create"})
-		first <- result{reply, err}
-	}()
-	<-arrived
-	open, err := db.OpenHostOps(ctx, host)
-	if err != nil || len(open) != 1 {
-		t.Fatalf("open records = %v, %v", states(t, db, host), err)
-	}
-	if reply, err := c.Resend(ctx, fresh, open[0]); err != nil || reply.GetStatus() != StatusDone {
-		t.Fatalf("Resend on the new link = %v, %v; want done", reply, err)
-	}
-	close(release)
-	if got := <-first; got.err != nil || got.reply.GetStatus() != StatusDone {
-		t.Fatalf("the call after its link failed late = %v, %v; want the resend's answer", got.reply, got.err)
-	}
-	if got := states(t, db, host); len(got) != 0 {
-		t.Fatalf("open records = %v; want none", got)
-	}
-}
-
-// holdDone holds each write of a done answer until release is closed.
-type holdDone struct {
-	*store.DB
-	writing chan struct{}
-	release chan struct{}
-}
-
-func (h *holdDone) AnswerHostOp(ctx context.Context, id, state, errText string, at time.Time) error {
-	if state == store.HostOpDone {
-		h.writing <- struct{}{}
-		<-h.release
-	}
-	return h.DB.AnswerHostOp(ctx, id, state, errText, at)
-}
-
-// The old link fails while a resend's answer is being written: the call
-// waits for that resend and returns its answer.
-func TestLateFailureDuringTheResendsWrite(t *testing.T) {
-	t.Parallel()
-	db, host, old := setup(t)
-	ctx := context.Background()
-	held := &holdDone{DB: db, writing: make(chan struct{}, 1), release: make(chan struct{})}
 	cut, arrived := make(chan struct{}), make(chan struct{})
-	old.drop = true
-	old.seen = func(*hostpb.CallRequest) {
+	l.drop = true
+	l.seen = func(*hostpb.CallRequest) {
 		close(arrived)
 		<-cut
 	}
-	c := NewCaller(held)
-	type result struct {
-		reply *hostpb.CallReply
-		err   error
-	}
-	first := make(chan result)
+	c := NewCaller(db)
+	failed := make(chan error)
 	go func() {
-		reply, err := c.Call(ctx, host, old, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create"})
-		first <- result{reply, err}
+		_, err := c.Call(ctx, host, l, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create"})
+		failed <- err
 	}()
 	<-arrived
 	open, err := db.OpenHostOps(ctx, host)
 	if err != nil || len(open) != 1 {
 		t.Fatalf("open records = %v, %v", states(t, db, host), err)
 	}
-	resent := make(chan error)
-	go func() {
-		_, err := c.Resend(ctx, &link{runner: old.runner}, open[0])
-		resent <- err
-	}()
-	<-held.writing
+	fresh := &link{runner: l.runner}
+	if _, err = c.Resend(ctx, fresh, open[0]); !errors.Is(err, ErrOnItsWay) {
+		t.Fatalf("Resend while the call is on its way = %v; want ErrOnItsWay", err)
+	}
 	close(cut)
-	select {
-	case got := <-first:
-		t.Fatalf("the call returned %v, %v while the resend's answer was being written", got.reply, got.err)
-	case <-time.After(50 * time.Millisecond):
+	if err = <-failed; !errors.Is(err, ErrUnknown) {
+		t.Fatalf("the call = %v; want ErrUnknown", err)
 	}
-	close(held.release)
-	if err = <-resent; err != nil {
-		t.Fatalf("Resend = %v", err)
-	}
-	if got := <-first; got.err != nil || got.reply.GetStatus() != StatusDone {
-		t.Fatalf("the call = %v, %v; want the resend's answer", got.reply, got.err)
-	}
-	if got := states(t, db, host); len(got) != 0 {
-		t.Fatalf("open records = %v; want none", got)
+	if reply, err := c.Resend(ctx, fresh, open[0]); err != nil || reply.GetStatus() != StatusDone {
+		t.Fatalf("Resend once the link failed = %v, %v; want done", reply, err)
 	}
 }
