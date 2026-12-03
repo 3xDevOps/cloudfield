@@ -311,7 +311,7 @@ session files. It shows your whole home, dotfiles included. Each row's **…** m
 deletes. Drag a row onto a folder to move it, or drag files from your desktop
 to upload. Deleting, moving and replacing ask first, and there is no trash.
 
-- Nothing is filtered in **Files**. The upload exclusions apply to `aether
+- Nothing is filtered in **Files**. The upload exclusions apply to `cloudfield
   config push` only.
 - Credential files show a lock and cannot be opened, edited, downloaded,
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,

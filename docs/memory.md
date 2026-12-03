@@ -179,7 +179,7 @@ naming who made it.
 ## Limits
 
 The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
-`<message> [aether error <code>]`.
+`<message> [cloudfield error <code>]`.
 
 | Limit | Error |
 | --- | --- |

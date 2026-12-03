@@ -487,7 +487,7 @@ instead of your login.
   started, or that was moving onto your account, checks the share once it
   runs and then moves or stops, its agent having started with your login. A
   closed session's paused container cannot reopen on it. Only the
-  launcher's share counts: a session handed to another member (`aether
+  launcher's share counts: a session handed to another member (`cloudfield
   handoff`) stays on the launcher's account.
 - [Usage fallback](teams.md#usage-fallback) can move their session onto your
   account when theirs runs out, without them picking it: your share is the

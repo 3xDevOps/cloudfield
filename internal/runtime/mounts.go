@@ -104,7 +104,7 @@ func ValidateMounts(mounts []Mount, policy MountPolicy) error {
 		}
 		for _, reserved := range ReservedPaths {
 			if target == reserved || underSlash(target, reserved) {
-				return fmt.Errorf("runtime: mount %d: target %q is reserved for aether", i, target)
+				return fmt.Errorf("runtime: mount %d: target %q is reserved for Cloudfield", i, target)
 			}
 		}
 		if worktreeTarget != "" && (target == worktreeTarget ||
