@@ -241,6 +241,43 @@ func TestALaunchShortOnOneFilesystemIsNotToldNothingHasToBeFreed(t *testing.T) {
 	}
 }
 
+// An idle sleep refused only for what a write under way had booked stamped
+// its VM as one whose save failed, which kept it from the memory guard for
+// five minutes after that write ended.
+func TestAVMWhoseSleepWasRefusedForRoomIsSavedOnceTheRoomIsBack(t *testing.T) {
+	t.Parallel()
+	e, mr := newMemoryEnv(t)
+	useLedger(e.sched, 32<<30)
+	idle := e.launchVM(t, mr, "say pong", 2<<30)
+	var free atomic.Uint64
+	free.Store(8 << 30)
+	setFreeBytes(e, &free)
+	// Of the 3 GiB above the reserve, a write under way holds 2.
+	written, err := e.sched.bookSave(2 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := e.runOf(t, idle)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	waitFor(t, "an idle sleep tried", func() bool {
+		err = e.sched.sleepLive(t.Context(), entry)
+		return !errors.Is(err, errStayAwake)
+	})
+	var short *disk.Shortage
+	if !errors.As(err, &short) || short.Lacking() != 0 || mr.saveCount() != 0 {
+		t.Fatalf("an idle sleep into room a write under way holds: %v", err)
+	}
+	written()
+	mr.setAvailable(3 << 30)
+
+	e.guard(t)
+	if !mr.isSaved(idle) {
+		t.Fatal("the memory guard left out an idle VM whose sleep was refused for room that is back")
+	}
+}
+
 // A save books the memory its VM holds. With that unknown it would book
 // nothing and write anything, so it is not started, as the memory guard
 // starts none.
