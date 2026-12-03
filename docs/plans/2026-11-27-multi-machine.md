@@ -259,7 +259,8 @@ supervises it (E8 §6).
   "outcome unknown" (E8 §4, §6). The cut does not change.
 - *Placement in the client.* A Cloudfield launch can come from an agent
   starting a sub-session, with no client involved, and a launch that no
-  machine has room for yet must wait
+  machine has room for yet waits in the primary when it asked to wait, as
+  a sub-session does
   ([When nothing fits](#when-nothing-fits)). Placement stays in the
   primary.
 - *A login per machine.* It works there and it is this plan's fallback
@@ -278,19 +279,19 @@ supervises it (E8 §6).
    The join code carries the primary's server id, the hash of its host
    key, and the host refuses a primary whose key does not hash to it. The
    same check runs at every redial, before the host authenticates, and
-   the primary serves a host's key to one machine only, on its control
-   and bulk connections ([The link](#the-link),
+   the primary does not serve a second control connection for a key
+   whose control connection still answers heartbeats ([The link](#the-link),
    [What a person installs on machine two](#what-a-person-installs-on-machine-two),
    [Who can join](#who-can-join)). T3 Code refuses an address that would
    take over an existing link unless the person picked that machine
-   (E8 §10); here a second machine presenting a connected key is never
+   (E8 §10); here a second control connection for a live key is not
    served.
 2. *Resume by a cursor with a cap, then one snapshot.* No stream kind
    replays without a bound; each gets its own rule when the kinds are
    specified ([What a freeze costs](#what-a-freeze-costs)): a terminal resumes at
    its byte offset and marks what the VM no longer holds as a gap; a git
    watch reads the current state again; a home operation whose result is
-   lost fails and is not run again
+   lost for good fails and is not run again
    ([Homes](#homes-and-agent-logins)).
 3. *One owner of retries per link.* The host agent alone redials. It
    probes a quiet link with a heartbeat before it replaces it, backs off
@@ -1052,9 +1053,10 @@ not established.
   address and asks before it joins.
 - A machine that was a Cloudfield server is refused as a host.
 - In phase 1 a host's key is replaced by removing the host and joining
-  again. Replacing it in place comes in phase 2. A key is served to one machine
-  only, on its control and bulk connections; a second machine presenting
-  a connected key is listed for an admin and not served.
+  again. Replacing it in place comes in phase 2. A second control connection
+  for a key whose control connection still answers heartbeats is listed
+  for an admin and not served. For a new bulk connection, the primary
+  probes the old one before it replaces it.
 
 ### What a host may do
 
