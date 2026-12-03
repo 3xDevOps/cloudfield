@@ -7,6 +7,8 @@ import {
   accessSync, chmodSync, chownSync, closeSync, constants, copyFileSync, existsSync, mkdirSync,
   openSync, readFileSync, readdirSync, symlinkSync, writeFileSync,
 } from 'node:fs'
+import { createConnection } from 'node:net'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
@@ -25,6 +27,8 @@ const runPattern = /^\/tmp\/cfv-[A-Za-z0-9]{6}$/
 const evidenceRoot = '/tmp/cloudfield-verify-evidence'
 const claimsDir = '/tmp/aether-e2e-ports'
 const sharedNetworks = ['aether-agents', 'aether-egress']
+const publishedStandardRepo = 'ghcr.io/3xdevops/aether-standard'
+const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 const refusedCommands = new Set([
   'link', 'init', 'gui', 'update', 'server', 'login', 'logout', 'edge', 'edge-ssh',
   'servers', 'daemon', 'mcp', 'github', 'slack',
@@ -152,6 +156,43 @@ function listNames(args: string[]): string[] {
   return docker(args).split('\n').filter((line) => line !== '')
 }
 
+function answers(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host, port, timeout: 2000 })
+    const done = (ok: boolean) => {
+      socket.destroy()
+      resolve(ok)
+    }
+    socket.on('connect', () => done(true))
+    socket.on('timeout', () => done(false))
+    socket.on('error', () => done(false))
+  })
+}
+
+// Evidence that a Cloudfield server this helper did not start uses the
+// daemon. SKILL.md, "The hard rule", says what each sign would let the
+// private server break.
+async function otherServers(): Promise<string[]> {
+  const found: string[] = []
+  for (const id of listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])) {
+    const [name, ...sources] = docker(['inspect', '--format', '{{.Name}}{{range .Mounts}}{{"\\n"}}{{.Source}}{{end}}', id]).split('\n')
+    if (!sources.some((s) => testRunPrefixes.some((p) => s.startsWith(p)))) {
+      found.push(`container ${name.replace(/^\//, '')} carries aether.managed=true and mounts nothing under ${testRunPrefixes.map((p) => p + '*').join(' or ')}`)
+    }
+  }
+  for (const image of listNames(['images', publishedStandardRepo, '--format', '{{.Repository}}:{{.Tag}}'])) {
+    found.push(`image ${image} is present; the private server's image sweep would untag it unless a container uses it`)
+  }
+  if (listNames(['network', 'ls', '--format', '{{.Name}}']).includes('aether-egress')) {
+    for (const gateway of docker(['network', 'inspect', 'aether-egress', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}']).split(' ')) {
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(gateway) && await answers(gateway, 3128)) {
+        found.push(`something listens on ${gateway}:3128, the egress proxy address on network aether-egress`)
+      }
+    }
+  }
+  return found
+}
+
 async function launch(): Promise<void> {
   const bins = binaries()
   const head = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
@@ -163,6 +204,13 @@ async function launch(): Promise<void> {
     docker(['info', '--format', '{{.ServerVersion}}'])
   } catch (err) {
     fail(`docker info failed, and every session needs a Docker daemon:\n${(err as { stderr?: string }).stderr ?? String(err)}`)
+  }
+  const others = await otherServers()
+  if (others.length > 0) {
+    fail(`refusing to launch: this Docker daemon shows a Cloudfield server this helper did not start:\n${others.map((o) => `  - ${o}\n`).join('')}`
+      + 'A private server on the same daemon can untag that server\'s standard image and take over its egress proxy, so its sessions could break. '
+      + 'Run this skill on a machine or session sandbox whose Docker daemon holds nothing else. '
+      + `If a listed image is your own and no server uses it, remove it with \`docker rmi <image>\` and launch again.`)
   }
   const sudo = needsSudo()
   if (sudo && spawnSync('sudo', ['-n', 'true']).status !== 0) {
@@ -564,10 +612,16 @@ async function cleanup(runArg: string | undefined): Promise<void> {
       }
     }
     for (const network of sharedNetworks) {
-      if (!meta.baseline.networks.includes(network) && listNames(['network', 'ls', '--format', '{{.Name}}']).includes(network)) {
-        console.log(`removing network ${network}: this run created it`)
-        spawnSync('docker', ['network', 'rm', network], { stdio: 'inherit' })
+      if (meta.baseline.networks.includes(network) || !listNames(['network', 'ls', '--format', '{{.Name}}']).includes(network)) continue
+      // Docker removes a network that only stopped containers reference, and
+      // they cannot start again: another run's sleeping session would not wake.
+      const users = listNames(['ps', '-aq', '--filter', `network=${network}`])
+      if (users.length > 0) {
+        console.log(`keeping network ${network}: containers this run did not create still use it (${users.join(' ')})`)
+        continue
       }
+      console.log(`removing network ${network}: it did not exist at launch and no container uses it`)
+      spawnSync('docker', ['network', 'rm', network], { stdio: 'inherit' })
     }
     if (!meta.baseline.images.includes(standardImage) && listNames(['images', '--format', '{{.Repository}}:{{.Tag}}']).includes(standardImage)) {
       console.log(`removing image ${standardImage}: this run pulled it`)

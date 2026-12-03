@@ -22,6 +22,13 @@ Real people work on every other Cloudfield server, including the one your own se
 
 The helper enforces this in code. Every subcommand except `launch` takes a run directory and refuses unless it matches `/tmp/cfv-XXXXXX` and holds the `meta.json` and `state.json` that `launch` wrote. `doctor` checks that the recorded pids still run this run's binaries on its data directory and ports. `cli` runs only `cloudfield`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses `link`, `init`, `gui`, `update`, `server`, `login`, `logout`, `edge`, `edge-ssh`, `servers`, `daemon`, `mcp`, `github` and `slack`, which re-point the profile, reach an outside service or replace a binary. The stack starts with `env -i`, so a Cloudfield session's `AETHER_*` variables never reach it.
 
+**Never share a Docker daemon with another Cloudfield server.** Most of what a server does in Docker is keyed on its own store: run containers by run id, environment images `aether/member-<member-id>`, terminals and updaters by member id, dictation engines by data directory, and all ids are random. Two paths are not, so a private server on a daemon a real server uses can break that server's sessions:
+
+- At startup and in its hourly sweep, the server untags every `ghcr.io/3xdevops/aether-standard` tag that its own store does not reference (`sweepUnusedImages`, `internal/scheduler/environment_save.go`; called from `sweepCaches`, `internal/scheduler/cache.go`). Docker refuses only for an image a container uses, so the other server's standard image goes and its next session waits for a pull. This happens even with `--standard-image busybox:1.36`, because the sweep keys on the build's default image.
+- Every server's egress proxy listens on the gateway of the shared network `aether-egress`, port 3128 (`internal/egress/proxy.go`, `listen`). The first to bind it serves every server's egress-limited sessions, and looks their runs up in its own store; the other server's sessions get `look up session ...` errors (`source`). The server tries to bind at startup when the network exists (`internal/server/server.go`, "resume the egress proxy").
+
+So `launch` refuses, before it creates anything, when the daemon shows a container labelled `aether.managed=true` that mounts nothing under `/tmp/cfv-*` or the e2e harness's `$TMPDIR/aether-e2e-*`, any `ghcr.io/3xdevops/aether-standard` image, or a listener on the `aether-egress` gateway's port 3128. It lists what it found. Use a machine or session sandbox whose Docker daemon holds nothing else; if a listed image is your own and unused, `docker rmi` it. Another verification run or `make test-e2e` on the same daemon does not trip the refusal.
+
 ## Surfaces
 
 - **Dashboard** (primary): the web UI served by `cloudfield gui`. Most features are visible only here.
@@ -57,7 +64,7 @@ $H launch
 
 It prints the run directory (`/tmp/cfv-XXXXXX`) and the evidence directory, then:
 
-1. Checks that `dist/aether` and `dist/aether-server` report the checkout's `HEAD` commit (`dist/aether version` prints `aether <version> (<commit>)`), and that `docker info` answers.
+1. Checks that `dist/aether` and `dist/aether-server` report the checkout's `HEAD` commit (`dist/aether version` prints `aether <version> (<commit>)`), that `docker info` answers, and that the daemon shows no other Cloudfield server (see the hard rule).
 2. Writes `meta.json` (who launched, the commit, which shared Docker networks and images already existed).
 3. Links `bin/cloudfield` and `bin/cloudfield-server` to `dist/`, and builds the mock agent: `CGO_ENABLED=0 go build -o <run>/bin/acp-mock ./internal/acphost/acpmock/agent`.
 4. Starts `cfv.ts stack` in the background, as root through `sudo -n` when needed. It reuses the e2e harness in `web/e2e/harness/`: `startServer` runs `aether-server serve --data-dir <run>/data --addr 127.0.0.1:<port> --config <run>/server-options --standard-image busybox:1.36` with `AETHER_FAKE_AGENT` and `AETHER_NO_UPDATE_CHECK=1`. `startGateway` runs `aether gui --json --port <port>` with its own `HOME` and `AETHER_CONFIG_DIR` under `<run>/alice/`. `seedRepo` and `seedWorkspace` create `<run>/repos/project`, link member `alice` (the first member, so `super_admin`), create workspace `project` and push `main`. The stack then copies the mock agent into the member's home on the server and registers it as agent `mock` (`agent.register`).
@@ -157,7 +164,7 @@ Run it after every run, failed ones included. It acts only on what this run reco
 
 1. Sends `SIGTERM` to the recorded supervisor pid. The supervisor asks the server for its members and runs (`member.list`, `run.list`), stops the gateway, then the server (`SIGTERM`, `SIGKILL` after 10 s), removes the containers `aether-run-<run-id>` and `aether-run-aether-terminal-<member-id>`, the agent updater containers and the saved environment images `aether/member-<member-id>`, and deletes its port claims. After 120 s without exit, the supervisor is killed, and so are the recorded server and gateway pids if they still run this run's command lines.
 2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and `aether/member-<member-id>` images.
-3. Removes the `aether-agents` and `aether-egress` networks and `busybox:1.36` only if they did not exist before launch. Docker refuses while something else uses them.
+3. Removes the `aether-agents` and `aether-egress` networks only if they did not exist before launch and `docker ps -a --filter network=<name>` lists no container: Docker removes a network that only stopped containers use, and they cannot start again. Removes `busybox:1.36` only if it did not exist before launch; Docker refuses while any container, stopped included, uses it, and a run that needs it later pulls it again.
 4. Copies `server.log` and `stack.log` into the evidence directory, then removes the run directory with `rm -rf --one-file-system` (as root when the run used root).
 5. Prints whether any root-owned file is left in the checkout, and lists the evidence directory.
 
@@ -177,7 +184,7 @@ Every step below differs from a real installation. A behavior that depends on on
 - A loopback gateway in headless Chromium stands in for the desktop app, the Android shell, the edge and the tailnet dashboard. No edge sign-in, invite through the edge or device approval is exercised.
 - The member is linked through the gateway's `link.apply` (the call the onboarding wizard's Connect step makes), not by clicking through the wizard, and the workspace comes from a local repository pushed with `repo.push`, not from GitHub. Publishing a pull request needs GitHub and is not reachable.
 - One member only. Multiplayer flows need a second gateway, which the helper does not start.
-- The Docker daemon is the sandbox's own and holds nothing else; on a shared daemon the fixed network names `aether-agents`/`aether-egress` and the egress proxy port 3128 are shared with any other Cloudfield server.
+- The Docker daemon is the sandbox's own and holds no other Cloudfield server; `launch` refuses one that does (see the hard rule). Two verification runs, or a run beside `make test-e2e`, share the networks `aether-agents` and `aether-egress`, the egress proxy port and the host's memory and disk; only the first server to bind port 3128 serves egress-limited sessions, so test those with one run on the daemon.
 
 ## Helpers
 
