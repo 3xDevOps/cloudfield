@@ -2214,7 +2214,7 @@ updater does the rest.
   its line to try it again.
 - `/var/lib/aether-edge-update/releases/<tag>.json` and `.json.sig` are the signed
   manifests `release-check` verified, kept so updates still order after GitHub
-  prunes the release the edge runs (nightlies after 14 days). An update switches
+  prunes the release the edge runs (nightlies after 3 days). An update switches
   only once the new release's copy is kept; otherwise nothing changes and the
   next run retries. A copy that does not verify is
   refused with `saved <file>: ... is not signed by a trusted release key`; delete
