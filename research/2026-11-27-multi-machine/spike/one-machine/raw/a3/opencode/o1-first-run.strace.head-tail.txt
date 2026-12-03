@@ -1,0 +1,402 @@
+full file: 774951 bytes, dropped; first and last 200 lines follow
+279737 04:49:42.679087 openat(AT_FDCWD</home/cf/a3/proj>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+279737 04:49:42.679454 close(3</etc/ld.so.cache>) = 0
+279737 04:49:42.679545 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+279737 04:49:42.680438 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+279737 04:49:42.680534 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libpthread.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libpthread.so.0>
+279737 04:49:42.681145 close(3</usr/lib/x86_64-linux-gnu/libpthread.so.0>) = 0
+279737 04:49:42.681235 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libdl.so.2", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libdl.so.2>
+279737 04:49:42.681851 close(3</usr/lib/x86_64-linux-gnu/libdl.so.2>) = 0
+279737 04:49:42.681941 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libm.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libm.so.6>
+279737 04:49:42.682563 close(3</usr/lib/x86_64-linux-gnu/libm.so.6>) = 0
+279737 04:49:42.683979 open("/proc/sys/vm/overcommit_memory", O_RDONLY) = 3</proc/sys/vm/overcommit_memory>
+279737 04:49:42.684161 close(3</proc/sys/vm/overcommit_memory>) = 0
+279737 04:49:42.684261 open("/sys/kernel/mm/transparent_hugepage/enabled", O_RDONLY) = 3</sys/kernel/mm/transparent_hugepage/enabled>
+279737 04:49:42.684452 close(3</sys/kernel/mm/transparent_hugepage/enabled>) = 0
+279737 04:49:42.686751 fcntl(0</dev/null>, F_DUPFD_CLOEXEC, 1023) = 1023</dev/null>
+279737 04:49:42.686852 close(1023</dev/null>) = 0
+279737 04:49:42.687199 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3</proc/279737/maps>
+279737 04:49:42.687845 close(3</proc/279737/maps>) = 0
+279737 04:49:42.700017 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/sys/vm/mmap_min_addr", O_RDONLY) = 3</proc/sys/vm/mmap_min_addr>
+279737 04:49:42.700320 close(3</proc/sys/vm/mmap_min_addr>) = 0
+279737 04:49:42.700676 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3</proc/279737/maps>
+279737 04:49:42.701303 close(3</proc/279737/maps>) = 0
+279737 04:49:42.701990 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/devices/system/cpu/online", O_RDONLY|O_CLOEXEC) = 3</sys/devices/system/cpu/online>
+279737 04:49:42.702178 close(3</sys/devices/system/cpu/online>) = 0
+279737 04:49:42.702363 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/cgroup", O_RDONLY|O_CLOEXEC) = 3</proc/279737/cgroup>
+279737 04:49:42.702548 close(3</proc/279737/cgroup>) = 0
+279737 04:49:42.702640 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/cpu.max>
+279737 04:49:42.702825 close(3</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/cpu.max>) = 0
+279737 04:49:42.702914 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/user-1000.slice/cpu.max>
+279737 04:49:42.703092 close(3</sys/fs/cgroup/user.slice/user-1000.slice/cpu.max>) = 0
+279737 04:49:42.703182 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/cpu.max>
+279737 04:49:42.703363 close(3</sys/fs/cgroup/user.slice/cpu.max>) = 0
+279737 04:49:42.703451 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/cpu.max", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279737 04:49:42.706990 openat(AT_FDCWD</home/cf/a3/proj>, "/etc/localtime", O_RDONLY|O_CLOEXEC) = 5</usr/share/zoneinfo/Etc/UTC>
+279737 04:49:42.707514 close(5</usr/share/zoneinfo/Etc/UTC>) = 0
+279737 04:49:42.707703 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/cgroup", O_RDONLY|O_CLOEXEC) = 5</proc/279737/cgroup>
+279737 04:49:42.707882 close(5</proc/279737/cgroup>) = 0
+279737 04:49:42.707971 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.max", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.max>
+279737 04:49:42.708157 close(5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.max>) = 0
+279737 04:49:42.708247 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.high", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.high>
+279737 04:49:42.708429 close(5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.high>) = 0
+279737 04:49:42.708519 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/memory.max", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/memory.max>
+279737 04:49:42.708698 close(5</sys/fs/cgroup/user.slice/user-1000.slice/memory.max>) = 0
+279737 04:49:42.708787 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/memory.high", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/memory.high>
+279737 04:49:42.708964 close(5</sys/fs/cgroup/user.slice/user-1000.slice/memory.high>) = 0
+279737 04:49:42.709053 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/memory.max", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/memory.max>
+279737 04:49:42.709230 close(5</sys/fs/cgroup/user.slice/memory.max>) = 0
+279737 04:49:42.709323 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/memory.high", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/memory.high>
+279737 04:49:42.709503 close(5</sys/fs/cgroup/user.slice/memory.high>) = 0
+279737 04:49:42.709591 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/memory.max", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279737 04:49:42.709682 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/memory.high", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279737 04:49:42.712092 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/279737/statm>
+279737 04:49:42.712349 close(5</proc/279737/statm>) = 0
+279737 04:49:42.824086 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/279737/statm>
+279737 04:49:42.824336 close(5</proc/279737/statm>) = 0
+279737 04:49:42.827187 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/279737/statm>
+279737 04:49:42.827399 close(5</proc/279737/statm>) = 0
+279737 04:49:42.829047 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/devices/system/cpu/online", O_RDONLY|O_CLOEXEC) = 5</sys/devices/system/cpu/online>
+279737 04:49:42.829216 close(5</sys/devices/system/cpu/online>) = 0
+279737 04:49:42.836854 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/279737/statm>
+279737 04:49:42.837083 close(5</proc/279737/statm>) = 0
+279737 04:49:42.854462 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/279737/statm>
+279737 04:49:42.854691 close(5</proc/279737/statm>) = 0
+279737 04:49:42.877970 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/279737/statm>
+279737 04:49:42.878196 close(5</proc/279737/statm>) = 0
+279737 04:49:42.881450 fcntl(1</home/cf/a3/out/o1-first-run.out>, F_DUPFD_CLOEXEC, 0) = 5</home/cf/a3/out/o1-first-run.out>
+279737 04:49:42.881674 fcntl(5</home/cf/a3/out/o1-first-run.out>, F_GETFL) = 0x8001 (flags O_WRONLY|O_LARGEFILE)
+279737 04:49:42.881750 fcntl(5</home/cf/a3/out/o1-first-run.out>, F_GETFL) = 0x8001 (flags O_WRONLY|O_LARGEFILE)
+279737 04:49:42.881826 fcntl(5</home/cf/a3/out/o1-first-run.out>, F_SETFL, O_WRONLY|O_NONBLOCK|O_LARGEFILE) = 0
+279737 04:49:42.901423 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.901629 close(6</proc/279737/statm>) = 0
+279737 04:49:42.908021 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.908277 close(6</proc/279737/statm>) = 0
+279737 04:49:42.911704 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.911895 close(6</proc/279737/statm>) = 0
+279737 04:49:42.918404 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.918650 close(6</proc/279737/statm>) = 0
+279737 04:49:42.928137 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.928362 close(6</proc/279737/statm>) = 0
+279743 04:49:42.934357 mkdir("/home/cf/a3/home-opencode/.local/share/opencode", 0777 <unfinished ...>
+279737 04:49:42.934432 openat(AT_FDCWD</home/cf/a3/proj>, "/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY <unfinished ...>
+279743 04:49:42.934452 <... mkdir resumed>) = 0
+279737 04:49:42.934496 <... openat resumed>) = 6</>
+279743 04:49:42.934510 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+279743 04:49:42.934589 mkdir("/home/cf/a3/home-opencode/.local/share/opencode/repos", 0777) = 0
+279737 04:49:42.934665 openat(AT_FDCWD</home/cf/a3/proj>, "/home/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY <unfinished ...>
+279743 04:49:42.934675 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8 <unfinished ...>
+279737 04:49:42.934690 <... openat resumed>) = 7</home>
+279743 04:49:42.934708 <... write resumed>) = 8
+279743 04:49:42.934730 mkdir("/home/cf/a3/home-opencode/.cache/opencode/bin", 0777) = -1 ENOENT (No such file or directory)
+279737 04:49:42.934822 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY <unfinished ...>
+279743 04:49:42.934843 mkdir("/home/cf/a3/home-opencode/.cache/opencode", 0777 <unfinished ...>
+279737 04:49:42.934855 <... openat resumed>) = 8</home/cf>
+279743 04:49:42.934868 <... mkdir resumed>) = -1 ENOENT (No such file or directory)
+279743 04:49:42.934924 mkdir("/home/cf/a3/home-opencode/.cache", 0777) = 0
+279737 04:49:42.934981 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 9</home/cf/a3>
+279743 04:49:42.935030 mkdir("/home/cf/a3/home-opencode/.cache/opencode", 0777) = 0
+279743 04:49:42.935129 mkdir("/home/cf/a3/home-opencode/.cache/opencode/bin", 0777 <unfinished ...>
+279737 04:49:42.935174 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/proj", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY <unfinished ...>
+279743 04:49:42.935187 <... mkdir resumed>) = 0
+279737 04:49:42.935199 <... openat resumed>) = 10</home/cf/a3/proj>
+279743 04:49:42.935215 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+279743 04:49:42.935321 mkdir("/home/cf/a3/home-opencode/.local/state/opencode", 0777 <unfinished ...>
+279737 04:49:42.935363 close(6</> <unfinished ...>
+279743 04:49:42.935381 <... mkdir resumed>) = -1 ENOENT (No such file or directory)
+279737 04:49:42.935408 <... close resumed>) = 0
+279743 04:49:42.935428 mkdir("/home/cf/a3/home-opencode/.local/state", 0777 <unfinished ...>
+279737 04:49:42.935436 close(7</home>)  = 0
+279743 04:49:42.935490 <... mkdir resumed>) = 0
+279737 04:49:42.935499 close(8</home/cf> <unfinished ...>
+279743 04:49:42.935522 mkdir("/home/cf/a3/home-opencode/.local/state/opencode", 0777 <unfinished ...>
+279737 04:49:42.935529 <... close resumed>) = 0
+279737 04:49:42.935549 close(9</home/cf/a3>) = 0
+279737 04:49:42.935589 close(10</home/cf/a3/proj> <unfinished ...>
+279743 04:49:42.935606 <... mkdir resumed>) = 0
+279737 04:49:42.935613 <... close resumed>) = 0
+279743 04:49:42.935628 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8 <unfinished ...>
+279744 04:49:42.935642 mkdir("/tmp/opencode", 0777 <unfinished ...>
+279743 04:49:42.935652 <... write resumed>) = 8
+279744 04:49:42.935661 <... mkdir resumed>) = -1 EEXIST (File exists)
+279743 04:49:42.935672 mkdir("/home/cf/a3/home-opencode/.config/opencode", 0777) = -1 EEXIST (File exists)
+279744 04:49:42.935777 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8 <unfinished ...>
+279743 04:49:42.935795 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8 <unfinished ...>
+279744 04:49:42.935817 <... write resumed>) = 8
+279743 04:49:42.935824 <... write resumed>) = 8
+279743 04:49:42.935855 mkdir("/home/cf/a3/home-opencode/.local/share/opencode/log", 0777) = 0
+279743 04:49:42.935918 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+279737 04:49:42.937264 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.937394 close(6</proc/279737/statm>) = 0
+279737 04:49:42.937893 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/version", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = 6</proc/version>
+279737 04:49:42.938007 close(6</proc/version>) = 0
+279737 04:49:42.943890 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.944016 close(6</proc/279737/statm>) = 0
+279737 04:49:42.949152 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.949301 close(6</proc/279737/statm>) = 0
+279737 04:49:42.953706 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.953875 close(6</proc/279737/statm>) = 0
+279737 04:49:42.956306 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.956548 close(6</proc/279737/statm>) = 0
+279737 04:49:42.958777 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.959048 close(6</proc/279737/statm>) = 0
+279737 04:49:42.961241 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.961509 close(6</proc/279737/statm>) = 0
+279737 04:49:42.963806 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.964069 close(6</proc/279737/statm>) = 0
+279737 04:49:42.969778 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/279737/statm>
+279737 04:49:42.970045 close(6</proc/279737/statm>) = 0
+279737 04:49:42.980680 close(6<socket:[646258]>) = 0
+279737 04:49:42.981706 fcntl(2</home/cf/a3/out/o1-first-run.out>, F_DUPFD_CLOEXEC, 0) = 6</home/cf/a3/out/o1-first-run.out>
+279737 04:49:42.981970 fcntl(6</home/cf/a3/out/o1-first-run.out>, F_GETFL) = 0x8801 (flags O_WRONLY|O_NONBLOCK|O_LARGEFILE)
+279737 04:49:42.984061 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:42.984364 close(7</proc/279737/statm>) = 0
+279737 04:49:42.992969 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:42.993214 close(7</proc/279737/statm>) = 0
+279737 04:49:42.997280 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:42.997435 close(7</proc/279737/statm>) = 0
+279737 04:49:43.000360 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.000479 close(7</proc/279737/statm>) = 0
+279737 04:49:43.003656 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.003777 close(7</proc/279737/statm>) = 0
+279737 04:49:43.023769 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.024094 close(7</proc/279737/statm>) = 0
+279737 04:49:43.028864 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.029134 close(7</proc/279737/statm>) = 0
+279737 04:49:43.032068 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.032354 close(7</proc/279737/statm>) = 0
+279737 04:49:43.038054 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.038321 close(7</proc/279737/statm>) = 0
+279737 04:49:43.040979 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.041217 close(7</proc/279737/statm>) = 0
+279737 04:49:43.042678 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.042910 close(7</proc/279737/statm>) = 0
+279737 04:49:43.046158 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.046454 close(7</proc/279737/statm>) = 0
+279737 04:49:43.057727 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.058010 close(7</proc/279737/statm>) = 0
+279737 04:49:43.063668 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.063954 close(7</proc/279737/statm>) = 0
+279737 04:49:43.069890 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.070155 close(7</proc/279737/statm>) = 0
+279737 04:49:43.073504 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.073787 close(7</proc/279737/statm>) = 0
+279737 04:49:43.079139 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.079421 close(7</proc/279737/statm>) = 0
+279737 04:49:43.082346 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.082631 close(7</proc/279737/statm>) = 0
+279737 04:49:43.089548 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.089836 close(7</proc/279737/statm>) = 0
+279737 04:49:43.093232 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.093506 close(7</proc/279737/statm>) = 0
+279737 04:49:43.097671 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.097877 close(7</proc/279737/statm>) = 0
+279737 04:49:43.102128 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.102412 close(7</proc/279737/statm>) = 0
+279737 04:49:43.105663 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.105944 close(7</proc/279737/statm>) = 0
+279737 04:49:43.113103 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.113412 close(7</proc/279737/statm>) = 0
+279737 04:49:43.117529 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/279737/statm>
+279737 04:49:43.117815 close(7</proc/279737/statm>) = 0
+[...]
+279737 04:49:46.418307 fcntl(23<socket:[644663]>, F_GETFL) = 0x2 (flags O_RDWR)
+279737 04:49:46.418387 fcntl(23<socket:[644663]>, F_SETFL, O_RDWR|O_NONBLOCK) = 0
+279810 04:49:46.424111 close(19<socket:[644659]>) = 0
+279810 04:49:46.424295 close(22<socket:[644662]>) = 0
+279810 04:49:46.424475 close(24<socket:[644664]>) = 0
+279737 04:49:46.425154 close(19<socket:[644659]>) = 0
+279737 04:49:46.425259 close(22<socket:[644662]>) = 0
+279737 04:49:46.425356 close(24<socket:[644664]>) = 0
+279737 04:49:46.425456 fcntl(20<socket:[644660]>, F_GETFL <unfinished ...>
+279810 04:49:46.425468 openat(AT_FDCWD</home/cf/a3/proj>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC <unfinished ...>
+279737 04:49:46.425489 <... fcntl resumed>) = 0x802 (flags O_RDWR|O_NONBLOCK)
+279810 04:49:46.425537 <... openat resumed>) = 3</etc/ld.so.cache>
+279737 04:49:46.425631 fcntl(21<socket:[644661]>, F_GETFL) = 0x802 (flags O_RDWR|O_NONBLOCK)
+279737 04:49:46.425732 fcntl(23<socket:[644663]>, F_GETFL) = 0x802 (flags O_RDWR|O_NONBLOCK)
+279810 04:49:46.425770 close(3</etc/ld.so.cache>) = 0
+279810 04:49:46.425863 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libpcre2-8.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.11.2>
+279810 04:49:46.426383 close(3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.11.2>) = 0
+279810 04:49:46.426451 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libz.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libz.so.1.3>
+279737 04:49:46.426905 write(17<pipe:[642753]>, "X", 1) = 1
+279810 04:49:46.427022 close(3</usr/lib/x86_64-linux-gnu/libz.so.1.3>) = 0
+279797 04:49:46.427080 close(16<pipe:[642753]> <unfinished ...>
+279810 04:49:46.427118 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC <unfinished ...>
+279797 04:49:46.427136 <... close resumed>) = 0
+279810 04:49:46.427178 <... openat resumed>) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+279797 04:49:46.427187 close(17<pipe:[642753]>) = 0
+279797 04:49:46.427293 close(18<anon_inode:inotify>) = 0
+279797 04:49:46.428044 +++ exited with 0 +++
+279810 04:49:46.428095 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+279796 04:49:46.428574 +++ exited with 0 +++
+279737 04:49:46.429239 write(15<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+279810 04:49:46.429434 openat(AT_FDCWD</home/cf/a3/proj>, "/dev/null", O_RDWR <unfinished ...>
+279788 04:49:46.429453 +++ exited with 0 +++
+279810 04:49:46.429471 <... openat resumed>) = 3</dev/null>
+279810 04:49:46.429518 close(3</dev/null>) = 0
+279790 04:49:46.429570 close(11<anon_inode:inotify> <unfinished ...>
+279810 04:49:46.430031 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/locale-archive", O_RDONLY|O_CLOEXEC) = 3</usr/lib/locale/locale-archive>
+279810 04:49:46.430326 close(3</usr/lib/locale/locale-archive> <unfinished ...>
+279790 04:49:46.430340 <... close resumed>) = 0
+279810 04:49:46.430358 <... close resumed>) = 0
+279790 04:49:46.430376 close(13<anon_inode:[eventpoll]> <unfinished ...>
+279810 04:49:46.430386 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/share/locale/locale.alias", O_RDONLY|O_CLOEXEC) = 3</etc/locale.alias>
+279790 04:49:46.430446 <... close resumed>) = 0
+279790 04:49:46.430496 close(15<anon_inode:[eventfd]>) = 0
+279810 04:49:46.430684 close(3</etc/locale.alias>) = 0
+279810 04:49:46.430787 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.UTF-8/LC_CTYPE", O_RDONLY|O_CLOEXEC <unfinished ...>
+279737 04:49:46.430830 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY <unfinished ...>
+279810 04:49:46.430848 <... openat resumed>) = -1 ENOENT (No such file or directory)
+279737 04:49:46.430904 <... openat resumed>) = 11</proc/279737/statm>
+279810 04:49:46.430914 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.utf8/LC_CTYPE", O_RDONLY|O_CLOEXEC <unfinished ...>
+279790 04:49:46.430923 +++ exited with 0 +++
+279810 04:49:46.430962 <... openat resumed>) = 3</usr/lib/locale/C.utf8/LC_CTYPE>
+279737 04:49:46.431110 close(11</proc/279737/statm>) = 0
+279810 04:49:46.431212 close(3</usr/lib/locale/C.utf8/LC_CTYPE>) = 0
+279810 04:49:46.431316 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache>
+279810 04:49:46.431554 close(3</usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache>) = 0
+279810 04:49:46.431844 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.UTF-8/LC_MESSAGES", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279810 04:49:46.431940 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.utf8/LC_MESSAGES", O_RDONLY|O_CLOEXEC) = 3</usr/lib/locale/C.utf8/LC_MESSAGES>
+279810 04:49:46.432121 close(3</usr/lib/locale/C.utf8/LC_MESSAGES>) = 0
+279810 04:49:46.432207 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.utf8/LC_MESSAGES/SYS_LC_MESSAGES", O_RDONLY|O_CLOEXEC) = 3</usr/lib/locale/C.utf8/LC_MESSAGES/SYS_LC_MESSAGES>
+279810 04:49:46.432506 close(3</usr/lib/locale/C.utf8/LC_MESSAGES/SYS_LC_MESSAGES>) = 0
+279810 04:49:46.432605 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.UTF-8/LC_TIME", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279810 04:49:46.432667 openat(AT_FDCWD</home/cf/a3/proj>, "/usr/lib/locale/C.utf8/LC_TIME", O_RDONLY|O_CLOEXEC) = 3</usr/lib/locale/C.utf8/LC_TIME>
+279810 04:49:46.432922 close(3</usr/lib/locale/C.utf8/LC_TIME>) = 0
+279810 04:49:46.433606 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/HEAD", O_RDONLY) = 3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/HEAD>
+279810 04:49:46.433892 close(3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/HEAD>) = 0
+279810 04:49:46.434324 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config", O_RDONLY) = 3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config>
+279737 04:49:46.434668 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/279737/statm>
+279810 04:49:46.434723 close(3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config>) = 0
+279737 04:49:46.434934 close(11</proc/279737/statm>) = 0
+279810 04:49:46.435589 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config", O_RDONLY) = 3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config>
+279810 04:49:46.435842 close(3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config>) = 0
+279810 04:49:46.436025 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/packed-refs", O_RDONLY) = -1 ENOENT (No such file or directory)
+279737 04:49:46.436156 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/279737/statm>
+279737 04:49:46.436275 close(11</proc/279737/statm>) = 0
+279810 04:49:46.436668 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/refs/", O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY) = 3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/refs>
+279810 04:49:46.436847 close(3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/refs>) = 0
+279810 04:49:46.436975 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info/grafts", O_RDONLY) = -1 ENOENT (No such file or directory)
+279810 04:49:46.437061 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/shallow", O_RDONLY) = -1 ENOENT (No such file or directory)
+279810 04:49:46.437138 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/alternates", O_RDONLY) = 3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/alternates>
+279810 04:49:46.437364 close(3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/alternates>) = 0
+279737 04:49:46.437688 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_len=1}) = 0
+279737 04:49:46.437733 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_len=1}) = 0
+279737 04:49:46.437775 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+279737 04:49:46.437807 fsync(9</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-wal> <unfinished ...>
+279810 04:49:46.438876 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/proj/.git/objects/info/alternates", O_RDONLY) = -1 ENOENT (No such file or directory)
+279810 04:49:46.438976 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/commit-graph", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279810 04:49:46.439074 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info/commit-graphs/commit-graph-chain", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279810 04:49:46.439167 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/proj/.git/objects/info/commit-graph", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279810 04:49:46.439272 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/proj/.git/objects/info/commit-graphs/commit-graph-chain", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+279810 04:49:46.440731 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config", O_RDONLY) = 3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config>
+279810 04:49:46.441173 close(3</home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/config>) = 0
+279810 04:49:46.441634 +++ exited with 0 +++
+279789 04:49:46.450189 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=279810, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+279791 04:49:46.450679 +++ exited with 0 +++
+279789 04:49:46.450682 +++ exited with 0 +++
+279737 04:49:46.452973 <... fsync resumed>) = 0
+279737 04:49:46.453203 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "SQLite format 3\0\20\0\2\2\0@  \0\0\0\2\0\0\0@\0\0\0\0\0\0\0\0\0\0\0%\0\0\0\4\0\0\0\0\0\0\0\0\0\0\0\1\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\2\0.\225\314\5\0\0\0\3\17\361\0\0\0\0006\17\373\17\366\17\361\n(\v\221\10\35\t\351\6o\7\350\5v\0062\3\277\5K\1\330\3\212\1\225\1\225\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 0) = 4096
+279737 04:49:46.453393 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 4096) = 4096
+279737 04:49:46.453577 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 8192) = 4096
+279737 04:49:46.453756 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 12288) = 4096
+279737 04:49:46.453942 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 16384) = 4096
+279737 04:49:46.454119 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 20480) = 4096
+279737 04:49:46.454305 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 24576) = 4096
+279737 04:49:46.454485 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 28672) = 4096
+279737 04:49:46.454666 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 32768) = 4096
+279737 04:49:46.454844 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 36864) = 4096
+279737 04:49:46.455024 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 40960) = 4096
+279737 04:49:46.455195 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 45056) = 4096
+279737 04:49:46.455386 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\1\17\333\0\17\333\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 49152) = 4096
+279737 04:49:46.455566 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\1\17\336\0\17\336\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 53248) = 4096
+279737 04:49:46.455746 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\5\0\0\0\2\17\366\0\0\0\0@\17\373\17\366\4\366\2\325\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 57344) = 4096
+279737 04:49:46.455926 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\20\r\321\0\17\336\17\273\17\230\17u\17R\17/\17\f\16\351\16\306\16\243\16\200\16]\16:\16\27\r\364\r\321\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 61440) = 4096
+279737 04:49:46.456109 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 65536) = 4096
+279737 04:49:46.456296 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 69632) = 4096
+279737 04:49:46.456477 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 73728) = 4096
+279737 04:49:46.456657 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 77824) = 4096
+279737 04:49:46.456840 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\17\370\0\20\2\r\0\r\363\17\305\r\22\r\266\v\300\n(\v\221\10\35\t\351\6o\7\350\5\263\5v\3\352\3\277\2\r\3\212\1\225\1\225\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 81920) = 4096
+279737 04:49:46.457014 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\t\2\0\r\1\266\0\v4\tM\t\n\7\n\10\323\5[\6\333\3\230\0052\1\266\3M\16 \r\345\f\3\v\304\v\320\v\320\0\0\1{\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 86016) = 4096
+279737 04:49:46.457138 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\1\17\312\0\17\312\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 90112) = 4096
+279737 04:49:46.457326 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\1\17\366\0\17\366\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 94208) = 4096
+279737 04:49:46.457508 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\r\242\0\2\f\277\0\f\277\168\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 98304) = 4096
+279737 04:49:46.457686 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\2\17\273\0\17\336\17\273\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 102400) = 4096
+279737 04:49:46.457864 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\4\f\301\0\17r\16\266\r\356\f\301\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 106496) = 4096
+279737 04:49:46.458043 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\4\17u\0\17\336\17\273\17\230\17u\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 110592) = 4096
+279737 04:49:46.458223 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 114688) = 4096
+279737 04:49:46.458408 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 118784) = 4096
+279737 04:49:46.458591 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 122880) = 4096
+279737 04:49:46.458769 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 126976) = 4096
+279737 04:49:46.458952 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 131072) = 4096
+279737 04:49:46.459136 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 135168) = 4096
+279737 04:49:46.459327 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\1\16\216\0\16\216\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 139264) = 4096
+279737 04:49:46.459507 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\1\17\336\0\17\336\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 143360) = 4096
+279737 04:49:46.459686 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\7\4\321\0\5\20\4\321\v\f\n\335\10\324\10\253\6\362\5\270\5\t\4m\4\1\3\247\2\324\2$\1t\0\327\0000\0\0\0\0\0\0\201$0\7\27U+\1\201Uindexsession_message_session_type_seq_idxsession_message4CREATE INDEX `session_message_session_type_se"..., 4096, 147456) = 4096
+279737 04:49:46.459866 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 151552) = 4096
+279737 04:49:46.460044 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 155648) = 4096
+279737 04:49:46.460222 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 159744) = 4096
+279737 04:49:46.460407 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 163840) = 4096
+279737 04:49:46.460585 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\20\r\263\0\17\335\17\271\17\224\17o\17J\17%\17\0\16\333\16\266\16\221\16l\16G\16\"\r\375\r\330\r\263\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 167936) = 4096
+279737 04:49:46.460762 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\20\fz\0\17\"\r\323\r\227\r[\r\37\17^\16\264\16\17\f\350\f\261\17\313\17\225\16\353\16}\16F\fz\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 172032) = 4096
+279737 04:49:46.460940 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 176128) = 4096
+279737 04:49:46.461112 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\2\17o\0\17\270\17o\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 180224) = 4096
+279737 04:49:46.461315 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\4\16\371\0\17\277\17}\17;\16\371\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 184320) = 4096
+279737 04:49:46.461486 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\4\17u\0\17\336\17\273\17\230\17u\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 188416) = 4096
+279737 04:49:46.461638 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 192512) = 4096
+279737 04:49:46.461820 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 196608) = 4096
+279737 04:49:46.461999 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 200704) = 4096
+279737 04:49:46.462182 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 204800) = 4096
+279737 04:49:46.462368 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 208896) = 4096
+279737 04:49:46.462548 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 212992) = 4096
+279737 04:49:46.462728 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\6T\0\24\5\261\0\17\305\17K\16\306\16\27\r{\r\17\f\265\v\342\v2\n\202\t\345\t>\10\202\7\356\7\207\7\32\6\266\6\\\5\261\6!\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 217088) = 4096
+279737 04:49:46.462906 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 221184) = 4096
+279737 04:49:46.463079 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\1\17\366\0\17\366\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 225280) = 4096
+279737 04:49:46.463269 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\1\17\374\0\17\374\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 229376) = 4096
+279737 04:49:46.463443 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\1\17\374\0\17\374\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 233472) = 4096
+279737 04:49:46.463621 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0\0\20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 237568) = 4096
+279737 04:49:46.463796 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0&\tU\0\17\322\17\244\17u\17R\17 \16\372\16\314\16\241\16q\16Q\16)\16\0\r\321\r\251\r\177\r[\r3\r\7\f\340\f\262\f\210\fW\f.\f\4\v\323\v\227\v]\v0\v\1\n\314\n\226\ne\nA\n\33\t\355\t\265\t\205\tU\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 241664) = 4096
+279737 04:49:46.463974 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\n\0\0\0&\n:\0\17\331\17\261\17\210\17k\17?\17\37\16\367\16\322\16\250\16\216\16l\16I\16 \r\376\r\332\r\274\r\232\rt\rS\r+\r\7\f\334\f\271\f\225\fj\f4\f\0\v\331\v\260\v\201\vQ\v&\v\10\n\350\n\300\n\216\nd\n:\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 245760) = 4096
+279737 04:49:46.464157 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\6\2\325\0\rn\n\203\t(\7\342\4\366\2\325\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 249856) = 4096
+279737 04:49:46.464342 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\10\0G\0\r/\n,\10\272\7G\5\347\4h\2\204\0G\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\204:\16\7II\1/\207Wevt_23a3cb320001JPVSkTTXMV2A5Mses_dc5c35588ffeFlgo7TeX0uUKPp\rmessage.updated.1{"..., 4096, 253952) = 4096
+279737 04:49:46.464525 pwrite64(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, "\r\0\0\0\2\n\245\0\r\251\n\245\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"..., 4096, 258048) = 4096
+279737 04:49:46.464626 ftruncate(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, 262144) = 0
+279737 04:49:46.464722 fsync(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>) = 0
+279737 04:49:46.473386 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+279737 04:49:46.473488 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_len=4}) = 0
+279737 04:49:46.473600 ftruncate(9</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-wal>, 0) = 0
+279737 04:49:46.473807 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_len=4}) = 0
+279737 04:49:46.473897 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_len=1}) = 0
+279737 04:49:46.473990 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_len=1}) = 0
+279737 04:49:46.474199 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_len=1, l_pid=0}) = 0
+279737 04:49:46.474297 fcntl(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=510}) = 0
+279737 04:49:46.474386 unlink("/home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm") = 0
+279737 04:49:46.474653 close(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>(deleted)) = 0
+279737 04:49:46.474765 close(9</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-wal>) = 0
+279737 04:49:46.474853 unlink("/home/cf/a3/home-opencode/.local/share/opencode/opencode.db-wal") = 0
+279737 04:49:46.474952 fcntl(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=2}) = 0
+279737 04:49:46.475042 fcntl(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=0, l_len=0}) = 0
+279737 04:49:46.475303 close(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>) = 0
+279787 04:49:46.475730 +++ exited with 0 +++
+279786 04:49:46.475733 +++ exited with 0 +++
+279785 04:49:46.475735 +++ exited with 0 +++
+279784 04:49:46.475736 +++ exited with 0 +++
+279759 04:49:46.475737 +++ exited with 0 +++
+279754 04:49:46.475742 +++ exited with 0 +++
+279751 04:49:46.475744 +++ exited with 0 +++
+279750 04:49:46.475745 +++ exited with 0 +++
+279749 04:49:46.475746 +++ exited with 0 +++
+279748 04:49:46.475747 +++ exited with 0 +++
+279747 04:49:46.475748 +++ exited with 0 +++
+279746 04:49:46.475749 +++ exited with 0 +++
+279745 04:49:46.475750 +++ exited with 0 +++
+279744 04:49:46.475751 +++ exited with 0 +++
+279742 04:49:46.475753 +++ exited with 0 +++
+279741 04:49:46.475754 +++ exited with 0 +++
+279740 04:49:46.475755 +++ exited with 0 +++
+279739 04:49:46.475756 +++ exited with 0 +++
+279738 04:49:46.475757 +++ exited with 0 +++
+279752 04:49:46.475770 +++ exited with 0 +++
+279792 04:49:46.476060 +++ exited with 0 +++
+279743 04:49:46.516302 +++ exited with 0 +++
+279737 04:49:46.516310 +++ exited with 0 +++

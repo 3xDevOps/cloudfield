@@ -30,6 +30,7 @@ type Store interface {
 	InsertMemory(ctx context.Context, m *store.Memory, workspaces []domain.WorkspaceID) (bool, error)
 	SupersedeMemory(ctx context.Context, old string, m *store.Memory, agent bool, vet func(old *store.Memory) error, workspaces []domain.WorkspaceID) (duplicate, movedPin bool, err error)
 	SearchMemory(ctx context.Context, q store.MemoryQuery) ([]*store.Memory, error)
+	TypedMemory(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) ([]*store.Memory, error)
 	GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 	PinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, scope store.MemoryScope, vet func(*store.Memory) error) (*store.Memory, error)
 	UnpinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*store.Memory) error) (*store.Memory, error)
@@ -95,7 +96,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 	}
 	if run != nil && p.Pin {
 		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied,
-			Message: "memory.add: agents cannot pin notes; ask a member to pin it (aether memory pin ID)"}
+			Message: "memory.add: agents cannot pin notes; ask a member to pin it (cloudfield memory pin ID)"}
 	}
 	if hits := secretscan.Scan("", []byte(strings.Join(append([]string{text}, p.Files...), "\n"))); len(hits) > 0 {
 		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
@@ -118,7 +119,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 		}
 		if written >= protocol.MemoryMaxAgentNotesPerRun {
 			return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-				"memory.add: session %s already wrote %d notes, the most one session may write; ask a member to add more (aether memory add)",
+				"memory.add: session %s already wrote %d notes, the most one session may write; ask a member to add more (cloudfield memory add)",
 				run.ID, written)}
 		}
 		var head string
@@ -239,7 +240,7 @@ func agentMayReplace(run *domain.Run) func(*store.Memory) error {
 			standing = "was written by " + name(old.AuthorName, string(old.AuthorID))
 		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"memory.add: %s %s; ask a member to replace it (aether memory add --supersedes %s)", old.ID, standing, old.ID)}
+			"memory.add: %s %s; ask a member to replace it (cloudfield memory add --supersedes %s)", old.ID, standing, old.ID)}
 	}
 }
 
@@ -402,6 +403,16 @@ func (s *Service) Show(ctx context.Context, member domain.MemberID, p protocol.M
 		return protocol.MemoryShowResult{}, fail(method, err)
 	}
 	return protocol.MemoryShowResult{Item: protocol.MemoryItemFromStore(note), Chain: items(chain)}, nil
+}
+
+// Typed is the live notes member typed in the workspaces they reach,
+// oldest first, read as Search reads them.
+func (s *Service) Typed(ctx context.Context, member domain.MemberID) ([]*store.Memory, error) {
+	reach, err := s.reach(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	return s.cfg.Store.TypedMemory(ctx, member, reach)
 }
 
 // Pin puts a note into briefs: every member's, or with scope member only

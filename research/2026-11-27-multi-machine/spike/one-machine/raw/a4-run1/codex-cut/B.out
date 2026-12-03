@@ -1,0 +1,25 @@
+Reading additional input from stdin...
+2026-12-03T06:06:25.889915Z ERROR codex_skills_extension::host_service: failed to install system skills: io error while remove existing system skills dir: Directory not empty (os error 39)
+OpenAI Codex v0.173.0
+--------
+workdir: /home/cf/a4/proj
+model: mock-model
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: none
+reasoning summaries: none
+session id: 01a23a82-e26d-76d0-85d9-e4833c7e5e59
+--------
+user
+hello
+warning: Codex could not find bubblewrap on PATH. Install bubblewrap with your OS package manager. See the sandbox prerequisites: https://developers.openai.com/codex/concepts/sandboxing#prerequisites. Codex will use the bundled bubblewrap in the meantime.
+2026-12-03T06:06:25.917152Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+warning: Model metadata for `mock-model` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.
+2026-12-03T06:06:25.922188Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when UnexpectedServerResponse("HTTP 404: {}")
+2026-12-03T06:06:25.933467Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when UnexpectedServerResponse("HTTP 404: {}")
+codex
+mock answer
+tokens used
+15
+mock answer

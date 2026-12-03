@@ -219,7 +219,7 @@ func TestGitTransportNeedsTheWorkspace(t *testing.T) {
 		missing, _ := runGit(t, w.testEnv, viewer, op, "ws-doesnotexist")
 		foreign, err := runGit(t, w.testEnv, viewer, op, w.foreign.ID)
 		if err == nil || strings.ReplaceAll(foreign, string(w.foreign.ID), "ws-doesnotexist") != missing ||
-			missing != fmt.Sprintf("aether: workspace %q: %v\n", "ws-doesnotexist", store.ErrNotFound) {
+			missing != fmt.Sprintf("cloudfield: workspace %q: %v\n", "ws-doesnotexist", store.ErrNotFound) {
 			t.Fatalf("%s of a foreign workspace = %q (%v), of a missing one = %q; want the same not found", op, foreign, err, missing)
 		}
 	}

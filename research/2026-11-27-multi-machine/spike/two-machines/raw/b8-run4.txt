@@ -1,0 +1,153 @@
+== 04:32:29 1. agent without restart, two VMs
+active
+{"error":"","launch":{"ms":945.828,"vm":"b8-a"}}
+1796272362 ok
+exit 0 
+{"error":"","launch":{"ms":685.451,"vm":"b8-b"}}
+1796272367 ok
+exit 0 
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.2}
+fence: off
+timer: success active 
+== 04:32:54 2. kill the agent; wait for the timer's freeze
+{"last_answer":"2026-12-03T04:32:54.6177091Z","killed":"2026-12-03T04:32:55.412381776Z","frozen_seen":"2026-12-03T04:33:24.689436004Z"}
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+== 04:33:28 3. the brake's per-VM thaw on b8-a
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-b","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+== 04:33:37    the primary meanwhile
+{"error":"guest: info: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: read unix @-\u003e/var/lib/aether/spike-primary/tunnel/b8-a.sock: read: connection reset by peer\"","ms":3001.092,"vm":"b8-a"}
+== 04:33:52 4. the agent comes back (starts with the group frozen)
+active
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.2}
+fence: off
+timer: success active 
+{"error":"","ms":4.265,"vm":"b8-a"}
+guest now 1796272447.201814269, last tick before this 1796272447.105972190
+1796272444 ok
+1796272445 ok
+1796272446 ok
+exit 0 
+{"error":"","ms":5.989,"vm":"b8-b"}
+guest now 1796272449.243596456, last tick before this 1796272449.145755282
+1796272446 ok
+1796272447 ok
+1796272448 ok
+exit 0 
+== 04:34:09 5. cut the link for 45 s, agent alive
+ok delay_ms=0.0 cut=true stalled=false connections=1
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+ok delay_ms=0.0 cut=false stalled=false connections=0
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.4}
+fence: off
+timer: success active 
+{"error":"","ms":4.549,"vm":"b8-a"}
+== 04:35:10 5b. stall the link for 40 s (connections open, nothing passes), agent alive
+ok delay_ms=0.0 cut=false stalled=true connections=1
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3002}
+fence: off
+timer: success active 
+ok delay_ms=0.0 cut=false stalled=false connections=2
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":5.3}
+fence: off
+timer: success active 
+{"error":"","ms":3.935,"vm":"b8-a"}
+== 04:36:06 6. fallback: an unconfirmable freeze (stand-in), agent killed
+{"last_answer":"2026-12-03T04:36:12.006704936Z","killed":"2026-12-03T04:36:12.190409975Z","frozen_seen":""}
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":12.8}
+fence: on
+timer: success active 
+Stopping 'spike-freeze.service', but its triggering units are still active:
+spike-freeze.timer
+active
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":8.2}
+fence: off
+timer: success active 
+1796272598 ok
+1796272599 ok
+1796272600 ok
+1796272601 ok
+1796272602 ok
+1796272603 ok
+1796272604 ok
+1796272605 ok
+1796272606 ok
+1796272609 fail
+1796272612 fail
+1796272615 fail
+1796272618 fail
+1796272621 fail
+1796272624 fail
+1796272627 fail
+1796272630 fail
+1796272633 fail
+1796272636 fail
+1796272639 fail
+1796272642 fail
+1796272645 fail
+1796272648 fail
+1796272651 fail
+1796272654 fail
+1796272657 fail
+1796272660 fail
+1796272662 ok
+1796272664 ok
+1796272665 ok
+1796272666 ok
+1796272667 ok
+1796272668 ok
+1796272669 ok
+1796272670 ok
+1796272671 ok
+1796272672 ok
+1796272673 ok
+1796272674 ok
+1796272675 ok
+exit 0 
+== 04:37:55 freeze log
+{"at":"2026-12-03T04:32:30.63035818Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:33:24.692570716Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30074.844,"last_answer":"2026-12-03T04:32:54.6177091Z","started_ms_after_answer":30069.339,"wrote_ms_after_answer":30069.614}
+{"at":"2026-12-03T04:33:53.104789459Z","by":"agent-start","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":58487.076,"last_answer":"2026-12-03T04:32:54.6177091Z","started_ms_after_answer":58487.047,"wrote_ms_after_answer":58487.065}
+{"at":"2026-12-03T04:33:53.134627322Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:34:39.190352443Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30075.653,"last_answer":"2026-12-03T04:34:09.114677583Z","started_ms_after_answer":30070.133,"wrote_ms_after_answer":30070.448}
+{"at":"2026-12-03T04:35:00.570608949Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:35:40.606605241Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30058.003,"last_answer":"2026-12-03T04:35:10.54857979Z","started_ms_after_answer":30052.516,"wrote_ms_after_answer":30052.809}
+{"at":"2026-12-03T04:35:42.5486665Z","by":"agent","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":32000.079,"last_answer":"2026-12-03T04:35:10.54857979Z","started_ms_after_answer":32000.021,"wrote_ms_after_answer":32000.056}
+{"at":"2026-12-03T04:35:56.026696001Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:36:47.078365225Z","by":"timer","error":"frozen 1 not seen in 5s","event":"unconfirmed","fake_unconfirmed":true,"last_answer":"2026-12-03T04:36:12.006704936Z","started_ms_after_answer":30069.737,"wrote_ms_after_answer":30069.742}
+{"at":"2026-12-03T04:36:47.087393354Z","by":"timer","event":"fenced","ms_after_answer":35080.687}
+{"at":"2026-12-03T04:37:42.760672379Z","by":"agent-start","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":90753.96,"last_answer":"2026-12-03T04:36:12.006704936Z","started_ms_after_answer":90753.689,"wrote_ms_after_answer":90753.946}
+{"at":"2026-12-03T04:37:42.792603212Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"error":"","result":{"op_id":"2672e62017b09612","status":"done","host_ms":61.299,"steps":[{"name":"total","ms":61.3}],"snapshot":false}}
+{"error":"","result":{"op_id":"357ac442a4ad79db","status":"done","host_ms":64,"steps":[{"name":"total","ms":64}],"snapshot":false}}
+== 04:37:58 done; the agent is left running WITHOUT restart

@@ -350,7 +350,7 @@ func TestRolesAndRemovalAreSuperAdmins(t *testing.T) {
 		protocol.CodeDenied, "A removes U")
 
 	pe := wantErrCode(t, role(s, e.a.ID, domain.RoleCollaborator), protocol.CodeInvalidState, "demote an owner")
-	if !strings.Contains(pe.Message, string(e.wsA.ID)) || !strings.Contains(pe.Message, "aether workspace owner") {
+	if !strings.Contains(pe.Message, string(e.wsA.ID)) || !strings.Contains(pe.Message, "cloudfield workspace owner") {
 		t.Fatalf("demotion refusal %q does not name the workspace and the command", pe.Message)
 	}
 	pe = wantErrCode(t, s.Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(e.a.ID)}, nil),

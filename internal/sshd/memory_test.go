@@ -289,7 +289,7 @@ func TestMemoryMemberNotesStayTheirOwners(t *testing.T) {
 	}
 	_, err = agentAdd(bobRun.ID, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The table writer pads to 120 columns.", Supersedes: agents.Item.ID})
 	denied("bob's agent memory.add --supersedes", err, "memory.add: "+agents.Item.ID+" is a member note of Alice from session "+string(aliceRun.ID)+
-		"; ask a member to replace it (aether memory add --supersedes "+agents.Item.ID+")")
+		"; ask a member to replace it (cloudfield memory add --supersedes "+agents.Item.ID+")")
 	denied("bob memory.rm --run alice's run", bobC.Call(protocol.MethodMemoryRm, protocol.MemoryRmParams{WorkspaceID: ws, RunID: string(aliceRun.ID)}, nil),
 		"memory.rm: permission denied: "+agents.Item.ID+" is a member note of Alice; only they or an admin may remove it")
 	if _, err = agentAdd(aliceRun.ID, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Scope: protocol.MemoryScopeMember,
