@@ -96,7 +96,7 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   const since = reads.length
   await alice.api.rpc('run.protect', { run_id: run.id, protected: false })
   await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toHaveCount(0)
-  expect(reads[since]).toBe(Number.MAX_SAFE_INTEGER)
+  await expect.poll(() => reads[since]).toBe(Number.MAX_SAFE_INTEGER)
   await expect(rows.first()).toContainText(/removed the session.s protection/)
 
   await show('Session state')
