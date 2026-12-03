@@ -1669,6 +1669,9 @@ the edge. `/metrics` exports `aether_edge_splices`,
 `aether_edge_refusals_total{reason}`. The edge reads the relay's byte count
 at each probe and adds it to its own [egress budget](#egress-budget).
 
+`aether-edge-update` keeps a relay on a release channel as it does the edge
+([Updating a regional relay](#updating-a-regional-relay)).
+
 #### Adding a relay to the edge
 
 List each relay's origin in `AETHER_EDGE_REGIONAL_RELAYS`
@@ -2058,8 +2061,9 @@ check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> sch
 ### Automatic updates
 
 `aether-edge-update` ([`scripts/edge-update.sh`](../scripts/edge-update.sh))
-updates an edge that runs in Docker Compose to the newest release on a channel:
-`nightly`, `beta`, `stable` (the default) or `latest`.
+updates an edge, or a [regional relay](#updating-a-regional-relay), that runs in
+Docker Compose to the newest release on a channel: `nightly`, `beta`, `stable`
+(the default) or `latest`.
 A systemd timer runs it daily at 04:00 UTC with up to an hour's random delay. It
 never moves to a lower build number than the running release's signed manifest
 carries, whatever the version says (an edge whose image predates release
@@ -2079,7 +2083,9 @@ Logs are in `journalctl -u aether-edge-update`. It needs Docker with Compose,
 `curl`, `flock`, `jq` 1.6 or later and [cosign](https://github.com/sigstore/cosign)
 3 on the host, and the edge running from
 [`packaging/edge/compose.yaml`](../packaging/edge/compose.yaml) in
-`/opt/aether-edge` behind Traefik on the external network `proxy`. Give Traefik a
+`/opt/aether-edge` behind Traefik on the external network `proxy` (a relay runs
+from [`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml)
+there, with nothing in front). Give Traefik a
 fixed address, put it in `AETHER_EDGE_TRUSTED_PROXIES`, and keep
 `forwardedHeaders.trustedIPs` and `forwardedHeaders.insecure` unset on the entry
 point the edge uses.
@@ -2091,10 +2097,11 @@ default.
 
 At the release tag you install, copy `scripts/edge-update.sh` to
 `/usr/local/sbin/aether-edge-update`, `packaging/edge/aether-edge-update.env.example`
-to `/etc/aether-edge-update.env` (set `AETHER_EDGE_UPDATE_RELAY_URL`; the file
-documents the other settings, such as `AETHER_EDGE_UPDATE_CHANNEL`, default
-`stable`), and the three `aether-edge-update*` units from `packaging/systemd/` to
-`/etc/systemd/system/`. Pin the running digest, check it, and start the timer:
+to `/etc/aether-edge-update.env` (on the edge's host, set
+`AETHER_EDGE_UPDATE_RELAY_URL`; the file documents the other settings, such as
+`AETHER_EDGE_UPDATE_CHANNEL`, default `stable`), and the three
+`aether-edge-update*` units from `packaging/systemd/` to `/etc/systemd/system/`.
+Pin the running digest, check it, and start the timer:
 
 ```sh
 echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee /opt/aether-edge/.env
@@ -2124,6 +2131,48 @@ An edge whose image predates `version --json`, `release-check`, `backup` and
 `schema` makes every run exit 1 with `<image>@<digest> predates aether-edge ...`.
 Upgrade it by hand once ([First upgrade](#first-upgrade)). To be told about
 failures, add `OnFailure=` to the service.
+
+#### Updating a regional relay
+
+On a [regional relay](#regional-relays)'s host, install the updater as above,
+without `AETHER_EDGE_UPDATE_RELAY_URL`, and start its timer as below. It
+updates a relay when the command of the `aether-edge` service in
+`/opt/aether-edge/compose.yaml` starts with `relay`, as in
+[`packaging/edge/compose.relay.yaml`](../packaging/edge/compose.relay.yaml). It
+pulls, checks the promotion attestation, runs `release-check` from the running
+image and switches with `docker compose up -d --wait`, then checks that the
+relay reports the new release and passes `aether-edge healthcheck --ready`;
+otherwise it rolls back to the previous digest and skips the new one from then
+on. A relay has no database, edge key or claimed servers, so there is no
+backup, no fingerprint or server check and no restore. `--rollback` returns to
+the previous release the same way. `release-check` holds a relay as it holds
+the edge, so a blocking manual step holds each relay with exit 3 until `sudo
+aether-edge-update --manual-steps-done` on its host
+([When an update stops](#when-an-update-stops)).
+
+Updating the edge and updating a relay each end the connections the relay
+carries. So that they do not end twice in the edge's window, 04:00 UTC plus up
+to an hour, run each relay's updater before it. Write the timer's drop-in
+before `systemctl enable --now`: a timer that has already run counts the new
+time from its last run, so when a 02:00 has passed since then it runs within
+the hour.
+
+```sh
+sudo mkdir -p /etc/systemd/system/aether-edge-update.timer.d
+printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00:00 UTC\n' | sudo tee /etc/systemd/system/aether-edge-update.timer.d/window.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now aether-edge-update.timer aether-edge-update-recover.service
+systemctl list-timers aether-edge-update.timer   # NEXT: 02:00 UTC plus up to an hour
+```
+
+The empty `OnCalendar=` drops the unit's 04:00 time; without it the timer
+fires at both.
+
+A server that could not attach a connection at the relay while it restarted
+measures that relay no more until its next control connection
+([How a server chooses](#how-a-server-chooses)). When the edge updates after
+the relay, its restart gives every server one; otherwise such a server's
+connections go through the edge until its control connection next ends.
 
 #### First upgrade
 

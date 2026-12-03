@@ -41,7 +41,7 @@ electronLanguages:
 # setAsDefaultProtocolClient alone is not enough there; Linux gets an
 # x-scheme-handler MIME entry in the .desktop file.
 protocols:
-  - name: Aether
+  - name: Cloudfield
     schemes:
       - aether
       - cloudfield

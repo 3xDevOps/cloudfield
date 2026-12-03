@@ -25,7 +25,7 @@ pull request sessions are in
 | `cmd/aether-edge`, `internal/edge` | `go test -race ./internal/edge/edgetest/` | Go |
 | `aether-edge relay`, `internal/edge/regional` | `go test -race ./internal/edge/regional/ ./cmd/aether-edge/` | Go |
 | `images/edge/Dockerfile` | [The edge image](#the-edge-image) | Docker, curl |
-| The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker with Compose and buildx, jq, curl |
+| The edge store or `scripts/edge-update.sh` | `make test-edge-upgrade` | root, Docker Engine 27 or later with Compose 2.19 or later and buildx, jq, curl |
 | `images/browser/` | `make browser-image && make browser-smoke` | Docker |
 | `android/` | `make android` | Docker |
 | `internal/vmimage` | `go test ./internal/vmimage`, then [`make test-kvm`](#vm-tests) | e2fsprogs, qemu-utils; root for the owner test |
@@ -977,6 +977,7 @@ near each, and check:
 | A revocation ends a connection at once | `cloudfield logout` on the client while a connection through the relay is open |
 | A server cut off from the edge closes its connections | Block the server's traffic to the edge's address only: connections through the relay close within about 90 seconds |
 | The edge's own proxy passes the route answer | Connect through the relay with the proxy the edge will run behind in front of it |
+| The updater updates and rolls back a relay | With [the updater](edge.md#updating-a-regional-relay) on a relay's host and `.env` pinned to a release before its channel's, `sudo aether-edge-update` prints `now running <release>`, `curl -fsS https://<regional-relay-host>/v1/relay` shows that `release`, and 20 seconds later `relays list` shows the relay `up`; `sudo aether-edge-update --rollback` does the same for the release before |
 
 ### The edge image
 
@@ -1012,7 +1013,9 @@ edge-go-version-test: images/edge/Dockerfile builds with golang:1.26.8, but go.m
 `TestEdgeUpgrade` updates real edge containers with
 [`scripts/edge-update.sh`](../scripts/edge-update.sh), from the releases
 edge hosts run to builds of this tree. It needs root (the data directory
-belongs to uid 65532), Docker with Compose and buildx, `jq`, `curl`, Go,
+belongs to uid 65532), Docker Engine 27 or later, which gives the regional
+relay's IPv6 network a subnet, with buildx and Compose 2.19 or later, which
+reads the `!reset` tag in the relay's override file, `jq`, `curl`, Go,
 network access to github.com, and git history with tags:
 
 ```sh
@@ -1026,7 +1029,10 @@ names. While no pointer exists it starts from the previous tag
 (`git describe --tags HEAD^`). Each starting release is built in a
 `git worktree` into a local registry, runs from
 `packaging/edge/compose.yaml` behind nginx, has real servers enroll and be
-claimed, and is updated to this tree as `v99.0.1`. From the first starting
+claimed, and is updated to this tree as `v99.0.1`. Beside it a
+[regional relay](edge.md#regional-relays) runs `v99.0.1` from
+`packaging/edge/compose.relay.yaml` with its own updater, on the test network
+with the test's certificate, and the edge lists it. From the first starting
 point the test goes on through three more builds of this tree with an extra
 migration: one that fails, one that raises the compatibility floor and then
 fails, and one that succeeds. It checks that:
@@ -1035,8 +1041,15 @@ fails, and one that succeeds. It checks that:
    time.
 2. A failure after a raised floor restores the pre-update backup.
 3. A good migration applies, with a backup from the edge and the updater.
-4. A server of the starting release still enrolls and relays.
-5. `aether-edge-update --rollback` returns to the old binary.
+4. A server of the starting release still enrolls and relays through the
+   edge.
+5. `aether-edge-update --rollback` returns the edge to the old binary.
+6. The relay's updater takes the build that migrates, with no backup, and
+   `--rollback` returns it to `v99.0.1`, each just before the edge, as
+   [the relay's timer](edge.md#updating-a-regional-relay) has it. Each time
+   the relay answers `GET /v1/relay` with that release and the edge's key,
+   and `aether-edge relays list` on the restarted edge, whose probes all
+   came after the relay's switch, shows it `up`.
 
 After each step the edge must keep its key and its accounts, and each owner
 must reach their server. Stub `cosign` and `docker` commands from

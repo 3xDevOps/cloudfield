@@ -41,7 +41,7 @@ time.
 
 ```sh
 git clone https://github.com/3xDevOps/cloudfield
-cd Aether
+cd cloudfield
 make build
 ```
 

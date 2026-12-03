@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the Aether Windows client and, by default, its desktop app.
+  Installs the Cloudfield Windows client and, by default, its desktop app.
 
 .DESCRIPTION
   PowerShell 5.1 and PowerShell 7 are supported.  There is no elevation,
@@ -760,7 +760,7 @@ function Format-AetherRunningMessage {
     $lines = @($Problem)
     $Processes = @($Processes)
     if ($Processes.Count -gt 0) {
-        $lines += 'Aether is running from the install directories:'
+        $lines += 'Cloudfield is running from the install directories:'
         foreach ($process in $Processes) {
             $lines += ('  {0} (pid {1}) {2}' -f $process.ProcessName, $process.Id, $process.Path)
         }
@@ -775,7 +775,7 @@ function Format-AetherRunningMessage {
         $lines += '  schtasks /End /TN aether-daemon'
     }
     if ($Processes.Count -gt 0) {
-        $lines += 'Close Aether, or stop it with:'
+        $lines += 'Close Cloudfield, or stop it with:'
         $lines += ('  Stop-Process -Id {0}' -f (($Processes | ForEach-Object { $_.Id }) -join ','))
     }
     $lines += ('Then rerun: {0}' -f $script:AetherRerun)
@@ -1243,7 +1243,7 @@ function Invoke-AetherInstall {
         if ($runningPaths.Count -gt 0) {
             $running = @(Get-AetherRunningProcess $runningPaths)
             if ($running.Count -gt 0) {
-                throw (Format-AetherRunningMessage 'Aether must be closed to replace it.' $running)
+                throw (Format-AetherRunningMessage 'Cloudfield must be closed to replace it.' $running)
             }
         }
         if ($release.Unchanged) {
@@ -1296,7 +1296,7 @@ function Invoke-AetherInstall {
         if ($null -ne $openFailure) {
             Write-Host ('aether install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }
-        Write-AetherStatus 'done:' Green ('Aether {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
+        Write-AetherStatus 'done:' Green ('Cloudfield {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
     }
     finally {
         if ($null -ne $tempRoot -and (Test-Path -LiteralPath $tempRoot)) {

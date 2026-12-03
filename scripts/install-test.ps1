@@ -550,7 +550,7 @@ func main() {
             '  open Cloudfield from the Start menu, or link from a new terminal:',
             'aether link <server-host>      # on a tailnet: the server''s tailnet name',
             'aether link --claim <code>     # with the claim link server setup printed',
-            ('done: Aether {0} installed in ' -f $version))) {
+            ('done: Cloudfield {0} installed in ' -f $version))) {
         Assert-AetherTest ($result.Stdout.Contains($expected)) ("fresh install output lacks [{0}]: {1}" -f $expected, $result.Output)
     }
     # Its console is redirected, so nobody is there to see the app.
