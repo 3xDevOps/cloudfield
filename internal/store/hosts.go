@@ -12,6 +12,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
+// ErrKeyHeld refuses a public key that already signs in a member, a device
+// or a host, removed hosts included. It is not an ErrConflict: callers read
+// that as a row a concurrent call of theirs created, and read it back.
+var ErrKeyHeld = errors.New("store: this key already signs in a member, a device or a host")
+
 // Why JoinHost refused a join code.
 var (
 	ErrNoJoinCode        = errors.New("store: no host join code is waiting")
@@ -32,7 +37,7 @@ type HostStore interface {
 	// hash, creates h from its Name, PublicKey and JoinedAddr in mode
 	// joined and deletes the code, in one transaction. A refused code is
 	// one of the ErrJoinCode errors or ErrNoJoinCode; a key that is a
-	// member's, a device's or another host's is ErrConflict, and leaves
+	// member's, a device's or another host's is ErrKeyHeld, and leaves
 	// the code as it was.
 	JoinHost(ctx context.Context, hash string, h *domain.Host, now time.Time) error
 	// GetHost and GetHostByPublicKey return removed hosts too.
@@ -83,7 +88,7 @@ func keyFree(own, param string) string {
 	return "(" + strings.Join(conds, " AND ") + ")"
 }
 
-// refuseKeyHeld returns ErrConflict when key is in a table of keyHolders
+// refuseKeyHeld returns ErrKeyHeld when key is in a table of keyHolders
 // other than own.
 func refuseKeyHeld(ctx context.Context, tx *sql.Tx, own, key string) error {
 	var free bool
@@ -91,12 +96,10 @@ func refuseKeyHeld(ctx context.Context, tx *sql.Tx, own, key string) error {
 		return fmt.Errorf("store: look for the key elsewhere: %w", err)
 	}
 	if !free {
-		return errKeyHeld
+		return ErrKeyHeld
 	}
 	return nil
 }
-
-var errKeyHeld = fmt.Errorf("%w: this key already signs in a member, a device or a host", ErrConflict)
 
 func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error {
 	if hash == "" || attempts < 1 {
@@ -176,7 +179,10 @@ func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO hosts (id, name, public_key, joined_at, joined_addr) VALUES (?, ?, ?, ?, ?)`,
 		id, h.Name, key, nowNS, h.JoinedAddr); err != nil {
-		return fmt.Errorf("store: join host: %w", mapConstraint(err, ErrNotFound))
+		if errors.Is(mapConstraint(err, ErrNotFound), ErrConflict) {
+			err = ErrKeyHeld
+		}
+		return fmt.Errorf("store: join host: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM host_join_codes`); err != nil {
 		return fmt.Errorf("store: join host: delete the join code: %w", err)

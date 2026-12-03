@@ -209,9 +209,12 @@ func TestKeyIsOneMemberDeviceOrHost(t *testing.T) {
 		"a member with a host's key and comment":   newMember(hostKey + " root@rack-2"),
 		"a host with a member's key and a comment": newHost(owner.PublicKey + " ada@desk"),
 	}
+	// The edge path reads ErrConflict from a device's registration as a
+	// concurrent first contact and reads the device back, which would
+	// hide this refusal behind "not found".
 	for what, err := range refused {
-		if !errors.Is(err, ErrConflict) {
-			t.Errorf("%s = %v, want ErrConflict", what, err)
+		if !errors.Is(err, ErrKeyHeld) || errors.Is(err, ErrConflict) {
+			t.Errorf("%s = %v, want ErrKeyHeld and no ErrConflict", what, err)
 		}
 	}
 	var code int
@@ -223,14 +226,14 @@ func TestKeyIsOneMemberDeviceOrHost(t *testing.T) {
 	if err := db.RemoveHost(ctx, host.ID, "", now); err != nil {
 		t.Fatalf("RemoveHost: %v", err)
 	}
-	if err := newMember(hostKey); !errors.Is(err, ErrConflict) {
-		t.Errorf("a member with a removed host's key = %v, want ErrConflict", err)
+	if err := newMember(hostKey); !errors.Is(err, ErrKeyHeld) {
+		t.Errorf("a member with a removed host's key = %v, want ErrKeyHeld", err)
 	}
-	if err := newDevice("4", hostKey); !errors.Is(err, ErrConflict) {
-		t.Errorf("a device with a removed host's key = %v, want ErrConflict", err)
+	if err := newDevice("4", hostKey); !errors.Is(err, ErrKeyHeld) {
+		t.Errorf("a device with a removed host's key = %v, want ErrKeyHeld", err)
 	}
-	if err := newHost(hostKey); !errors.Is(err, ErrConflict) {
-		t.Errorf("a removed host's key joining again = %v, want ErrConflict", err)
+	if err := newHost(hostKey); !errors.Is(err, ErrKeyHeld) {
+		t.Errorf("a removed host's key joining again = %v, want ErrKeyHeld", err)
 	}
 
 	owner.DisplayName = "Ada L."

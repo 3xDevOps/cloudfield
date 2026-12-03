@@ -629,7 +629,7 @@ func insertMember(ctx context.Context, q execer, m *domain.Member) error {
 		m.GitName, m.GitEmail,
 	))
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("store: create member: %w", errKeyHeld)
+		return fmt.Errorf("store: create member: %w", ErrKeyHeld)
 	}
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", mapConstraint(err, ErrNotFound))
@@ -820,7 +820,7 @@ func (d *DB) UpdateMember(ctx context.Context, m *domain.Member) error {
 			return fmt.Errorf("store: update member: %w", qerr)
 		}
 		if exists {
-			return fmt.Errorf("store: update member: %w", errKeyHeld)
+			return fmt.Errorf("store: update member: %w", ErrKeyHeld)
 		}
 	}
 	if err != nil {
