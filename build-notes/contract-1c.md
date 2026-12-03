@@ -96,6 +96,12 @@ picks another option alone.
     call of the same run is running, after its context was cancelled.
     Every other engine call is bounded at 30 minutes.
 
+20. **An interrupted create after a host-agent restart:** destroy, admit,
+    create with a new sequence number (reservations live in the agent's
+    memory and do not survive it). H2 is based on main after H1 and needs
+    only the port-map path rule from T1; a home unit's memory limit is
+    256 MiB.
+
 Rule for every pull request, unchanged: a server with no host row behaves
 exactly as today, and its recovery does not wait for anything; a test
 proves it. Nothing reaches a host until L1. Migration numbers are
