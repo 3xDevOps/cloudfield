@@ -16,15 +16,17 @@ import (
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"golang.org/x/term"
 )
 
 func main() {
 	selfupdate.RemoveOld()
+	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
 	err := dispatch(os.Args[1:])
 	var silent exitCode
 	if err != nil && !errors.As(err, &silent) {
-		fmt.Fprintln(os.Stderr, "aether:", err)
+		fmt.Fprintln(os.Stderr, "cloudfield:", err)
 		if output := setupOutput(err); output != "" {
 			fmt.Fprintf(os.Stderr, "setup script output:\n%s\n", strings.TrimRight(output, "\n"))
 		}

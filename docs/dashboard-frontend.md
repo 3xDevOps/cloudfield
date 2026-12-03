@@ -474,10 +474,18 @@ and the avatars of whoever is on the session. The age is the compact form
 or a teammate's question was sent, once the session's room is loaded in this
 tab, else the session's last status change
 (`since` on the row, `src/store/selectors.ts`). A permission request or
-question that opened during a running turn is aged from that status change
-here, on the board and in the hover's "Waiting since"; only the Needs you
-page shows when the request opened (`since` on its `attention.list` item).
-Only a snapshot without
+question can open during a running turn, which changes no status, so a row
+waiting on one counts from the record's `needs_you_since`, the opening of the
+oldest request it lists. The store keeps that time with the requests it was
+read with: a `run.input` event that leaves requests open whose time the store
+does not hold reads the session before it applies them and takes the time only from a read
+of the same requests (`id`, `session_id` and `kind`). A read of other requests
+keeps the held time, and one of the same requests never moves it earlier: an
+id can return for a later dialog. A server that sends no `needs_you_since` leaves the
+status change, and a resume, which brings no `run.input`, reads a session the
+store holds without one. The board card, the row's hover ("Waiting since"),
+the All workspaces list, the session header and its tab show the same time
+(`useRunSince`). Only a snapshot without
 `status_changed_at` (see [Session state](#session-state)) leaves an estimate of that
 change, which counts a live session's age from its start until its next status
 event. The title truncates before anything to its right does. Paused, finished and other
@@ -2189,6 +2197,8 @@ Map's scope picker (labelled **Lanes workspace scope**), **Mine** and
   the control then reads **Custom**.
 - **Show**: which relationships to draw (Agent messages, Overlaps).
 - **Group lanes by**: status or owner.
+- **Show finished**: a switch; off, finished sessions draw no lane at all
+  (see Sections). While **Archived** is on, it reads on and is disabled.
 - **Legend**: every bar fill, mail mark and link style with its meaning.
 - **Now**, shown only after panning into the past. While the window ends at
   now it follows now.
@@ -2203,17 +2213,19 @@ title, state dot, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
 popover: **Workspace** and **Group** selects, **Only mine** (with the line that it filters Working and Finished
-only) and **Archived (n)** switches, the **Show** checkboxes, **Legend** and **Reset**. The
+only) and **Archived (n)** switches, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
 button counts the filters changed from their defaults (this workspace, not
-only mine, not archived, every relationship shown, by status) and turns
+only mine, finished shown, not archived, every relationship shown, by status) and turns
 accent while any is; Reset restores them. Axis labels that would touch are
 dropped. The track keeps the room the live mail arrow needs left of now.
 
 **Sections.** By status, sections follow the sidebar: Needs you (oldest wait
 first), Finished: review and Working (newest start first), then Finished
-(failed first, then latest end). Finished starts folded into one summary lane ("37
-finished · 3 failed") whose strip shows each moment's outcome. By owner, there
-is one section per owner, yours first. A section header counts the sessions that
+(failed first, then latest end). Finished starts folded into one summary lane ("34
+finished · 3 failed", failed ones counted apart) whose strip shows each moment's outcome. By owner, there
+is one section per owner, yours first; its finished sessions start folded into
+one such lane after the rest, and a folded owner section still lists the
+sessions that need you. A section header counts the sessions that
 ended before the window and offers the next wider window. The count includes
 the finished sessions the store has not read, which are all older than the
 window; it reads "N+" while finished rows are left whose subsessions the
@@ -2222,10 +2234,27 @@ the window, a line above the lanes says so; the axis stays, so panning and
 zooming still reach older sessions. A session with subsessions lists as a header lane
 (the session's title, "N subsessions" and their counts, with the Network glyph)
 followed by the session and its subsessions, oldest first, in the
-section of its most urgent member. A family starts open while live with eight subsessions or fewer, or when a
+section of its most urgent member. In a live family the finished subsessions
+fold into one summary lane after the others, a failed one counted there too;
+subsessions that work, await review or need you stay listed. A family starts
+open while live with eight unfinished subsessions or fewer, or when a
 subsession needs you; folded, it draws its parent's bar and a strip of its
 subsessions' most urgent state over time, and still lists any subsession that needs
-you. Disclosure choices last until the view unmounts.
+you or awaits review. Every summary lane and header has a chevron and opens and folds like any
+other tree item.
+
+With **Show finished** off there is no Finished section, no finished
+subsession in a family and no summary lane; a live session that has ended
+still heads its family. The "ended before this window" counts then leave out
+finished sessions, which a wider window would not bring back, and when only
+finished sessions reached the window the line above the lanes says so and
+offers **Show finished**.
+
+Fold choices and the switch are kept per scope (a workspace, or All
+workspaces) in `aether.ui` as `laneScopes`, across leaving the view and a
+reload; the newest 200 choices per scope are kept. Needs you is the
+exception: folding it lasts until the view unmounts, so a remembered fold
+never hides a session that newly needs you.
 
 **Bars.** A bar runs from the session's creation to its end or now. A dashed
 outline covers Starting (queued and provisioning); then each span takes the
@@ -2247,8 +2276,8 @@ pair within 24px) draws as marks joined by a hairline: a dot on the
 sender's bar and a ring on the recipient's, at the send time, on the bar
 edge facing the other lane, and a thin line between them under the bars.
 The hairlines are fainter below 768px. Marks within 8px on one edge merge
-and show their message count. Mail into a folded family or Finished marks its header. Mail with a session that
-has no lane in this view (another workspace, hidden by **Mine**) keeps its
+and show their message count. Mail into a folded family or a summary lane marks that lane. Mail with a session that
+has no lane in this view (another workspace, hidden by **Mine** or **Show finished**) keeps its
 drawn end, marked on the top edge. A mark's or link's tooltip names sender,
 recipient, time and how many messages are not yet acknowledged; a session
 folded into a family or Finished keeps its own name and counts.
@@ -7536,7 +7565,7 @@ rest on the server; success names the account and the signing key's
 fingerprint, and **Close** returns to the page, whose **GitHub** disclosure
 then opens on "Connected in this session as `<login>`" - the connection is
 React state that a reload loses. Server refusals - most often `github: not
-logged in to github.com in the environment terminal; run aether github
+logged in to github.com in the environment terminal; run cloudfield github
 connect` - render verbatim in the same
 monospace pane the Repository step gives git's output, because gh's answer
 runs to several lines, and leave the screen open to retry.
@@ -8080,7 +8109,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), Last refusals, Last 24 hours and 14 days |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
@@ -8329,11 +8358,62 @@ Categories:
     connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
     and keeps the last figures, saying they are from the last good read.
 
+  - **Hosts.** A host is a machine that joined the server with
+    `cloudfield-server host join` to run its session VMs. When the server
+    answers `host.list` (`hosts.tsx`), the page reads it on the same
+    schedule as `server.capacity`. With no host, and no failed read of
+    them, the page is exactly the one above; so is it when `host.list`
+    answers `method not found`. Above the hosts: `A host runs no sessions in this
+    release. Turning one on does not start sessions there yet.` With one, the first section is
+    titled **This server (primary)**, and each host follows it as its own
+    section, titled with its name, its mode as a badge (`Joined, not taking
+    sessions`, `Off`, `Only when named`, `On`):
+    - **Link**: `Connected` with the round trip, `Unreachable` since when,
+      or `Not connected` since the server started; the server's last
+      refusal of the host's key (`refusal`) verbatim; and, when
+      `second_connection_at` is set, that another machine connected with
+      the host's key while it was connected and the server closed it.
+    - **Release**, with `Needs update` when `needs_update` is set.
+    - **Fingerprint** of the host's key, with a copy button. A `joined`
+      host says a super admin compares it with the one the join command
+      printed, then turns the machine on; a super admin's card also
+      carries `Not checked yet`.
+    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
+      as pills, each with one line on what it means. A `joined` host has
+      none chosen; picking one opens **Is this the machine you joined?**
+      with the fingerprint, and **They match** saves it. Later picks save
+      at once (`host.set`).
+    - **Let this machine serve my home**, every member's own switch
+      (`host.member.set`): a machine that serves your home can read and
+      write all of it: your agent logins, your gh token, and files your
+      sessions on every machine use.
+    - **Session cap**: a number and **Save** for a super admin
+      (`host.set`), the number for anyone else.
+    - **Workspaces**, for a super admin: one checkbox per workspace,
+      saved on click (`host.workspace.set`). A workspace the super admin
+      does not reach shows by its id.
+    - **Memory** and **Disk** from the host's last report, as meters marked
+      at what the host keeps free, and **Session VMs** with
+      `vm_host_error` verbatim. With no current report the page says when
+      the last one arrived, or that none has, and shows no figure.
+    - **Remove this machine**, for a super admin, behind a confirmation
+      that says what removing does not erase (`host.remove`).
+
+    Not connected to the server, the page says the hosts are as last read.
+    A failed read of an empty list leaves the page hostless.
+    On a `joined` host the switch, the cap and the workspaces are disabled
+    until a super admin picks a mode. A failed change shows the server's
+    error under its control.
   [failure-handling.md](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
-  meaning the flag or automatic value shown in grey, and **Save**. The launch
+  meaning the flag or automatic value shown in grey, and **Save**. Memory is
+  shown to two decimals (two significant digits under 1 GiB): 12000000000
+  bytes reads `11.18`. Memory typed is the number typed times 2^30,
+  rounded to whole bytes. Saving another field while the memory field has not
+  been edited since it loaded sends the limit's exact bytes, so memory stays as it
+  was; an edit typed back to the same text counts as typed. The launch
   dialog reads the same method for the grey values and sends a
   session's own `limits` under **Resource limits**. A server whose
   `server.info` lists `launch-limits` holds a non-super-admin's `limits` to
