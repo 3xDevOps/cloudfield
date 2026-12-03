@@ -1,0 +1,15 @@
+log: v-storm-ext4-kill-1000-agent-a.edge.log
+servers enrolled (lines): 2809
+enrollments refused (lines): 2298
+
+per minute: enrolled refused
+05:39 757 188
+05:40 530 379
+05:41 345 688
+05:42 1151 1043
+05:43 26 0
+
+refusal reasons (server ids and addresses removed):
+   1711 "relay: claim state of <id>: edgestore: enroll server: database is locked (5) (SQLITE_BUSY)"
+    568 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+     19 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"

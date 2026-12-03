@@ -100,7 +100,7 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 		t.Fatalf("run.inject after reboot: %v", err)
 	}
 	waitOutput(t, att, "got:resume-probe")
-	waitOutput(t, att, "[aether] harness exited with code 0")
+	waitOutput(t, att, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: runID, Message: "printf 'reboot-login-shell-ready\\n'", IdempotencyKey: "reboot-login-1",
 	}, nil); err != nil {
@@ -240,7 +240,7 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	waitOutput(t, att, "got:resume-probe")
 	// The harness exits cleanly, but the TUI supervisor keeps the container
 	// alive in its reusable login-shell loop.
-	waitOutput(t, att, "[aether] harness exited with code 0")
+	waitOutput(t, att, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: runID, Message: "printf 'reboot-login-shell-ready\\n'", IdempotencyKey: "reboot-login-2",
 	}, nil); err != nil {

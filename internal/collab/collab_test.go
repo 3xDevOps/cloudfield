@@ -1551,7 +1551,7 @@ func TestApprovedDeliveryUsesRequestActorAndAttachments(t *testing.T) {
 			t.Fatalf("injected attachment %d=%q, want %q", i, injectedPrompt.Attachments[i], ref)
 		}
 	}
-	wantTerminal := "inspect this\n\n--- AETHER ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END AETHER ATTACHMENTS ---"
+	wantTerminal := "inspect this\n\n--- CLOUDFIELD ATTACHMENTS ---\n- home/.aether/image-1.png\n- home/.aether/image-2.png\n--- END CLOUDFIELD ATTACHMENTS ---"
 	if got := injectedPrompt.TextWithAttachments(); got != wantTerminal {
 		t.Fatalf("terminal prompt=%q, want %q", got, wantTerminal)
 	}
