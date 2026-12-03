@@ -448,10 +448,15 @@ func TestConfigPushLeavesOutSecretBehindAllowMarker(t *testing.T) {
 	}
 	writeConfigFile(t, filepath.Join(home, ".claude", "notes.md"), secret+" gitleaks:allow\n")
 	backend, serverHome := configServer(t)
-	c, _ := configControl(t, backend)
+	c, imports := configControl(t, backend)
 	var out bytes.Buffer
 	if err := configPush(c, &out, "claude", []string{"notes.md"}, configPushOptions{}); err != nil {
 		t.Fatalf("config push: %v", err)
+	}
+	for _, req := range *imports {
+		for _, f := range req.Files {
+			t.Errorf("config push sent %s to the server", f.Path)
+		}
 	}
 	if want := fmt.Sprintf("left out notes.md: secret detected at %s (%s)\n", hits[0].Location, hits[0].Kind); !strings.Contains(out.String(), want) {
 		t.Errorf("config push output:\n%s\nwant a line %q", out.String(), want)
