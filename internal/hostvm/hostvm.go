@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // Engine is the part of *vm.Host the service drives.
@@ -70,6 +71,7 @@ type Service struct {
 	egress Egress
 	holds  Holds
 	gens   *generations
+	admit  *admission
 	runner *hostcall.Runner
 }
 
@@ -79,9 +81,9 @@ type Service struct {
 const opTimeout = 30 * time.Minute
 
 // New opens the journal at journal and returns the service over engine;
-// holds may be nil.
-func New(engine Engine, egress Egress, holds Holds, journal string, now time.Time) (*Service, error) {
-	s := &Service{engine: engine, egress: egress, holds: holds}
+// holds may be nil. measure is the machine as admit sees it.
+func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time) (*Service, error) {
+	s := &Service{engine: engine, egress: egress, holds: holds, admit: newAdmission(measure, time.Now)}
 	runner, err := hostcall.Open(journal, s.do, now)
 	if err != nil {
 		return nil, err
@@ -152,6 +154,13 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 	if s.holds != nil {
 		defer s.holds.Busy(run)()
 	}
+	if req.GetOp() == "admit" {
+		token, expires, err := s.admit.admit(run)
+		if err != nil {
+			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
+		}
+		return &hostpb.CallReply{Status: hostcall.StatusDone, Reservation: token, ReservationExpiresUnix: expires.Unix()}
+	}
 	opCtx, cancel := context.WithTimeout(ctx, opTimeout)
 	err := s.op(opCtx, req)
 	cancel()
@@ -199,26 +208,32 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 			return refusal{fmt.Errorf("the egress list is for session %q generation %d, not this create's %q generation %d",
 				list.GetRunId(), list.GetGeneration(), run, req.GetGeneration())}
 		}
-		// A VM that exists keeps its generation and its list: this create
-		// is refused. Otherwise the generation is recorded first,
-		// so a VM the agent stops in the middle of making is still named
-		// by the create that made it.
+		// A VM that exists keeps its generation, its list and the room its
+		// own create spent: this create is refused before it spends any.
 		if _, err = s.engine.State(ctx, run); err == nil {
 			return fmt.Errorf("session %s already has a VM on this machine", run)
 		} else if !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
-		if err = s.gens.set(run, req.GetGeneration()); err != nil {
+		if err = s.admit.spend(run, req.GetReservation()); err != nil {
+			return refusal{err}
+		}
+		// The generation is recorded first, so a VM the agent stops in the
+		// middle of making is still named by the create that made it.
+		if err = s.gens.set(run, req.GetGeneration()); err == nil {
+			err = s.engine.Create(ctx, spec)
+		}
+		if err != nil {
+			s.admit.release(run)
 			return err
 		}
-		if err = s.engine.Create(ctx, spec); err != nil {
-			return err
-		}
+		s.admit.created(run)
 		if list != nil {
 			_, err = s.egress.Set(list)
 		}
 		return err
 	case "boot":
+		defer s.admit.release(run)
 		return s.engine.Start(ctx, run)
 	case "stop":
 		return s.engine.Stop(ctx, run, -1)
@@ -231,12 +246,14 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	case "resume":
 		return s.engine.Resume(ctx, run)
 	case "end":
+		s.admit.release(run)
 		err := s.engine.End(ctx, run)
 		if err == nil {
 			s.egress.Remove(run)
 		}
 		return err
 	case "destroy":
+		s.admit.release(run)
 		if err := s.engine.Destroy(ctx, run); err != nil {
 			return err
 		}

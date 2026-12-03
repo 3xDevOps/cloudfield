@@ -1,0 +1,1235 @@
+
+# cpu-plain-1core-1k-quiet
+  env: {"args": "cpu -name cpu-plain-1core-1k-quiet -procs 1 -cpus 0 -conns 8 -gib 1 -chunk 1024 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.77 8.23 10.66 1/271 28124", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 8 chunk 1024 up plain
+    cpu_seconds_per_gib                12.08 / 13.32 / 14.15 (n=3)
+    user_seconds_per_gib               7.749 / 8.172 / 8.682 (n=3)
+    sys_seconds_per_gib                4.33 / 5.151 / 5.467 (n=3)
+    mib_per_second                     64 / 69.2 / 77.32 (n=3)
+    edge_cpus_busy                     0.8843 / 0.9003 / 0.912 (n=3)
+    wall_seconds                       13.24 / 14.8 / 16 (n=3)
+    driver_cpu_seconds                 19.13 / 19.53 / 22.91 (n=3)
+
+# cpu-plain-1core-1k
+  env: {"args": "cpu -name cpu-plain-1core-1k -procs 1 -cpus 0 -conns 8 -gib 1 -chunk 1024 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.27 7.56 5.39 3/275 17458", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 8 chunk 1024 up plain
+    cpu_seconds_per_gib                8.52 / 9.017 / 11.06 (n=3)
+    user_seconds_per_gib               4.756 / 5.329 / 6.826 (n=3)
+    sys_seconds_per_gib                3.688 / 3.763 / 4.236 (n=3)
+    mib_per_second                     85.2 / 107.8 / 115.7 (n=3)
+    edge_cpus_busy                     0.9204 / 0.9495 / 0.9624 (n=3)
+    wall_seconds                       8.852 / 9.497 / 12.02 (n=3)
+    driver_cpu_seconds                 10.69 / 12.56 / 19.46 (n=3)
+
+# cpu-plain-1core-down
+  env: {"args": "cpu -name cpu-plain-1core-down -procs 1 -cpus 0 -conns 8 -gib 8 -runs 3 -dir down -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.67 7.65 5.35 7/275 17332", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 8 chunk 32768 down plain
+    cpu_seconds_per_gib                0.7438 / 0.7745 / 0.8941 (n=3)
+    user_seconds_per_gib               0.3172 / 0.3268 / 0.3556 (n=3)
+    sys_seconds_per_gib                0.417 / 0.4572 / 0.5385 (n=3)
+    mib_per_second                     971 / 1246 / 1248 (n=3)
+    edge_cpus_busy                     0.8478 / 0.9062 / 0.9425 (n=3)
+    wall_seconds                       6.566 / 6.573 / 8.437 (n=3)
+    driver_cpu_seconds                 9.386 / 10.73 / 14.49 (n=3)
+
+# cpu-plain-1core-quiet
+  env: {"args": "cpu -name cpu-plain-1core-quiet -procs 1 -cpus 0 -conns 1,8,64 -gib 8 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "2.57 8.99 11.21 2/266 27614", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 1 chunk 32768 up plain
+    cpu_seconds_per_gib                1.437 / 1.444 / 1.942 (n=3)
+    user_seconds_per_gib               0.5816 / 0.594 / 0.7514 (n=3)
+    sys_seconds_per_gib                0.8497 / 0.8552 / 1.19 (n=3)
+    mib_per_second                     429.8 / 560.8 / 643.2 (n=3)
+    edge_cpus_busy                     0.7868 / 0.815 / 0.9068 (n=3)
+    wall_seconds                       12.74 / 14.61 / 19.06 (n=3)
+    driver_cpu_seconds                 16.14 / 17.19 / 24.09 (n=3)
+  conns 8 chunk 32768 up plain
+    cpu_seconds_per_gib                1.278 / 1.492 / 1.68 (n=3)
+    user_seconds_per_gib               0.5448 / 0.6688 / 0.7171 (n=3)
+    sys_seconds_per_gib                0.7336 / 0.8237 / 0.9626 (n=3)
+    mib_per_second                     506.2 / 591.8 / 677.3 (n=3)
+    edge_cpus_busy                     0.8303 / 0.8456 / 0.8625 (n=3)
+    wall_seconds                       12.09 / 13.84 / 16.18 (n=3)
+    driver_cpu_seconds                 18.49 / 20.36 / 24.29 (n=3)
+  conns 64 chunk 32768 up plain
+    cpu_seconds_per_gib                0.8908 / 1.107 / 1.425 (n=3)
+    user_seconds_per_gib               0.3283 / 0.4753 / 0.5687 (n=3)
+    sys_seconds_per_gib                0.5625 / 0.6317 / 0.8566 (n=3)
+    mib_per_second                     625.7 / 815.7 / 1009 (n=3)
+    edge_cpus_busy                     0.8709 / 0.8776 / 0.8819 (n=3)
+    wall_seconds                       8.12 / 10.04 / 13.09 (n=3)
+    driver_cpu_seconds                 11.94 / 13.52 / 20.77 (n=3)
+
+# cpu-plain-1core
+  env: {"args": "cpu -name cpu-plain-1core -procs 1 -cpus 0 -conns 1,8,64 -gib 8 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "10.92 7.72 5.06 1/275 16840", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 1 chunk 32768 up plain
+    cpu_seconds_per_gib                1.907 / 2.059 / 2.773 (n=3)
+    user_seconds_per_gib               0.8884 / 0.9402 / 1.562 (n=3)
+    sys_seconds_per_gib                1.018 / 1.118 / 1.211 (n=3)
+    mib_per_second                     328 / 446.8 / 484.3 (n=3)
+    edge_cpus_busy                     0.8885 / 0.8983 / 0.9018 (n=3)
+    wall_seconds                       16.92 / 18.33 / 24.97 (n=3)
+    driver_cpu_seconds                 21.12 / 22.13 / 34 (n=3)
+  conns 8 chunk 32768 up plain
+    cpu_seconds_per_gib                0.9493 / 1.144 / 1.175 (n=3)
+    user_seconds_per_gib               0.3266 / 0.4243 / 0.4383 (n=3)
+    sys_seconds_per_gib                0.6227 / 0.7196 / 0.7368 (n=3)
+    mib_per_second                     834.9 / 842.4 / 1028 (n=3)
+    edge_cpus_busy                     0.941 / 0.9534 / 0.9581 (n=3)
+    wall_seconds                       7.966 / 9.724 / 9.812 (n=3)
+    driver_cpu_seconds                 14.35 / 17.9 / 17.95 (n=3)
+  conns 64 chunk 32768 up plain
+    cpu_seconds_per_gib                0.9176 / 0.9649 / 1.023 (n=3)
+    user_seconds_per_gib               0.316 / 0.3819 / 0.4018 (n=3)
+    sys_seconds_per_gib                0.5631 / 0.6016 / 0.6411 (n=3)
+    mib_per_second                     931.1 / 935.8 / 1019 (n=3)
+    edge_cpus_busy                     0.8774 / 0.913 / 0.9349 (n=3)
+    wall_seconds                       8.041 / 8.754 / 8.798 (n=3)
+    driver_cpu_seconds                 11.07 / 15.76 / 20.02 (n=3)
+
+# cpu-plain-multi
+  env: {"args": "cpu -name cpu-plain-multi -conns 1,8,64 -gib 8 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.38 7.59 5.47 2/274 17626", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 1 chunk 32768 up plain
+    cpu_seconds_per_gib                0.7581 / 0.8699 / 1.078 (n=3)
+    user_seconds_per_gib               0.3103 / 0.3426 / 0.3855 (n=3)
+    sys_seconds_per_gib                0.4478 / 0.5273 / 0.6928 (n=3)
+    mib_per_second                     1003 / 1133 / 1359 (n=3)
+    edge_cpus_busy                     0.9627 / 1.006 / 1.056 (n=3)
+    wall_seconds                       6.028 / 7.229 / 8.169 (n=3)
+    driver_cpu_seconds                 6.896 / 8.919 / 10.51 (n=3)
+  conns 8 chunk 32768 up plain
+    cpu_seconds_per_gib                0.8049 / 0.8327 / 0.9595 (n=3)
+    user_seconds_per_gib               0.2993 / 0.3037 / 0.3509 (n=3)
+    sys_seconds_per_gib                0.5056 / 0.529 / 0.6086 (n=3)
+    mib_per_second                     2044 / 2339 / 2384 (n=3)
+    edge_cpus_busy                     1.839 / 1.915 / 1.938 (n=3)
+    wall_seconds                       3.437 / 3.502 / 4.008 (n=3)
+    driver_cpu_seconds                 8.414 / 8.779 / 9.615 (n=3)
+  conns 64 chunk 32768 up plain
+    cpu_seconds_per_gib                0.7018 / 0.7912 / 0.9509 (n=3)
+    user_seconds_per_gib               0.2548 / 0.2727 / 0.3714 (n=3)
+    sys_seconds_per_gib                0.4469 / 0.5185 / 0.5795 (n=3)
+    mib_per_second                     2283 / 2692 / 2902 (n=3)
+    edge_cpus_busy                     1.989 / 2.08 / 2.12 (n=3)
+    wall_seconds                       2.823 / 3.043 / 3.589 (n=3)
+    driver_cpu_seconds                 7.117 / 7.812 / 8.947 (n=3)
+
+# cpu-tls-1core-quiet
+  env: {"args": "cpu -name cpu-tls-1core-quiet -tls -procs 1 -cpus 0 -conns 8 -gib 4 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.58 7.85 10.41 2/275 28297", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 8 chunk 32768 up tls
+    cpu_seconds_per_gib                2.693 / 2.782 / 3.092 (n=3)
+    user_seconds_per_gib               1.657 / 1.706 / 1.898 (n=3)
+    sys_seconds_per_gib                1.037 / 1.077 / 1.194 (n=3)
+    mib_per_second                     306.5 / 334.5 / 351.9 (n=3)
+    edge_cpus_busy                     0.9089 / 0.9254 / 0.9255 (n=3)
+    wall_seconds                       11.64 / 12.25 / 13.37 (n=3)
+    driver_cpu_seconds                 15.33 / 18.9 / 21.33 (n=3)
+
+# cpu-tls-1core
+  env: {"args": "cpu -name cpu-tls-1core -tls -procs 1 -cpus 0 -conns 1,8,64 -gib 4 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "8.97 7.89 5.65 1/272 17871", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 1 chunk 32768 up tls
+    cpu_seconds_per_gib                1.683 / 1.704 / 1.876 (n=3)
+    user_seconds_per_gib               1.036 / 1.113 / 1.231 (n=3)
+    sys_seconds_per_gib                0.5911 / 0.6443 / 0.6474 (n=3)
+    mib_per_second                     491.2 / 549.3 / 558 (n=3)
+    edge_cpus_busy                     0.8999 / 0.9028 / 0.9284 (n=3)
+    wall_seconds                       7.34 / 7.457 / 8.338 (n=3)
+    driver_cpu_seconds                 7.622 / 7.703 / 8.117 (n=3)
+  conns 8 chunk 32768 up tls
+    cpu_seconds_per_gib                1.772 / 1.928 / 1.963 (n=3)
+    user_seconds_per_gib               1.107 / 1.203 / 1.268 (n=3)
+    sys_seconds_per_gib                0.6645 / 0.695 / 0.7248 (n=3)
+    mib_per_second                     491.2 / 501.1 / 561.7 (n=3)
+    edge_cpus_busy                     0.9418 / 0.9436 / 0.9719 (n=3)
+    wall_seconds                       7.292 / 8.173 / 8.338 (n=3)
+    driver_cpu_seconds                 9.471 / 9.963 / 10.33 (n=3)
+  conns 64 chunk 32768 up tls
+    cpu_seconds_per_gib                1.755 / 1.894 / 1.962 (n=3)
+    user_seconds_per_gib               1.081 / 1.198 / 1.206 (n=3)
+    sys_seconds_per_gib                0.6739 / 0.6879 / 0.7633 (n=3)
+    mib_per_second                     499.2 / 507.3 / 556.4 (n=3)
+    edge_cpus_busy                     0.9384 / 0.9536 / 0.9563 (n=3)
+    wall_seconds                       7.362 / 8.075 / 8.205 (n=3)
+    driver_cpu_seconds                 9.251 / 10.02 / 11.25 (n=3)
+
+# cpu-tls-multi
+  env: {"args": "cpu -name cpu-tls-multi -tls -conns 8 -gib 4 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "8.42 7.76 5.77 4/283 18221", "nproc": 5}
+
+## cpu   (min / median / max)
+  conns 8 chunk 32768 up tls
+    cpu_seconds_per_gib                1.961 / 2.019 / 2.316 (n=3)
+    user_seconds_per_gib               1.311 / 1.371 / 1.557 (n=3)
+    sys_seconds_per_gib                0.5899 / 0.7083 / 0.7592 (n=3)
+    mib_per_second                     948.9 / 1131 / 1136 (n=3)
+    edge_cpus_busy                     2.146 / 2.175 / 2.23 (n=3)
+    wall_seconds                       3.606 / 3.621 / 4.316 (n=3)
+    driver_cpu_seconds                 8.097 / 8.12 / 9.91 (n=3)
+
+# db-quiet
+  env: {"args": "db -name db-quiet -rows 2000 -ops 500 -runs 3 -sustain 5s -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.51 6.30 8.96 2/269 29532", "nproc": 5}
+  pragmas: {"busy_timeout": "5000", "foreign_keys": "1", "journal_mode": "wal", "page_size": "4096", "synchronous": "2", "wal_autocheckpoint": "1000"}
+  disk_fsync: {"dir": "/tmp/edgescale-3957906271", "ns_per_fsync": 19638891.1, "p50_ms": 10.862952, "p99_ms": 136.550053}
+  total: {"accounts": 2000, "devices": 2000, "directory_entries": 10000, "file_bytes": 3575808, "objects": {"account_reach": 110592, "accounts": 229376, "blocked_accounts": 4096, "blocked_servers": 4096, "connector_use": 4096, "device_authorizations": 4096, "device_authorizations_expiry": 4096, "devices": 462848, "devices_account": 28672, "directory_email": 4096, "directory_entries": 667648, "directory_login": 4096, "directory_member": 253952, "directory_server": 380928, "egress": 4096, "origin_pair_history": 4096, "origin_pairs": 4096, "origin_recording": 4096, "pending_account_deletions": 4096, "sche
+
+## rows
+  account (SignIn)                                                       file 180.2 B/row; dbstat {"accounts": 112.6, "sqlite_autoindex_accounts_1": 43.0, "sqlite_autoindex_accounts_2": 24.6}; 22723004 ns/insert (p50 11.27 ms, p99 332.05 ms)
+  server (RecordClaim)                                                   file 186.4 B/row; dbstat {"servers": 137.2, "servers_owner": 12.3, "sqlite_autoindex_servers_1": 36.9}; 15752372 ns/insert (p50 10.87 ms, p99 99.79 ms)
+  device (CreateDeviceAuth+DecideDeviceAuth+RedeemDeviceAuth)            file 364.5 B/row; dbstat {"devices": 229.4, "devices_account": 12.3, "sqlite_autoindex_devices_1": 43.0, "sqlite_autoindex_devices_2": 79.9}; 40931265 ns/insert (p50 32.46 ms, p99 218.89 ms)
+  browser session (CreateSession)                                        file 274.4 B/row; dbstat {"sqlite_autoindex_web_sessions_1": 45.1, "sqlite_autoindex_web_sessions_2": 77.8, "web_sessions": 133.1, "web_sessions_expiry": 18.4}; 13144302 ns/insert (p50 9.88 ms, p99 81.03 ms)
+  account_reach (RecordReach, new pair)                                  file 53.2 B/row; dbstat {"account_reach": 53.2}; 13095141 ns/insert (p50 9.48 ms, p99 79.21 ms)
+  directory of 5 members (ReplaceDirectory); bytes are per server        file 645.1 B/row; dbstat {"directory_entries": 331.8, "directory_member": 124.9, "directory_server": 188.4}; 15627668 ns/insert (p50 10.63 ms, p99 92.16 ms)
+
+## store operations, one caller   (min / median / max)
+  AccountAccess (read; per servers list)
+    ns_per_op                          2.211e+05 / 2.39e+05 / 3.005e+05 (n=3)
+    ops_per_second                     3327 / 4184 / 4523 (n=3)
+    p50_ms                             0.1409 / 0.1428 / 0.1612 (n=3)
+    p99_ms                             2.25 / 2.308 / 3.543 (n=3)
+  AddEgress (write; once a minute)
+    ns_per_op                          1.214e+07 / 1.232e+07 / 1.322e+07 (n=3)
+    ops_per_second                     75.63 / 81.15 / 82.38 (n=3)
+    p50_ms                             9.211 / 9.422 / 9.543 (n=3)
+    p99_ms                             51.46 / 62.23 / 69.36 (n=3)
+  EnrollServer (write; once per enrollment)
+    ns_per_op                          1.163e+07 / 1.276e+07 / 1.404e+07 (n=3)
+    ops_per_second                     71.25 / 78.36 / 85.96 (n=3)
+    p50_ms                             8.945 / 9.527 / 10.27 (n=3)
+    p99_ms                             56.04 / 70.49 / 78.92 (n=3)
+  RecordReach (existing pair, no row change; once per connection)
+    ns_per_op                          1.003e+04 / 1.471e+04 / 1.618e+04 (n=3)
+    ops_per_second                     6.181e+04 / 6.799e+04 / 9.967e+04 (n=3)
+    p50_ms                             0.007021 / 0.007021 / 0.00712 (n=3)
+    p99_ms                             0.05681 / 0.09426 / 0.09545 (n=3)
+  ReplaceDirectory of 5 members (write; at most once per 5 s per server)
+    ns_per_op                          1.26e+07 / 1.343e+07 / 1.365e+07 (n=3)
+    ops_per_second                     73.25 / 74.45 / 79.36 (n=3)
+    p50_ms                             10.04 / 10.39 / 10.64 (n=3)
+    p99_ms                             43.63 / 46.87 / 58.53 (n=3)
+  ServerAccess (read; twice per connection)
+    ns_per_op                          7.323e+04 / 8.079e+04 / 8.833e+04 (n=3)
+    ops_per_second                     1.132e+04 / 1.238e+04 / 1.366e+04 (n=3)
+    p50_ms                             0.04737 / 0.04894 / 0.04912 (n=3)
+    p99_ms                             0.4184 / 0.7797 / 1.079 (n=3)
+  ServerBlocked (read; once per enrollment)
+    ns_per_op                          7025 / 1.385e+04 / 3.053e+04 (n=3)
+    ops_per_second                     3.275e+04 / 7.22e+04 / 1.424e+05 (n=3)
+    p50_ms                             0.006129 / 0.008663 / 0.009695 (n=3)
+    p99_ms                             0.01968 / 0.1049 / 0.1636 (n=3)
+  SignIn of an existing account (write; per browser sign-in)
+    ns_per_op                          1.65e+07 / 1.67e+07 / 2.03e+07 (n=3)
+    ops_per_second                     49.25 / 59.86 / 60.62 (n=3)
+    p50_ms                             12.03 / 12.21 / 13.12 (n=3)
+    p99_ms                             82.75 / 83.82 / 109.8 (n=3)
+  UseDevice (write; twice per connection, once per API request)
+    ns_per_op                          1.241e+07 / 1.443e+07 / 1.459e+07 (n=3)
+    ops_per_second                     68.56 / 69.3 / 80.57 (n=3)
+    p50_ms                             10.25 / 10.35 / 11.11 (n=3)
+    p99_ms                             41.92 / 100.4 / 114.9 (n=3)
+  UseSession (write; per signed-in page)
+    ns_per_op                          1.37e+07 / 1.499e+07 / 1.561e+07 (n=3)
+    ops_per_second                     64.06 / 66.7 / 73.02 (n=3)
+    p50_ms                             10.87 / 11.57 / 12.27 (n=3)
+    p99_ms                             55.27 / 63.06 / 110.8 (n=3)
+
+## store writes, 8 callers   (min / median / max)
+  EnrollServer (write; once per enrollment)
+    writes_per_second                  28.2 / 45.6 / 72.4 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  UseDevice (write; twice per connection, once per API request)
+    writes_per_second                  55.4 / 73.4 / 75.8 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+## backup   (min / median / max)
+  backup
+    source_bytes                       3.576e+06 / 3.576e+06 / 3.576e+06 (n=3)
+    seconds                            0.2174 / 0.3435 / 0.4651 (n=3)
+    writer_p50_ms_quiet                9.747 / 9.747 / 9.747 (n=3)
+    writer_p99_ms_quiet                95.36 / 95.36 / 95.36 (n=3)
+    writer_max_ms_quiet                362.8 / 362.8 / 362.8 (n=3)
+    writer_p50_ms_during               11.08 / 14.41 / 20.94 (n=3)
+    writer_p99_ms_during               25.52 / 45.5 / 52.89 (n=3)
+    writer_max_ms_during               25.52 / 45.5 / 52.89 (n=3)
+
+# db
+  env: {"args": "db -rows 10000 -ops 1000 -runs 3 -sustain 10s -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 2, "kernel": "6.18.63-aether", "loadavg": "2.12 1.10 0.50 5/284 9923", "nproc": 2}
+  pragmas: {"busy_timeout": "5000", "foreign_keys": "1", "journal_mode": "wal", "page_size": "4096", "synchronous": "2", "wal_autocheckpoint": "1000"}
+  disk_fsync: {"dir": "/tmp/edgescale-955704087", "ns_per_fsync": 10223886.828, "p50_ms": 8.354741, "p99_ms": 34.446301}
+  total: {"accounts": 10000, "devices": 10000, "directory_entries": 10000, "file_bytes": 12136448, "objects": {"account_reach": 536576, "accounts": 1138688, "blocked_accounts": 4096, "blocked_servers": 4096, "connector_use": 4096, "device_authorizations": 4096, "device_authorizations_expiry": 4096, "devices": 2289664, "devices_account": 118784, "directory_email": 4096, "directory_entries": 667648, "directory_login": 4096, "directory_member": 253952, "directory_server": 380928, "egress": 4096, "origin_pair_history": 4096, "origin_pairs": 4096, "origin_recording": 4096, "pending_account_deletions": 4096,
+
+## rows
+  account (SignIn)                                                       file 183.9 B/row; dbstat {"accounts": 113.5, "sqlite_autoindex_accounts_1": 45.5, "sqlite_autoindex_accounts_2": 25.0}; 16838822 ns/insert (p50 12.12 ms, p99 101.42 ms)
+  server (RecordClaim)                                                   file 185.1 B/row; dbstat {"servers": 136.8, "servers_owner": 11.5, "sqlite_autoindex_servers_1": 36.9}; 14130540 ns/insert (p50 9.38 ms, p99 77.21 ms)
+  device (CreateDeviceAuth+DecideDeviceAuth+RedeemDeviceAuth)            file 368.6 B/row; dbstat {"devices": 228.6, "devices_account": 11.5, "sqlite_autoindex_devices_1": 46.3, "sqlite_autoindex_devices_2": 82.3}; 50048842 ns/insert (p50 33.67 ms, p99 388.74 ms)
+  browser session (CreateSession)                                        file 276.9 B/row; dbstat {"sqlite_autoindex_web_sessions_1": 45.1, "sqlite_autoindex_web_sessions_2": 81.5, "web_sessions": 132.3, "web_sessions_expiry": 18.0}; 14410544 ns/insert (p50 10.04 ms, p99 96.80 ms)
+  account_reach (RecordReach, new pair)                                  file 53.2 B/row; dbstat {"account_reach": 53.2}; 13931650 ns/insert (p50 10.40 ms, p99 62.75 ms)
+  directory of 5 members (ReplaceDirectory); bytes are per server        file 645.1 B/row; dbstat {"directory_entries": 331.8, "directory_member": 124.9, "directory_server": 188.4}; 24716682 ns/insert (p50 12.55 ms, p99 341.32 ms)
+
+## store operations, one caller   (min / median / max)
+  AccountAccess (read; per servers list)
+    ns_per_op                          2.974e+05 / 4.119e+05 / 4.388e+05 (n=3)
+    ops_per_second                     2279 / 2428 / 3363 (n=3)
+    p50_ms                             0.182 / 0.1864 / 0.1963 (n=3)
+    p99_ms                             2.865 / 3.92 / 4.038 (n=3)
+  AddEgress (write; once a minute)
+    ns_per_op                          1.115e+07 / 1.677e+07 / 2.096e+07 (n=3)
+    ops_per_second                     47.71 / 59.64 / 89.72 (n=3)
+    p50_ms                             8.682 / 11.05 / 13.72 (n=3)
+    p99_ms                             56.68 / 119 / 126 (n=3)
+  EnrollServer (write; once per enrollment)
+    ns_per_op                          1.29e+07 / 1.91e+07 / 2.497e+07 (n=3)
+    ops_per_second                     40.05 / 52.37 / 77.51 (n=3)
+    p50_ms                             10.55 / 12 / 13.22 (n=3)
+    p99_ms                             39.61 / 154.9 / 284.2 (n=3)
+  RecordReach (existing pair, no row change; once per connection)
+    ns_per_op                          1.007e+04 / 1.71e+04 / 2.553e+04 (n=3)
+    ops_per_second                     3.917e+04 / 5.849e+04 / 9.935e+04 (n=3)
+    p50_ms                             0.007902 / 0.0123 / 0.01255 (n=3)
+    p99_ms                             0.04894 / 0.1181 / 0.2746 (n=3)
+  ReplaceDirectory of 5 members (write; at most once per 5 s per server)
+    ns_per_op                          1.356e+07 / 1.425e+07 / 1.46e+07 (n=3)
+    ops_per_second                     68.5 / 70.2 / 73.75 (n=3)
+    p50_ms                             9.331 / 9.557 / 9.93 (n=3)
+    p99_ms                             90.09 / 108.8 / 112.7 (n=3)
+  ServerAccess (read; twice per connection)
+    ns_per_op                          1.552e+05 / 1.638e+05 / 1.802e+05 (n=3)
+    ops_per_second                     5550 / 6104 / 6444 (n=3)
+    p50_ms                             0.06839 / 0.0854 / 0.08731 (n=3)
+    p99_ms                             2.291 / 2.651 / 3.17 (n=3)
+  ServerBlocked (read; once per enrollment)
+    ns_per_op                          2.312e+04 / 3.353e+04 / 2.534e+06 (n=3)
+    ops_per_second                     394.6 / 2.982e+04 / 4.325e+04 (n=3)
+    p50_ms                             0.007291 / 0.008112 / 0.01053 (n=3)
+    p99_ms                             0.2209 / 0.2265 / 110.7 (n=3)
+  SignIn of an existing account (write; per browser sign-in)
+    ns_per_op                          1.951e+07 / 2.291e+07 / 2.483e+07 (n=3)
+    ops_per_second                     40.28 / 43.64 / 51.26 (n=3)
+    p50_ms                             14.83 / 16.33 / 16.38 (n=3)
+    p99_ms                             136.1 / 154.9 / 164.8 (n=3)
+  UseDevice (write; twice per connection, once per API request)
+    ns_per_op                          1.662e+07 / 2.061e+07 / 2.088e+07 (n=3)
+    ops_per_second                     47.9 / 48.53 / 60.17 (n=3)
+    p50_ms                             10.58 / 11.81 / 13.75 (n=3)
+    p99_ms                             129 / 176.6 / 209 (n=3)
+  UseSession (write; per signed-in page)
+    ns_per_op                          2.3e+07 / 3.545e+07 / 4.677e+07 (n=3)
+    ops_per_second                     21.38 / 28.21 / 43.48 (n=3)
+    p50_ms                             13.51 / 14.69 / 15.76 (n=3)
+    p99_ms                             195 / 346.3 / 424.5 (n=3)
+
+## store writes, 8 callers   (min / median / max)
+  EnrollServer (write; once per enrollment)
+    writes_per_second                  57.3 / 66.4 / 84.8 (n=3)
+    errors                             6 / 6 / 6 (n=3)
+  UseDevice (write; twice per connection, once per API request)
+    writes_per_second                  60.2 / 73.5 / 82.4 (n=3)
+    errors                             3 / 4 / 4 (n=3)
+
+## backup   (min / median / max)
+  backup
+    source_bytes                       1.214e+07 / 1.214e+07 / 1.214e+07 (n=3)
+    seconds                            0.4689 / 0.5412 / 0.6397 (n=3)
+    writer_p50_ms_quiet                11.93 / 11.93 / 11.93 (n=3)
+    writer_p99_ms_quiet                90.9 / 90.9 / 90.9 (n=3)
+    writer_max_ms_quiet                842 / 842 / 842 (n=3)
+    writer_p50_ms_during               11.95 / 12.88 / 13.47 (n=3)
+    writer_p99_ms_during               52.24 / 60.78 / 121.2 (n=3)
+    writer_max_ms_during               52.24 / 60.78 / 121.2 (n=3)
+
+# enroll-ext4-quiet
+  env: {"args": "enroll -name enroll-ext4-quiet -n 1000 -conc 256 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "3.72 3.71 6.41 3/273 31275", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 1000 conc 256
+    enrollments_per_second             216.8 / 294.5 / 385.2 (n=3)
+    edge_cpu_ms_per_enrollment         4.362 / 5.957 / 10.72 (n=3)
+    edge_cpus_busy                     1.68 / 1.754 / 2.323 (n=3)
+    wall_seconds                       2.596 / 3.396 / 4.613 (n=3)
+
+# enroll-ext4-record
+  env: {"args": "enroll -name enroll-ext4-record -record -procs 2 -cpus 6,7 -n 300 -conc 16 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "27.58 11.10 7.52 3/273 18532", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 300 conc 16
+    enrollments_per_second             22.72 / 22.72 / 22.72 (n=1)
+    edge_cpu_ms_per_enrollment         40.82 / 40.82 / 40.82 (n=1)
+    edge_cpus_busy                     0.9276 / 0.9276 / 0.9276 (n=1)
+    wall_seconds                       13.2 / 13.2 / 13.2 (n=1)
+
+# enroll-ext4
+  env: {"args": "enroll -name enroll-ext4 -n 1000 -conc 256 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 2, "kernel": "6.18.63-aether", "loadavg": "6.89 7.69 6.14 10/278 19324", "nproc": 2}
+
+## enroll   (min / median / max)
+  servers 1000 conc 256
+    enrollments_per_second             473.4 / 654.3 / 820.6 (n=3)
+    edge_cpu_ms_per_enrollment         1.404 / 1.406 / 2.901 (n=3)
+    edge_cpus_busy                     0.9199 / 1.153 / 1.374 (n=3)
+    wall_seconds                       1.219 / 1.528 / 2.112 (n=3)
+
+# enroll-tls-tmpfs-1core-quiet
+  env: {"args": "enroll -name enroll-tls-tmpfs-1core-quiet -tls -procs 1 -cpus 0 -n 5000 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.68 6.54 9.20 9/274 29358", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 5000 conc 256
+    enrollments_per_second             500 / 501.3 / 509.8 (n=3)
+    edge_cpu_ms_per_enrollment         1.828 / 1.837 / 1.861 (n=3)
+    edge_cpus_busy                     0.9185 / 0.9318 / 0.9331 (n=3)
+    wall_seconds                       9.807 / 9.974 / 9.999 (n=3)
+
+# enroll-tls-tmpfs-1core
+  env: {"args": "enroll -name enroll-tls-tmpfs-1core -tls -procs 1 -cpus 0 -n 5000 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.66 7.63 6.13 3/275 19342", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 5000 conc 256
+    enrollments_per_second             610.3 / 831.3 / 841 (n=3)
+    edge_cpu_ms_per_enrollment         1.112 / 1.152 / 1.571 (n=3)
+    edge_cpus_busy                     0.9351 / 0.9573 / 0.9588 (n=3)
+    wall_seconds                       5.945 / 6.015 / 8.192 (n=3)
+
+# enroll-tmpfs-1core-quiet
+  env: {"args": "enroll -name enroll-tmpfs-1core-quiet -procs 1 -cpus 0 -n 5000 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.61 6.77 9.36 2/266 29227", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 5000 conc 256
+    enrollments_per_second             739.9 / 888.2 / 1290 (n=3)
+    edge_cpu_ms_per_enrollment         0.7321 / 1.037 / 1.298 (n=3)
+    edge_cpus_busy                     0.921 / 0.9447 / 0.9607 (n=3)
+    wall_seconds                       3.875 / 5.63 / 6.758 (n=3)
+
+# enroll-tmpfs-1core
+  env: {"args": "enroll -name enroll-tmpfs-1core -procs 1 -cpus 0 -n 5000 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.91 7.93 6.18 5/317 19205", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 5000 conc 256
+    enrollments_per_second             1166 / 1463 / 1826 (n=3)
+    edge_cpu_ms_per_enrollment         0.5291 / 0.6521 / 0.8362 (n=3)
+    edge_cpus_busy                     0.9541 / 0.9663 / 0.9752 (n=3)
+    wall_seconds                       2.738 / 3.417 / 4.288 (n=3)
+
+# enroll-tmpfs-record
+  env: {"args": "enroll -name enroll-tmpfs-record -record -procs 2 -cpus 6,7 -n 5000 -conc 256 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "15.46 10.31 7.44 4/279 18677", "nproc": 5}
+
+## enroll   (min / median / max)
+  servers 5000 conc 256
+    enrollments_per_second             264.6 / 264.6 / 264.6 (n=1)
+    edge_cpu_ms_per_enrollment         4.46 / 4.46 / 4.46 (n=1)
+    edge_cpus_busy                     1.18 / 1.18 / 1.18 (n=1)
+    wall_seconds                       18.9 / 18.9 / 18.9 (n=1)
+
+# idle-40k
+  env: {"args": "idle -name idle-40k -steps 40000 -runs 1 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.63 4.88 2.56 2/287 13706", "nproc": 5}
+  nofile: 524288
+  seeded: {"seconds": 540.930977528, "servers": 40000}
+
+## idle servers: totals   (min / median / max)
+  0
+    rss raw MiB                        17.34 / 17.34 / 17.34 (n=1)
+    rss after GC MiB                   17.48 / 17.48 / 17.48 (n=1)
+    heap alloc after GC MiB            0.4853 / 0.4853 / 0.4853 (n=1)
+    heap inuse after GC MiB            1.523 / 1.523 / 1.523 (n=1)
+    stack inuse MiB                    0.5938 / 0.5938 / 0.5938 (n=1)
+    Go Sys MiB                         13.11 / 13.11 / 13.11 (n=1)
+    goroutines                         9 / 9 / 9 (n=1)
+    enroll seconds                     -
+  40000
+    rss raw MiB                        1818 / 1818 / 1818 (n=1)
+    rss after GC MiB                   1823 / 1823 / 1823 (n=1)
+    heap alloc after GC MiB            647.9 / 647.9 / 647.9 (n=1)
+    heap inuse after GC MiB            869.8 / 869.8 / 869.8 (n=1)
+    stack inuse MiB                    783.8 / 783.8 / 783.8 (n=1)
+    Go Sys MiB                         1835 / 1835 / 1835 (n=1)
+    goroutines                         8.001e+04 / 8.001e+04 / 8.001e+04 (n=1)
+    enroll seconds                     37.28 / 37.28 / 37.28 (n=1)
+
+## idle servers: per server, against the same run at 0   (min / median / max)
+  0
+    rss_raw_bytes                      -
+    rss_after_gc_bytes                 -
+    heap_alloc_gc_bytes                -
+    heap_inuse_gc_bytes                -
+    stack_inuse_bytes                  -
+    go_sys_bytes                       -
+    goroutines                         -
+  40000
+    rss_raw_bytes                      4.721e+04 / 4.721e+04 / 4.721e+04 (n=1)
+    rss_after_gc_bytes                 4.733e+04 / 4.733e+04 / 4.733e+04 (n=1)
+    heap_alloc_gc_bytes                1.697e+04 / 1.697e+04 / 1.697e+04 (n=1)
+    heap_inuse_gc_bytes                2.276e+04 / 2.276e+04 / 2.276e+04 (n=1)
+    stack_inuse_bytes                  2.053e+04 / 2.053e+04 / 2.053e+04 (n=1)
+    go_sys_bytes                       4.777e+04 / 4.777e+04 / 4.777e+04 (n=1)
+    goroutines                         2 / 2 / 2 (n=1)
+
+# idle-alone
+  env: {"args": "idle -name idle-alone -steps 10000 -runs 2 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "1.87 2.22 4.62 4/267 32105", "nproc": 5}
+  nofile: 524288
+  seeded: {"seconds": 57.934271954, "servers": 10000}
+
+## idle servers: totals   (min / median / max)
+  0
+    rss raw MiB                        17.56 / 17.58 / 17.6 (n=2)
+    rss after GC MiB                   17.4 / 17.42 / 17.43 (n=2)
+    heap alloc after GC MiB            0.4849 / 0.4851 / 0.4852 (n=2)
+    heap inuse after GC MiB            1.375 / 1.504 / 1.633 (n=2)
+    stack inuse MiB                    0.5312 / 0.5781 / 0.625 (n=2)
+    Go Sys MiB                         13.11 / 13.14 / 13.16 (n=2)
+    goroutines                         9 / 9 / 9 (n=2)
+    enroll seconds                     -
+  10000
+    rss raw MiB                        471.6 / 473.2 / 474.9 (n=2)
+    rss after GC MiB                   474.6 / 476.4 / 478.2 (n=2)
+    heap alloc after GC MiB            162.5 / 162.6 / 162.7 (n=2)
+    heap inuse after GC MiB            214.9 / 214.9 / 215 (n=2)
+    stack inuse MiB                    197.9 / 197.9 / 197.9 (n=2)
+    Go Sys MiB                         463.8 / 465.8 / 467.7 (n=2)
+    goroutines                         2.001e+04 / 2.001e+04 / 2.001e+04 (n=2)
+    enroll seconds                     17.19 / 18.71 / 20.24 (n=2)
+
+## idle servers: per server, against the same run at 0   (min / median / max)
+  0
+    rss_raw_bytes                      -
+    rss_after_gc_bytes                 -
+    heap_alloc_gc_bytes                -
+    heap_inuse_gc_bytes                -
+    stack_inuse_bytes                  -
+    go_sys_bytes                       -
+    goroutines                         -
+  10000
+    rss_raw_bytes                      4.763e+04 / 4.78e+04 / 4.797e+04 (n=2)
+    rss_after_gc_bytes                 4.794e+04 / 4.813e+04 / 4.832e+04 (n=2)
+    heap_alloc_gc_bytes                1.699e+04 / 1.7e+04 / 1.701e+04 (n=2)
+    heap_inuse_gc_bytes                2.237e+04 / 2.238e+04 / 2.239e+04 (n=2)
+    stack_inuse_bytes                  2.068e+04 / 2.069e+04 / 2.07e+04 (n=2)
+    go_sys_bytes                       4.725e+04 / 4.746e+04 / 4.767e+04 (n=2)
+    goroutines                         2 / 2 / 2 (n=2)
+
+# idle
+  env: {"args": "idle -steps 1000,5000,10000,20000 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "2.12 1.10 0.50 3/284 9923", "nproc": 5}
+  nofile: 524288
+  seeded: {"seconds": 105.953468917, "servers": 20000}
+
+## idle servers: totals   (min / median / max)
+  0
+    rss raw MiB                        17.27 / 17.42 / 17.53 (n=3)
+    rss after GC MiB                   17.23 / 17.35 / 17.36 (n=3)
+    heap alloc after GC MiB            0.4849 / 0.485 / 0.4851 (n=3)
+    heap inuse after GC MiB            1.375 / 1.445 / 1.555 (n=3)
+    stack inuse MiB                    0.5625 / 0.5625 / 0.5938 (n=3)
+    Go Sys MiB                         12.86 / 13.1 / 13.11 (n=3)
+    goroutines                         9 / 9 / 9 (n=3)
+    enroll seconds                     -
+  1000
+    rss raw MiB                        75.25 / 76.07 / 76.22 (n=3)
+    rss after GC MiB                   75.2 / 75.48 / 76.3 (n=3)
+    heap alloc after GC MiB            16.99 / 17.01 / 17.06 (n=3)
+    heap inuse after GC MiB            23.15 / 23.29 / 23.96 (n=3)
+    stack inuse MiB                    21.69 / 21.78 / 22.03 (n=3)
+    Go Sys MiB                         58.69 / 58.94 / 62.69 (n=3)
+    goroutines                         2009 / 2009 / 2009 (n=3)
+    enroll seconds                     0.8501 / 1.02 / 1.348 (n=3)
+  5000
+    rss raw MiB                        247.2 / 249.2 / 250.7 (n=3)
+    rss after GC MiB                   247.8 / 250 / 250.9 (n=3)
+    heap alloc after GC MiB            81.46 / 81.47 / 81.49 (n=3)
+    heap inuse after GC MiB            107 / 107.8 / 108.8 (n=3)
+    stack inuse MiB                    100.1 / 100.2 / 100.2 (n=3)
+    Go Sys MiB                         232.4 / 236.1 / 236.4 (n=3)
+    goroutines                         1.001e+04 / 1.001e+04 / 1.001e+04 (n=3)
+    enroll seconds                     3.757 / 4.265 / 4.519 (n=3)
+  10000
+    rss raw MiB                        466.6 / 471.2 / 479.3 (n=3)
+    rss after GC MiB                   469.4 / 474 / 482.3 (n=3)
+    heap alloc after GC MiB            162.1 / 162.2 / 162.2 (n=3)
+    heap inuse after GC MiB            212.4 / 214.4 / 214.7 (n=3)
+    stack inuse MiB                    197.8 / 197.9 / 197.9 (n=3)
+    Go Sys MiB                         463.5 / 467.4 / 471.8 (n=3)
+    goroutines                         2.001e+04 / 2.001e+04 / 2.001e+04 (n=3)
+    enroll seconds                     3.192 / 5.642 / 6.906 (n=3)
+  20000
+    rss raw MiB                        907.6 / 913.7 / 919.7 (n=3)
+    rss after GC MiB                   915.5 / 920.9 / 925.9 (n=3)
+    heap alloc after GC MiB            323.4 / 323.7 / 324.3 (n=3)
+    heap inuse after GC MiB            425 / 426.9 / 427.8 (n=3)
+    stack inuse MiB                    393.2 / 393.2 / 393.2 (n=3)
+    Go Sys MiB                         917.7 / 926.2 / 930.5 (n=3)
+    goroutines                         4.001e+04 / 4.001e+04 / 4.001e+04 (n=3)
+    enroll seconds                     7.39 / 7.391 / 9.667 (n=3)
+
+## idle servers: per server, against the same run at 0   (min / median / max)
+  0
+    rss_raw_bytes                      -
+    rss_after_gc_bytes                 -
+    heap_alloc_gc_bytes                -
+    heap_inuse_gc_bytes                -
+    stack_inuse_bytes                  -
+    go_sys_bytes                       -
+    goroutines                         -
+  1000
+    rss_raw_bytes                      6.07e+04 / 6.169e+04 / 6.173e+04 (n=3)
+    rss_after_gc_bytes                 6.066e+04 / 6.095e+04 / 6.194e+04 (n=3)
+    heap_alloc_gc_bytes                1.731e+04 / 1.732e+04 / 1.739e+04 (n=3)
+    heap_inuse_gc_bytes                2.264e+04 / 2.29e+04 / 2.368e+04 (n=3)
+    stack_inuse_bytes                  2.215e+04 / 2.225e+04 / 2.248e+04 (n=3)
+    go_sys_bytes                       4.78e+04 / 4.806e+04 / 5.225e+04 (n=3)
+    goroutines                         2 / 2 / 2 (n=3)
+  5000
+    rss_raw_bytes                      4.819e+04 / 4.862e+04 / 4.896e+04 (n=3)
+    rss_after_gc_bytes                 4.833e+04 / 4.88e+04 / 4.901e+04 (n=3)
+    heap_alloc_gc_bytes                1.698e+04 / 1.698e+04 / 1.699e+04 (n=3)
+    heap_inuse_gc_bytes                2.213e+04 / 2.228e+04 / 2.252e+04 (n=3)
+    stack_inuse_bytes                  2.087e+04 / 2.089e+04 / 2.089e+04 (n=3)
+    go_sys_bytes                       4.605e+04 / 4.676e+04 / 4.682e+04 (n=3)
+    goroutines                         2 / 2 / 2 (n=3)
+  10000
+    rss_raw_bytes                      4.711e+04 / 4.761e+04 / 4.844e+04 (n=3)
+    rss_after_gc_bytes                 4.74e+04 / 4.789e+04 / 4.875e+04 (n=3)
+    heap_alloc_gc_bytes                1.695e+04 / 1.695e+04 / 1.695e+04 (n=3)
+    heap_inuse_gc_bytes                2.212e+04 / 2.231e+04 / 2.237e+04 (n=3)
+    stack_inuse_bytes                  2.068e+04 / 2.069e+04 / 2.069e+04 (n=3)
+    go_sys_bytes                       4.722e+04 / 4.767e+04 / 4.81e+04 (n=3)
+    goroutines                         2 / 2 / 2 (n=3)
+  20000
+    rss_raw_bytes                      4.668e+04 / 4.699e+04 / 4.731e+04 (n=3)
+    rss_after_gc_bytes                 4.709e+04 / 4.737e+04 / 4.763e+04 (n=3)
+    heap_alloc_gc_bytes                1.693e+04 / 1.695e+04 / 1.698e+04 (n=3)
+    heap_inuse_gc_bytes                2.221e+04 / 2.23e+04 / 2.235e+04 (n=3)
+    stack_inuse_bytes                  2.058e+04 / 2.058e+04 / 2.059e+04 (n=3)
+    go_sys_bytes                       4.742e+04 / 4.789e+04 / 4.81e+04 (n=3)
+    goroutines                         2 / 2 / 2 (n=3)
+
+# real
+  env: {"args": "real -steps 1000,5000,10000 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "13.69 6.66 5.77 3/267 444", "nproc": 5}
+
+# regional-mem
+  env: {"args": "relay -name regional-mem -conns 1000 -cpuconns  -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.14 7.60 6.17 8/289 19596", "nproc": 5}
+
+## regional_mem: per connection   (min / median / max)
+  1000
+    idle_gc rss_bytes                  8.094e+04 / 8.174e+04 / 8.276e+04 (n=3)
+    idle_gc heap_alloc_bytes           9.967e+04 / 9.967e+04 / 9.968e+04 (n=3)
+    idle_gc heap_inuse_bytes           1.015e+05 / 1.016e+05 / 1.017e+05 (n=3)
+    idle_gc stack_inuse                3.47e+04 / 3.487e+04 / 3.539e+04 (n=3)
+    idle_gc go_sys_bytes               1.417e+05 / 1.417e+05 / 1.419e+05 (n=3)
+    idle_gc goroutines                 3 / 3 / 3 (n=3)
+    idle_raw rss_bytes                 7.712e+04 / 7.793e+04 / 8.26e+04 (n=3)
+    idle_raw heap_alloc_bytes          9.981e+04 / 1.012e+05 / 1.012e+05 (n=3)
+    idle_raw heap_inuse_bytes          1.018e+05 / 1.02e+05 / 1.022e+05 (n=3)
+    idle_raw stack_inuse               3.388e+04 / 3.401e+04 / 3.545e+04 (n=3)
+    idle_raw go_sys_bytes              1.373e+05 / 1.376e+05 / 1.416e+05 (n=3)
+    idle_raw goroutines                3 / 3 / 3 (n=3)
+    streaming_raw rss_bytes            2.056e+05 / 2.194e+05 / 2.211e+05 (n=3)
+    streaming_raw heap_alloc_bytes     1.245e+05 / 1.561e+05 / 1.58e+05 (n=3)
+    streaming_raw heap_inuse_bytes     1.272e+05 / 1.619e+05 / 1.667e+05 (n=3)
+    streaming_raw stack_inuse          3.49e+04 / 3.506e+04 / 3.575e+04 (n=3)
+    streaming_raw go_sys_bytes         2.341e+05 / 2.473e+05 / 2.473e+05 (n=3)
+    streaming_raw goroutines           3 / 3 / 3 (n=3)
+    streaming_gc rss_bytes             2.018e+05 / 2.159e+05 / 2.194e+05 (n=3)
+    streaming_gc heap_alloc_bytes      1.029e+05 / 1.05e+05 / 1.06e+05 (n=3)
+    streaming_gc heap_inuse_bytes      1.092e+05 / 1.105e+05 / 1.105e+05 (n=3)
+    streaming_gc stack_inuse           3.49e+04 / 3.506e+04 / 3.572e+04 (n=3)
+    streaming_gc go_sys_bytes          2.341e+05 / 2.473e+05 / 2.473e+05 (n=3)
+    streaming_gc goroutines            3 / 3 / 3 (n=3)
+    GiB relayed while streaming        13.05 / 14.41 / 15.34 (n=3)
+
+# regional-plain-1core-quiet
+  env: {"args": "relay -name regional-plain-1core-quiet -procs 1 -cpus 0 -conns 0 -cpuconns 8 -gib 8 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "4.91 7.46 10.19 3/277 28466", "nproc": 5}
+
+## regional_cpu   (min / median / max)
+  conns 8 chunk 32768 up plain
+    cpu_seconds_per_gib                1.518 / 1.521 / 1.6 (n=3)
+    user_seconds_per_gib               0.5314 / 0.5394 / 0.551 (n=3)
+    sys_seconds_per_gib                0.9818 / 0.9865 / 1.049 (n=3)
+    mib_per_second                     570.4 / 590.1 / 601.6 (n=3)
+    edge_cpus_busy                     0.8766 / 0.8911 / 0.8918 (n=3)
+    wall_seconds                       13.62 / 13.88 / 14.36 (n=3)
+    driver_cpu_seconds                 24.04 / 24.35 / 25.75 (n=3)
+
+# regional-plain-1core
+  env: {"args": "relay -name regional-plain-1core -procs 1 -cpus 0 -conns 0 -cpuconns 1,8,64 -gib 8 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "11.48 8.92 6.75 5/288 20064", "nproc": 5}
+
+## regional_cpu   (min / median / max)
+  conns 1 chunk 32768 up plain
+    cpu_seconds_per_gib                1.542 / 1.738 / 1.789 (n=3)
+    user_seconds_per_gib               0.597 / 0.7784 / 0.8102 (n=3)
+    sys_seconds_per_gib                0.9455 / 0.9596 / 0.9791 (n=3)
+    mib_per_second                     486.6 / 517 / 517.8 (n=3)
+    edge_cpus_busy                     0.7788 / 0.8259 / 0.9047 (n=3)
+    wall_seconds                       15.82 / 15.84 / 16.83 (n=3)
+    driver_cpu_seconds                 18.21 / 20.1 / 23.1 (n=3)
+  conns 8 chunk 32768 up plain
+    cpu_seconds_per_gib                0.9559 / 1.017 / 1.172 (n=3)
+    user_seconds_per_gib               0.3417 / 0.344 / 0.4798 (n=3)
+    sys_seconds_per_gib                0.6119 / 0.6758 / 0.6923 (n=3)
+    mib_per_second                     779 / 934 / 984.1 (n=3)
+    edge_cpus_busy                     0.8916 / 0.9186 / 0.9281 (n=3)
+    wall_seconds                       8.324 / 8.77 / 10.52 (n=3)
+    driver_cpu_seconds                 14.55 / 16.82 / 17.84 (n=3)
+  conns 64 chunk 32768 up plain
+    cpu_seconds_per_gib                0.8358 / 1.086 / 1.094 (n=3)
+    user_seconds_per_gib               0.2991 / 0.3915 / 0.4082 (n=3)
+    sys_seconds_per_gib                0.5367 / 0.6853 / 0.6944 (n=3)
+    mib_per_second                     888.6 / 899.8 / 1170 (n=3)
+    edge_cpus_busy                     0.9489 / 0.9541 / 0.9547 (n=3)
+    wall_seconds                       7.003 / 9.104 / 9.219 (n=3)
+    driver_cpu_seconds                 12.28 / 14.96 / 18.2 (n=3)
+
+# regional-tls-1core
+  env: {"args": "relay -name regional-tls-1core -tls -procs 1 -cpus 0 -conns 0 -cpuconns 8 -gib 4 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "9.23 8.95 7.00 4/1477 21684", "nproc": 5}
+
+## regional_cpu   (min / median / max)
+  conns 8 chunk 32768 up tls
+    cpu_seconds_per_gib                2.105 / 2.345 / 2.409 (n=3)
+    user_seconds_per_gib               1.359 / 1.371 / 1.452 (n=3)
+    sys_seconds_per_gib                0.7341 / 0.9573 / 0.9863 (n=3)
+    mib_per_second                     413.2 / 424.7 / 468.5 (n=3)
+    edge_cpus_busy                     0.963 / 0.972 / 0.9727 (n=3)
+    wall_seconds                       8.742 / 9.644 / 9.913 (n=3)
+    driver_cpu_seconds                 12.86 / 13.86 / 13.93 (n=3)
+
+# setup-ext4-profiled
+  env: {"args": "setup -name setup-ext4-profiled -n 600 -conc 1 -runs 1 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "4.76 5.47 5.48 2/323 1335", "nproc": 5}
+  env: {"args": "setup -name setup-ext4-profiled -n 1000 -conc 1 -runs 1 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "11.36 6.99 5.99 2/299 2065", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 1 background 0
+    setups_per_second                  16.46 / 16.6 / 16.75 (n=2)
+    edge_cpu_ms_per_setup              34.29 / 35.12 / 35.94 (n=2)
+    edge_user_ms_per_setup             22.14 / 23.66 / 25.19 (n=2)
+    edge_sys_ms_per_setup              10.75 / 11.45 / 12.15 (n=2)
+    edge_cpus_busy                     0.5744 / 0.5829 / 0.5914 (n=2)
+    p50_ms                             31.57 / 32.23 / 32.89 (n=2)
+    p90_ms                             62.32 / 63.03 / 63.73 (n=2)
+    p99_ms                             770.6 / 815.6 / 860.6 (n=2)
+    errors                             0 / 0 / 0 (n=2)
+
+# setup-ext4-quiet
+  env: {"args": "setup -name setup-ext4-quiet -n 300 -conc 1,8,32 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "2.60 3.67 6.74 2/279 30786", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 1 background 0
+    setups_per_second                  22.73 / 27.94 / 28.74 (n=3)
+    edge_cpu_ms_per_setup              14.03 / 15.43 / 15.74 (n=3)
+    edge_user_ms_per_setup             8.927 / 9.302 / 9.58 (n=3)
+    edge_sys_ms_per_setup              5.106 / 5.847 / 6.441 (n=3)
+    edge_cpus_busy                     0.3579 / 0.3921 / 0.4433 (n=3)
+    p50_ms                             26.96 / 27.88 / 28.45 (n=3)
+    p90_ms                             43.9 / 47.31 / 65.27 (n=3)
+    p99_ms                             156.4 / 170.6 / 338 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 8 background 0
+    setups_per_second                  25.58 / 27.88 / 31.43 (n=3)
+    edge_cpu_ms_per_setup              19.47 / 23.53 / 24.99 (n=3)
+    edge_user_ms_per_setup             11.73 / 14.23 / 15.19 (n=3)
+    edge_sys_ms_per_setup              7.737 / 9.296 / 9.805 (n=3)
+    edge_cpus_busy                     0.612 / 0.6392 / 0.656 (n=3)
+    p50_ms                             58.62 / 60.88 / 77.82 (n=3)
+    p90_ms                             762.6 / 813.6 / 917.7 (n=3)
+    p99_ms                             2516 / 2888 / 3389 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 32 background 0
+    setups_per_second                  21.69 / 29.26 / 30.18 (n=3)
+    edge_cpu_ms_per_setup              20.6 / 21.33 / 29.48 (n=3)
+    edge_user_ms_per_setup             10.85 / 11.64 / 16.24 (n=3)
+    edge_sys_ms_per_setup              9.687 / 9.749 / 13.24 (n=3)
+    edge_cpus_busy                     0.6026 / 0.6393 / 0.6437 (n=3)
+    p50_ms                             215.2 / 294.8 / 393.4 (n=3)
+    p90_ms                             2420 / 2592 / 3422 (n=3)
+    p99_ms                             4836 / 5104 / 5709 (n=3)
+    errors                             6 / 8 / 12 (n=3)
+
+# setup-ext4
+  env: {"args": "setup -name setup-ext4 -n 300 -conc 1,8,32 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 2, "kernel": "6.18.63-aether", "loadavg": "7.42 7.63 5.88 8/284 18611", "nproc": 2}
+
+## setup   (min / median / max)
+  conc 1 background 0
+    setups_per_second                  23.15 / 23.84 / 26.53 (n=3)
+    edge_cpu_ms_per_setup              9.354 / 11.13 / 11.4 (n=3)
+    edge_user_ms_per_setup             4.674 / 6.389 / 7.207 (n=3)
+    edge_sys_ms_per_setup              4.195 / 4.68 / 4.741 (n=3)
+    edge_cpus_busy                     0.2482 / 0.2576 / 0.2719 (n=3)
+    p50_ms                             29.24 / 29.86 / 31.21 (n=3)
+    p90_ms                             54.82 / 63.34 / 69.56 (n=3)
+    p99_ms                             203.9 / 231.7 / 296.3 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 8 background 0
+    setups_per_second                  25.31 / 26.5 / 30.54 (n=3)
+    edge_cpu_ms_per_setup              8.799 / 9.19 / 16.66 (n=3)
+    edge_user_ms_per_setup             4.387 / 5.163 / 12.2 (n=3)
+    edge_sys_ms_per_setup              4.027 / 4.412 / 4.454 (n=3)
+    edge_cpus_busy                     0.2326 / 0.2688 / 0.4413 (n=3)
+    p50_ms                             34.62 / 35.84 / 36.56 (n=3)
+    p90_ms                             686.4 / 859.3 / 888.4 (n=3)
+    p99_ms                             3695 / 3752 / 4358 (n=3)
+    errors                             0 / 0 / 1 (n=3)
+  conc 32 background 0
+    setups_per_second                  18.87 / 20.98 / 31.42 (n=3)
+    edge_cpu_ms_per_setup              11.53 / 29.73 / 31.56 (n=3)
+    edge_user_ms_per_setup             6.573 / 20.91 / 24.01 (n=3)
+    edge_sys_ms_per_setup              4.959 / 7.553 / 8.825 (n=3)
+    edge_cpus_busy                     0.3623 / 0.561 / 0.6621 (n=3)
+    p50_ms                             86.62 / 142 / 245.6 (n=3)
+    p90_ms                             2215 / 3188 / 3517 (n=3)
+    p99_ms                             4608 / 6506 / 8223 (n=3)
+    errors                             13 / 19 / 19 (n=3)
+
+# setup-tls-tmpfs-1core-quiet
+  env: {"args": "setup -name setup-tls-tmpfs-1core-quiet -tls -procs 1 -cpus 0 -n 2000 -conc 8 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.21 6.74 9.47 3/266 29059", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 8 background 0
+    setups_per_second                  154.3 / 160.7 / 224 (n=3)
+    edge_cpu_ms_per_setup              3.96 / 5.543 / 5.68 (n=3)
+    edge_user_ms_per_setup             3.321 / 4.493 / 4.531 (n=3)
+    edge_sys_ms_per_setup              0.6387 / 1.05 / 1.149 (n=3)
+    edge_cpus_busy                     0.8767 / 0.8871 / 0.8909 (n=3)
+    p50_ms                             25.22 / 30.93 / 36.37 (n=3)
+    p90_ms                             52.05 / 68.51 / 77.02 (n=3)
+    p99_ms                             114.4 / 231.4 / 318.3 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+# setup-tls-tmpfs-1core
+  env: {"args": "setup -name setup-tls-tmpfs-1core -tls -procs 1 -cpus 0 -n 2000 -conc 8 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.78 7.90 6.12 5/293 19008", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 8 background 0
+    setups_per_second                  193.5 / 250.6 / 303.8 (n=3)
+    edge_cpu_ms_per_setup              3.077 / 3.638 / 4.807 (n=3)
+    edge_user_ms_per_setup             2.606 / 3.144 / 4.19 (n=3)
+    edge_sys_ms_per_setup              0.4705 / 0.4943 / 0.6168 (n=3)
+    edge_cpus_busy                     0.9116 / 0.9303 / 0.9346 (n=3)
+    p50_ms                             13.73 / 15.02 / 17.65 (n=3)
+    p90_ms                             29.25 / 33.7 / 42.44 (n=3)
+    p99_ms                             352.3 / 688.8 / 1053 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+# setup-tmpfs-1core-bg2000
+  env: {"args": "setup -name setup-tmpfs-1core-bg2000 -procs 1 -cpus 0 -n 3000 -conc 8 -background 2000 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "9.91 8.25 6.17 3/286 18878", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 8 background 2000
+    setups_per_second                  413.4 / 529 / 649.4 (n=3)
+    edge_cpu_ms_per_setup              1.461 / 1.814 / 2.33 (n=3)
+    edge_user_ms_per_setup             1.266 / 1.415 / 1.506 (n=3)
+    edge_sys_ms_per_setup              0.1948 / 0.3995 / 0.8241 (n=3)
+    edge_cpus_busy                     0.9485 / 0.9597 / 0.9633 (n=3)
+    p50_ms                             6.924 / 9.074 / 12.35 (n=3)
+    p90_ms                             18.93 / 23.92 / 28.5 (n=3)
+    p99_ms                             34.94 / 49.77 / 55.84 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+# setup-tmpfs-1core-quiet
+  env: {"args": "setup -name setup-tmpfs-1core-quiet -procs 1 -cpus 0 -n 3000 -conc 1,8,32 -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.74 7.34 10.03 2/270 28636", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 1 background 0
+    setups_per_second                  130 / 147.8 / 156.6 (n=3)
+    edge_cpu_ms_per_setup              4.176 / 4.322 / 5.08 (n=3)
+    edge_user_ms_per_setup             2.683 / 2.83 / 3.289 (n=3)
+    edge_sys_ms_per_setup              1.345 / 1.639 / 1.792 (n=3)
+    edge_cpus_busy                     0.6387 / 0.6538 / 0.6603 (n=3)
+    p50_ms                             2.997 / 3.166 / 3.25 (n=3)
+    p90_ms                             8.762 / 9.536 / 9.622 (n=3)
+    p99_ms                             31 / 36.45 / 41.34 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 8 background 0
+    setups_per_second                  317.5 / 321.5 / 397 (n=3)
+    edge_cpu_ms_per_setup              2.188 / 2.737 / 2.829 (n=3)
+    edge_user_ms_per_setup             1.79 / 2.164 / 2.276 (n=3)
+    edge_sys_ms_per_setup              0.3979 / 0.5527 / 0.5738 (n=3)
+    edge_cpus_busy                     0.8687 / 0.8692 / 0.9094 (n=3)
+    p50_ms                             11.07 / 13.24 / 13.92 (n=3)
+    p90_ms                             24.19 / 35.05 / 35.48 (n=3)
+    p99_ms                             82.09 / 101.7 / 151.9 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 32 background 0
+    setups_per_second                  348 / 417.9 / 471.7 (n=3)
+    edge_cpu_ms_per_setup              2.094 / 2.323 / 2.773 (n=3)
+    edge_user_ms_per_setup             1.737 / 1.786 / 2.276 (n=3)
+    edge_sys_ms_per_setup              0.3575 / 0.4967 / 0.537 (n=3)
+    edge_cpus_busy                     0.9648 / 0.9706 / 0.9879 (n=3)
+    p50_ms                             41.25 / 44.52 / 55.72 (n=3)
+    p90_ms                             77.05 / 79.49 / 111.2 (n=3)
+    p99_ms                             160.9 / 202.6 / 394.3 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+# setup-tmpfs-1core
+  env: {"args": "setup -name setup-tmpfs-1core -procs 1 -cpus 0 -n 3000 -conc 1,8,32 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "9.31 7.97 5.86 5/276 18296", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 1 background 0
+    setups_per_second                  317.1 / 357.7 / 361 (n=3)
+    edge_cpu_ms_per_setup              1.889 / 1.93 / 2.127 (n=3)
+    edge_user_ms_per_setup             1.382 / 1.411 / 1.498 (n=3)
+    edge_sys_ms_per_setup              0.4778 / 0.5479 / 0.6296 (n=3)
+    edge_cpus_busy                     0.6746 / 0.6818 / 0.6905 (n=3)
+    p50_ms                             1.304 / 1.347 / 1.571 (n=3)
+    p90_ms                             3.701 / 3.976 / 4.616 (n=3)
+    p99_ms                             11.4 / 11.57 / 16.23 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 8 background 0
+    setups_per_second                  474 / 501.5 / 553.6 (n=3)
+    edge_cpu_ms_per_setup              1.634 / 1.792 / 1.908 (n=3)
+    edge_user_ms_per_setup             1.356 / 1.46 / 1.571 (n=3)
+    edge_sys_ms_per_setup              0.2787 / 0.3323 / 0.3366 (n=3)
+    edge_cpus_busy                     0.8989 / 0.9042 / 0.9047 (n=3)
+    p50_ms                             8.121 / 9.282 / 9.318 (n=3)
+    p90_ms                             20.71 / 22.33 / 24.78 (n=3)
+    p99_ms                             51.61 / 51.84 / 56.35 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 32 background 0
+    setups_per_second                  551.1 / 592.3 / 712.4 (n=3)
+    edge_cpu_ms_per_setup              1.344 / 1.648 / 1.767 (n=3)
+    edge_user_ms_per_setup             1.101 / 1.311 / 1.472 (n=3)
+    edge_sys_ms_per_setup              0.2431 / 0.2948 / 0.337 (n=3)
+    edge_cpus_busy                     0.9574 / 0.9735 / 0.9763 (n=3)
+    p50_ms                             28.99 / 31.46 / 33.43 (n=3)
+    p90_ms                             56.53 / 60.98 / 67.4 (n=3)
+    p99_ms                             96.05 / 141.4 / 261.8 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+# setup-tmpfs-multi
+  env: {"args": "setup -name setup-tmpfs-multi -n 3000 -conc 8,32 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.42 7.63 5.88 2/279 18628", "nproc": 5}
+
+## setup   (min / median / max)
+  conc 8 background 0
+    setups_per_second                  450.6 / 488.9 / 751.9 (n=3)
+    edge_cpu_ms_per_setup              2.821 / 4.371 / 4.631 (n=3)
+    edge_user_ms_per_setup             2.111 / 3.086 / 3.23 (n=3)
+    edge_sys_ms_per_setup              0.7101 / 1.286 / 1.4 (n=3)
+    edge_cpus_busy                     2.086 / 2.121 / 2.137 (n=3)
+    p50_ms                             6.627 / 9.093 / 9.751 (n=3)
+    p90_ms                             16.94 / 25.55 / 27.54 (n=3)
+    p99_ms                             44.68 / 101.6 / 114.5 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+  conc 32 background 0
+    setups_per_second                  535.2 / 580.4 / 629.4 (n=3)
+    edge_cpu_ms_per_setup              3.578 / 3.757 / 4.154 (n=3)
+    edge_user_ms_per_setup             2.691 / 2.743 / 3.016 (n=3)
+    edge_sys_ms_per_setup              0.887 / 1.014 / 1.138 (n=3)
+    edge_cpus_busy                     2.181 / 2.223 / 2.252 (n=3)
+    p50_ms                             35.49 / 41.27 / 43.45 (n=3)
+    p90_ms                             87.53 / 94.74 / 102.4 (n=3)
+    p99_ms                             171.7 / 196.2 / 274.9 (n=3)
+    errors                             0 / 0 / 0 (n=3)
+
+# signin
+  env: {"args": "signin -accounts 1000,10000,100000,1000000 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "4.34 3.82 6.32 2/280 31648", "nproc": 5}
+
+# splice-4000
+  env: {"args": "splice -name splice-4000 -conns 4000 -runs 1 -stream 5s -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "10.75 7.12 4.72 1/274 16532", "nproc": 5}
+
+## splice: per connection   (min / median / max)
+  4000
+    idle_gc rss_bytes                  9.541e+04 / 9.541e+04 / 9.541e+04 (n=1)
+    idle_gc heap_alloc_bytes           9.955e+04 / 9.955e+04 / 9.955e+04 (n=1)
+    idle_gc heap_inuse_bytes           1.073e+05 / 1.073e+05 / 1.073e+05 (n=1)
+    idle_gc stack_inuse                2.91e+04 / 2.91e+04 / 2.91e+04 (n=1)
+    idle_gc go_sys_bytes               1.609e+05 / 1.609e+05 / 1.609e+05 (n=1)
+    idle_gc goroutines                 3 / 3 / 3 (n=1)
+    idle_raw rss_bytes                 9.51e+04 / 9.51e+04 / 9.51e+04 (n=1)
+    idle_raw heap_alloc_bytes          1.046e+05 / 1.046e+05 / 1.046e+05 (n=1)
+    idle_raw heap_inuse_bytes          1.091e+05 / 1.091e+05 / 1.091e+05 (n=1)
+    idle_raw stack_inuse               2.982e+04 / 2.982e+04 / 2.982e+04 (n=1)
+    idle_raw go_sys_bytes              1.608e+05 / 1.608e+05 / 1.608e+05 (n=1)
+    idle_raw goroutines                3 / 3 / 3 (n=1)
+    streaming_raw rss_bytes            1.181e+05 / 1.181e+05 / 1.181e+05 (n=1)
+    streaming_raw heap_alloc_bytes     1.109e+05 / 1.109e+05 / 1.109e+05 (n=1)
+    streaming_raw heap_inuse_bytes     1.156e+05 / 1.156e+05 / 1.156e+05 (n=1)
+    streaming_raw stack_inuse          2.91e+04 / 2.91e+04 / 2.91e+04 (n=1)
+    streaming_raw go_sys_bytes         1.609e+05 / 1.609e+05 / 1.609e+05 (n=1)
+    streaming_raw goroutines           3 / 3 / 3 (n=1)
+    streaming_gc rss_bytes             1.185e+05 / 1.185e+05 / 1.185e+05 (n=1)
+    streaming_gc heap_alloc_bytes      1.007e+05 / 1.007e+05 / 1.007e+05 (n=1)
+    streaming_gc heap_inuse_bytes      1.088e+05 / 1.088e+05 / 1.088e+05 (n=1)
+    streaming_gc stack_inuse           2.91e+04 / 2.91e+04 / 2.91e+04 (n=1)
+    streaming_gc go_sys_bytes          1.609e+05 / 1.609e+05 / 1.609e+05 (n=1)
+    streaming_gc goroutines            3 / 3 / 3 (n=1)
+    GiB relayed while streaming        2.342 / 2.342 / 2.342 (n=1)
+
+# splice-alone
+  env: {"args": "splice -name splice-alone -conns 1000 -runs 2 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.24 3.89 4.89 2/264 32572", "nproc": 5}
+
+## splice: per connection   (min / median / max)
+  1000
+    idle_gc rss_bytes                  9.223e+04 / 9.37e+04 / 9.517e+04 (n=2)
+    idle_gc heap_alloc_bytes           9.953e+04 / 9.953e+04 / 9.953e+04 (n=2)
+    idle_gc heap_inuse_bytes           1.063e+05 / 1.063e+05 / 1.064e+05 (n=2)
+    idle_gc stack_inuse                2.87e+04 / 2.882e+04 / 2.893e+04 (n=2)
+    idle_gc go_sys_bytes               1.505e+05 / 1.57e+05 / 1.634e+05 (n=2)
+    idle_gc goroutines                 3 / 3 / 3 (n=2)
+    idle_raw rss_bytes                 9.165e+04 / 9.326e+04 / 9.487e+04 (n=2)
+    idle_raw heap_alloc_bytes          1.009e+05 / 1.021e+05 / 1.033e+05 (n=2)
+    idle_raw heap_inuse_bytes          1.078e+05 / 1.081e+05 / 1.084e+05 (n=2)
+    idle_raw stack_inuse               2.913e+04 / 2.975e+04 / 3.038e+04 (n=2)
+    idle_raw go_sys_bytes              1.505e+05 / 1.569e+05 / 1.632e+05 (n=2)
+    idle_raw goroutines                3 / 3 / 3 (n=2)
+    streaming_raw rss_bytes            1.609e+05 / 1.923e+05 / 2.237e+05 (n=2)
+    streaming_raw heap_alloc_bytes     1.186e+05 / 1.358e+05 / 1.53e+05 (n=2)
+    streaming_raw heap_inuse_bytes     1.283e+05 / 1.435e+05 / 1.586e+05 (n=2)
+    streaming_raw stack_inuse          2.903e+04 / 2.915e+04 / 2.926e+04 (n=2)
+    streaming_raw go_sys_bytes         1.892e+05 / 2.22e+05 / 2.548e+05 (n=2)
+    streaming_raw goroutines           3 / 3 / 3 (n=2)
+    streaming_gc rss_bytes             1.338e+05 / 1.679e+05 / 2.02e+05 (n=2)
+    streaming_gc heap_alloc_bytes      1.034e+05 / 1.04e+05 / 1.046e+05 (n=2)
+    streaming_gc heap_inuse_bytes      1.15e+05 / 1.188e+05 / 1.225e+05 (n=2)
+    streaming_gc stack_inuse           2.9e+04 / 2.913e+04 / 2.926e+04 (n=2)
+    streaming_gc go_sys_bytes          1.983e+05 / 2.266e+05 / 2.55e+05 (n=2)
+    streaming_gc goroutines            3 / 3 / 3 (n=2)
+    GiB relayed while streaming        2.561 / 4.637 / 6.713 (n=2)
+
+# splice
+  env: {"args": "splice -conns 1000 -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "7.53 5.86 4.12 4/279 16065", "nproc": 5}
+
+## splice: per connection   (min / median / max)
+  1000
+    idle_gc rss_bytes                  9.352e+04 / 9.435e+04 / 9.643e+04 (n=3)
+    idle_gc heap_alloc_bytes           9.951e+04 / 9.955e+04 / 9.955e+04 (n=3)
+    idle_gc heap_inuse_bytes           1.066e+05 / 1.073e+05 / 1.078e+05 (n=3)
+    idle_gc stack_inuse                2.884e+04 / 2.89e+04 / 2.89e+04 (n=3)
+    idle_gc go_sys_bytes               1.585e+05 / 1.593e+05 / 1.634e+05 (n=3)
+    idle_gc goroutines                 3 / 3 / 3 (n=3)
+    idle_raw rss_bytes                 9.408e+04 / 9.424e+04 / 9.602e+04 (n=3)
+    idle_raw heap_alloc_bytes          9.975e+04 / 1.009e+05 / 1.016e+05 (n=3)
+    idle_raw heap_inuse_bytes          1.07e+05 / 1.088e+05 / 1.097e+05 (n=3)
+    idle_raw stack_inuse               2.89e+04 / 2.949e+04 / 2.969e+04 (n=3)
+    idle_raw go_sys_bytes              1.584e+05 / 1.593e+05 / 1.632e+05 (n=3)
+    idle_raw goroutines                3 / 3 / 3 (n=3)
+    streaming_raw rss_bytes            2.302e+05 / 2.317e+05 / 2.375e+05 (n=3)
+    streaming_raw heap_alloc_bytes     1.305e+05 / 1.418e+05 / 2.077e+05 (n=3)
+    streaming_raw heap_inuse_bytes     1.384e+05 / 1.483e+05 / 2.183e+05 (n=3)
+    streaming_raw stack_inuse          2.913e+04 / 2.916e+04 / 2.939e+04 (n=3)
+    streaming_raw go_sys_bytes         2.587e+05 / 2.603e+05 / 2.685e+05 (n=3)
+    streaming_raw goroutines           3 / 3 / 3 (n=3)
+    streaming_gc rss_bytes             2.244e+05 / 2.293e+05 / 2.345e+05 (n=3)
+    streaming_gc heap_alloc_bytes      1.03e+05 / 1.036e+05 / 1.047e+05 (n=3)
+    streaming_gc heap_inuse_bytes      1.155e+05 / 1.212e+05 / 1.265e+05 (n=3)
+    streaming_gc stack_inuse           2.913e+04 / 2.916e+04 / 2.939e+04 (n=3)
+    streaming_gc go_sys_bytes          2.589e+05 / 2.604e+05 / 2.689e+05 (n=3)
+    streaming_gc goroutines            3 / 3 / 3 (n=3)
+    GiB relayed while streaming        8.232 / 12.89 / 13.28 (n=3)
+
+# storm-ext4-drain-1000
+  env: {"args": "storm -name storm-ext4-drain-1000 -procs 2 -cpus 6,7 -n 1000 -mode drain -runs 2 -ramp 40 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "2.90 4.72 5.95 3/279 11616", "nproc": 5}
+
+## storm   (min / median / max)
+  drain down 2 servers 1000
+    s from listening to 50%            4.287 / 4.797 / 5.307 (n=2)
+    s from listening to 90%            4.8 / 6.032 / 7.264 (n=2)
+    s from listening to 99%            5.203 / 6.436 / 7.67 (n=2)
+    s from listening to all            5.303 / 6.487 / 7.67 (n=2)
+    s from stop to all                 -
+    edge cpu s until all               5.6 / 7.095 / 8.59 (n=2)
+    failed dials                       0 / 0 / 0 (n=2)
+    enrollments                        1000 / 1000 / 1000 (n=2)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-ext4-drain
+  env: {"args": "storm -name storm-ext4-drain -n 3000 -mode drain -runs 2 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 2, "kernel": "6.18.63-aether", "loadavg": "7.14 7.60 6.17 6/289 19804", "nproc": 2}
+
+# storm-ext4-kill-1000-record
+  env: {"args": "storm -name storm-ext4-kill-1000-record -procs 2 -cpus 6,7 -record -n 1000 -mode kill -runs 1 -ramp 20 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "2.39 6.26 6.48 2/271 19829", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 1000
+    s from listening to 50%            20.28 / 20.28 / 20.28 (n=1)
+    s from listening to 90%            28.62 / 28.62 / 28.62 (n=1)
+    s from listening to 99%            41.23 / 41.23 / 41.23 (n=1)
+    s from listening to all            45.82 / 45.82 / 45.82 (n=1)
+    s from stop to all                 -
+    edge cpu s until all               31.01 / 31.01 / 31.01 (n=1)
+    failed dials                       1000 / 1000 / 1000 (n=1)
+    enrollments                        1000 / 1000 / 1000 (n=1)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-ext4-kill-1000
+  env: {"args": "storm -name storm-ext4-kill-1000 -procs 2 -cpus 6,7 -n 1000 -mode kill -runs 2 -ramp 40 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "2.24 6.49 6.70 3/268 10140", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 1000
+    s from listening to 50%            4.656 / 5.297 / 5.937 (n=2)
+    s from listening to 90%            5.06 / 5.905 / 6.75 (n=2)
+    s from listening to 99%            5.361 / 6.257 / 7.153 (n=2)
+    s from listening to all            5.667 / 6.461 / 7.255 (n=2)
+    s from stop to all                 -
+    edge cpu s until all               6.17 / 7.2 / 8.23 (n=2)
+    failed dials                       965 / 1204 / 1444 (n=2)
+    enrollments                        1000 / 1000 / 1000 (n=2)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-ext4-kill-300-record
+  env: {"args": "storm -name storm-ext4-kill-300-record -procs 2 -cpus 6,7 -record -n 300 -mode kill -runs 2 -ramp 20 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "9.75 9.62 7.38 3/278 19062", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 300
+    s from listening to 50%            3.964 / 4.186 / 4.407 (n=2)
+    s from listening to 90%            9.375 / 9.747 / 10.12 (n=2)
+    s from listening to 99%            11.13 / 11.51 / 11.89 (n=2)
+    s from listening to all            11.43 / 12.03 / 12.62 (n=2)
+    s from stop to all                 -
+    edge cpu s until all               4.28 / 5.71 / 7.14 (n=2)
+    failed dials                       300 / 303.5 / 307 (n=2)
+    enrollments                        300 / 300 / 300 (n=2)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-ext4-kill-300
+  env: {"args": "storm -name storm-ext4-kill-300 -procs 2 -cpus 6,7 -n 300 -mode kill -runs 2 -ramp 40 -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "15.06 10.04 7.64 2/271 9701", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 300
+    s from listening to 50%            0.8169 / 1.523 / 2.229 (n=2)
+    s from listening to 90%            2.5 / 2.517 / 2.534 (n=2)
+    s from listening to 99%            3.068 / 3.751 / 4.434 (n=2)
+    s from listening to all            3.778 / 4.257 / 4.735 (n=2)
+    s from stop to all                 -
+    edge cpu s until all               2.62 / 3.595 / 4.57 (n=2)
+    failed dials                       327 / 342 / 357 (n=2)
+    enrollments                        300 / 300 / 300 (n=2)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-drain-3000
+  env: {"args": "storm -name storm-tmpfs-drain-3000 -procs 2 -cpus 6,7 -n 3000 -mode drain -runs 2 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.43 6.34 6.22 2/267 8148", "nproc": 5}
+
+## storm   (min / median / max)
+  drain down 2 servers 3000
+    s from listening to 50%            -
+    s from listening to 90%            -
+    s from listening to 99%            -
+    s from listening to all            -
+    s from stop to all                 -
+    edge cpu s until all               189.5 / 189.5 / 189.5 (n=1)
+    failed dials                       303 / 303 / 303 (n=1)
+    enrollments                        1019 / 1019 / 1019 (n=1)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-drain
+  env: {"args": "storm -name storm-tmpfs-drain -n 10000 -mode drain -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "43.95 19.04 10.51 3/1876 22244", "nproc": 5}
+
+# storm-tmpfs-kill-1000
+  env: {"args": "storm -name storm-tmpfs-kill-1000 -procs 2 -cpus 6,7 -n 1000 -mode kill -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "5.80 5.85 5.60 1/266 889", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 1000
+    s from listening to 50%            1.107 / 1.822 / 1.917 (n=3)
+    s from listening to 90%            3.65 / 4.733 / 6.291 (n=3)
+    s from listening to 99%            4.569 / 5.24 / 6.291 (n=3)
+    s from listening to all            4.67 / 6.392 / 8.13 (n=3)
+    s from stop to all                 -
+    edge cpu s until all               4.01 / 5.3 / 7 (n=3)
+    failed dials                       933 / 1007 / 1534 (n=3)
+    enrollments                        1000 / 1000 / 1000 (n=3)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-kill-2000
+  env: {"args": "storm -name storm-tmpfs-kill-2000 -procs 2 -cpus 6,7 -n 2000 -mode kill -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "3.85 3.64 5.19 3/273 12496", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 2000
+    s from listening to 50%            10.32 / 12.21 / 49.86 (n=3)
+    s from listening to 90%            23.87 / 38.87 / 71.74 (n=3)
+    s from listening to 99%            31.56 / 51.27 / 85.6 (n=3)
+    s from listening to all            32.24 / 53.7 / 116 (n=3)
+    s from stop to all                 -
+    edge cpu s until all               32.52 / 57.41 / 113.7 (n=3)
+    failed dials                       2000 / 2184 / 3827 (n=3)
+    enrollments                        2000 / 2001 / 2003 (n=3)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-kill-3000-again
+  env: {"args": "storm -name storm-tmpfs-kill-3000-again -procs 2 -cpus 6,7 -n 3000 -mode kill -runs 3 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.92 6.11 5.81 2/271 16639", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 3000
+    s from listening to 50%            -
+    s from listening to 90%            -
+    s from listening to 99%            -
+    s from listening to all            -
+    s from stop to all                 -
+    edge cpu s until all               192.9 / 192.9 / 192.9 (n=1)
+    failed dials                       2346 / 2346 / 2346 (n=1)
+    enrollments                        1218 / 1218 / 1218 (n=1)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-kill-3000-record
+  env: {"args": "storm -name storm-tmpfs-kill-3000-record -procs 2 -cpus 6,7 -record -n 3000 -mode kill -runs 2 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "3.19 4.40 5.67 3/284 21081", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 3000
+    s from listening to 50%            -
+    s from listening to 90%            -
+    s from listening to 99%            -
+    s from listening to all            -
+    s from stop to all                 -
+    edge cpu s until all               180.8 / 180.8 / 180.8 (n=1)
+    failed dials                       3381 / 3381 / 3381 (n=1)
+    enrollments                        336 / 336 / 336 (n=1)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-kill-3000
+  env: {"args": "storm -name storm-tmpfs-kill-3000 -procs 2 -cpus 6,7 -n 3000 -mode kill -runs 2 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "6.19 6.53 5.93 2/280 2742", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 3000
+    s from listening to 50%            9.698 / 32.37 / 55.04 (n=2)
+    s from listening to 90%            20.47 / 79.28 / 138.1 (n=2)
+    s from listening to 99%            22 / 89.84 / 157.7 (n=2)
+    s from listening to all            24.15 / 96.82 / 169.5 (n=2)
+    s from stop to all                 -
+    edge cpu s until all               26.52 / 103.6 / 180.7 (n=2)
+    failed dials                       2838 / 3393 / 3948 (n=2)
+    enrollments                        3000 / 3000 / 3000 (n=2)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-kill-5000
+  env: {"args": "storm -name storm-tmpfs-kill-5000 -procs 2 -cpus 6,7 -n 5000 -mode kill -runs 2 -data-root /dev/shm -out /workspace/research/2026-12-03-edge-at-scale/measure/out", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "12.03 7.98 6.54 2/274 6373", "nproc": 5}
+
+## storm   (min / median / max)
+  kill down 2 servers 5000
+    s from listening to 50%            -
+    s from listening to 90%            -
+    s from listening to 99%            -
+    s from listening to all            -
+    s from stop to all                 -
+    edge cpu s until all               214.1 / 214.1 / 214.1 (n=1)
+    failed dials                       4702 / 4702 / 4702 (n=1)
+    enrollments                        1242 / 1242 / 1242 (n=1)
+    peak goroutines sampled            -
+    edge VmHWM MiB                     -
+    peak enrollments per second        -
+
+# storm-tmpfs-kill2
+  env: {"args": "storm -name storm-tmpfs-kill2 -n 10000 -mode kill -down 2s -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm", "go": "go1.27.0", "gomaxprocs": 5, "kernel": "6.18.63-aether", "loadavg": "18.28 18.41 12.72 4/3774 26232", "nproc": 5}
