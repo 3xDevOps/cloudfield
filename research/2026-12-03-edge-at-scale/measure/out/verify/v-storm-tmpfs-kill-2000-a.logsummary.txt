@@ -1,0 +1,11 @@
+log: v-storm-tmpfs-kill-2000-a.edge.log
+servers enrolled (lines): 4008
+enrollments refused (lines): 479
+
+per minute: enrolled refused
+05:23 2000 0
+05:24 2008 479
+
+refusal reasons (server ids and addresses removed):
+    336 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+    143 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"

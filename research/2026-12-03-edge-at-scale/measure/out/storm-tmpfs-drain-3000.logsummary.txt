@@ -1,0 +1,42 @@
+log: storm-tmpfs-drain-3000.edge.log
+servers enrolled (lines): 4019
+enrollments refused (lines): 9707
+
+per minute: enrolled refused
+04:26 3000 0
+04:28 957 1632
+04:29 23 2812
+04:30 34 4553
+04:31 5 710
+
+refusal reasons (server ids and addresses removed):
+   8870 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+    819 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+     18 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+
+goroutine dump: 8642 goroutines; frames by count:
+   7305 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   7305 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   7305 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+   6362 github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Enroll
+   6362 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).ServerConnected
+   6362 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+   6325 database/sql.(*DB).retry
+   6228 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+   6228 modernc.org/sqlite/lib._btreeBeginTrans
+   6211 database/sql.withLock
+   6182 modernc.org/sqlite/lib._sqlite3VdbeExec
+   6182 modernc.org/sqlite/lib._sqlite3Step
+   6182 modernc.org/sqlite/lib.Xsqlite3_step
+   6156 github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).EnrollServer
+   6156 database/sql.(*DB).execDC
+   6156 database/sql.(*DB).exec
+   6156 database/sql.(*DB).ExecContext.func1
+   6156 database/sql.(*DB).ExecContext
+   6113 database/sql.ctxDriverExec
+   6113 database/sql.(*DB).execDC.func2()
+   5635 modernc.org/sqlite/lib._unixShmLock
+   5635 modernc.org/sqlite/lib._sqlite3OsShmLock
+   3782 modernc.org/sqlite/lib._pthreadMutexEnter
+   3782 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+   2538 modernc.org/sqlite/lib._walTryBeginRead

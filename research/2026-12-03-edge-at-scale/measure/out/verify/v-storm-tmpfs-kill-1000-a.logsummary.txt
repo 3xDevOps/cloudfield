@@ -1,0 +1,9 @@
+log: v-storm-tmpfs-kill-1000-a.edge.log
+servers enrolled (lines): 2000
+enrollments refused (lines): 0
+
+per minute: enrolled refused
+05:20 1000 0
+05:21 1000 0
+
+refusal reasons (server ids and addresses removed):

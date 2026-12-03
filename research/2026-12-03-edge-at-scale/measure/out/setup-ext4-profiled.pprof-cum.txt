@@ -1,0 +1,54 @@
+File: edgescale-prof
+Build ID: e991ea00fed9f8a6bcec4a60ece52330c9daa6f8
+Type: cpu
+Time: 2026-12-03 04:12:27 UTC
+Duration: 30.29s, Total samples = 9.35s (30.87%)
+Showing nodes accounting for 1.67s, 17.86% of 9.35s total
+Dropped 574 nodes (cum <= 0.05s)
+Showing top 45 nodes out of 425
+      flat  flat%   sum%        cum   cum%
+     0.01s  0.11%  0.11%      5.95s 63.64%  net/http.(*conn).serve
+     0.01s  0.11%  0.21%      5.41s 57.86%  net/http.HandlerFunc.ServeHTTP
+         0     0%  0.21%      5.41s 57.86%  net/http.serverHandler.ServeHTTP
+     0.01s  0.11%  0.32%      5.40s 57.75%  github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+         0     0%  0.32%      5.33s 57.01%  net/http.(*ServeMux).ServeHTTP
+         0     0%  0.32%      4.96s 53.05%  github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).Register.func1
+         0     0%  0.32%      4.96s 53.05%  github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveConnect
+         0     0%  0.32%      3.76s 40.21%  database/sql.(*DB).retry
+     0.01s  0.11%  0.43%      3.73s 39.89%  database/sql.withLock
+         0     0%  0.43%      3.28s 35.08%  github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).deviceByToken
+         0     0%  0.43%      3.28s 35.08%  github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Authenticate
+         0     0%  0.43%      3.27s 34.97%  github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).UseDevice
+         0     0%  0.43%      2.40s 25.67%  database/sql.(*DB).ExecContext
+         0     0%  0.43%      2.40s 25.67%  database/sql.(*DB).ExecContext.func1
+         0     0%  0.43%      2.40s 25.67%  database/sql.(*DB).exec
+         0     0%  0.43%      2.38s 25.45%  database/sql.(*DB).execDC
+     0.01s  0.11%  0.53%      2.37s 25.35%  modernc.org/sqlite.(*conn).exec
+         0     0%  0.53%      2.36s 25.24%  database/sql.(*DB).execDC.func2
+         0     0%  0.53%      2.36s 25.24%  database/sql.ctxDriverExec
+         0     0%  0.53%      2.36s 25.24%  modernc.org/sqlite.(*conn).ExecContext
+         0     0%  0.53%      2.22s 23.74%  github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).open
+     0.01s  0.11%  0.64%      2.11s 22.57%  github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).attachDevice
+     0.03s  0.32%  0.96%      1.71s 18.29%  runtime.mcall
+     0.02s  0.21%  1.18%      1.69s 18.07%  modernc.org/sqlite.(*conn).prepareV2
+         0     0%  1.18%      1.69s 18.07%  modernc.org/sqlite.newStmt
+     0.01s  0.11%  1.28%      1.64s 17.54%  modernc.org/sqlite.(*stmt).exec
+         0     0%  1.28%      1.63s 17.43%  modernc.org/sqlite/lib.Xsqlite3_prepare_v2 (inline)
+         0     0%  1.28%      1.63s 17.43%  modernc.org/sqlite/lib._sqlite3LockAndPrepare
+     0.01s  0.11%  1.39%      1.61s 17.22%  modernc.org/sqlite/lib._sqlite3Prepare
+         0     0%  1.39%      1.58s 16.90%  modernc.org/sqlite/lib._sqlite3RunParser
+     0.02s  0.21%  1.60%      1.53s 16.36%  modernc.org/sqlite/lib._sqlite3Parser
+         0     0%  1.60%      1.52s 16.26%  modernc.org/sqlite.(*conn).step
+         0     0%  1.60%      1.52s 16.26%  modernc.org/sqlite/lib.Xsqlite3_step
+         0     0%  1.60%      1.51s 16.15%  modernc.org/sqlite/lib._sqlite3Step
+     0.02s  0.21%  1.82%      1.51s 16.15%  modernc.org/sqlite/lib._sqlite3VdbeExec
+     0.05s  0.53%  2.35%      1.49s 15.94%  runtime.schedule
+     0.01s  0.11%  2.46%      1.45s 15.51%  modernc.org/sqlite.(*stmt).exec.func2
+     0.06s  0.64%  3.10%      1.42s 15.19%  modernc.org/sqlite/lib._yy_reduce
+     1.38s 14.76% 17.86%      1.38s 14.76%  internal/runtime/syscall/linux.Syscall6
+         0     0% 17.86%      1.36s 14.55%  database/sql.(*DB).QueryContext
+         0     0% 17.86%      1.36s 14.55%  database/sql.(*DB).QueryContext.func1
+         0     0% 17.86%      1.36s 14.55%  database/sql.(*DB).query
+         0     0% 17.86%      1.35s 14.44%  database/sql.(*DB).queryDC
+         0     0% 17.86%      1.30s 13.90%  database/sql.(*DB).queryDC.func1
+         0     0% 17.86%      1.28s 13.69%  database/sql.ctxDriverQuery

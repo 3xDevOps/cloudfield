@@ -1,0 +1,4 @@
+== db -rows 10000 -ops 1000 -runs 3 -sustain 10s
+== setup -name setup-ext4 -n 300 -conc 1,8,32 -runs 3
+== enroll -name enroll-ext4 -n 1000 -conc 256 -runs 3
+== storm -name storm-ext4-drain -n 3000 -mode drain -runs 2

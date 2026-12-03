@@ -1,0 +1,12 @@
+log: storm-ext4-kill-1000-record.edge.log
+servers enrolled (lines): 2000
+enrollments refused (lines): 1354
+
+per minute: enrolled refused
+04:59 801 0
+05:00 199 0
+05:01 998 1354
+05:02 2 0
+
+refusal reasons (server ids and addresses removed):
+   1354 "relay: claim state of <id>: edgestore: enroll server: database is locked (5) (SQLITE_BUSY)"

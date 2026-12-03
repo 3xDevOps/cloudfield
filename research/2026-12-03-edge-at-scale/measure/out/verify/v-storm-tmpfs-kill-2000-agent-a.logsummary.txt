@@ -1,0 +1,32 @@
+log: v-storm-tmpfs-kill-2000-agent-a.edge.log
+servers enrolled (lines): 4623
+enrollments refused (lines): 8148
+
+per minute: enrolled refused
+05:50 2000 0
+05:51 550 1672
+05:52 351 4678
+05:53 1390 1798
+05:54 332 0
+
+refusal reasons (server ids and addresses removed):
+   8076 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+     65 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+      7 "relay: send to server <id>: failed to write msg: use of closed network connection"
+
+goroutine dump: 3764 goroutines; frames by count:
+   1873 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration.gowrap3()
+   1873 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).keepAlive
+   1850 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   1850 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration
+   1850 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   1850 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+   1849 github.com/3xDevOps/cloudfield/internal/edge/relay.readControl
+     23 github.com/3xDevOps/cloudfield/internal/edge/relay.sleep
+     23 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).storeDirectories
+     23 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).queueDirectoryLocked.gowrap1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.New.gowrap1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration.func1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).flushLoop
+      1 database/sql.OpenDB.gowrap1()
+      1 database/sql.(*DB).connectionOpener

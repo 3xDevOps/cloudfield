@@ -1,0 +1,16 @@
+== 05:20:35 storm -name v-storm-tmpfs-kill-1000-a -n 1000 -mode kill -data-root /dev/shm
+== 05:21:55 storm -name v-storm-tmpfs-kill-1000-b -n 1000 -mode kill -data-root /dev/shm
+== 05:23:12 storm -name v-storm-tmpfs-kill-2000-a -n 2000 -mode kill -data-root /dev/shm
+== 05:24:57 storm -name v-storm-tmpfs-kill-2000-b -n 2000 -mode kill -data-root /dev/shm
+== 05:26:34 storm -name v-storm-tmpfs-kill-3000-a -n 3000 -mode kill -data-root /dev/shm
+== 05:30:20 storm -name v-storm-tmpfs-kill-3000-b -n 3000 -mode kill -data-root /dev/shm
+== 05:35:08 storm -name v-storm-tmpfs-kill-1000-agent-a -n 1000 -mode kill -agent-msgs -data-root /dev/shm
+== 05:36:53 storm -name v-storm-tmpfs-kill-1000-agent-b -n 1000 -mode kill -agent-msgs -data-root /dev/shm
+== 05:38:47 storm -name v-storm-ext4-kill-1000-agent-a -n 1000 -mode kill -agent-msgs -ramp 40
+== 05:43:32 storm -name v-storm-ext4-kill-1000-agent-b -n 1000 -mode kill -agent-msgs -ramp 40
+== 05:47:45 storm -name v-storm-ext4-kill-1000-a -n 1000 -mode kill -ramp 40
+== 05:50:02 done
+== 05:50:05 storm -name v-storm-tmpfs-kill-2000-agent-a -n 2000 -mode kill -agent-msgs -data-root /dev/shm
+== 05:54:31 storm -name v-storm-tmpfs-kill-2000-agent-b -n 2000 -mode kill -agent-msgs -data-root /dev/shm
+== 06:03:42 storm -name v-storm-ext4-kill-2000-agent-a -n 2000 -mode kill -agent-msgs -ramp 40
+== 06:12:48 done 2

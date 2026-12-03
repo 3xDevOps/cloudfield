@@ -1,0 +1,1 @@
+{"at":"2026-12-03T03:30:36Z","kind":"env","v":{"args":"storm -name storm-tmpfs-kill2 -n 10000 -mode kill -down 2s -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm","go":"go1.27.0","gomaxprocs":5,"kernel":"6.18.63-aether","loadavg":"18.28 18.41 12.72 4/3774 26232","nproc":5}}

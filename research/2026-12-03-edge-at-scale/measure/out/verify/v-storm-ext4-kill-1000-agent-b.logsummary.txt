@@ -1,0 +1,12 @@
+log: v-storm-ext4-kill-1000-agent-b.edge.log
+servers enrolled (lines): 2775
+enrollments refused (lines): 2164
+
+per minute: enrolled refused
+05:44 1302 648
+05:45 1 0
+05:46 1324 1514
+05:47 148 2
+
+refusal reasons (server ids and addresses removed):
+   2164 "relay: claim state of <id>: edgestore: enroll server: database is locked (5) (SQLITE_BUSY)"

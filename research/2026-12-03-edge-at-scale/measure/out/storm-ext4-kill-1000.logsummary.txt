@@ -1,0 +1,11 @@
+log: storm-ext4-kill-1000.edge.log
+servers enrolled (lines): 3000
+enrollments refused (lines): 0
+
+per minute: enrolled refused
+04:34 616 0
+04:35 384 0
+04:36 1000 0
+04:37 1000 0
+
+refusal reasons (server ids and addresses removed):
