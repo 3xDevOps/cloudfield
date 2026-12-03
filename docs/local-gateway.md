@@ -1666,8 +1666,10 @@ anything.
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
 in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
-connector is refused (`-32001`). Every call is audited; the target is the
-file's SHA-256, for an import also when it was refused.
+connector is refused (`-32001`). Every call that reaches the server is
+audited; the target is the file's SHA-256, for an import also when it was
+refused. A gateway refusal before the call, such as the busy 503 below,
+reaches no server and is not audited.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -1684,9 +1686,8 @@ message never quotes the file. A write without a `plan` fails with
 fails with `-32003`, writing nothing; past that check each item is written
 on its own and reported with its outcome. The gateway admits a
 `member.import` body of up to 6.3 MiB, room for a 4 MiB file in base64,
-and counts it against the two import slots `config.import` uses: a third
-concurrent import gets HTTP 503 (`member import capacity is busy; retry
-later`).
+and counts it against the two import slots `config.import` uses, with the
+same body and response time limits (see the HTTP proxy limits below).
 
 ### Session branch and pull request methods
 
@@ -2007,9 +2008,13 @@ per-request import limits remain authoritative after JSON decoding. The SSH cont
 The HTTP gateway admits at most two imports (`config.import` and
 `member.import` together) at once, before reading their
 bodies, and retains admission through backend processing and the response.
-Excess requests receive HTTP 503 (`configuration import capacity is busy;
-retry later`) without being read. An import body must make progress within
-30 seconds and finish within 15 minutes; expired reads return HTTP 408.
+Excess requests receive HTTP 503 without being read: `configuration import
+capacity is busy; retry later` for `config.import`, `member import capacity
+is busy; retry later` for `member.import`. An import body must make
+progress within 30 seconds and finish within 15 minutes; expired reads
+return HTTP 408. The response has the same limits: a client that stops
+reading it for 30 seconds, or has not read it all after 15 minutes, has its
+connection closed and frees the slot.
 These are transfer protections, not limits on a directory.
 SSH frames exceeding 64 KiB require a separate server admission: two globally
 and one per member, retained through the response. Small control requests

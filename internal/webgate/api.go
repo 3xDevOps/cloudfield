@@ -80,7 +80,9 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var err error
-	if method := r.PathValue("method"); method == protocol.MethodConfigImport || method == protocol.MethodMemberImport {
+	method := r.PathValue("method")
+	admitted := method == protocol.MethodConfigImport || method == protocol.MethodMemberImport
+	if admitted {
 		select {
 		case g.configImports <- struct{}{}:
 			defer func() { <-g.configImports }()
@@ -98,9 +100,9 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.PathValue("method") == protocol.MethodConfigImport {
+	if admitted {
 		var status int
-		body, status, err = g.readConfigImportBody(w, r)
+		body, status, err = g.readImportBody(w, r, requestBodyLimit(method))
 		if err != nil {
 			w.Header().Set("Connection", "close")
 			code := protocol.CodeParse
@@ -111,7 +113,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, requestBodyLimit(r.PathValue("method"))))
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, requestBodyLimit(method)))
 		if err != nil {
 			WriteError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "read body: " + err.Error()})
 			return
@@ -124,20 +126,24 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, &protocol.Error{Code: protocol.CodeParse, Message: "request body is not valid JSON", Data: refusalData})
 		return
 	}
-	result, perr := backend.Call(r.Context(), r.PathValue("method"), params)
+	result, perr := backend.Call(r.Context(), method, params)
 	if perr != nil {
 		WriteError(w, StatusFor(perr.Code), perr)
+		return
+	}
+	if admitted {
+		g.writeImportResult(w, result)
 		return
 	}
 	writeResult(w, result)
 }
 
-// readConfigImportBody uses socket/stream deadlines, not a detached body
+// readImportBody uses socket/stream deadlines, not a detached body
 // reader: a timeout must unblock the read and release its buffer and slot.
-func (g *Gateway) readConfigImportBody(w http.ResponseWriter, r *http.Request) ([]byte, int, error) {
+func (g *Gateway) readImportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, int, error) {
 	controller := http.NewResponseController(w)
-	reader := &configImportReader{
-		reader:     http.MaxBytesReader(w, r.Body, maxConfigImportRequestBody),
+	reader := &importTransfer{
+		reader:     http.MaxBytesReader(w, r.Body, limit),
 		controller: controller,
 		ctx:        r.Context(),
 		idle:       g.configImportIdle,
@@ -172,7 +178,30 @@ func (g *Gateway) readConfigImportBody(w http.ResponseWriter, r *http.Request) (
 	return body, http.StatusOK, nil
 }
 
-type configImportReader struct {
+// writeImportResult holds an import's slot only while the client keeps
+// reading: each chunk gets the body's idle limit, the whole result its total.
+func (g *Gateway) writeImportResult(w http.ResponseWriter, result json.RawMessage) {
+	t := importTransfer{controller: http.NewResponseController(w), idle: g.configImportIdle, end: time.Now().Add(g.configImportDuration)}
+	w.Header().Set("Content-Type", "application/json")
+	if len(result) == 0 {
+		result = json.RawMessage("{}")
+	}
+	for len(result) > 0 {
+		n := min(len(result), 64<<10)
+		if t.controller.SetWriteDeadline(t.deadline()) != nil {
+			return
+		}
+		if _, err := w.Write(result[:n]); err != nil {
+			return
+		}
+		result = result[n:]
+	}
+	if t.controller.SetWriteDeadline(t.deadline()) == nil && t.controller.Flush() == nil {
+		_ = t.controller.SetWriteDeadline(time.Time{})
+	}
+}
+
+type importTransfer struct {
 	reader     io.Reader
 	controller *http.ResponseController
 	ctx        context.Context
@@ -180,7 +209,7 @@ type configImportReader struct {
 	end        time.Time
 }
 
-func (r *configImportReader) deadline() time.Time {
+func (r *importTransfer) deadline() time.Time {
 	deadline := time.Now().Add(r.idle)
 	if r.end.Before(deadline) {
 		return r.end
@@ -188,7 +217,7 @@ func (r *configImportReader) deadline() time.Time {
 	return deadline
 }
 
-func (r *configImportReader) Read(p []byte) (int, error) {
+func (r *importTransfer) Read(p []byte) (int, error) {
 	if !time.Now().Before(r.end) {
 		return 0, os.ErrDeadlineExceeded
 	}
