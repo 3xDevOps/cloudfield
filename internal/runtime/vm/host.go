@@ -158,7 +158,9 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	_, err = os.Stat(filepath.Join(h.e.path(key, snapshotDir), "config.json"))
 	vm.Snapshot = err == nil
 	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
-	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || up && h.e.halted(ctx, key)
+	// A frozen monitor takes the API's connection and never answers.
+	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
+	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
 	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
 	return vm, nil

@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,6 +174,46 @@ func TestHostStateReadsAPausedVM(t *testing.T) {
 	}
 	if vm, err := host.State(t.Context(), "run-a"); err != nil || vm.Paused {
 		t.Errorf("state after resume = %+v, %v", vm, err)
+	}
+}
+
+func TestHostStateOfAFrozenVMAsksNothingOfItsMonitor(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if froze, err := host.Freeze("run-a"); !froze || err != nil {
+		t.Fatalf("freeze = %v, %v", froze, err)
+	}
+	// Frozen monitors: each API socket takes a connection and never answers.
+	for _, key := range []string{"run-a", "run-b"} {
+		h.units.vmm(key).close()
+		l, err := net.Listen("unix", h.engine.path(key, apiSocket))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				t.Cleanup(func() { _ = c.Close() })
+			}
+		}()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if vm, err := host.State(ctx, "run-a"); err != nil || !vm.Frozen || vm.Paused {
+		t.Errorf("state of a frozen VM = %+v, %v", vm, err)
+	}
+	freezeGroup(t, h.units, "1")
+	if vm, err := host.State(ctx, "run-b"); err != nil || vm.Paused {
+		t.Errorf("state of a VM in a frozen group = %+v, %v", vm, err)
+	}
+	if ctx.Err() != nil {
+		t.Error("state waited for a frozen monitor")
 	}
 }
 
