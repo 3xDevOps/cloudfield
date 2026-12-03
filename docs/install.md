@@ -1536,7 +1536,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `connector/` | `hmac.key`, which signs the consent form of an MCP connector. |
 | `invites/` | One file per open invite code; a code is valid 24 hours by default. |
 | `scheduler/`, `coord/`, `sign/`, `runtime/`, `omp-broker/` | Per-session supervision records, coordination and signing sockets, the CLI copy containers mount, and (with `session-runtime vm`) each omp login broker's home. |
-| `mirrors/` | Source mirror settings and deploy keys. |
+| `mirrors/` | Each source mirror's deploy key and `known_hosts`, per workspace. The mirror's settings are in `aether.db`. |
 | `server-update/` | Update state, and the database copy taken before an update that changes its schema. |
 | `home-caches/`, `scratch/` | Package caches and each container's `/tmp`. Rebuildable; no backup needed. |
 | `vm/` | With `session-runtime vm`: each VM's disks, logs and saved memory in `<key>/`, and in `images/` the disks VMs boot from, package caches, and the environments members saved (`images/tags.json` and `images/bases/local-*/`). |
@@ -1545,9 +1545,13 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 To recover a server, back up `aether.db`, `preference-tombstones`, `ssh/`,
 `edge/`, `push/`, `slack/`, `repos/`, `checkouts/*.diffsnap/`, `transcripts/`,
 `homes/`, `logins/`, `signing-keys/`, `linear/`, `mirrors/`,
-`workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Each
-`<run-id>.diffsnap/` of an ended session reads its fork point from `repos/`,
-so back up and restore the two together. With `session-runtime vm`, also back
+`workspace-secrets/`, `merged/`, `evidence/` and `assistant/`. Stop the server
+first (`sudo systemctl stop aether-server`): the database runs in WAL mode, so
+a copy of `aether.db` taken while it runs can miss committed transactions.
+Each `<run-id>.diffsnap/` of an ended session reads its fork point from
+`repos/`, so back up and restore the two together. While a session's
+checkout still exists, its `.diffsnap/` reads objects from
+`checkouts/<run-id>/.git`, so back up that checkout with it. With `session-runtime vm`, also back
 up `vm/images/tags.json` and `vm/images/bases/local-*/`, the environments
 members saved; they are sparse disks, so copy them with `tar --sparse` or
 `cp --sparse=always`. Like containers, each VM's own disks and saved memory
@@ -1558,9 +1562,12 @@ server's options, and `/etc/aether/aether-server.env`, the API keys of
 key-based agents.
 
 With the Docker runtime, a saved environment is an image in the Docker daemon
-(`aether/member-<member-id>:<name>`), not in the data directory. After a move
+(`aether/member-<member-id>:<name>`), not in the data directory. With
+`session-runtime vm`, a member whose saved image is still a Docker image has
+the same tag in the daemon, and the VM host builds its base disk from it on
+first use. After a move
 to a new Docker daemon, every session and terminal of a member who saved one
-fails with:
+fails with an error that ends:
 
 ```
 scheduler: saved environment image "aether/member-<member-id>:<name>" is missing from the runtime; run cloudfield env reset to return to the standard image
@@ -1578,22 +1585,26 @@ sudo docker save -o member-images.tar $(sudo docker images --filter 'reference=a
 sudo docker load -i member-images.tar
 ```
 
+An image runs only on the CPU architecture it was saved on (`uname -m`);
+between architectures, each member runs `cloudfield env reset`.
+
 What you leave out is recreated on start, with these effects:
 
 - `ssh/`: the server makes a new host key. `cloudfield link` to an
   address linked before fails with `knownhosts: key mismatch` until each person
-  runs `ssh-keygen -R '[<server-host>]:2222'`
-  ([Troubleshooting](#troubleshooting)). The server id comes from this key,
+  runs the `ssh-keygen -R ... -f ...` command the error prints, then links
+  again ([Troubleshooting](#troubleshooting)). The server id comes from this key,
   so the edge sees a new server, which must be claimed and linked again
   ([edge.md](edge.md#server-id-and-claiming)).
 - `edge/`: the server pins the key its edge presents on the next connection
   and has no owner until a super admin uses **Connect my GitHub account**, or
-  you run `sudo cloudfield-server edge claim-code --admin <member id>`
+  you run `sudo cloudfield-server edge claim-code --admin <member id>` and
+  that member opens the claim link it prints
   ([edge.md](edge.md#checking-the-connection)).
 - `push/`: the server makes a new push key. Each device turns notifications
   off and on again to subscribe with it.
 - `slack/`: the Slack bot stays off until `sudo cloudfield-server slack setup`
-  runs again.
+  runs again and the server restarts.
 - `invites/`: an invite code issued before the move is refused with `no
   Cloudfield member for this key`; mint a new one.
 - `connector/`: a connector consent form open during the move answers `This
@@ -1601,8 +1612,8 @@ What you leave out is recreated on start, with these effects:
   or Claude.`
 - `scheduler/`, `coord/`, `sign/`, `runtime/` and `omp-broker/` describe
   sessions and sockets of the old host. `home-caches/` and `scratch/` are
-  rebuilt; reinstall dictation with
-  `sudo cloudfield-server dictation install`.
+  rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
+  adding `--gpu` if you installed it that way.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys
