@@ -570,7 +570,7 @@ func (g *Gateway) pickWorkspace(r *http.Request, wsID string) (protocol.Workspac
 	case 1:
 		return wl.Workspaces[0], nil
 	default:
-		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `cloudfield link <host:port> --repo <path> --workspace <name-or-id>`"}
+		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
 	}
 }
 
@@ -587,7 +587,7 @@ func (g *Gateway) repoWorkspace(r *http.Request, body []byte) (cli.Config, proto
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return cfg, protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <host:port> --repo <path>`"}
+		return cfg, protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
 	}
 	ws, perr := g.pickWorkspace(r, params.WorkspaceID)
 	if perr != nil {
@@ -738,7 +738,7 @@ func (g *Gateway) localPull(r *http.Request, body []byte) (any, *protocol.Error)
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <host:port> --repo <path>`"}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -781,7 +781,7 @@ func (g *Gateway) localPullSwitch(r *http.Request, body []byte) (any, *protocol.
 	}
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <host:port> --repo <path>`"}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
 	}
 	callParams, err := json.Marshal(protocol.RunIDParams{RunID: params.RunID})
 	if err != nil {
@@ -818,7 +818,7 @@ func (g *Gateway) localSyncStart(_ *http.Request, body []byte) (any, *protocol.E
 	defer g.local.switching.RUnlock()
 	cfg := g.local.snapshot()
 	if cfg.Repo == "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <host:port> --repo <path>`"}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}
 	}
 	err := g.local.sync.Start(cfg.Repo, params.RunID, params.Force, g.cfg.Backend.Sync, g.reportSyncConflict)
 	if err != nil {
