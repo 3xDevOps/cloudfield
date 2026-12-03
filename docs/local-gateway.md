@@ -2001,14 +2001,18 @@ connection carries an admitted import, each write the server makes to its
 socket must complete within 30 seconds: the reply, a result or an error (a
 failed body read included), the `100 Continue`, a TLS key update
 acknowledgement, and over HTTP/2 the frames of the connection's other
-requests. A write past that fails and the connection closes, over HTTP/2
-with its other requests. A reader must take about 16 KiB (one TLS record)
-every 30 seconds over HTTPS, and 64 KiB on the plain-HTTP local gateway;
-a reply that fits in the socket buffers frees the slot as soon as it is
-buffered. Over HTTP/2 a reply waiting for the client's flow-control credit
-writes nothing to the socket; its stream is reset once it has made no
-progress for 30 seconds. The reply ends unfinished at 15 minutes. With no
-import in flight, the connection's writes have no deadline.
+requests, including a write already pending when the import is admitted. A
+write past that fails and the connection closes, over HTTP/2 with its
+other requests. The reply is written in 16 KiB pieces, about one
+TLS record each, so on every protocol a reader must take about 16 KiB every
+30 seconds; a reply that fits in the socket buffers frees the slot as soon
+as it is buffered. Over HTTP/2 each piece must be written within 30
+seconds, waiting for the client's flow-control credit included, or its
+stream is reset. No reply piece starts after 15 minutes; a reply cut there
+ends short of its `Content-Length`. The body and the reply each have their
+own 15 minutes and neither limits the server's processing of the import,
+so an import has no end-to-end time limit. With no import in flight, the
+connection's writes have no deadline.
 These are transfer protections, not limits on a directory.
 SSH frames exceeding 64 KiB require a separate server admission: two globally
 and one per member, retained through the response. Small control requests

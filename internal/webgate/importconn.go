@@ -21,10 +21,19 @@ type importConn struct {
 	imports int
 }
 
-func (c *importConn) begin() {
+// begin also bounds a write already pending when the first import is
+// admitted, such as another HTTP/2 reply to a client that stopped reading:
+// a deadline applies to I/O in progress.
+func (c *importConn) begin() error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.imports == 0 {
+		if err := c.SetWriteDeadline(time.Now().Add(c.idle)); err != nil {
+			return err
+		}
+	}
 	c.imports++
-	c.mu.Unlock()
+	return nil
 }
 
 func (c *importConn) end() {
