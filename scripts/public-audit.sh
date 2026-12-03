@@ -92,18 +92,27 @@ fi
 
 # Strings in Go, the desktop and Android apps, scripts, images and unit
 # files, and the root guides. Tests and smoke scripts hold fixtures of old
-# installs, and comment lines are not copy. Every exception is a name that
-# has to stay, in this order:
-# - Wire names only programs read: the edge's headers, two gateway
-#   headers, the SSH banner and the name GitHub's API sees.
+# installs. A comment line is not copy, and only a file whose language
+# starts a comment with that marker drops it: Markdown keeps every line
+# but <!--. A line inside a string that starts with its language's marker
+# still passes, such as // in a Go raw string or # in a shell heredoc.
+# Every exception is a name that has to stay, in this order:
+# - Wire names only programs read: the rename plan's "What stays" lists
+#   the edge's headers, two gateway headers and the SSH banner; GitHub's
+#   servers are the only reader of the User-Agent.
 # - Installed copies: the Windows install directory and the desktop app's
 #   old name, which gui and the installers find, stop and remove.
 # - The window class a window manager matches; no person reads it.
 # - The mailbox extension files, copied into member homes that containers
 #   of any server version share; a test pins each byte for byte.
-# - Unit text, which stays as installed on every host (the rename plan's
-#   "Server unit"), and the edge's units and image file, recorded by hash
-#   in packaging/edge/upgrade.json.
+# - The server unit's and slice's text: the rename plan's "Server unit"
+#   keeps it as installed on every host, and warnIfUnitOutdated compares
+#   both installed files with unit.go byte for byte (fileOutdated).
+# - The edge units' Description lines and the edge image's description,
+#   left on 2026-12-03 for the edge's owner to change with an edge release
+#   (#1421).
+# - Documentation= links and the edge image's source label, which the
+#   plan's "Phase 4: the repositories" keeps under 3xDevOps/Aether.
 # - Android resource identifiers only the build reads.
 # - The Play feature graphic, which shows the old mark until its owner
 #   replaces it; these lines say so.
@@ -115,7 +124,10 @@ if matches=$(git grep --untracked -n -I -w -e Aether -- \
 	':(exclude)*-test.sh' ':(exclude)*-test.ps1' ':(exclude)scripts/*-smoke.*' \
 	':(exclude)internal/selfupdate/releasetest' ':(exclude)*/testdata/*' \
 	':(exclude)scripts/public-audit.sh' |
-	grep -v -E '^[^:]+:[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$)|#|<!--)' |
+	grep -v -E \
+		-e '^[^:]+\.(go|js|mjs|cjs|ts|kt):[0-9]+:[[:space:]]*(//|/\*|\*([[:space:]]|/|$))' \
+		-e '^([^:]*/)?(Makefile|Dockerfile[^:/]*|config-x86_64|[^:/]+\.(sh|ps1|py|ya?ml|service|slice|timer)):[0-9]+:[[:space:]]*#' \
+		-e '^[^:]+\.(xml|html|md):[0-9]+:[[:space:]]*<!--' |
 	grep -v -E \
 		-e "^internal/edge/proto/(api|connector|notice)\\.go:[0-9]+:.*\"Aether-Edge-[A-Za-z-]+\"\$" \
 		-e "^scripts/edge-update\\.sh:[0-9]+:.*'Aether-Edge-Version: 1'" \
@@ -128,8 +140,17 @@ if matches=$(git grep --untracked -n -I -w -e Aether -- \
 		-e "^internal/localops/desktop\\.go:[0-9]+:.*\"StartupWMClass=Aether\\\\n\"\$" \
 		-e "^internal/coordhooks/(omp|pi)\\.ts:[0-9]+:.*[\`']Aether mailbox: " \
 		-e "^internal/coordhooks/opencode-v[12]\\.js:[0-9]+:.*Error\\('Aether(: do not co-load| mailbox wake was cancelled)" \
-		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether[a-z-]*\\.(service|slice|timer)):[0-9]+:(Description=Aether |Documentation=https://github\\.com/3xDevOps/Aether/)" \
-		-e "^images/edge/Dockerfile:[0-9]+:[[:space:]]+org\\.opencontainers\\.image\\.(description=\"Aether edge: GitHub sign-in and relay for Aether servers\"|source=\"https://github\\.com/3xDevOps/Aether\")" \
+		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether-server\\.service):[0-9]+:Description=Aether agent development server\$" \
+		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether\\.slice):[0-9]+:Description=Aether session containers\$" \
+		-e "^(internal/serversetup/unit\\.go|packaging/systemd/aether-server\\.service|packaging/systemd/aether\\.slice):[0-9]+:Documentation=https://github\\.com/3xDevOps/Aether/blob/main/docs/install\\.md\$" \
+		-e "^packaging/systemd/aether-edge\\.service:[0-9]+:Description=Aether edge \\(sign-in service and relay\\)\$" \
+		-e "^packaging/systemd/aether-edge-update\\.service:[0-9]+:Description=Aether edge automatic update\$" \
+		-e "^packaging/systemd/aether-edge-update\\.timer:[0-9]+:Description=Aether edge automatic update window\$" \
+		-e "^packaging/systemd/aether-edge-update-recover\\.service:[0-9]+:Description=Aether edge: finish an update a reboot interrupted\$" \
+		-e "^packaging/systemd/aether-edge\\.service:[0-9]+:Documentation=https://github\\.com/3xDevOps/Aether/blob/main/docs/edge\\.md\$" \
+		-e "^packaging/systemd/(aether-edge-update\\.(service|timer)|aether-edge-update-recover\\.service):[0-9]+:Documentation=https://github\\.com/3xDevOps/Aether/blob/main/docs/edge\\.md#automatic-updates\$" \
+		-e "^images/edge/Dockerfile:[0-9]+:[[:space:]]+org\\.opencontainers\\.image\\.description=\"Aether edge: GitHub sign-in and relay for Aether servers\" \\\\\$" \
+		-e "^images/edge/Dockerfile:[0-9]+:[[:space:]]+org\\.opencontainers\\.image\\.source=\"https://github\\.com/3xDevOps/Aether\" \\\\\$" \
 		-e "^android/app/src/main/(AndroidManifest\\.xml|res/values(-night)?/themes\\.xml):[0-9]+:.*Theme\\.Aether" \
 		-e "^scripts/make-icons\\.py:[0-9]+:.*(from the Aether mark and wordmark|still shows the Aether name)" \
 		-e "^CONTRIBUTING\\.md:[0-9]+:graphic still shows the Aether mark and name"); then
