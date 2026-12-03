@@ -399,7 +399,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	camAtt.waitOutput(t, "got:done")
 	// TUI clean exit enters the reusable login shell; prove it remains
 	// usable before explicitly closing the run.
-	camAtt.waitOutput(t, "[aether] harness exited with code 0")
+	camAtt.waitOutput(t, "[cloudfield] harness exited with code 0")
 	// Cam holds control, so this line is typed at once; Bo's "done" above
 	// already waited out collab.SteeringDelay.
 	if err := camCtrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
@@ -475,7 +475,7 @@ func registerMultiMemberScripts(rt *e2eRuntime) {
 			c.output("got:" + line + "\r\n")
 		}
 		_ = os.WriteFile(filepath.Join(c.spec.WorktreeHostPath, "result.txt"), []byte("collab done\n"), 0o644)
-		c.output("[aether] harness exited with code 0\r\n")
+		c.output("[cloudfield] harness exited with code 0\r\n")
 		for {
 			line, ok := c.readStdinLine()
 			if !ok {

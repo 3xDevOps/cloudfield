@@ -22,7 +22,7 @@ func TestStatusNotLinkedShowsWhatThisComputerHoldsAndTheFirstStep(t *testing.T) 
 		"config      ", filepath.Join("aether", "config.json") + "\n",
 		"edge        not signed in\n",
 		"link        not linked\n",
-		"next        aether login, then aether link --claim <code>; or aether link <host:port>\n",
+		"next        cloudfield login, then aether link --claim <code>; or cloudfield link <host:port>\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())

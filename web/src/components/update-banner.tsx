@@ -271,7 +271,7 @@ function ShellBanner() {
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="font-medium">The desktop app is out of date.</p>
           <p className="text-ui-sm text-muted">
-            Built by aether {desktopBridge()?.shellVersion}; serving {cliVersion}.
+            Built by cloudfield {desktopBridge()?.shellVersion}; serving {cliVersion}.
           </p>
         </div>
         <p className="text-ui-sm text-muted">

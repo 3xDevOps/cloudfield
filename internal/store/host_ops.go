@@ -49,6 +49,10 @@ type HostOpStore interface {
 	// AnswerHostOp records the answer to a call that is sent or unknown.
 	// An answered call is ErrConflict: its answer does not change.
 	AnswerHostOp(ctx context.Context, id, state, errText string, at time.Time) error
+	// PruneHostOps deletes the calls answered before before, except the
+	// newest of each run and generation, whose seq the next call follows,
+	// and returns how many it deleted. Open calls are kept.
+	PruneHostOps(ctx context.Context, before time.Time) (int64, error)
 	// OpenHostOps returns the host's calls that are sent or unknown, oldest
 	// first.
 	OpenHostOps(ctx context.Context, host domain.HostID) ([]*HostOp, error)
@@ -189,4 +193,24 @@ func (d *DB) DeclareHostLost(ctx context.Context, id domain.HostID, by domain.Me
 		return fmt.Errorf("store: commit declare host lost: %w", err)
 	}
 	return nil
+}
+
+func (d *DB) PruneHostOps(ctx context.Context, before time.Time) (int64, error) {
+	cut, err := encodeTime(before)
+	if err != nil {
+		return 0, fmt.Errorf("store: prune host calls: %w", err)
+	}
+	res, err := d.db.ExecContext(ctx,
+		`DELETE FROM host_ops WHERE state NOT IN (?1, ?2) AND answered_at < ?3
+		 AND (run_id = '' OR EXISTS (SELECT 1 FROM host_ops AS later
+		     WHERE later.run_id = host_ops.run_id AND later.generation = host_ops.generation AND later.seq > host_ops.seq))`,
+		HostOpSent, HostOpUnknown, cut)
+	if err != nil {
+		return 0, fmt.Errorf("store: prune host calls: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("store: prune host calls: %w", err)
+	}
+	return n, nil
 }

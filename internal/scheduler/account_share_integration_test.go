@@ -111,7 +111,7 @@ func launchShareRun(t *testing.T, e *testEnv, docker *runtime.Docker, cli *clien
 		t.Fatal("no pty session recorded")
 	}
 	waitFor(t, "harness exit", func() bool {
-		return strings.Contains(sess.output(), "[aether] harness exited with code 0")
+		return strings.Contains(sess.output(), "[cloudfield] harness exited with code 0")
 	})
 	if out := sess.output(); !strings.Contains(out, "harness-login:"+wantLogin+"\r") && !strings.Contains(out, "harness-login:"+wantLogin+"\n") {
 		t.Fatalf("harness did not print login %q; pty output = %q", wantLogin, out)

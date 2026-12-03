@@ -357,17 +357,18 @@ func TestPruneKeepsWhatAWaitingServerNeeds(t *testing.T) {
 	w.pointers["stable"] = pointer{"v0.9.0", commit(3), 4, nil}
 	w.pointers["nightly"] = pointer{"v0.9.0-nightly.6", commit(6), 7, releasetest.NightlyKey}
 	w.keys["v0.9.0-nightly.2"] = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32))
-	var tags []string
-	for tag := range w.manifests {
-		tags = append(tags, tag)
-	}
-	prune := func(w world) (string, error) {
+	pruneFor := func(w world, keep ...string) (string, error) {
+		var tags []string
+		for tag := range w.manifests {
+			tags = append(tags, tag)
+		}
 		dir := w.write(t, tags...)
 		var out bytes.Buffer
-		err := run([]string{"prune", "-releases", filepath.Join(dir, "releases"), "-pointers", filepath.Join(dir, "pointers"),
-			"-manifests", filepath.Join(dir, "manifests"), "-now", now.Format(time.RFC3339)}, &out)
+		err := run(append([]string{"prune", "-releases", filepath.Join(dir, "releases"), "-pointers", filepath.Join(dir, "pointers"),
+			"-manifests", filepath.Join(dir, "manifests"), "-now", now.Format(time.RFC3339)}, keep...), &out)
 		return out.String(), err
 	}
+	prune := func(w world) (string, error) { return pruneFor(w, "-keep", "72h") }
 	// 1 and 3 are old and at or below stable; 2 does not verify; 4 and 5
 	// are above stable; 6 is the newest and young.
 	got, err := prune(w)
@@ -376,6 +377,40 @@ func TestPruneKeepsWhatAWaitingServerNeeds(t *testing.T) {
 	}
 	if want := "v0.9.0-nightly.1 " + commit(1) + "\nv0.9.0-nightly.3 " + commit(3) + "\n"; got != want {
 		t.Fatalf("prune = %q, want %q", got, want)
+	}
+	if got, err = pruneFor(w, "-keep", "720h"); err != nil || got != "" {
+		t.Fatalf("prune keeping 30 days = %q, %v; want nothing, every nightly is younger", got, err)
+	}
+	if got, err = pruneFor(w); err == nil || got != "" {
+		t.Fatalf("prune without -keep = %q, %v; want nothing and an error", got, err)
+	}
+
+	// with returns w with its own maps and one more published release.
+	with := func(tag string, published time.Time, m selfupdate.Manifest, key ed25519.PrivateKey) world {
+		c := w
+		c.releases, c.manifests, c.keys = map[string]time.Time{}, map[string]selfupdate.Manifest{}, map[string]ed25519.PrivateKey{}
+		for k, v := range w.releases {
+			c.releases[k] = v
+		}
+		for k, v := range w.manifests {
+			c.manifests[k] = v
+		}
+		for k, v := range w.keys {
+			c.keys[k] = v
+		}
+		c.releases[tag], c.manifests[tag], c.keys[tag] = published, m, key
+		return c
+	}
+	// v0.9.0 was promoted from nightly.3: its build and commit.
+	promoted := with("v0.9.0", now.AddDate(0, 0, -20), selfupdate.Manifest{Channel: "stable", Build: 4, Version: "v0.9.0", Commit: commit(3)}, releasetest.Key)
+	if got, err = prune(promoted); err != nil || got != "v0.9.0-nightly.1 "+commit(1)+"\n" {
+		t.Fatalf("prune with a stable promoted from nightly.3 = %q, %v; want only nightly.1", got, err)
+	}
+	// A beta whose manifest does not verify, published between nightly.1
+	// and nightly.3, may have been promoted from nightly.1 only.
+	unverified := with("v0.9.0-beta.1", now.AddDate(0, 0, -28), selfupdate.Manifest{Channel: "beta", Build: 2, Version: "v0.9.0-beta.1", Commit: commit(1)}, releasetest.NightlyKey)
+	if got, err = prune(unverified); err != nil || got != "v0.9.0-nightly.3 "+commit(3)+"\n" {
+		t.Fatalf("prune with an unverified beta after nightly.1 = %q, %v; want only nightly.3", got, err)
 	}
 
 	old := w
