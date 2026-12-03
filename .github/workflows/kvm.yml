@@ -3,13 +3,19 @@ name: VM tests
 # make test-kvm on hosted x86-64 runners, which expose /dev/kvm through
 # nested virtualization. ci-suite.yml calls it in the merge queue for a
 # change that can affect the VM tests and in every nightly run;
-# `gh workflow run kvm.yml --ref <branch>` runs it for any branch. The tests
+# `gh workflow run kvm.yml --ref <branch>` runs it for any branch, and with
+# `-f long_chain=300` the long sleep and wake chain in place of the suite,
+# once on a 2 GiB and once on an 8 GiB VM. The tests
 # run in shards, each on a runner of its own and one package at a time
 # there (vm.mk, KVM_SHARD). It saves no compiler cache for its static
 # builds: the repository's Actions cache is already over its size limit.
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      long_chain:
+        description: Cycles of TestKVMSleepWakeLongChain to run in place of the suite (110 or more)
+        default: ""
 
 permissions:
   contents: read
@@ -89,6 +95,7 @@ jobs:
   kvm:
     name: make test-kvm (${{ matrix.shard }})
     needs: kernel
+    if: ${{ !inputs.long_chain }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -111,11 +118,22 @@ jobs:
           name: ${{ needs.kernel.outputs.artifact }}
           path: dist
       # The install a server runs, so the job uses the Cloud Hypervisor pin
-      # and the tool list servers get.
+      # and the tool list servers get. It refuses the runner's own ext4 and
+      # accepts a data directory on XFS with reflink.
       - name: Install what session VMs need (aether-server vm install)
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xfsprogs >/dev/null
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
-          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64"
+          if sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/ext4-data"; then
+            echo "vm install accepted a data directory on $(stat --file-system --format=%T "$RUNNER_TEMP")" >&2
+            exit 1
+          fi
+          truncate -s 1G "$RUNNER_TEMP/data.xfs"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
+          mkdir "$RUNNER_TEMP/data"
+          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
       - name: VM tests (real Cloud Hypervisor VMs)
         env:
           GOFLAGS: -v
@@ -124,3 +142,45 @@ jobs:
         # go test gives up before the job does, so a hang ends in its
         # goroutine dump and not in a job that was only cut off.
         run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" AETHER_VM_TEST_DAEMON_RELOAD=1 make test-kvm "KVM_SHARD=$KVM_SHARD" KVM_TIMEOUT=25m
+
+  long-chain:
+    name: long chain, ${{ matrix.mib }} MiB
+    needs: kernel
+    if: ${{ inputs.long_chain }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        mib: [2048, 8192]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.kernel.outputs.artifact }}
+          path: dist
+      - name: Install what session VMs need (aether-server vm install)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xfsprogs >/dev/null
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
+          truncate -s 1G "$RUNNER_TEMP/data.xfs"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/data.xfs"
+          mkdir "$RUNNER_TEMP/data"
+          sudo mount -o loop "$RUNNER_TEMP/data.xfs" "$RUNNER_TEMP/data"
+          sudo "$RUNNER_TEMP/aether-server" vm install --vm-kernel "$PWD/dist/aether-vmlinux-x86_64" --data-dir "$RUNNER_TEMP/data"
+      - name: TestKVMSleepWakeLongChain
+        env:
+          GOFLAGS: -v
+          LONG_CHAIN: ${{ inputs.long_chain }}
+          LONG_CHAIN_MIB: ${{ matrix.mib }}
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOFLAGS=$GOFLAGS" "AETHER_VM_TEST_LONG_CHAIN=$LONG_CHAIN" "AETHER_VM_TEST_LONG_CHAIN_MIB=$LONG_CHAIN_MIB" make test-kvm KVM_RUN='^TestKVMSleepWakeLongChain$' KVM_TIMEOUT=340m
