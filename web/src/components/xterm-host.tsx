@@ -128,6 +128,8 @@ export interface XtermController {
    */
   hostRef: React.RefCallback<HTMLDivElement>
   terminal: Terminal | null
+  /** Enabled, but waiting for fresh state before the terminal is created. */
+  held: boolean
   ready: boolean
   /** The pane's requested geometry, independent of the shared PTY grid. */
   geometry: () => { cols: number; rows: number }
@@ -766,6 +768,7 @@ export function useXterm({
   return {
     hostRef: setHost,
     terminal,
+    held: enabled && !fresh,
     ready: terminal !== null,
     geometry,
     setGeometry,

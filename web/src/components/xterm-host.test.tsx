@@ -768,6 +768,7 @@ describe('terminal shortcuts', () => {
         controller={{
           hostRef: () => {},
           terminal: null,
+          held: false,
           ready: false,
           geometry: () => ({ cols: 80, rows: 24 }),
           setGeometry: async () => {},
@@ -797,6 +798,7 @@ describe('the terminal toolbar', () => {
         controller={{
           hostRef: () => {},
           terminal: null,
+          held: false,
           ready: false,
           geometry: () => ({ cols: 80, rows: 24 }),
           setGeometry: async () => {},
