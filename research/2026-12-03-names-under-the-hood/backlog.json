@@ -206,14 +206,15 @@
   "depends_on": [
    "CLI-1"
   ],
-  "blocked_by": "nothing",
+  "blocked_by": "CLI swap trial",
   "owner": "unassigned",
   "gate": false,
   "switch_gate": false,
   "audit_exception": "PR #1591 stays line for internal/selfupdate/update.go \"Cloudfield wants to replace %s with aether %s\" (the macOS dialog then names cloudfield)",
   "tests": "internal/selfupdate link tests per swap state, including a same-inode cloudfield (finished) and a foreign cloudfield or two regular files with different inodes (neither changed), and the printed sudo line for a directory other than /usr/local/bin; client upgrade test, including update --version to an older release and back, and the mv -f installer case.",
   "size": "M",
-  "who": "opus"
+  "who": "opus",
+  "state": "waits for trial 03 (CLI swap)"
  },
  {
   "id": "CLI-3",
@@ -229,14 +230,15 @@
   "depends_on": [
    "CLI-2"
   ],
-  "blocked_by": "nothing",
+  "blocked_by": "CLI swap trial",
   "owner": "unassigned",
   "gate": false,
   "switch_gate": false,
   "audit_exception": "",
   "tests": "make test-scripts (scripts/install-test.sh): new layout, a rerun over the old, and a foreign regular cloudfield left unchanged.",
   "size": "M",
-  "who": "sonnet"
+  "who": "sonnet",
+  "state": "waits for trial 03 (CLI swap)"
  },
  {
   "id": "CENV-1",

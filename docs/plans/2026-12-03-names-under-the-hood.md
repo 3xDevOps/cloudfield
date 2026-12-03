@@ -7,7 +7,9 @@ only programs read.
 **Status.** Approved by the owner on 2026-12-03: B-core first, plus the
 Android id now; the MCP names stay (decision 8, settled the same day);
 existing servers move by `migrate-names` only if the harness trial passes
-(see [Decided](#decided-2026-12-03)). Nothing is built. Three
+(see [Decided](#decided-2026-12-03)); the CLI binary swap (rows CLI-2 and
+CLI-3) waits for trial 03 (see [The CLI swap waits for a
+trial](#the-cli-swap-waits-for-a-trial)). Nothing is built. Three
 adversarial reviews of the whole plan, two more rounds on the fixes, and the
 answers to them are in `research/2026-12-03-names-under-the-hood/reviews/`.
 The fixes made after the last round are not reviewed.
@@ -70,6 +72,49 @@ The owner's choice for each of the 18 decisions in
 17. Contributor names: the plan's pick.
 18. Things only the owner can check or run: as the plan lists them.
 
+### The CLI swap waits for a trial
+
+Decided on 2026-12-03, after the third merge-gate review of this plan's
+pull request. The swap that makes
+`cloudfield` the real CLI file and `aether` a link (rows CLI-2 and CLI-3,
+done by a first start, the installer and the updater) was found wrong in two
+paper rounds at the same place, so the design changes, not the wording. A
+person whose `aether` and `cloudfield` both stop working cannot update their
+way out. CLI-2 and CLI-3 wait for trial 03, a small script plus a test
+harness like the other two trials
+([03-cli-swap.md](../../research/2026-12-03-names-under-the-hood/trials/03-cli-swap.md)),
+and ship only when it is green. The rest of B-core goes ahead, CLI-1
+included.
+
+Before the rows are built, the trial settles:
+
+1. One actor does the swap, under a lock, and re-reads the layout after
+   taking the lock. The lean: only the installer and the updater ever swap;
+   a first start of the binary never rewrites its own files.
+2. Every step is a rename that leaves both names working or changes
+   neither, and the layout is classified from what is on disk, so a run
+   over a finished or half-finished layout resumes or does nothing.
+3. The cases that review found are tests: two overlapping starts, the installer
+   over its own finished layout, a retry after a kill at each step with no
+   temp file left; on Linux, macOS and Windows as far as the trial can run
+   them.
+
+That review's three findings on the swap are the trial's requirements:
+
+- (a) Two overlapping first starts: A finishes the swap; B had classified
+  the old layout, hard-links the new `aether` symlink (Go `os.Link` does
+  not follow symlinks) and renames it over `cloudfield`, leaving
+  `cloudfield -> cloudfield`. Both names fail with ELOOP.
+- (b) Step 2's condition leaves out the finished layout (`cloudfield` a
+  regular file, `aether -> cloudfield`), so the installer has no rule over
+  its own layout.
+- (c) A retry from the same-inode state leaves `.cloudfield.swap-*` behind
+  (a rename between two names of one file does nothing); it should resume
+  at the symlink step.
+
+The counts below do not change: CLI-2 and CLI-3 stay in the first build and
+wait.
+
 ### What is built first, and in what order
 
 The first build is B-core (the rows marked *yes* in the table) and the
@@ -78,11 +123,13 @@ Android id row (marked *now*). Every other row waits for the owner's word.
 1. The systemd harness trial (server-host PR 4, its cases against
    `v0.10.0` first), before the pull requests that depend on it. Of the MCP
    deny-rule trial only the cases that need no sign-in (A0.1, A0.2) run,
-   as evidence for decision 8; they gate nothing. Designs:
+   as evidence for decision 8; they gate nothing. Trial 03, the CLI swap,
+   gates CLI-2 and CLI-3 only. Designs:
    [trials/](../../research/2026-12-03-names-under-the-hood/trials/README.md).
 2. R1's core rows: everything that is an alias, accept-both,
    new-install-only or text. Each row is its own small pull request through
    the full merge gate, behind the switch gate where this plan says so.
+   CLI-2 and CLI-3 wait for trial 03.
 3. R2 rows wait until R1 is stable, R3 rows until R2 is stable. Releases
    are the owner's.
 4. One tracking issue, "Names under the hood: B-core", holds the table of
@@ -172,7 +219,7 @@ first build is 41; counting releases PR 2 on its own, it is 42 (R1 35).
 | server `AETHER_*` variables (`AETHER_BROWSER_IMAGE`, `AETHER_AGENT_DEFINITIONS`, `AETHER_NO_UPDATE_CHECK`) | `serve --help`, the env file | alias and stop: help names `CLOUDFIELD_*`, both read forever | low | 1 | R1 | - | yes |
 | `sysbox-mgr.service.d/aether.conf` -> `cloudfield.conf` | `systemctl status sysbox-mgr` | rename | low | 1 | R1 | - | |
 | **Laptop (CLI)** | | | | | | | |
-| real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand`, daemon unit | `ls -l`, `which -a`, `ps`, the macOS admin dialog | rename; `aether` a link | medium | 3 | R1 | server binaries | yes |
+| real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand`, daemon unit | `ls -l`, `which -a`, `ps`, the macOS admin dialog | rename; `aether` a link | medium | 3 | R1 | server binaries | yes; PRs 2 and 3 (CLI-2, CLI-3) wait for trial 03 |
 | Windows `aether.exe`, `aether.exe.old`, `OriginalFilename` | Task Manager, the install folder, Properties | alias and stop: `cloudfield.exe` added, `aether.exe` stays the real file | medium | 1 | R1 | Windows folder | |
 | `%LOCALAPPDATA%\Programs\Aether` and its PATH entry | Explorer, the Environment Variables dialog | rename; rerunning `install.ps1` moves it and leaves a junction | medium | 2 | R1->R2 | daemon task, desktop app | |
 | CLI config directory `~/.config/aether` (macOS, Windows equivalents) | `cloudfield status`, install and uninstall docs | rename; `aether` a link | medium | 1 | R1 | - | |
@@ -410,6 +457,13 @@ decision 8 keeps the MCP names. Both trials are designed down to commands, cases
 for (i) and
 [02-mcp-deny-rules.md](../../research/2026-12-03-names-under-the-hood/trials/02-mcp-deny-rules.md)
 for (ii). Neither has run.
+
+A third trial was added after the third merge-gate review: the CLI binary
+swap (rows CLI-2 and CLI-3), whose design failed at the same place in two
+paper rounds. See [The CLI swap waits for a
+trial](#the-cli-swap-waits-for-a-trial) and
+[03-cli-swap.md](../../research/2026-12-03-names-under-the-hood/trials/03-cli-swap.md),
+a design stub that has not run.
 
 - **(i) Server-host PR 4, the systemd test harness**, built before PRs 1
   and 3 and extended with the cases the reviews found: `StateDirectory=aether`
@@ -1631,6 +1685,12 @@ the server; no name here lives there, so it gains no case from this group.
 
 ### Real file `aether` on Linux and macOS, and the path written into ssh config, `core.sshCommand` and the daemon unit -> `cloudfield`
 
+**Not the design: superseded by the trial.** Steps 2 and 3 below, and the
+Half-finished, By hand and swap Tests text that follow from them, are kept
+as the record of the design that failed merge-gate rounds 2 and 3. CLI-2 and
+CLI-3 wait for trial 03 and are rewritten from its result (see [The CLI swap
+waits for a trial](#the-cli-swap-waits-for-a-trial)). Step 1 (CLI-1) stands.
+
 **Readers.** The person: `ls -l`, `which -a`, `ps`, the macOS dialog
 "Cloudfield wants to replace %s with aether %s"
 (`internal/selfupdate/update.go:246`). Persisted paths: `ProxyCommand` in
@@ -1697,7 +1757,8 @@ directory other than `/usr/local/bin`;
 `daemon_test.go` for both paths; the client upgrade test. No workflow runs on
 macOS (`grep -l macos .github/workflows/*.yml` finds none).
 **Cost and risk.** 3 PRs, R1: (1) `selfPath`, daemon unit, recogniser; (2)
-swap in the CLI updater; (3) `install.sh` layout. Medium: moves the running
+swap in the CLI updater; (3) `install.sh` layout; (2) and (3) wait for
+trial 03. Medium: moves the running
 program, with a link as fallback.
 **Moves with.** Server binaries (server-host); the Windows rows. **Release
 note.** On Linux and macOS the program file is now `cloudfield`; `aether` is a
