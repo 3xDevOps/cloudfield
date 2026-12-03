@@ -45,16 +45,7 @@ type hostLinks interface {
 	Close(id domain.HostID)
 }
 
-// noHostLinks answers for a server that holds no link: no host has
-// connected.
-type noHostLinks struct{}
-
-func (noHostLinks) State(domain.HostID) HostLinkState {
-	return HostLinkState{Link: protocol.HostLinkNever}
-}
-func (noHostLinks) Close(domain.HostID) {}
-
-func (s *Server) links() hostLinks { return noHostLinks{} }
+func (s *Server) links() hostLinks { return s.hosts }
 
 func (s *Server) hostList(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
 	hosts, err := s.cfg.Store.ListHosts(ctx)

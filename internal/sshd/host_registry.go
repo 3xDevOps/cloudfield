@@ -216,31 +216,6 @@ func olderRelease(host, ours string) bool {
 	return selfupdate.Behind(release, ours)
 }
 
-// HostLinkState is what this server knows of one host's link.
-type HostLinkState struct {
-	// Link is protocol.HostLinkConnected while a heartbeat was answered
-	// within hostproto.Grace, protocol.HostLinkNever before the first
-	// Hello since this server started, and protocol.HostLinkUnreachable
-	// otherwise.
-	Link string
-	// Since is when the link came up, or the last answer before it went
-	// down; zero for never.
-	Since     time.Time
-	RoundTrip time.Duration
-	// NeedsUpdate says the host's protocol was accepted and its release is
-	// older than this server's, as of its last Hello.
-	NeedsUpdate        bool
-	SecondConnectionAt time.Time
-	// Report is nil when there is none or it arrived longer than
-	// hostproto.Grace ago.
-	Report   *protocol.HostReport
-	ReportAt time.Time
-	// Refusal is why a connection with this host's key was last refused,
-	// as the host was told; the next accepted Hello clears it.
-	Refusal   string
-	RefusalAt time.Time
-}
-
 // State returns the host's link as it is now.
 func (r *hostRegistry) State(id domain.HostID) HostLinkState { return r.stateAt(id, time.Now()) }
 
