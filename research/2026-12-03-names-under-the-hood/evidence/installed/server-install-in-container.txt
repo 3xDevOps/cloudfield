@@ -1,0 +1,74 @@
+Docker does not answer: runtime: read docker engine API version: failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory
+The server runs every agent in a Docker container, so runs fail until Docker answers.
+Install or start Docker: https://docs.docker.com/engine/install/
+
+wrote /etc/systemd/system/aether-server.service
+wrote /etc/systemd/system/aether.slice
+wrote /etc/aether/server.conf
+
+change options later with:
+  aether-server config set <key> <value>
+
+Skipping Docker inside sessions (Sysbox), which needs Docker; once Docker answers: sudo aether-server sysbox install
+
+warning: git is not installed; ssh-keygen is not installed; systemd is not running, so the unit cannot start (docs/install.md#server-prerequisites)
+
+next:
+  1. install or start Docker on this machine:
+       https://docs.docker.com/engine/install/
+  2. start the server on this machine:
+       systemctl daemon-reload && systemctl enable --now aether-server
+  3. on your computer, install Cloudfield if it is not there yet (Windows: docs/install.md):
+       curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client
+  4. on your computer (the first link on a fresh server becomes admin):
+       aether link <this-host>:2222
+exit=0
+/etc/aether
+/etc/aether/server.conf
+/etc/systemd
+/etc/systemd/system
+/etc/systemd/system/aether.slice
+/etc/systemd/system/cloudfield-server.service
+/etc/systemd/system/aether-server.service
+/usr/local/bin/aether-server
+ls: /var/lib/aether: No such file or directory
+/etc/aether:
+total 12
+drwxr-xr-x    2 root     root          4096 Dec  3 05:37 .
+drwxr-xr-x    1 root     root          4096 Dec  3 05:37 ..
+-rw-r--r--    1 root     root           434 Dec  3 05:37 server.conf
+
+/etc/systemd/system:
+total 16
+drwxr-xr-x    2 root     root          4096 Dec  3 05:37 .
+drwxr-xr-x    3 root     root          4096 Dec  3 05:37 ..
+-rw-r--r--    1 root     root          2101 Dec  3 05:37 aether-server.service
+-rw-r--r--    1 root     root           236 Dec  3 05:37 aether.slice
+lrwxrwxrwx    1 root     root            21 Dec  3 05:37 cloudfield-server.service -> aether-server.service
+
+/usr/local/bin:
+total 77924
+drwxr-xr-x    2 root     root          4096 Dec  3 05:37 .
+drwxr-xr-x    3 root     root          4096 Dec  3 05:37 ..
+-rwxr-xr-x    1 1000     1000      79784762 Dec  3 04:47 aether-server
+# Options for the aether-server service.
+#
+# This file is operator-owned: binary updates and unit reinstalls never
+# rewrite it. Keys are exactly the `aether-server serve` flag names
+# without their leading dashes, and a flag passed on the command line
+# wins over the value here.
+#
+# Change it with `aether-server config set <key> <value>`, then
+# `systemctl restart aether-server` to apply.
+
+addr = :2222
+data-dir = /var/lib/aether
+/etc/systemd/system/aether.slice
+[Unit]
+Description=Aether session containers
+Documentation=https://github.com/3xDevOps/Aether/blob/main/docs/install.md
+
+[Slice]
+# Half of system.slice and user.slice, which default to 100; see docs/install.md.
+CPUWeight=50
+IOWeight=50
