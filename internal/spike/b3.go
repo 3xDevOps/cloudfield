@@ -181,9 +181,14 @@ func (d *daemon) b3Run(ctx context.Context, op, mode string, point float64, cutF
 		problem("no answer in 5 minutes: %v", err)
 		return r
 	}
-	// After a cut, wait out the cut so the reattach has run.
+	// After a cut, wait out the cut; after a kill that landed after the
+	// answer, wait for the agent to come back. Then the reattach has run.
+	sent := attempts[0].At
+	at, _ := time.Parse(time.RFC3339Nano, sent)
 	if mode == "cut" {
-		time.Sleep(time.Until(start.Add(o.cutAfter + cutFor + 2*time.Second)))
+		time.Sleep(time.Until(at.Add(o.cutAfter + cutFor + 2*time.Second)))
+	} else {
+		time.Sleep(time.Until(at.Add(time.Duration(o.killAfter*float64(time.Millisecond)) + 4*time.Second)))
 	}
 	// The host thaws only on the primary's word; a killed agent came back
 	// with the group frozen. Reattach as the link-up does.
