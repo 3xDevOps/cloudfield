@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 bin="$tmp/bin"
 mkdir -p "$bin"
 
-old=$(date -u -d '-20 days' +%Y-%m-%dT%H:%M:%SZ)
+old=$(date -u -d '-4 days' +%Y-%m-%dT%H:%M:%SZ)
 young=$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ)
 c1=1111111111111111111111111111111111111111
 
@@ -18,7 +18,8 @@ set -eu
 echo "gh \$*" >>"\$STATE/log"
 case "\$*" in
 "api --paginate repos/3xDevOps/Aether/releases?per_page=100 "*)
-	printf '%s\n' "v0.9.0-nightly.1 false $old" "v0.9.0-nightly.2 false $young" "v0.9.0-beta.1 false $old" "v0.9.0-nightly.3 true -"
+	printf '%s\n' "v0.9.0-nightly.1 false $old" "v0.9.0-nightly.2 false $young" "v0.9.0-beta.1 false $young" "v0.9.0 false $young" \
+		"v0.9.0-nightly.3 true -" "v0.9.1-beta.1 true -" "channels false $old"
 	;;
 "api repos/3xDevOps/Aether/releases/tags/channels") echo '{"assets":[{"name":"stable.json"},{"name":"stable.json.sig"},{"name":"nightly.json"},{"name":"nightly.json.sig"},{"name":"beta.json"}]}' ;;
 "release download "*)
@@ -69,14 +70,18 @@ prune() {
 		sh "$script_dir/nightly-prune.sh" "$@" >"$tmp/out" 2>"$tmp/err"
 }
 
-# Only nightlies older than 14 days have their manifests read; only
-# stable.json and nightly.json are downloaded.
+# Only nightlies older than 3 days, and every published beta and stable,
+# have their manifests read; only stable.json and nightly.json are
+# downloaded.
 reset
 prune --dry-run || fail "dry run: $(cat "$tmp/err")"
-grep -q 'release download v0.9.0-nightly.1 ' "$STATE/log" || fail "the old nightly's manifest was not read"
-for tag in v0.9.0-nightly.2 v0.9.0-beta.1 v0.9.0-nightly.3; do
-	if grep -q "release download $tag " "$STATE/log"; then fail "$tag's manifest was read"; fi
+for tag in v0.9.0-nightly.1 v0.9.0-beta.1 v0.9.0; do
+	grep -q "release download $tag " "$STATE/log" || fail "$tag's manifest was not read"
 done
+for tag in v0.9.0-nightly.2 v0.9.0-nightly.3 v0.9.1-beta.1 channels; do
+	if grep -q "release download $tag --repo 3xDevOps/Aether --pattern aether-release" "$STATE/log"; then fail "$tag's manifest was read"; fi
+done
+grep -q '^nightly-plan prune .* -keep 72h$' "$STATE/log" || fail "the window was not passed: $(cat "$STATE/log")"
 if grep -q 'pattern beta.json' "$STATE/log"; then fail "beta.json was downloaded"; fi
 if grep -q -e '-X DELETE' -e 'release delete' "$STATE/log"; then fail "the dry run deleted something"; fi
 grep -qx 'would delete release v0.9.0-nightly.1 (its git tag stays)' "$tmp/out" || fail "dry run output: $(cat "$tmp/out")"

@@ -442,7 +442,7 @@ func TestIntegrationMultiMember(t *testing.T) {
 	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%an <%ae>", "FETCH_HEAD")); got != "Cam Diaz <cam@example.com>" {
 		t.Errorf("collab tip author = %q, want the run owner", got)
 	}
-	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Cloudfield <aether@localhost>" {
+	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Cloudfield <cloudfield@localhost>" {
 		t.Errorf("collab tip committer = %q, want Cloudfield", got)
 	}
 	trailers := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1",
