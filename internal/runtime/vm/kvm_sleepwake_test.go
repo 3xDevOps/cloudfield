@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +29,9 @@ const (
 	sleepWakeScript = "set -e; log=$(dmesg); echo MAIN $(pgrep -x sleep | sort); echo SHM $(sha256sum </dev/shm/fill); " +
 		"echo TROUBLE $(echo \"$log\" | grep -cE 'Kernel panic|BUG|Oops|Bad page|bad pte|general protection|Call Trace|rcu.*stall|soft lockup|segfault|Out of memory|oom-kill'); " +
 		"AETHER_VM_TEST_MEMCHECK=verify " + memcheckCall
+	// maxExtents is the most extents a memory file may reach: past it the
+	// design of the lazy wake goes back for a defragmenter.
+	maxExtents = 100000
 )
 
 var errGeneration = errors.New("a chunk of the pattern holds another generation")
@@ -40,35 +42,29 @@ type sleepWake struct {
 	key string
 	// gens is the generation each MiB chunk of the pattern was last
 	// written with.
-	gens       []uint64
-	shm, alive string
+	gens []uint64
+	// id names the checker's process and the guest's boot; alive adds the
+	// session's processes.
+	id, shm, alive string
+	// high is whether most of the pattern must lie past 4 GiB of guest
+	// memory, which Cloud Hypervisor maps apart from the first 3 GiB.
+	high bool
 }
 
-// TestKVMSleepWakeChain saves and wakes one 5 GiB session VM twelve times
-// and checks after every wake that the guest is the one that went to
-// sleep: the same boot and processes, a 1024 MiB pattern in which every
-// page names its index and the generation that last wrote it, the sha256
-// of a file in /dev/shm, a loop that takes and frees memory turning again,
-// and a kernel log with no trouble in it. The host keeps the generation
-// each MiB of the pattern must hold and has a third rewritten after every
-// wake, so a page from an older save cannot pass. Most of the pattern must
-// lie past 4 GiB of guest memory, which Cloud Hypervisor maps apart from
-// the first 3 GiB. On the first, middle and last cycle the saved state is
-// also loaded as a wake loads it and, with the guest still paused, saved
-// again: the two memory files must be equal.
-//
-// Two controls prove the checks can fail. A wake from the save before the
-// last must fail the generation check. A wake from a memory file cut to
-// half its length must fail, or leave a guest that fails the checks:
-// Cloud Hypervisor v54.1 loads such a file, and the guest then crashes.
-//
-// What the guest holds stays under half its unit's memory limit: a save
-// counts the guest's memory and the page cache of the file it writes
-// against that limit at once, and a unit over it loses its monitor
-// mid-save.
-func TestKVMSleepWakeChain(t *testing.T) {
-	const key, limitMiB, patternMiB = "run-sleepwake", 5120, 1024
-	e := kvmEngine(t)
+// envInt is the number in the environment variable name, or otherwise.
+func envInt(name string, otherwise int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
+		return n
+	}
+	return otherwise
+}
+
+// startSleepWake boots a session VM with limitMiB of memory and 2 vCPUs,
+// or AETHER_VM_TEST_CHAIN_CPUS, and starts the checker in it over
+// patternMiB of pattern. The checker runs from the VM's own disk, so no
+// page of it comes through the file service.
+func startSleepWake(t *testing.T, e *engine, key string, limitMiB, patternMiB int) *sleepWake {
+	t.Helper()
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	self, err := os.Executable()
 	if err != nil {
@@ -76,7 +72,7 @@ func TestKVMSleepWakeChain(t *testing.T) {
 	}
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 2, MemoryLimitBytes: int64(limitMiB) << 20,
+		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: float64(envInt("AETHER_VM_TEST_CHAIN_CPUS", 2)), MemoryLimitBytes: int64(limitMiB) << 20,
 		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}},
 	}
 	if _, err = e.create(t.Context(), key, spec, options{}); err != nil {
@@ -85,98 +81,120 @@ func TestKVMSleepWakeChain(t *testing.T) {
 	if err = e.start(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	s := &sleepWake{t: t, e: e, key: key, gens: make([]uint64, patternMiB)}
+	s := &sleepWake{t: t, e: e, key: key, gens: make([]uint64, patternMiB), high: limitMiB > 4096}
 	for c := range s.gens {
 		s.gens[c] = 1
 	}
-	// The checker runs from the VM's own disk, so no page of it comes
-	// through the file service.
 	if _, err = s.guest(fmt.Sprintf("set -e; cp /opt/aether-vmtest /usr/local/bin/memcheck; head -c %dM /dev/urandom >/dev/shm/fill; "+
 		"AETHER_VM_TEST_MEMCHECK=%d setsid %s -test.timeout 0 </dev/null >/var/tmp/memcheck.log 2>&1 &", limitMiB/16, len(s.gens), memcheckCall)); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
 		if err = s.check(); err == nil {
-			break
+			return s
 		}
 		if time.Now().After(deadline) {
 			log, _ := s.guest("cat /var/tmp/memcheck.log")
 			t.Fatalf("the checker did not start: %v: %v", err, log)
 		}
 	}
+}
 
-	dir, older := e.path(key, snapshotDir), e.path(key, "snapshot.older")
+// TestKVMSleepWakeChain saves and wakes one session VM of 5 GiB, or of
+// AETHER_VM_TEST_CHAIN_MIB, twelve times
+// and checks after every wake that the guest is the one that went to
+// sleep: the same boot and processes, a 1024 MiB pattern in which every
+// page names its index and the generation that last wrote it, the sha256
+// of a file in /dev/shm, two loops that take, check and free memory
+// through every save and wake, and a kernel
+// log with no trouble in it. The host keeps the generation each MiB of the
+// pattern must hold and has a third rewritten after every wake, so a page
+// from an older save cannot pass. Most of the pattern must lie past 4 GiB
+// of guest memory.
+//
+// Every wake maps the saved memory file instead of loading it, while
+// another process reads the new monitor's guest memory as early as it can;
+// every other wake finds none of the file in the page cache. After each
+// wake the guest's memory is a private mapping of that file, and each save
+// of a woken guest writes far less than the guest's memory: a clone of the
+// file plus the pages that changed. The file stays under half the guest's
+// memory and maxExtents extents, which the punch of the guest's free
+// frames is for.
+//
+// The second, a middle and the last save check the punch against all of
+// the guest's memory (saveChecked).
+//
+// Three controls prove the checks can fail. A wake from the save before
+// the last must fail the generation check. A wake from a memory file cut
+// to half its length must fail. A punch from a range table shifted by 256
+// MiB must be reported by the check of the guest's memory, and the guest
+// woken from that save must fail its checks.
+func TestKVMSleepWakeChain(t *testing.T) {
+	const key, patternMiB = "run-sleepwake", 1024
+	limitMiB := envInt("AETHER_VM_TEST_CHAIN_MIB", 5120)
+	e := kvmEngine(t)
+	s := startSleepWake(t, e, key, limitMiB, patternMiB)
+	dir, older, again := e.path(key, snapshotDir), e.path(key, "snapshot.older"), e.path(key, "snapshot.again")
+	memory := filepath.Join(dir, memoryFile)
+	guestRAM := uint64(guestMiB(int64(limitMiB))) << 20
 	// before is what the pattern held at the last save of the chain.
 	var before []uint64
 	for cycle := 1; cycle <= sleepWakeCycles; cycle++ {
-		start := time.Now()
-		s.save()
-		saved, _ := e.savedMemory(key)
+		wrote, start := s.written(), time.Now()
+		if cycle == 2 || cycle == sleepWakeCycles/2+1 || cycle == sleepWakeCycles {
+			if differ, wrong := s.saveChecked(0); len(wrong) > 0 {
+				t.Fatalf("cycle %d: the punch changed %d pages of the guest's memory that it did not list as free or that do not read as zero, the first at %#x; %d pages differ in all", cycle, len(wrong), wrong[:min(len(wrong), 16)], differ)
+			}
+		} else {
+			s.save()
+		}
 		saveTook := time.Since(start)
-		if cycle == 1 || cycle == sleepWakeCycles/2 || cycle == sleepWakeCycles {
-			s.comparePages()
+		wrote = s.written() - wrote
+		allocated, extents := allocatedBytes(t, memory), extentCount(t, memory)
+		// The first save writes all the guest holds. Every later one starts
+		// from a clone: if Cloud Hypervisor wrote all of the guest's memory
+		// instead, as it does when its range tables differ, this catches it.
+		if cycle > 1 && wrote > guestRAM/4 {
+			t.Fatalf("cycle %d: the save wrote %d MiB to the disk, want far less than the guest's %d MiB", cycle, wrote>>20, guestRAM>>20)
+		}
+		if allocated > guestRAM/2 || extents > maxExtents {
+			t.Fatalf("cycle %d: the memory file holds %d MiB in %d extents, want under half the guest's %d MiB and %d extents", cycle, allocated>>20, extents, guestRAM>>20, maxExtents)
 		}
 		if cycle == sleepWakeCycles {
 			s.keep(dir, older)
 			before = slices.Clone(s.gens)
 		}
-		// Every other wake reads its memory from the disk, as after a long
-		// sleep on a busy host; the rest find it in the page cache. The
-		// save synced the file, so the cache can let go of all of it.
-		if cycle%2 == 1 {
-			var f *os.File
-			if f, err = os.Open(filepath.Join(dir, "memory-ranges")); err == nil {
-				err = errors.Join(unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED), f.Close())
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		start = time.Now()
-		if err = e.restore(t.Context(), key); err != nil {
-			t.Fatalf("wake %d: %v", cycle, err)
-		}
-		wakeTook := time.Since(start)
-		if _, err = os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("cycle %d: the saved state outlived the wake that used it: %v", cycle, err)
-		}
-		for used := e.path(key, usedSnapshotDir); ; time.Sleep(time.Millisecond) {
-			if _, err = os.Stat(used); errors.Is(err, os.ErrNotExist) {
-				break
-			}
-			if time.Since(start) > wakeTook+time.Minute {
-				t.Fatalf("cycle %d: the saved state the wake used is still on disk a minute later", cycle)
-			}
-		}
-		t.Logf("cycle %d: the save took %s and wrote %d MiB, the wake %s", cycle, saveTook.Round(time.Millisecond), saved>>20, wakeTook.Round(time.Millisecond))
-		if err = s.check(); err != nil {
+		wakeTook := s.wake(cycle%2 == 1)
+		t.Logf("cycle %d: the save took %s and wrote %d MiB, the memory file holds %d MiB in %d extents, the wake took %s", cycle, saveTook.Round(time.Millisecond), wrote>>20, allocated>>20, extents, wakeTook.Round(time.Millisecond))
+		if err := s.check(); err != nil {
 			t.Fatalf("after wake %d: %v%s", cycle, err, e.logTail(key))
 		}
-		s.rewrite(uint64(cycle) + 1)
+		// The first write of a page after a wake reads it from the memory
+		// file and copies it; the second finds the copy.
+		first := s.rewrite(uint64(cycle) + 1)
+		t.Logf("cycle %d: stamping %d MiB of the pattern took %s as the first write after the wake and %s again", cycle, patternMiB/3, first.Round(time.Millisecond), s.rewrite(uint64(cycle)+1).Round(time.Millisecond))
 	}
 
 	// The wake from the save before the last: the guest it leaves holds
 	// what the pattern was before the last rewrite.
 	s.save()
-	if err = os.RemoveAll(dir); err != nil {
+	if err := errors.Join(os.RemoveAll(dir), os.Rename(older, dir)); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Rename(older, dir); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.restore(t.Context(), key); err != nil {
+	if err := e.restore(t.Context(), key); err != nil {
 		t.Fatalf("wake from the save before the last: %v", err)
 	}
-	if err = s.check(); !errors.Is(err, errGeneration) {
+	err := s.check()
+	if !errors.Is(err, errGeneration) {
 		t.Fatalf("after a wake from the save before the last the check said %v, want %v", err, errGeneration)
 	}
 	t.Logf("after the wake from the save before the last: %v", err)
 
-	// The wake from a memory file cut to half, saved from that guest and
-	// checked against what it held.
+	// The wake from a memory file cut to half, which Cloud Hypervisor
+	// refuses before it maps it. The whole file is put back afterwards.
 	s.gens = before
 	s.save()
-	memory := filepath.Join(dir, "memory-ranges")
+	s.keep(dir, again)
 	info, err := os.Stat(memory)
 	if err != nil {
 		t.Fatal(err)
@@ -185,12 +203,30 @@ func TestKVMSleepWakeChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = e.restore(t.Context(), key); err == nil {
+		t.Fatalf("a wake from a memory file cut from %d bytes to half succeeded", info.Size())
+	}
+	t.Logf("the wake from a memory file cut to half: %v", err)
+	if err = errors.Join(os.RemoveAll(dir), os.Rename(again, dir)); err != nil {
+		t.Fatal(err)
+	}
+	s.wake(true)
+	if err = s.check(); err != nil {
+		t.Fatalf("after the wake from the whole file again: %v%s", err, e.logTail(key))
+	}
+
+	// The punch from a shifted range table: frames the guest uses go.
+	differ, wrong := s.saveChecked(256 << 20)
+	if len(wrong) == 0 {
+		t.Fatalf("a punch from a range table shifted by 256 MiB passed the check of the guest's memory; %d pages differ", differ)
+	}
+	t.Logf("the punch from a shifted range table: %d pages changed that were not listed as free or do not read as zero", len(wrong))
+	if err = e.restore(t.Context(), key); err == nil {
 		err = s.check()
 	}
 	if err == nil {
-		t.Fatalf("a wake from a memory file cut from %d bytes to half left a guest that passes the checks", info.Size())
+		t.Fatal("the guest woken from a save punched from a shifted range table passes its checks")
 	}
-	t.Logf("the wake from a memory file cut to half: %v", err)
+	t.Logf("the guest woken from a save punched from a shifted range table: %.300v", err)
 }
 
 // guest runs script in the session and returns its output lines by their
@@ -215,6 +251,44 @@ func (s *sleepWake) save() {
 	}
 }
 
+// wake restores the VM while the early reader runs, cold when none of the
+// saved memory file may be in the page cache: the save synced the file, so
+// the cache can let go of all of it. Afterwards the guest's memory must be
+// a private mapping of that file, and Cloud Hypervisor must not have
+// logged that it copied the memory or will write all of it.
+func (s *sleepWake) wake(cold bool) time.Duration {
+	t, e := s.t, s.e
+	t.Helper()
+	if cold {
+		dropCache(t, filepath.Join(e.path(s.key, snapshotDir), memoryFile))
+	}
+	reader := readEarly(e, s.key)
+	start := time.Now()
+	err := e.restore(t.Context(), s.key)
+	took := time.Since(start)
+	reads := reader.end()
+	if err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	if reads == 0 {
+		t.Fatalf("the early reader read no page of the new monitor's guest memory")
+	}
+	if err = e.mapsSaved(t.Context(), s.key); err != nil {
+		t.Fatalf("after the wake: %v", err)
+	}
+	log, err := os.ReadFile(e.path(s.key, monitorLog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each launch starts the monitor's log again.
+	for _, phrase := range []string{"falling back to copy", "restore source not cloned", "snapshots will write all guest memory"} {
+		if bytes.Contains(log, []byte(phrase)) {
+			t.Fatalf("the monitor logged %q:\n%s", phrase, log)
+		}
+	}
+	return took
+}
+
 // check compares the guest with what the first check recorded and the
 // rewrites since left.
 func (s *sleepWake) check() error {
@@ -230,10 +304,10 @@ func (s *sleepWake) check() error {
 	}
 	alive := id + " " + lines["MAIN"]
 	if s.alive == "" {
-		s.alive, s.shm = alive, lines["SHM"]
+		s.id, s.alive, s.shm = id, alive, lines["SHM"]
 		s.t.Logf("the guest holds %d MiB of the pattern past 4 GiB", high>>8)
 	}
-	if high>>8 < len(s.gens)/2 {
+	if s.high && high>>8 < len(s.gens)/2 {
 		return fmt.Errorf("the guest holds %d MiB of the pattern's %d past 4 GiB, want most of it", high>>8, len(s.gens))
 	}
 	if alive != s.alive {
@@ -264,11 +338,11 @@ func (s *sleepWake) check() error {
 	if lines["TROUBLE"] != "0" {
 		return fmt.Errorf("the guest's kernel log has %s lines of trouble", lines["TROUBLE"])
 	}
-	// The loop has to turn after this answer: the count in it may be from
-	// before the save.
+	// The loops have to turn after this answer: the count in it may be
+	// from before the save.
 	for first, deadline := rounds, time.Now().Add(30*time.Second); rounds <= first; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the checker's loop stays at round %d", rounds)
+			return fmt.Errorf("the checker's loops stay at round %d", rounds)
 		}
 		if lines, err = s.guest("AETHER_VM_TEST_MEMCHECK=rounds " + memcheckCall); err != nil {
 			return err
@@ -278,25 +352,28 @@ func (s *sleepWake) check() error {
 		}
 	}
 	if torn != 0 {
-		return fmt.Errorf("the checker's loop read back %d rounds changed", torn)
+		return fmt.Errorf("the checker's loops read back %d pages changed", torn)
 	}
 	return nil
 }
 
-// rewrite has every third chunk of the pattern stamped with gen.
-func (s *sleepWake) rewrite(gen uint64) {
+// rewrite has every third chunk of the pattern stamped with gen, and
+// returns how long the guest took.
+func (s *sleepWake) rewrite(gen uint64) time.Duration {
 	s.t.Helper()
 	rem := int(gen % 3)
+	start := time.Now()
 	if _, err := s.guest(fmt.Sprintf("AETHER_VM_TEST_MEMCHECK='rewrite %d %d' %s", gen, rem, memcheckCall)); err != nil {
 		s.t.Fatal(err)
 	}
 	for c := rem; c < len(s.gens); c += 3 {
 		s.gens[c] = gen
 	}
+	return time.Since(start)
 }
 
-// keep links the saved state's files into to, where they outlive the wake
-// that deletes the saved state.
+// keep copies the saved state into to, the memory file as a clone: a link
+// would share the punches of the next save.
 func (s *sleepWake) keep(dir, to string) {
 	s.t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -304,121 +381,19 @@ func (s *sleepWake) keep(dir, to string) {
 		err = os.Mkdir(to, 0o700)
 	}
 	for _, entry := range entries {
-		if err == nil {
-			err = os.Link(filepath.Join(dir, entry.Name()), filepath.Join(to, entry.Name()))
+		if err != nil {
+			break
 		}
+		var from, copied *os.File
+		if from, err = os.Open(filepath.Join(dir, entry.Name())); err != nil {
+			break
+		}
+		if copied, err = os.OpenFile(filepath.Join(to, entry.Name()), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+			err = errors.Join(unix.IoctlFileClone(int(copied.Fd()), int(from.Fd())), copied.Close())
+		}
+		_ = from.Close()
 	}
 	if err != nil {
 		s.t.Fatal(err)
 	}
-}
-
-// comparePages loads the saved state as a wake does, saves the still
-// paused guest again and fails on any page the two memory files differ in.
-// One place may differ: a restore sets the MSR that names the guest's wall
-// clock, and KVM then writes the clock there.
-func (s *sleepWake) comparePages() {
-	t, e := s.t, s.e
-	t.Helper()
-	dir, again := e.path(s.key, snapshotDir), e.path(s.key, "snapshot.again")
-	clock, err := wallClock(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, err := e.load(s.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.loadSaved(t.Context(), rec); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Mkdir(again, 0o700); err == nil {
-		err = newCHAPI(e.path(s.key, apiSocket)).snapshot(t.Context(), again)
-	}
-	e.kill(context.Background(), s.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	differ, err := differingPages(filepath.Join(dir, "memory-ranges"), filepath.Join(again, "memory-ranges"), clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(differ) > 0 {
-		t.Fatalf("%d pages of the loaded memory differ from the saved file, the first at %#x; the wall clock is at %#x", len(differ), differ[:min(len(differ), 16)], clock)
-	}
-	if err = os.RemoveAll(again); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// wallClock is the guest physical address of the 12-byte struct
-// pvclock_wall_clock, the value of MSR_KVM_WALL_CLOCK_NEW in the saved
-// vCPU state in dir.
-func wallClock(dir string) (int64, error) {
-	state, err := os.ReadFile(filepath.Join(dir, "state.json"))
-	if err != nil {
-		return 0, err
-	}
-	// The vCPU state is JSON inside a JSON string, so its quotes are
-	// escaped.
-	values := map[int64]bool{}
-	for _, m := range regexp.MustCompile(`\\*"index\\*":\s*1263947008,\s*\\*"data\\*":\s*(\d+)`).FindAllSubmatch(state, -1) {
-		v, parseErr := strconv.ParseInt(string(m[1]), 10, 64)
-		if parseErr != nil {
-			return 0, parseErr
-		}
-		values[v] = true
-	}
-	// Below 3 GiB an address is its offset in the memory file.
-	for v := range values {
-		if len(values) == 1 && v > 0 && v < 3<<30 {
-			return v, nil
-		}
-	}
-	return 0, fmt.Errorf("the saved vCPUs have MSR_KVM_WALL_CLOCK_NEW values %v, want one address below 3 GiB", values)
-}
-
-// differingPages is the offsets of the pages two memory files differ in,
-// a hole read as zeros. The 12 bytes at clock may differ.
-func differingPages(a, b string, clock int64) ([]int64, error) {
-	var files [2]*os.File
-	var sizes [2]int64
-	for i, path := range []string{a, b} {
-		f, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = f.Close() }()
-		info, err := f.Stat()
-		if err != nil {
-			return nil, err
-		}
-		files[i], sizes[i] = f, info.Size()
-	}
-	if sizes[0] != sizes[1] {
-		return nil, fmt.Errorf("the memory files are %d and %d bytes long", sizes[0], sizes[1])
-	}
-	const page, chunk = 4096, 4 << 20
-	var differ []int64
-	bufs := [2][]byte{make([]byte, chunk), make([]byte, chunk)}
-	for off := int64(0); off < sizes[0]; off += chunk {
-		n := min(chunk, sizes[0]-off)
-		for i, f := range files {
-			if _, err := f.ReadAt(bufs[i][:n], off); err != nil {
-				return nil, err
-			}
-		}
-		if at := clock - off; at >= 0 && at+12 <= n {
-			copy(bufs[1][at:at+12], bufs[0][at:at+12])
-		}
-		if bytes.Equal(bufs[0][:n], bufs[1][:n]) {
-			continue
-		}
-		for p := int64(0); p < n; p += page {
-			if !bytes.Equal(bufs[0][p:min(p+page, n)], bufs[1][p:min(p+page, n)]) {
-				differ = append(differ, off+p)
-			}
-		}
-	}
-	return differ, nil
 }

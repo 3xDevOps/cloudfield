@@ -759,7 +759,7 @@ export interface DiskUsage {
   snapshot_bytes?: number
   /** Session VM disks and saved states; absent on a server that runs no VMs. */
   vm_bytes?: number
-  /** Saved memory of sleeping session VMs, included in vm_bytes. */
+  /** Memory files of sleeping and woken session VMs, included in vm_bytes. */
   vm_state_bytes?: number
   warnings?: string[]
   docker?: DockerDiskUsage

@@ -60,3 +60,31 @@ test('Settings shows the universal URL without a code and offers to move an olde
   await expect(section.getByText('Waiting for ChatGPT to connect…')).toBeVisible()
   expect(minted).toEqual([])
 })
+
+test('Settings moves a Claude Code connector with the terminal steps', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  const universal = 'https://edge.example/mcp'
+  await page.route('**/api/v1/connector.list', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      url: universal,
+      universal_url: universal,
+      sign_in: true,
+      connectors: [{ id: 'con-7k2m9q4xbd', member_id: 'mem_1', client_id: 'https://claude.ai/oauth/claude-code-client-metadata', client_name: 'Claude Code', redirect_host: '127.0.0.1:53111', resource: 'https://edge.example/mcp/srv', scopes: ['read', 'write'], created_at: '2026-10-18T10:00:00Z' }],
+    }),
+  }))
+  await page.goto(`${alice.url}&page=settings&id=connectors`)
+  const section = page.locator('#connectors')
+  const dialog = page.getByRole('alertdialog')
+  // The section remounts once the signed-in identity is known, dropping a dialog or a move started before.
+  await expect(async () => {
+    await section.getByRole('button', { name: 'Move Claude Code (127.0.0.1:53111) to the universal URL' }).click()
+    await expect(dialog).toContainText(`Add Cloudfield again in Claude Code with ${universal} and sign in.`, { timeout: 1000 })
+    await dialog.getByRole('button', { name: 'Move' }).click({ timeout: 1000 })
+    await expect(section.getByText('Waiting for Claude Code to connect…')).toBeVisible({ timeout: 2000 })
+  }).toPass()
+  const panel = section.getByRole('tabpanel', { name: 'Claude' })
+  await expect(panel.getByText(`claude mcp add --transport http cloudfield-con-7k2m9q4xbd ${universal}`)).toBeVisible()
+  await expect(panel.getByText(/Add custom connector/)).toHaveCount(0)
+})

@@ -15,11 +15,16 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 const (
+	// restoreTimeout bounds a wake's load, which maps the saved memory and
+	// reads none of it.
 	restoreTimeout     = 60 * time.Second
 	syncTimeout        = 30 * time.Second
 	destroySyncTimeout = 5 * time.Second
@@ -45,6 +50,12 @@ const (
 // none of the guest's open files, so every access to them fails with EBADF.
 // A frozen VM is thawed only for its monitor to pause it, and saved with
 // what it holds: a sync would let its guest run, and take memory, first.
+//
+// The new state is written beside the old one and takes its place in one
+// rename, before the record says saved: a guest a wake resumed is mapped
+// from the old state's memory file until its monitor ends, and Cloud
+// Hypervisor writes the new file as a clone of that one plus the pages the
+// guest changed.
 func (e *engine) save(ctx context.Context, key string) error {
 	unlock := e.lock(key)
 	defer unlock()
@@ -82,11 +93,19 @@ func (e *engine) save(ctx context.Context, key string) error {
 	// Cloud Hypervisor refuses to pause a paused VM; one the caller paused
 	// stays paused if the save fails, and cannot sync first.
 	paused := state == "Paused"
-	synced := !paused && !frozen && e.syncGuest(ctx, key)
+	synced := false
+	if !paused && !frozen {
+		_, synced = e.syncGuest(ctx, key, 0)
+	}
 	if synced {
 		// The second sync writes what the session wrote during the wait.
 		e.awaitReported(ctx, key)
-		synced = ctx.Err() == nil && e.syncGuest(ctx, key)
+		var free guest.FreeFrames
+		if ctx.Err() != nil {
+			synced = false
+		} else if free, synced = e.syncGuest(ctx, key, e.listBytes(key)); synced {
+			e.punch(ctx, rec, free)
+		}
 	}
 	if synced && rec.Cache.Path != "" {
 		rec.CacheUse = e.cacheUse(ctx, key)
@@ -109,58 +128,143 @@ func (e *engine) save(ctx context.Context, key string) error {
 		}
 		return e.resumeAfter(ctx, rec, cause)
 	}
-	dir := e.path(key, snapshotDir)
-	if err = errors.Join(os.RemoveAll(dir), os.RemoveAll(e.path(key, usedSnapshotDir))); err != nil {
-		return resumeAfter(err)
+	dir, next := e.path(key, snapshotDir), e.path(key, nextSnapshotDir)
+	// failed removes what the save wrote before the guest runs again and
+	// its unit's limit counts once more.
+	failed := func(cause error) error {
+		return resumeAfter(errors.Join(cause, os.RemoveAll(next)))
 	}
-	if err = os.Mkdir(dir, 0o700); err != nil {
-		return resumeAfter(err)
+	if err = e.dropSnapshots(key, false); err != nil {
+		return failed(err)
+	}
+	if err = os.Mkdir(next, 0o700); err != nil {
+		return failed(err)
 	}
 	// The snapshot's page cache is charged to the unit, and at the unit's
 	// limit the kernel kills the monitor. The guest is paused and takes no
 	// more memory, so the limit is off until resumeGuest runs it again.
 	if err = e.units.SetProperty(context.WithoutCancel(ctx), unitName(key), "MemoryMax=infinity"); err != nil {
-		return resumeAfter(err)
+		return failed(err)
 	}
+	logged := e.monitorLogSize(key)
 	// Not cut short with ctx: a monitor cut off goes on writing, and answers
 	// no resume until it is done.
 	snapCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chAPITimeout+time.Duration(unitMemoryMiB(rec)<<20/snapshotRate)*time.Second)
-	err = api.snapshot(snapCtx, dir)
+	err = api.snapshot(snapCtx, next)
 	cancel()
 	if err == nil {
-		err = syncSnapshot(dir)
+		err = syncSnapshot(next)
+	}
+	if err == nil {
+		err = swapSnapshot(next, dir)
 	}
 	if err != nil {
-		_ = os.RemoveAll(dir)
-		return resumeAfter(err)
+		return failed(err)
 	}
 	rec.Saved, rec.Resumed, rec.Exited, rec.ExitCode = true, nil, true, killedExitCode
 	rec.CacheSynced = synced
 	if err = e.store(rec); err != nil {
-		return resumeAfter(err)
+		return failed(errors.Join(err, swapSnapshot(dir, next)))
 	}
 	e.forgetHelper(key)
-	if err := api.shutdownVMM(ctx); err != nil {
-		return e.units.Stop(context.WithoutCancel(ctx), unitName(key))
+	if err = api.shutdownVMM(ctx); err != nil {
+		err = e.units.Stop(context.WithoutCancel(ctx), unitName(key))
+	} else {
+		err = e.awaitStopped(ctx, key)
 	}
-	return e.awaitStopped(ctx, key)
+	e.warnLogged(key, logged, "restore source not cloned")
+	// The state the guest was mapped from, once its monitor is gone. The
+	// save is committed: what stays is removed by the next wake or stop.
+	if removeErr := os.RemoveAll(next); removeErr != nil {
+		slog.Warn("vm runtime: the state a save replaced stays on disk until the VM next wakes or stops", "vm", key, "error", removeErr)
+	}
+	return err
+}
+
+// punch punches the frames a woken guest listed as free out of its memory
+// file and logs why not, when it did not: the save goes on either way.
+func (e *engine) punch(ctx context.Context, rec *record, free guest.FreeFrames) {
+	var punched uint64
+	err := errors.New(free.Error)
+	if free.Error == "" {
+		punched, err = e.punchFree(ctx, rec, free.Bits)
+	}
+	if err != nil {
+		slog.Warn("vm runtime: nothing punched out of the memory file before a save, which is larger for it", "vm", rec.Key,
+			"free_frame_bytes", len(free.Bits), "punched_bytes", punched, "error", err)
+	}
+}
+
+// listBytes is the size of the list of free frames a save asks key's guest
+// for: that of the memory its last saved state names, which a woken guest
+// is mapped from. A guest that never slept has none and is asked for no
+// list.
+func (e *engine) listBytes(key string) int {
+	ranges, err := savedRanges(e.path(key, snapshotDir))
+	if err != nil {
+		return 0
+	}
+	return frameBytes(ranges)
+}
+
+// dropSnapshots removes what no save or wake under way reads: the state a
+// save was writing or replaced, the state a wake of an older release used
+// and, with saved set, the saved state itself, which is also the file a
+// woken guest's memory is mapped from. saved is for a VM whose monitor has
+// ended and that will not be restored. A guest still mapped from a file
+// this unlinks, as after a save that died between its rename and its
+// record, keeps the file for as long as its monitor holds it open.
+func (e *engine) dropSnapshots(key string, saved bool) error {
+	err := errors.Join(os.RemoveAll(e.path(key, nextSnapshotDir)), os.RemoveAll(e.path(key, usedSnapshotDir)))
+	if saved {
+		err = errors.Join(err, os.RemoveAll(e.path(key, snapshotDir)))
+	}
+	if err != nil {
+		return fmt.Errorf("vm runtime: discard saved state: %w", err)
+	}
+	return nil
+}
+
+func (e *engine) monitorLogSize(key string) int64 {
+	info, err := os.Lstat(e.path(key, monitorLog))
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+// warnLogged logs each of phrases that Cloud Hypervisor wrote to key's
+// monitor log after its first from bytes: its own warnings that a save
+// wrote, or will write, all of the guest's memory.
+func (e *engine) warnLogged(key string, from int64, phrases ...string) {
+	data, err := readNoFollow(e.path(key, monitorLog))
+	if err != nil || int64(len(data)) < from {
+		return
+	}
+	for _, phrase := range phrases {
+		if strings.Contains(string(data[from:]), phrase) {
+			slog.Warn("vm runtime: Cloud Hypervisor reports a save that writes all of the guest's memory", "vm", key, "log", phrase)
+		}
+	}
 }
 
 // syncGuest writes the guest's dirty data to the VM's disks, so a saved
 // cache disk that is never restored, or a database disk the next VM takes
-// over, holds what the session wrote.
-func (e *engine) syncGuest(ctx context.Context, key string) bool {
+// over, holds what the session wrote. With frameBytes above 0 it also returns the
+// page frames the guest holds free, in a list of about frameBytes.
+func (e *engine) syncGuest(ctx context.Context, key string, frameBytes int) (guest.FreeFrames, bool) {
+	var free guest.FreeFrames
 	h, err := e.helper(key)
 	if err == nil {
 		syncCtx, cancel := context.WithTimeout(ctx, syncTimeout)
-		err = h.Sync(syncCtx)
+		free, err = h.Sync(syncCtx, frameBytes)
 		cancel()
 	}
 	if err != nil {
 		slog.Warn("vm runtime: sync the guest's disks; a cache saved now will not be promoted", "vm", key, "error", err)
-		return false
+		return free, false
 	}
-	return true
+	return free, true
 }
 
 // awaitReported waits while the host gets back the page cache Sync freed
@@ -251,15 +355,14 @@ func (e *engine) resumeAfter(ctx context.Context, rec *record, cause error) erro
 // memory limit, which a save turned off for its snapshot. A limit under the
 // snapshot's page cache gets the monitor killed, so the limit comes last: a
 // monitor still writing answers no resume until it is done, and the files
-// of a snapshot that saved nothing take their page cache with them.
+// of a snapshot that saved nothing, which a server that stopped mid-save
+// left, take their page cache with them. The snapshot directory stays: a
+// woken guest's memory is mapped from it.
 func (e *engine) resumeGuest(ctx context.Context, rec *record) error {
 	if err := newCHAPI(e.path(rec.Key, apiSocket)).resume(ctx); err != nil {
 		return err
 	}
-	var err error
-	if !rec.Saved {
-		err = os.RemoveAll(e.path(rec.Key, snapshotDir))
-	}
+	err := e.dropSnapshots(rec.Key, false)
 	if err == nil {
 		err = e.units.SetProperty(context.WithoutCancel(ctx), unitName(rec.Key), "MemoryMax="+strconv.FormatInt(unitMemoryMiB(rec)<<20, 10))
 	}
@@ -286,9 +389,11 @@ func (e *engine) awaitStopped(ctx context.Context, key string) error {
 }
 
 // restore starts the monitor on the saved state, resumes the guest and sets
-// its clock. Cloud Hypervisor reads all of the saved memory before it
-// answers: loaded on demand, a page something else had touched first kept
-// zeros. The saved state is kept until the guest answers, and matches the
+// its clock. Cloud Hypervisor maps the saved memory file copy-on-write and
+// reads none of it: the guest reads a page from the file when it first
+// touches it, and what it writes stays in memory of its own. The file is
+// never written while the record says saved, and stays where it is for as
+// long as the woken guest runs. The saved state matches the
 // disks only until the guest writes one, so the record holds the disks'
 // times from before the resume, and reads running from then on: a server
 // that stops before the answer leaves a running VM, which the next one saves
@@ -403,30 +508,22 @@ func (e *engine) restore(ctx context.Context, key string) error {
 		}
 	}
 	rec.Saved, rec.Resumed, rec.Exited = false, nil, false
-	if storeErr := e.store(rec); storeErr != nil {
-		return errors.Join(err, storeErr)
-	}
-	// Deleted behind the wake: unlinking 0.9 GiB of saved memory took
-	// 200 ms. The next save removes what a host that stopped meanwhile left.
-	used := e.path(key, usedSnapshotDir)
-	if renameErr := os.Rename(dir, used); renameErr != nil {
-		if errors.Is(renameErr, fs.ErrNotExist) {
-			return err
-		}
-		return errors.Join(err, renameErr)
-	}
-	go func() {
-		if rmErr := os.RemoveAll(used); rmErr != nil {
-			slog.Warn("vm runtime: delete the saved state a wake used", "vm", key, "error", rmErr)
-		}
-	}()
-	return err
+	return errors.Join(err, e.store(rec))
 }
 
 // loadSaved starts a monitor on rec's saved state and waits until it holds
-// the guest, still paused.
+// the guest, still paused, with its memory mapped from the saved memory
+// file. A guest whose memory Cloud Hypervisor copied instead is refused:
+// its next save would write all of it, and nothing would say so.
 func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 	key := rec.Key
+	dir := e.path(key, snapshotDir)
+	if err := e.dropSnapshots(key, false); err != nil {
+		return err
+	}
+	if err := privateMemory(dir); err != nil {
+		return err
+	}
 	// The guest's mounts were made at boot: the shares keep the indexes
 	// they had then, whatever the host holds now.
 	booted, err := readLaunch(e.dir(key))
@@ -435,7 +532,7 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 	}
 	l := launch{Home: booted.Home, Reveal: booted.Reveal, Args: []string{
 		"--api-socket", "path=" + e.path(key, apiSocket), "--event-monitor", "path=" + e.path(key, eventsFile),
-		"--restore", "source_url=file://" + e.path(key, snapshotDir),
+		"--restore", "source_url=file://" + dir + ",memory_restore_mode=copyonwrite",
 	}}
 	if rec.Net != offline {
 		if err = e.ensureNetwork(ctx); err != nil {
@@ -447,15 +544,39 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 		return err
 	}
 	runtime.Step(ctx, "unit")
-	loadCtx, cancel := context.WithTimeout(ctx, restoreTimeout+time.Duration(unitMemoryMiB(rec)<<20/snapshotRate)*time.Second)
+	loadCtx, cancel := context.WithTimeout(ctx, restoreTimeout)
 	err = e.awaitRestored(loadCtx, key, newCHAPI(e.path(key, apiSocket)))
 	cancel()
 	e.stepHypervisor(ctx, key)
 	runtime.Step(ctx, "restore")
+	if err == nil {
+		if err = e.mapsSaved(ctx, key); err != nil {
+			err = fmt.Errorf("vm runtime: restore VM %s: its memory is not mapped from the saved memory file: %w%s", key, err, e.logTail(key))
+		}
+	}
 	if err != nil {
 		e.kill(context.WithoutCancel(ctx), key)
+		return err
 	}
-	return err
+	// Each launch starts the monitor's log again.
+	e.warnLogged(key, 0, "snapshots will write all guest memory")
+	return nil
+}
+
+// mapsSaved is nil when key's Cloud Hypervisor maps the guest's memory
+// privately from the memory file of its saved state.
+func (e *engine) mapsSaved(ctx context.Context, key string) error {
+	dir := e.path(key, snapshotDir)
+	ranges, err := savedRanges(dir)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, memoryFile), os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return e.mappedPrivately(ctx, key, f, ranges)
 }
 
 // diskTimes is when each disk the saved guest in dir may write was last

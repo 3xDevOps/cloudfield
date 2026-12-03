@@ -359,12 +359,36 @@ it('moves a Claude Code connector by its client, whatever loopback port it retur
       .mockResolvedValueOnce({ connectors: [old, desktop], ...signedIn }).mockResolvedValue({ connectors: [old, desktop, added], ...signedIn }),
   })
   await move('Claude Code (127.0.0.1:53111)')
-  expect(await screen.findByText('Waiting for Claude to connect…')).toBeTruthy()
-  expect(screen.getByRole('tab', { name: 'Claude' }).getAttribute('aria-selected')).toBe('true')
+  expect(await screen.findByText('Waiting for Claude Code to connect…')).toBeTruthy()
+  const panel = screen.getByRole('tabpanel', { name: 'Claude' })
+  expect(within(panel).getByText(`claude mcp add --transport http cloudfield-con-claude00001 ${universal}`)).toBeTruthy()
+  expect(within(panel).getByText('claude mcp remove cloudfield-con-claude00001')).toBeTruthy()
+  expect(within(panel).queryByText(/Add custom connector/)).toBeNull()
+  expect(within(panel).queryByText(/directory where it is listed/)).toBeNull()
   await vi.advanceTimersByTimeAsync(3000)
   expect(client.connectorRevoke).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(3000)
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-claude00001'))
+  expect((await screen.findByText('Claude Code (127.0.0.1:60222) connected')).closest('[role="status"]')?.textContent).toContain('Then remove your old entry with claude mcp remove <old name>.')
+})
+
+it('reconnects a Claude Code connector on the server’s own URL with the terminal steps there', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse('2026-10-25T12:00:00Z') })
+  const old = { ...claude, client_id: 'https://claude.ai/oauth/claude-code-client-metadata', client_name: 'Claude Code', redirect_host: '127.0.0.1:53111', resource: own }
+  show({
+    connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...signedIn }),
+    connectorCode: vi.fn(async () => ({ url: universal, code: 'ABCD-EFGH', expires_at: '2026-10-25T12:10:00Z' })),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Claude Code (127.0.0.1:53111)' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.textContent).toContain('Connect it again in Claude Code and paste the code')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Reconnect' }))
+  expect(await screen.findByText('Waiting for Claude Code to connect…')).toBeTruthy()
+  const panel = screen.getByRole('tabpanel', { name: 'Claude' })
+  expect(within(panel).getByText(`claude mcp add --transport http cloudfield-con-claude00001 ${own}`)).toBeTruthy()
+  expect(within(panel).getByText(/where the connector you are reconnecting was added/)).toBeTruthy()
+  expect(within(panel).getByText('ABCD-EFGH')).toBeTruthy()
+  expect(within(panel).queryByText(/Add custom connector/)).toBeNull()
 })
 
 it('takes a replacement that called Cloudfield over an earlier one that never did', async () => {

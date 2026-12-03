@@ -561,11 +561,14 @@ working below the reserve, and so does reopening a closed session whose containe
 is still there. Waking a sleeping session, or starting a closed one's stopped
 container, creates no session disk, so it needs only 1 GiB free for itself
 and each start in flight, not the reserve. With less it is refused with the
-error above, naming a reserve of 0 bytes. Waking a saved VM deletes its saved
-memory, but not for good: while the disk is this full the session's next
+error above, naming a reserve of 0 bytes. Waking a saved VM writes nothing
+to the data filesystem: the VM's memory is mapped from its saved memory
+file, which stays on disk for as long as the woken session runs and which
+disk reclaim cannot free. While the disk is this full the session's next
 idle sleep saves the VM again at once, and a wake that fails after the VM
 started always does, both with no free-space check
-([Sessions in VMs](#sessions-in-vms)). A start
+([Sessions in VMs](#sessions-in-vms)); such a save writes a clone of that
+file plus the memory that changed. A start
 from a VM's disks, as after disk reclaim deleted its saved memory, still
 writes to the data filesystem with no free-space check: the disk of an agent
 program that changed in the member's home since its last disk was built,
@@ -687,8 +690,8 @@ now.
   host once booted; what it grows to later is memory the next check sees as
   used.
 - The wake of a saved session VM takes the size of its saved memory on
-  disk, which the restore loads back: 918 MiB on disk for a VM that held
-  934 MiB, and 938 MiB held again after the wake. After the wake it keeps
+  disk, the most the woken guest reads back in: a wake maps the saved
+  memory and loads a page when the guest first uses it. After the wake it keeps
   counting what the VM has not loaded yet, until the VM holds all of it,
   stops, or has held no more for a minute, which the server measures every
   5 seconds. While that measurement fails, nothing changes but the minute.
@@ -1393,10 +1396,10 @@ launch retried on an older image, is on the line twice.
 | `helper_boot_ms` | VM: the helper's `Boot`: the setup script, then the main process. |
 | `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts after the launch returned, on a line of its own. |
 | `wait_for_save_ms` | Wake: waiting for a save still in progress when the wake was asked for. |
-| `restore_ms` | Wake: Cloud Hypervisor loading the saved memory. |
+| `restore_ms` | Wake: Cloud Hypervisor mapping the saved memory. |
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
-| `saved_state_ms` | Wake: setting the guest's clock, recording the wake and deleting the saved state. |
+| `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
 
 An Enhanced session's launch returns before its agent has started. The start
@@ -1702,15 +1705,30 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with a **Wake** button while it sleeps.
 
-A wake reads all of the saved memory before the VM runs. On a hosted test
-runner, a VM with 1.3 GiB of saved memory woke in 1.9 to 8.5 seconds with
-the file read from disk, and in about 1 second with it still in the host's
-page cache. Cloud Hypervisor can also load the memory on demand, which ran
-the first command 0.8 to 1.5 seconds after the wake began, and Cloudfield
-does not use it: through v55.0 Cloud Hypervisor takes a page that is already
-there as loaded, so with v54.1 a page anything on the host had touched first
-kept zeros, and VMs died as they woke
-([vm-guest.md](vm-guest.md#save-and-restore)). On a test host, a
+A wake maps the saved memory and reads none of it before the VM runs: the
+guest reads each page from its memory file when it first uses it
+([vm-guest.md](vm-guest.md#save-and-restore)). On a hosted test runner, a
+5 GiB VM whose memory file held 1.9 GiB woke in 1.1 seconds with the file
+out of the host's page cache and in 0.2 to 0.7 seconds with it cached
+(`TestKVMSleepWakeChain`). The cost moves to the first use of the memory:
+on that runner, which is itself a VM, the first write to 341 MiB the guest
+had not written since the wake took 5.5 to 10.8 seconds, and writing the
+same memory again 0.2 to 0.35 seconds.
+
+A woken session differs from one that never slept in three more ways:
+
+- Its memory file stays on disk for as long as it runs, about the size of
+  the memory the guest holds, and disk reclaim cannot free it
+  ([Recover from disk pressure](#recover-from-disk-pressure)).
+- It depends on the data filesystem while it runs: an I/O error there, or
+  XFS shutting down, kills the VM's monitor, and its processes with it.
+- The memory it has read and not written is page cache of that file, which
+  the host counts as available and drops under pressure. A host short of
+  memory so shows woken guests stalling on disk reads before available
+  memory reaches the floor, and the memory guard's stall trigger is what
+  acts on it ([Recover from memory pressure](#recover-from-memory-pressure)).
+
+On a test host, a
 message to a sleeping Claude Code or Codex session running a dev server and
 a `docker compose` stack was accepted 0.7 to 1.5 seconds after it was sent,
 and a start from disk after a failed restore took 5 seconds. The Chat view
@@ -1746,12 +1764,14 @@ what is kept, and the first line of the restore's error. A wake that then
 cannot reattach to the session says in its error that the session started
 from its disk without its processes, with that first line. A guest
 that keeps running but does not answer within 90 seconds holds the session
-from then on: its saved state is deleted, and the wake takes the guest up
-as it is, or saves it again when the agent cannot be reached. A wake also
+from then on: the record no longer says saved, its saved state stays on
+disk as the file the guest's memory is mapped from, and the wake takes the
+guest up as it is, or saves it again when the agent cannot be reached. A wake also
 ends as soon as the VM stops under it, with
 `the session's container exited with status <n> while the session woke`,
 rather than after its time runs out: 3 minutes, plus 1 second per 20 MiB
-of saved memory to read it back
+of saved memory, which is more than a wake needs now that it maps that
+memory and reads none of it
 ([vm-guest.md](vm-guest.md#save-and-restore)).
 
 A saved VM takes about as much disk as the memory its processes use, after
