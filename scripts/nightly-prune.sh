@@ -1,8 +1,9 @@
 #!/bin/sh
 # Prunes nightlies: deletes the GitHub release and the image tags of each
-# published nightly older than 14 days, except the newest nightly and every
+# published nightly older than keep_hours, except the newest nightly, every
 # nightly above stable.json's build, which a server that left nightly may
-# still wait on. The git tag stays, so its build number stays taken.
+# still wait on, and every nightly a beta or stable was promoted from. The
+# git tag stays, so its build number stays taken.
 # nightly-plan ($NIGHTLY_PLAN) decides from the verified pointers and
 # manifests; nothing is pruned while stable.json or nightly.json cannot be
 # read and verified. --dry-run prints what would be deleted and deletes
@@ -27,6 +28,7 @@ fi
 repo="${GITHUB_REPOSITORY:?nightly-prune: GITHUB_REPOSITORY must name the repository}"
 tool="${NIGHTLY_PLAN:?nightly-prune: NIGHTLY_PLAN must name the built nightly-plan command}"
 org=${repo%%/*}
+keep_hours=72
 packages="aether-browser aether-edge aether-standard"
 
 fail() {
@@ -47,16 +49,22 @@ for name in $(printf '%s' "$release" | jq -r '.assets[].name | select(test("^(ni
 done
 
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-cutoff=$(($(date -u +%s) - 1209600))
+cutoff=$(($(date -u +%s) - keep_hours * 3600))
 while read -r tag draft published; do
-	case $tag in v*-nightly.*) ;; *) continue ;; esac
 	[ "$draft" = false ] || continue
-	[ "$(date -u -d "$published" +%s)" -le "$cutoff" ] || continue
+	case $tag in
+	v*-nightly.*) [ "$(date -u -d "$published" +%s)" -le "$cutoff" ] || continue ;;
+	# A beta or stable promoted from a nightly carries its build and commit.
+	v*-beta.*) ;;
+	v*-*) continue ;;
+	v*.*.*) ;;
+	*) continue ;;
+	esac
 	gh release download "$tag" --repo "$repo" --pattern aether-release.json --pattern aether-release.json.sig \
-		--dir "$tmp/manifests/$tag" || echo "nightly-prune: cannot download the manifest of $tag; keeping it" >&2
+		--dir "$tmp/manifests/$tag" || echo "nightly-prune: cannot download the manifest of $tag" >&2
 done <"$tmp/releases"
 
-"$tool" prune -releases "$tmp/releases" -pointers "$tmp/pointers" -manifests "$tmp/manifests" -now "$now" >"$tmp/prune"
+"$tool" prune -releases "$tmp/releases" -pointers "$tmp/pointers" -manifests "$tmp/manifests" -now "$now" -keep "${keep_hours}h" >"$tmp/prune"
 if [ ! -s "$tmp/prune" ]; then
 	echo "nothing to prune"
 	exit 0

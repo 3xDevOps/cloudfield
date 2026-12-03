@@ -61,3 +61,68 @@ test('a reload sends the environment terminal one size', async ({ page, aether }
   expect(distinct).toHaveLength(1)
   expect(distinct[0]).toMatch(new RegExp(`x${rows}$`))
 })
+
+test('a resize made while the attach waits for its ack reaches the PTY', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('project')
+  await seedWorkspace(alice, aether.server.addr, repo)
+
+  await page.goto(alice.url)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Environment', exact: true }).click()
+  const dock = page.getByRole('region', { name: 'Environment terminal' })
+  await dock.getByRole('button', { name: 'Open', exact: true }).click()
+  await expect(dock.locator('.xterm-rows')).toContainText(/[$#]/, { timeout: 120_000 })
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
+
+  // Hold every server message, the ack first, until released.
+  const sizes: string[] = []
+  let attachSent = () => {}
+  const headerSent = new Promise<void>((resolve) => (attachSent = resolve))
+  let release = () => {}
+  await page.routeWebSocket(/\/ws\/terminal/, (ws) => {
+    const server = ws.connectToServer()
+    const held: Array<string | Buffer> = []
+    let holding = true
+    release = () => {
+      holding = false
+      for (const message of held.splice(0)) ws.send(message)
+    }
+    ws.onMessage((message) => {
+      if (typeof message === 'string') {
+        try {
+          const frame = JSON.parse(message) as { cols?: unknown; rows?: unknown }
+          if (typeof frame.cols === 'number' && typeof frame.rows === 'number') {
+            sizes.push(`${frame.cols}x${frame.rows}`)
+            attachSent()
+          }
+        } catch {
+          // Keystrokes, not a size.
+        }
+      }
+      server.send(message)
+    })
+    server.onMessage((message) => {
+      if (holding) held.push(message)
+      else ws.send(message)
+    })
+  })
+  await page.reload()
+  await headerSent
+  const shape = () => dock.evaluate((d) => {
+    const xterm = d.querySelector('.xterm')!
+    return {
+      rows: xterm.querySelectorAll('.xterm-rows > div').length,
+      fits: xterm.getBoundingClientRect().height <= xterm.parentElement!.getBoundingClientRect().height,
+    }
+  })
+  const before = (await shape()).rows
+  await page.setViewportSize({ width: 1600, height: 800 })
+  // The terminal resizes itself before the ack, so its resize has been asked for.
+  await expect.poll(async () => (await shape()).rows).toBeLessThan(before)
+  release()
+  await expect(dock.locator('.xterm-rows')).toContainText(/[$#]/, { timeout: 60_000 })
+  await expect.poll(async () => {
+    const { rows, fits } = await shape()
+    return { last: sizes.at(-1)?.endsWith(`x${rows}`), fits }
+  }, { timeout: 15_000 }).toEqual({ last: true, fits: true })
+})

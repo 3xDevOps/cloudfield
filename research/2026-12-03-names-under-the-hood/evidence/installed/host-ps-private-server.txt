@@ -1,0 +1,1 @@
+aether-server   ./bin/aether-server serve --data-dir /tmp/nuh/installed/data --addr <host>:<port> --config /tmp/nuh/installed/server-options --stand
