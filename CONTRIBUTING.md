@@ -167,7 +167,7 @@ Run these before you open a pull request:
 | `make lint-workflows` | Workflow mistakes (actionlint, with ShellCheck on embedded scripts) |
 | `make test` | Go unit tests, with the race detector |
 | `make test-scripts` | Installer, deploy, release and CI script tests, with every outside command stubbed |
-| `make public-audit` | Private data that must not enter the public tree, and the old product name in dashboard copy, edge pages and listings |
+| `make public-audit` | Private data that must not enter the public tree, and the old product name in copy and in strings: the dashboard, edge pages, listings, guides, Go, the desktop and Android apps, scripts and unit files |
 | `cd web && bun run typecheck && bun run test` | Dashboard type errors and component tests (`bun install --frozen-lockfile` first) |
 
 `make fmt-check` uses the `gofmt` on your `PATH`, and a Go newer than the
@@ -486,7 +486,7 @@ has the local check and how to force the CI jobs on a branch.
 Commit messages, pull request titles and code style follow
 [AGENTS.md](AGENTS.md#commits). Update the guide in `docs/` that a change
 affects in the same pull request. An agent working inside a Cloudfield session ends
-every pull request description with `Opened from Aether session <session id>`, using
+every pull request description with `Opened from Cloudfield session <session id>`, using
 the `run_id` that `cloudfield-internal status` reports.
 
 A pull request description follows `.github/pull_request_template.md`: the

@@ -2842,7 +2842,13 @@ UPDATE server_update_state SET
 	`
 ALTER TABLE launch_intents ADD COLUMN limits TEXT NOT NULL DEFAULT '';
 `,
-	// v126: the machines that run session VMs for this server (hosts), the
+	// v126: the machine a session's VM is on, '' for this server, and how
+	// many times that VM has been created anew.
+	`
+ALTER TABLE runs ADD COLUMN machine TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN vm_generation INTEGER NOT NULL DEFAULT 0;
+`,
+	// v127: the machines that run session VMs for this server (hosts), the
 	// one code a new host joins with, and who lets each host serve what. A
 	// removed host keeps its row so that its key stays refused. Times are
 	// nanoseconds.

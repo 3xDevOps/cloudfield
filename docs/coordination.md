@@ -1155,7 +1155,7 @@ to avoid duplicate or wrong-base PRs. Follow the assignment's approval
 boundaries; discovery does not authorize PR merging,
 automatic screenshot publication, or disabling commit signing.
 
-Every pull request description ends with `Opened from Aether session <session id>`;
+Every pull request description ends with `Opened from Cloudfield session <session id>`;
 `skill git` prints that line with the session's `run_id` from `status` filled in.
 [Success rate](insights.md#success-rate) counts pull requests opened through Cloudfield, not this line.
 

@@ -20,7 +20,7 @@ and may have moved.
 
 Evidence is in
 [`research/2026-11-27-multi-machine/`](../../research/2026-11-27-multi-machine/README.md).
-`E1` to `E7` below name its files `evidence/01-…` to `evidence/07-…`; each
+`E1` to `E8` below name its files `evidence/01-…` to `evidence/08-…`; each
 claim there carries a file and line of this repository, or the URL that
 was read.
 
@@ -54,7 +54,7 @@ was read.
 | Primary | The Cloudfield server as it is today, plus the list of hosts. One per installation |
 | Host | A machine that runs session VMs for a primary. It has no database, members, dashboard or edge enrolment |
 | Host agent | The program on a host: `cloudfield-server` started in a host role |
-| Link | The one SSH connection a host keeps open to the primary. The host dials it |
+| Link | The two SSH connections, control and bulk, a host keeps open to the primary. The host dials them |
 | Placement | The primary's record of which machine a session's VM is on. Written once |
 | Machine | The primary or a host, when the difference does not matter |
 
@@ -224,6 +224,94 @@ link ([Homes](#homes-and-agent-logins)). The arguments against it:
   sharing a session's row. It would keep sessions working through an
   outage. It is the first thing to examine if the spike fails.
 
+### T3 Code
+
+Added 2026-12-03, when the owner asked how T3 Code does this. E8 read its
+source at one commit; nothing was run.
+
+**What it does.** T3 Code is shape (c), grown sideways. Every machine runs
+a full server with its own SQLite file, sessions, secrets and agent logins
+(E8 §1, §2). The client keeps one connection per server and shows them
+together; "work never silently crosses environments" (E8 §3). Two servers
+can be joined by a one-way *peer link*, off by default and labelled beta:
+the linking server signs in to the other's MCP endpoint and can hand it a
+task, follow a thread there read-only, or move a thread (E8 §4). A move
+copies the conversation up to a cap and, for a git thread, a git bundle of
+at most 50 MiB, leaves ignored
+files behind, starts a new agent session at the destination and turns the
+source copy read-only (E8 §8). Placement is a function in the client,
+opt-in, for a draft that was not sent yet; when no machine qualifies the
+send is refused, and nothing queues (E8 §7). No freeze on a lost link was
+found: the machine that runs an agent also holds its database and
+supervises it (E8 §6).
+
+**What does not fit, and why.**
+
+- *A server and a database per machine.* A Cloudfield parent starts
+  sub-sessions, mails them, waits on their reports and fetches their
+  commits through one database and one process
+  ([Agents talking across machines](#4-agents-talking-across-machines)).
+  T3 Code's answer to the same need is the peer link, and its limits are
+  what shape (b) costs without a shared store: links below full access
+  do not chain, a
+  remote launch carries no attachments, a linked thread's files stay on
+  its machine, and a call whose reply is lost is handed to the agent as
+  "outcome unknown" (E8 §4, §6). The cut does not change.
+- *Placement in the client.* A Cloudfield launch can come from an agent
+  starting a sub-session, with no client involved, and a launch that fits
+  nowhere can wait in the primary's database instead of being refused (a
+  sub-session always does; another launch does when it asks to, unless the assistant made it)
+  ([When nothing fits](#when-nothing-fits)). Placement stays in the
+  primary.
+- *A login per machine.* It works there and it is this plan's fallback
+  for decision 2, not its choice.
+- *Identity by a self-reported id.* T3 Code compares an id the server
+  reports about itself, over TLS or a tailnet (E8 §10). The link here
+  pins SSH keys both ways, which is stronger.
+- *A link over a hosted relay.* T3 Code allows it, and a tunnel's 5xx
+  answer cannot tell it whether the peer is down, restarting or slow, so
+  a call already sent ends as "outcome unknown" (E8 §6). It supports
+  decision 3.
+
+**What Cloudfield takes.**
+
+1. *A route must answer as the expected server before anything is sent.*
+   The join code carries the primary's server id, the hash of its host
+   key, and the host refuses a primary whose key does not hash to it. The
+   same check runs at every redial, before the host authenticates, and
+   the primary does not serve a second control connection for a key
+   whose control connection still answers heartbeats ([The link](#the-link),
+   [What a person installs on machine two](#what-a-person-installs-on-machine-two),
+   [Who can join](#who-can-join)). T3 Code refuses an address that would
+   take over an existing link unless the person picked that machine
+   (E8 §10); here a second control connection for a live key is not
+   served.
+2. *Resume by a cursor with a cap, then one snapshot.* No stream kind
+   replays without a bound; each gets its own rule when the kinds are
+   specified ([What a freeze costs](#what-a-freeze-costs)): a terminal resumes at
+   its byte offset and marks what the VM no longer holds as a gap; a git
+   watch reads the current state again; a home operation whose result is
+   lost for good fails and is not run again
+   ([Homes](#homes-and-agent-logins)).
+3. *One owner of retries per link.* The host agent alone redials. It
+   probes a quiet link with a heartbeat before it replaces it, backs off
+   with jitter when the primary is not reachable, and stops and shows the
+   reason when the primary refuses it (key removed, release below the
+   minimum, a second copy of its key), since retrying cannot change a
+   refusal.
+4. *Placement inputs.* A machine whose last report is older than the
+   grace period, timed by when the primary received it, is not a
+   candidate. Each host has three settings, not two: off, *only when
+   named*, and on. *Only when named* is also what a host is between step
+   1c and step 1d. CPU is reported and shown but is not in the score:
+   admission on one machine has no CPU check, and the CPU research found
+   that "memory decides, not CPU"
+   ([session CPU plan](2026-11-29-session-cpu.md#recommendation)). It
+   joins the score when a host's counters show launches slowed by CPU.
+5. *Continue on another machine,* as an act a person chooses for a
+   healthy session. Weighed with the fork in step 1c; the outcome is
+   recorded here when that step is built.
+
 ## 1. The shape
 
 ```mermaid
@@ -266,7 +354,8 @@ flowchart LR
 4. The host appears in **Settings → Machines** as *joined, not taking
    sessions*, with its fingerprint and the round-trip time of its link. A
    super admin compares the fingerprint with the one the command printed
-   and turns the host on. Until then the primary sends it nothing: no
+   and turns the host on, or sets it to *only when named*, which takes a
+   session only when the launch names the machine. Until then the primary sends it nothing: no
    image, no source, no secret. A code tells the primary that somebody
    held it, not which machine joined; the fingerprint check is what binds
    the machine.
@@ -410,10 +499,12 @@ Who runs what on a host:
 ### Where a new session goes
 
 Each host reports every few seconds and on change: memory available, the
-floor, the stall figure, free disk, and how many VMs are awake, paused,
+floor, the stall figure, free disk, its CPU count and load, and how many VMs are awake, paused,
 frozen and saved.
 
-1. **Filter.** Keep the machines that are connected and turned on, run a
+1. **Filter.** Keep the machines that are connected, whose last report
+   the primary received within the grace period, that are turned on (or
+   named by the launch, when set to *only when named*), run a
    compatible release, are under the session cap a super admin set for
    them, and are allowed by everyone whose data the session carries
    ([Limiting where things run](#limiting-where-things-run)).
@@ -962,12 +1053,14 @@ not established.
   address and asks before it joins.
 - A machine that was a Cloudfield server is refused as a host.
 - In phase 1 a host's key is replaced by removing the host and joining
-  again. Replacing it in place comes in phase 2. Only one connection per key is accepted, and a second is
-  listed for an admin and not served.
+  again. Replacing it in place comes in phase 2. A second control connection
+  for a key whose control connection still answers heartbeats is listed
+  for an admin and not served. For a new bulk connection, the primary
+  probes the old one before it replaces it.
 
 ### What a host may do
 
-A host is a machine, not a member. Its connection carries only:
+A host is a machine, not a member. Its connections carry only:
 
 - Answers to the primary's numbered calls, and its reports.
 - Tunnel streams for VMs the primary placed on it, to the sockets the
@@ -1125,7 +1218,7 @@ item 1 was. It passes or fails, and failing sends the plan to
 
 | Step | After it a person can |
 | --- | --- |
-| 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts | Nothing new. Needed by everything after |
+| 1a. A machine and a generation on session rows; every sweep in E1 §6 given its rule for an unreachable machine; recovery that does not wait for hosts. **Merged:** #1436, #1459 | Nothing new. Needed by everything after |
 | 1b. Join, the host identity and its handler, the two connections, heartbeat, reports, the Machines page, the allow lists and caps | See a second machine in **Settings → Machines**. It runs nothing yet |
 | 1c. The first whole slice: numbered host calls, the tunnel, image and checkout staging, per-host network, egress and DNS, the group freeze, reattaching, the home path the spike chose, *declare lost* and *fork* | Start a session on machine two by naming it, use it, lose the link and get it back, and lose the machine |
 | 1d. Placement by room, the queue across machines, a primary that takes no sessions | Stop choosing machines |

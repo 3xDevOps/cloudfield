@@ -88,13 +88,13 @@ func (e *Engine) commitTree(ctx context.Context, store, tree, parent, message st
 		return "", "", err
 	}
 	subject, _, _ := strings.Cut(cleaned, "\n")
-	name, email := "Aether", "aether@localhost"
+	name, email := "Cloudfield", "aether@localhost"
 	if author.Name != "" && author.Email != "" {
 		name, email = author.Name, author.Email
 	}
 	env := append(e.gitEnv(),
 		"GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email,
-		"GIT_COMMITTER_NAME=Aether", "GIT_COMMITTER_EMAIL=aether@localhost",
+		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost",
 	)
 	args := []string{"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen"}
 	if len(signingKey) > 0 {

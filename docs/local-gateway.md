@@ -1416,7 +1416,7 @@ harness, reason, since}` plus what answering it needs. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
-and its `since` is when the rule began to hold. `kind` is one of
+and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `disconnected`,
 `blocked`, `needs-input`, `ready`, `failed` or `ended`. `ready` is a finished session
@@ -1660,6 +1660,20 @@ A write whose `expected_member_id` is not the caller fails with `-32001`
 caller already keeps for the same `workspace_id`, or for none, fails with
 `-32003` `already remembered as preference <id>`. None of these writes
 anything.
+
+### Export method
+
+`member.export` builds the caller's [portable export](privacy.md#portable-export)
+in memory and returns it. Any member may call it for their own data; a
+connector is refused (`-32001`). Every call is audited with the file's
+SHA-256 as the target.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+
+An unknown section, or a file over 4 MiB, fails with `-32602`; the second
+names the largest section to leave out with `--only`.
 
 ### Session branch and pull request methods
 
@@ -2137,9 +2151,10 @@ SQLite database (including persisted events), bare workspace repositories,
 member homes, managed package/build caches, evidence, and other data-directory contents.
 `snapshot_bytes` is a subset of `worktree_bytes`, never an additional total.
 With `session-runtime vm`, `vm_bytes` holds the VMs' disks under `vm/` and
-their saved memory, and `vm_state_bytes`, the saved memory of sleeping VMs,
-is a subset of it; both are omitted on a server without VM disks. A VM's
-sparse disks count the blocks they hold, and the disks VMs share count once.
+their memory files, and `vm_state_bytes`, the memory files of sleeping VMs
+and of woken ones, which run from theirs, is a subset of it; both are
+omitted on a server without VM disks. A VM's sparse disks count the blocks
+they hold, and the disks VMs share count once.
 The categories are not a promise that their bytes can be reclaimed.
 
 Directory accounting does not follow symlinks. It indexes file identities on

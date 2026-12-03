@@ -309,7 +309,7 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if err != nil || published != final {
 		t.Fatalf("publish after the final commit = %s, %v", published, err)
 	}
-	if author := hostGit(t, repo, "log", "-1", "--format=%an <%ae>|%cn|%P", "refs/heads/"+branch); author != "Member <member@localhost>|Aether|"+head {
+	if author := hostGit(t, repo, "log", "-1", "--format=%an <%ae>|%cn|%P", "refs/heads/"+branch); author != "Member <member@localhost>|Cloudfield|"+head {
 		t.Fatalf("published final commit: %s", author)
 	}
 	if files := hostGit(t, repo, "ls-tree", "-r", "--name-only", final); !strings.Contains(files, "after-commit.txt") || !strings.Contains(files, "uploads/blob.bin") {

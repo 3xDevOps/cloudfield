@@ -769,15 +769,15 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 		return FileRead{}, err
 	}
 	if author.Name == "" {
-		author.Name = "Aether"
+		author.Name = "Cloudfield"
 	}
 	if author.Email == "" {
 		author.Email = "aether@localhost"
 	}
 	commitEnv := append(env, "GIT_AUTHOR_NAME="+author.Name, "GIT_AUTHOR_EMAIL="+author.Email,
-		"GIT_COMMITTER_NAME=Aether", "GIT_COMMITTER_EMAIL=aether@localhost")
+		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost")
 	commitArgs := []string{
-		"-c", "user.name=Aether", "-c", "user.email=aether@localhost",
+		"-c", "user.name=Cloudfield", "-c", "user.email=aether@localhost",
 		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
 	}
 	if len(signingKey) > 0 {
@@ -790,7 +790,7 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 	} else {
 		commitArgs = append(commitArgs, "-c", "commit.gpgsign=false")
 	}
-	commitArgs = append(commitArgs, "commit-tree", tree, "-p", base, "-m", "Edit file in Aether")
+	commitArgs = append(commitArgs, "commit-tree", tree, "-p", base, "-m", "Edit file in Cloudfield")
 	commit, err := e.gitIn(ctx, repo, commitEnv, commitArgs...)
 	if err != nil {
 		return FileRead{}, err

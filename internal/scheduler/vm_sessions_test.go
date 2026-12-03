@@ -115,3 +115,34 @@ func TestAVMSessionSeedsALoginMountedInsideItsState(t *testing.T) {
 		t.Fatalf("login %d, state %d, seed %d in %+v", login, state, seed, plan.Mounts)
 	}
 }
+
+// A terminal VM's /tmp is on its own disk, not the file service, which shows
+// every file as the terminal user's; a Docker terminal's mounts, and so its
+// fingerprint, stay as they were.
+func TestATerminalVMKeepsTmpOnItsDisk(t *testing.T) {
+	t.Parallel()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), filepath.Join(t.TempDir(), "home-caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, vm := range []bool{false, true} {
+		s := &Scheduler{cfg: Config{StandardImage: "standard:latest", Homes: homes, Store: db, StateDir: t.TempDir()}}
+		want := runtime.MountKind("")
+		if vm {
+			s.cfg.Runtime, want = vmRuntime{}, runtime.MountScratch
+		}
+		plan, err := s.BuildEnvironmentPlan(t.Context(), nil, nil, &domain.Member{ID: "member"}, harness.Profile{}, EnvironmentPurposeTerminal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmp := slices.IndexFunc(plan.Mounts, func(m runtime.Mount) bool { return m.ContainerPath == "/tmp" })
+		if tmp < 0 || plan.Mounts[tmp].Kind != want {
+			t.Errorf("VM %v: /tmp mount %d in %+v, want kind %q", vm, tmp, plan.Mounts, want)
+		}
+	}
+}

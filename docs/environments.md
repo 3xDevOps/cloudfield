@@ -137,6 +137,10 @@ pushed to a registry.
   through the upgrade is stopped and recreated at the first open after a
   session of yours holds your home as uid `1000`, since both cannot write it
   under different users. Save first to keep unsaved changes.
+- Upgrading to the release that moved a VM environment's `/tmp` onto its
+  data disk changes the environment's mounts under `session-runtime vm`, so
+  each such environment is recreated once at its next open after it stops.
+  Save first to keep unsaved changes.
 
 ### Saved image checks
 
@@ -392,7 +396,8 @@ What changes:
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
 - `/tmp`, nested Docker's images and containers, and what an Isolated
-  session writes to its home share the session's data disk: 32 GiB plus the
+  session writes to its home share the session's data disk, as the
+  environment terminal's `/tmp` and nested Docker share its VM's: 32 GiB plus the
   swap file. It takes server disk only as the session writes, and never more
   than its size. A write that finds it full fails with
   `No space left on device` until the session deletes files; for the
@@ -556,8 +561,7 @@ What changes:
   and with `docker` each is removed before the next is created.
 - **Save environment** freezes the terminal's root filesystem while it
   copies the root disk, which holds only the changes since the image (well
-  under a second on a host whose filesystem can share blocks, such as XFS or
-  Btrfs), then builds a new base disk from the copy over the image while
+  under a second on the XFS with reflink session VMs need), then builds a new base disk from the copy over the image while
   the terminal goes on. A session started from a saved image gets a
   copy-on-write layer over it, as over any image. Writes to `/` wait
   meanwhile; the home and `/tmp` stay writable. A copy that takes longer

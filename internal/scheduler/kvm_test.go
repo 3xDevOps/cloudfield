@@ -28,10 +28,10 @@ const (
 	kvmAgentMiB      = 200
 )
 
-// kvmEnhancedSession launches an Enhanced session of the mock agent in a
-// real VM, as the server runs one, and returns once its task's turn ended.
-// It needs what the VM runtime's own KVM tests need, and Docker.
-func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
+// kvmScheduler returns a scheduler that runs sessions and terminals in real
+// VMs, as the server does. It needs what the VM runtime's own KVM tests
+// need, and Docker.
+func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
 	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
@@ -52,16 +52,10 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 	vms, err := vm.New(vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
 		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
+		HostCheck: func() error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	agent := filepath.Join(t.TempDir(), "acp-mock")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
-	build.Dir = "../.."
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=")
-	if out, buildErr := build.CombinedOutput(); buildErr != nil {
-		t.Fatalf("build the mock agent: %v\n%s", buildErr, out)
 	}
 	e := newTestEnv(t, func(cfg *Config) {
 		cfg.Runtime = vms
@@ -69,6 +63,25 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 		cfg.ServerBinary = server
 		cfg.StandardImage = "docker.io/library/ubuntu:24.04"
 		cfg.RunCPULimit, cfg.RunMemoryBytes, cfg.RunPidsLimit = 1, kvmSessionMemory, 512
+		if mutate != nil {
+			mutate(cfg)
+		}
+	})
+	return e, vms
+}
+
+// kvmEnhancedSession launches an Enhanced session of the mock agent in a
+// real VM, as the server runs one, and returns once its task's turn ended.
+func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
+	t.Helper()
+	agent := filepath.Join(t.TempDir(), "acp-mock")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
+	build.Dir = "../.."
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=")
+	if out, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build the mock agent: %v\n%s", buildErr, out)
+	}
+	e, vms := kvmScheduler(t, func(cfg *Config) {
 		// Claude Code's profile, so the session is set up as one of its
 		// sessions is, with the mock as its adapter.
 		cfg.Harnesses = map[string]HarnessSpec{
@@ -115,6 +128,39 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 	}
 	t.Logf("launch to the end of the task's turn: %s; the session then holds %s bytes", launched.Round(time.Millisecond), strings.TrimSpace(memory))
 	return e, run, cid
+}
+
+// TestKVMTerminalTmpWorksForEveryUser opens the member's environment
+// terminal in a real VM and has two unprivileged users other than the
+// terminal's own create a file in /tmp, write it and set its times, as apt's
+// _apt user does with the signatures it checks.
+func TestKVMTerminalTmpWorksForEveryUser(t *testing.T) {
+	e, vms := kvmScheduler(t, nil)
+	// ExecAttached runs through the coordination CLI in the guest.
+	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	terminal, err := e.sched.EnsureTerminal(ctx, e.member.ID)
+	if err != nil {
+		t.Fatalf("EnsureTerminal: %v", err)
+	}
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), time.Minute)
+		defer ccancel()
+		_ = vms.Destroy(cctx, runtime.ID(terminal.ContainerID))
+	})
+	for _, user := range []string{"42:65534", "65534:65534"} {
+		var out, errOut strings.Builder
+		code, err := vms.ExecAttached(ctx, runtime.ID(terminal.ContainerID), runtime.AttachedExec{
+			Argv:       []string{"/bin/sh", "-c", `f=$(mktemp /tmp/apt.sig.XXXXXX) && echo signed > "$f" && touch "$f" && cat "$f" && rm "$f"`},
+			User:       user,
+			WorkingDir: "/",
+			Stdout:     &out, Stderr: &errOut,
+		})
+		if err != nil || code != 0 || out.String() != "signed\n" {
+			t.Errorf("user %s in /tmp: %d %q %q %v", user, code, out.String(), errOut.String(), err)
+		}
+	}
 }
 
 // TestKVMEnhancedAgentKilledMidSessionRestarts kills the agent of a live

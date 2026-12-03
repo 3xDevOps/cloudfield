@@ -372,11 +372,11 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	} else if !errors.As(diffErr, &unchanged) || unchanged.ExitCode() != 1 {
 		return "", diffErr
 	}
-	// The committer is Aether - this commit is the server's act - while the
+	// The committer is Cloudfield - this commit is the server's act - while the
 	// author is the member the run belongs to, so the branch credits a
-	// person. A run whose owner cannot be resolved keeps Aether as both.
+	// person. A run whose owner cannot be resolved keeps Cloudfield as both.
 	args := []string{
-		"-c", "user.name=Aether", "-c", "user.email=aether@localhost",
+		"-c", "user.name=Cloudfield", "-c", "user.email=aether@localhost",
 		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
 	}
 	if len(signingKey) > 0 {

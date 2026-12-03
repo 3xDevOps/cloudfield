@@ -37,9 +37,9 @@ func mustRegisterDevice(t *testing.T, db *DB, member domain.MemberID, subject, k
 		Credential: key, Label: "laptop", Status: domain.DeviceApproved})
 }
 
-func TestHostMigrationFromV125(t *testing.T) {
+func TestHostMigrationFromV126(t *testing.T) {
 	t.Parallel()
-	const previous = 125
+	const previous = 126
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, previous)
 	if _, err := raw.Exec(`
