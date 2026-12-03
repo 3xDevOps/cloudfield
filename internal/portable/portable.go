@@ -147,7 +147,10 @@ func (f *File) Leave(item, reason string) {
 	f.LeftOut = append(f.LeftOut, LeftOut{Item: item, Reason: reason})
 }
 
-const secretReason = "secret detected at "
+const (
+	secretReason = "secret detected at "
+	allowMarker  = "gitleaks:allow"
+)
 
 // Secret reports whether the scanner left l out.
 func (l LeftOut) Secret() bool { return strings.HasPrefix(l.Reason, secretReason) }
@@ -162,8 +165,13 @@ func (f *File) clean(item, reason string) bool {
 }
 
 // Secret is why the scanner leaves text out, empty when it finds nothing.
-// It scans without a path, since gitleaks skips whole paths when given one.
+// It scans without a path, since gitleaks skips whole paths when given one,
+// and without the text's own gitleaks:allow markers, which would make
+// gitleaks skip the line they are on.
 func Secret(text string) string {
+	for strings.Contains(text, allowMarker) {
+		text = strings.ReplaceAll(text, allowMarker, "")
+	}
 	hits := secretscan.Scan("", []byte(text))
 	if len(hits) == 0 {
 		return ""

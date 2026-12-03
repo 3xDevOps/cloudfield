@@ -50,9 +50,10 @@ func homeFailure(err error) error {
 // is never followed, and a file the home refuses, that is too large or
 // binary, or in which the scanner finds something is left out by label.
 func (s *Server) exportAgentFiles(ctx context.Context, member domain.MemberID, f *portable.File, files, memory bool) error {
+	w := &slotWalk{s: s, member: member, f: f}
 	for _, slot := range portable.Slots {
 		if slot.Memory && memory || !slot.Memory && files {
-			if err := s.walkSlot(ctx, member, f, slot, "", strings.Split(slot.Pattern, "/")); err != nil {
+			if err := w.walk(ctx, slot, "", strings.Split(slot.Pattern, "/")); err != nil {
 				return err
 			}
 		}
@@ -60,48 +61,93 @@ func (s *Server) exportAgentFiles(ctx context.Context, member domain.MemberID, f
 	return nil
 }
 
-func (s *Server) walkSlot(ctx context.Context, member domain.MemberID, f *portable.File, slot portable.Slot, rel string, rest []string) error {
+// slotWalk reads slot files into f, holding at most what one export file
+// can: it stops with an error past MaxFileItems entries or MaxBytes of
+// content, before reading more.
+type slotWalk struct {
+	s      *Server
+	member domain.MemberID
+	f      *portable.File
+	bytes  int64
+}
+
+func (w *slotWalk) over(size int64) error {
+	if len(w.f.Files)+len(w.f.LeftOut) >= portable.MaxFileItems {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: more than %d agent files match the allow list", protocol.MethodMemberExport, portable.MaxFileItems)}
+	}
+	if w.bytes+size > portable.MaxBytes {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: the agent files are over the %d-byte limit of an export file; export without --agent-files or --agent-memory", protocol.MethodMemberExport, portable.MaxBytes)}
+	}
+	return nil
+}
+
+// refused is why the home refused a file, naming no path.
+func refused(err error) string {
+	if errors.Is(err, memberhome.ErrConfigDenied) {
+		return "refused: only regular files and folders are read, and symlinks or hard links are never followed"
+	}
+	return "could not be read"
+}
+
+func (w *slotWalk) walk(ctx context.Context, slot portable.Slot, rel string, rest []string) error {
 	root := agentRoot(slot.Agent)
-	entries, err := s.cfg.Homes.HomeTree(ctx, member, path.Join(root, rel))
+	entries, err := w.s.cfg.Homes.HomeTree(ctx, w.member, path.Join(root, rel))
 	var refusal *memberhome.HomeError
 	switch {
 	case errors.Is(err, memberhome.ErrConfigNotFound):
 		return nil
 	case errors.As(err, &refusal):
-		f.Leave(portable.Label(slot.Agent, cmp.Or(rel, ".")), refusal.Reason)
+		w.f.Leave(portable.Label(slot.Agent, cmp.Or(rel, ".")), refused(err))
 		return nil
 	case err != nil:
 		return homeFailure(err)
 	}
 	for _, e := range entries {
-		if !portable.MatchName(rest[0], e.Name) {
+		if !portable.MatchName(rest[0], e.Name) || e.Kind == "dir" && len(rest) == 1 || e.Kind == "file" && len(rest) > 1 {
 			continue
 		}
 		name := path.Join(rel, e.Name)
-		switch {
-		case e.Kind == "link":
-			f.Leave(portable.Label(slot.Agent, name), "symlink, not followed")
-		case e.Kind == "dir" && len(rest) > 1:
-			if err := s.walkSlot(ctx, member, f, slot, name, rest[1:]); err != nil {
+		if e.Kind == "dir" {
+			if err := w.walk(ctx, slot, name, rest[1:]); err != nil {
 				return err
 			}
-		case e.Kind != "file" || len(rest) > 1:
-		case len(f.Files)+len(f.LeftOut) >= portable.MaxFileItems:
-			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("%s: more than %d agent files match the allow list", protocol.MethodMemberExport, portable.MaxFileItems)}
-		case e.Size > portable.MaxAgentFileBytes:
-			f.Leave(portable.Label(slot.Agent, name), "over the 256 KiB limit")
-		default:
-			content, err := s.cfg.Homes.HomeDownload(member, path.Join(root, name))
-			switch {
-			case errors.As(err, &refusal):
-				f.Leave(portable.Label(slot.Agent, name), refusal.Reason)
-			case err != nil:
-				return homeFailure(err)
-			case len(content) > portable.MaxAgentFileBytes:
-				f.Leave(portable.Label(slot.Agent, name), "over the 256 KiB limit")
-			default:
-				f.AddAgentFile(slot.Agent, name, content)
+			continue
+		}
+		var size int64
+		if e.Kind == "file" && e.Size <= portable.MaxAgentFileBytes {
+			size = e.Size
+		}
+		if err := w.over(size); err != nil {
+			return err
+		}
+		label := portable.Label(slot.Agent, name)
+		if e.Kind == "link" {
+			w.f.Leave(label, "symlink, not followed")
+			continue
+		}
+		if size != e.Size {
+			w.f.Leave(label, "over the 256 KiB limit")
+			continue
+		}
+		content, err := w.s.cfg.Homes.HomeDownload(w.member, path.Join(root, name))
+		if err == nil && len(content) > portable.MaxAgentFileBytes {
+			err = memberhome.ErrConfigTooLarge
+		}
+		if err == nil {
+			if overErr := w.over(int64(len(content))); overErr != nil {
+				return overErr
 			}
+		}
+		switch {
+		case errors.Is(err, memberhome.ErrConfigTooLarge):
+			w.f.Leave(label, "over the 256 KiB limit")
+		case errors.As(err, &refusal):
+			w.f.Leave(label, refused(err))
+		case err != nil:
+			return homeFailure(err)
+		default:
+			w.bytes += int64(len(content))
+			w.f.AddAgentFile(slot.Agent, name, content)
 		}
 	}
 	return nil
@@ -143,7 +189,7 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 			case !p.Overwrite:
 				it.Outcome, it.Reason = protocol.ImportLeave, "a different file is already there; --overwrite replaces it"
 			default:
-				it.Outcome, it.Replace = protocol.ImportAdd, true
+				it.Outcome, it.Replaces = protocol.ImportAdd, portable.NewAgentFile(a.Agent, a.Path, have).SHA256
 			}
 		}
 		if it.Outcome == protocol.ImportAdd {
@@ -154,10 +200,12 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 	return items, contents
 }
 
-// writeFile writes one planned agent file through the home's own writer,
-// which follows no symlink and owns what it creates like the home.
+// writeFile writes one planned agent file through the home's editor
+// writer, which follows no symlink, owns what it creates like the home,
+// creates only where nothing is and replaces only the content the preview
+// showed.
 func (s *Server) writeFile(member domain.MemberID, it *protocol.MemberImportItem, content []byte) {
-	if err := s.cfg.Homes.HomeUpload(member, it.Path, content, it.Replace); err != nil {
+	if _, err := s.cfg.Homes.HomeWrite(member, it.Path, content, it.Replaces); err != nil {
 		it.Outcome, it.Reason = protocol.ImportLeave, rpcError(homeFailure(err)).Message
 	}
 }

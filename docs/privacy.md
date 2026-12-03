@@ -608,7 +608,8 @@ wrote yourself in a workspace you still reach: the workspace's name, the
 note's kind, text, cited files and scope, and whether you pinned it for
 yourself. It holds no ids, member names, sessions or commits, and never a
 note another member wrote, even one you pinned. A preference for a workspace
-you no longer reach is left out. Every text is scanned with gitleaks first;
+you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
+`gitleaks:allow` marker in it;
 an item it flags is left out and listed under `left_out` with the rule and
 line:col it matched, never its text. `--only preferences` or `--only notes`
 narrows the file; give a teammate only what they may read. `--dry-run`
@@ -687,9 +688,13 @@ an emoji), other default-ignorables, U+2028, U+2029 and U+2800.
   never through a symlink; a new file gets mode 0644 and the home's owner.
   The preview lists where, the size, and `would write` or `would replace`.
   The same content already there is skipped; different content is left
-  out unless `--overwrite`. Your agent loads these files into every later
-  session as your own instructions, and agent memory can be another
-  person's agent's notes: read them in the export file before you import.
+  out unless `--overwrite`, and a file that changes between the preview
+  and the write is not replaced. Claude Code loads `CLAUDE.md` and
+  `MEMORY.md` into every session and the other files when they apply, and
+  a skill or command can run shell commands when it is used
+  ([Claude Code: skills](https://code.claude.com/docs/en/skills)). Import
+  runs nothing, but agent memory can be another person's agent's notes:
+  read the files in the export file before you import.
 - Every text is scanned with gitleaks again, with the workspace name,
   kind and scope the reply would show, and a preference's text once more
   with invisible characters removed, before any other check; an item it

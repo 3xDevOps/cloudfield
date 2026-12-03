@@ -88,7 +88,8 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 func TestExportListsAgentFiles(t *testing.T) {
 	reply := &fakeReply{result: protocol.MemberExportResult{Size: 900, Sections: []string{portable.SectionFiles},
 		Files: []protocol.MemberExportFile{{Label: "claude:CLAUDE.md", Size: 22}, {Label: "claude:projects/-workspace/memory/MEMORY.md", Size: 21, Memory: true}},
-		Scan:  portable.Scan{Scanner: "gitleaks", Version: "8.30.1"}, NeverIncluded: portable.NeverIncludedWithAgentMemory}}
+		Scan:  portable.Scan{Scanner: "gitleaks", Version: "8.30.1"}, NeverIncluded: portable.NeverIncludedWithAgentMemory,
+		LeftOut: []portable.LeftOut{{Item: "claude:commands/re\u202eview.md", Reason: "symlink, not followed"}}}}
 	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberExport: reply})
 	out, err := captureStdout(t, func() error {
 		return runExport([]string{"--agent-files", "--agent-memory", "--dry-run", "--out", "x.json"})
@@ -96,6 +97,7 @@ func TestExportListsAgentFiles(t *testing.T) {
 	want := "agent file           claude:CLAUDE.md (22 bytes)\n" +
 		"agent memory         claude:projects/-workspace/memory/MEMORY.md (21 bytes)\n" +
 		"Agent memory can quote repositories and teammates; read the file before you hand it to anyone.\n" +
+		"left out             claude:commands/re\\u202eview.md: symlink, not followed\n" +
 		"never included       agent logins, tokens, signing keys, workspace secrets\n" +
 		"secret scan          gitleaks 8.30.1: 0 items left out\n" +
 		"would write x.json (900 bytes); --dry-run wrote nothing\n"

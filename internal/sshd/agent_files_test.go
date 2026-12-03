@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,6 +97,17 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "rules"), filepath.Join(home, ".claude/rules")); err != nil {
 		t.Fatal(err)
 	}
+	// Names the scanner flags: a linked skill folder and a hard link.
+	if err := os.MkdirAll(filepath.Join(home, ".claude/skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, ".claude/skills/token="+agentFileSecret)); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, home, ".claude/agents/one.md", "One agent.")
+	if err := os.Link(filepath.Join(home, ".claude/agents/one.md"), filepath.Join(home, ".claude/commands/token="+agentFileSecret+".md")); err != nil {
+		t.Fatal(err)
+	}
 
 	var plain, files, mem, dry protocol.MemberExportResult
 	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{}, &plain)
@@ -112,7 +124,9 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 		left[l.Item] = l.Reason
 	}
 	if left["claude:commands/escape.md"] != "symlink, not followed" || left["claude:rules"] != "symlink, not followed" ||
-		left["claude:agents/big.md"] != "over the 256 KiB limit" || !strings.HasPrefix(left["claude:commands/leak.md"], "secret detected at ") {
+		left["claude:agents/big.md"] != "over the 256 KiB limit" || !strings.HasPrefix(left["claude:commands/leak.md"], "secret detected at ") ||
+		!strings.HasPrefix(left["claude:agents/one.md"], "refused: ") || !strings.HasPrefix(left["claude:commands/*.md"], "refused: ") ||
+		left["claude: a path the secret scanner flags"] != "symlink, not followed" {
 		t.Fatalf("left out = %q", left)
 	}
 	raw, err := json.Marshal(files)
@@ -194,8 +208,18 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 		t.Fatalf("import over an existing file = %q", got)
 	}
 	res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content, AgentFiles: true, Overwrite: true})
-	if !res.Items[0].Replace || read(".claude/CLAUDE.md") != "Prefer small commits.\n" {
+	if res.Items[0].Replaces == "" || read(".claude/CLAUDE.md") != "Prefer small commits.\n" {
 		t.Fatalf("import with --overwrite = %+v", res.Items[0])
+	}
+
+	writeAt(t, home, ".claude/CLAUDE.md", "Bob's own.\n")
+	replace := protocol.MemberImportParams{Content: exported.Content, AgentFiles: true, Overwrite: true, DryRun: true}
+	var shown protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, replace, &shown)
+	writeAt(t, home, ".claude/CLAUDE.md", "Bob's newer.\n")
+	replace.DryRun, replace.Plan = false, shown.Plan
+	if err := bobC.Call(protocol.MethodMemberImport, replace, nil); rpcCode(err) != protocol.CodeConflict || read(".claude/CLAUDE.md") != "Bob's newer.\n" {
+		t.Fatalf("--overwrite of a file edited after the preview = %v", err)
 	}
 
 	p := protocol.MemberImportParams{Content: exported.Content, AgentMemory: true, DryRun: true}
@@ -256,6 +280,22 @@ func TestMemberImportRefusesFilesOffTheAllowList(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Fatalf("a refused import wrote into the home: %v, %v", entries, err)
+	}
+}
+
+// The export stops reading once the files it holds would pass the size of
+// an export file, dry run included, rather than hold them all first.
+func TestMemberExportAgentFilesStopAtTheFileLimit(t *testing.T) {
+	t.Parallel()
+	e, homes := agentFilesEnv(t)
+	aliceC, alice := memberIn(t, e, "Alice", e.ws.ID)
+	home := homeOf(t, homes, alice.ID)
+	for i := range portable.MaxBytes/portable.MaxAgentFileBytes + 1 {
+		writeAt(t, home, fmt.Sprintf(".claude/commands/c%02d.md", i), strings.Repeat("a", portable.MaxAgentFileBytes))
+	}
+	err := aliceC.Call(protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true, DryRun: true}, nil)
+	if rpcCode(err) != protocol.CodeInvalidParams || !strings.Contains(err.Error(), "the agent files are over the 4194304-byte limit of an export file") {
+		t.Fatalf("export over the limit = %v", err)
 	}
 }
 

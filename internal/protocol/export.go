@@ -81,7 +81,8 @@ const (
 // workspace on this server, after any mapping. ID is the preference or
 // note added, or the one it duplicates. For an agent file, Path is where
 // in the home it is written, Size and SHA256 are its content's, Memory
-// marks agent memory and Replace a different file it replaces.
+// marks agent memory and Replaces is the SHA-256 of a different file it
+// replaces, which must still be there when it is written.
 type MemberImportItem struct {
 	Item        string   `json:"item"`
 	Text        string   `json:"text,omitempty"`
@@ -96,7 +97,7 @@ type MemberImportItem struct {
 	Size        int      `json:"size,omitempty"`
 	SHA256      string   `json:"sha256,omitempty"`
 	Memory      bool     `json:"memory,omitempty"`
-	Replace     bool     `json:"replace,omitempty"`
+	Replaces    string   `json:"replaces_sha256,omitempty"`
 	Outcome     string   `json:"outcome"`
 	Reason      string   `json:"reason,omitempty"`
 	ID          string   `json:"id,omitempty"`

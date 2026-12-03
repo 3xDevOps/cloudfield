@@ -101,13 +101,17 @@ func plainName(name string) bool {
 	return true
 }
 
-// Label names a file in left_out and in the output: agent:path, or the
-// slot's pattern when the scanner flags the path itself.
+// Label names a file or folder in left_out and in the output: agent:path,
+// or, when the scanner flags the path itself, the slot's pattern or no
+// path at all.
 func Label(agent, path string) string {
-	if s, ok := SlotOf(agent, path); ok && Secret(path) != "" {
+	switch s, ok := SlotOf(agent, path); {
+	case Secret(path) == "":
+		return agent + ":" + path
+	case ok:
 		return agent + ":" + s.Pattern
 	}
-	return agent + ":" + path
+	return agent + ": a path the secret scanner flags"
 }
 
 // NewAgentFile is content as a file entry.

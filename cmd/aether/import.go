@@ -99,6 +99,9 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	if err := c.Call(protocol.MethodMemberImport, p, &preview); err != nil {
 		return err
 	}
+	if (p.AgentFiles || p.AgentMemory) && slices.Contains(preview.LeftAlone, portable.SectionFiles) {
+		return errors.New("the server does not read agent files; the server is older than this CLI, and an admin updates it with cloudfield server update; nothing was imported")
+	}
 	shown, adds := renderImport(preview, true)
 	shown = fmt.Sprintf("from: exported %s, format %d, sha256 %s\n", preview.ExportedAt.Format(time.DateOnly), preview.Version, preview.SHA256) + shown
 	if adds == 0 || dryRun {
@@ -167,7 +170,7 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 			switch {
 			case it.Path != "":
 				files, memory = true, memory || it.Memory
-				status = map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replace}]
+				status = map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replaces != ""}]
 			case note && it.PinnedForMe && preview:
 				status, text = status+" to "+it.Workspace, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
@@ -187,7 +190,7 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
 	}
 	if files && preview {
-		b.WriteString("Your agent loads these files into every later session as your own instructions; read them in the export file first.\n")
+		b.WriteString("CLAUDE.md, AGENTS.md and MEMORY.md load into every later session as your own instructions; the other files load when they apply, and a skill or command can run shell commands then. Read them in the export file first.\n")
 	}
 	if memory && preview {
 		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in every later session.\n")

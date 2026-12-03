@@ -101,12 +101,34 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	}
 }
 
+// Against a server that does not read agent files, an import that asks for
+// them stops after the preview and writes nothing, even with --yes.
+func TestImportAgentFilesRefusedByAnOlderServer(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "x.json")
+	if err := os.WriteFile(file, []byte(`{"format":"cloudfield-export","version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls []bool
+	reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+		var p protocol.MemberImportParams
+		_ = json.Unmarshal(raw, &p)
+		calls = append(calls, p.DryRun)
+		return protocol.MemberImportResult{Plan: "plan-1", Version: 1, LeftAlone: []string{"files"},
+			Items: []protocol.MemberImportItem{{Item: "preference 1", Text: "Use British spelling in docs", Enabled: true, Outcome: protocol.ImportAdd}}}
+	}}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+	if _, err := captureStdout(t, func() error { return runImport([]string{file, "--agent-files", "--yes"}) }); err == nil ||
+		!strings.Contains(err.Error(), "the server is older than this CLI") || len(calls) != 1 || !calls[0] {
+		t.Fatalf("import against an older server = %v, calls %v", err, calls)
+	}
+}
+
 // The preview names each agent file by where it would be written and its
 // size, says which would replace a file, and says what an agent does with
 // agent files and agent memory.
 func TestImportPreviewShowsAgentFiles(t *testing.T) {
 	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{
-		{Item: "file 1", Path: ".claude/CLAUDE.md", Size: 22, Outcome: protocol.ImportAdd, Replace: true},
+		{Item: "file 1", Path: ".claude/CLAUDE.md", Size: 22, Outcome: protocol.ImportAdd, Replaces: "ab12"},
 		{Item: "file 2", Path: ".claude/commands/re\u202eview.md", Size: 40, Outcome: protocol.ImportAdd},
 		{Item: "file 3", Path: ".claude/projects/-workspace/memory/MEMORY.md", Size: 21, Memory: true, Outcome: protocol.ImportAdd},
 		{Item: "file 4", Path: ".codex/AGENTS.md", Size: 15, Outcome: protocol.ImportSkip, Reason: "already there"},
@@ -116,7 +138,7 @@ func TestImportPreviewShowsAgentFiles(t *testing.T) {
 		"file 2         would write                        ~/.claude/commands/re\\u202eview.md (40 bytes)\n" +
 		"file 3         would write                        ~/.claude/projects/-workspace/memory/MEMORY.md (21 bytes), agent memory\n" +
 		"file 4         would skip: already there          ~/.codex/AGENTS.md (15 bytes)\n" +
-		"Your agent loads these files into every later session as your own instructions; read them in the export file first.\n" +
+		"CLAUDE.md, AGENTS.md and MEMORY.md load into every later session as your own instructions; the other files load when they apply, and a skill or command can run shell commands then. Read them in the export file first.\n" +
 		"Agent memory is notes an agent wrote, perhaps another person's agent; yours will follow them in every later session.\n"
 	if out != want || adds != 3 {
 		t.Fatalf("preview =\n%s\nwant\n%s", out, want)

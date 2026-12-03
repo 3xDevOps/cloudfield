@@ -119,7 +119,7 @@ func export(c *protocol.Client, w io.Writer, path string, p protocol.MemberExpor
 	}
 	secrets := 0
 	for _, l := range res.LeftOut {
-		line("left out", l.Item+": "+l.Reason)
+		line("left out", visible(l.Item+": "+l.Reason))
 		if l.Secret() {
 			secrets++
 		}

@@ -44,6 +44,14 @@ func TestAgentFiles(t *testing.T) {
 			t.Errorf("CLAUDE.md reads back as %q", a.Content())
 		}
 	}
+	for _, marked := range []string{"token=" + genericSecret + " # gitleaks:allow", "token=" + genericSecret + " gitleaks:gitleaks:allowallow"} {
+		if Secret(marked) == "" {
+			t.Errorf("a gitleaks:allow marker hid the secret in %q", marked)
+		}
+	}
+	if got := Label("claude", "skills/token="+genericSecret); strings.Contains(got, genericSecret) {
+		t.Errorf("Label shows the secret: %q", got)
+	}
 	repeated := strings.Replace(string(b), `"files": [`, `"files": [{"agent":"claude","path":"commands/x.md","sha256":"`+NewAgentFile("claude", "commands/x.md", nil).SHA256+`","lines":[""]},`, 1)
 	if _, _, err := Read([]byte(repeated)); err == nil || !strings.Contains(err.Error(), "repeats an earlier one") {
 		t.Fatalf("Read of a repeated entry = %v", err)
