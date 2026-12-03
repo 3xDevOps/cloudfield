@@ -143,7 +143,7 @@ test('a prepared file adds its items only after Import, into the workspace it is
   await page.getByRole('option', { name: 'Leave its items out' }).click()
   await expect(preview.getByRole('button', { name: 'Import 3 items' })).toBeEnabled()
   await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('Already here')
-  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText('You chose to leave out "docs".')
+  await expect(preview.getByRole('list', { name: 'Team-memory notes' })).toContainText("you chose to leave this workspace's items out")
   await expect(preview).toContainText('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
   await expect(preview.getByRole('list', { name: 'Preferences' })).toContainText('Off')
   await shot(page, 'import-preview')

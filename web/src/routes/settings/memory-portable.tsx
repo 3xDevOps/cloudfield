@@ -57,26 +57,6 @@ function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
-/** Each item's own workspace name in the file, keyed as the server names the item ("preference 3"); the server's reply names the workspace after mapping. */
-function fileWorkspaces(b64: string): Map<string, string> {
-  const names = new Map<string, string>()
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(decodeBase64(b64)))
-  } catch {
-    return names
-  }
-  for (const [key, noun] of [['preferences', 'preference'], ['notes', 'note']] as const) {
-    const list = (parsed as Record<string, unknown> | null)?.[key]
-    if (!Array.isArray(list)) continue
-    list.forEach((entry: unknown, i) => {
-      const name = (entry as { workspace?: unknown } | null)?.workspace
-      if (typeof name === 'string' && name) names.set(`${noun} ${i + 1}`, name)
-    })
-  }
-  return names
-}
-
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   if (!crypto.subtle) throw new Error('this page is not a secure context, so the browser cannot check the file’s SHA-256; open the dashboard over https or on localhost. Nothing was saved')
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -292,11 +272,10 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
 export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const { options, named } = useWorkspaceOptions()
   const [content, setContent] = useState<string | null>(null)
-  const [origins, setOrigins] = useState<ReadonlyMap<string, string>>(new Map())
   const [unmatched, setUnmatched] = useState<string[] | null>(null)
   const [mapping, setMapping] = useState<ReadonlyMap<string, string>>(new Map())
   const [attempt, setAttempt] = useState(0)
-  const [preview, setPreview] = useState<{ asked: Record<string, string>; attempt: number; result: MemberImportResult } | null>(null)
+  const [preview, setPreview] = useState<{ asked: object; attempt: number; result: MemberImportResult } | null>(null)
   const [done, setDone] = useState<MemberImportResult | null>(null)
   const [pinned, setPinned] = useState<ReadonlyMap<string, 'pending' | 'done'>>(new Map())
   const [error, setError] = useState<{ text: string; stale?: boolean; again?: boolean } | null>(null)
@@ -311,27 +290,28 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
       return
     }
     let live = true
-    readFileBase64(file).then((b64) => {
-      if (!live) return
-      setOrigins(fileWorkspaces(b64))
-      setContent(b64)
-    }, (err: unknown) => live && setError({ text: errorSentence(err) }))
+    readFileBase64(file).then((b64) => live && setContent(b64), (err: unknown) => live && setError({ text: errorSentence(err) }))
     return () => {
       live = false
     }
   }, [file, fileName])
 
-  const workspacesParam = useMemo(() => Object.fromEntries([...mapping].filter(([, to]) => to !== leaveOut)), [mapping])
+  // The preview and the write send the same choices; the plan digest covers both.
+  const choices = useMemo(() => {
+    const leave = [...mapping].filter(([, to]) => to === leaveOut).map(([name]) => name)
+    return { workspaces: Object.fromEntries([...mapping].filter(([, to]) => to !== leaveOut)), ...(leave.length > 0 && { leave_out: leave }) }
+  }, [mapping])
   useEffect(() => {
     if (content === null || done) return
     let live = true
     setError(null)
-    client.memberImport({ content_base64: content, workspaces: workspacesParam, dry_run: true }).then(
+    client.memberImport({ content_base64: content, ...choices, dry_run: true }).then(
       (result) => {
         if (!live) return
-        setPreview({ asked: workspacesParam, attempt, result })
-        // An item the scanner flagged comes back without its workspace, which then stays unshown.
-        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && origins.has(it.item)).map((it) => origins.get(it.item)!)
+        setPreview({ asked: choices, attempt, result })
+        // A select maps the name the server reads, which an unresolved item reports, except an id mapped earlier and no longer reached.
+        const ids = new Set(Object.values(choices.workspaces))
+        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace)).map((it) => it.workspace!)
         setUnmatched((current) => [...new Set([...(current ?? []), ...missed])])
       },
       // A busy server or a lost connection may answer a second try; a refused file will not.
@@ -340,14 +320,14 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return () => {
       live = false
     }
-  }, [client, content, origins, workspacesParam, done, attempt])
+  }, [client, content, choices, done, attempt])
 
   const run = async () => {
     if (content === null || !preview) return
     setBusy(true)
     setError(null)
     try {
-      setDone(await client.memberImport({ content_base64: content, workspaces: workspacesParam, plan: preview.result.plan }))
+      setDone(await client.memberImport({ content_base64: content, ...choices, plan: preview.result.plan }))
       setContent(null)
       onImported()
     } catch (err) {
@@ -375,19 +355,15 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   }
 
   const shown = done ?? preview?.result
-  const fresh = preview !== null && preview.asked === workspacesParam && preview.attempt === attempt && !error?.stale
+  const fresh = preview !== null && preview.asked === choices && preview.attempt === attempt && !error?.stale
   const items = useMemo(() => preview?.result.items ?? [], [preview])
   const adds = items.filter((it) => it.outcome === 'add').length
   const unchosen = (unmatched ?? []).filter((name) => !mapping.has(name))
   const choice = (it: MemberImportItem): Choice => {
-    const origin = origins.get(it.item)
-    // An item the scanner flagged comes back without its workspace; its name from the file stays unshown.
-    if (origin === undefined || !it.workspace) return undefined
-    if (mapping.get(origin) === leaveOut) return 'chosen'
-    return !done && it.outcome === 'leave' && !it.workspace_id && unchosen.includes(origin) ? 'waiting' : undefined
+    if (it.outcome !== 'leave' || !it.workspace || it.workspace_id) return undefined
+    if (mapping.get(it.workspace) === leaveOut) return 'chosen'
+    return !done && unchosen.includes(it.workspace) ? 'waiting' : undefined
   }
-  // Leaving a name out sends no mapping for it, so the server matches it by name; once it matches, its items would be written.
-  const overruled = fresh ? [...new Set(items.filter((it) => it.outcome === 'add' && choice(it) === 'chosen').map((it) => origins.get(it.item)!))] : []
   const refused = error !== null && !preview && !done
   const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
   const groups = useMemo(() => {
@@ -455,7 +431,6 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
                     it={it}
                     done={done !== null}
                     choice={choice(it)}
-                    origin={origins.get(it.item)}
                     pinned={pinned.get(it.item)}
                     onPin={() => void pin(it)}
                   />
@@ -486,11 +461,6 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             {error.text}
           </Callout>
         )}
-        {!done && overruled.length > 0 && (
-          <Callout tone="failed" role="alert">
-            {overruled.map((name) => `"${visible(name)}"`).join(', ')} now {overruled.length === 1 ? 'matches a workspace' : 'match workspaces'} you reach, so this preview adds {overruled.length === 1 ? 'its' : 'their'} items although you chose to leave them out. This dialog leaves out only a name that matches no workspace: choose a workspace for {overruled.length === 1 ? 'it' : 'each'}, or Cancel.
-          </Callout>
-        )}
         {!done && !refused && unchosen.length > 0 && (
           <p className="text-ui-sm text-muted">
             {unchosen.length === 1 ? `Choose a workspace for "${visible(unchosen[0]!)}" to import its items.` : `Choose a workspace for ${unchosen.length} names under Workspaces in the file to import their items.`}
@@ -502,7 +472,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           ) : (
             <>
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-              <Button disabled={busy || adds === 0 || content === null || !fresh || overruled.length > 0} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Import' : `Import ${counted(adds, 'item')}`}</Button>
+              <Button disabled={busy || adds === 0 || content === null || !fresh} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Import' : `Import ${counted(adds, 'item')}`}</Button>
             </>
           )}
         </DialogFooter>
@@ -511,11 +481,10 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   )
 }
 
-function ImportRow({ it, done, choice, origin, pinned, onPin }: {
+function ImportRow({ it, done, choice, pinned, onPin }: {
   it: MemberImportItem
   done: boolean
   choice: Choice
-  origin: string | undefined
   pinned: 'pending' | 'done' | undefined
   onPin: () => void
 }) {
@@ -524,7 +493,7 @@ function ImportRow({ it, done, choice, origin, pinned, onPin }: {
     ? ''
     : choice === 'waiting'
       ? 'Choose it under Workspaces in the file.'
-      : choice === 'chosen' && it.outcome === 'leave' ? `You chose to leave out "${visible(origin ?? '')}".` : it.reason && visible(it.reason)
+      : it.reason && visible(it.reason)
   return (
     <InsetListItem className="flex-wrap items-start">
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">

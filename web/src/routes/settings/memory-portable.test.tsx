@@ -128,18 +128,11 @@ describe('export', () => {
 })
 
 describe('import', () => {
-  /** Picks a file whose items carry these workspace names, in order; the server's reply names each item's place in it. */
-  async function pick(memberImport: ReturnType<typeof vi.fn>, names: { preferences?: string[]; notes?: string[] } = {}, onImported = vi.fn()) {
-    const text = JSON.stringify({
-      format: 'cloudfield-export',
-      version: 1,
-      preferences: (names.preferences ?? []).map((workspace) => ({ text: 'p', enabled: true, workspace })),
-      notes: (names.notes ?? []).map((workspace) => ({ workspace, kind: 'convention', text: 'n', files: [], scope: 'workspace', pinned_for_me: false })),
-    })
+  async function pick(memberImport: ReturnType<typeof vi.fn>, onImported = vi.fn()) {
     const client = fakeApi({ memberImport: memberImport as never, memoryPin: vi.fn(async () => ({ item: {} as never })) })
     render(<PortableSection client={client} onImported={onImported} />)
-    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([text], 'cloudfield-export-2026-12-01.json', { type: 'application/json' }))
-    return { client, content: Buffer.from(text).toString('base64'), dialog: await screen.findByRole('dialog', { name: 'Import' }) }
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([file], 'cloudfield-export-2026-12-01.json', { type: 'application/json' }))
+    return { client, dialog: await screen.findByRole('dialog', { name: 'Import' }) }
   }
 
   it('previews every item, maps a workspace two of yours share a name with, and writes only on Import', async () => {
@@ -157,9 +150,9 @@ describe('import', () => {
       ], mapped ? 'plan-mapped' : 'plan-1')
     })
     const onImported = vi.fn()
-    const { client, content, dialog } = await pick(memberImport, { preferences: ['', '', ''], notes: ['api'] }, onImported)
+    const { client, dialog } = await pick(memberImport, onImported)
     await within(dialog).findByText('Use bun in web/')
-    expect(memberImport).toHaveBeenCalledWith({ content_base64: content, workspaces: {}, dry_run: true })
+    expect(memberImport).toHaveBeenCalledWith({ content_base64: b64, workspaces: {}, dry_run: true })
     expect(dialog.textContent).toContain('From cloudfield-export-2026-12-01.json, exported 2026-12-01, format 1.')
     expect(dialog.textContent).toContain('Choose it under Workspaces in the file.')
     expect(dialog.textContent).not.toContain(ambiguous)
@@ -184,13 +177,13 @@ describe('import', () => {
     await userEvent.keyboard('{Escape}')
     await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: content, workspaces: { api: twin.id }, dry_run: true })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, dry_run: true })
     expect(dialog.textContent).toContain('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
     expect(memberImport.mock.calls.every(([p]) => p.dry_run)).toBe(true)
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: content, workspaces: { api: twin.id }, plan: 'plan-mapped' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, plan: 'plan-mapped' })
     expect(done.textContent).toContain('Added 1 preference and 1 note.')
     expect(onImported).toHaveBeenCalledOnce()
     await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
@@ -220,7 +213,7 @@ describe('import', () => {
   it('shows twenty rows a group and twenty names, left out first, with tallies over the whole file', async () => {
     const left = Array.from({ length: 45 }, (_, n) => item({ item: `preference ${n + 1}`, text: `Scoped ${n + 1}`, workspace: `w${n + 1}`, outcome: 'leave', reason: `no workspace named "w${n + 1}" that you reach` }))
     const memberImport = vi.fn(async () => preview([item({ item: 'preference 46', text: 'Brand new' }), ...left]))
-    const { dialog } = await pick(memberImport, { preferences: [...left.map((it) => it.workspace!), ''] })
+    const { dialog } = await pick(memberImport)
     const list = await within(dialog).findByRole('list', { name: 'Preferences' })
     expect(within(dialog).getByText('45 need a workspace, 1 new')).toBeDefined()
     expect(within(list).getAllByRole('listitem')).toHaveLength(21)
@@ -262,65 +255,48 @@ describe('import', () => {
         ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id })])
         : preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', outcome: 'leave', reason: 'no workspace named "docs-site" that you reach' })], 'plan-2')
     })
-    const { dialog } = await pick(memberImport, { preferences: [''], notes: ['docs-site'] })
+    const { dialog } = await pick(memberImport)
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 2 items' }))
     expect(within(dialog).queryByRole('combobox')).toBeNull()
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
     expect(await within(dialog).findByRole('combobox', { name: /"docs-site"/ })).toBeDefined()
   })
 
-  it('refuses to write the items of a name left out once a preview matches it', async () => {
-    const memberImport = vi.fn(async (p: { workspaces?: Record<string, string> }) => {
-      expect(p.workspaces).toEqual({})
-      const note = memberImport.mock.calls.length === 1
-        ? item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', outcome: 'leave', reason: 'no workspace named "docs" that you reach' })
-        : item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', workspace_id: otherWorkspace.id })
-      return preview([item({}), note])
-    })
-    const { dialog } = await pick(memberImport, { preferences: [''], notes: ['docs'] })
+  it('leaves a name out by sending it, the same on preview and write, and shows the server’s answer', async () => {
+    const chosen = 'you chose to leave this workspace\'s items out'
+    const memberImport = vi.fn(async (p: { leave_out?: string[]; dry_run?: boolean }) => preview([
+      item({}),
+      p.leave_out?.includes('docs')
+        ? item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', outcome: 'leave', reason: chosen })
+        : item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', outcome: 'leave', reason: 'no workspace named "docs" that you reach' }),
+    ], p.leave_out ? 'plan-left' : 'plan-1'))
+    const { dialog } = await pick(memberImport)
     const notes = await within(dialog).findByRole('list', { name: 'Team-memory notes' })
     expect(within(notes).getByRole('listitem').textContent).toMatch(/Choose it under Workspaces in the file\.Needs a workspace$/)
     await pickOption(within(dialog).getByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
-    await within(dialog).findByRole('button', { name: 'Import 2 items' })
-    expect(within(dialog).getByRole('alert').textContent).toBe('"docs" now matches a workspace you reach, so this preview adds its items although you chose to leave them out. This dialog leaves out only a name that matches no workspace: choose a workspace for it, or Cancel.')
-    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).hasAttribute('disabled')).toBe(true)
+    await waitFor(() => expect(within(notes).getByRole('listitem').textContent).toContain(`${chosen}Left out`))
+    expect(within(notes).getByRole('listitem').querySelector('svg')).toBeNull()
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, leave_out: ['docs'], dry_run: true })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
+    await screen.findByRole('dialog', { name: 'Imported' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, leave_out: ['docs'], plan: 'plan-left' })
   })
 
-  it('refuses to write the items of a name left out that a later preview resolves to a workspace another name is mapped to', async () => {
-    const x = { ...otherWorkspace, id: 'wsp_x', name: 'b' }
-    const y = { ...otherWorkspace, id: 'wsp_y', name: 'b', base_branch: 'release' }
-    useStore.setState({ workspaces: { [x.id]: x, [y.id]: y } })
-    let previews = 0
-    const memberImport = vi.fn(async (p: { workspaces?: Record<string, string>; dry_run?: boolean }) => {
-      if (!p.dry_run) throw conflict
-      previews++
-      const a = p.workspaces?.a === x.id
-        ? item({ item: 'note 1', text: 'From a', kind: 'convention', workspace: 'b', workspace_id: x.id })
-        : item({ item: 'note 1', text: 'From a', kind: 'convention', workspace: 'a', outcome: 'leave', reason: 'no workspace named "a" that you reach' })
-      // After the conflict, y is gone and the server resolves b, sent with no mapping, to x.
-      const b = previews >= 4
-        ? item({ item: 'note 2', text: 'From b', kind: 'convention', workspace: 'b', workspace_id: x.id })
-        : item({ item: 'note 2', text: 'From b', kind: 'convention', workspace: 'b', outcome: 'leave', reason: '2 workspaces you reach are named "b"' })
-      return preview([a, b], `plan-${previews}`)
-    })
-    const { dialog } = await pick(memberImport, { notes: ['a', 'b'] })
-    await pickOption(await within(dialog).findByRole('combobox', { name: /"a"/ }), /^b · main/)
-    await within(dialog).findByRole('button', { name: 'Import 1 item' })
-    await pickOption(within(dialog).getByRole('combobox', { name: /"b"/ }), 'Leave its items out')
-    await waitFor(() => expect(previews).toBe(3))
-    const notes = within(dialog).getByRole('list', { name: 'Team-memory notes' })
-    expect(within(notes).getAllByRole('listitem')[0]!.textContent).toMatch(/^From b.*You chose to leave out "b"\.Left out$/)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
-    await within(dialog).findByRole('button', { name: 'Import 2 items' })
-    expect(within(dialog).getAllByRole('alert').map((a) => a.textContent)).toContain('"b" now matches a workspace you reach, so this preview adds its items although you chose to leave them out. This dialog leaves out only a name that matches no workspace: choose a workspace for it, or Cancel.')
-    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).hasAttribute('disabled')).toBe(true)
-    expect(memberImport.mock.calls.filter(([p]) => !p.dry_run)).toHaveLength(1)
+  it('offers a select for the name the server reads', async () => {
+    const b = { ...otherWorkspace, id: 'wsp_b', name: 'b' }
+    useStore.setState({ workspaces: { [b.id]: b } })
+    const memberImport = vi.fn(async () => preview([
+      item({ item: 'note 1', text: 'one', kind: 'convention', workspace: 'zzz', outcome: 'leave', reason: 'no workspace named "zzz" that you reach' }),
+      item({ item: 'note 2', text: 'two', kind: 'convention', workspace: 'b', workspace_id: b.id }),
+    ]))
+    const { dialog } = await pick(memberImport)
+    expect(await within(dialog).findByRole('combobox', { name: /"zzz"/ })).toBeDefined()
+    expect(within(dialog).queryByRole('combobox', { name: /"b"/ })).toBeNull()
   })
 
   it('reads a workspace named like an object property as a name still to choose for', async () => {
     const memberImport = vi.fn(async () => preview(['constructor', '__proto__'].map((name, n) => item({ item: `note ${n + 1}`, text: `In ${name}`, kind: 'convention', workspace: name, outcome: 'leave', reason: `no workspace named "${name}" that you reach` }))))
-    const { dialog } = await pick(memberImport, { notes: ['constructor', '__proto__'] })
+    const { dialog } = await pick(memberImport)
     expect(await within(dialog).findByText('Choose a workspace for 2 names under Workspaces in the file to import their items.')).toBeDefined()
     expect(within(dialog).getAllByRole('combobox').map((c) => c.textContent)).toEqual(['Choose a workspace', 'Choose a workspace'])
     expect(within(dialog).queryByText(/^Nothing to import/)).toBeNull()
@@ -332,7 +308,7 @@ describe('import', () => {
     const memberImport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run
       ? preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'api', outcome: 'leave', reason: 'two workspaces' })])
       : write.promise))
-    const { dialog } = await pick(memberImport, { preferences: [''], notes: ['api'] })
+    const { dialog } = await pick(memberImport)
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
     expect(within(dialog).getByRole('combobox').hasAttribute('disabled')).toBe(true)

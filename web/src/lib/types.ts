@@ -2922,6 +2922,8 @@ export interface MemberImportParams {
   content_base64: string
   /** A workspace name in the file to a workspace name or id here. */
   workspaces?: Record<string, string>
+  /** Workspace names in the file, as the server reads them, whose items stay out; never also a key of `workspaces`. */
+  leave_out?: string[]
   dry_run?: boolean
   /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
   plan?: string
