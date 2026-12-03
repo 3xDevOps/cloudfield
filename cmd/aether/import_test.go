@@ -96,7 +96,7 @@ func TestImportPreviewsThenImports(t *testing.T) {
 
 	fakeLinkedServer(t, map[string]*fakeReply{})
 	if _, err := captureStdout(t, func() error { return runImport([]string{file}) }); err == nil ||
-		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with aether server update") {
+		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with cloudfield server update") {
 		t.Fatalf("import against an older server = %v", err)
 	}
 }
