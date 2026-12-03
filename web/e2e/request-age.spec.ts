@@ -7,14 +7,13 @@ import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-
 interface Asking {
   pending_inputs?: { id: string }[]
   needs_you_since?: string
 }
 
 test('a request asked late in a turn shows its own age and sorts by it', async ({ page, aether }) => {
+  test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
@@ -54,4 +53,41 @@ test('a request asked late in a turn shows its own age and sorts by it', async (
   await page.reload()
   await expect.poll(async () => (await order()).map((label) => (label.includes('Late request') ? 'late' : 'early'))).toEqual(['early', 'late'])
   await expect(needsYou.filter({ hasText: 'Late request' }).locator('time')).toHaveAttribute('datetime', lateSince)
+})
+
+// Planted runs, so it runs without Docker: the parent asked permission at
+// 11:59 and its subsession a question at 11:45. Each card is dated by the
+// request whose words it shows; the family's oldest wait only orders it.
+test('a card shows its own request age, not its subsession\'s', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('shop'), 'shop')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const member = await memberID(alice)
+  const at = (hhmm: string) => `2026-12-03T${hhmm}:00.000Z`
+  const planted = (id: string, task: string, since: string, kind: string, extra: object = {}) => ({
+    id, workspace_id: workspaces[0].id, member_id: member, account_member_id: member, task, harness: 'claude', mode: 'acp', acp: true,
+    status: 'running', state: 'needs-you', status_seq: 1, branch: `cloudfield/${id}`, created_at: at('11:00'), started_at: at('11:00'), finished_at: null,
+    status_changed_at: at(since), needs_you_since: at(since), pending_inputs: [{ id: `req-${id}`, session_id: id, kind }], ...extra,
+  })
+  const runs = [
+    planted('run-parent', 'Parent task', '11:59', 'permission'),
+    planted('run-child', 'Child task', '11:45', 'question', { parent_run_id: 'run-parent' }),
+  ]
+  await page.clock.install({ time: new Date(at('12:00')) })
+  await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs } }))
+  await page.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run: runs[0] } }))
+  await page.route('**/api/v1/workspace.timeline', (route) => route.fulfill({ json: { events: [], next_seq: 1, more: false } }))
+  await page.goto(alice.url)
+  await page.clock.resume()
+
+  const row = page.locator('#sidebar-group-needs-you [data-run-row]').first()
+  await expect(row.locator('time')).toHaveAttribute('datetime', at('11:59'), { timeout: 30_000 })
+  const card = page.locator('main [data-run-id="run-parent"]')
+  await expect(card).toContainText('Permission requested')
+  await expect(card.locator('time')).toHaveAttribute('datetime', at('11:59'))
+
+  await page.getByRole('tab', { name: 'Map' }).click()
+  await expect(page.locator('main [data-run-id="run-parent"] time')).toHaveAttribute('datetime', at('11:59'))
+  await expect(page.locator('main [data-run-id="run-child"] time')).toHaveAttribute('datetime', at('11:45'))
 })

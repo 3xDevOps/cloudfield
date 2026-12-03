@@ -42,7 +42,7 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
   const detail = needsYou ? reason : words.detail
   const description = detail && detail !== label ? detail : undefined
   const owner = card.owner?.display_name ?? run.member_id
-  const since = needsYou ? card.waitingSince : run.stateChangedAt
+  const since = needsYou ? (asking ? card.waitingSince : card.since) : run.stateChangedAt
 
   return (
     <Popover open={replying} onOpenChange={(open) => setReplying(run.id, open)}>
