@@ -161,11 +161,11 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
 }
 
 /**
- * A cursor still at zero means no opening probe has found the head: live
- * events may sit in the list, but draining would page the log from its start.
+ * Until this read's opening probe finds the head, the cursor belongs to an
+ * earlier read or to zero, and draining from it would page stale history.
  */
 function retry(store: RootStore, client: Api): Promise<void> {
-  return store.getState().feedCursor === 0 ? openFeed(store, client) : drain(store, client)
+  return store.getState().feedOpened ? drain(store, client) : openFeed(store, client)
 }
 
 /**
@@ -173,9 +173,10 @@ function retry(store: RootStore, client: Api): Promise<void> {
  * and the window starts `feedWindow` before it.
  */
 export async function openFeed(store: RootStore, client: Api = api): Promise<void> {
-  const { feedFilters, feedReadFor, beginFeed, resetFeed } = store.getState()
+  const { feedFilters, feedReadFor, beginFeed, resetFeed, setFeedOpened } = store.getState()
   if (!feedFilters.workspaceID) return
   beginFeed()
+  setFeedOpened(false)
   // A re-read of the same filters keeps its rows on screen until the probe
   // answers; another filter's rows must not stand under this one.
   if (!dequal(feedFilters, feedReadFor)) resetFeed(0, false)
@@ -193,6 +194,7 @@ export async function openFeed(store: RootStore, client: Api = api): Promise<voi
     return
   }
   if (store.getState().feedRequest !== id) return
+  store.getState().setFeedOpened(true)
   const floor = Math.max(0, head - feedWindow)
   store.getState().resetFeed(floor, floor > 0)
   await read(store, client, floor, 0, id)
