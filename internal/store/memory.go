@@ -371,24 +371,8 @@ func insertMemory(ctx context.Context, tx *sql.Tx, m *Memory, workspaces []domai
 		return false, fmt.Errorf("store: insert memory: %w", err)
 	}
 	if inserted == 0 {
-		if err = tx.QueryRowContext(ctx,
-			`SELECT id FROM memory WHERE source IN ('agent', 'member') AND workspace_id = ? AND hash = ? AND invalid_at IS NULL`,
-			m.WorkspaceID, hash).Scan(&id); err != nil {
-			return false, fmt.Errorf("store: insert memory: read the note it duplicates: %w", err)
-		}
-		if workspaces != nil {
-			reach, reachErr := reachArgs(workspaces)
-			if reachErr != nil {
-				return false, fmt.Errorf("store: insert memory: %w", reachErr)
-			}
-			var reached bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM memory m WHERE m.id = ? AND `+memoryReached+`)`,
-				append([]any{id}, reach...)...).Scan(&reached); err != nil {
-				return false, fmt.Errorf("store: insert memory: check the note it duplicates: %w", err)
-			}
-			if !reached {
-				return false, fmt.Errorf("%w: a note of a session you cannot see already holds this text; reword it", ErrConflict)
-			}
+		if id, err = duplicateMemory(ctx, tx, m.WorkspaceID, hash, workspaces); err != nil {
+			return false, err
 		}
 	}
 	stored, err := readMemory(ctx, tx, m.WorkspaceID, id)
@@ -397,6 +381,42 @@ func insertMemory(ctx context.Context, tx *sql.Tx, m *Memory, workspaces []domai
 	}
 	*m = *stored
 	return inserted == 0, nil
+}
+
+// DuplicateMemory is the id of the live note in workspace that a note of
+// body would duplicate, empty when there is none, refused as InsertMemory
+// refuses one of a session outside workspaces.
+func (d *DB) DuplicateMemory(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error) {
+	id, err := duplicateMemory(ctx, d.db, workspace, MemoryHash(body), workspaces)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+func duplicateMemory(ctx context.Context, q memoryQuerier, workspace domain.WorkspaceID, hash string, workspaces []domain.WorkspaceID) (string, error) {
+	var id string
+	if err := q.QueryRowContext(ctx,
+		`SELECT id FROM memory WHERE source IN ('agent', 'member') AND workspace_id = ? AND hash = ? AND invalid_at IS NULL`,
+		workspace, hash).Scan(&id); err != nil {
+		return "", fmt.Errorf("store: read the note it duplicates: %w", err)
+	}
+	if workspaces == nil {
+		return id, nil
+	}
+	reach, err := reachArgs(workspaces)
+	if err != nil {
+		return "", fmt.Errorf("store: read the note it duplicates: %w", err)
+	}
+	var reached bool
+	if err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM memory m WHERE m.id = ? AND `+memoryReached+`)`,
+		append([]any{id}, reach...)...).Scan(&reached); err != nil {
+		return "", fmt.Errorf("store: check the note it duplicates: %w", err)
+	}
+	if !reached {
+		return "", fmt.Errorf("%w: a note of a session you cannot see already holds this text; reword it", ErrConflict)
+	}
+	return id, nil
 }
 
 // MemoryQuery selects notes. Words match any word in titles, bodies and

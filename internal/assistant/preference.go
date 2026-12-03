@@ -246,7 +246,7 @@ func (c *preferenceCaller) remember(ctx context.Context, raw json.RawMessage) (a
 			ID: p.Replaces, Text: &p.Text, WorkspaceID: ws, ClearWorkspace: ws == "",
 		}, protocol.PreferenceSourceAssistant, msg.MessageID)
 	} else {
-		res, err = c.s.cfg.Preferences.Add(ctx, c.m.id, p.Text, ws, protocol.PreferenceSourceAssistant, msg.MessageID)
+		res, err = c.s.cfg.Preferences.Add(ctx, c.m.id, p.Text, ws, protocol.PreferenceSourceAssistant, msg.MessageID, true)
 	}
 	if err != nil {
 		return nil, err

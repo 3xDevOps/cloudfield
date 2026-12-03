@@ -121,6 +121,29 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 	}
 }
 
+// An import request carrying a 4 MiB export file in base64 reaches the
+// server; a larger body does not.
+func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
+	backend := &stubBackend{}
+	g, err := New(Config{Authorize: admitAll(backend)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+
+	largest := `{"content_base64":"` + strings.Repeat("A", 4*((4<<20)+2)/3) + `","workspaces":{"api":"backend"},"dry_run":true}`
+	if rec := post(g, "/api/v1/"+protocol.MethodMemberImport, largest); rec.Code != http.StatusOK {
+		t.Fatalf("4 MiB file = %d: %s", rec.Code, rec.Body)
+	}
+	over := `{"content_base64":"` + strings.Repeat("A", maxMemberImportRequestBody) + `"}`
+	if rec := post(g, "/api/v1/"+protocol.MethodMemberImport, over); rec.Code != http.StatusBadRequest {
+		t.Fatalf("body over the import cap = %d, want 400", rec.Code)
+	}
+	if len(backend.calls) != 1 {
+		t.Fatalf("calls = %+v, want only the 4 MiB file", backend.calls)
+	}
+}
+
 func TestFileWriteAPIAcceptsLargeEditorBodies(t *testing.T) {
 	backend := &stubBackend{}
 	g, err := New(Config{Authorize: admitAll(backend)})

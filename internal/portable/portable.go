@@ -109,20 +109,29 @@ func New(at time.Time, serverVersion string, include map[string]bool) *File {
 // AddPreference adds p unless the secret scanner finds something in it,
 // which leaves it out as item.
 func (f *File) AddPreference(item string, p Preference) {
-	if f.clean(item, p.Text) {
+	if f.clean(item, p.Secret()) {
 		f.Preferences = append(f.Preferences, p)
 	}
 }
 
 // AddNote adds n unless the secret scanner finds something in its text or
-// files, scanned together as memory.add scans them.
+// files.
 func (f *File) AddNote(item string, n Note) {
 	if n.Files == nil {
 		n.Files = []string{}
 	}
-	if f.clean(item, strings.Join(append([]string{n.Text}, n.Files...), "\n")) {
+	if f.clean(item, n.Secret()) {
 		f.Notes = append(f.Notes, n)
 	}
+}
+
+// Secret is why the scanner leaves p out, empty when it finds nothing.
+func (p Preference) Secret() string { return secret(p.Text) }
+
+// Secret is why the scanner leaves n out, its text and files scanned
+// together as memory.add scans them; empty when it finds nothing.
+func (n Note) Secret() string {
+	return secret(strings.Join(append([]string{n.Text}, n.Files...), "\n"))
 }
 
 // Leave records item as left out for reason.
@@ -135,15 +144,23 @@ const secretReason = "secret detected at "
 // Secret reports whether the scanner left l out.
 func (l LeftOut) Secret() bool { return strings.HasPrefix(l.Reason, secretReason) }
 
-// clean scans text without a path, since gitleaks skips whole paths when
-// given one.
-func (f *File) clean(item, text string) bool {
-	hits := secretscan.Scan("", []byte(text))
-	if len(hits) == 0 {
+// clean leaves item out when the scanner gave a reason.
+func (f *File) clean(item, reason string) bool {
+	if reason == "" {
 		return true
 	}
-	f.Leave(item, fmt.Sprintf("%s%s (%s)", secretReason, hits[0].Location, hits[0].Kind))
+	f.Leave(item, reason)
 	return false
+}
+
+// secret scans text without a path, since gitleaks skips whole paths when
+// given one.
+func secret(text string) string {
+	hits := secretscan.Scan("", []byte(text))
+	if len(hits) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s%s (%s)", secretReason, hits[0].Location, hits[0].Kind)
 }
 
 // TooLargeError refuses a file over MaxBytes and names its largest

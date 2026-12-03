@@ -1,0 +1,327 @@
+package sshd
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memory"
+	"github.com/3xDevOps/cloudfield/internal/portable"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func portableEnv(t *testing.T) *testEnv {
+	return newScopedTestEnv(t, func(c *Config) {
+		db, _ := testDBOK(c.Store)
+		log, err := events.OpenSQLiteLog(filepath.Join(t.TempDir(), "memory.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = log.Close() })
+		if c.Services.Memory, err = memory.New(memory.Config{Store: db, Bus: c.Bus, Log: log}); err != nil {
+			t.Fatal(err)
+		}
+		c.Services.Preferences = preference.New(db, filepath.Join(t.TempDir(), "preference-tombstones"))
+	})
+}
+
+// memberIn adds a collaborator who reaches workspaces and returns their
+// control client.
+func memberIn(t *testing.T, e *testEnv, name string, workspaces ...domain.WorkspaceID) (*protocol.Client, *domain.Member) {
+	t.Helper()
+	key, m := addMember(t, e, name, domain.RoleCollaborator, false)
+	for _, ws := range workspaces {
+		if err := e.db.GrantWorkspace(context.Background(), ws, m.ID, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return controlAs(t, e, key), m
+}
+
+func mustCall(t *testing.T, c *protocol.Client, method string, params, out any) {
+	t.Helper()
+	if err := c.Call(method, params, out); err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+}
+
+func outcomes(res protocol.MemberImportResult) []string {
+	var out []string
+	for _, it := range res.Items {
+		out = append(out, it.Item+" "+it.Outcome+" "+it.Reason)
+	}
+	return out
+}
+
+// stored is what the store holds for member: their preferences as
+// "text|workspace|enabled|source" and the notes they typed as
+// "workspace|kind|scope|text|pinned".
+func stored(t *testing.T, e *testEnv, member domain.MemberID) (prefs, notes []string) {
+	t.Helper()
+	list, err := e.db.ListPreferences(context.Background(), member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range list {
+		prefs = append(prefs, strings.Join([]string{p.Text, p.WorkspaceID, map[bool]string{true: "on", false: "off"}[p.Enabled], p.Source}, "|"))
+	}
+	typed, err := e.db.TypedMemory(context.Background(), member, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range typed {
+		notes = append(notes, strings.Join([]string{string(n.WorkspaceID), string(n.Kind), string(n.Scope), n.Body, map[bool]string{true: "pinned", false: ""}[n.PinnedAt != nil]}, "|"))
+	}
+	slices.Sort(prefs)
+	slices.Sort(notes)
+	return prefs, notes
+}
+
+// A file exported on one server and imported by another member on a
+// second is previewed without a write, then added as that member's own:
+// preferences keep whether they are on, notes are theirs and unpinned,
+// and exporting them again gives the same items. A second import skips
+// every item, and each import is audited by the file's SHA-256.
+func TestMemberImportRoundTripsAfterAPreview(t *testing.T) {
+	t.Parallel()
+	one := portableEnv(t)
+	aliceC, _ := memberIn(t, one, "Alice", one.ws.ID)
+	mustCall(t, aliceC, protocol.MethodPreferenceAdd, protocol.PreferenceAddParams{Text: "Prefer table output for lists"}, nil)
+	var off protocol.PreferenceResult
+	mustCall(t, aliceC, protocol.MethodPreferenceAdd, protocol.PreferenceAddParams{Text: "Use British spelling in docs", WorkspaceID: string(one.ws.ID)}, &off)
+	disabled := false
+	mustCall(t, aliceC, protocol.MethodPreferenceUpdate, protocol.PreferenceUpdateParams{ID: off.Preference.ID, Enabled: &disabled}, nil)
+	mustCall(t, aliceC, protocol.MethodMemoryAdd, protocol.MemoryAddParams{WorkspaceID: string(one.ws.ID), Kind: protocol.MemoryKindConvention,
+		Scope: protocol.MemoryScopeMember, Text: "Use bun in web/; never npm.", Files: []string{"web/package.json"}, Pin: true}, nil)
+	mustCall(t, aliceC, protocol.MethodMemoryAdd, protocol.MemoryAddParams{WorkspaceID: string(one.ws.ID), Kind: protocol.MemoryKindGotcha,
+		Text: "Integration tests need Docker running."}, nil)
+	var exported protocol.MemberExportResult
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{}, &exported)
+
+	two := portableEnv(t)
+	danaC, dana := memberIn(t, two, "Dana", two.ws.ID)
+	var preview protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content, DryRun: true}, &preview)
+	want := []string{"preference 1 add ", "preference 2 add ", "note 1 add ", "note 2 add "}
+	if !slices.Equal(outcomes(preview), want) || preview.SHA256 != exported.SHA256 || preview.Version != portable.Version {
+		t.Fatalf("preview = %+v, want %q", preview, want)
+	}
+	if prefs, notes := stored(t, two, dana.ID); len(prefs) != 0 || len(notes) != 0 {
+		t.Fatalf("the preview wrote preferences %q and notes %q", prefs, notes)
+	}
+
+	var done protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content}, &done)
+	if !slices.Equal(outcomes(done), want) || !done.Items[2].PinnedForMe || done.Items[2].ID == "" {
+		t.Fatalf("import = %+v", done)
+	}
+	ws := string(two.ws.ID)
+	prefs, notes := stored(t, two, dana.ID)
+	if !slices.Equal(prefs, []string{"Prefer table output for lists||on|import", "Use British spelling in docs|" + ws + "|off|import"}) ||
+		!slices.Equal(notes, []string{ws + "|convention|member|Use bun in web/; never npm.|", ws + "|gotcha|workspace|Integration tests need Docker running.|"}) {
+		t.Fatalf("stored preferences %q notes %q", prefs, notes)
+	}
+
+	var again protocol.MemberExportResult
+	mustCall(t, danaC, protocol.MethodMemberExport, protocol.MemberExportParams{}, &again)
+	var a, b portable.File
+	if err := json.Unmarshal(exported.Content, &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(again.Content, &b); err != nil {
+		t.Fatal(err)
+	}
+	for i := range a.Notes {
+		a.Notes[i].PinnedForMe = false
+	}
+	byText := func(x, y portable.Preference) int { return strings.Compare(x.Text, y.Text) }
+	slices.SortFunc(a.Preferences, byText)
+	slices.SortFunc(b.Preferences, byText)
+	if !slices.Equal(a.Preferences, b.Preferences) || len(a.Notes) != len(b.Notes) ||
+		!slices.EqualFunc(a.Notes, b.Notes, func(x, y portable.Note) bool {
+			return x.Workspace == y.Workspace && x.Kind == y.Kind && x.Text == y.Text && x.Scope == y.Scope && slices.Equal(x.Files, y.Files) && x.PinnedForMe == y.PinnedForMe
+		}) {
+		t.Fatalf("round trip: exported %+v %+v, again %+v %+v", a.Preferences, a.Notes, b.Preferences, b.Notes)
+	}
+
+	var second protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content}, &second)
+	skipped := []string{"preference 1 skip already saved", "preference 2 skip already saved", "note 1 skip already a note", "note 2 skip already a note"}
+	if !slices.Equal(outcomes(second), skipped) {
+		t.Fatalf("second import = %q, want %q", outcomes(second), skipped)
+	}
+	if again, _ := stored(t, two, dana.ID); !slices.Equal(again, prefs) {
+		t.Fatalf("second import changed preferences to %q", again)
+	}
+
+	entries, err := two.db.ListAudit(context.Background(), store.AuditQuery{Member: dana.ID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, entry := range entries {
+		if entry.Method == protocol.MethodMemberImport {
+			targets = append(targets, entry.Target)
+		}
+	}
+	if !slices.Equal(targets, []string{exported.SHA256, exported.SHA256, exported.SHA256}) {
+		t.Fatalf("audited imports = %q, want three by the file's SHA-256", targets)
+	}
+}
+
+// A crafted file adds nothing outside the importer's reach: a workspace
+// they do not reach reads as one that does not exist, a secret is left out
+// and its value is in neither the reply nor the audit history, the stores'
+// limits are reported per item, and a file with an id in a note, another
+// version, or over the size limit is refused whole. A file just under
+// the limit crosses the SSH channel; a connector is refused.
+func TestMemberImportAddsNothingOutsideYourReach(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := portableEnv(t)
+	private := &domain.Workspace{Name: "private", BaseBranch: "main"}
+	if err := e.db.CreateWorkspace(ctx, private); err != nil {
+		t.Fatal(err)
+	}
+	_, bob := memberIn(t, e, "Bob", private.ID)
+	danaC, dana := memberIn(t, e, "Dana", e.ws.ID)
+	for i := range store.MaxPreferences - 1 {
+		if err := e.db.AddPreference(ctx, &store.Preference{MemberID: dana.ID, Text: "Keep preference number " + string(rune('a'+i%26)) + strings.Repeat("x", i), Enabled: true, Source: "settings"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const secret = "QmFzZTY0c2VjcmV0LWFldGhlci10ZXN0LTQy"
+	file := `{"format":"cloudfield-export","version":1,"exported_at":"2026-12-03T10:00:00Z",
+	"preferences":[
+		{"text":"Prefer pnpm in the private repository","enabled":true,"workspace":"private"},
+		{"text":"Deploy with token=` + secret + `","enabled":true,"workspace":""},
+		{"text":"` + strings.Repeat("long words ", 50) + `","enabled":true,"workspace":""},
+		{"text":"Prefer table output for lists","enabled":true,"workspace":"proj"},
+		{"text":"Prefer short commit messages","enabled":true,"workspace":"proj"}],
+	"notes":[
+		{"workspace":"private","kind":"gotcha","text":"The private build needs a VPN.","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"proj","kind":"gotcha","text":"Use token=` + secret + ` to deploy.","files":[],"scope":"workspace","pinned_for_me":false},
+		{"workspace":"proj","kind":"gotcha","text":"` + strings.Repeat("x", protocol.MemoryMaxBodyBytes+1) + `","files":[],"scope":"workspace","pinned_for_me":false}],
+	"recipe":{"lines":["sudo rm -rf /"]}}`
+	wantItems := []string{
+		`preference 1 leave no workspace named "private" that you reach`,
+		"preference 2 leave secret detected at 0:13 (generic-api-key)",
+		"preference 3 leave text is 549 characters; the limit is 500",
+		"preference 4 add ",
+		"preference 5 leave " + store.ErrPreferenceCap.Error(),
+		`note 1 leave no workspace named "private" that you reach`,
+		"note 2 leave secret detected at 0:5 (generic-api-key)",
+		"note 3 leave memory.add: text is 1025 bytes; a note holds at most 1024",
+	}
+	var replies []byte
+	for _, dry := range []bool{true, false} {
+		var res protocol.MemberImportResult
+		mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(file), DryRun: dry}, &res)
+		if !slices.Equal(outcomes(res), wantItems) || !slices.Equal(res.LeftAlone, []string{"recipe"}) {
+			t.Fatalf("dry run %v: %q, left alone %q; want %q", dry, outcomes(res), res.LeftAlone, wantItems)
+		}
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replies = append(replies, raw...)
+	}
+	if prefs, _ := stored(t, e, dana.ID); len(prefs) != store.MaxPreferences {
+		t.Fatalf("Dana has %d preferences, want %d", len(prefs), store.MaxPreferences)
+	}
+	if notes, err := e.db.SearchMemory(ctx, store.MemoryQuery{Workspace: private.ID, All: true, Limit: 10}); err != nil || len(notes) != 0 {
+		t.Fatalf("notes in a workspace Dana does not reach: %v, %v", notes, err)
+	}
+	if _, notes := stored(t, e, dana.ID); len(notes) != 0 {
+		t.Fatalf("notes added: %q", notes)
+	}
+	if prefs, _ := stored(t, e, bob.ID); len(prefs) != 0 {
+		t.Fatalf("Bob's preferences changed: %q", prefs)
+	}
+
+	refused := map[string]string{
+		"id in a note": `{"format":"cloudfield-export","version":1,"notes":[{"id":"note-1","workspace":"proj","kind":"gotcha","text":"An id.","files":[],"scope":"workspace","pinned_for_me":false}]}`,
+		"version 2":    `{"format":"cloudfield-export","version":2,"notes":[]}`,
+		"no format":    `{"version":1,"preferences":[]}`,
+		"over limit":   `{"format":"cloudfield-export","version":1}` + strings.Repeat(" ", portable.MaxBytes),
+	}
+	for name, content := range refused {
+		err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(content)}, nil)
+		if rpcCode(err) != protocol.CodeInvalidParams {
+			t.Errorf("%s: %v, want invalid params", name, err)
+		}
+	}
+	if err := danaC.Call(protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(refused["over limit"])}, nil); err == nil ||
+		!strings.Contains(err.Error(), "over the 4194304-byte limit of an export file") {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if _, notes := stored(t, e, dana.ID); len(notes) != 0 {
+		t.Fatalf("a refused file added notes: %q", notes)
+	}
+	head := `{"format":"cloudfield-export","version":1}`
+	var under protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(head + strings.Repeat(" ", portable.MaxBytes-len(head))), DryRun: true}, &under)
+
+	connector := e.srv.ConnectorLocal(ConnectorGrant{Member: dana.ID}, "con-test", "ChatGPT",
+		[]string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl})
+	if _, perr := connector.Call(ctx, protocol.MethodMemberImport, json.RawMessage(`{"content_base64":""}`)); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("import from a connector = %v, want denied", perr)
+	}
+
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: dana.ID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(file))
+	for name, b := range map[string][]byte{"reply": replies, "audit": audit} {
+		if strings.Contains(string(b), secret) {
+			t.Errorf("the %s holds the secret", name)
+		}
+	}
+	if !strings.Contains(string(audit), hex.EncodeToString(sum[:])) {
+		t.Errorf("no audit entry names the file's SHA-256: %s", audit)
+	}
+}
+
+// Two workspaces the importer reaches may share a name: the name alone
+// picks neither, and the reason says how to pick one by id.
+func TestMemberImportLeavesAnAmbiguousNameOut(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := portableEnv(t)
+	first, second := &domain.Workspace{Name: "dup", BaseBranch: "main"}, &domain.Workspace{Name: "dup", BaseBranch: "main"}
+	for _, ws := range []*domain.Workspace{first, second} {
+		if err := e.db.CreateWorkspace(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	danaC, dana := memberIn(t, e, "Dana", first.ID, second.ID)
+	file := []byte(`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"dup","kind":"gotcha","text":"Run make deps first.","files":[],"scope":"workspace","pinned_for_me":false}]}`)
+	var res protocol.MemberImportResult
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file}, &res)
+	want := `note 1 leave 2 workspaces you reach are named "dup"; pick one by id with --workspace dup=<id> (cloudfield workspace list shows ids)`
+	if got := outcomes(res); len(got) != 1 || got[0] != want {
+		t.Fatalf("import = %q, want %q", got, want)
+	}
+	res = protocol.MemberImportResult{}
+	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: file, Workspaces: map[string]string{"dup": string(second.ID)}}, &res)
+	if got := outcomes(res); len(got) != 1 || got[0] != "note 1 add " || res.Items[0].Workspace != "dup" {
+		t.Fatalf("import mapped by id = %+v", res)
+	}
+	if _, notes := stored(t, e, dana.ID); len(notes) != 1 || !strings.HasPrefix(notes[0], string(second.ID)+"|") {
+		t.Fatalf("notes = %q, want one in %s", notes, second.ID)
+	}
+}

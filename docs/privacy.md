@@ -626,6 +626,40 @@ and a refused export are recorded too, with no target.
 Once written, the file is outside Cloudfield: forgetting a preference or
 removing a note later does not reach it. Delete it yourself.
 
+`cloudfield import FILE` adds a file's preferences and notes as yours. It
+first prints every item and what would happen to it, then asks before it
+writes; `--yes` imports without asking (required without a terminal) and
+`--dry-run` stops after the preview. `--only` narrows it as on export.
+
+- A preference is saved as yours, on or off as in the file; one you
+  already keep for the same workspace is skipped.
+- A note is added as a note you typed, now, with a new id and its scope,
+  and never pinned: one you had pinned for yourself is listed with the
+  `cloudfield memory pin --me` command that pins it again. Everyone in its
+  workspace can read it. A note whose text is already in the workspace,
+  ignoring case and spacing, is skipped. Adding one needs the right to push
+  there, as `cloudfield memory add` does.
+- A workspace is matched by name among the workspaces you reach.
+  `--workspace OLD=NEW` (repeatable) puts what the file has in `OLD` into
+  `NEW`, a name or, when two workspaces you reach share a name, an id from
+  `cloudfield workspace list`. An item with no single match is left out;
+  the reason reads the same whether or not such a workspace exists. A
+  preference for all workspaces needs no match.
+- Every text is scanned with gitleaks again; an item it flags is left out
+  and named by its place in the file (`note 2`), never its text. The limits
+  of `preference add` and `memory add` hold (200 preferences of 500
+  characters; a note of 1024 bytes), and each item over one is left out
+  with the store's own reason.
+- A file over 4 MiB, of another format or version, or with a key a
+  preference or note does not have, such as an id, is refused whole and
+  nothing is written. A section this server does not know is listed as
+  left alone. Import never deletes, replaces or pins anything and never
+  runs anything from the file.
+
+Only you can import, into your own preferences and notes; the same callers
+that cannot export cannot import. Each import, preview included, is in the
+audit history with the file's SHA-256 and none of its content.
+
 ## Agent logins
 
 A Claude Code login added with `cloudfield agent login claude --as <name>`

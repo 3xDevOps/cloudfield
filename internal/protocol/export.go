@@ -1,10 +1,19 @@
 package protocol
 
-import "github.com/3xDevOps/cloudfield/internal/portable"
+import (
+	"time"
 
-// MethodMemberExport builds the caller's portable export file. Only the
-// member in person may call it: no connector, session or assistant.
-const MethodMemberExport = "member.export"
+	"github.com/3xDevOps/cloudfield/internal/portable"
+)
+
+// MethodMemberExport builds the caller's portable export file, and
+// MethodMemberImport adds one's preferences and notes as the caller's.
+// Only the member in person may call them: no connector, session or
+// assistant.
+const (
+	MethodMemberExport = "member.export"
+	MethodMemberImport = "member.import"
+)
 
 // MemberExportParams names the sections to include, among
 // portable.Sections, all of them when Only is empty. DryRun returns
@@ -27,4 +36,47 @@ type MemberExportResult struct {
 	Scan           portable.Scan      `json:"scan"`
 	LeftOut        []portable.LeftOut `json:"left_out"`
 	NeverIncluded  []string           `json:"never_included"`
+}
+
+// MemberImportParams carries an export file. Only narrows it to some of
+// portable.Sections; Workspaces maps a workspace name in the file to one
+// on this server. DryRun reports the same items and writes nothing.
+type MemberImportParams struct {
+	Content    []byte            `json:"content_base64"`
+	Only       []string          `json:"only,omitempty"`
+	Workspaces map[string]string `json:"workspaces,omitempty"`
+	DryRun     bool              `json:"dry_run,omitempty"`
+}
+
+// What import does with an item.
+const (
+	ImportAdd   = "add"
+	ImportSkip  = "skip"
+	ImportLeave = "leave"
+)
+
+// MemberImportItem is one preference or note of the file and its outcome.
+// Item names it by its place in the file; Text is absent when the secret
+// scanner left it out. Workspace is the name on this server, after any
+// mapping. ID is the preference or note added, or the one it duplicates.
+type MemberImportItem struct {
+	Item        string `json:"item"`
+	Text        string `json:"text,omitempty"`
+	Workspace   string `json:"workspace,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Enabled     bool   `json:"enabled,omitempty"`
+	PinnedForMe bool   `json:"pinned_for_me,omitempty"`
+	Outcome     string `json:"outcome"`
+	Reason      string `json:"reason,omitempty"`
+	ID          string `json:"id,omitempty"`
+}
+
+// MemberImportResult is every item of the sections read. LeftAlone names
+// the file's sections this server does not know.
+type MemberImportResult struct {
+	SHA256     string             `json:"sha256"`
+	ExportedAt time.Time          `json:"exported_at"`
+	Version    int                `json:"version"`
+	Items      []MemberImportItem `json:"items"`
+	LeftAlone  []string           `json:"left_alone"`
 }

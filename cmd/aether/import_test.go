@@ -1,0 +1,82 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// cloudfield import prints the server's preview, imports only once
+// confirmed (--yes without a terminal), prints what happened with the
+// command that pins a note again, sends --workspace and --only, and
+// against a server without the method says it is older.
+func TestImportPreviewsThenImports(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "cloudfield-export-2026-12-03.json")
+	if err := os.WriteFile(file, []byte(`{"format":"cloudfield-export","version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := func(dry bool) protocol.MemberImportResult {
+		add, id := protocol.ImportAdd, "note-7vdys4dfm4"
+		if dry {
+			id = ""
+		}
+		return protocol.MemberImportResult{SHA256: "9f2c", ExportedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), Version: 1, LeftAlone: []string{"recipe"},
+			Items: []protocol.MemberImportItem{
+				{Item: "preference 1", Text: "Use British spelling in docs", Outcome: add},
+				{Item: "preference 2", Text: "Always open pull requests as drafts", Outcome: protocol.ImportSkip, Reason: "already saved"},
+				{Item: "preference 3", Outcome: protocol.ImportLeave, Reason: "secret detected at 0:13 (generic-api-key)"},
+				{Item: "note 1", Text: "Use bun in web/.\x1b[2J", Kind: "convention", Workspace: "backend", PinnedForMe: true, Outcome: add, ID: id},
+			}}
+	}
+	var calls []bool
+	reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+		var p protocol.MemberImportParams
+		_ = json.Unmarshal(raw, &p)
+		calls = append(calls, p.DryRun)
+		if string(p.Content) != `{"format":"cloudfield-export","version":1}` || p.Workspaces["api"] != "backend" || len(p.Only) != 2 {
+			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "unexpected params " + string(raw)}
+		}
+		return result(p.DryRun)
+	}}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+	args := []string{file, "--workspace", "api=backend", "--only", "preferences, notes"}
+
+	if _, err := captureStdout(t, func() error { return runImport(args) }); err == nil || !strings.HasPrefix(err.Error(), "--yes is required without a terminal") || len(calls) != 1 || !calls[0] {
+		t.Fatalf("import without a terminal = %v, calls %v; want a refusal after the preview", err, calls)
+	}
+	out, err := captureStdout(t, func() error { return runImport(append(args, "--yes")) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := "from: exported 2026-12-03, format 1, sha256 9f2c\n" +
+		"preference 1   would add, turned off              Use British spelling in docs\n" +
+		"preference 2   would skip: already saved          Always open pull requests as drafts\n" +
+		"preference 3   would leave out: secret detected at 0:13 (generic-api-key)\n" +
+		"note 1         would add to backend               convention: Use bun in web/. [2J (was pinned for you)\n" +
+		"left alone     recipe: this server does not read this section\n" +
+		"Imported notes are yours, unpinned, and readable by everyone in their workspace.\n"
+	done := "preference 1   added, turned off                  Use British spelling in docs\n" +
+		"preference 2   skipped: already saved             Always open pull requests as drafts\n" +
+		"preference 3   left out: secret detected at 0:13 (generic-api-key)\n" +
+		"note 1         added to backend                   convention: Use bun in web/. [2J; pin it again: cloudfield memory pin --workspace backend --me note-7vdys4dfm4\n" +
+		"left alone     recipe: this server does not read this section\n"
+	if out != preview+done || len(calls) != 3 || !calls[1] || calls[2] {
+		t.Fatalf("output =\n%s\nwant\n%s\ncalls %v", out, preview+done, calls)
+	}
+
+	out, err = captureStdout(t, func() error { return runImport(append(args, "--dry-run", "--yes")) })
+	if err != nil || out != preview+"nothing was imported\n" || len(calls) != 4 {
+		t.Fatalf("dry run = %q, %v, calls %v", out, err, calls)
+	}
+
+	fakeLinkedServer(t, map[string]*fakeReply{})
+	if _, err := captureStdout(t, func() error { return runImport([]string{file}) }); err == nil ||
+		!strings.HasSuffix(err.Error(), "; the server is older than this CLI, and an admin updates it with aether server update") {
+		t.Fatalf("import against an older server = %v", err)
+	}
+}

@@ -64,6 +64,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodRunAutoAllowSet:       true,
 	protocol.MethodPermissionPromptsSet:  true,
 	protocol.MethodMemberExport:          true,
+	protocol.MethodMemberImport:          true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -183,7 +184,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
-	case protocol.MethodMemberExport:
+	case protocol.MethodMemberExport, protocol.MethodMemberImport:
 		target = res.SHA256
 	}
 	if workspace == "" && ids.RunID != "" {
