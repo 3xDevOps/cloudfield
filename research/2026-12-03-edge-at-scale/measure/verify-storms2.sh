@@ -4,7 +4,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 V="$here/out/verify"
-E="taskset -c 1-5 /tmp/edgescale-verify/edgescale"
+E="taskset -c 1-5 /tmp/edgescale-bin/edgescale"
 edge="-procs 2 -cpus 6,7 -limit 3m"
 storm() {
 	name=$1

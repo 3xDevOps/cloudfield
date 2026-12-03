@@ -4,7 +4,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 V="$here/out/verify"
-E=/tmp/edgescale-verify/edgescale
+E=/tmp/edgescale-bin/edgescale
 mkdir -p "$V"
 python3 -I "$here/fsync.py" /tmp /dev/shm >>"$V/fsync.jsonl"
 $E writes -n 100 -data-root /tmp -out "$V" >/dev/null

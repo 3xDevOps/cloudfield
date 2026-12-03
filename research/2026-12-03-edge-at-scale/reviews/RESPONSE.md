@@ -80,3 +80,47 @@ already examined, so no further round was run.
 distributed-systems reviewer's two scratch programs, copied here so the
 numbers the plan quotes from them can be rerun. Each is its own Go module
 and no part of the repository's build.
+
+## Review of the pull request
+
+Two reviewers with a fresh context read the pull request at cb21c0bec:
+`pull-request-opus.md` (Opus) and `pull-request-omp.md`
+(openai-codex/gpt-6.2-astra). A finding counts as real when it has a
+failing scenario in the changed text, is inside the goal (a runbook an
+operator's agent follows on the hosted edge's host; a plan people build
+from) and someone following the text would hit it.
+
+### Opus
+
+| Finding | Real | What changed, or why not |
+| --- | --- | --- |
+| Step g, systemd form, writes `edge_key` into `/var/backups/aether-edge`, which step f ships off the host | Yes | The key copy goes to `<data dir>/backups/` in both forms; the text says step f does not ship it |
+| Line 575: host names "found in 1.1", but 1.1 printed no origin names | Noted as wording; fixed | Step d now names the five settings and how to read their values |
+| Lines 23-24: "two readings take a backup copy" | Noted as wording; fixed | Section 1 lists the three exceptions to "only reads": A4, A6, A13 |
+| A non-default `AETHER_EDGE_DATA` under systemd fails loudly | Noted as not a finding; fixed | It does not fail when a stale database sits at the default path (second reviewer, item 4); 1.1 now fixes `<data dir>` from the running process and every command passes `--data` |
+| Decision 9(b) is a code change outside "steps 3, 4 and 5" | No | The owner's decision is unambiguous; the plan lists what is approved to build, and 9(b) is recorded as decided |
+
+### openai-codex/gpt-6.2-astra
+
+| Finding | Real | What changed, or why not |
+| --- | --- | --- |
+| 1. Scratch directories may exist and are removed with `rm -r` | Yes | A6 and step e make a new directory with `mktemp -d`, outside `<data dir>` and `/opt/aether-edge` for the drill; A6 removes only its file and `rmdir`s; the drill lists the copy's size before cleanup and says what to do when `backup` or `restore` fails |
+| 2. Leak procedure loses blocks and owed deletions; relays keep the leaked key | Yes | Step h re-blocks accounts and servers from the set-aside database at once, hands owed deletions to the owner for each server's administrator, rekeys every regional relay and checks `relays list`, and asks administrators to review devices |
+| 3. A leaked key can sign its own successor | Yes | Step h says succession is for planned rotation, not a leak; plan step 4 says the same |
+| 4. `sudo` and the new timer do not see the unit's environment file | Yes | 1.1 resolves `<data dir>` and `<metrics>` from the running process, checks the process has that `edge.db` open, stops on flags; every systemd command and the hourly unit pass `--data` or `--metrics-listen`; key paths use `<data dir>` |
+| 5. Files can differ from what runs; origin names not printed | Yes | 1.1 reads names from the running process's environment, its arguments and the Traefik label; A3 reads the budget the same way |
+| 6. `backup -` stages a full copy in `<data dir>/backups` | Yes | A4, the drill and the hourly script check that free space exceeds twice the database first, and stop otherwise |
+| 7. `accounts list` opens the live database for writing; awk turns a failure into zeros | Yes | A13 says the commands open the live database for writing and hold its lock; the counting programs check the header and print `unexpected output` and exit 1 on a wrong header or no output |
+| 8. Separate-machine drill names a `<backup>` that does not exist | Yes | Step e says which line to skip, where the fetched copy goes, which key to use and what to compare against |
+| 9. Key copy lands in the shipped directory | Yes | Same as the Opus finding |
+| 10. The 2,000-server runs were kill restarts; the updater's 120 s starts after its checks | Yes | Plan item 1 and the table row, and handoff step a, say the runs were kill restarts (2 tmpfs, 1 disk), no update was run, the rollback is inferred, and whether a longer wait helps on disk is not known |
+| 11. A rollback also logs `checks passed`; threshold is `S - ceil(...)`; `S = 0` | Yes | A9 takes only an `updating` / `checks passed` / `now running` triple for one release, states the real threshold, and writes "none" when `S` is 0 or no triple exists; step a then leaves the wait unchanged |
+| 12. `RestartCount` resets when the container is recreated | Yes | A8 reports it as restarts since the container's creation date |
+| 13. An `AETHER_` edit loses to a `CLOUDFIELD_` one; `--check` writes | Yes | Step a edits the name the check shows in effect and stops if the value shown is not the one set; `--check` is described as switching nothing but pulling an image and keeping manifests |
+| 14. Plan step 3: access policy and recorded fields; a stored directory must be retried | Yes | Step 3 compares access policy, and relay origin and agent version while origins are recorded, and keeps the latest directory and retries, since the agent sends it only on change |
+| 15. Plan step 4: owner is kept per pin | Yes | Step 4 says what a server keeps per pinned key, such as the owner, must carry over |
+| 16. Plan line 126: the drain hint can reach just under 120 s | Yes | Corrected: wait and jitter are clamped to 60 s each |
+| 17. Decision 5: step 1 gives aggregate use only | Yes | Use per account now comes from step 5 |
+| 18. Connections already at a relay stay unpaced | Yes | The plan's section 6.1 and handoff section 4 say so |
+| 19. `run-all.sh` skips the verifier's storms, whose scripts need an unbuilt binary | Yes, in part | The verifier's scripts use the binary `build.sh` builds, and `run-all.sh` runs them and their summaries; the README lists them. Failures stay recorded in the logs as every storm script records them: a storm that does not recover is a result, not an error that should stop the rest |
+| 20. A quick restart need not lengthen the 90-second bound | Yes | Plan step 11's caution and decision 2 say a restart shorter than the bound keeps it if the edge checks reported sessions before the deadline |

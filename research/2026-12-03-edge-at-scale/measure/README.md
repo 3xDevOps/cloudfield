@@ -30,11 +30,18 @@ It builds `/tmp/edgescale-bin/edgescale`, then runs, in this order:
 3. `storms.sh` and `storms2.sh`: restart storms, one at a time, the edge
    child on CPUs 6 and 7.
 4. `profile-setup.sh`: a CPU profile of the edge during set-ups on ext4.
-5. `summarize.py`, `stormsummary.py`, `steal.py` into `out/summary.txt`,
-   `out/storm-summary.txt`, `out/steal.txt`.
+5. The verifier's reruns into `out/verify/`: `verify-quick.sh`,
+   `verify-spot.sh`, `verify-storms.sh` and `verify-storms2.sh` (the
+   storms with the real agent's messages, which the plan's restart
+   figures rest on), `verify-logcounts.sh`, and `plan.py` into
+   `out/verify/signin-plan.txt`.
+6. `summarize.py`, `stormsummary.py`, `steal.py` into `out/summary.txt`,
+   `out/storm-summary.txt`, `out/steal.txt`, and `stormsummary.py` again
+   into `out/verify/storm-summary.txt`.
 
 It needs 8 CPUs, `taskset`, about 6 GiB of free memory and about three
-hours. Raw output lands in `out/*.jsonl`, one JSON object per line, each
+hours, plus up to 42 minutes for the verifier's 14 storms (3 minutes
+each at most). Raw output lands in `out/*.jsonl`, one JSON object per line, each
 with the time and the machine's `/proc/stat` CPU line; `out/batch-*.log`,
 `out/after.log` and `out/storms.log` list the commands and any failure. The
 edge children's logs go to `/tmp/edgescale-logs` (too large to keep);

@@ -36,15 +36,18 @@ What is not ready for growth is the operation of one process:
    on 2 CPUs with servers that send what the real agent sends: with 1,000
    reconnecting the edge recovered, in 100 to 106 s on a disk with a
    10 ms `fsync`, while refusing connections on the way; with 2,000 it
-   did not recover within 3 minutes, in 3 runs of 3. Those runs had
+   did not recover within 3 minutes, in 3 runs of 3 (the edge killed,
+   not updated; 2 runs on tmpfs, 1 on that disk). Those runs had
    one-entry member lists and no clients reconnecting, so they flatter
    the edge; the model computes trouble from about 600 claimed servers on
    that disk. The cause is a queue on SQLite's one write lock: every
    reconnect runs an update whether or not anything changed, then two
    committed writes, through a connection pool with no bound, and a
    handshake that waits past 10 s is dropped and dials again. The updater
-   rolls a release back unless 90% of servers return in 120 s, so past
-   that point a good release is rolled back. Whether more CPUs or the
+   rolls a release back unless 90% of servers return within 120 s, a
+   wait that starts once the new edge is healthy and serves its key. No
+   update was run; that it would roll back a good release past that
+   point is inferred from the kill runs. Whether more CPUs or the
    production disk move the limit is not established.
 2. **Every restart drops every connection**, including those a regional
    relay carries, and there is no second edge. In the model's expected
@@ -96,8 +99,8 @@ month, from the vendor pages read on 2026-12-03
 | --- | --- | --- | --- | --- |
 | 1 | Take the readings in section 7 on the hosted edge (read-only) | Now | 0 | 0 |
 | 2 | Configuration and practice on the hosted edge, no code: lengthen the updater's wait for servers (`AETHER_EDGE_UPDATE_SERVER_WAIT`, `..._SERVER_TOLERANCE` in its env file) and add an `OnFailure=` alert; raise nginx's `worker_connections` if nginx is in front; start outside probes of `/healthz` and certificate expiry and keep their history; run a restore drill with times; back `edge.db` up hourly off the host, with a retention period and without the key; check the key's offline copy; write what to do if the key leaks | Now | 0 | A bucket; a probe service (price not read) |
-| 3 | Make a restart recover. In order: one writer connection for the store and a separate pool for reads, so handshakes stop piling up inside SQLite; no write when a reconnecting server's name, owner and directory are unchanged, compared outside the write lock (while the edge records origins the enrollment time changes at every reconnect, so that write has to be made rarer too); refuse early and fast when the queue is long, and do not close a control connection because its directory could not be stored within 10 s; index connections by server, since each connect and disconnect scans all of them under one lock. Then rerun the storm at 2,000, 5,000 and 10,000 with clients reconnecting and member lists of real size, and keep that test | Now; trouble computed from about 600 servers, measured failing at 2,000 online | 4 to 7 | 0 |
-| 4 | Servers accept a successor signing key that the current key signed | Now: every server installed before it ships needs a person later | 2 to 3 | 0 |
+| 3 | Make a restart recover. In order: one writer connection for the store and a separate pool for reads, so handshakes stop piling up inside SQLite; no write when a reconnecting server's name, access policy, owner and directory are unchanged, and, while the edge records origins, its relay origin and agent version too, compared outside the write lock (the enrollment time changes at every reconnect, so that write has to be made rarer too); refuse early and fast when the queue is long, and do not close a control connection because its directory could not be stored within 10 s: keep the latest directory and retry until it is stored, since the agent sends it again only when it changes; index connections by server, since each connect and disconnect scans all of them under one lock. Then rerun the storm at 2,000, 5,000 and 10,000 with clients reconnecting and member lists of real size, and keep that test | Now; trouble computed from about 600 servers, measured failing at 2,000 online | 4 to 7 | 0 |
+| 4 | Servers accept a successor signing key that the current key signed, and carry over what they keep per pinned key, such as the owner, so the server is not left ownerless. It is for planned rotation: a leaked key can sign its own successor, so a compromise still needs trust that does not rest on the old key | Now: every server installed before it ships needs a person later | 2 to 3 | 0 |
 | 5 | Count relayed bytes per server and account at the edge, export the top users, let a block end open connections without a restart. Then the same at regional relays, which today report one total and can end nothing for the edge | Before sign-ups grow by themselves; one abuser is enough. Before relays carry much | 2 to 3, then 2 to 4 | 0 |
 | 6 | Host the edge and its relays where outbound transfer is included or flat | When transfer becomes a line on the bill; never if already so | 0 | Section 4 |
 | 7 | A status page from the probes of step 2; alert rules shipped with the docs; process memory, descriptors and database wait exported | Before the first team pays | 1 to 2 | Not read |
@@ -123,7 +126,8 @@ Cautions the reviews added to these steps:
 
 - Step 3: spreading reconnects over a longer window is not in the list.
   Only the edge can scale that window, through its drain hint; a crash
-  sends none; existing agents cap it at 60 s; and a wait past the 30 s
+  sends none; existing agents clamp its wait and its jitter to 60 s each,
+  so a hint can delay a server by just under 120 s; and a wait past the 30 s
   grace closes the sessions at relays that #1418 just protected.
 - Step 5: until relays report bytes per connection and take a close from
   the edge, every relay added moves bytes out of reach of a block. Only
@@ -131,8 +135,10 @@ Cautions the reviews added to these steps:
   server.
 - Step 11 changes a promise in `docs/edge.md`: a revocation made at the
   edge while a server cannot reach it closes that server's relay
-  connections within about 90 seconds today. Keeping sessions across a
-  restart needs a longer, stated bound.
+  connections within about 90 seconds today. A restart the server comes
+  back from within that time keeps the bound, if the edge checks each
+  reported session before the deadline and closes the rest; keeping
+  sessions through a longer outage needs a longer, stated bound.
 - Step 12: a replica that lags brings back revoked device tokens, lifted
   blocks and deleted accounts, and loses account deletions still owed to
   servers. Control connections do not look DNS up again, so the first
@@ -178,8 +184,8 @@ Decided by the owner on 2026-12-03: the pick in each of 1 to 3 and 5 to
    relays across a restart (step 11); (d) several edge processes
    (step 15).
    Pick: (b) now. (c) only after the readings show how many connections
-   relays carry: it helps only those, and it lengthens the documented
-   90-second revocation bound. (d) costs ten or more pull requests and
+   relays carry: it helps only those, and past a restart of about 90
+   seconds it lengthens the documented 90-second revocation bound. (d) costs ten or more pull requests and
    puts the single-binary edge at risk.
    **Decided: (b).**
 3. **What happens when the edge's host is lost?**
@@ -199,8 +205,8 @@ Decided by the owner on 2026-12-03: the pick in each of 1 to 3 and 5 to
    Options: (a) as today; (b) open, with bytes counted per server and
    account and a way to stop one (step 5); (c) the same plus a monthly
    allowance for accounts that do not pay; (d) invitation only.
-   Pick: (b) now. (c) is a pricing decision to take once step 1 shows
-   what a real account uses.
+   Pick: (b) now. (c) is a pricing decision to take once step 5 counts
+   what each account uses; step 1 gives only the edge's total.
    **Decided: (b).**
 6. **When does sign-in go beyond GitHub?**
    Options: (a) when a named customer needs it; (b) design now, build
@@ -282,7 +288,7 @@ Where each thing first hurts, in claimed servers (low / expected / high):
 | A spent egress budget paces everyone to 256 KiB/s (only if a budget is set; default none) | 5,560 / 84 / 1 | coded limit | code and model |
 | Restart: writing every reconnect takes longer than the 10 s handshake limit, 10 ms `fsync` (1 ms: 4,167 expected) | 794 / 595 / 501 | the disk | model on measured writes |
 | Restart does not recover | 1,667 to 3,333 / 1,250 to 2,500 / 1,053 to 2,105 (1,000 online recovered, 2,000 did not; one-entry member lists, no clients reconnecting) | SQLite's write lock | measured, 2 CPUs, loopback |
-| The updater rolls back a good release | the same range | the updater's 120 s rule | measured |
+| The updater rolls back a good release | the same range | the updater's 120 s rule | inferred from the measured kill restarts; no update was run |
 | An included 20 TB a month | 146,312 / 2,204 / 13 | the bill | model |
 | A 1 Gbit/s port | 858,019 / 6,053 / 15 | hardware | model; port speed assumed |
 | One CPU core at peak (four cores at about 26,900) | 237,538 / 6,719 / 17 | hardware | model on measured cost, loopback |
@@ -379,7 +385,9 @@ Full account with file and line: `evidence/01-edge-as-built.md`.
   origins and 16 regional relays. Nothing limits claimed servers, control
   connections, splices, accounts, memory, or bytes per server or account.
   The egress budget is one number for the whole edge, off by default;
-  once spent everyone shares 256 KiB/s until the month ends.
+  once spent everyone shares 256 KiB/s until the month ends, except
+  connections already at a regional relay, which stay unpaced until they
+  end.
 
 ### 6.2 Where it breaks as use grows
 

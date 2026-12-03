@@ -8,7 +8,9 @@ hosted edge's host. It carries out steps 1 and 2 of
 Every command, path, flag, variable, unit and metric below comes from this
 repository; the file and line are beside it, so you can check them before
 you run anything. Plain system tools used only to read or count (`wc`,
-`awk`, `sort`, `uniq`, `df`, `date`, `time`, `ls`, `grep`) are not cited.
+`awk`, `sort`, `uniq`, `df`, `du`, `tail`, `tr`, `date`, `time`, `ls`,
+`grep`), and `mktemp -d` with `rmdir` for scratch directories, are not
+cited.
 Where the repository does not say how, the text says "the operator's
 choice" and gives the requirement instead of a command.
 
@@ -19,9 +21,15 @@ choice" and gives the requirement instead of a command.
   and their servers ([docs/edge.md](../../docs/edge.md), "How it works").
   The hosted edge is the one the project runs. This handoff measures it
   (part A) and makes its operation safer without new code (part B).
-- **Part A only reads.** One reading writes 800 KiB to a scratch file and
-  removes it (A6). Two readings take a backup copy of `edge.db`, which the
-  edge allows while it runs (`docs/edge.md:2001-2003`).
+- **Part A only reads, with three exceptions.** A6 writes 800 KiB to a
+  scratch file and removes it. A4 takes a backup copy of `edge.db`, which
+  the edge allows while it runs (`docs/edge.md:2001-2003`); in the
+  Compose form `backup -` first writes a full copy into
+  `<data dir>/backups` and removes it after
+  (`cmd/aether-edge/data.go:117-120`, `:160-185`). A13's operator
+  commands open the live `edge.db` for writing, as every operator
+  command does, and only list (`cmd/aether-edge/admin.go:19-23`,
+  `:120-157`).
 - **Part B changes configuration on the edge's host.** Each step says
   whether it restarts anything. None restarts the edge. An edge restart
   drops every relayed connection and every server's control connection
@@ -62,39 +70,76 @@ sudo docker ps --filter name='^aether-edge$' --format '{{.ID}} {{.Image}} {{.Sta
   (`docs/plans/2026-11-27-retire-onaether-runbook.md:263`.) The line
   ending in `/var/lib/aether-edge` names `<data dir>` on the host:
   `/opt/aether-edge/data` with the shipped file
-  (`packaging/edge/compose.yaml:44`).
+  (`packaging/edge/compose.yaml:44`). Use the path it prints everywhere
+  below.
 - **systemd form**: `active` and no container line. The unit is
-  `aether-edge.service`, its settings are in
+  `aether-edge.service`, its settings come from
   `/etc/aether-edge/aether-edge.env`
-  (`packaging/systemd/aether-edge.service:12`), and `<data dir>` is
-  `/var/lib/aether-edge` unless `AETHER_EDGE_DATA` says otherwise
-  (`docs/edge.md:1159`).
+  (`packaging/systemd/aether-edge.service:12`).
 
 Anything else: stop and tell the liaison; the steps below do not apply as
 written.
 
-Which proxy is in front. Each command prints setting names only, never
-values (an ACME setting holds an email address):
+**What the running edge was started with.** Read it from the running
+process, not from the files, which may hold edits not yet applied. The
+`grep -o` lines print setting names only, never values (an ACME setting
+holds an email address, and one setting can hold the GitHub secret
+inline, `docs/plans/2026-11-27-retire-onaether-runbook.md:233-235`); the
+other lines print only the data directory and the metrics listener:
 
 ```sh
 # systemd form
-sudo grep -oE '^(AETHER|CLOUDFIELD)_EDGE_(PROXY_LISTEN|TRUSTED_PROXIES|ACME_EMAIL|METRICS_LISTEN|DATA|EGRESS_BUDGET|RETIRING_PAIRS|RETIRED_PAIRS)=' /etc/aether-edge/aether-edge.env
+systemctl show aether-edge.service -p MainPID -p ExecStart -p EnvironmentFiles
+sudo tr '\0' '\n' < /proc/<pid>/environ | grep -oE '^(AETHER|CLOUDFIELD)_EDGE_[A-Z_]+='
+sudo tr '\0' '\n' < /proc/<pid>/environ | grep -E '^(AETHER|CLOUDFIELD)_EDGE_(DATA|METRICS_LISTEN)='
 systemctl is-active nginx
 ls -l /etc/nginx/conf.d/aether-edge.conf
 # Compose form
-sudo grep -oE '^[[:space:]]*(AETHER|CLOUDFIELD)_EDGE_(PROXY_LISTEN|TRUSTED_PROXIES|ACME_EMAIL|METRICS_LISTEN|DATA|EGRESS_BUDGET|RETIRING_PAIRS|RETIRED_PAIRS):' /opt/aether-edge/compose.yaml
-sudo grep -c 'traefik.enable' /opt/aether-edge/compose.yaml
+sudo docker inspect aether-edge --format '{{.Config.Image}} {{.Path}} {{json .Args}} traefik.enable={{index .Config.Labels "traefik.enable"}}'
+sudo docker inspect aether-edge --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -oE '^(AETHER|CLOUDFIELD)_EDGE_[A-Z_]+='
+sudo docker inspect aether-edge --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^(AETHER|CLOUDFIELD)_EDGE_(DATA|METRICS_LISTEN)='
 ```
+
+(`<pid>` is the `MainPID` the first line prints; `docker inspect ...
+.Path ... .Args` as in `docs/plans/2026-11-27-retire-onaether-runbook.md:229`.)
+The edge uses `CLOUDFIELD_EDGE_<NAME>` when it is not empty, else
+`AETHER_EDGE_<NAME>` (`docs/plans/2026-11-27-retire-onaether-runbook.md:237-241`).
+Stop and tell the liaison, because a flag or another directory would
+override what the steps below assume, when:
+
+- systemd: `ExecStart`'s `argv[]` is anything but
+  `/usr/local/bin/aether-edge serve` (the unit passes no flags,
+  `packaging/systemd/aether-edge.service:9-11`), or `EnvironmentFiles`
+  does not name `/etc/aether-edge/aether-edge.env`;
+- Compose: the arguments are anything but `["serve"]`
+  (`docs/plans/2026-11-27-retire-onaether-runbook.md:241`), or a `DATA`
+  setting is printed (the data directory must be the mount above).
+
+Then fix two values for the rest of this handoff:
+
+- `<data dir>`: Compose, the mount above. systemd, the `DATA` value in
+  effect, else `/var/lib/aether-edge` (`docs/edge.md:1159`); check that
+  the running process has that database open, or stop:
+  `sudo ls -l /proc/<pid>/fd | grep -c '<data dir>/edge.db$'` prints 1 or
+  more.
+- `<metrics>`: the `METRICS_LISTEN` value in effect, else
+  `127.0.0.1:9464` (`docs/edge.md:1160`).
+
+`sudo -u aether-edge` does not read the unit's environment file, so in the
+systemd form every `aether-edge` command below names `--data <data dir>`
+or `--metrics-listen <metrics>` itself (`cmd/aether-edge/options.go:459-463`,
+`:489-494`). In the Compose form `docker exec` runs with the container's
+environment.
+
+Which proxy is in front, from the names printed:
 
 - `PROXY_LISTEN` set: a reverse proxy is in front (`docs/edge.md:964-967`).
   Under systemd that is nginx when `/etc/nginx/conf.d/aether-edge.conf`
-  exists (`docs/edge.md:1833-1843`); in Compose it is Traefik
+  exists (`docs/edge.md:1833-1843`); in Compose it is Traefik when the
+  label prints `traefik.enable=true`
   (`packaging/edge/compose.yaml:45-53`, `docs/edge.md:2085-2091`).
 - `PROXY_LISTEN` absent and `ACME_EMAIL` set: no proxy, the edge holds its
   own certificates (`docs/edge.md:996-1000`).
-- The edge reads `CLOUDFIELD_EDGE_<NAME>` before `AETHER_EDGE_<NAME>`
-  when both are set (`docs/plans/2026-11-27-retire-onaether-runbook.md:237-241`).
-  If `compose.yaml` has an `env_file:` line, read that file the same way.
 
 Whether the updater is installed (Compose form only: it updates an edge
 that runs in Docker Compose, `docs/edge.md:2063-2066`):
@@ -108,12 +153,9 @@ lines: it is. Write down: form, proxy, updater yes or no.
 
 ## 2. Part A: readings (plan section 7)
 
-All read-only except A6. Run at a quiet hour; A6 and the backup copy in
-A4 touch the data disk.
-
-`<metrics>` is the metrics listener: `127.0.0.1:9464` unless
-`METRICS_LISTEN` was set above (`docs/edge.md:1160`,
-`cmd/aether-edge/options.go:489-494`).
+All read-only except A6, the backup copy of A4 and the operator commands
+of A13 (section 1). Run at a quiet hour; A6 and A4 touch the data disk.
+`<data dir>` and `<metrics>` are the values fixed in 1.1.
 
 ### A1. Host size and provider
 
@@ -169,30 +211,49 @@ A quicker cross-check that needs no `curl`
 
 ```sh
 sudo docker exec aether-edge aether-edge healthcheck --ready --json | jq '.servers'   # Compose
-sudo -u aether-edge aether-edge healthcheck --ready --json | jq '.servers'            # systemd
+sudo -u aether-edge aether-edge healthcheck --metrics-listen <metrics> --ready --json | jq '.servers'   # systemd
 ```
 
 ### A3. Egress budget setting
 
+From the running process, as in 1.1:
+
 ```sh
-sudo grep -E '^(AETHER|CLOUDFIELD)_EDGE_EGRESS_BUDGET=' /etc/aether-edge/aether-edge.env   # systemd
-sudo grep -E 'EDGE_EGRESS_BUDGET' /opt/aether-edge/compose.yaml                               # Compose
+sudo tr '\0' '\n' < /proc/<pid>/environ | grep -E '^(AETHER|CLOUDFIELD)_EDGE_EGRESS_BUDGET='                                                  # systemd
+sudo docker inspect aether-edge --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^(AETHER|CLOUDFIELD)_EDGE_EGRESS_BUDGET='   # Compose
 ```
 
 (`docs/edge.md:1163`, `packaging/edge/compose.yaml:23`.) Write down the
-number; `0` or absent means no budget. Change nothing (section 4).
+number in effect (the `CLOUDFIELD_` one when both are set and it is not
+empty); `0` or absent means no budget. Change nothing (section 4).
 
 ### A4. A backup copy, then the counts that need one
 
-Never query the live `edge.db`. Make a copy with `aether-edge backup`,
+Never query the live `edge.db` with `sqlite3`. Make a copy with `aether-edge backup`,
 which copies a consistent snapshot and checks it before it publishes it
 (`docs/edge.md:2001-2003`; `internal/edge/store/backup.go:156-168`,
 `:266-305`, `:309-335`):
 
+**Room on the data volume first (Compose form).** `backup -` writes a
+full copy into `<data dir>/backups` before it streams it, and deletes it
+after (`cmd/aether-edge/data.go:160-185`). A full data volume stops the
+running edge's own writes and the next upgrade (`docs/edge.md:2011`).
+Compare the database's size with the free space:
+
+```sh
+sudo du -cb <data dir>/edge.db* | tail -n 1
+df -B1 --output=avail <data dir> | tail -n 1
+```
+
+If the free bytes are not more than twice the database's (this
+handoff's margin, so a copy never takes more than half of what is free),
+stop and tell the liaison. The systemd form writes its copy into the
+target directory instead (`cmd/aether-edge/data.go:121-145`).
+
 ```sh
 # systemd form (docs/edge.md:2006-2007)
 sudo install -d -o aether-edge -m 0700 /var/backups/aether-edge
-sudo -u aether-edge aether-edge backup /var/backups/aether-edge/
+sudo -u aether-edge aether-edge backup --data <data dir> /var/backups/aether-edge/
 # Compose form (docs/edge.md:2008, docs/edge.md:1039 for the umask)
 sudo install -d -m 0700 /var/backups/aether-edge
 sudo sh -c 'umask 077 && docker exec aether-edge aether-edge backup - > /var/backups/aether-edge/edge-readings.db'
@@ -200,9 +261,10 @@ sudo sh -c 'umask 077 && docker exec aether-edge aether-edge backup - > /var/bac
 
 The systemd form prints `backed up ... to <copy>`
 (`cmd/aether-edge/data.go:146-151`); in the Compose form `<copy>` is
-`/var/backups/aether-edge/edge-readings.db`. Put it outside `<data dir>`:
-the updater's own backups live in `<data dir>/backups`, and a full data
-volume stops the next upgrade (`docs/edge.md:2011`).
+`/var/backups/aether-edge/edge-readings.db`, and a failed run (an error
+on the terminal) leaves a short file there: delete it and stop. Keep the
+copy outside `<data dir>`: the updater's own backups live in
+`<data dir>/backups`.
 
 Query the copy read-only with `sqlite3`, SQLite's shell from the package of
 that name (`docs/failure-handling.md:641-648` uses it the same way). If it
@@ -251,19 +313,24 @@ filesystem as `<data dir>`, never a file inside the database's own names
 df -P <data dir> <parent of data dir>
 ```
 
-If both lines name the same filesystem, `<scratch>` is
-`<parent of data dir>/cloudfield-fsync-probe`; otherwise it is
-`<data dir>/cloudfield-fsync-probe`.
+If both lines name the same filesystem, `<base>` is
+`<parent of data dir>`; otherwise it is `<data dir>`. Make a new, empty
+directory there; `mktemp` prints its path, `<scratch>`, and never reuses
+an existing one:
 
 ```sh
-sudo install -d -m 0700 <scratch>
+sudo mktemp -d <base>/cloudfield-fsync-probe.XXXXXX
 sudo dd if=/dev/zero of=<scratch>/probe bs=4k count=200 oflag=dsync
 sudo rm <scratch>/probe
 sudo dd if=/dev/zero of=<scratch>/probe bs=4k count=200 oflag=dsync
 sudo rm <scratch>/probe
 sudo dd if=/dev/zero of=<scratch>/probe bs=4k count=200 oflag=dsync
-sudo rm -r <scratch>
+sudo rm <scratch>/probe
+sudo rmdir <scratch>
 ```
+
+`rmdir` removes only an empty directory: if it fails, look at what is
+left and remove only the `probe` file.
 
 `dd` ends with `819200 bytes ... copied, <s> s, ...`. Each run is 200
 synchronous writes, so the time per write is `<s>` / 200. Write down the
@@ -300,30 +367,46 @@ sudo journalctl -u aether-edge | grep -c Started
 ```
 
 The first line of each shows how far back the journal goes, which its
-retention setting bounds (`docs/edge.md:1957`). Write down: the period
-covered, number of updates, of rollbacks (`rolling back` lines), of holds,
-of restarts.
+retention setting bounds (`docs/edge.md:1957`). `RestartCount` counts
+only Docker's restarts of the current container, and every update
+creates a new one (`scripts/edge-update.sh:448`), so it covers the time
+since the last switch; write it down as that, apart from the journal's
+counts. Write down: the period covered, number of updates (`updating`
+lines), of rollbacks (`rolling back` lines), of holds, and the restart
+count with the date the current container was created
+(`sudo docker inspect -f '{{.Created}}' aether-edge`).
 
 ### A9. Time for servers to return after the last update
 
-Compose form only. From A8's output, take the last pair of lines
+Compose form only. From A8's output, take the last update that
+succeeded: three lines in a row, with the same `<new>` in each and no
+`rolling back` line between them,
 
 ```
 edge-update: updating <old> (<digest>) to <new> (<digest>)
 edge-update: checks passed: <new> ready, fingerprint <fp>, <n> claimed servers (before: <S>)
+edge-update: now running <new> (<digest>)
 ```
 
-(`scripts/edge-update.sh:661`, `:366`.) Write down `<S>`, `<n>` and
-`T` = the second line's time minus the first's, in seconds.
+(`scripts/edge-update.sh:661`, `:366`, `:521`.) A rollback logs
+`checks passed` too, for the release it returns to (`:484-494`, which
+asks for no servers), so a `checks passed` line naming `<old>` is not
+this reading. Write down `<S>`, `<n>` and `T` = the second line's time
+minus the first's, in seconds. If `<S>` is `0`, or no such three lines
+exist, write "none" for A9: there is nothing to scale from.
 
 What `T` covers (`scripts/edge-update.sh:436-453`, `:338-376`): the
 switch with `docker compose up -d --wait --wait-timeout 180`, the
 fingerprint check, then a poll every 5 s until the claimed servers reach
-`S` minus the tolerance. So `T` is an upper bound on the time 90% of
-servers took to return, at 5 s resolution. A `rolling back` line with
-`claimed servers reconnected within <W>s, expected at least <m>`
-(`scripts/edge-update.sh:369`) means servers did not return within the
-wait: write that down as well, with its `<n>` and `<m>`.
+the threshold. The threshold is `S` minus the tolerance; a percentage
+rounds the servers allowed away up, so with `10%` it is
+`S - ceil(S x 10 / 100)`, which is below 90% of `S` when `S` is not a
+multiple of 10 (`scripts/edge-update.sh:524-532`). So `T` is an upper
+bound, at 5 s resolution, on the time that many servers took to return.
+A `rolling back` line with `claimed servers reconnected within <W>s,
+expected at least <m>` (`scripts/edge-update.sh:369`) means servers did
+not return within the wait: write that down as well, with its `<n>` and
+`<m>`.
 
 systemd form: there is no updater log of this. The next time the edge is
 restarted by hand, read A2's `aether_edge_servers{state="claimed"}` every
@@ -359,23 +442,33 @@ yes or no.
 
 Operator commands run as the edge's user, with the running edge's binary
 or image, and are safe while it runs (`docs/edge.md:2296-2306`,
-`cmd/aether-edge/admin.go:19-23`). Their output holds names, logins and
+`cmd/aether-edge/admin.go:19-23`). These two only list, but they open
+the live `edge.db` for writing, as every operator command does
+(`cmd/aether-edge/admin.go:120-157`, `internal/edge/store/edgestore.go:68-72`),
+and hold its lock while they run. Their output holds names, logins and
 emails, so count it on the host and send only the counts. Columns are in
-`cmd/aether-edge/admin.go:200` and `:253`.
+`cmd/aether-edge/admin.go:200` and `:253`. Set the two counting
+programs, then run the lines of your form in the same shell (step e uses
+them too):
 
 ```sh
+count_accounts='NR == 1 && ($2 != "STATE" || $5 != "DEVICES") { bad = 1; exit } NR > 1 { n[$2]++; d += $5 } END { if (bad || NR == 0) { print "unexpected output"; exit 1 } for (s in n) print s, n[s]; print "devices", d + 0 }'
+count_servers='NR == 1 && ($1 != "SERVER" || $3 != "STATE") { bad = 1; exit } NR > 1 { n[$2]++ } END { if (bad || NR == 0) { print "unexpected output"; exit 1 } for (s in n) print s, n[s] }'
 # systemd form
-sudo -u aether-edge aether-edge accounts list | awk 'NR > 1 { n[$2]++; d += $5 } END { for (s in n) print s, n[s]; print "devices", d }'
-sudo -u aether-edge aether-edge servers list | awk 'NR > 1 { n[$2]++ } END { for (s in n) print s, n[s] }'
+sudo -u aether-edge aether-edge accounts list --data <data dir> | awk "$count_accounts"
+sudo -u aether-edge aether-edge servers list --data <data dir> | awk "$count_servers"
 # Compose form
-sudo docker exec aether-edge aether-edge accounts list | awk 'NR > 1 { n[$2]++; d += $5 } END { for (s in n) print s, n[s]; print "devices", d }'
-sudo docker exec aether-edge aether-edge servers list | awk 'NR > 1 { n[$2]++ } END { for (s in n) print s, n[s] }'
+sudo docker exec aether-edge aether-edge accounts list | awk "$count_accounts"
+sudo docker exec aether-edge aether-edge servers list | awk "$count_servers"
 ```
 
-Check the header line once first (`... accounts list | head -n 1`): the
-awk reads column 2 as `STATE` and column 5 as `DEVICES`. Write down:
-accounts `active` and `blocked`; devices; servers `claimed`, `ownerless`
-and `blocked`.
+Each data row has the state in column 2, and an account row its devices
+in column 5 (ids, logins and emails hold no spaces, and print `-` when
+empty). The programs print `unexpected output` in place of counts when
+the header is not the one above or the command printed nothing; the
+command's own error is then on the terminal. Stop and tell the liaison,
+with the error. Write down: accounts `active` and `blocked`; devices; servers
+`claimed`, `ownerless` and `blocked`.
 
 ### A14. Where the results go
 
@@ -398,17 +491,22 @@ restart. When only the server count failed, the release is not skipped,
 so the next day's run tries it again: two restarts a day until it passes
 (`scripts/edge-update.sh:478-504`). The plan's measurement, on 2 CPUs
 with servers that send what the real agent sends
-(`evidence/03-growth-model.md:1067-1072`):
+(`evidence/03-growth-model.md:1067-1072`). Each run killed the edge and
+started it again, timed from its start, and stopped after 3 minutes; no
+update was run. The updater's wait starts later, once the new edge is
+healthy and serves its key (`scripts/edge-update.sh:448`, `:352-360`), so the
+last column is an inference:
 
-| Servers redialling | Disk | 90% back in | All back in | With the default 120 s |
+| Servers redialling | Disk | 90% back in | All back in | With the default 120 s (inferred) |
 | --- | --- | --- | --- | --- |
 | 1,000 | `fsync` about 10 ms | 60.7 s, 61.8 s | 100 s, 106 s | passes |
 | 2,000 | tmpfs | 160 s, 177 s | not within 3 min | fails |
 | 2,000 | `fsync` about 10 ms | not reached | 709 back after 3 min | fails |
 
 So a longer wait keeps a good release where recovery is slow but
-finishes, as in the 2,000-on-tmpfs runs. No wait helps where the edge
-does not recover, as in the 2,000-on-disk runs; that needs plan step 3.
+finishes, as in the 2,000-on-tmpfs runs. Whether any wait is long enough
+for the 2,000-on-disk case is not known: its one run was stopped at
+3 minutes. Recovery that does not come needs plan step 3.
 
 **The settings** (`scripts/edge-update.sh:89-91`; defaults in
 `packaging/edge/aether-edge-update.env.example:19-21`):
@@ -435,7 +533,8 @@ reading does. From A9, `T` seconds for `S` servers at the last update.
 - Floor: `W >= T x S' / S`. Linear scaling is an inference, and the
   measurement shows recovery growing faster than the server count
   between 1,000 and 2,000 (table above), so the floor is optimistic. The
-  margin above it is the owner's choice.
+  margin above it is the owner's choice. With A9 `none` there is no
+  floor: leave the wait as it is and tell the liaison.
 - Ceiling: the unit stops a run after 1 hour, and a run holds a pull, a
   backup, then for the update and for a rollback each a 180 s health wait
   plus up to `PUBLIC_WAIT` + `SERVER_WAIT`
@@ -451,8 +550,10 @@ reading does. From A9, `T` seconds for `S` servers at the last update.
   loses servers for real. Leave it at `10%` unless the owner decides
   otherwise.
 
-**The change.** As root, edit `/etc/aether-edge-update.env` and set,
-uncommented:
+**The change.** Run the check below once first. If it prints
+`SERVER_WAIT = ... (from CLOUDFIELD_EDGE_UPDATE_SERVER_WAIT)`, that name
+wins and is the one to edit; otherwise edit the `AETHER_` one. As root,
+edit `/etc/aether-edge-update.env` and set that name, uncommented:
 
 ```sh
 AETHER_EDGE_UPDATE_SERVER_WAIT=<seconds>
@@ -460,7 +561,9 @@ AETHER_EDGE_UPDATE_SERVER_WAIT=<seconds>
 
 **Check it took effect.** Neither unit should set the variables itself
 (the count must be `0`), and the file must yield the value
-(`docs/plans/2026-11-27-retire-onaether-runbook.md:195-201`):
+(`docs/plans/2026-11-27-retire-onaether-runbook.md:195-201`). The line
+`SERVER_WAIT = <seconds>` must show the number you set; if it does not,
+put the file back and stop:
 
 ```sh
 systemctl show aether-edge-update.service aether-edge-update-recover.service -p Environment -p EnvironmentFiles --value | grep -c .
@@ -473,9 +576,11 @@ sudo env -i PATH="$PATH" sh -c '
 sudo aether-edge-update --check
 ```
 
-`--check` verifies the running release and changes nothing
-(`docs/edge.md:2108`); a bad value stops it with the error of
-`scripts/edge-update.sh:95`. The next update's journal shows the wait in
+`--check` verifies the running release and switches nothing
+(`docs/edge.md:2108`, `scripts/edge-update.sh:642-645`); it does write on
+the host: it pulls the channel's image and keeps the signed release
+manifests in its state directory (`scripts/edge-update.sh:582`, `:266-283`, `:747-750`).
+A bad value stops it with the error of `scripts/edge-update.sh:95`. The next update's journal shows the wait in
 use: `checks passed: ...` or `... reconnected within <W>s, ...`
 (`scripts/edge-update.sh:366`, `:369`).
 
@@ -571,9 +676,10 @@ curl -fsS https://<host>/healthz
 prints `ok` (`docs/edge.md:1861-1862`). Every host name means the sign-in
 host and the relay host of every address pair the edge serves, retiring
 and retired ones too: a retired host still answers `GET /healthz`
-(`docs/edge-retire.md:1023-1024`). The host names are in the
-`SIGNIN_ORIGIN`, `RELAY_ORIGIN` and `*_PAIRS` settings found in 1.1; keep
-them out of any report.
+(`docs/edge-retire.md:1023-1024`). The host names are the values of the
+`SIGNIN_ORIGIN`, `RELAY_ORIGIN`, `ORIGIN_PAIRS`, `RETIRING_PAIRS` and
+`RETIRED_PAIRS` settings; read them as 1.1 reads `DATA`, with those names
+in the `grep -E` pattern, and keep them out of any report.
 
 The expiry check reads a certificate; the repository does not show how to
 fetch the one a host serves. One way, from OpenSSL's own `s_client`
@@ -632,21 +738,34 @@ Two ways; which is the owner's choice:
   recovery path, and puts the key on that machine for the drill; delete
   it after.
 
-The commands below are the same-host form. On a separate machine, use the
-same release's binary or image (`docs/edge.md:1019-1024`), the fetched
-backup as `<backup>` and the decrypted key as the `--key` file.
+**The scratch directory.** A new, empty directory that `mktemp` makes and
+prints, `<scratch dir>`, under a base of the operator's choice with room
+for two copies of the database: outside `<data dir>` and outside
+`/opt/aether-edge`, so nothing the drill writes or removes is the live
+edge's. Never reuse an existing directory: the last line removes it.
+
+The commands below are the same-host form. On a separate machine: use the
+same release's binary or image (`docs/edge.md:1019-1024`); skip the
+`backup` line and put the fetched backup at `<scratch dir>/edge-drill.db`
+(owned like the directory); give the decrypted key as the `--key` file and
+to the second `ssh-keygen` line in place of the live `edge_key`; compare
+that line with the fingerprint step g wrote down, and the counts with
+A13's taken nearest the backup's time. Run the systemd form's commands as
+the user that owns `<scratch dir>` in place of `sudo -u aether-edge`.
 
 **systemd form:**
 
 ```sh
-sudo install -d -o aether-edge -m 0700 <scratch dir>
-time sudo -u aether-edge aether-edge backup <scratch dir>/edge-drill.db
-time sudo -u aether-edge aether-edge restore --data <scratch dir>/data --key /var/lib/aether-edge/edge_key <scratch dir>/edge-drill.db
+sudo mktemp -d <base>/edge-drill.XXXXXX
+sudo chown aether-edge <scratch dir>
+time sudo -u aether-edge aether-edge backup --data <data dir> <scratch dir>/edge-drill.db
+time sudo -u aether-edge aether-edge restore --data <scratch dir>/data --key <data dir>/edge_key <scratch dir>/edge-drill.db
 time sudo -u aether-edge aether-edge schema --data <scratch dir>/data --json
-sudo -u aether-edge aether-edge accounts list --data <scratch dir>/data | awk 'NR > 1 { n[$2]++ } END { for (s in n) print s, n[s] }'
-sudo -u aether-edge aether-edge servers list --data <scratch dir>/data | awk 'NR > 1 { n[$2]++ } END { for (s in n) print s, n[s] }'
+sudo -u aether-edge aether-edge accounts list --data <scratch dir>/data | awk "$count_accounts"
+sudo -u aether-edge aether-edge servers list --data <scratch dir>/data | awk "$count_servers"
 sudo ssh-keygen -y -f <scratch dir>/data/edge_key | ssh-keygen -lf -
-sudo ssh-keygen -y -f /var/lib/aether-edge/edge_key | ssh-keygen -lf -
+sudo ssh-keygen -y -f <data dir>/edge_key | ssh-keygen -lf -
+sudo ls -l <scratch dir>/edge-drill.db
 sudo rm -r <scratch dir>
 ```
 
@@ -663,22 +782,30 @@ it (`docs/edge.md:1087-1089`). `docker run --rm -v <dir>:/var/lib/aether-edge
 <image> <command>` is the docs' own form (`docs/edge.md:2058`), and the
 updater runs the image with `--network none` (`scripts/edge-update.sh:647`).
 
+The `backup -` line stages a full copy in `<data dir>/backups`: check the
+room first, as in A4.
+
 ```sh
 sudo grep '^AETHER_EDGE_DIGEST=' /opt/aether-edge/.env
-sudo install -d -o 65532 -g 65532 -m 0700 <scratch dir>
+sudo mktemp -d <base>/edge-drill.XXXXXX
+sudo chown 65532:65532 <scratch dir>
 time sudo sh -c 'umask 077 && docker exec aether-edge aether-edge backup - > <scratch dir>/edge-drill.db'
 sudo chown 65532:65532 <scratch dir>/edge-drill.db
 time sudo docker run --rm --network none -v <scratch dir>:/drill \
-  -v /opt/aether-edge/data/edge_key:/drill-key/edge_key:ro \
+  -v <data dir>/edge_key:/drill-key/edge_key:ro \
   ghcr.io/3xdevops/aether-edge@sha256:<digest> \
   restore --data /drill/data --key /drill-key/edge_key /drill/edge-drill.db
 sudo docker run --rm --network none -v <scratch dir>:/drill ghcr.io/3xdevops/aether-edge@sha256:<digest> schema --data /drill/data --json
-sudo docker run --rm --network none -v <scratch dir>:/drill ghcr.io/3xdevops/aether-edge@sha256:<digest> accounts list --data /drill/data | awk 'NR > 1 { n[$2]++ } END { for (s in n) print s, n[s] }'
-sudo docker run --rm --network none -v <scratch dir>:/drill ghcr.io/3xdevops/aether-edge@sha256:<digest> servers list --data /drill/data | awk 'NR > 1 { n[$2]++ } END { for (s in n) print s, n[s] }'
+sudo docker run --rm --network none -v <scratch dir>:/drill ghcr.io/3xdevops/aether-edge@sha256:<digest> accounts list --data /drill/data | awk "$count_accounts"
+sudo docker run --rm --network none -v <scratch dir>:/drill ghcr.io/3xdevops/aether-edge@sha256:<digest> servers list --data /drill/data | awk "$count_servers"
 sudo ssh-keygen -y -f <scratch dir>/data/edge_key | ssh-keygen -lf -
-sudo ssh-keygen -y -f /opt/aether-edge/data/edge_key | ssh-keygen -lf -
+sudo ssh-keygen -y -f <data dir>/edge_key | ssh-keygen -lf -
+sudo ls -l <scratch dir>/edge-drill.db
 sudo rm -r <scratch dir>
 ```
+
+If the `backup` or `restore` line fails, the lines after it test
+nothing: skip to the last two, and write down the error.
 
 **What passes.** `restore` prints `restored <db> from <backup> (schema
 <n>)` and `restored the edge key <fingerprint> ...`
@@ -725,17 +852,23 @@ Description=Hourly backup of edge.db, without the signing key
 Type=oneshot
 User=aether-edge
 UMask=0077
-ExecStart=/usr/local/bin/aether-edge backup /var/backups/aether-edge/
+ExecStart=/usr/local/bin/aether-edge backup --data <data dir> /var/backups/aether-edge/
 ```
 
 Compose form, the docs' standard-output form (`docs/edge.md:2008`), into a
-temporary name so a failed run leaves no file that looks whole. As a
-script, `/usr/local/sbin/edge-hourly-backup`, mode 0755:
+temporary name so a failed run leaves no file that looks whole. Each run
+stages a full copy in `<data dir>/backups` first (A4), so the script
+refuses to run when that would take more than half the free space. As a
+script, `/usr/local/sbin/edge-hourly-backup`, mode 0755, with
+`<data dir>` written in:
 
 ```sh
 #!/bin/sh
 set -eu
 umask 077
+need=$(du -cb <data dir>/edge.db* | awk 'END { print $1 }')
+free=$(df -B1 --output=avail <data dir> | awk 'END { print $1 }')
+[ "$free" -gt $((2 * need)) ] || { echo "edge-hourly-backup: $free bytes free on the data volume, not more than twice the database's $need; no backup" >&2; exit 1; }
 f="/var/backups/aether-edge/edge-$(date -u +%Y%m%dT%H%M%SZ).db"
 docker exec aether-edge aether-edge backup - > "$f.tmp"
 mv "$f.tmp" "$f"
@@ -824,11 +957,10 @@ holds accounts or servers; only the private key restores an edge
 fingerprint of the live key:
 
 ```sh
-sudo ssh-keygen -y -f /var/lib/aether-edge/edge_key | ssh-keygen -lf -     # systemd form
-sudo ssh-keygen -y -f /opt/aether-edge/data/edge_key | ssh-keygen -lf -    # Compose form
+sudo ssh-keygen -y -f <data dir>/edge_key | ssh-keygen -lf -
 ```
 
-(Compose path: `docs/plans/2026-11-27-retire-onaether-runbook.md:356`.)
+(`edge_key` in the data directory: `docs/plans/2026-11-27-retire-onaether-runbook.md:356`.)
 Where the offline copy is kept, decrypt it to a file only you read (the
 encryption tool is the operator's choice; `edge_key` itself is an OpenSSH
 private key without a passphrase,
@@ -849,13 +981,14 @@ nothing (`docs/edge-retire.md:1080-1082`).
 `docs/edge.md:2003`):
 
 ```sh
-sudo -u aether-edge aether-edge backup --with-key /var/backups/aether-edge/                # systemd form
+sudo -u aether-edge aether-edge backup --data <data dir> --with-key <data dir>/backups/      # systemd form
 sudo docker exec aether-edge aether-edge backup --with-key /var/lib/aether-edge/backups/   # Compose form
 ```
 
-It writes `<backup>.key` beside the copy. Encrypt it, move it offline,
-check it as above, then delete `<backup>.key` from the host (in Compose it
-is under `<data dir>/backups/`). Write down: a copy exists, it matches,
+It writes `<backup>.key` beside the copy, in `<data dir>/backups/` in
+either form, which the hourly job of step f does not copy off the host.
+Encrypt it, move it offline, check it as above, then delete
+`<backup>.key` from the host. Write down: a copy exists, it matches,
 and where it is kept (the place stays with the owner, not in the report).
 
 ### h. A written procedure for a leaked signing key
@@ -885,37 +1018,69 @@ Until a server's administrator runs `edge trust`, that server still pins
 the leaked key (inference from `docs/edge.md:72-74`).
 
 Whether the old `edge.db` can be kept with a new key is not documented;
-this procedure does not do it.
+this procedure does not do it. The new `edge.db` also starts without the
+old one's blocked accounts and servers and without the account deletions
+still owed to servers (`internal/edge/store/edgestore.go:236-253`), and
+every regional relay still holds the leaked key as the edge's public key
+(`docs/edge.md:1618-1619`, `:1643`). Steps 4 to 6 below carry those over.
 
-**A better path is being built and is not available yet:** servers that
-accept a successor key the current key signed (plan section 2, step 4).
+**Not a remedy for a leak:** the successor key of plan section 2, step 4,
+not built yet. A leaked key can sign its own successor, so that path is
+for planned rotation; after a leak, servers need trust that does not rest
+on the old key, as below.
 
 **The procedure to write down,** with the owner's names for the channels:
 
 1. Confirm the leak and who decides. Write down the time.
 2. Turn the updater off for the change, as `docs/edge-retire.md:1084-1095`
    shows, and on again after.
-3. Stop the edge, set the old data directory aside (do not delete it), and
-   start on a new, empty one: systemd, `sudo systemctl stop aether-edge`,
-   rename `/var/lib/aether-edge`, `sudo systemctl start aether-edge`
-   (`docs/edge.md:2030-2032`, `packaging/systemd/aether-edge.service:32-33`
-   recreates the directory); Compose, `sudo docker compose stop
-   aether-edge` in `/opt/aether-edge`, rename `data`, create a new `data`
-   owned by uid 65532 with mode 0700 (`docs/edge.md:1087-1089`), `sudo
+3. Stop the edge, set the old data directory aside (rename it, do not
+   delete it), and start on a new, empty one: systemd, `sudo systemctl
+   stop aether-edge`, rename `<data dir>`, `sudo systemctl start
+   aether-edge` (`docs/edge.md:2030-2032`;
+   `packaging/systemd/aether-edge.service:32-33` recreates
+   `/var/lib/aether-edge`, and any other `<data dir>` you create, owned by
+   `aether-edge`, mode 0700); Compose, `sudo docker compose stop
+   aether-edge` in `/opt/aether-edge`, rename `<data dir>`, create a new
+   one owned by uid 65532 with mode 0700 (`docs/edge.md:1087-1089`), `sudo
    docker compose up -d --wait aether-edge` (`docs/edge.md:2183-2186`).
-4. Read the new fingerprint (`docs/edge.md:1863-1867`) and publish it
+4. At once, block again what the old edge blocked, or a blocked account
+   can sign in and a blocked server enroll. List them from a copy of the
+   set-aside `edge.db`, read-only as in A4:
+   `SELECT provider || ':' || subject FROM blocked_accounts;` and
+   `SELECT id FROM blocked_servers;`. Block each on the new edge with
+   `aether-edge accounts block <account>` and `aether-edge servers block
+   <server id>`, as the edge's user (`docs/edge.md:2296-2310`; a block
+   needs no existing account or server, `internal/edge/store/admin.go:105-114`).
+5. From the same copy, `SELECT server_id, provider || ':' || subject FROM
+   pending_account_deletions;` lists deleted accounts whose devices a
+   server has not removed yet; the new edge cannot deliver them
+   (`docs/edge.md:613`). Hand the list to the owner: each such server's
+   administrator removes that account's devices by hand
+   (`sudo cloudfield-server device review`, `docs/edge.md:568-575`).
+6. On every regional relay host the edge lists (`REGIONAL_RELAYS`), set
+   `AETHER_EDGE_PUBLIC_KEY` to the new key's `key` field and start the
+   relay again (`docs/edge.md:1618-1628`); until then it trusts whoever
+   holds the leaked key. Then `aether-edge relays list` on the edge shows
+   each one `up` (`docs/edge.md:1719-1731`).
+7. Read the new fingerprint (`docs/edge.md:1863-1867`) and publish it
    where server operators compare it, over a channel other than the edge.
-5. Tell every server administrator, through that channel, to compare and
-   run `sudo cloudfield-server edge trust`, then claim the server again.
-6. Tell every person to run `cloudfield login` again.
-7. Make the new key's offline copy (step g) and take a backup (step f).
+8. Tell every server administrator, through that channel, to compare and
+   run `sudo cloudfield-server edge trust`, claim the server again, and
+   review its devices (`sudo cloudfield-server device review`): whoever
+   held the key could sign anyone in as the edge, so revoke any device
+   approved or waiting since the leak that nobody recognises.
+9. Tell every person to run `cloudfield login` again.
+10. Make the new key's offline copy (step g) and take a backup (step f).
 
 ## 4. What not to do
 
 - **No `--egress-budget` change** without reading "Egress budget"
   (`docs/edge.md:1962-1983`): once the count reaches it, all relayed
   connections together are paced to 256 KiB/s until the month ends, for
-  everyone. Changing it also restarts the edge.
+  everyone, except connections already at a regional relay, which stay
+  unpaced until they end (`docs/edge.md:1976-1978`). Changing it also
+  restarts the edge.
 - **No edge restart in working hours without notice.** A restart drops
   every connection. Nothing in this handoff needs one; step h is written,
   not run.
@@ -923,7 +1088,7 @@ accept a successor key the current key signed (plan section 2, step 4).
   part of this (`docs/edge.md:2120-2127`, `:2236-2246`).
 - **No stop of `aether-edge-update.service`**: it rolls back the switch it
   interrupts (`docs/edge-retire.md:1093-1094`).
-- **No query or restore on the live `edge.db`**, and no `serve` on a
+- **No `sqlite3` query or restore on the live `edge.db`**, and no `serve` on a
   scratch copy.
 - **No operator command with another binary** than the running edge's
   (`docs/edge.md:2300-2302`).
@@ -949,8 +1114,8 @@ A4  servers by policy: account=     approved-devices=
 A5  memory (with time):
 A6  fsync ms per write: run1=     run2=     run3=        nproc:
 A7  worker_connections:
-A8  journal covers:      updates:      rollbacks:      holds:      restarts:
-A9  last update: S (before)=     n (at pass)=     T s=        any server-count rollback:
+A8  journal covers:      updates:      rollbacks:      holds:      container restarts (since its creation date):
+A9  last update (or none): S (before)=     n (at pass)=     T s=        any server-count rollback:
 A10 origins recorded: yes | no
 A11 newest backup age:      count:      size:      data volume use %:      backup timer: yes | no
 A13 accounts active=   blocked=   devices=   servers claimed=   ownerless=   blocked=
