@@ -1666,22 +1666,28 @@ anything.
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
 in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
-connector is refused (`-32001`). Every call that reaches the server is
-audited; the target is the file's SHA-256, for an import also when it was
-refused. A gateway refusal before the call, such as the busy 503 below,
-reaches no server and is not audited.
+connector is refused (`-32001`). Every call the server dispatches to the
+method is audited; for an import whose `content_base64` decodes, the
+target is the file's SHA-256, also when the import refused it. A call
+refused before dispatch is not audited: the version gate (`-32005`), a
+member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
-| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id); a write sets no `dry_run` and sends the preview's `"plan"` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add","id":"note-..."}],"left_alone":["recipe"]}`; `outcome` is `add`, `skip` or `leave` with a `reason`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; each `leave_out` entry is a workspace name exactly as the file has it, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add","id":"note-..."}],"left_alone":["recipe"]}`; `outcome` is `add`, `skip` or `leave` with a `reason`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
 the message names the largest section to leave out with `--only`. Import
 also fails with `-32602`, writing nothing, for a file that is not format
 `cloudfield-export` version 1, is not valid UTF-8, holds more items than
-an export can, or holds a key a preference or note does not have; its
-message never quotes the file. A write without a `plan` fails with
+an export can, holds a key a preference or note does not have, or holds
+a key twice or not in lowercase as `cloudfield export` writes it; its
+message never quotes the file. A `leave_out` entry that is empty,
+repeated, also a key of `workspaces`, or not the workspace of any item in
+the sections imported fails with `-32602`, naming the entry by position.
+The plan covers the `leave_out` list, so a write sending another list
+fails with `-32003`. A write without a `plan` fails with
 `-32602`, and one whose `plan` differs from what the server would now do
 fails with `-32003`, writing nothing; past that check each item is written
 on its own and reported with its outcome. The gateway admits a

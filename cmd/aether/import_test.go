@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,13 +43,13 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		if !p.DryRun && p.Plan != "plan-1" {
 			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "the write did not carry the preview's plan"}
 		}
-		if string(p.Content) != `{"format":"cloudfield-export","version":1}` || p.Workspaces["api"] != "backend" || len(p.Only) != 2 {
+		if string(p.Content) != `{"format":"cloudfield-export","version":1}` || p.Workspaces["api"] != "backend" || len(p.Only) != 2 || !slices.Equal(p.LeaveOut, []string{"web", "ops"}) {
 			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "unexpected params " + string(raw)}
 		}
 		return result(p.DryRun)
 	}}
 	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
-	args := []string{file, "--workspace", "api=backend", "--only", "preferences, notes"}
+	args := []string{file, "--workspace", "api=backend", "--only", "preferences, notes", "--leave-out", "web", "--leave-out", "ops"}
 
 	if _, err := captureStdout(t, func() error { return runImport(args) }); err == nil || !strings.HasPrefix(err.Error(), "--yes is required without a terminal") || len(calls) != 1 || !calls[0] {
 		t.Fatalf("import without a terminal = %v, calls %v; want a refusal after the preview", err, calls)
@@ -85,7 +86,7 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	}
 	_ = closed.Close()
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
-	p := protocol.MemberImportParams{Content: []byte(`{"format":"cloudfield-export","version":1}`), Only: []string{"preferences", "notes"}, Workspaces: map[string]string{"api": "backend"}}
+	p := protocol.MemberImportParams{Content: []byte(`{"format":"cloudfield-export","version":1}`), Only: []string{"preferences", "notes"}, Workspaces: map[string]string{"api": "backend"}, LeaveOut: []string{"web", "ops"}}
 	if err := importFile(c, p, false, true, false, nil, closed); err == nil || !strings.Contains(err.Error(), "print the preview") || len(calls) != 5 || !calls[4] {
 		t.Fatalf("import with an unwritable output = %v, calls %v; want a refusal before the write", err, calls)
 	}

@@ -17,7 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--dry-run] [--yes]"
+const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--leave-out <name>]... [--dry-run] [--yes]"
 
 func init() {
 	register(command{
@@ -36,6 +36,8 @@ func runImport(args []string) error {
 	only := fs.String("only", "", "the sections to import, comma-separated: "+strings.Join(portable.Sections, ", ")+"; default all")
 	workspaces := kvFlag{}
 	fs.Var(workspaces, "workspace", "import what the file has in workspace old into workspace new on this server, by name or id: old=new (repeatable)")
+	var leaveOut stringList
+	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -55,7 +57,7 @@ func runImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces}
+	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces, LeaveOut: leaveOut}
 	return withControl(func(c *protocol.Client) error {
 		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
 	})

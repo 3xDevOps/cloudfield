@@ -24,14 +24,18 @@ func TestReadIsStrict(t *testing.T) {
 		t.Fatalf("Read = %+v, %q, %v", got, unknown, err)
 	}
 	for file, want := range map[string]string{
-		`{"format":"cloudfield-export","version":2}`:                                          "the export file is version 2; this Cloudfield reads version 1, and a newer one may read it",
-		`{"format":"cloudfield-export"}`:                                                      "the export file names no version",
-		`{"format":"other","version":1}`:                                                      `not a Cloudfield export file: its format is not "cloudfield-export"`,
-		`{"format":"cloudfield-export","version":1} {}`:                                       "not a Cloudfield export file: data after the end of the JSON",
-		`{"format":"cloudfield-export","version":1,"preferences":[{"id":"pref-1"}]}`:          "the export file's preferences: a key it does not have, or a value it cannot read, before byte 17",
-		`{"format":"cloudfield-export","version":1,"exported_at":"secret-value"}`:             "the export file's exported_at: a key it does not have, or a value it cannot read, before byte 14",
-		`{"format":"cloudfield-export","version":1,"notes":[{"text":1}]}`:                     "the export file's notes: text has the wrong type at byte 10",
-		"{\"format\":\"cloudfield-export\",\"version\":1,\"notes\":[{\"text\":\"caf\xe9\"}]}": "not a Cloudfield export file: it is not valid UTF-8",
+		`{"format":"cloudfield-export","version":2}`:                                                                                              "the export file is version 2; this Cloudfield reads version 1, and a newer one may read it",
+		`{"format":"cloudfield-export"}`:                                                                                                          "the export file names no version",
+		`{"format":"other","version":1}`:                                                                                                          `not a Cloudfield export file: its format is not "cloudfield-export"`,
+		`{"format":"cloudfield-export","version":1} {}`:                                                                                           "not a Cloudfield export file: data after the end of the JSON",
+		`{"format":"cloudfield-export","version":1,"preferences":[{"id":"pref-1"}]}`:                                                              "the export file's preferences: a key it does not have, or a value it cannot read, before byte 17",
+		`{"format":"cloudfield-export","version":1,"exported_at":"secret-value"}`:                                                                 "the export file's exported_at: a key it does not have, or a value it cannot read, before byte 14",
+		`{"format":"cloudfield-export","version":1,"notes":[{"text":1}]}`:                                                                         "the export file's notes: text has the wrong type at byte 10",
+		"{\"format\":\"cloudfield-export\",\"version\":1,\"notes\":[{\"text\":\"caf\xe9\"}]}":                                                     "not a Cloudfield export file: it is not valid UTF-8",
+		`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"q","WORKSPACE":"b"}]}`:                                                  "the export file's notes: a key twice, or a key not written as cloudfield export writes it, before byte 29",
+		`{"format":"cloudfield-export","version":1,"notes":[{"workspace":"q","workspace":"b"}]}`:                                                  "the export file's notes: a key twice, or a key not written as cloudfield export writes it, before byte 29",
+		`{"format":"cloudfield-export","version":1,"notes":[{"ſcope":"member"}]}`:                                                                 "the export file's notes: a key twice, or a key not written as cloudfield export writes it, before byte 10",
+		`{"format":"cloudfield-export","version":1,"scan":{"Scanner":"gitleaks"}}`:                                                                "the export file's scan: a key twice, or a key not written as cloudfield export writes it, before byte 10",
 		`{"format":"cloudfield-export","version":1,"preferences":[` + strings.TrimSuffix(strings.Repeat("{},", MaxPreferenceItems+1), ",") + `]}`: "the export file's preferences hold more than 53773 items, more than an export file can",
 	} {
 		if _, _, err := Read([]byte(file)); err == nil || err.Error() != want {
