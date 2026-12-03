@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sync/atomic"
@@ -20,7 +21,9 @@ import (
 const (
 	defaultStopGrace = 10 * time.Second
 	killGrace        = 5 * time.Second
-	powerOffTimeout  = 15 * time.Second
+	// endTimeout bounds the wait for systemd to see a killed unit gone.
+	endTimeout      = 10 * time.Second
+	powerOffTimeout = 15 * time.Second
 	// helperCallTimeout bounds one short call to the helper, whose client
 	// otherwise waits for a guest that may never answer again.
 	helperCallTimeout = 5 * time.Second
@@ -281,6 +284,56 @@ func (e *engine) kill(ctx context.Context, key string) {
 	e.forgetHelper(key)
 	_ = e.thaw(key)
 	_ = e.units.Stop(ctx, unitName(key))
+}
+
+// end kills every process of key's unit by its cgroup.kill, which works in
+// a frozen unit and a frozen slice: systemctl stop sends a SIGTERM no frozen
+// process handles and waits out the unit's stop timeout, and a graceful stop
+// first runs the guest again. A VM with no unit, or no record, is only
+// waited for.
+func (e *engine) end(ctx context.Context, key string) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	unlock := e.lock(key)
+	defer unlock()
+	e.forgetHelper(key)
+	cgroup := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	if err := writeCgroup(filepath.Join(cgroup, "cgroup.kill"), "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: end VM %s: %w", key, err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, endTimeout)
+	defer cancel()
+	for {
+		// A deactivating unit reads as inactive but still holds its name,
+		// and its cgroup, until systemd has seen every process go.
+		up, err := e.running(waitCtx, key)
+		if err == nil && !up {
+			if _, err = os.Stat(cgroup); errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if err == nil {
+				err = fmt.Errorf("its unit %s is still deactivating", unitName(key))
+			}
+		}
+		select {
+		case <-waitCtx.Done():
+			if err == nil {
+				err = fmt.Errorf("its unit %s is still active", unitName(key))
+			}
+			return fmt.Errorf("vm runtime: end VM %s after killing its processes: %w (%w)", key, err, waitCtx.Err())
+		case <-time.After(powerOffPoll):
+		}
+	}
+	rec, err := e.load(key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return nil
+	}
+	if err != nil || rec.Exited || !rec.Booted {
+		return err
+	}
+	rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, killedExitCode, time.Now(), false
+	return errors.Join(e.releasePrograms(rec), e.store(rec))
 }
 
 // wait blocks until Main of the current boot exits, the VM is saved, or a
@@ -564,23 +617,44 @@ func (e *engine) thawSession(ctx context.Context, rec *record) error {
 
 // inspect answers from the record and the unit, never from the guest.
 func (e *engine) inspect(ctx context.Context, key string) (runtime.ContainerInfo, error) {
-	rec, err := e.load(key)
+	rec, err := e.current(ctx, key)
 	if err != nil {
 		return runtime.ContainerInfo{}, err
+	}
+	info := runtime.ContainerInfo{
+		Image: rec.Image, ImageID: rec.Base.ID, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: mountTargets(rec),
+		Fingerprint: rec.Fingerprint, Exited: rec.Exited,
+	}
+	if rec.Exited {
+		info.ExitCode = rec.ExitCode
+	}
+	return info, nil
+}
+
+// current is key's record with a booted VM whose unit is gone recorded as
+// lost.
+func (e *engine) current(ctx context.Context, key string) (*record, error) {
+	rec, err := e.load(key)
+	if err != nil {
+		return nil, err
 	}
 	if rec.Booted && !rec.Exited && !e.flag(e.booting, key) {
 		up, err := e.running(ctx, key)
 		if err != nil {
-			return runtime.ContainerInfo{}, err
+			return nil, err
 		}
 		if !up {
 			if code, err := e.lost(ctx, key); err != nil {
-				return runtime.ContainerInfo{}, err
+				return nil, err
 			} else if code >= 0 {
 				rec.Exited, rec.ExitCode = true, code
 			}
 		}
 	}
+	return rec, nil
+}
+
+func mountTargets(rec *record) []string {
 	var targets []string
 	for _, m := range append(slices.Clone(rec.Checkouts), rec.Mounts...) {
 		targets = append(targets, m.ContainerPath)
@@ -588,14 +662,7 @@ func (e *engine) inspect(ctx context.Context, key string) (runtime.ContainerInfo
 	for _, c := range rec.CheckoutDisks {
 		targets = append(targets, c.Target)
 	}
-	info := runtime.ContainerInfo{
-		Image: rec.Image, ImageID: rec.Base.ID, User: rec.User, Env: append([]string(nil), rec.Env...), MountTargets: targets,
-		Fingerprint: rec.Fingerprint, Exited: rec.Exited,
-	}
-	if rec.Exited {
-		info.ExitCode = rec.ExitCode
-	}
-	return info, nil
+	return targets
 }
 
 func (e *engine) find(key string) (runtime.ID, error) {
