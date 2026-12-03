@@ -53,11 +53,15 @@ func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resum
 // End kills the VM without asking the guest; see engine.end.
 func (h *Host) End(ctx context.Context, key string) error { return h.e.end(ctx, key) }
 
+// ErrGroupFrozen refuses a graceful stop while the machine's VMs are
+// frozen.
+var ErrGroupFrozen = errors.New("the machine's VMs are frozen; a stop now would run the VM")
+
 // Stop ends Main gracefully, which needs the guest to run: it is refused
 // while the machine's VMs are frozen, and End is the way to end one then.
 func (h *Host) Stop(ctx context.Context, key string, grace time.Duration) error {
 	if h.groupFrozen() {
-		return errors.New("the machine's VMs are frozen; a stop now would run the VM")
+		return ErrGroupFrozen
 	}
 	return h.e.stop(ctx, key, grace)
 }
