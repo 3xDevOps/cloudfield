@@ -66,7 +66,7 @@ func TestDirectMessagesFromStrangers(t *testing.T) {
 
 	h.svc.handle(bg, eventEnvelope("e", "Ev3", dm("U2", "hello")))
 	posts := h.slack.posts()
-	if len(posts) != 1 || !strings.Contains(posts[0].Text, "aether slack link") {
+	if len(posts) != 1 || !strings.Contains(posts[0].Text, "cloudfield slack link") {
 		t.Fatalf("stranger's DM reply = %+v, want the link instructions", posts)
 	}
 }

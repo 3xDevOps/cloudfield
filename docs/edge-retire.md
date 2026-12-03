@@ -369,7 +369,7 @@ link. `https://edge-old.example.com:443` is the same address as
 `https://edge-old.example.com`, and the token file keeps the spelling it
 was signed in with: note it as printed, and give `--edge` that spelling
 in the last command. Another spelling selects the token stored under
-it, or with none answers `not signed in to <host>; run: aether login
+it, or with none answers `not signed in to <host>; run: cloudfield login
 --edge <origin>`. That command asks the edge: it lists
 your servers when the token for the old address still works. An entry in
 the file does not show that.
@@ -651,7 +651,7 @@ you. Each text below drops ` on <date>` when the operator set none.
   in <client name> and select Revoke on this row.` (for a retired address,
   `This connector no longer works. Add it again in <client name> at this
   URL, then remove the old connector in <client name> and select Revoke on
-  this row.`), then `Its page asks for a code; run aether mcp code to get
+  this row.`), then `Its page asks for a code; run cloudfield mcp code to get
   one.` where that applies, `Its consent page is where you choose its
   scopes.` and the URL with a copy button. With none it is `It keeps working
   until the address is retired. Ask this server’s admin where to add it

@@ -39,8 +39,12 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   await page.keyboard.press('Escape')
   await expect(filter).toBeHidden()
   const rows = feed.getByRole('listitem')
-  await expect(rows.first()).toContainText(runState)
-  for (const text of await rows.allTextContents()) expect(text).toMatch(runState)
+  // The unfiltered rows stay until the filtered probe returns, and the list is
+  // empty for a moment before the filtered rows arrive, so each poll reads it whole.
+  await expect.poll(async () => {
+    const texts = await rows.allTextContents()
+    return texts.length ? texts.filter((text) => !runState.test(text)) : ['no rows']
+  }).toEqual([])
 
   await page.getByRole('button', { name: 'More activity options' }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Raw events' }).click()

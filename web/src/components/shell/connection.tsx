@@ -84,7 +84,7 @@ function kindSentence(
     case 'network':
       return 'this computer is offline - reconnect to wifi or your VPN'
     case 'gateway':
-      return 'dashboard gateway is gone - restart aether gui'
+      return 'dashboard gateway is gone - restart cloudfield gui'
     case 'tailnet':
       return `no answer from ${server} - check Tailscale and the server host`
     case 'server':
@@ -102,7 +102,7 @@ function kindSentence(
         ? `${edge ?? 'the edge'} refused the connection to ${server}: ${retiredText}`
         : `${edge ?? 'the edge'} refused the connection to ${server}`
     case 'signed-out':
-      return `signed out of ${edge ?? 'the edge'} - run ${link?.edge_url ? `aether login --edge ${link.edge_url}` : 'aether login'}`
+      return `signed out of ${edge ?? 'the edge'} - run ${link?.edge_url ? `cloudfield login --edge ${link.edge_url}` : 'cloudfield login'}`
     case 'not-member':
       return `not a member of ${server} - ask an admin to invite you again`
     case 'device-revoked':

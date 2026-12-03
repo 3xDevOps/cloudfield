@@ -59,7 +59,9 @@ test('pasted tasks grow to the limit and scroll past it', async ({ page, aether 
   await task.fill(longPrompt)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  const phoneTask = page.getByRole('dialog', { name: 'New session' }).getByLabel('Task')
+  const phoneDialog = page.getByRole('dialog', { name: 'New session' })
+  await expect(phoneDialog.getByRole('button', { name: /^More options/ })).toBeVisible()
+  const phoneTask = phoneDialog.getByLabel('Task')
   await expect(phoneTask).toHaveValue(longPrompt)
   await phoneTask.scrollIntoViewIfNeeded()
   await phoneTask.evaluate((el) => { el.scrollTop = 0 })

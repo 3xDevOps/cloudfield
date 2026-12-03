@@ -54,7 +54,7 @@ func TestPushedListsAnswerTheProxy(t *testing.T) {
 	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusOK {
 		t.Fatalf("CONNECT allowed.test = %s %q, want 200", resp.Status, body)
 	}
-	const denied = "aether: egress to denied.test denied; allow it with aether workspace env egress allow --workspace ws-1 denied.test"
+	const denied = "cloudfield: egress to denied.test denied; allow it with cloudfield workspace env egress allow --workspace ws-1 denied.test"
 	if resp, body, _, _ := tp.connect(t, "denied.test:443"); resp.StatusCode != http.StatusForbidden || body != denied+"\n" {
 		t.Fatalf("CONNECT denied.test = %s %q, want 403 %q", resp.Status, body, denied)
 	}
@@ -65,7 +65,7 @@ func TestPushedListsAnswerTheProxy(t *testing.T) {
 	if err := pushed.Set("run-1", List{WorkspaceID: "ws-1", Isolated: true, Hosts: AgentHosts, Generation: 1, Version: 2}); err != nil {
 		t.Fatal(err)
 	}
-	const isolated = "aether: egress to allowed.test denied; an isolated session reaches only the agents' own hosts"
+	const isolated = "cloudfield: egress to allowed.test denied; an isolated session reaches only the agents' own hosts"
 	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusForbidden || body != isolated+"\n" {
 		t.Fatalf("CONNECT allowed.test from an isolated session = %s %q, want 403 %q", resp.Status, body, isolated)
 	}
@@ -202,7 +202,7 @@ func TestProxyNeverConnectsToBlockedAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Block([]netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")})
-	const denied = "aether: egress to allowed.test denied: it resolves to 127.0.0.1, and the proxy never connects to the primary this machine runs sessions for"
+	const denied = "cloudfield: egress to allowed.test denied: it resolves to 127.0.0.1, and the proxy never connects to the primary this machine runs sessions for"
 	if resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port); resp.StatusCode != http.StatusForbidden || body != denied+"\n" {
 		t.Fatalf("CONNECT to the primary's address = %s %q, want 403 %q", resp.Status, body, denied)
 	}
