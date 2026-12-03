@@ -82,7 +82,7 @@ EDGE_PLATFORMS= CLI_PLATFORMS=` for one server binary.
 ## Run a development build
 
 `./dist/aether` does not replace the `aether` on your `PATH`. Call it by its
-path; `cloudfield` keeps meaning the installed release.
+path; `aether` keeps meaning the installed release.
 
 The two share everything a client stores: the link config
 (`~/.config/aether/config.json` on Linux,
