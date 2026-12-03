@@ -277,8 +277,9 @@ image could not start and the environment runs an older one. It holds:
   owns and the standard image does not have, as comments with their size.
   Nothing says how they were installed: add that command yourself.
 
-A name that is not a valid package or source name is left out with a
-`# not listed, unexpected name` line. When a command fails, the draft says
+A name that is not a valid package or source name, and a path with a control
+character, a Unicode format character or invalid UTF-8, is left out with a
+`# not listed, unexpected name` line that shows it quoted. When a command fails, the draft says
 `# Could not read the <what>; none are listed.` instead of listing nothing.
 Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
 or cargo install outside your home.

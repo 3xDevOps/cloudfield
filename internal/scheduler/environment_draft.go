@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -88,7 +90,7 @@ func (s *Scheduler) DraftEnvironment(ctx context.Context, member domain.MemberID
 		return "", fmt.Errorf("scheduler: draft environment: %w", err)
 	}
 	if code != 0 {
-		return "", fmt.Errorf("scheduler: draft environment: detection exited %d: %s", code, strings.TrimSpace(stderr))
+		return "", fmt.Errorf("scheduler: draft environment: detection exited %d: %q", code, strings.TrimSpace(stderr))
 	}
 	d, err := parseDetection(stdout, marker)
 	if err != nil {
@@ -251,7 +253,7 @@ func draftRecipe(d detection, from, notice string, now time.Time) string {
 	case !base:
 		line("# Files under /usr/local and /opt that no apt package owns: not determined, because the standard image this environment started from lists none of its own.")
 	case treesRead:
-		if trees := unexplainedTrees(d.sections["trees"]); len(trees) > 0 {
+		if trees := unexplainedTrees(d.sections["trees"], unexpected); len(trees) > 0 {
 			line("# Under /usr/local and /opt, owned by no apt package and not in the standard image. No command here reinstalls them; add the installer you used.")
 			for _, t := range trees {
 				line("#   %s", t)
@@ -309,8 +311,9 @@ func valid(names []string, grammar *regexp.Regexp, unexpected func(string)) []st
 }
 
 // unexplainedTrees reads `du -sk` lines and keeps the shallowest path of
-// each tree, leaving out the paths Cloudfield itself provides.
-func unexplainedTrees(lines []string) []string {
+// each tree, leaving out the paths Cloudfield itself provides. A path a
+// terminal would not print as it reads goes to unexpected.
+func unexplainedTrees(lines []string, unexpected func(string)) []string {
 	type tree struct {
 		path string
 		kib  int64
@@ -320,6 +323,10 @@ func unexplainedTrees(lines []string) []string {
 		size, p, ok := strings.Cut(l, "\t")
 		kib, err := strconv.ParseInt(size, 10, 64)
 		if !ok || err != nil || !path.IsAbs(p) {
+			continue
+		}
+		if !utf8.ValidString(p) || strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			unexpected(p)
 			continue
 		}
 		trees = append(trees, tree{path.Clean(p), kib})

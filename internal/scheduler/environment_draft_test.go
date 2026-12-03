@@ -108,6 +108,35 @@ func TestDraftRecipeSaysWhatItCouldNotRead(t *testing.T) {
 	}
 }
 
+func TestDraftQuotesATreePathATerminalWouldInterpret(t *testing.T) {
+	d := detection{sections: map[string][]string{"base-apt-manual": {"bash"}, "trees": {
+		"4\t/opt/hide\x1b[3A\x1b[2K",
+		"4\t/opt/over\rwrite",
+		"4\t/opt/\u202eevil",
+		"4\t/opt/\u2066iso\u2069",
+		"4\t/opt/bad\xffutf8",
+		"8\t/opt/vendor",
+	}}}
+	got := draftRecipe(d, "the standard image busybox:1.36", "", draftTime)
+	for _, raw := range []string{"\x1b", "\r", "\u202e", "\u2066", "\u2069", "\xff"} {
+		if strings.Contains(got, raw) {
+			t.Errorf("draft holds %q raw:\n%s", raw, got)
+		}
+	}
+	for _, want := range []string{
+		`# not listed, unexpected name: "/opt/hide\x1b[3A\x1b[2K"`,
+		`# not listed, unexpected name: "/opt/over\rwrite"`,
+		`# not listed, unexpected name: "/opt/\u202eevil"`,
+		`# not listed, unexpected name: "/opt/\u2066iso\u2069"`,
+		`# not listed, unexpected name: "/opt/bad\xffutf8"`,
+		"#   /opt/vendor (8 KiB)\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("draft lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestParseDetectionRefusesOutputNotFramedByTheScript(t *testing.T) {
 	const m = "MARK"
 	d, err := parseDetection("\n"+framed(m, "apt-manual", "bash\n\n"+m+"x not a frame", "npm-image!", "")+"\n", m)
@@ -267,8 +296,8 @@ func TestDraftEnvironmentNamesTheStandardImageItStartedFrom(t *testing.T) {
 	}
 	reopen := func() {
 		t.Helper()
-		if err := e.sched.StopTerminal(t.Context(), e.member.ID); err != nil {
-			t.Fatalf("StopTerminal: %v", err)
+		if stopErr := e.sched.StopTerminal(t.Context(), e.member.ID); stopErr != nil {
+			t.Fatalf("StopTerminal: %v", stopErr)
 		}
 		e.destroyStoppedTerminal(t)
 	}
@@ -285,4 +314,13 @@ func TestDraftEnvironmentNamesTheStandardImageItStartedFrom(t *testing.T) {
 	e.sched.mu.Unlock()
 	reopen()
 	draft("# Your saved image " + saved + " cannot start (value too large for defined data type), so this environment runs busybox:1.36, and this draft describes that one.\n")
+
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(runtime.ID, []string) (int, string, error) { return 2, "", nil }
+	e.rt.execStderr = "sh: \x1b]0;title\x07\x1b[2Kfailed\r"
+	e.rt.mu.Unlock()
+	_, err = e.sched.DraftEnvironment(t.Context(), e.member.ID)
+	if err == nil || strings.ContainsAny(err.Error(), "\x1b\x07\r") || !strings.Contains(err.Error(), `\x1b]0;title\a\x1b[2Kfailed`) {
+		t.Fatalf("DraftEnvironment after a failed detection = %v, want its stderr quoted", err)
+	}
 }
