@@ -117,7 +117,7 @@ https://edge-old.example.com/mcp`, or `.../mcp/<server id>` for a server's
 own URL, until the server is updated (step 1). At `/mcp`, a build from
 before edge protocol 4 cannot be chosen; its member sees it listed, while
 it is connected, as `its aether-server is too old for this URL; an admin
-runs sudo cloudfield-server update`.
+runs sudo aether-server update`.
 
 1. Update the server ([install.md](install.md#update-the-server)). The
    update restarts the service, which ends every relayed connection. It

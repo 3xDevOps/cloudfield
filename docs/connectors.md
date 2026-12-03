@@ -24,7 +24,7 @@ server hosts the connector endpoint and signs you in.
   server reachable only on a tailnet cannot have one. To turn the edge on, see
   [edge.md](edge.md#turning-it-on).
 - A server new enough to serve connectors. Otherwise the edge answers HTTP 501:
-  `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo cloudfield-server update`.
+  `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo aether-server update`.
 - A linked CLI (`cloudfield link`) on an approved device, a member SSH key or a
   tailnet connection. Under `edge-access account`, any registered device works.
 - A ChatGPT or Claude plan that allows custom connectors (see below).

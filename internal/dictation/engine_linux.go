@@ -19,7 +19,7 @@ import (
 // returns when the engine exits.
 func RunEngine(args []string) int {
 	if len(args) < 4 || args[2] != "--" {
-		_, _ = fmt.Fprintln(os.Stderr, "usage: cloudfield-server dictation engine <socket> <port> -- <engine> [args...]")
+		_, _ = fmt.Fprintln(os.Stderr, "usage: aether-server dictation engine <socket> <port> -- <engine> [args...]")
 		return 2
 	}
 	if err := runEngine(args[0], "127.0.0.1:"+args[1], args[3:]); err != nil {

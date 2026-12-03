@@ -455,9 +455,9 @@ requires approval, fails with:
 
 ```
 device "dana-laptop", signed in as github account dana, is waiting for approval. An admin approves it from the dashboard's Needs you card, or you do, from an approved device of yours, or with:
-  cloudfield device approve <device id>
+  aether device approve <device id>
 or on the server:
-  sudo cloudfield-server device review
+  sudo aether-server device review
 ```
 
 If the device would be the server's only super admin and that super admin has no approved
@@ -798,7 +798,7 @@ Edge protocol 4 brings the binding. Mixed versions behave as follows:
 | --- | --- | --- |
 | 4 | 4 | Bound to the browser, as above |
 | 3 | 4 | The edge hands off with the assertion in the URL, as protocol 3 did. The server accepts it while its edge speaks 3 and refuses it once the edge speaks 4 |
-| 4 | 3 | **Choose a server** lists it as too old: `its aether-server is too old for this URL; an admin runs sudo cloudfield-server update`. Connectors added before keep working, and `/mcp/<server id>` with a code works |
+| 4 | 3 | **Choose a server** lists it as too old: `its aether-server is too old for this URL; an admin runs sudo aether-server update`. Connectors added before keep working, and `/mcp/<server id>` with a code works |
 
 Update servers before their edge where one operator runs both. On a shared
 edge, update the edge once its servers can follow; servers still at protocol
@@ -865,7 +865,7 @@ grant.
 The edge answers `404 unknown server`, `503 server is not connected to the edge`,
 `409 server is connected to the edge but not claimed` (retry), `501 server <name>
 (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo
-cloudfield-server update`, `403 this server does not serve MCP connectors`, `503 this
+aether-server update`, `403 this server does not serve MCP connectors`, `503 this
 server already has 8 MCP connector requests in progress through the edge; retry
 shortly` for a request that waited 15 seconds for one of them to finish or found
 16 others already waiting, with `Retry-After: 5`, and

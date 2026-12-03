@@ -398,7 +398,7 @@ func TestConnectorAtEdgeProtocol1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo cloudfield-server update", name, s.id, version.Version)
+	want := fmt.Sprintf("server %s (%s) runs aether-server %s, which has no MCP endpoint; upgrade it: sudo aether-server update", name, s.id, version.Version)
 	for _, path := range []string{edgeproto.MCPPath(s.id), "/.well-known/oauth-protected-resource" + edgeproto.MCPPath(s.id)} {
 		if resp, body := mcpRequest(t, http.MethodGet, h.relayURL+path, nil, nil); resp.StatusCode != http.StatusNotImplemented || strings.TrimSpace(body) != want {
 			t.Errorf("GET %s: %s %q, want 501 %q", path, resp.Status, body, want)

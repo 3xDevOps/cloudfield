@@ -326,7 +326,7 @@ func (s *Service) offer(c *choice, account edgeproto.Account, q url.Values, now 
 		c.Reason = "not connected to this edge"
 		return nil
 	case version < minVersion:
-		c.Reason = "its aether-server is too old for this URL; an admin runs sudo cloudfield-server update"
+		c.Reason = "its aether-server is too old for this URL; an admin runs sudo aether-server update"
 		return nil
 	}
 	var err error
