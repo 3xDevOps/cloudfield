@@ -304,7 +304,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	if author, _ := e.git(ctx, checkout, "log", "-1", "--format=%an <%ae>"); author != owner.String() {
 		t.Errorf("commit author = %q, want %q", author, owner)
 	}
-	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Cloudfield <aether@localhost>" {
+	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Cloudfield <cloudfield@localhost>" {
 		t.Errorf("commit committer = %q", committer)
 	}
 	if body, _ := e.git(ctx, checkout, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)"); body != "Bob <bob@example.com>" {
