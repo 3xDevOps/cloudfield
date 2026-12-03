@@ -181,6 +181,9 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	if err != nil {
 		return err
 	}
+	if elsewhere(r) {
+		return fmt.Errorf("stop session %s: it is on machine %q, and this server cannot stop a session on another machine", id, r.Machine)
+	}
 	s.mu.Lock()
 	if s.runs[id] != nil {
 		// A launch registered the run meanwhile: route through the

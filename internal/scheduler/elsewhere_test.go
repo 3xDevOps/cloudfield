@@ -150,8 +150,8 @@ func (r *silentMachineRuntime) InspectBrowser(ctx context.Context, id runtime.ID
 // A restart, with a runtime that never answers for it, finishes recovery
 // without it, and neither recovery nor the hourly sweeps change its row,
 // its sidecar, its checkout or its browser companion, or ask this server's
-// runtime about it. A session of this server beside it is recovered as
-// before.
+// runtime about it; a parent's stop is refused and coordination keeps its
+// sockets. A session of this server beside it is recovered as before.
 func TestASessionOnAnotherMachineIsLeftAloneByRecoveryAndSweeps(t *testing.T) {
 	t.Parallel()
 	e, browsers, _ := newBrowserSweepEnv(t)
@@ -254,13 +254,13 @@ func TestASessionOnAnotherMachineIsLeftAloneByRecoveryAndSweeps(t *testing.T) {
 	}
 	read := func(id domain.RunID) state {
 		t.Helper()
-		row, err := db.GetRun(ctx, id)
-		if err != nil {
-			t.Fatalf("GetRun(%s): %v", id, err)
+		row, getErr := db.GetRun(ctx, id)
+		if getErr != nil {
+			t.Fatalf("GetRun(%s): %v", id, getErr)
 		}
-		sc, err := os.ReadFile(e.sched.sidecarPath(id))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
+		sc, readErr := os.ReadFile(e.sched.sidecarPath(id))
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			t.Fatal(readErr)
 		}
 		return state{row: row, sidecar: sc}
 	}
@@ -299,6 +299,14 @@ func TestASessionOnAnotherMachineIsLeftAloneByRecoveryAndSweeps(t *testing.T) {
 	next.cleanupTerminalSidecars(sweepCtx)
 	next.sweepCheckouts(sweepCtx, time.Now().UTC().Add(-cfg.CheckoutTTL))
 	next.sweepBrowsers(sweepCtx)
+	if err := next.StopForParent(sweepCtx, running.ID, local.ID, nil); err == nil {
+		t.Error("StopForParent stopped a session on another machine from this server")
+	}
+	for _, id := range theirs {
+		if !next.RetainsContainer(ctx, id) {
+			t.Errorf("session %s on another machine is not retained, so coordination recovery would remove its sockets and mail", id)
+		}
+	}
 	if err := next.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
