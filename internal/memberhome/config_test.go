@@ -632,8 +632,8 @@ func TestHomeUploadNeverReplacesAFileCreatedDuringTheWrite(t *testing.T) {
 	}
 	theirs := filepath.Join(home, "recipe.sh")
 	beforeConfigRename = func() {
-		if err := os.WriteFile(theirs, []byte("theirs"), 0o600); err != nil {
-			t.Error(err)
+		if writeErr := os.WriteFile(theirs, []byte("theirs"), 0o600); writeErr != nil {
+			t.Error(writeErr)
 		}
 	}
 	t.Cleanup(func() { beforeConfigRename = func() {} })

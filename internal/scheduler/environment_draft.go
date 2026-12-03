@@ -3,8 +3,10 @@ package scheduler
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -14,47 +16,60 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// draftDetectionScript only reads. Its sections start with "@@ "; the
-// baseline is what images/standard/Dockerfile lists of the image itself.
-const draftDetectionScript = `b=/usr/share/aether/baseline
+// draftDetectionScript only reads, and never the content of an apt source,
+// which can hold a token. $1 frames each section, so no output can end one;
+// the baseline is what images/standard/Dockerfile lists of the image itself.
+const draftDetectionScript = `m=$1
+a=/etc/apt
+b=/usr/share/aether/baseline
 export LC_ALL=C
-echo '@@ apt-manual'
-apt-mark showmanual 2>/dev/null
-echo '@@ base-apt-manual'
-cat "$b/apt-manual" 2>/dev/null
-echo '@@ base-apt-sources'
-cat "$b/apt-sources" 2>/dev/null
-for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-	[ -f "$f" ] || continue
-	echo "@@ apt-source ${f##*/}"
-	cat "$f"
-	echo
-done
-echo '@@ npm'
-npm ls -g --depth=0 --parseable 2>/dev/null
-echo '@@ npm-image'
-env -u NPM_CONFIG_PREFIX -u npm_config_prefix npm ls -g --depth=0 --parseable 2>/dev/null
-if [ -r "$b/paths" ]; then
-	echo '@@ trees'
-	find /usr/local /opt -mindepth 1 -maxdepth 2 2>/dev/null | sort | comm -13 "$b/paths" - | while IFS= read -r p; do
-		dpkg-query -S "$p" >/dev/null 2>&1 || du -sk "$p" 2>/dev/null
+section() {
+	name=$1
+	shift
+	echo "$m begin $name"
+	"$@"
+	printf '\n%s end %s %s\n' "$m" "$name" "$?"
+}
+sources() ( cd "$a" && { [ ! -e sources.list ] || sha256sum sources.list; } && find sources.list.d -maxdepth 1 -type f -exec sha256sum {} + )
+npm_dir() { [ ! -e "$1" ] || find "$1" -mindepth 1 -maxdepth 2 ! -name '.*' \( -type d -o -type l \) -printf '%y %P\n'; }
+image_npm() { node=$(command -v node) && node=$(readlink -f "$node") && npm_dir "$(dirname "$(dirname "$node")")/lib/node_modules"; }
+trees() {
+	found=$(find /usr/local /opt -mindepth 1 -maxdepth 2) || return
+	printf '%s\n' "$found" | sort | comm -13 "$b/paths" - | while IFS= read -r p; do
+		dpkg-query -S "$p" >/dev/null 2>&1 || du -sk "$p" || exit
 	done
-fi
-:`
+}
+section apt-manual apt-mark showmanual
+section base-apt-manual cat "$b/apt-manual"
+section base-apt-sources cat "$b/apt-sources"
+section apt-sources sources
+section npm npm_dir "${NPM_CONFIG_PREFIX:-${npm_config_prefix:-$HOME/.local}}/lib/node_modules"
+section npm-image image_npm
+if [ -r "$b/paths" ]; then section trees trees; fi`
+
+// draftSections name what each section reads, for a draft that says it
+// could not read one.
+var draftSections = map[string]string{
+	"apt-manual":       "apt packages",
+	"base-apt-manual":  "",
+	"base-apt-sources": "",
+	"apt-sources":      "apt sources",
+	"npm":              "npm packages in your npm prefix",
+	"npm-image":        "npm packages in the image's Node",
+	"trees":            "paths under /usr/local and /opt",
+}
 
 // DraftEnvironment runs the detection in member's environment terminal,
-// starting it if needed, and returns a first recipe drafted from it.
+// starting it if needed, and returns a first recipe drafted from it. A plain
+// sh with a fixed PATH runs it, so the member's shell start-up files do not.
 func (s *Scheduler) DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error) {
-	code, stdout, stderr, err := s.ExecTerminal(ctx, member, draftDetectionScript)
-	if err != nil {
+	if _, err := s.EnsureTerminal(ctx, member); err != nil {
 		return "", fmt.Errorf("scheduler: draft environment: %w", err)
-	}
-	if code != 0 {
-		return "", fmt.Errorf("scheduler: draft environment: detection exited %d: %s", code, strings.TrimSpace(stderr))
 	}
 	sup := s.lookupLiveTerminal(member)
 	if sup == nil {
@@ -64,53 +79,104 @@ func (s *Scheduler) DraftEnvironment(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return "", fmt.Errorf("scheduler: draft environment: inspect the terminal: %w", err)
 	}
+	marker := rand.Text()
+	execCtx, cancel := context.WithTimeout(ctx, protocol.TerminalExecTimeout)
+	defer cancel()
+	argv := []string{"/usr/bin/env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "/bin/sh", "-c", draftDetectionScript, "sh", marker}
+	code, stdout, stderr, err := s.cfg.Runtime.Exec(execCtx, sup.containerID, argv, sup.home)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: draft environment: %w", err)
+	}
+	if code != 0 {
+		return "", fmt.Errorf("scheduler: draft environment: detection exited %d: %s", code, strings.TrimSpace(stderr))
+	}
+	d, err := parseDetection(stdout, marker)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: draft environment: %w", err)
+	}
+	from := "an unknown standard image (this environment's saved image predates Cloudfield recording it)"
 	image, id := info.Image, info.ImageID
 	if isMemberImage(member, info.Image) {
-		labels, err := s.cfg.Runtime.ImageLabels(ctx, info.Image)
-		if err != nil && !errors.Is(err, runtime.ErrNotFound) {
-			return "", fmt.Errorf("scheduler: draft environment: %w", err)
+		labels, labelErr := s.cfg.Runtime.ImageLabels(ctx, info.Image)
+		if labelErr != nil && !errors.Is(labelErr, runtime.ErrNotFound) {
+			return "", fmt.Errorf("scheduler: draft environment: %w", labelErr)
 		}
 		image, id = labels[standardImageLabel], labels[standardImageIDLabel]
 	}
-	if image != "" && id != "" {
-		image += " (" + id + ")"
+	if image != "" {
+		from = "the standard image " + image
+		if id != "" {
+			from += " (" + id + ")"
+		}
 	}
-	return draftRecipe(stdout, image, s.cfg.Now()), nil
-}
-
-type aptSource struct {
-	name, key string
-	lines     []string
+	m, err := s.cfg.Store.GetMember(ctx, member)
+	if err != nil {
+		return "", fmt.Errorf("scheduler: draft environment: %w", err)
+	}
+	notice := ""
+	if cause := s.unstartableCause(m.Image); cause != "" && info.Image != m.Image {
+		notice = fmt.Sprintf("Your saved image %s cannot start (%s), so this environment runs %s, and this draft describes that one.", m.Image, cause, info.Image)
+	}
+	return draftRecipe(d, from, notice, s.cfg.Now()), nil
 }
 
 type detection struct {
+	// sections holds the output of each section that succeeded; failed
+	// names those that did not.
 	sections map[string][]string
-	sources  []aptSource
+	failed   []string
 }
 
-func parseDetection(out string) detection {
+// parseDetection refuses output whose framing is not the script's: the
+// member's environment produces it.
+func parseDetection(out, marker string) (detection, error) {
 	d := detection{sections: map[string][]string{}}
-	section := ""
+	open := ""
+	var lines []string
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
-		if name, ok := strings.CutPrefix(line, "@@ apt-source "); ok {
-			section = "apt-source"
-			d.sources = append(d.sources, aptSource{name: name})
+		frame, ok := strings.CutPrefix(line, marker+" ")
+		if !ok {
+			switch {
+			case open != "" && line != "":
+				lines = append(lines, line)
+			case open == "" && line != "":
+				return detection{}, fmt.Errorf("detection printed outside a section: %q", line)
+			}
 			continue
 		}
-		if name, ok := strings.CutPrefix(line, "@@ "); ok {
-			section = name
-			d.sections[section] = nil
-			continue
-		}
-		if section == "apt-source" {
-			d.sources[len(d.sources)-1].lines = append(d.sources[len(d.sources)-1].lines, line)
-		} else if line != "" {
-			d.sections[section] = append(d.sections[section], line)
+		f := strings.Fields(frame)
+		switch {
+		case len(f) == 2 && f[0] == "begin" && open == "":
+			_, known := draftSections[f[1]]
+			_, seen := d.sections[f[1]]
+			if !known || seen || slices.Contains(d.failed, f[1]) {
+				return detection{}, fmt.Errorf("detection section %q is unknown or repeated", f[1])
+			}
+			open, lines = f[1], nil
+		case len(f) == 3 && f[0] == "end" && f[1] == open:
+			if f[2] == "0" {
+				d.sections[open] = lines
+			} else {
+				d.failed = append(d.failed, open)
+			}
+			open = ""
+		default:
+			return detection{}, fmt.Errorf("detection framing out of order: %q", frame)
 		}
 	}
-	return d
+	if open != "" {
+		return detection{}, fmt.Errorf("detection section %q did not end", open)
+	}
+	return d, nil
 }
+
+var (
+	// Debian policy 5.6.1, with the architecture apt-mark adds.
+	debianPackage = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+(:[a-z0-9-]+)?$`)
+	npmPackage    = regexp.MustCompile(`^(@[a-z0-9~][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*$`)
+	sourceName    = regexp.MustCompile(`^sources\.list(\.d/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(list|sources))?$`)
+)
 
 // bundledNPM come with Node itself.
 var bundledNPM = []string{"npm", "corepack"}
@@ -126,123 +192,117 @@ func managedNPM() []string {
 	return out
 }
 
-// draftRecipe writes the recipe for detected, the output of
-// draftDetectionScript. Without the standard image's baseline it lists no
-// packages and no trees: against the wrong base both are mostly wrong.
-func draftRecipe(detected, standardImage string, now time.Time) string {
-	d := parseDetection(detected)
-	_, treesKnown := d.sections["trees"]
-	base := len(d.sections["base-apt-manual"]) > 0
+// draftRecipe writes the recipe for d. Without the standard image's
+// baseline it lists no packages and no trees: against the wrong base both
+// are mostly wrong. It never writes an apt source's content.
+func draftRecipe(d detection, from, notice string, now time.Time) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	unexpected := func(name string) { line("# not listed, unexpected name: %q", name) }
 	line("#!/bin/sh")
 	line("set -e")
-	from := "an unknown standard image (this environment's saved image predates Cloudfield recording it)"
-	if standardImage != "" {
-		from = "the standard image " + standardImage
-	}
 	line("# Drafted by Cloudfield on %s from %s.", now.UTC().Format("2006-01-02 15:04 UTC"), from)
+	if notice != "" {
+		line("# %s", notice)
+	}
 	line("# It holds only what Cloudfield detected: anything installed another way is missing.")
-
-	var sources []aptSource
-	for _, src := range d.sources {
-		src.lines, src.key = aptSourceLines(src)
-		if len(src.lines) > 0 && (!base || !slices.Contains(d.sections["base-apt-sources"], src.name)) {
-			sources = append(sources, src)
+	for _, name := range d.failed {
+		if what := draftSections[name]; what != "" {
+			line("# Could not read the %s; none are listed.", what)
 		}
 	}
-	if len(sources) > 0 {
-		line("")
-		if base {
-			line("# apt sources the standard image does not have.")
-		} else {
-			line("# apt sources found here. The standard image lists none of its own, so its sources may be among them; re-add only yours.")
-		}
-	}
-	for _, src := range sources {
-		file := "/etc/apt/sources.list.d/" + src.name
-		line("# %s", file)
-		for _, l := range src.lines {
-			line("#   %s", l)
-		}
-		line("# TODO: fetch the signing key %s with the vendor's documented command.", cmp.Or(src.key, "this source needs"))
-		if base {
-			quoted := make([]string, len(src.lines))
-			for i, l := range src.lines {
-				quoted[i] = shellquote.QuoteAlways(l)
-			}
-			line("printf '%%s\\n' %s | sudo tee %s >/dev/null", strings.Join(quoted, " "), shellquote.Quote(file))
-		}
-	}
+	base := len(d.sections["base-apt-manual"]) > 0
 
 	line("")
+	if sums, ok := d.sections["apt-sources"]; ok {
+		baseSums, current := sourceSums(d.sections["base-apt-sources"], nil), sourceSums(sums, unexpected)
+		for _, file := range slices.Sorted(maps.Keys(current)) {
+			switch baseSum, inBase := baseSums[file]; {
+			case !base:
+				line("# TODO: /etc/apt/%s: the standard image lists no sources to compare with. If you added a source there, add it by hand before the install line.", file)
+			case !inBase:
+				line("# TODO: add the apt source in /etc/apt/%s by hand before the install line; Cloudfield does not copy a source.", file)
+			case baseSum != current[file]:
+				line("# TODO: /etc/apt/%s differs from the standard image's; add the sources you put in it by hand before the install line.", file)
+			}
+		}
+	}
 	if !base {
 		line("# apt packages: unknown. The standard image this environment started from lists no packages of its own, so yours cannot be told from its. `grep Commandline: /var/log/apt/history.log` shows the apt commands run here.")
-	} else if packages := missing(d.sections["apt-manual"], d.sections["base-apt-manual"]); len(packages) > 0 {
-		line("sudo apt-get update")
-		line("sudo apt-get install -y %s", quoteAll(packages))
-	} else if len(sources) > 0 {
-		line("sudo apt-get update")
+	} else if manual, ok := d.sections["apt-manual"]; ok {
+		if packages := valid(missing(manual, d.sections["base-apt-manual"]), debianPackage, unexpected); len(packages) > 0 {
+			line("sudo apt-get update")
+			line("sudo apt-get install -y %s", quoteAll(packages))
+		}
 	}
 
 	skip := slices.Concat(bundledNPM, managedNPM())
-	home := missing(npmNames(d.sections["npm"]), skip)
+	home := npmPackages(d.sections["npm"], skip, unexpected, line)
 	if len(home) > 0 {
 		line("npm install -g %s", quoteAll(home))
 	}
-	if image := missing(npmNames(d.sections["npm-image"]), slices.Concat(skip, home)); len(image) > 0 {
+	if image := npmPackages(d.sections["npm-image"], slices.Concat(skip, home), unexpected, line); len(image) > 0 {
 		line("sudo npm install -g %s", quoteAll(image))
 	}
 
 	line("")
-	if !treesKnown {
+	_, treesRead := d.sections["trees"]
+	switch {
+	case !base:
 		line("# Files under /usr/local and /opt that no apt package owns: not determined, because the standard image this environment started from lists none of its own.")
-	} else if trees := unexplainedTrees(d.sections["trees"]); len(trees) > 0 {
-		line("# Under /usr/local and /opt, owned by no apt package and not in the standard image. No command here reinstalls them; add the installer you used.")
-		for _, t := range trees {
-			line("#   %s", t)
+	case treesRead:
+		if trees := unexplainedTrees(d.sections["trees"]); len(trees) > 0 {
+			line("# Under /usr/local and /opt, owned by no apt package and not in the standard image. No command here reinstalls them; add the installer you used.")
+			for _, t := range trees {
+				line("#   %s", t)
+			}
 		}
 	}
 	return b.String()
 }
 
-var signedBy = regexp.MustCompile(`(?i)signed-by[=:]\s*(/\S+?)(?:\]|\s|$)`)
-
-// aptSourceLines keeps a .list file's deb lines and a .sources file's
-// fields, never a key written inline, and names the key file they use.
-func aptSourceLines(src aptSource) (kept []string, key string) {
-	deb822 := strings.HasSuffix(src.name, ".sources")
-	for _, l := range src.lines {
-		fields := strings.Fields(l)
+// sourceSums reads `sha256sum` lines of files under /etc/apt that apt
+// reads, by path relative to it; other names go to unexpected, if given.
+func sourceSums(lines []string, unexpected func(string)) map[string]string {
+	out := map[string]string{}
+	for _, l := range lines {
+		sum, file, _ := strings.Cut(l, "  ")
 		switch {
-		case len(fields) == 0:
-			if deb822 && len(kept) > 0 && kept[len(kept)-1] != "" {
-				kept = append(kept, "")
-			}
-			continue
-		case deb822 && (l[0] == ' ' || l[0] == '\t' || !strings.HasSuffix(fields[0], ":")):
-			continue
-		case deb822 && strings.EqualFold(fields[0], "signed-by:") && (len(fields) < 2 || !strings.HasPrefix(fields[1], "/")):
-			continue
-		case !deb822 && fields[0] != "deb" && fields[0] != "deb-src":
-			continue
-		}
-		kept = append(kept, l)
-		if m := signedBy.FindStringSubmatch(l); m != nil {
-			key = m[1]
+		case sourceName.MatchString(file):
+			out[file] = sum
+		case unexpected != nil && strings.HasPrefix(file, "sources.list.d/") && (strings.HasSuffix(file, ".list") || strings.HasSuffix(file, ".sources")):
+			unexpected(file)
 		}
 	}
-	if len(kept) > 0 && kept[len(kept)-1] == "" {
-		kept = kept[:len(kept)-1]
-	}
-	return kept, key
+	return out
 }
 
-func npmNames(lines []string) []string {
-	var out []string
+// npmPackages reads `find -printf '%y %P'` lines of a node_modules
+// directory: its packages, a linked one as a line to install by hand.
+func npmPackages(lines, skip []string, unexpected func(string), line func(string, ...any)) []string {
+	var names []string
 	for _, l := range lines {
-		if i := strings.LastIndex(l, "/node_modules/"); i >= 0 {
-			out = append(out, l[i+len("/node_modules/"):])
+		kind, name, _ := strings.Cut(l, " ")
+		scope, _, scoped := strings.Cut(name, "/")
+		if scoped != strings.HasPrefix(scope, "@") || strings.Count(name, "/") > 1 || slices.Contains(skip, name) {
+			continue
+		}
+		if kind == "l" && npmPackage.MatchString(name) {
+			line("# TODO: %s is linked into the npm prefix (npm link); install it by hand.", name)
+			continue
+		}
+		names = append(names, name)
+	}
+	return valid(missing(names, nil), npmPackage, unexpected)
+}
+
+func valid(names []string, grammar *regexp.Regexp, unexpected func(string)) []string {
+	var out []string
+	for _, name := range names {
+		if grammar.MatchString(name) {
+			out = append(out, name)
+		} else {
+			unexpected(name)
 		}
 	}
 	return out
@@ -264,7 +324,7 @@ func unexplainedTrees(lines []string) []string {
 		}
 		trees = append(trees, tree{path.Clean(p), kib})
 	}
-	slices.SortFunc(trees, func(a, b tree) int { return strings.Compare(a.path, b.path) })
+	slices.SortFunc(trees, func(a, b tree) int { return cmp.Compare(a.path, b.path) })
 	var out, kept []string
 	for _, t := range trees {
 		if slices.ContainsFunc(slices.Concat(kept, runtime.ReservedPaths), func(parent string) bool {

@@ -251,51 +251,69 @@ cloudfield env draft
 ```
 
 The command starts your environment if it is stopped, as `cloudfield terminal
-exec` does, and runs read-only commands in it through a login shell. It prints
-the draft on standard output and the next step on standard error. It writes
-the draft to `~/.aether/environment.sh`, executable, only when that file does
-not exist; otherwise nothing changes, and `cloudfield env draft --overwrite`
-replaces it.
+exec` does, and runs read-only commands in it with `/bin/sh` and a fixed
+`PATH`, not your login shell, so your shell start-up files do not run. It
+prints the draft on standard output and the next step on standard error. It
+writes the draft to `~/.aether/environment.sh`, executable, only when that
+file does not exist; otherwise nothing changes, and `cloudfield env draft
+--overwrite` replaces it.
 
 The draft starts with `#!/bin/sh` and `set -e`, and its header names the
-standard image your environment started from. It holds:
+standard image your environment started from, and says so when your saved
+image could not start and the environment runs an older one. It holds:
 
 - apt packages marked manual (`apt-mark showmanual`) that the standard image
   does not mark manual, as `sudo apt-get install -y`. Names only, no versions.
-- Files in `/etc/apt/sources.list.d` the standard image does not have, as
-  comments and a command that writes each again. Keys are never copied: a
-  `TODO` line names the key file from `signed-by`, which you fetch with the
-  vendor's documented command. A key written inside a `.sources` file is left
-  out.
-- Global npm packages: from your own prefix as `npm install -g`, from the
+- A `TODO` line for each apt source file the standard image does not have, or
+  has with other content (`/etc/apt/sources.list` and the `.list` and
+  `.sources` files in `/etc/apt/sources.list.d`). Add those sources by hand
+  before the install line: the draft never copies a source, whose address
+  can hold a token, nor its key.
+- Global npm packages: from your npm prefix as `npm install -g`, from the
   image's Node as `sudo npm install -g`. npm, corepack and the agents and
-  adapters Cloudfield installs are left out.
+  adapters Cloudfield installs are left out; a package `npm link` put there
+  gets a `TODO` line instead.
 - Paths under `/usr/local` and `/opt`, two levels deep, that no apt package
   owns and the standard image does not have, as comments with their size.
   Nothing says how they were installed: add that command yourself.
 
+A name that is not a valid package or source name is left out with a
+`# not listed, unexpected name` line. When a command fails, the draft says
+`# Could not read the <what>; none are listed.` instead of listing nothing.
 Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
 or cargo install outside your home.
 
-The standard image lists its own packages, sources and paths in
-`/usr/share/aether/baseline`. An environment from an image without that list,
-a standard image built before it or a saved image made from one, gets no
-packages and no paths in its draft, because compared with the wrong base most
-of them would be wrong. Its sources are listed as comments only.
-`grep Commandline: /var/log/apt/history.log` in your environment shows the
-apt commands run there.
+The standard image lists its own packages, the SHA-256 of its apt source
+files, and its paths in `/usr/share/aether/baseline`. An environment from an
+image without that list, a standard image built before it or a saved image
+made from one, gets no packages and no paths in its draft, because compared
+with the wrong base most of them would be wrong, and a `TODO` line for every
+apt source file. `grep Commandline: /var/log/apt/history.log` in your
+environment shows the apt commands run there.
 
-Edit the recipe in **Files** or the terminal, then run it in a fresh
-environment and save:
+Edit the recipe in **Files** or the terminal, then rebuild a fresh
+environment from it. On your computer:
 
 ```sh
 cloudfield env reset
 cloudfield terminal
+```
+
+In the environment's shell that opens:
+
+```sh
 bash ~/.aether/environment.sh
+```
+
+Leave that shell running: when the `main` shell exits, the environment stops,
+and a save needs it running. In another shell on your computer, or with
+**Save environment** in the dashboard:
+
+```sh
 cloudfield env save
 ```
 
-On another server, put the file in your home there and run it the same way.
+On another server, put the file in your home there and do the same.
 
 A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
 logins, outside [egress control](#egress-control). Anyone who can write your
