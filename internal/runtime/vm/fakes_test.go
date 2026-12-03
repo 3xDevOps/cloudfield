@@ -424,6 +424,8 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 	return os.RemoveAll(u.cgroup(name))
 }
 
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
+
 // SetProperty writes a MemoryMax to the unit's memory.max, as systemd does.
 func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {
 	value, ok := strings.CutPrefix(property, "MemoryMax=")

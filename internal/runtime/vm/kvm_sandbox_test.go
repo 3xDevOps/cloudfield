@@ -4,6 +4,8 @@ package vm
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -37,9 +42,11 @@ func capBounding(t *testing.T, pid int) uint64 {
 
 // TestKVMUnitSandboxHoldsAgainstRootInIt boots a VM with a virtio-fs share
 // and a network, then checks that its monitor and Cloud Hypervisor gave up
-// CAP_SYS_ADMIN, and that root in a unit with the VM's properties can
-// neither write kernel settings, open a host disk, use netlink, see /root nor
-// write outside the VM's paths.
+// CAP_SYS_ADMIN, and that root in a unit with the VM's properties keeps
+// to them: its kernel settings, devices, address families, paths, system
+// call filter and private /run, /tmp and /var/tmp. The test binary must
+// sit outside the data directory, and outside /home and /root unless the
+// data directory is under one.
 func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 	e := kvmEngine(t)
 	const key = "run-vmsandbox"
@@ -85,7 +92,7 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=aether-vm-sandbox-probe"}
-	for _, p := range sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted) {
+	for _, p := range sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, ownPIDs(t)) {
 		args = append(args, "--property="+p)
 	}
 	source, err := exec.Command("findmnt", "-no", "SOURCE", "-T", e.root).Output()
@@ -113,6 +120,13 @@ func TestKVMUnitSandboxHoldsAgainstRootInIt(t *testing.T) {
 	// error on a redirection, which would otherwise end a POSIX shell) never
 	// aborts the probe; a marker prints only if the forbidden action worked.
 	write := func(path string) string { return "if (echo x >> " + path + ") 2>/dev/null; then echo " }
+	tmp, err := os.CreateTemp("/tmp", "cf-host-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostTmp := tmp.Name()
+	_ = tmp.Close()
+	t.Cleanup(func() { _ = os.Remove(hostTmp) })
 	probe := `disk=` + disk + `
 if (cat /proc/sys/kernel/core_uses_pid > /proc/sys/kernel/core_uses_pid) 2>/dev/null; then echo sysctl-written; fi
 if head -c 1 "$disk" >/dev/null 2>&1; then echo disk-opened; fi
@@ -125,6 +139,8 @@ if (touch ` + filepath.Join(e.root, "escape") + `) 2>/dev/null; then echo outsid
 ` + write(e.path(key, recordFile)) + `record-written; fi
 ` + write(e.path(key, launchFile)) + `launch-written; fi
 if touch ` + e.path(key, "inside") + `; then echo own-dir-written; fi
+if [ -n "$(find /run -type s 2>/dev/null)" ]; then echo run-socket; fi
+if [ -e ` + hostTmp + ` ]; then echo tmp-shared; fi
 echo probe-done`
 	out, err = exec.Command("systemd-run", append(append(args, "--"), "/bin/sh", "-c", probe)...).CombinedOutput()
 	got := string(out)
@@ -133,7 +149,7 @@ echo probe-done`
 	}
 	forbidden := []string{
 		"sysctl-written", "disk-opened", "netlink-used", "database-read",
-		"other-vm-read", "outside-written", "base-written", "record-written", "launch-written",
+		"other-vm-read", "outside-written", "base-written", "record-written", "launch-written", "run-socket", "tmp-shared",
 	}
 	// Reading the host's home directories is only blocked when ProtectHome is
 	// on, which it is unless the data directory is itself under one.
@@ -146,4 +162,104 @@ echo probe-done`
 		}
 	}
 	_ = os.Remove(filepath.Join(e.root, "escape"))
+
+	// The share still works with virtiofsd's file handles off.
+	if out, code := vmRun(t, e, key, "echo from-guest > /workspace/written"); code != 0 {
+		t.Fatalf("write into the share: %d %s", code, out)
+	}
+	if written, readErr := os.ReadFile(filepath.Join(share, "written")); readErr != nil || string(written) != "from-guest\n" {
+		t.Errorf("the share's file on the host reads %q, %v", written, readErr)
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = exec.Command("systemd-run", append(append(args, `--property=BindReadOnlyPaths="-`+self+`"`, "--"), self, "-test.run", "^TestKVMFilteredCallInUnit$", "--", "probe")...).CombinedOutput()
+	if got := string(out); err != nil || !strings.Contains(got, "refused: operation not permitted") {
+		t.Errorf("the unit's system call filter did not refuse a denied call, or the probe failed: %v:\n%s", err, got)
+	}
+}
+
+// TestKVMFilteredCallInUnit runs inside a unit with a VM's sandbox only: it
+// reads its own memory with process_vm_readv, which the unit's filter
+// denies, and says whether it was refused.
+func TestKVMFilteredCallInUnit(t *testing.T) {
+	if flag.NArg() != 1 {
+		t.Skip("runs inside a probe unit only")
+	}
+	src, dst := []byte("probe"), make([]byte, 5)
+	local := []unix.Iovec{{Base: &dst[0]}}
+	local[0].SetLen(len(dst))
+	remote := []unix.RemoteIovec{{Base: uintptr(unsafe.Pointer(&src[0])), Len: len(src)}}
+	if _, err := unix.ProcessVMReadv(os.Getpid(), local, remote, 0); err != nil {
+		fmt.Println("refused:", err)
+		return
+	}
+	fmt.Println("allowed")
+}
+
+// TestKVMUnitSeesOnlyItsOwnProcesses boots a VM, then checks that a second
+// unit with the VM's properties has a PID namespace of its own, with none
+// of the VM's processes in it, while the server still finds the VM's Cloud
+// Hypervisor.
+func TestKVMUnitSeesOnlyItsOwnProcesses(t *testing.T) {
+	if !ownPIDs(t) {
+		t.Skip("runs where units get a PID namespace of their own")
+	}
+	e := kvmEngine(t)
+	const key = "run-vmpids"
+	kvmSession(t, e, key)
+	if out, code := vmRun(t, e, key, "echo up"); code != 0 || strings.TrimSpace(out) != "up" {
+		t.Fatalf("exec in the VM: %d %q", code, out)
+	}
+	st, err := e.units.State(t.Context(), unitName(key))
+	if err != nil || st.MainPID == 0 {
+		t.Fatalf("unit state %+v, %v", st, err)
+	}
+	if _, err = e.hypervisor(t.Context(), key); err != nil {
+		t.Errorf("find Cloud Hypervisor in a unit with its own PIDs: %v", err)
+	}
+	vmNS, err := os.Readlink("/proc/" + strconv.Itoa(st.MainPID) + "/ns/pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	booted, err := readLaunch(e.dir(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--quiet", "--wait", "--pipe", "--collect", "--unit=aether-vm-pids-probe"}
+	for _, p := range sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, booted, true) {
+		args = append(args, "--property="+p)
+	}
+	probe := `echo "ns=$(readlink /proc/self/ns/pid)"
+echo "init=$(cat /proc/1/comm)"
+for p in /proc/[0-9]*; do cat $p/comm 2>/dev/null; done | grep -qx cloud-hyperviso && echo hypervisor-listed
+echo probe-done`
+	out, err := exec.Command("systemd-run", append(append(args, "--"), "/bin/sh", "-c", probe)...).CombinedOutput()
+	got := string(out)
+	if err != nil || !strings.Contains(got, "probe-done") {
+		t.Fatalf("probe unit: %v: %s", err, got)
+	}
+	if !strings.Contains(got, "init=sh") || strings.Contains(got, "ns="+vmNS+"\n") {
+		t.Errorf("the probe unit shares the VM's PID namespace %s, or is not its own namespace's first process:\n%s", vmNS, got)
+	}
+	if strings.Contains(got, "hypervisor-listed") {
+		t.Errorf("the probe unit's PID namespace lists the VM's Cloud Hypervisor:\n%s", got)
+	}
+}
+
+// ownPIDs reports whether this host's systemd gives a unit its own PID
+// namespace.
+func ownPIDs(t *testing.T) bool {
+	t.Helper()
+	v, err := SystemdUnits{}.ManagerVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v >= privatePIDsSince
 }
