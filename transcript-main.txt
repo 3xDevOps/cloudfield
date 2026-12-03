@@ -1,0 +1,128 @@
+# Private server built from 204dfacdd (main), started in this sandbox by verify-cloudfield on 127.0.0.1:17000.
+# Its first member, admin (mem-8b28mmxrwe), signed in with an SSH key through the dashboard gateway.
+# tina signs in as a tailnet user: a stub of tailscaled's LocalAPI on /var/run/tailscale/tailscaled.sock answers WhoIs
+# with tina@example.test for connections from the Unix user tina and 404 for every other one. It stands in for a
+# tailnet sign-in because a merge refuses two members that both hold an SSH key (internal/store/merge.go:383).
+admin$ cloudfield version
+aether v0.11.0-nightly.5-12-g204dfacdd (204dfacdd)
+[exit 0]
+
+tina$ cloudfield link 127.0.0.1:17000 --name tina
+aether: trusting new host 127.0.0.1:17000 (SHA256:royyQReZZI5jYDh+M9Knn7fD9amDq5FC2gogQanxBDg) - added to /home/tina/.ssh/known_hosts
+linked to 127.0.0.1:17000 as tina (collaborator, pending); an admin runs: aether member approve mem-c3fymv9594
+[exit 0]
+
+admin$ cloudfield member approve mem-c3fymv9594
+approved mem-c3fymv9594 tina
+[exit 0]
+
+admin$ cloudfield workspace grant project mem-c3fymv9594
+granted mem-c3fymv9594 workspace ws-arfh8y9srj
+[exit 0]
+
+# setup, as verify-cloudfield does for admin: copy the run's mock agent into tina's home on the server
+tina$ cloudfield agent add mock --standard acp-mock --background acp-mock --acp acp-mock
+agent mock registered
+[exit 0]
+
+# Step 1. No room: a root process locks 6.6 GiB of the sandbox's 8.4 GiB, so available memory is under the
+# server's floor (max(2 GiB, total/10)) plus a start's 512 MiB (internal/scheduler/capacity.go:291).
+# free -m:               total        used        free      shared  buff/cache   available         Mem:            8632        7748         194           0         969         883 
+# tina's launch below runs in a second terminal; it is waiting now. Release the memory:
+# free -m:  Mem:            8632        6620        1411           0         875        2012
+tina$ cloudfield session 'task X: add a health check' --agent mock --idempotency-key k-proof-1351
+waiting for room on the server: launch run-34ts7chtb2, until 2026-12-04T05:09:05Z (Ctrl-C cancels it; --no-wait fails at once): scheduler: insufficient host memory headroom: 916058112 available bytes; reserve 2147483648 bytes plus 536870912 bytes for this start and 0 bytes for starts in flight
+session run-34ts7chtb2 needs-attention
+[exit 0]
+
+tina$ cloudfield sessions --all
+ID              STATUS   AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                       TASK
+run-34ts7chtb2  Waiting  mock   enhanced  tina    tina                            task X: add a health check  task X: add a health check
+[exit 0]
+
+# A merge waits for the members' own sessions to end and their sandboxes to go, so tina stops and closes session run-34ts7chtb2.
+tina$ cloudfield kill run-34ts7chtb2
+session run-34ts7chtb2 needs-attention
+[exit 0]
+
+tina$ cloudfield close run-34ts7chtb2 --outcome abandoned
+session run-34ts7chtb2 abandoned
+[exit 0]
+
+# session containers in docker ps -a: 
+# Step 2. Merge tina into admin.
+admin$ cloudfield member merge start
+merge code XPSK-FKAH-5Z3F-YTOI, valid until 2026-12-03T05:19:51Z
+on your other sign-in run: aether member merge XPSK-FKAH-5Z3F-YTOI, or open Profile > Sign-ins > Merge in the dashboard
+Anyone who enters this code can propose joining their sign-ins to your member; you will be asked to accept.
+then accept here: aether member merge accept
+[exit 0]
+
+tina$ cloudfield member merge XPSK-FKAH-5Z3F-YTOI --keep mem-8b28mmxrwe --yes
+1. admin (mem-8b28mmxrwe), super_admin
+   SSH key: SHA256:RdjBG/79c9NQ3D+aH4U6cc8bojjYZ8M/OxYHS3dqyjE
+   0 sessions, 0 schedules
+2. tina (mem-c3fymv9594), collaborator
+   tailnet login: tina@example.test
+   1 sessions, 0 schedules
+
+the merged member signs in with: SSH key SHA256:RdjBG/79c9NQ3D+aH4U6cc8bojjYZ8M/OxYHS3dqyjE, tailnet login tina@example.test, as collaborator
+or as super_admin if the admin side asks for it with --keep-admin
+
+keeping mem-8b28mmxrwe; member mem-c3fymv9594 is absorbed and these of its settings are discarded:
+  display name "tina", color #3cb44b
+  custom agent mock
+  home (agent logins, git signing key, files), moved to <data-dir>/merged/<merge id>/home on the server
+proposed merge mrp-4dq212qdxs, open until 2026-12-03T05:19:51Z
+on the sign-in that minted the code, member mem-8b28mmxrwe, run: aether member merge accept
+[exit 0]
+
+admin$ cloudfield member merge accept --keep-admin --yes
+member mem-c3fymv9594 proposes merging with your member mem-8b28mmxrwe (proposal mrp-4dq212qdxs)
+1. admin (mem-8b28mmxrwe), super_admin
+   SSH key: SHA256:RdjBG/79c9NQ3D+aH4U6cc8bojjYZ8M/OxYHS3dqyjE
+   0 sessions, 0 schedules
+2. tina (mem-c3fymv9594), collaborator
+   tailnet login: tina@example.test
+   1 sessions, 0 schedules
+
+the merged member signs in with: SSH key SHA256:RdjBG/79c9NQ3D+aH4U6cc8bojjYZ8M/OxYHS3dqyjE, tailnet login tina@example.test, as collaborator
+or as super_admin if the admin side asks for it with --keep-admin
+
+keeping mem-8b28mmxrwe; member mem-c3fymv9594 is absorbed and these of its settings are discarded:
+  display name "tina", color #3cb44b
+  custom agent mock
+  home (agent logins, git signing key, files), moved to <data-dir>/merged/<merge id>/home on the server
+
+the merged member will be super_admin
+merged member mem-c3fymv9594 into mem-8b28mmxrwe (admin), now super_admin
+its home was moved to /tmp/cfv-pecDPa/data/merged/mrg-yxex1z1yw6 on the server
+its discarded settings are kept in: aether member merges
+[exit 0]
+
+admin$ cloudfield member list
+ID              NAME   ROLE         PENDING
+mem-8b28mmxrwe  admin  super_admin  
+[exit 0]
+
+# Step 3. admin launches a different task under the same key.
+admin$ cloudfield session task\ Y:\ rename\ the\ config\ file --agent mock --idempotency-key k-proof-1351
+session run-34ts7chtb2 abandoned
+[exit 0]
+
+admin$ cloudfield sessions --all
+ID              STATUS  AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                       TASK
+run-34ts7chtb2  Closed  mock   enhanced  admin   admin                           task X: add a health check  task X: add a health check
+[exit 0]
+
+# Step 4. admin sends tina's request under the same key.
+admin$ cloudfield session task\ X:\ add\ a\ health\ check --agent mock --idempotency-key k-proof-1351
+aether: rpc error -32003: run.launch: idempotency_key "k-proof-1351" was used for a launch with other params; use a new key for a new launch
+[exit 1]
+
+admin$ cloudfield sessions --all
+ID              STATUS  AGENT  MODE      MEMBER  ACCOUNT  PARENT  MAIL  OVERLAP  TITLE                       TASK
+run-34ts7chtb2  Closed  mock   enhanced  admin   admin                           task X: add a health check  task X: add a health check
+[exit 0]
+
+# session containers in docker ps -a: 
