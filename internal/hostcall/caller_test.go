@@ -332,3 +332,70 @@ func TestLateFailureAfterAResendAnswered(t *testing.T) {
 		t.Fatalf("open records = %v; want none", got)
 	}
 }
+
+// holdDone holds each write of a done answer until release is closed.
+type holdDone struct {
+	*store.DB
+	writing chan struct{}
+	release chan struct{}
+}
+
+func (h *holdDone) AnswerHostOp(ctx context.Context, id, state, errText string, at time.Time) error {
+	if state == store.HostOpDone {
+		h.writing <- struct{}{}
+		<-h.release
+	}
+	return h.DB.AnswerHostOp(ctx, id, state, errText, at)
+}
+
+// The old link fails while a resend's answer is being written: the call
+// waits for that resend and returns its answer.
+func TestLateFailureDuringTheResendsWrite(t *testing.T) {
+	t.Parallel()
+	db, host, old := setup(t)
+	ctx := context.Background()
+	held := &holdDone{DB: db, writing: make(chan struct{}, 1), release: make(chan struct{})}
+	cut, arrived := make(chan struct{}), make(chan struct{})
+	old.drop = true
+	old.seen = func(*hostpb.CallRequest) {
+		close(arrived)
+		<-cut
+	}
+	c := NewCaller(held)
+	type result struct {
+		reply *hostpb.CallReply
+		err   error
+	}
+	first := make(chan result)
+	go func() {
+		reply, err := c.Call(ctx, host, old, &hostpb.CallRequest{RunId: "run-a", Generation: 1, Op: "create"})
+		first <- result{reply, err}
+	}()
+	<-arrived
+	open, err := db.OpenHostOps(ctx, host)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open records = %v, %v", states(t, db, host), err)
+	}
+	resent := make(chan error)
+	go func() {
+		_, err := c.Resend(ctx, &link{runner: old.runner}, open[0])
+		resent <- err
+	}()
+	<-held.writing
+	close(cut)
+	select {
+	case got := <-first:
+		t.Fatalf("the call returned %v, %v while the resend's answer was being written", got.reply, got.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(held.release)
+	if err = <-resent; err != nil {
+		t.Fatalf("Resend = %v", err)
+	}
+	if got := <-first; got.err != nil || got.reply.GetStatus() != StatusDone {
+		t.Fatalf("the call = %v, %v; want the resend's answer", got.reply, got.err)
+	}
+	if got := states(t, db, host); len(got) != 0 {
+		t.Fatalf("open records = %v; want none", got)
+	}
+}

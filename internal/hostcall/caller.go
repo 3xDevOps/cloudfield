@@ -35,16 +35,22 @@ type Caller struct {
 	// until its answer is recorded, for as long as this process lives: the
 	// record keeps no spec.
 	requests map[string]*pending
+	// settled is signalled when a send's outcome is recorded.
+	settled *sync.Cond
 }
 
 // pending is a call this process sent, and the answer recorded for it.
 type pending struct {
 	req   *hostpb.CallRequest
 	reply *hostpb.CallReply
+	// sending counts the sends of req not yet recorded.
+	sending int
 }
 
 func NewCaller(ops store.HostOpStore) *Caller {
-	return &Caller{ops: ops, now: time.Now, requests: map[string]*pending{}}
+	c := &Caller{ops: ops, now: time.Now, requests: map[string]*pending{}}
+	c.settled = sync.NewCond(&c.mu)
+	return c
 }
 
 // Call records req as sent to host and sends a copy of it with its op_id
@@ -81,17 +87,33 @@ func (c *Caller) Resend(ctx context.Context, client hostpb.HostClient, op *store
 
 func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending) (*hostpb.CallReply, error) {
 	id := p.req.GetOpId()
+	c.mu.Lock()
+	p.sending++
+	c.mu.Unlock()
 	reply, err := client.Call(ctx, p.req)
 	if err == nil && reply.GetStatus() == StatusRunning {
 		err = errors.New("the call is still running on the host")
 	}
 	if err != nil {
 		rerr := c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, store.HostOpUnknown, err.Error(), c.now())
+		// A resend of the same call on a newer link may be on its way to
+		// an answer: wait for it, and its answer, recorded over unknown,
+		// is this call's.
+		stop := context.AfterFunc(ctx, func() {
+			c.mu.Lock()
+			c.settled.Broadcast()
+			c.mu.Unlock()
+		})
 		c.mu.Lock()
+		p.sending--
+		c.settled.Broadcast()
+		for p.reply == nil && p.sending > 0 && ctx.Err() == nil {
+			c.settled.Wait()
+		}
 		answered := p.reply
 		c.mu.Unlock()
-		if errors.Is(rerr, store.ErrConflict) && answered != nil {
-			// A resend on a newer link got the answer first.
+		stop()
+		if answered != nil {
 			return proto.CloneOf(answered), nil
 		}
 		if rerr != nil {
@@ -107,13 +129,16 @@ func (c *Caller) send(ctx context.Context, client hostpb.HostClient, p *pending)
 	}
 	// A resend that raced the call itself gets the same answer, recorded
 	// once.
-	if err = c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, state, text, c.now()); err != nil && !errors.Is(err, store.ErrConflict) {
+	err = c.ops.AnswerHostOp(context.WithoutCancel(ctx), id, state, text, c.now())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p.sending--
+	c.settled.Broadcast()
+	if err != nil && !errors.Is(err, store.ErrConflict) {
 		return nil, fmt.Errorf("hostcall: record the answer to %s: %w", id, err)
 	}
-	c.mu.Lock()
 	p.reply = reply
 	delete(c.requests, id)
-	c.mu.Unlock()
 	return reply, nil
 }
 
