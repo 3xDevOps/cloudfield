@@ -11,7 +11,7 @@ const codex = '\nWelcome to Codex [v\x1b[90m0.130.0\x1b[0m]\n\x1b[90mOpenAI\'s c
 
 describe('readSignInPrompt', () => {
   it('reads the Claude sign-in URL out of its terminal link', () => {
-    expect(readSignInPrompt(claude, 'claude')).toEqual({ url: claudeURL, linked: true, code: undefined })
+    expect(readSignInPrompt(claude, 'claude')).toEqual({ url: claudeURL, linked: true })
   })
 
   it('reads the link target of a URL wrapped across lines', () => {
@@ -19,18 +19,17 @@ describe('readSignInPrompt', () => {
     expect(readSignInPrompt(wrapped, 'claude').url).toBe(claudeURL)
   })
 
-  it('reads the Codex device URL and code', () => {
-    expect(readSignInPrompt(codex, 'codex')).toEqual({ url: 'https://auth.openai.com/codex/device', code: 'WXYZ-12345' })
+  it('reads the Codex device URL and leaves its code to the terminal', () => {
+    expect(readSignInPrompt(codex, 'codex')).toEqual({ url: 'https://auth.openai.com/codex/device' })
   })
 
   it("offers only the vendor's sign-in host, and the newest URL", () => {
-    expect(readSignInPrompt('See https://example.com/claude for help\n', 'claude')).toEqual({ url: undefined, code: undefined })
+    expect(readSignInPrompt('See https://example.com/claude for help\n', 'claude')).toEqual({ url: undefined })
     const retried = `${claude}\r\nInvalid code. Visit: \x1b]8;;${claudeURL}2\x07${claudeURL}2\x1b]8;;\x07\r\n`
     expect(readSignInPrompt(retried, 'claude').url).toBe(`${claudeURL}2`)
   })
 
-  it('waits for the rest of a URL or code cut by a chunk', () => {
+  it('waits for the rest of a URL cut by a chunk', () => {
     expect(readSignInPrompt(claude.slice(0, claude.indexOf('&state')), 'claude')).toEqual({})
-    expect(readSignInPrompt(codex.slice(0, codex.indexOf('-12345')), 'codex')).toEqual({ url: 'https://auth.openai.com/codex/device' })
   })
 })

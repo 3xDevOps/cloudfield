@@ -31,6 +31,7 @@ export function AgentList({
   onSetUp,
   onRun,
   onRemove,
+  onSignIn,
   extra,
   below,
   logins,
@@ -42,6 +43,8 @@ export function AgentList({
   onSetUp?: (agent: AgentInfo) => void
   onRun?: (agent: AgentInfo) => void
   onRemove?: (agent: AgentInfo) => void
+  /** Signs the agent's default login in, where it has a login command. */
+  onSignIn?: (agent: AgentInfo) => void
   extra?: (agent: AgentInfo) => ReactNode
   /** Full-width content under the row, such as Claude Code's logins. */
   below?: (agent: AgentInfo) => ReactNode
@@ -65,7 +68,9 @@ export function AgentList({
         const usable = ready(agent) || (agent.installed === true && addedLoginFound(shown))
         const runnable = usable && onRun
         const removable = onRemove && (agent.source === 'member' || agent.installed === true)
-        const action = runnable ? 'Run' : agent.installed === true ? 'Log in' : 'Set up'
+        const signIn = onSignIn && agent.installed === true && agent.login_command ? onSignIn : undefined
+        const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
+        const action = runnable ? 'Run' : signIn ? signInWords : agent.installed === true ? 'Log in' : 'Set up'
         return (
           <InsetListItem key={agent.name} className="flex-wrap gap-y-2">
             <IconTile className="size-8">
@@ -83,13 +88,16 @@ export function AgentList({
             </span>
             <span className="ml-auto flex flex-wrap items-center justify-end gap-2 max-sm:order-1">
               {extra?.(agent)}
-              {(runnable || onSetUp) && (
+              {runnable && signIn && agent.login_problem && (
+                <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
+              )}
+              {(runnable || signIn || onSetUp) && (
                 <Button
                   size="sm"
                   variant={agent.name === primary ? 'primary' : 'secondary'}
                   data-agent-action={agent.name}
-                  aria-label={`${action} ${name}`}
-                  onClick={() => (runnable ? onRun(agent) : onSetUp?.(agent))}
+                  aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
+                  onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : onSetUp?.(agent))}
                 >
                   {action}
                 </Button>

@@ -1,0 +1,166 @@
+import { useEffect, useRef, useState } from 'react'
+import { label } from '@/components/agents/agent-copy'
+import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
+import { LoginFacts, NothingAdded } from '@/components/agents/sign-in-parts'
+import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
+import { StepIndicator } from '@/components/ui/step-indicator'
+import type { Api } from '@/lib/api'
+import { message } from '@/lib/format'
+import type { AgentInfo } from '@/lib/types'
+import { useAgentList } from '@/routes/agents/use-agents'
+import { useStore } from '@/store'
+import { useLoginsServer } from '@/store/hooks'
+import { closeSignIn, type SignInTarget } from '@/store/sign-in-dialog'
+
+/** A fresh Environment terminal tab, named as the CLI names its own (terminal tab names are 1 to 32 of a-z, 0-9 and -). */
+function loginTab(agent: string): string {
+  const suffix = Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => 'abcdefghijklmnopqrstuvwxyz0123456789'[byte % 36]).join('')
+  return `login-${agent}`.slice(0, 25) + `-${suffix}`
+}
+
+// Ctrl-C ends most sign-ins, and the `; exit` after them closes the tab. A shell that stopped the
+// whole line on Ctrl-C is still at its prompt, so `exit` follows after a moment.
+const exitAfterMs = 2000
+
+type Ended = { agent: AgentInfo } | { error: string }
+
+/**
+ * Signs an agent's default login in as `cloudfield agent login` does: its login_command runs in a fresh Environment terminal tab
+ * as `<login_command>; exit`, so nothing typed after the agent exits reaches a shell. The login it saves is read back from agent.list.
+ */
+export function DefaultSignIn({ target, client }: { target: SignInTarget; client: Api }) {
+  const { agents } = useAgentList(client)
+  const agent = agents?.find((item) => item.name === target.agent)
+  const claude = target.agent === loginAgent
+  const logins = useAgentLogins(client, claude && useLoginsServer())
+  const reloadLogins = useRef(logins.reload)
+  reloadLogins.current = logins.reload
+  const [attempt, setAttempt] = useState(0)
+  const [tab, setTab] = useState(() => loginTab(target.agent))
+  const [exited, setExited] = useState(false)
+  const [ended, setEnded] = useState<Ended | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const input = useRef<SignInInput | null>(null)
+  const name = agent ? label(agent) : target.agent
+  const steps = ['Sign in', 'Done']
+
+  useEffect(() => {
+    if (!exited) return
+    let live = true
+    const at = useStore.getState().identityKey
+    client.agentList().then(
+      (list) => {
+        useStore.getState().setAgentList(at, list)
+        const read = list.find((item) => item.name === target.agent)
+        if (live) setEnded(read ? { agent: read } : { error: `agent.list no longer lists ${target.agent}` })
+      },
+      (err: unknown) => live && setEnded({ error: message(err) }),
+    )
+    if (claude) void reloadLogins.current()
+    return () => { live = false }
+  }, [client, exited, target.agent, claude])
+  useEffect(() => {
+    if (!cancelling || exited) return
+    const timer = setTimeout(() => input.current?.send('\x15exit\r'), exitAfterMs)
+    return () => clearTimeout(timer)
+  }, [cancelling, exited])
+  useEffect(() => {
+    if (cancelling && exited) closeSignIn()
+  }, [cancelling, exited])
+
+  const again = () => {
+    setTab(loginTab(target.agent))
+    setExited(false)
+    setEnded(null)
+    setAttempt((n) => n + 1)
+  }
+  const header = (
+    <DialogHeader>
+      <DialogTitle>Sign in to {name}{target.mode === 'again' && ' again'}</DialogTitle>
+      {agent?.login_command && !ended && (
+        <DialogDescription>
+          Runs <span className="font-code">{agent.login_command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.
+        </DialogDescription>
+      )}
+    </DialogHeader>
+  )
+
+  if (agents && !agent?.login_command) {
+    return (
+      <>
+        {header}
+        <Callout tone="failed" role="alert">{agent ? `${name} has no sign-in command Cloudfield can run; sign it in from your Environment terminal.` : `agent.list does not list ${target.agent}`}</Callout>
+        <div className={dialogFooterClass}><Button variant="secondary" onClick={closeSignIn}>Close</Button></div>
+      </>
+    )
+  }
+
+  if (ended) {
+    const read = 'agent' in ended ? ended.agent : null
+    const failure = 'error' in ended ? ended.error
+      : read!.login_problem ? `${name} is still signed out: ${read!.login_problem}`
+        : read!.login_found === false ? `${agent?.login_command} ended, but no login was found in your home` : null
+    const login = claude ? logins.logins?.find((item) => item.id === 'default') : undefined
+    return (
+      <>
+        {header}
+        <StepIndicator steps={steps} current={1} />
+        {failure ? (
+          <NothingAdded title="Not signed in" text={failure} onClose={closeSignIn} onAgain={again} />
+        ) : (
+          <>
+            <Callout tone="done" title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
+              {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
+            </Callout>
+            <div className={dialogFooterClass}>
+              <Button onClick={closeSignIn}>Done</Button>
+            </div>
+          </>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <>
+      {header}
+      <StepIndicator steps={steps} current={0} />
+      {agent?.login_command ? (
+        <SignInTerminal
+          key={attempt}
+          agent={{ name: target.agent, display_name: name }}
+          socket={() => client.terminalSocket(tab)}
+          initialLine={`${agent.login_command}; exit\r`}
+          input={input}
+          paste={claude}
+          onExit={() => setExited(true)}
+          className="max-md:flex-1"
+          terminalClassName="h-80 max-md:h-auto max-md:min-h-64 max-md:flex-1"
+          footer={(over) => (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <p className="min-w-0 flex-1 text-ui-sm text-muted">
+                {over
+                  ? <>The connection to the sign-in dropped. It keeps running in the Environment terminal tab <span className="font-code">{tab}</span>.</>
+                  : <>Closing this leaves the sign-in running in the Environment terminal tab <span className="font-code">{tab}</span>.</>}
+              </p>
+              <div className={dialogFooterClass}>
+                {!over && (
+                  <Button variant="secondary" disabled={cancelling} onClick={() => {
+                    setCancelling(true)
+                    input.current?.send('\x03')
+                  }}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>
+                )}
+                <Button variant="secondary" onClick={closeSignIn}>Close</Button>
+              </div>
+            </div>
+          )}
+        />
+      ) : (
+        <p role="status" className="text-ui-sm text-muted">Reading your agents…</p>
+      )}
+    </>
+  )
+}

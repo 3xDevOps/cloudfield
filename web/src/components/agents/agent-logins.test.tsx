@@ -1,29 +1,13 @@
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps } from 'react'
-import { AddLogin } from '@/components/agents/add-login'
 import { LoginList, useAgentLogins } from '@/components/agents/agent-logins'
 import type { Api } from '@/lib/api'
-import type { AgentLogin, Member } from '@/lib/types'
+import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { useStore } from '@/store'
-import { alice, bob, fakeApi, serverInfo } from '@/test/fixtures'
-import { StubSocket } from '@/test/stub-socket'
+import { alice, bob, fakeApi } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 import { stillWaiting } from '@/store/optimistic'
-import type * as xtermHostModule from '@/components/xterm-host'
-
-// Passes every terminal through, keeping the link handler a sign-in gives it.
-const xterm = vi.hoisted(() => ({ onLink: undefined as ((uri: string) => boolean) | undefined }))
-vi.mock('@/components/xterm-host', async (importOriginal) => {
-  const actual = await importOriginal<typeof xtermHostModule>()
-  return {
-    ...actual,
-    useXterm: (options: Parameters<typeof actual.useXterm>[0]) => {
-      xterm.onLink = options?.onLink
-      return actual.useXterm(options)
-    },
-  }
-})
 
 const logins: AgentLogin[] = [
   { id: 'default', name: 'default', kind: 'subscription', plan: 'max', email: 'alice@example.test', organization_name: 'Alice personal', automatic: true, shared: true, position: 0 },
@@ -70,7 +54,7 @@ describe('login list', () => {
 
     expect(within(row('default')).queryByRole('button', { name: 'Rename default' })).toBeNull()
     expect(within(row('default')).queryByRole('button', { name: 'Remove default' })).toBeNull()
-    expect(row('default').textContent).toContain('Your default login, the one cloudfield agent login claude signs in. It cannot be renamed or removed.')
+    expect(row('default').textContent).toContain('Your default login, kept in your home. It cannot be renamed or removed.')
     expect(within(row('work')).getByRole('button', { name: 'Rename work' })).toBeDefined()
     expect(within(row('default')).getByRole('button', { name: 'Move default up' })).toHaveProperty('disabled', true)
     expect(within(row('default')).getByRole('button', { name: 'Move default up' }).className).not.toContain('shadow-button')
@@ -382,7 +366,7 @@ describe('login list against a server', () => {
     const user = userEvent.setup()
     let served = [...logins]
     const client = fakeApi({
-      agentLoginList: vi.fn(async () => served.map((login, position) => ({ ...login, position }))),
+      agentLoginState: vi.fn(async () => ({ agent: 'claude', logins: served.map((login, position) => ({ ...login, position })) })),
       agentLoginOrder: vi.fn(async (_agent: string, ids: string[]) => {
         served = ids.map((id) => served.find((login) => login.id === id)!)
         return {}
@@ -400,7 +384,7 @@ describe('login list against a server', () => {
 describe('login list reads', () => {
   it('keeps the newest read when an older one answers last', async () => {
     const answers: ((list: AgentLogin[]) => void)[] = []
-    const client = fakeApi({ agentLoginList: vi.fn(() => new Promise<AgentLogin[]>((resolve) => { answers.push(resolve) })) })
+    const client = fakeApi({ agentLoginState: vi.fn(() => new Promise<AgentLoginListResult>((resolve) => { answers.push((list) => resolve({ agent: 'claude', logins: list })) })) })
     const { result } = renderHook(() => useAgentLogins(client, true))
     let newest = Promise.resolve(true)
     act(() => { newest = result.current.reload() })
@@ -416,7 +400,7 @@ describe('login list reads', () => {
     useStore.setState({ identityKey: 'member:alice' })
     onTestFinished(() => { useStore.setState({ identityKey: null }) })
     const answers: ((list: AgentLogin[]) => void)[] = []
-    const client = fakeApi({ agentLoginList: vi.fn(() => new Promise<AgentLogin[]>((resolve) => { answers.push(resolve) })) })
+    const client = fakeApi({ agentLoginState: vi.fn(() => new Promise<AgentLoginListResult>((resolve) => { answers.push((list) => resolve({ agent: 'claude', logins: list })) })) })
     const { result } = renderHook(() => useAgentLogins(client, true))
     await act(async () => answers[0]!(logins))
     expect(result.current.logins).toEqual(logins)
@@ -443,337 +427,5 @@ describe('login list reads', () => {
     expect(await within(dialog).findByRole('button', { name: 'Open run-7kq2m9x4ab' })).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Open run-8kq2m9x4ab' })).toBeDefined()
     expect(within(dialog).queryByRole('button', { name: 'Open run-abcdefghij' })).toBeNull()
-  })
-})
-
-function addLogin(props: Partial<ComponentProps<typeof AddLogin>> & Pick<ComponentProps<typeof AddLogin>, 'client'>) {
-  return render(<AddLogin sharedWith={null} logins={null} onChanged={async () => {}} running={null} ended={null} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} {...props} />)
-}
-
-const signInSockets = () => StubSocket.opened.filter((socket) => socket.url.includes('agent_login='))
-const accept = (socket: StubSocket) => act(() => {
-  socket.onopen?.()
-  socket.onmessage?.({ data: JSON.stringify({ ok: true, has_control: true, cols: 80, rows: 24, replay: 0 }) })
-})
-const inputs = (socket: StubSocket) => socket.frames().filter((frame) => (frame as { type?: string }).type === 'input')
-
-describe('add login', () => {
-  beforeEach(() => StubSocket.install())
-
-  it('shows a refused name verbatim and starts no sign-in', async () => {
-    const user = userEvent.setup()
-    const refusal = 'login name "Work": use lowercase letters, digits and \'-\', starting with a letter or digit'
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => { throw new Error(refusal) }) })
-    addLogin({ client })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Work')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'Work')
-    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in not started${refusal}`)
-    expect(client.agentLoginSocket).not.toHaveBeenCalled()
-  })
-
-  it('opens the sign-in on the new login, waits on nothing itself, and shows the outcome the page passes', async () => {
-    const user = userEvent.setup()
-    const onRunning = vi.fn()
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000001' })) })
-    const { rerender } = addLogin({ client, onRunning })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'work')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith('lgn-new00000001'))
-    expect(onRunning).toHaveBeenCalledWith({ id: 'lgn-new00000001', name: 'work' })
-    expect(client.agentLoginResult).not.toHaveBeenCalled()
-    const login = { id: 'lgn-new00000001', name: 'work', kind: 'subscription' as const, plan: 'pro', email: 'alice@work.example.test', automatic: true, shared: true, position: 1 }
-    rerender(<AddLogin client={client} sharedWith={null} logins={null} onChanged={async () => {}} running={null} ended={{ id: 'lgn-new00000001', outcome: { login } }} onRunning={onRunning} onOpened={() => {}} onClose={() => {}} />)
-    expect(await screen.findByRole('heading', { name: 'Added work' })).toBeDefined()
-    expect(screen.getAllByRole('status')[0]!.textContent).toBe('Subscription · pro · alice@work.example.test')
-    expect(screen.queryByText('Billed per use')).toBeNull()
-    expect(screen.getByRole('switch', { name: 'Automatic' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText('Sessions can move here when the automatic logins above it run out.')).toBeDefined()
-    expect(screen.getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText('Sessions of teammates you share your account with can run here too.')).toBeDefined()
-    expect(screen.getByRole('region', { name: 'Sign in to Claude Code' }).textContent).not.toContain('Sign in with the account for')
-  })
-
-  it('turns the added login\'s switches through the row\'s calls, shows what the server keeps, and a refusal verbatim', async () => {
-    const user = userEvent.setup()
-    const login = { id: 'lgn-new00000010', name: 'api', kind: 'console' as const, per_use: true, organization_name: 'Alice API', automatic: true, shared: true, position: 3 }
-    let answer = () => {}
-    const client = fakeApi({
-      agentLoginAutomatic: vi.fn(() => new Promise<unknown>((resolve) => { answer = () => resolve({}) })),
-      agentLoginShare: vi.fn(async () => { throw new Error('agent.login.share: store: not found') }),
-    })
-    const onChanged = vi.fn(async () => true)
-    const { rerender } = addLogin({ client, sharedWith: [bob], onChanged, ended: { id: login.id, outcome: { login } }, running: { id: login.id, name: 'api' }, resume: true })
-    expect(screen.getByText(`Sessions of ${bob.display_name} can run here too, charged per use to Alice API.`)).toBeDefined()
-    expect(screen.getByTitle('Billed per use to Alice API')).toBeDefined()
-
-    await user.click(screen.getByRole('switch', { name: 'Automatic' }))
-    expect(client.agentLoginAutomatic).toHaveBeenCalledWith('claude', login.id, false)
-    expect(screen.getByRole('switch', { name: 'Automatic' }).getAttribute('aria-disabled')).toBe('true')
-    expect(screen.getByText('Saving…')).toBeDefined()
-    await act(async () => answer())
-    expect(onChanged).toHaveBeenCalledTimes(1)
-    rerender(<AddLogin client={client} sharedWith={[bob]} logins={[{ ...login, automatic: false }]} onChanged={onChanged} running={null} ended={{ id: login.id, outcome: { login } }} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} />)
-    expect(screen.getByRole('switch', { name: 'Automatic' }).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText('No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.')).toBeDefined()
-
-    await user.click(screen.getByRole('switch', { name: 'Use for shares' }))
-    expect(client.agentLoginShare).toHaveBeenCalledWith('claude', login.id, false)
-    expect((await screen.findByRole('alert')).textContent).toBe('agent.login.share: store: not found')
-    expect(onChanged).toHaveBeenCalledTimes(2)
-  })
-
-  it('says where in the order the added login landed once the list is read again, and any login billed per use above it', () => {
-    const console = { id: 'lgn-console0001', name: 'console', kind: 'console' as const, per_use: true, organization_name: 'Alice API', automatic: true, shared: true, position: 1 }
-    const spare = { id: 'lgn-spare000001', name: 'spare', kind: 'subscription' as const, automatic: true, shared: true, position: 1 }
-    const api = { id: 'lgn-api00000001', name: 'api', kind: 'console' as const, per_use: true, automatic: true, shared: true, position: 2 }
-    const base = { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, shared: true, position: 0 }
-    const { unmount } = addLogin({ client: fakeApi(), logins: null, ended: { id: spare.id, outcome: { login: spare } }, running: { id: spare.id, name: 'spare' }, resume: true })
-    expect(screen.queryByText(/^Added as number/)).toBeNull()
-    unmount()
-
-    const again = addLogin({ client: fakeApi(), logins: [base, spare, { ...console, position: 2 }], ended: { id: spare.id, outcome: { login: spare } }, running: { id: spare.id, name: 'spare' }, resume: true })
-    expect(screen.getByText(/^Added as number/).textContent).toBe('Added as number 2 in your order.')
-    again.unmount()
-
-    addLogin({ client: fakeApi(), logins: [base, console, api], ended: { id: api.id, outcome: { login: api } }, running: { id: api.id, name: 'api' }, resume: true })
-    expect(screen.getByText(/^Added as number/).textContent).toBe('Added as number 3 in your order, after console, billed per use.')
-  })
-
-  it('says before the sign-in what the new login is used for, and after it that a Console login is billed per use, charged for whom and off for shares', async () => {
-    const user = userEvent.setup()
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000009' })) })
-    const { unmount: unmountOlder } = addLogin({ client })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic and Use for shares both start on: Cloudfield may start or move your sessions onto it, and teammates you share your account with can use it too. If you sign in to a Console account, its organisation is charged per use for those sessions, yours and theirs. You can turn either off on the next screen as soon as the login is added.')
-    unmountOlder()
-    const info = useStore.getState().info
-    onTestFinished(() => { useStore.setState({ info }) })
-    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
-    const { unmount } = addLogin({ client })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain('Automatic starts on, so Cloudfield may start or move your sessions onto it. Use for shares lets sessions of teammates you share your account with run on it; it starts on for a subscription and off for a Console account, which charges your organisation per use. Change either on the next screen.')
-    unmount()
-
-    const { rerender } = addLogin({ client, sharedWith: [bob] })
-    expect(screen.getByRole('form', { name: 'Add a Claude Code login' }).textContent).toContain(`Use for shares lets sessions of ${bob.display_name} run on it; it starts on for a subscription and off for a Console account`)
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'api')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    await screen.findByRole('heading', { name: 'Sign in to api' })
-    const login = { id: 'lgn-new00000009', name: 'api', kind: 'console' as const, per_use: true, email: 'alice@example.test', organization_name: 'Alice API', automatic: true, shared: false, position: 3 }
-    rerender(<AddLogin client={client} sharedWith={[bob]} logins={null} onChanged={async () => {}} running={null} ended={{ id: 'lgn-new00000009', outcome: { login } }} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} />)
-    expect(await screen.findByRole('heading', { name: 'Added api' })).toBeDefined()
-    expect(screen.getAllByRole('status')[0]!.textContent).toBe('Console · alice@example.test · Alice APIBilled per useBilled per use to Alice API')
-    const described = (name: string) => document.getElementById(screen.getByRole('switch', { name }).getAttribute('aria-describedby')!)!.textContent
-    expect(described('Automatic')).toBe('Sessions can move here when the automatic logins above it run out, charged per use to Alice API.')
-    expect(screen.getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
-    expect(described('Use for shares')).toBe(`Off, because sessions of ${bob.display_name} here would be charged per use to Alice API. Turn it on to let them run here.`)
-  })
-
-  it('shows the server refusing the sign-in verbatim and starts again', async () => {
-    const user = userEvent.setup()
-    const refusal = 'this sign-in is the account and organisation your login "default" is signed in to, so it was not added; sign in to another account to add a login'
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000002' })) })
-    const { rerender } = addLogin({ client })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'twin')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    await screen.findByRole('heading', { name: 'Sign in to twin' })
-    rerender(<AddLogin client={client} sharedWith={null} logins={null} onChanged={async () => {}} running={null} ended={{ id: 'lgn-new00000002', outcome: { refused: refusal } }} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} />)
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Login twin was not added')
-    expect(within(alert).getByText(refusal)).toBeDefined()
-    await user.click(within(alert).getByRole('button', { name: 'Start again' }))
-    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDefined()
-  })
-
-  it('returns to a sign-in still running when the server refuses another', async () => {
-    const user = userEvent.setup()
-    const refusal = 'store: conflict: the sign-in of login "work" (lgn-run00000001) is still running; finish it first'
-    const onRunning = vi.fn()
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => { throw new Error(refusal) }) })
-    addLogin({ client, onRunning })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    const running = await screen.findByRole('status')
-    expect(running.textContent).toContain('Sign-in for work is still running')
-    expect(within(running).getByText(refusal)).toBeDefined()
-    expect(onRunning).toHaveBeenCalledWith({ id: 'lgn-run00000001', name: 'work' })
-    expect(screen.queryByRole('button', { name: 'Start sign-in' })).toBeNull()
-    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
-    const back = within(running).getByRole('button', { name: 'Return to the sign-in' })
-    expect(back.className).toContain('bg-action')
-    // Beside it, Close leaves the sign-in running: only the sign-in screen's Cancel sign-in ends it.
-    expect(within(running).getByRole('button', { name: 'Close' })).toBeDefined()
-    await user.click(back)
-    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith('lgn-run00000001'))
-    expect(screen.getByRole('heading', { name: 'Sign in to work' })).toBeDefined()
-    expect(screen.getByRole('region', { name: 'Sign in to Claude Code' }).textContent).toContain('Sign in with the account for work.')
-  })
-
-  it('offers a sign-in the page knows is running before any refusal, and opens it at once to resume', async () => {
-    const user = userEvent.setup()
-    const client = fakeApi()
-    const running = { id: 'lgn-run00000002', name: 'spare' }
-    const { unmount } = addLogin({ client, running })
-    expect(screen.getByRole('status').textContent).toContain('Sign-in for spare is still running')
-    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Return to the sign-in' }))
-    await waitFor(() => expect(client.agentLoginSocket).toHaveBeenCalledWith('lgn-run00000002'))
-    unmount()
-
-    addLogin({ client, running, resume: true })
-    expect(screen.getByRole('heading', { name: 'Sign in to spare' })).toBeDefined()
-  })
-
-  it('says how long a sign-in this page started has left, and only that one', async () => {
-    const user = userEvent.setup()
-    const onOpened = vi.fn()
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000004' })) })
-    const { unmount } = addLogin({ client, onOpened })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    const panel = await screen.findByRole('region', { name: 'Sign in to Claude Code' })
-    expect(panel.textContent).toContain('If you leave this page, the sign-in keeps running until about 15 minutes after it started, and Add login offers Return to the sign-in for it; after a reload, once Start sign-in is refused because it is still running.')
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    accept(signInSockets()[0]!)
-    expect(onOpened).toHaveBeenCalledWith('lgn-new00000004')
-    unmount()
-
-    const opened = Date.now() - 5 * 60_000
-    addLogin({ client, running: { id: 'lgn-new00000004', name: 'spare', opened }, resume: true, onOpened })
-    expect(screen.getByRole('region', { name: 'Sign in to Claude Code' }).textContent).toContain('keeps running for about 10 more minutes, and')
-    await waitFor(() => expect(signInSockets()).toHaveLength(2))
-    accept(signInSockets()[1]!)
-    expect(onOpened).toHaveBeenCalledTimes(1)
-  })
-
-  it('ends the sign-in only through Cancel sign-in, which sends Ctrl-C, after the terminal is up if it is still starting', async () => {
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000003' })) })
-    addLogin({ client, onClose })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    const panel = await screen.findByRole('region', { name: 'Sign in to Claude Code' })
-    expect(within(panel).queryByRole('button', { name: 'Close' })).toBeNull()
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    const socket = signInSockets()[0]!
-
-    await user.click(within(panel).getByRole('button', { name: 'Cancel sign-in' }))
-    expect(onClose).not.toHaveBeenCalled()
-    expect(within(panel).getByRole('status').textContent).toBe('Cancelling: the sign-in ends as soon as its terminal is up.')
-    expect(within(panel).getByRole('button', { name: 'Cancel sign-in' })).toHaveProperty('disabled', true)
-    accept(socket)
-    expect(inputs(socket)).toEqual([{ type: 'input', data: '\x03' }])
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('still sends a cancel queued while the terminal starts when the panel is left before it is up', async () => {
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    const { unmount } = addLogin({ client: fakeApi(), running: { id: 'lgn-run00000007', name: 'spare' }, resume: true, onClose })
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    const socket = signInSockets()[0]!
-    await user.click(screen.getByRole('button', { name: 'Cancel sign-in' }))
-    unmount()
-    expect(socket.closed).toBe(false)
-    accept(socket)
-    expect(inputs(socket)).toEqual([{ type: 'input', data: '\x03' }])
-    expect(socket.closed).toBe(true)
-    expect(onClose).not.toHaveBeenCalled()
-  })
-
-  it('sends Ctrl-C at once to a sign-in whose terminal is up', async () => {
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    addLogin({ client: fakeApi(), running: { id: 'lgn-run00000005', name: 'spare' }, resume: true, onClose })
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    const socket = signInSockets()[0]!
-    accept(socket)
-    await user.click(screen.getByRole('button', { name: 'Cancel sign-in' }))
-    expect(inputs(socket)).toEqual([{ type: 'input', data: '\x03' }])
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps a sign-in whose socket dropped running and reattaches to it', async () => {
-    addLogin({ client: fakeApi(), running: { id: 'lgn-run00000006', name: 'spare' }, resume: true })
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    accept(signInSockets()[0]!)
-    act(() => signInSockets()[0]!.onclose?.({ code: 1006 }))
-    const panel = screen.getByRole('region', { name: 'Sign in to Claude Code' })
-    expect(within(panel).getByRole('status').textContent).toBe('Reconnecting to the sign-in…')
-    expect(within(panel).getByRole('button', { name: 'Cancel sign-in' })).toBeDefined()
-    expect(within(panel).queryByRole('button', { name: 'Done' })).toBeNull()
-    await waitFor(() => expect(signInSockets()).toHaveLength(2), { timeout: 3000 })
-    expect(signInSockets()[1]!.url).toBe(signInSockets()[0]!.url)
-    accept(signInSockets()[1]!)
-    expect(within(panel).getByRole('status').textContent).toBe('Starting the sign-in…')
-  })
-
-  it('stops offering a sign-in another tab refused for once that sign-in has ended', async () => {
-    const user = userEvent.setup()
-    const refusal = 'store: conflict: the sign-in of login "work" (lgn-run00000003) is still running; finish it first'
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => { throw new Error(refusal) }) })
-    const { rerender } = addLogin({ client })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    expect(await screen.findByRole('button', { name: 'Return to the sign-in' })).toBeDefined()
-    const login = { id: 'lgn-run00000003', name: 'work', kind: 'subscription' as const, automatic: true, shared: true, position: 1 }
-    rerender(<AddLogin client={client} sharedWith={null} logins={null} onChanged={async () => {}} running={null} ended={{ id: 'lgn-run00000003', outcome: { login } }} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} />)
-    expect(screen.queryByRole('button', { name: 'Return to the sign-in' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Start sign-in' })).toHaveProperty('disabled', false)
-  })
-
-  it('shows one outcome and Start again for a sign-in the server ended, not also Try again', async () => {
-    const refused = 'agent.login.result: the sign-in container did not start: image pull failed'
-    const running = { id: 'lgn-run00000007', name: 'spare' }
-    const client = fakeApi()
-    const { rerender } = addLogin({ client, running, resume: true })
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    rerender(<AddLogin client={client} sharedWith={null} logins={null} onChanged={async () => {}} running={null} ended={{ id: running.id, outcome: { refused } }} onRunning={() => {}} onOpened={() => {}} onClose={() => {}} />)
-    act(() => {
-      signInSockets()[0]!.onopen?.()
-      signInSockets()[0]!.onmessage?.({ data: JSON.stringify({ ok: false, error: 'agent login lgn-run00000007 has ended' }) })
-    })
-    expect(screen.getAllByRole('alert')).toHaveLength(1)
-    expect(screen.getByRole('alert').textContent).toContain(refused)
-    expect(screen.getByRole('button', { name: 'Start again' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
-  })
-
-  it("opens only the vendor's sign-in pages from the terminal, and shows any other link as text", async () => {
-    addLogin({ client: fakeApi(), running: { id: 'lgn-run00000008', name: 'spare' }, resume: true })
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    onTestFinished(() => open.mockRestore())
-    expect(xterm.onLink!('https://claude.ai/oauth/authorize?code=true')).toBe(false)
-    act(() => { expect(xterm.onLink!('https://claude.ai.example.test/oauth/authorize')).toBe(true) })
-    expect(screen.getByText('https://claude.ai.example.test/oauth/authorize').closest('p')!.textContent).toBe('Not opened, as it is not a Claude sign-in page: https://claude.ai.example.test/oauth/authorize')
-    act(() => { expect(xterm.onLink!('http://claude.ai/oauth/authorize')).toBe(true) })
-    expect(open).not.toHaveBeenCalled()
-  })
-
-  it('remembers no sign-in started for a member the gateway is no longer bound to', async () => {
-    const user = userEvent.setup()
-    useStore.setState({ identityKey: 'member:alice' })
-    onTestFinished(() => { useStore.setState({ identityKey: null }) })
-    let answer = (_: { login_id: string }) => {}
-    const onRunning = vi.fn()
-    const client = fakeApi({ agentLoginAdd: vi.fn(() => new Promise<{ login_id: string }>((resolve) => { answer = resolve })) })
-    addLogin({ client, onRunning })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    act(() => useStore.setState({ identityKey: 'member:bob' }))
-    await act(async () => answer({ login_id: 'lgn-alice000001' }))
-    expect(onRunning).not.toHaveBeenCalled()
-    expect(client.agentLoginSocket).not.toHaveBeenCalled()
-  })
-
-  it('offers no return for any other refusal', async () => {
-    const user = userEvent.setup()
-    const client = fakeApi({ agentLoginAdd: vi.fn(async () => { throw new Error('store: conflict: you already have a login named "work"') }) })
-    addLogin({ client })
-    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'work')
-    await user.click(screen.getByRole('button', { name: 'Start sign-in' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in not startedstore: conflict: you already have a login named "work"')
-    expect(screen.queryByRole('button', { name: 'Return to the sign-in' })).toBeNull()
   })
 })

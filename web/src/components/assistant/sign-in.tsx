@@ -1,15 +1,19 @@
 import type { Terminal } from '@xterm/xterm'
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 import { TerminalPane } from '@/components/terminal-pane'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { ArrowLeft } from '@/components/icons'
+import { ArrowLeft, Check, Copy, ExternalLink } from '@/components/icons'
 import { Callout } from '@/components/ui/callout'
-import { CopyButton } from '@/components/ui/copy-button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { IconSwap } from '@/components/ui/text-swap'
 import { useXterm } from '@/components/xterm-host'
 import type { Api } from '@/lib/api'
 import type { AssistantAgent } from '@/lib/assistant-types'
-import { lastLine, readSignInPrompt, type SignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
+import { copyText } from '@/lib/clipboard'
+import { useTimedFlag } from '@/lib/hooks'
+import { lastLine, readSignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
+import { cn } from '@/lib/utils'
 import { type Attachment, connectAttach } from '@/routes/terminal/attach'
 
 const vendor: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
@@ -25,31 +29,57 @@ export function AssistantSignIn({ agent, client, onDone, onBack, terminal = true
       onDone={onDone}
       back={onBack && { label: 'Choose another agent', onBack }}
       terminal={terminal}
+      paste={agent.name === 'claude'}
     >
       Sign in to {agent.display_name} for the assistant. The sign-in runs in the assistant's own sandbox and is kept there, apart from your sessions, which cannot read or change it.
     </SignInTerminal>
   )
 }
 
+/** Input into the sign-in's terminal from outside it, such as the Ctrl-C a cancel sends. */
+export type SignInInput = { send: (data: string) => void }
+
+/** Copies the sign-in link and says so in place. */
+function CopyLink({ url, source }: { url: string; source: RefObject<HTMLElement | null> }) {
+  const [copied, confirm] = useTimedFlag(1800)
+  return (
+    <Button size="sm" variant="secondary" onClick={() => void copyText(url, source.current, { quiet: true }).then((done) => done && confirm())}>
+      <IconSwap swapped={copied} from={<Copy />} to={<Check className="text-state-done" />} />
+      {copied ? 'Copied' : 'Copy link'}
+    </Button>
+  )
+}
+
 /**
- * Runs an agent's sign-in on the terminal `socket` opens.
- * It offers the URL and code the sign-in prints; the terminal shows from the start only with `terminal`, and once the sign-in ends.
+ * Runs an agent's sign-in on the terminal `socket` opens. Above the terminal: the sign-in page the terminal printed, when it is on the
+ * vendor's own host, to open or copy, and with `paste` a field that types a pasted code into the terminal and keeps nothing.
+ * The terminal shows from the start unless `terminal` is false, which only Claude's sign-in honours, since another agent's device code
+ * is read from the terminal.
  */
-export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches, onAttached, ended: over = false, terminal: terminalFirst = true, children }: {
+export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAttached, onExit, initialLine, input, ended: over = false, terminal: terminalFirst = true, paste = false, footer, className, terminalClassName, children }: {
   agent: { name: string; display_name: string }
   socket: () => string
-  onDone: () => void
+  onDone?: () => void
   back?: { label: string; onBack: () => void }
-  /** Replaces Close, which leaves the sign-in running, with Cancel sign-in, which ends it; `note` says what leaving does. */
-  cancel?: { onCancel: () => void; note: ReactNode }
   /** The socket reattaches to the running sign-in, so a dropped one reconnects instead of ending it. */
   reattaches?: boolean
   onAttached?: () => void
+  /** The terminal's process ended. */
+  onExit?: () => void
+  /** Typed once, at the first attach. */
+  initialLine?: string
+  input?: RefObject<SignInInput | null>
   /** The server ended the sign-in and its page shows how: a refused attach is not shown again, nor tried again. */
   ended?: boolean
   terminal?: boolean
+  paste?: boolean
+  /** Replaces Close and Done; `exited` is whether the terminal's process ended. */
+  footer?: (exited: boolean) => ReactNode
+  className?: string
+  /** The terminal's box, whose height the fit addon sizes the terminal from. */
+  terminalClassName?: string
   /** What the sign-in is for; nothing once its page shows how it ended. */
-  children: ReactNode
+  children?: ReactNode
 }) {
   const attachment = useRef<Attachment | null>(null)
   // A new function each render must not reconnect the sign-in.
@@ -57,11 +87,11 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
   socketURL.current = socket
   const output = useRef<Uint8Array[]>([])
   const live = useRef<Terminal | null>(null)
-  const [prompt, setPrompt] = useState<SignInPrompt>({})
+  const [url, setURL] = useState<{ url?: string; linked?: boolean }>({})
   const [code, setCode] = useState('')
   const [refused, setRefused] = useState<string>()
   const [ended, setEnded] = useState(false)
-  const [shown, setShown] = useState(terminalFirst)
+  const [shown, setShown] = useState(terminalFirst || agent.name !== 'claude')
   // A replay is a rendered screen, where a wrapped URL without its link
   // target cannot be read whole; one printed live can.
   const [liveURL, setLiveURL] = useState<string>()
@@ -69,19 +99,15 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
   const [sent, setSent] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [dropped, setDropped] = useState(false)
-  // Ctrl-C before the attach is accepted is dropped, so a cancel waits for it.
-  const [cancelling, setCancelling] = useState(false)
-  const cancelled = useRef<(() => void) | null>(null)
-  const isAttached = useRef(false)
-  // Unmounted: the panel was left. A cancel still waiting for the attach keeps its socket until it is sent.
-  const left = useRef(false)
-  useEffect(() => {
-    left.current = false
-    return () => { left.current = true }
-  }, [])
   const attachedHere = useRef(onAttached)
   attachedHere.current = onAttached
-  const codeText = useRef<HTMLElement>(null)
+  const exited = useRef(onExit)
+  exited.current = onExit
+  const typed = useRef(false)
+  const line = useRef(initialLine)
+  line.current = initialLine
+  const urlText = useRef<HTMLElement>(null)
+  const codeField = useId()
   const [refusedLink, setRefusedLink] = useState<string>()
   const controller = useXterm({
     onData: (data) => attachment.current?.send(data),
@@ -108,19 +134,12 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
           liveText += decoded
           setLiveURL(readSignInPrompt(liveText, agent.name).url)
         }
-        setPrompt(readSignInPrompt(text, agent.name))
+        setURL(readSignInPrompt(text, agent.name))
         setSaid(lastLine(text))
         live.current?.write(chunk)
       },
       onAttached: () => {
         wasAttached = true
-        isAttached.current = true
-        if (cancelled.current) {
-          attached.send('\x03')
-          if (!left.current) cancelled.current()
-          else attached.close()
-          return
-        }
         setDropped(false)
         attachedHere.current?.()
         output.current = []
@@ -133,29 +152,29 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
         setRefused(undefined)
         // A size measured before the attach was accepted was dropped.
         if (live.current) attached.resize(live.current.cols, live.current.rows)
+        if (line.current && !typed.current) {
+          typed.current = true
+          attached.send(line.current)
+        }
       },
       // A reconnect after the sign-in finished while disconnected would
       // start another sign-in and delete the one just made, unless the
       // socket only ever reattaches.
       onState: (state) => {
         if (state === 'live' || !wasAttached) return
-        isAttached.current = false
         if (reattaches) setDropped(true)
         else if (state === 'reconnecting') {
           attached.close()
           setEnded(true)
         }
       },
-      onRefused: (detail) => {
-        cancelled.current = null
-        setCancelling(false)
-        setRefused(detail)
-      },
+      onRefused: (detail) => setRefused(detail),
       onWriteDenied: (detail) => setRefused(detail ?? 'Terminal input was denied'),
       // A reconnect after the sign-in exits would start another one.
       onExit: () => {
         attached.close()
         setEnded(true)
+        exited.current?.()
       },
       geometry,
       wantsWrite: () => true,
@@ -163,9 +182,14 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
     attachment.current = attached
     return () => {
       attachment.current = null
-      if (!(left.current && cancelled.current && !isAttached.current)) attached.close()
+      attached.close()
     }
   }, [agent.name, geometry, attempt, reattaches])
+  useEffect(() => {
+    if (!input) return
+    input.current = { send: (data) => attachment.current?.send(data) }
+    return () => { input.current = null }
+  }, [input])
   useEffect(() => {
     if (!terminal) return
     for (const chunk of output.current) terminal.write(chunk)
@@ -175,9 +199,9 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
     }
   }, [terminal])
   // What the sign-in printed last is its real outcome or error.
-  const settled = ended || refused !== undefined
-  const url = prompt.linked || prompt.url === liveURL ? prompt.url : undefined
-  const forced = prompt.url !== undefined && url === undefined
+  const settled = ended || over || refused !== undefined
+  const link = url.linked || url.url === liveURL ? url.url : undefined
+  const forced = url.url !== undefined && link === undefined
   const name = vendor[agent.name] ?? agent.display_name
   const sendCode = (event: FormEvent) => {
     event.preventDefault()
@@ -190,7 +214,7 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
     setSent(true)
   }
   const retry = () => {
-    setPrompt({})
+    setURL({})
     setCode('')
     setRefused(undefined)
     setEnded(false)
@@ -198,7 +222,7 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
     setAttempt((n) => n + 1)
   }
   return (
-    <section aria-label={`Sign in to ${agent.display_name}`} className="flex flex-col gap-3">
+    <section aria-label={`Sign in to ${agent.display_name}`} className={cn('flex min-h-0 flex-col gap-3', className)}>
       {back && (
         <div>
           <Button size="sm" variant="ghost" onClick={() => {
@@ -214,50 +238,33 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
           <code className="font-code break-words">{refused}</code>
         </Callout>
       )}
-      {!settled && (url && !cancelling && !dropped ? (
-        <div className="flex flex-col items-start gap-3">
-          <a className={buttonVariants({ size: 'sm' })} href={url} target="_blank" rel="noopener noreferrer">Open {name} sign-in</a>
-          {prompt.code && (
-            <p className="flex items-center gap-1 text-ui">
-              Enter this code there: <code ref={codeText} className="select-all font-code font-medium">{prompt.code}</code>
-              <CopyButton text={prompt.code} label="Copy code" source={codeText} />
+      {!settled && (
+        <div className="flex flex-col gap-3 rounded-panel bg-chrome p-3">
+          {link && !dropped ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <code ref={urlText} title={link} className="min-w-0 flex-1 basis-48 truncate font-code text-ui-sm text-muted">{link}</code>
+              <span className="flex flex-wrap gap-2">
+                <a className={buttonVariants({ size: 'sm' })} href={link} target="_blank" rel="noopener noreferrer"><ExternalLink />Open sign-in page</a>
+                <CopyLink url={link} source={urlText} />
+              </span>
+            </div>
+          ) : (
+            <p role="status" className="text-ui-sm text-muted">
+              {dropped ? 'Reconnecting to the sign-in…' : url.url ? 'Open the link the sign-in printed in the terminal below.' : 'Starting the sign-in…'}
             </p>
           )}
-          {agent.name === 'claude' && (
-            <form className="flex w-full items-end gap-2" onSubmit={sendCode}>
-              <label className="flex min-w-0 flex-1 flex-col gap-1 text-ui-sm">
-                Paste the code
-                <Input value={code} autoComplete="off" spellCheck={false} onChange={(event) => setCode(event.target.value)} />
-              </label>
-              <Button variant="secondary" type="submit" disabled={!code.trim()}>Send code</Button>
+          {paste && (
+            <form className="flex flex-col gap-1" onSubmit={sendCode}>
+              <Label htmlFor={codeField}>Paste code</Label>
+              <span className="flex gap-2">
+                <Input id={codeField} value={code} autoComplete="off" spellCheck={false} placeholder="Code from the sign-in page" className="min-w-0 flex-1" onChange={(event) => setCode(event.target.value)} />
+                <Button variant="secondary" type="submit" disabled={!code.trim() || dropped}>Send</Button>
+              </span>
+              {sent && <p className="text-ui-sm text-muted">Code sent. The terminal shows whether {name} accepted it.</p>}
             </form>
           )}
-          {sent && <p className="text-ui-sm text-muted">Code sent. The terminal below shows whether {name} accepted it.</p>}
         </div>
-      ) : (
-        <p role="status" className="text-ui-sm text-muted">
-          {cancelling
-            ? 'Cancelling: the sign-in ends as soon as its terminal is up.'
-            : dropped ? 'Reconnecting to the sign-in…' : prompt.url ? 'Open the link the sign-in printed in the terminal below.' : 'Starting the sign-in…'}
-        </p>
-      ))}
-      <div className="flex flex-wrap gap-2">
-        {cancel && !ended ? (
-          <Button size="sm" variant="secondary" disabled={cancelling} onClick={() => {
-            if (isAttached.current) {
-              attachment.current?.send('\x03')
-              cancel.onCancel()
-              return
-            }
-            cancelled.current = cancel.onCancel
-            setCancelling(true)
-          }}>Cancel sign-in</Button>
-        ) : (
-          <Button size="sm" variant={ended ? 'primary' : 'secondary'} onClick={onDone}>{ended ? 'Done' : 'Close'}</Button>
-        )}
-        {!settled && !forced && <Button size="sm" variant="ghost" aria-pressed={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide terminal' : 'Show terminal'}</Button>}
-      </div>
-      {cancel && !ended && <p className="text-ui-sm text-muted">{cancel.note}</p>}
+      )}
       {refusedLink && (
         <p role="status" className="text-ui-sm break-words text-muted">
           Not opened, as it is not a {name} sign-in page: <code className="font-code">{refusedLink}</code>
@@ -265,10 +272,16 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
       )}
       {/* The terminal draws on a canvas, so what the sign-in said last is also read out. */}
       {sent && <p className="sr-only" aria-live="polite">{said}</p>}
-      {(shown || ended || forced || (refused !== undefined && said !== '')) && (
+      {(shown || settled || forced) && (
         // The fit addon sizes the terminal from this box, so its height must not follow the terminal's.
-        <div className="h-[min(32rem,70dvh)] min-h-64">
+        <div className={cn('h-[min(32rem,70dvh)] min-h-64', terminalClassName)}>
           <TerminalPane controller={controller} />
+        </div>
+      )}
+      {footer ? footer(ended) : (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant={ended ? 'primary' : 'secondary'} onClick={onDone}>{ended ? 'Done' : 'Close'}</Button>
+          {!settled && !shown && !forced && <Button size="sm" variant="ghost" onClick={() => setShown(true)}>Show terminal</Button>}
         </div>
       )}
     </section>

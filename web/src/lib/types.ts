@@ -466,6 +466,25 @@ export interface AgentLogin {
   /** An added login's signed-out reason, the words a launch on it is refused with. */
   problem?: string
 }
+
+/** The caller's running sign-in of a login, from agent.login.list. */
+export interface AgentLoginSignIn {
+  /** The id its terminal opens with; the login keeps it once added. */
+  login_id: string
+  name: string
+  /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
+  replaces?: string
+  /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
+  ends_at: string
+}
+
+export interface AgentLoginListResult {
+  agent: string
+  logins: AgentLogin[]
+  sign_in?: AgentLoginSignIn
+  /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
+  share_new?: boolean
+}
 export type UsageProviderName = 'claude' | 'codex'
 
 export type UsageProviderStatus =
@@ -1478,6 +1497,10 @@ export interface AgentInfo {
   install_script?: string
   /** install_script followed by the pinned enhanced-mode adapter's install. */
   enhanced_install_script?: string
+  /** The vendor's sign-in command for the default login; absent for a member's own agent. */
+  login_command?: string
+  /** `device` when login_command prints a link and code and needs nothing typed back. */
+  login_kind?: 'device' | 'interactive'
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }

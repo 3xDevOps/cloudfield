@@ -9,6 +9,7 @@ import type {
   AgentRemoveResult,
   AgentInfo,
   AgentLogin,
+  AgentLoginListResult,
   LinearIssue,
   LinearStatus,
   LinearTeam,
@@ -1074,9 +1075,15 @@ export const api = {
       ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
     }).then((r) => r.agents),
   agentLoginList: (agent: string) =>
-    call<{ agent: string; logins: AgentLogin[] }>('agent.login.list', { agent }).then((r) => r.logins),
-  /** Reserves the sign-in that agentLoginSocket then runs. */
-  agentLoginAdd: (agent: string, name: string) => call<{ login_id: string }>('agent.login.add', { agent, name }),
+    call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
+  /** The logins with the running sign-in and the remembered share choice. */
+  agentLoginState: (agent: string) => call<AgentLoginListResult>('agent.login.list', { agent }),
+  /**
+   * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
+   * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
+   */
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string } = {}) =>
+    call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
   /** Ends the sign-in and waits until what it made is removed. */
