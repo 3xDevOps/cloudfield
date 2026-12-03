@@ -361,7 +361,7 @@ func TestEdgeSSHPrintsTheNoticeOnce(t *testing.T) {
 	}
 	testhome.Isolate(t)
 	edge := retiringEdge(t, newEdge)
-	if _, err := captureStdout(t, func() error { return dispatch([]string{"login", "--edge", edge.URL, "--label", "laptop"}) }); err != nil {
+	if _, err := captureStdout(t, func() error { return dispatch([]string{"login", "--edge", edge.URL, "--label", "laptop", "--json"}) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := cli.Save(cli.Config{EdgeURL: edge.URL, ServerID: testServerID, User: "aether", Repo: t.TempDir()}); err != nil {
