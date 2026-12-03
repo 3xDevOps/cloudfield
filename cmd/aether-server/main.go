@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -58,6 +59,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == vm.MonitorCommand {
 		exitOn(vm.Monitor(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == hosthome.Command {
+		exitOn(hosthome.Serve(os.Args[2:]))
 		return
 	}
 	if name := filepath.Base(os.Args[0]); name == "aether-internal" || name == "cloudfield-internal" {
