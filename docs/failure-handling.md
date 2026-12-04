@@ -1535,7 +1535,9 @@ running then, frozen ones not counted. `vm_cpu_ms` is the CPU time the
 session's VM used,
 and `vm_cpu_wait_ms` the time it waited for a CPU, from its unit's `cpu.stat`
 and `cpu.pressure`, over the agent start or the wake. A figure that cannot be
-read is absent, and a session in a Docker container has neither VM figure.
+read is absent, as both VM figures are when the VM was frozen for memory
+([Recover from memory pressure](#recover-from-memory-pressure)) as the wake
+began. A session in a Docker container has neither VM figure.
 
 Claude Code's adapter times its own phases of opening a conversation on its
 stderr. The keeper passes those lines on and the server logs them, at most

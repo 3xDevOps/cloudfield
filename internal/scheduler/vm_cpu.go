@@ -229,7 +229,9 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 }
 
 // cpuMark is a VM's CPU counters when an agent start or a wake began, zero
-// for a VM that was not running and nil when they could not be read.
+// for a VM that was not running, whose next unit counts from zero, and nil
+// when they could not be read. A frozen VM has none to read, and its unit
+// runs on with the counters of its boot.
 type cpuMark struct {
 	source cpuUseRuntime
 	id     runtime.ID
@@ -245,8 +247,9 @@ func (s *Scheduler) markCPU(ctx context.Context, id runtime.ID) *cpuMark {
 	}
 	m := &cpuMark{source: source, id: id}
 	if use, err := source.CPUUse(ctx); err == nil {
-		from := use[id]
-		m.from = &from
+		if from, ok := use[id]; ok || !s.vmFrozen(id) {
+			m.from = &from
+		}
 	}
 	return m
 }
