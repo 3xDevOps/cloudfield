@@ -465,13 +465,19 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 		return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
 	// The import copies the commit's objects a second time, into the workspace
-	// repo, so hold to the free-disk floor before it as the store receive did.
-	// The store may hold objects no receive bounded, such as a commit built
-	// on a snapshot tree, so the import is bounded too.
-	if err = e.checkVMReceiveSpace(repo); err != nil {
+	// repo, so it reserves its share of the free disk as the store receive
+	// does: a stopped VM's import follows no receive. The store may hold
+	// objects no receive bounded, such as a commit built on a snapshot tree,
+	// so the import is bounded too.
+	grant, err := e.reserveVMReceive(repo, bound)
+	if err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, before, bound, true)
+	defer e.releaseVMReceive(grant)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, before, grant, true)
+	if grant < bound && errors.Is(err, errPackTooLarge) {
+		return fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes the server's free disk leaves: %v", run, ErrSnapshotStorageLimit, grant, err)
+	}
 	if err != nil {
 		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}

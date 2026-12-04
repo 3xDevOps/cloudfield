@@ -244,23 +244,6 @@ func (e *Engine) releaseVMReceive(grant int64) {
 	e.vmReceiveMu.Unlock()
 }
 
-// checkVMReceiveSpace refuses a receive into path that would leave the disk
-// below the floor once in-flight grants are counted. It is the lighter check
-// for a copy whose size is already bounded, such as the branch fetch into the
-// workspace repository after its objects passed the reserved store receive.
-func (e *Engine) checkVMReceiveSpace(path string) error {
-	e.vmReceiveMu.Lock()
-	defer e.vmReceiveMu.Unlock()
-	free, err := disk.Free(path)
-	if err != nil {
-		return fmt.Errorf("%w: cannot inspect free disk", ErrSnapshotStorageLimit)
-	}
-	if int64(free)-e.vmReceiveReserved <= 2*maxVMPackBytes {
-		return fmt.Errorf("%w: the server has too little free disk", ErrSnapshotStorageLimit)
-	}
-	return nil
-}
-
 // presentObjects is the valid ids among ids that store holds, read with one
 // git however many there are.
 func (e *Engine) presentObjects(ctx context.Context, store string, ids []string) ([]string, error) {

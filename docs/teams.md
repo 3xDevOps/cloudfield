@@ -418,7 +418,9 @@ are kept by copying them into the server's store for that session, which
 works while the VM is stopped. One copy brings at most 4 GiB, or the bound
 when that is higher, and it must leave 128 MiB of the data disk free. A
 larger copy fails with its own error in the server log, and cleanup does not
-wait for that HEAD. To set the bound for every write to one workspace, run that
+wait for that HEAD. Publishing from that store into the workspace repository
+must leave 128 MiB free too; a publish the free disk cannot hold fails with
+its own error and the commits stay in the store. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 
