@@ -531,6 +531,36 @@ func (e *engine) publishCache(key string) error {
 	return e.store(rec)
 }
 
+func (r *Runtime) SetCachePath(_ context.Context, id runtime.ID, hostPath string) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM has a cache mount; Docker containers cannot")
+	}
+	return r.vms.setCachePath(key, hostPath)
+}
+
+// setCachePath replaces the host path of the record's cache mount, which names
+// the pool a cold boot builds a disk over and a stop promotes one to. A record
+// with no cache mount is left unchanged.
+func (e *engine) setCachePath(key, hostPath string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	for i := range rec.Mounts {
+		if rec.Mounts[i].Kind == runtime.MountCache {
+			if rec.Mounts[i].HostPath == hostPath {
+				return nil
+			}
+			rec.Mounts[i].HostPath = hostPath
+			return e.store(rec)
+		}
+	}
+	return nil
+}
+
 // SessionVMs tells the scheduler that sessions run in VMs, whose host files
 // need no ownership pass.
 func (r *Runtime) SessionVMs() {}

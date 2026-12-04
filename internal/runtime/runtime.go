@@ -141,9 +141,13 @@ type HaltRuntime interface {
 
 // CacheRuntime optionally starts a container whose cache disk is never
 // published to its member's pool of caches (Spec.CacheUnpublished), which
-// PublishCache lifts for a container some member now owns.
+// PublishCache lifts for a container some member now owns. SetCachePath sets
+// the host path of a stopped container's cache mount, which names the pool its
+// next start builds and promotes a disk over, so a resume uses the path the
+// scheduler derives rather than the one stored at creation.
 type CacheRuntime interface {
 	PublishCache(context.Context, ID) error
+	SetCachePath(context.Context, ID, string) error
 }
 
 var ErrNotSaved = errors.New("it has no saved state")

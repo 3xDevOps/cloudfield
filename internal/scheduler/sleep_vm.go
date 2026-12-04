@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -348,6 +349,26 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	return s.reopenDevelopment(ctx, entry.runID)
 }
 
+// resupplyCacheMount gives entry's VM the cache mount the scheduler derives
+// from the session's member and the run pool, in place of the host path the
+// record stored at creation, so a resume builds and promotes its cache disk
+// over the member's pool. It holds the member's cache lock across resolving the
+// pool and setting the mount, as the launch path does. It is a no-op when the
+// runtime has no cache mount to set or the record carries none.
+func (s *Scheduler) resupplyCacheMount(ctx context.Context, member domain.MemberID, cid runtime.ID) error {
+	cr, ok := s.cfg.Runtime.(runtime.CacheRuntime)
+	if !ok || s.cfg.Homes == nil || member == "" || cid == "" {
+		return nil
+	}
+	unlock := s.cfg.Homes.LockCaches(member)
+	defer unlock()
+	path, err := s.cfg.Homes.CachePath(member, memberhome.CachePoolRuns)
+	if err != nil {
+		return fmt.Errorf("resolve member cache: %w", err)
+	}
+	return cr.SetCachePath(ctx, cid, path)
+}
+
 // restoreAsleep restores entry's saved VM under a fresh wait. A VM with no
 // saved state, as a close, disk reclaim or a VM that stopped before its save
 // leaves it, starts from its disks. So does one whose saved state cannot be
@@ -358,6 +379,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	s.mu.Lock()
 	cid, closed := entry.containerID, entry.retained
 	s.mu.Unlock()
+	if err := s.resupplyCacheMount(ctx, entry.memberID, cid); err != nil {
+		return woke{}, err
+	}
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
 		// A closed session was saved paused, and comes back paused.
