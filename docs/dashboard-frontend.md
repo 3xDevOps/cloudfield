@@ -7313,9 +7313,8 @@ it, and the focus on its switch, until the member leaves the page. With more, th
 logins" ("Installed · 3 logins · default login signed out" while
 `login_problem` names the default one and `login_blocks_launch` is set,
 "… · default login sign-in refused" while it is not), the row offers **Run** while any
-login is found (an added login whose kind the list reads counts as
-`login_found` does; the list does not say whether a login can still sign
-in), and the row lists `agent.login.list` in priority order
+login can sign it in (an added login counts when the list reads its kind
+and names no `problem`), and the row lists `agent.login.list` in priority order
 (`agent-logins.tsx`). Everything owner-only there, the list and its reads,
 whom the account is shared with, **Add login** and its outcome and the
 running sign-in, belongs to the signed-in identity: a gateway bound to
@@ -7396,6 +7395,10 @@ scrolls; wider, it is 576px, and 768px on the Sign in step. A
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
 
+Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
+are disabled; a failed read shows the error verbatim with **Retry** and
+**Cancel**.
+
 **Name** checks the name as it is typed against the server's rule
 (`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
 member has), showing the rule under the field and the server's words in its
@@ -7409,8 +7412,12 @@ sent. **Start sign-in** calls `agent.login.add` with `shared`. A server
 without the `logins-share-choice` feature adds a subscription login shared
 whatever it is sent: there the switch shows on and disabled, saying "This
 server always adds a subscription login for shares; turn sharing off on the
-last step.", and no `shared` is sent. A line says Automatic is on and what
-it does.
+last step.", and no `shared` is sent. A server without
+`logins-per-use-unshared` adds every login shared, a Console one too: there
+it says "This server adds every login, a Console one too, on for shares,
+and a teammate's session on a Console login is charged per use; turn
+sharing off on the last step." A line says Automatic is on and what it
+does.
 
 **Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
 `SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
@@ -7427,7 +7434,10 @@ bar is hidden, and a terminal made shorter, as by a keyboard, keeps its
 last rows in view. A device code is
 read in the terminal, never picked out of its words. The terminal opens only
 the links the button would; any other prints "Not opened, as it is not a
-<vendor> sign-in page:" and the link as text. A link printed before the
+<vendor> sign-in page:" and the link as text. For an agent whose sign-in
+hosts Cloudfield does not know, every link prints "Not opened: Cloudfield
+opens only the sign-in pages it knows, and it knows none for <agent>. Copy
+the link from the terminal:" and the link. A link printed before the
 dialog attached arrives in the replayed screen, which drops terminal link
 targets: it is read from the drawn rows, joining the rows the terminal
 wrapped, and one ending at the right edge is left to the terminal, as the
@@ -7453,8 +7463,12 @@ another device finds it: the Claude Code row and every dialog entry show
 "Sign-in for <name> is still running", the same "If you do not finish" line,
 **Return to the sign-in** and **Cancel sign-in**. While the page shows a
 filled Sign in or Return to the sign-in, it holds the header primary, so the
-phone tab bar's **New** is drawn unfilled. The page waits on its result and reads
-the list again when it ends or the dialog closes. **Sign in again** of an
+phone tab bar's **New** is drawn unfilled. The page and the dialog's card
+wait on its result and read the list again when it ends, so one finished
+or cancelled on another device disappears; the page reads it again when
+the dialog closes. **Return to the sign-in** takes the listed sign-in as
+it is: an add ends as "Added", one with `sign_in.replaces` as "Signed in
+again", and **Start again** repeats that same kind. **Sign in again** of an
 added login sends `replace` with the login's id; a running sign-in whose
 `sign_in.replaces` names a login is one too, so returning to it from Agents
 titles it "Sign in to <name> again" and the card "Sign-in again for
@@ -7465,9 +7479,12 @@ A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<login_command>; exit`, so nothing typed
 after the agent exits reaches a shell. **Paste code** shows for Claude Code
-only. **Cancel sign-in** sends Ctrl-C, then `exit` two seconds later if the
-tab is still open. When the tab exits the dialog reads `agent.list` again and
-shows the login it found, or why the agent is still signed out. A dropped
+only. **Cancel sign-in** is enabled once the terminal attached, as the
+command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
+later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
+shows the login it found, or why the agent is still signed out. A default
+Console or API-key login's **Use for shares** says "A share cannot use this
+kind of login.", as on its row. A dropped
 connection leaves the tab running and says so.
 
 **Signed-out logins.** `SignedOutAlert` (`components/shell/signed-out-alert.tsx`),

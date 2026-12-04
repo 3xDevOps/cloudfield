@@ -95,13 +95,20 @@ export function shareWords(login: AgentLogin, sharedWith: Member[] | null): stri
   return `${shareReach(sharedWith)}${login.per_use ? `, charged per use to ${perUsePayer(login)}` : ''}.`
 }
 
+const unshareableWords = 'A share cannot use this kind of login.'
+
+/** A default login kept as an API key or a Console profile has no file a share mounts. */
+function unshareable(login: AgentLogin): boolean {
+  return login.id === 'default' && (login.kind === 'api_key' || login.kind === 'console')
+}
+
 /**
  * What Use for shares does for a login beyond the switch's own state, or null: teammates never name a login, so only an automatic
  * one reaches them, and a default login kept as an API key or a Console profile has no file a share mounts. `sharedWith` is null until read.
  */
 export function reach(login: AgentLogin, sharedWith: Member[] | null): string | null {
   if (!login.shared) return null
-  if (login.id === 'default' && (login.kind === 'api_key' || login.kind === 'console')) return 'A share cannot use this kind of login.'
+  if (unshareable(login)) return unshareableWords
   if (!login.automatic) return 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
   return sharedWith?.length ? shareWords(login, sharedWith) : null
 }
@@ -305,7 +312,8 @@ export function AddedSwitches({ login, sharedWith, client, onChanged }: {
       <SwitchRow
         label="Use for shares"
         detail={
-          !login.automatic ? 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
+          unshareable(login) ? unshareableWords
+            : !login.automatic ? 'No new teammate session starts or moves onto it while Automatic is off; one already on it keeps running.'
             : login.per_use && !login.shared ? (sharedWith?.length
               ? `Off, because sessions of ${names(sharedWith)} here would be charged per use to ${perUsePayer(login)}. Turn it on to let them run here.`
               : `Off, because a teammate's session here would be charged per use to ${perUsePayer(login)}. Turn it on to let sessions of teammates you share your account with run here.`)

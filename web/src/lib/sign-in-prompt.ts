@@ -14,6 +14,11 @@ export interface SignInPrompt {
 // The vendors' own sign-in hosts: a button opens only those.
 const hosts: Record<string, string[]> = { claude: ['claude.com', 'claude.ai', 'anthropic.com'], codex: ['openai.com', 'chatgpt.com'] }
 
+/** Whether Cloudfield knows any sign-in host of the agent's vendor. */
+export function knowsSignInPages(agent: string): boolean {
+  return agent in hosts
+}
+
 /** Whether `url` is an https page on one of the agent's vendor's sign-in hosts, the only links a sign-in opens. */
 export function vendorURL(url: string, agent: string): boolean {
   const parsed = URL.canParse(url) ? new URL(url) : null

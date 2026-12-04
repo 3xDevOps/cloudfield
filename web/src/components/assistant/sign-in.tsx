@@ -13,7 +13,7 @@ import type { Api } from '@/lib/api'
 import type { AssistantAgent } from '@/lib/assistant-types'
 import { copyText } from '@/lib/clipboard'
 import { useTimedFlag } from '@/lib/hooks'
-import { lastLine, readScreenURL, readSignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
+import { knowsSignInPages, lastLine, readScreenURL, readSignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
 import { cn } from '@/lib/utils'
 import { type Attachment, connectAttach } from '@/routes/terminal/attach'
 
@@ -312,7 +312,10 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
       )}
       {refusedLink && (
         <p role="status" className="text-ui-sm break-words text-muted">
-          Not opened, as it is not a {name} sign-in page: <code className="font-code">{refusedLink}</code>
+          {knowsSignInPages(agent.name)
+            ? <>Not opened, as it is not a {name} sign-in page: </>
+            : <>Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for {name}. Copy the link from the terminal: </>}
+          <code className="font-code">{refusedLink}</code>
         </p>
       )}
       {/* The terminal draws on a canvas, so what the sign-in said last is also read out. */}

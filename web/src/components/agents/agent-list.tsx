@@ -9,12 +9,9 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { StatusDot } from '@/components/ui/status-dot'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
-/**
- * An added login the list found, by the kind it read at sign-in. agent.login.list does not say whether a login can still
- * sign in, so a found one counts as agent.list's login_found does for the default login.
- */
+/** An added login that can sign its agent in: one with the kind it read at sign-in and no signed-out problem. */
 function addedLoginFound(logins: AgentLogin[] | undefined): boolean {
-  return logins?.some((login) => login.id !== 'default' && login.kind !== undefined) ?? false
+  return logins?.some((login) => login.id !== 'default' && login.kind !== undefined && !login.problem) ?? false
 }
 
 function facts(agent: AgentInfo, logins: AgentLogin[] | undefined): string {

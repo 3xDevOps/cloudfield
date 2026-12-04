@@ -43,6 +43,8 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const [exited, setExited] = useState(false)
   const [ended, setEnded] = useState<Ended | null>(null)
   const [cancelling, setCancelling] = useState(false)
+  // Cancel is offered from the attach on: the command is typed at the attach, so a Ctrl-C before it would be lost.
+  const [attached, setAttached] = useState(false)
   const input = useRef<SignInInput | null>(null)
   const name = agent ? label(agent) : target.agent
   const steps = ['Sign in', 'Done']
@@ -74,6 +76,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const again = () => {
     setTab(loginTab(target.agent))
     setExited(false)
+    setAttached(false)
     setEnded(null)
     setAttempt((n) => n + 1)
   }
@@ -138,6 +141,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
           initialLine={`${agent.login_command}; exit\r`}
           input={input}
           paste={claude}
+          onAttached={() => setAttached(true)}
           onExit={() => setExited(true)}
           grow
           className="max-md:flex-1"
@@ -151,7 +155,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
               </p>
               <div className={dialogFooterClass}>
                 {!over && (
-                  <Button variant="secondary" disabled={cancelling} onClick={() => {
+                  <Button variant="secondary" disabled={cancelling || !attached} onClick={() => {
                     setCancelling(true)
                     input.current?.send('\x03')
                   }}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>

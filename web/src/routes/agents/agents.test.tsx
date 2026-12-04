@@ -383,10 +383,20 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
   })
 
+  it('offers Sign in again, not Run, when the default and every added login are signed out', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, login_problem: 'OAuth token has expired', login_blocks_launch: true, enhanced: 'adapter' })])
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!, { ...two[1]!, problem: 'it holds no sign-in right now' }]))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    mount()
+    await flush()
+    expect(within(claudeRow()).getAllByRole('button', { name: 'Sign in again to Claude Code' }).length).toBeGreaterThan(0)
+    expect(within(claudeRow()).queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
+  })
+
   it('offers Sign in on an installed agent with no login, Sign in again beside a signed-out one, and opens the sign-in dialog', async () => {
     vi.mocked(api.agentList).mockResolvedValue([
       agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, login_problem: 'OAuth token has expired', login_blocks_launch: true }),
-      agentInfo({ name: 'codex', display_name: 'Codex', glyph: 'codex', login_command: 'codex login --device-auth', login_kind: 'device', login_found: false }),
+      agentInfo({ name: 'codex', display_name: 'Codex', glyph: 'codex', login_command: 'codex login --device-auth', login_found: false }),
     ])
     mount()
     await flush()

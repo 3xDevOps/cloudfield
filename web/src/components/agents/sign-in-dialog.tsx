@@ -17,7 +17,7 @@ import { loginNameProblem, maxLoginNameLength } from '@/lib/login-name'
 import { cn } from '@/lib/utils'
 import type { Member } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
-import { useShareChoiceServer } from '@/store/hooks'
+import { usePerUseUnsharedServer, useShareChoiceServer } from '@/store/hooks'
 import { closeSignIn, type SignInTarget, useSignInDialog } from '@/store/sign-in-dialog'
 
 /** Whose sessions a login on for shares serves; null until account.list answers. */
@@ -39,16 +39,24 @@ function placeWords(place: number): string {
   return ordinals[place] ?? `number ${place + 1}`
 }
 
+/**
+ * Where the dialog is. `replaces` is the login a sign-in signs in again, null when it adds one, and undefined while a sign-in
+ * reopened by id waits for the list to say which.
+ */
 type Phase =
-  | { step: 'name' }
-  | { step: 'sign-in'; id: string; name: string }
-  | { step: 'done'; id: string; name: string; outcome: SignInOutcome }
+  | { step: 'name'; replaces?: string }
+  | { step: 'sign-in'; id: string; name: string; replaces?: string | null }
+  | { step: 'done'; id: string; name: string; replaces: string | null; outcome: SignInOutcome }
 
-function NameStep({ taken, shareNew, choice, sharedWith, busy, error, onStart }: {
+function NameStep({ taken, shareNew, ready, choice, perUseUnshared, sharedWith, busy, error, onStart }: {
   taken: string[]
   shareNew: boolean
+  /** The logins are read, so shareNew is the server's and the name can be checked. */
+  ready: boolean
   /** The server takes the choice; without it, it adds a subscription login shared and the switch only says so. */
   choice: boolean
+  /** The server adds a Console login unshared; without it, it adds every login shared. */
+  perUseUnshared: boolean
   sharedWith: Member[] | null
   busy: boolean
   error: string | null
@@ -62,7 +70,7 @@ function NameStep({ taken, shareNew, choice, sharedWith, busy, error, onStart }:
   return (
     <form className="flex min-h-0 flex-col gap-3 max-md:flex-1" onSubmit={(event) => {
       event.preventDefault()
-      if (name && !problem) onStart(name, choice ? shared : undefined)
+      if (ready && name && !problem) onStart(name, choice ? shared : undefined)
     }}>
       <StepBody>
       <div className="flex flex-col gap-1">
@@ -83,10 +91,11 @@ function NameStep({ taken, shareNew, choice, sharedWith, busy, error, onStart }:
       <SwitchRow
         label="Use for shares"
         checked={shared}
-        disabled={!choice
-          ? 'This server always adds a subscription login for shares; turn sharing off on the last step.'
-          : sharedWith?.length === 0 ? 'Your account is not shared with anyone, so this has no effect until you share it.' : undefined}
-        detail={`${shareReach(sharedWith)}. A Console account is added unshared, as it is billed per use.`}
+        disabled={!ready ? 'Reading your logins…'
+          : !perUseUnshared ? "This server adds every login, a Console one too, on for shares, and a teammate's session on a Console login is charged per use; turn sharing off on the last step."
+            : !choice ? 'This server always adds a subscription login for shares; turn sharing off on the last step.'
+              : sharedWith?.length === 0 ? 'Your account is not shared with anyone, so this has no effect until you share it.' : undefined}
+        detail={perUseUnshared ? `${shareReach(sharedWith)}. A Console account is added unshared, as it is billed per use.` : `${shareReach(sharedWith)}.`}
         onChange={setShare}
       />
       <p className="text-ui-sm text-text">
@@ -100,7 +109,7 @@ function NameStep({ taken, shareNew, choice, sharedWith, busy, error, onStart }:
       </StepBody>
       <div className={dialogFooterClass}>
         <Button type="button" variant="secondary" disabled={busy} onClick={closeSignIn}>Cancel</Button>
-        <Button type="submit" disabled={busy || !name || problem !== null}>Start sign-in</Button>
+        <Button type="submit" disabled={!ready || busy || !name || problem !== null}>Start sign-in</Button>
       </div>
     </form>
   )
@@ -108,22 +117,26 @@ function NameStep({ taken, shareNew, choice, sharedWith, busy, error, onStart }:
 
 /** Adds a Claude Code login, or signs an added one in again, in a sign-in container of its own. */
 function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) {
-  const { logins, signIn, shareNew, reload } = useAgentLogins(client, true)
-  const [phase, setPhase] = useState<Phase>(() => target.mode === 'add' && target.login ? { step: 'sign-in', id: target.login, name: '' } : { step: 'name' })
-  // The login this signs in again: the one Sign in again named, or the one a running sign-in returned to replaces.
-  const [replaces, setReplaces] = useState(target.mode === 'again' ? target.login : undefined)
-  const runningID = phase.step === 'sign-in' ? phase.id : undefined
-  if (!replaces && signIn?.replaces && signIn.login_id === runningID) setReplaces(signIn.replaces)
+  const { logins, signIn, shareNew, error: readError, reload } = useAgentLogins(client, true)
+  const [phase, setPhase] = useState<Phase>(() => target.mode === 'add' && target.login
+    ? { step: 'sign-in', id: target.login, name: '' }
+    : { step: 'name', replaces: target.mode === 'again' ? target.login : undefined })
+  const listed = signIn && phase.step !== 'name' && signIn.login_id === phase.id ? signIn : null
+  const replaces = phase.step === 'name' ? phase.replaces
+    : phase.replaces !== undefined ? phase.replaces ?? undefined : listed?.replaces
   const replacing = replaces ? logins?.find((login) => login.id === replaces) : undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sharedWith = useSharedWith(client, true)
   const shareChoice = useShareChoiceServer()
+  const perUseUnshared = usePerUseUnsharedServer()
   const running = phase.step === 'sign-in' ? phase : null
-  const name = running?.name || (signIn?.login_id === running?.id ? signIn?.name : '') || ''
+  const name = running?.name || listed?.name || ''
   const { busy: cancelling, error: cancelError, cancel } = useCancelSignIn(client, loginAgent, closeSignIn)
-  useSignInResult(client, loginAgent, running?.id, (outcome) => {
-    setPhase({ step: 'done', id: running!.id, name, outcome })
+  // While the intro offers a running sign-in, its end on another device drops the offer.
+  const offered = phase.step === 'name' ? signIn?.login_id : undefined
+  useSignInResult(client, loginAgent, running?.id ?? offered, (outcome) => {
+    if (running) setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, outcome })
     void reload()
   })
 
@@ -135,7 +148,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       ({ login_id: id }) => {
         if (!same()) return
         setBusy(false)
-        setPhase({ step: 'sign-in', id, name: chosen })
+        setPhase({ step: 'sign-in', id, name: chosen, replaces: options.replace ?? null })
       },
       (err: unknown) => {
         if (!same()) return
@@ -146,7 +159,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       },
     )
   }
-  const named = target.mode === 'add' && !replaces
+  const named = !replaces
   const steps = named ? ['Name', 'Sign in', 'Done'] : ['Sign in', 'Done']
   const offset = named ? 1 : 0
 
@@ -175,7 +188,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             </div>
           </>
         ) : 'refused' in outcome && (
-          <NothingAdded text={outcome.refused} onClose={closeSignIn} onAgain={() => { setError(null); setPhase({ step: 'name' }) }} />
+          <NothingAdded text={outcome.refused} onClose={closeSignIn} onAgain={() => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }} />
         )}
       </>
     )
@@ -201,7 +214,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           footer={(_, finishing) => (
             <div className="flex flex-col gap-2">
               {cancelError && <Callout tone="failed" role="alert" title="Not cancelled"><span className="font-code"><ServerText text={cancelError} /></span></Callout>}
-              {!finishing && <LeaveNote endsAt={signIn?.login_id === running.id ? signIn.ends_at : undefined} />}
+              {!finishing && <LeaveNote endsAt={listed?.ends_at} />}
               <div className={dialogFooterClass}>
                 <Button variant="secondary" disabled={cancelling || finishing} onClick={() => cancel(running.id)}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>
                 <Button variant="secondary" onClick={closeSignIn}>Close</Button>
@@ -213,7 +226,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
     )
   }
 
-  const title = replacing ? <>Sign in to <span className="font-code">{replacing.name}</span> again</> : target.mode === 'add' ? 'Add a Claude Code login' : 'Sign in again'
+  const title = replacing ? <>Sign in to <span className="font-code">{replacing.name}</span> again</> : named ? 'Add a Claude Code login' : 'Sign in again'
   return (
     <>
       <DialogHeader>
@@ -225,9 +238,21 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         </DialogDescription>
       </DialogHeader>
       <StepIndicator steps={steps} current={0} />
-      {signIn ? (
+      {!logins && readError ? (
+        <>
+          <StepBody>
+            <Callout tone="failed" role="alert" title="Your logins were not read">
+              <span className="font-code"><ServerText text={readError} /></span>
+            </Callout>
+          </StepBody>
+          <div className={dialogFooterClass}>
+            <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
+            <Button onClick={() => void reload()}>Retry</Button>
+          </div>
+        </>
+      ) : signIn ? (
         <StepBody>
-          <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name })} onCancelled={() => void reload()} />
+          <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null })} onCancelled={() => void reload()} />
         </StepBody>
       ) : replacing ? (
         <>
@@ -239,11 +264,13 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             <Button disabled={busy} onClick={() => start(replacing.name, { replace: replacing.id })}>Start sign-in</Button>
           </div>
         </>
-      ) : target.mode === 'add' ? (
+      ) : named ? (
         <NameStep
           taken={(logins ?? []).map((login) => login.name)}
           shareNew={shareNew}
+          ready={logins !== null}
           choice={shareChoice}
+          perUseUnshared={perUseUnshared}
           sharedWith={sharedWith}
           busy={busy}
           error={error}

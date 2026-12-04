@@ -1499,8 +1499,6 @@ export interface AgentInfo {
   enhanced_install_script?: string
   /** The vendor's sign-in command for the default login; absent for a member's own agent. */
   login_command?: string
-  /** `device` when login_command prints a link and code and needs nothing typed back. */
-  login_kind?: 'device' | 'interactive'
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }
