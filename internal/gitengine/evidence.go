@@ -590,7 +590,7 @@ func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, ru
 		"GIT_COMMITTER_EMAIL="+committerEmail,
 	)
 	commit, err := e.gitIn(ctx, repo, env, "commit-tree", tree, "-p", base,
-		"-m", fmt.Sprintf("aether evidence %s for session %s", packetID, run))
+		"-m", fmt.Sprintf("cloudfield evidence %s for session %s", packetID, run))
 	if err != nil {
 		return "", fmt.Errorf("gitengine: create evidence commit: %w", err)
 	}

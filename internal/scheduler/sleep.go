@@ -398,6 +398,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 	}
 	up, stop := s.untilExit(ctx, cid)
 	err = s.reattach(up, entry, how.restored)
+	s.endStartPriority(cid)
 	runtime.Step(ctx, "reattach")
 	exited := context.Cause(up)
 	stop()

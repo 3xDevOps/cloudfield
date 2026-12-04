@@ -846,7 +846,7 @@ func TestCloseRunWithoutRetentionCommitsAndPublishes(t *testing.T) {
 		defer e.sched.mu.Unlock()
 		return e.sched.runs[run.ID] == nil
 	})
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: no-retention close" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: no-retention close" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {

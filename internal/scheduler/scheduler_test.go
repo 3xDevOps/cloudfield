@@ -474,7 +474,7 @@ func TestHappyPath(t *testing.T) {
 		t.Fatalf("completed StatusChangedAt = %v, want the finish at %v", fresh.StatusChangedAt, fresh.FinishedAt)
 	}
 	completedAt := *fresh.FinishedAt
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: fix the auth bug" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: fix the auth bug" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {
@@ -1682,7 +1682,7 @@ func TestSuperviseWaitRetriesTransportErrorUntilExit(t *testing.T) {
 	})
 	c.exitNow(0)
 	waitStatusEvent(t, sub, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: wait transport retry" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: wait transport retry" {
 		t.Fatalf("commits after eventual exit = %v", got)
 	}
 }
