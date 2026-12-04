@@ -84,11 +84,15 @@ func homeHoldsCredentials(rel string) bool {
 // lock. A failure that is only an ErrConfig* kind becomes a refusal naming
 // the path.
 func (m *Manager) inHome(member domain.MemberID, raw string, allowRoot bool, op func(home *os.Root, rel string) error) error {
+	return m.inOpenedHome(member, raw, allowRoot, m.openHome, op)
+}
+
+func (m *Manager) inOpenedHome(member domain.MemberID, raw string, allowRoot bool, open func(domain.MemberID) (*os.Root, error), op func(home *os.Root, rel string) error) error {
 	rel, err := relPath(raw, allowRoot)
 	if err != nil {
 		return refusePath(raw)
 	}
-	home, err := m.openHome(member)
+	home, err := open(member)
 	if err != nil {
 		return err
 	}
@@ -315,8 +319,24 @@ func (m *Manager) HomeDownload(member domain.MemberID, raw string) ([]byte, erro
 // HomeDownloadAtMost is HomeDownload refusing, with ErrConfigTooLarge, a
 // file over limit bytes before reading more than limit+1 of them.
 func (m *Manager) HomeDownloadAtMost(member domain.MemberID, raw string, limit int64) ([]byte, error) {
+	return m.homeDownloadAtMost(member, raw, limit, m.openHome)
+}
+
+// HomeReadExisting is HomeDownloadAtMost that never creates the home: a
+// member who has none has no file, ErrConfigNotFound.
+func (m *Manager) HomeReadExisting(member domain.MemberID, raw string, limit int64) ([]byte, error) {
+	return m.homeDownloadAtMost(member, raw, limit, func(member domain.MemberID) (*os.Root, error) {
+		home, err := m.openExistingHome(member)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, refuse(ErrConfigNotFound, "%s was not found", raw)
+		}
+		return home, err
+	})
+}
+
+func (m *Manager) homeDownloadAtMost(member domain.MemberID, raw string, limit int64, open func(domain.MemberID) (*os.Root, error)) ([]byte, error) {
 	var out []byte
-	err := m.inHome(member, raw, false, func(home *os.Root, rel string) (err error) {
+	err := m.inOpenedHome(member, raw, false, open, func(home *os.Root, rel string) (err error) {
 		if homeLocked(rel) {
 			return refuseLocked(rel, "read")
 		}

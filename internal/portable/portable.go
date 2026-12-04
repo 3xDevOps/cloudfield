@@ -27,8 +27,8 @@ const (
 	SectionNotes       = "notes"
 )
 
-// Sections is every section a file may hold, in file order.
-var Sections = []string{SectionPreferences, SectionNotes}
+// Sections is every section --only names, in file order.
+var Sections = []string{SectionPreferences, SectionNotes, SectionRecipe}
 
 // NeverIncluded is what no file holds, whatever was asked for.
 var NeverIncluded = []string{"agent logins", "tokens", "signing keys", "workspace secrets", "notes other members wrote"}
@@ -38,8 +38,8 @@ var NeverIncluded = []string{"agent logins", "tokens", "signing keys", "workspac
 var NeverIncludedWithAgentMemory = []string{"agent logins", "tokens", "signing keys", "workspace secrets"}
 
 // File is version 1, its fields in the order the file writes them. A
-// section that was not asked for is absent; one asked for with nothing in
-// it is an empty list.
+// section that was not asked for is absent; a list asked for with nothing
+// in it is empty, and the recipe is absent when there is none.
 type File struct {
 	Format        string       `json:"format"`
 	Version       int          `json:"version"`
@@ -49,6 +49,7 @@ type File struct {
 	Preferences   []Preference `json:"preferences,omitzero"`
 	Notes         []Note       `json:"notes,omitzero"`
 	Files         []AgentFile  `json:"files,omitzero"`
+	Recipe        *Recipe      `json:"recipe,omitzero"`
 	LeftOut       []LeftOut    `json:"left_out"`
 	NeverIncluded []string     `json:"never_included"`
 }
@@ -202,7 +203,7 @@ func (f *File) Encode() ([]byte, error) {
 		return b, nil
 	}
 	tooLarge := &TooLargeError{Size: len(b)}
-	sections := map[string]any{SectionPreferences: f.Preferences, SectionNotes: f.Notes, SectionFiles: f.Files}
+	sections := map[string]any{SectionPreferences: f.Preferences, SectionNotes: f.Notes, SectionFiles: f.Files, SectionRecipe: f.Recipe}
 	var included []string
 	for _, name := range append(slices.Clip(Sections), SectionFiles) {
 		section, err := encode(sections[name])

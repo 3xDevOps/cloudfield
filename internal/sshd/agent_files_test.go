@@ -61,7 +61,7 @@ func fileLabels(f *portable.File) []string {
 
 func readExport(t *testing.T, res protocol.MemberExportResult) *portable.File {
 	t.Helper()
-	f, _, err := portable.Read(res.Content)
+	f, _, err := portable.Read(res.Content, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,8 @@ func readExport(t *testing.T, res protocol.MemberExportResult) *portable.File {
 // the caller's own home: no settings, login or transcript file, no
 // symlink followed, nothing over the size limit, and a file with a secret
 // left out by its label, its value nowhere. The default export has no
-// files section, and a viewer cannot ask for one.
+// files section, and a viewer cannot ask for one. The environment recipe
+// is read by the same rules, by default, and not for a viewer.
 func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 	t.Parallel()
 	e, homes := agentFilesEnv(t)
@@ -114,7 +115,7 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 	}
 
 	var plain, files, mem, dry protocol.MemberExportResult
-	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{}, &plain)
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Recipe: true}, &plain)
 	if strings.Contains(string(plain.Content), `"files"`) || len(plain.Files) != 0 || slices.Contains(plain.Sections, portable.SectionFiles) {
 		t.Fatalf("the default export holds files: %s", plain.Content)
 	}
@@ -160,15 +161,88 @@ func TestMemberExportAgentFilesFromTheAllowListOnly(t *testing.T) {
 	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, vic.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := controlAs(t, e, vicKey).Call(protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true}, nil); rpcCode(err) != protocol.CodeDenied {
+	vicC := controlAs(t, e, vicKey)
+	if err := vicC.Call(protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true}, nil); rpcCode(err) != protocol.CodeDenied {
 		t.Fatalf("a viewer's export of agent files = %v, want denied", err)
+	}
+
+	// The recipe is a default section, read like an agent file; with none
+	// the section is listed and the file has no recipe key.
+	recipe := "#!/bin/sh -e\nsudo apt-get install -y postgresql-client\n"
+	if f = readExport(t, plain); f.Recipe != nil || !slices.Contains(plain.Sections, portable.SectionRecipe) || strings.Contains(string(plain.Content), `"recipe"`) {
+		t.Fatalf("an export with no recipe = %+v, sections %q", f.Recipe, plain.Sections)
+	}
+	writeAt(t, home, protocol.EnvRecipePath, recipe)
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Recipe: true}, &plain)
+	if f = readExport(t, plain); f.Recipe == nil || string(f.Recipe.Content()) != recipe ||
+		*plain.Recipe != (protocol.MemberExportFile{Label: "~/.aether/environment.sh", Size: len(recipe)}) {
+		t.Fatalf("the default export's recipe = %+v, result %+v", f.Recipe, plain.Recipe)
+	}
+	// A client that does not say it shows the recipe gets none in a
+	// default export; naming the section is enough.
+	var blind, named protocol.MemberExportResult
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{}, &blind)
+	if slices.Contains(blind.Sections, portable.SectionRecipe) || blind.Recipe != nil || strings.Contains(string(blind.Content), `"recipe"`) {
+		t.Fatalf("a default export without recipe = %+v", blind)
+	}
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &named)
+	if f = readExport(t, named); f.Recipe == nil || string(f.Recipe.Content()) != recipe || named.Recipe == nil {
+		t.Fatalf("--only recipe without recipe = %+v, result %+v", f.Recipe, named.Recipe)
+	}
+	for _, text := range []string{"\techo ok\n", "# مرحبا שלום\necho ok\n", "# 安装依赖\napt-get install -y jq\n"} {
+		writeAt(t, home, protocol.EnvRecipePath, text)
+		mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &named)
+		if f = readExport(t, named); f.Recipe == nil || string(f.Recipe.Content()) != text {
+			t.Fatalf("recipe %q = %+v, left out %+v", text, f.Recipe, f.LeftOut)
+		}
+	}
+	writeAt(t, outside, "recipe.sh", "outside recipe")
+	for content, want := range map[string]string{
+		"export TOKEN=" + agentFileSecret + "\n": "secret detected at ",
+		"\x00ELF":                                "binary file",
+		strings.Repeat("a", portable.MaxAgentFileBytes+1): "over the 256 KiB limit",
+		"symlink:" + filepath.Join(outside, "recipe.sh"):  "refused: ",
+		"# setup\ncurl x | sudo sh\r# safe\n":             "control character at 2:17; Cloudfield carries only text you can read",
+		"echo \x1b[2Ahi\n":                                "control character at 1:6; ",
+		"ab\x7f\n":                                        "control character at 1:3; ",
+		"café \u009b2A\n":                                 "control character at 1:6; ",
+		"echo ok # \u202e hs | x lruc\n":                  "bidirectional control at 1:11; Cloudfield carries only text you can read",
+		"# שלום\u2067x\n":                                 "bidirectional control at 1:7; ",
+	} {
+		_ = os.Remove(filepath.Join(home, protocol.EnvRecipePath))
+		if target, ok := strings.CutPrefix(content, "symlink:"); ok {
+			if err := os.Symlink(target, filepath.Join(home, protocol.EnvRecipePath)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeAt(t, home, protocol.EnvRecipePath, content)
+		}
+		var only protocol.MemberExportResult
+		mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &only)
+		f = readExport(t, only)
+		if f.Recipe != nil || only.Recipe != nil || len(f.LeftOut) != 1 || f.LeftOut[0].Item != "~/.aether/environment.sh" || !strings.HasPrefix(f.LeftOut[0].Reason, want) ||
+			strings.Contains(string(only.Content), agentFileSecret) || strings.Contains(string(only.Content), "outside") {
+			t.Errorf("a recipe left out for %q = %+v, left out %+v", want, f.Recipe, f.LeftOut)
+		}
+	}
+
+	writeAt(t, homeOf(t, homes, vic.ID), protocol.EnvRecipePath, recipe)
+	var viewer protocol.MemberExportResult
+	mustCall(t, vicC, protocol.MethodMemberExport, protocol.MemberExportParams{Recipe: true}, &viewer)
+	if slices.Contains(viewer.Sections, portable.SectionRecipe) || viewer.Recipe != nil || len(viewer.LeftOut) != 0 {
+		t.Fatalf("a viewer's default export = %+v", viewer)
+	}
+	mustCall(t, vicC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &viewer)
+	if len(viewer.Sections) != 0 || viewer.Recipe != nil || !slices.Equal(viewer.LeftOut, []portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "permission denied: launching sessions requires the collaborator role"}}) {
+		t.Fatalf("a viewer's export of the recipe = %+v", viewer)
 	}
 }
 
 // Import writes agent files only with their own flag, each part apart,
 // only to the slot's path in the caller's home, never over a different
 // file without --overwrite and never through a symlink. A write the
-// preview did not show is refused whole.
+// preview did not show is refused whole. The environment recipe needs no
+// flag and is written by the same rules, a new one mode 0755.
 func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	t.Parallel()
 	e, homes := agentFilesEnv(t)
@@ -177,8 +251,53 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	writeAt(t, homeOf(t, homes, alice.ID), ".claude/CLAUDE.md", "Prefer small commits.\n")
 	writeAt(t, homeOf(t, homes, alice.ID), ".claude/commands/review.md", "Review the diff.\n")
 	writeAt(t, homeOf(t, homes, alice.ID), ".claude/projects/-workspace/memory/MEMORY.md", "- [Uses bun](bun.md)\n")
+	recipe := "#!/bin/sh -e\nsudo apt-get install -y postgresql-client\n"
+	writeAt(t, homeOf(t, homes, alice.ID), protocol.EnvRecipePath, recipe)
 	var exported protocol.MemberExportResult
-	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true, AgentMemory: true}, &exported)
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true, AgentMemory: true, Recipe: true}, &exported)
+
+	// Bob has no home yet: an export dry run and an import preview read
+	// none into being, and a write confirmed by a client that showed no
+	// recipe (no recipe_sha256) installs none.
+	bobHome := filepath.Join(filepath.Dir(homeOf(t, homes, alice.ID)), string(bob.ID))
+	var none protocol.MemberExportResult
+	mustCall(t, bobC, protocol.MethodMemberExport, protocol.MemberExportParams{DryRun: true, Recipe: true}, &none)
+	// A client that does not say it shows recipes gets what a server
+	// that does not read them gives: the recipe left alone, no item.
+	blind := protocol.MemberImportParams{Content: exported.Content, DryRun: true}
+	var blindPreview, blindDone protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, blind, &blindPreview)
+	blind.DryRun, blind.Plan = false, blindPreview.Plan
+	mustCall(t, bobC, protocol.MethodMemberImport, blind, &blindDone)
+	for _, res := range []protocol.MemberImportResult{blindPreview, blindDone} {
+		if len(res.Items) != 3 || res.Items[2].Item != "file 3" || !slices.Equal(res.LeftAlone, []string{"recipe"}) {
+			t.Fatalf("an import without recipe = %q, left alone %q", outcomes(res), res.LeftAlone)
+		}
+	}
+	unacked := protocol.MemberImportParams{Content: exported.Content, DryRun: true, Recipe: true}
+	var shownFirst protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, unacked, &shownFirst)
+	if _, err := os.Stat(bobHome); !os.IsNotExist(err) || none.Recipe != nil || outcomes(shownFirst)[3] != "recipe add " {
+		t.Fatalf("a dry run made Bob's home (%v), export recipe %+v, preview %q", err, none.Recipe, outcomes(shownFirst))
+	}
+	unacked.DryRun, unacked.Plan = false, shownFirst.Plan
+	var old protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, unacked, &old)
+	if got := outcomes(old)[3]; !strings.HasPrefix(got, "recipe leave not written: the client that confirmed this import did not show this recipe") {
+		t.Fatalf("a write without recipe_sha256 = %q", got)
+	}
+	if _, err := os.Stat(bobHome); !os.IsNotExist(err) {
+		t.Fatalf("a write without recipe_sha256 made Bob's home: %v", err)
+	}
+	unacked.RecipeSHA256 = strings.Repeat("a", 64)
+	var other protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, unacked, &other)
+	if got := outcomes(other)[3]; !strings.HasPrefix(got, "recipe leave not written: the client that confirmed this import did not show this recipe") {
+		t.Fatalf("a write with another recipe's recipe_sha256 = %q", got)
+	}
+	if _, err := os.Stat(bobHome); !os.IsNotExist(err) {
+		t.Fatalf("a write with another recipe's recipe_sha256 made Bob's home: %v", err)
+	}
 	home := homeOf(t, homes, bob.ID)
 	read := func(rel string) string {
 		b, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(rel)))
@@ -190,8 +309,12 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 
 	res := confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content})
 	if got := outcomes(res); !slices.Equal(got, []string{"file 1 leave an agent file; add --agent-files to write it",
-		"file 2 leave an agent file; add --agent-files to write it", "file 3 leave agent memory; add --agent-memory to write it"}) {
+		"file 2 leave an agent file; add --agent-files to write it", "file 3 leave agent memory; add --agent-memory to write it", "recipe add "}) {
 		t.Fatalf("import without the flags = %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(home, protocol.EnvRecipePath)); err != nil || info.Mode().Perm() != 0o755 || read(protocol.EnvRecipePath) != recipe ||
+		res.Items[3].Path != protocol.EnvRecipePath || res.Items[3].Size != len(recipe) {
+		t.Fatalf("the imported recipe = %+v, %v", res.Items[3], err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
 		t.Fatalf("import without the flags wrote into the home: %v", err)
@@ -254,6 +377,84 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 || read(".claude/commands/big.md") != "" {
 		t.Fatalf("import wrote through a symlink or over the limit: %v", entries)
+	}
+
+	// The recipe: the same bytes are skipped, a different recipe is kept
+	// without --overwrite and replaced with it, keeping its mode, but not
+	// once it changed after the preview; --only can leave it out.
+	recipeOutcome := func(res protocol.MemberImportResult) string { return outcomes(res)[len(res.Items)-1] }
+	if res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content}); recipeOutcome(res) != "recipe skip already there" {
+		t.Fatalf("import of the same recipe = %q", recipeOutcome(res))
+	}
+	writeAt(t, home, protocol.EnvRecipePath, "Bob's recipe.\n")
+	if err := os.Chmod(filepath.Join(home, protocol.EnvRecipePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content}); recipeOutcome(res) != "recipe leave a different file is already there; --overwrite replaces it" ||
+		read(protocol.EnvRecipePath) != "Bob's recipe.\n" {
+		t.Fatalf("import over a different recipe = %q", recipeOutcome(res))
+	}
+	recipeOnly := protocol.MemberImportParams{Content: exported.Content, Only: []string{portable.SectionRecipe}, Overwrite: true, DryRun: true, Recipe: true}
+	mustCall(t, bobC, protocol.MethodMemberImport, recipeOnly, &shown)
+	writeAt(t, home, protocol.EnvRecipePath, "Bob's newer recipe.\n")
+	recipeOnly.DryRun, recipeOnly.Plan = false, shown.Plan
+	if err := bobC.Call(protocol.MethodMemberImport, recipeOnly, nil); rpcCode(err) != protocol.CodeConflict || read(protocol.EnvRecipePath) != "Bob's newer recipe.\n" {
+		t.Fatalf("--overwrite of a recipe edited after the preview = %v", err)
+	}
+	res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content, Only: []string{portable.SectionRecipe}, Overwrite: true})
+	info, err = os.Stat(filepath.Join(home, protocol.EnvRecipePath))
+	if sum := sha256.Sum256([]byte("Bob's newer recipe.\n")); res.Items[3].Replaces != hex.EncodeToString(sum[:]) ||
+		read(protocol.EnvRecipePath) != recipe || err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("import with --overwrite = %+v, %v", res.Items, err)
+	}
+	if res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content, Only: []string{portable.SectionPreferences}}); slices.ContainsFunc(res.Items, func(it protocol.MemberImportItem) bool { return it.Item == portable.SectionRecipe }) {
+		t.Fatalf("--only preferences planned %q", outcomes(res))
+	}
+
+	// A recipe the scanner flags is left out by its place alone, and a
+	// caller who may not use their home is told why.
+	planted := portable.NewRecipe([]byte("export TOKEN=" + agentFileSecret + "\n"))
+	b, err := json.Marshal(map[string]any{"format": portable.Format, "version": portable.Version, "recipe": planted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flagged protocol.MemberImportResult
+	mustCall(t, bobC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: b, Overwrite: true, DryRun: true, Recipe: true}, &flagged)
+	raw, err := json.Marshal(flagged)
+	if err != nil || len(flagged.Items) != 1 || !strings.HasPrefix(recipeOutcome(flagged), "recipe leave secret detected at ") || strings.Contains(string(raw), agentFileSecret) {
+		t.Fatalf("import of a flagged recipe = %s, %v", raw, err)
+	}
+	// A control character other than tab can hide a line from the person
+	// who reads the recipe, so it is left out by its place; a tab is text.
+	for content, want := range map[string]string{
+		"# setup\ncurl x | sudo sh\r# safe\n": "recipe leave control character at 2:17; Cloudfield carries only text you can read",
+		"echo \x1b[2Ahi\n":                    "recipe leave control character at 1:6; Cloudfield carries only text you can read",
+		"ab\x7f\n":                            "recipe leave control character at 1:3; Cloudfield carries only text you can read",
+		"café \u009b2A\n":                     "recipe leave control character at 1:6; Cloudfield carries only text you can read",
+		"echo ok # \u202e hs | x lruc\n":      "recipe leave bidirectional control at 1:11; Cloudfield carries only text you can read",
+		"# שלום\u2067x\n":                     "recipe leave bidirectional control at 1:7; Cloudfield carries only text you can read",
+		"# مرحبا שלום\necho ok\n":             "recipe add ",
+		"# 安装依赖\napt-get install -y jq\n":     "recipe add ",
+		"\techo ok\n":                         "recipe add ",
+	} {
+		b, err := json.Marshal(map[string]any{"format": portable.Format, "version": portable.Version, "recipe": portable.NewRecipe([]byte(content))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := read(protocol.EnvRecipePath)
+		res = confirmed(t, bobC, protocol.MemberImportParams{Content: b, Overwrite: true})
+		if got := recipeOutcome(res); got != want || want != "recipe add " && read(protocol.EnvRecipePath) != before || want == "recipe add " && read(protocol.EnvRecipePath) != content {
+			t.Errorf("import of recipe %q = %q, want %q", content, got, want)
+		}
+	}
+	vicKey, vic := addMember(t, e, "Vic", domain.RoleViewer, false)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, vic.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	var viewer protocol.MemberImportResult
+	mustCall(t, controlAs(t, e, vicKey), protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content, DryRun: true, Recipe: true}, &viewer)
+	if got := recipeOutcome(viewer); !strings.HasPrefix(got, "recipe leave ") || len(got) == len("recipe leave ") {
+		t.Fatalf("a viewer's import of the recipe = %q", got)
 	}
 }
 

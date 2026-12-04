@@ -20,16 +20,29 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// agentFilesAllowed refuses agent files to a caller who may not use their
-// home, as home.* refuses them.
-func (s *Server) agentFilesAllowed(method string, actor permissions.Actor) error {
+// homeRefusal is why the caller may not use their own home, as home.*
+// refuses it, or nil when they may.
+func (s *Server) homeRefusal(actor permissions.Actor) *protocol.Error {
 	if err := permissions.Check(permissions.Launch, actor, permissions.Target{}); err != nil {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": agent files: " + err.Error()}
+		return &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()}
 	}
 	if s.cfg.Homes == nil {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": persistent homes are not enabled"}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "persistent homes are not enabled"}
 	}
 	return nil
+}
+
+// agentFilesAllowed refuses agent files to a caller who may not use their
+// home.
+func (s *Server) agentFilesAllowed(method string, actor permissions.Actor) error {
+	refusal := s.homeRefusal(actor)
+	switch {
+	case refusal == nil:
+		return nil
+	case refusal.Code == protocol.CodeDenied:
+		return &protocol.Error{Code: refusal.Code, Message: method + ": agent files: " + refusal.Message}
+	}
+	return &protocol.Error{Code: refusal.Code, Message: method + ": " + refusal.Message}
 }
 
 // agentRoot is the agent's directory, relative to the home.
@@ -195,22 +208,7 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 		case portable.Binary(content):
 			it.Outcome, it.Reason = protocol.ImportLeave, "binary file"
 		default:
-			have, err := s.cfg.Homes.HomeDownload(member, it.Path)
-			switch {
-			case errors.Is(err, memberhome.ErrConfigNotFound):
-				it.Outcome = protocol.ImportAdd
-			case err != nil:
-				it.Outcome, it.Reason = protocol.ImportLeave, fileReason(it.Path, err)
-			case bytes.Equal(have, content):
-				it.Outcome, it.Reason = protocol.ImportSkip, "already there"
-			case portable.Binary(have):
-				it.Outcome, it.Reason = protocol.ImportLeave, "the file already there is binary or not valid UTF-8, so import does not replace it"
-			case !p.Overwrite:
-				it.Outcome, it.Reason = protocol.ImportLeave, "a different file is already there; --overwrite replaces it"
-			default:
-				sum := sha256.Sum256(have)
-				it.Outcome, it.Replaces = protocol.ImportAdd, hex.EncodeToString(sum[:])
-			}
+			s.planWrite(member, &it, content, p.Overwrite)
 		}
 		if it.Outcome == protocol.ImportAdd {
 			contents[it.Item] = content
@@ -220,12 +218,41 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 	return items, contents
 }
 
-// writeFile writes one planned agent file through the home's editor
-// writer, which follows no symlink, owns what it creates like the home,
-// creates only where nothing is and replaces only the content the preview
-// showed.
+// planWrite plans content at it.Path in the caller's home: added where
+// nothing is, skipped where the same bytes are, and over a different text
+// file only with overwrite, recording the SHA-256 it replaces.
+func (s *Server) planWrite(member domain.MemberID, it *protocol.MemberImportItem, content []byte, overwrite bool) {
+	have, err := s.cfg.Homes.HomeReadExisting(member, it.Path, memberhome.ConfigMaxFileBytes)
+	switch {
+	case errors.Is(err, memberhome.ErrConfigNotFound):
+		it.Outcome = protocol.ImportAdd
+	case err != nil:
+		it.Outcome, it.Reason = protocol.ImportLeave, fileReason(it.Path, err)
+	case bytes.Equal(have, content):
+		it.Outcome, it.Reason = protocol.ImportSkip, "already there"
+	case portable.Binary(have):
+		it.Outcome, it.Reason = protocol.ImportLeave, "the file already there is binary or not valid UTF-8, so import does not replace it"
+	case !overwrite:
+		it.Outcome, it.Reason = protocol.ImportLeave, "a different file is already there; --overwrite replaces it"
+	default:
+		sum := sha256.Sum256(have)
+		it.Outcome, it.Replaces = protocol.ImportAdd, hex.EncodeToString(sum[:])
+	}
+}
+
+// writeFile writes one planned file through the home's own writers, which
+// follow no symlink, own what they create like the home and create only
+// where nothing is. A replace goes through the editor writer, which keeps
+// the file's mode and replaces only the content the preview showed; a new
+// recipe is created mode 0755, as cloudfield env draft creates it.
 func (s *Server) writeFile(member domain.MemberID, it *protocol.MemberImportItem, content []byte) {
-	if _, err := s.cfg.Homes.HomeWrite(member, it.Path, content, it.Replaces); err != nil {
+	var err error
+	if it.Item == portable.SectionRecipe && it.Replaces == "" {
+		err = s.cfg.Homes.HomeUpload(member, it.Path, content, false, 0o755)
+	} else {
+		_, err = s.cfg.Homes.HomeWrite(member, it.Path, content, it.Replaces)
+	}
+	if err != nil {
 		it.Outcome, it.Reason = protocol.ImportLeave, fileReason(it.Path, err)
 	}
 }
