@@ -530,7 +530,7 @@ function NeedsYou() {
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
-  useMarkLooked(member, went, defaulted !== undefined && !error)
+  useMarkLooked(member, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
   const { devices, merges } = useAccountNeeds()
   const edge = useEdgeNeed()

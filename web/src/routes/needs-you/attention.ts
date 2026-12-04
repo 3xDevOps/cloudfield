@@ -15,6 +15,9 @@ interface Attention {
   items: AttentionItem[] | null
   /** Questions of the viewer's sessions, live or ended, that went ahead on their default (`defaulted` of attention.list). */
   defaulted?: AttentionItem[]
+  /** Server time at the start of the read these items came from (`read_at`), and the `defaulted_since` it sent. */
+  readAt?: string
+  readSince?: string
   error?: string
   /** The gateway answered method-not-found: a gateway that advertises every method may still lack this one. */
   unsupported?: boolean
@@ -23,7 +26,7 @@ interface Attention {
 export const useAttention = create<Attention>(() => ({ items: null }))
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, error: undefined, unsupported: false })
+  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readSince: undefined, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
@@ -61,7 +64,7 @@ function readLooked(member: string): string | undefined {
 let defaultedSince: string | undefined
 
 /**
- * The newest default the viewer saw in Needs you on this device, in server time, absent for none; kept for this
+ * When the viewer last saw Needs you read on this device, in server time, absent for never; kept for this
  * visit while the list reads the defaults after it, however long ago that was.
  */
 export function useLastLooked(member: string | undefined): string | undefined {
@@ -77,19 +80,22 @@ export function useLastLooked(member: string | undefined): string | undefined {
   return looked
 }
 
-/** Records what a successful read showed as seen: the newest default in `shown`, by the server's clock. */
-export function useMarkLooked(member: string | undefined, shown: AttentionItem[], read: boolean) {
-  const newest = shown.reduce<string | undefined>((top, item) => (item.since && (!top || Date.parse(item.since) > Date.parse(top)) ? item.since : top), undefined)
+/**
+ * Records a successful read this visit showed as seen up to its start (`read_at`), with or without a default in it.
+ * Only a read sent with the visit's own `looked` counts: one without it lists the server's last day, not all since.
+ */
+export function useMarkLooked(member: string | undefined, looked: string | undefined) {
+  const readAt = useAttention((s) => (s.readSince === looked ? s.readAt : undefined))
   useEffect(() => {
-    if (!member || !read || !newest) return
-    const looked = readLooked(member)
-    if (looked && Date.parse(looked) >= Date.parse(newest)) return
+    if (!member || !readAt) return
+    const stored = readLooked(member)
+    if (stored && Date.parse(stored) >= Date.parse(readAt)) return
     try {
-      localStorage.setItem(lookedKey(member), newest)
+      localStorage.setItem(lookedKey(member), readAt)
     } catch {
       // Without storage every visit lists the last day's.
     }
-  }, [member, read, newest])
+  }, [member, readAt])
 }
 
 /** Went ahead on their default: the questions that took their default after `looked`. */
@@ -184,13 +190,14 @@ async function read(): Promise<boolean> {
   const attempt = ++fetches
   const same = sameIdentity()
   const current = () => attempt === fetches && same()
+  const since = defaultedSince
   try {
-    const { items, defaulted } = await Promise.race([
-      api.attentionList(defaultedSince ? { defaulted_since: defaultedSince } : {}),
+    const { items, defaulted, read_at: readAt } = await Promise.race([
+      api.attentionList(since ? { defaulted_since: since } : {}),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
     if (!current()) return false
-    useAttention.setState({ items, defaulted, error: undefined })
+    useAttention.setState({ items, defaulted, readAt, readSince: since, error: undefined })
     return true
   } catch (err) {
     if (!current()) return false

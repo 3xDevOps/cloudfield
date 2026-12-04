@@ -127,6 +127,8 @@ export interface AttentionQuestion {
   state: 'open' | 'defaulted'
   ended?: boolean
   to_parent?: boolean
+  /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
+  answers?: boolean
 }
 
 export interface QuestionAnswerResult {
