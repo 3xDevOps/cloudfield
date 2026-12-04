@@ -1604,8 +1604,10 @@ load while the launch attaches. On that line `keeper_exec_ms`,
 each since the one before it, and overlap those two; `keeper_wait_ms`,
 before them, is what the start still waited for the keeper after
 `agent_prep_ms`. A [spare session](enhanced-sessions.md#spare-sessions)
-starts its keeper the same way; the launch that takes the spare over starts
-none.
+starts its keeper the same way, and its `agent start` line ends at
+`initialize_ms`: a spare's agent opens no conversation. The launch that
+takes the spare over starts no keeper, and its `agent start` line begins at
+`session_new_ms`.
 
 | Part | What it covers |
 | --- | --- |
@@ -1655,26 +1657,23 @@ adapter started to answer), `models`, `modes`, `agents` and `register`; a
 restored one's include `resume-transcript`, `session-ready` and `replay`.
 
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
-logs neither line. It logs one of these, a claim or a miss with what
-differed, after which the launch's own `launch steps` line follows. A
-claim's `took` runs from finding the spare to the launch returning. Of it,
+logs one of these, a claim or a miss with what differed. After a miss the
+launch's own `launch steps` line follows. After a claim an `agent start`
+line follows, for the conversation the spare's agent opens then.
+A claim's `took` runs from finding the spare to the launch returning. Of it,
 `compare` is checking that the spare is the session the launch would
 start, `resume` the start of the spare's vCPUs, `base` bringing its
 checkout to the launch's base, 0 when that had not moved, and `session`
 making the session the launcher's: its branch, its row and the name of the
 branch in its checkout. `waited` is how long the spare was ready before the
-launch. The rest ran after the launch returned, and the line is written
-when it ends: `model_effort` is setting the model and effort on the agent,
-and `prompt` sending the task, until the agent takes it or 1.5 seconds
-pass. `prompt_accepted` says which: `agent`, `grace`, or `no` when the
-prompt failed. A launch with no task has neither:
+launch:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration> model_effort=<duration> prompt=<duration> prompt_accepted=agent
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration>
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 

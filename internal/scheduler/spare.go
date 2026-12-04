@@ -22,7 +22,7 @@ import (
 
 const (
 	// spareLife is how long after the last launch of its kind a spare is
-	// kept, which also bounds how old its agent session can be.
+	// kept, which also bounds how long its agent has waited.
 	spareLife = 2 * time.Hour
 	// spareMemberLimit and spareHostLimit bound the spares one member and
 	// all members keep.
@@ -65,7 +65,7 @@ type spare struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	run    domain.RunID
-	// ready is set once the spare's agent session is open, and paused
+	// ready is set once the spare's agent is initialized, and paused
 	// when its vCPUs were stopped then.
 	ready  bool
 	paused bool
@@ -267,8 +267,8 @@ func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
 	run := sp.run
 	s.mu.Unlock()
 	if err == nil {
-		if err = s.acp.awaitOpening(ctx, run); err == nil {
-			_, err, _ = s.acp.liveNow(run)
+		if err = s.acp.awaitOpening(ctx, run); err == nil && s.acp.holds(run) == nil {
+			err = cmp.Or(s.acp.openError(run), ErrACPNotRunning)
 		}
 	}
 	// Stopped before a launch can take the spare, which resumes it.
@@ -319,17 +319,6 @@ func (s *Scheduler) pauseSpare(ctx context.Context, run domain.RunID) bool {
 		return false
 	}
 	return true
-}
-
-// spareParent returns the session whose subsessions spare run serves: the
-// instructions its agent starts with name that parent.
-func (s *Scheduler) spareParent(run domain.RunID) domain.RunID {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil && entry.spare != nil {
-		return entry.spare.target.parent
-	}
-	return ""
 }
 
 // hideSpare records the run a spare was created as, before anything is

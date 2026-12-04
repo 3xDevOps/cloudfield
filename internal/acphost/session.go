@@ -113,6 +113,9 @@ type Config struct {
 	// Adopt takes over the session an earlier server process opened through
 	// the agent's keeper instead of initializing the agent and opening one.
 	Adopt *Adoption
+	// Hold makes Start return once the agent is initialized, with no
+	// conversation: Open opens it.
+	Hold bool
 }
 
 // TurnState is the session's execution state: working with reason "prompt"
@@ -391,17 +394,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
-	if cfg.SystemPrompt != "" || cfg.ClaudeCode {
-		s.conn.sessionMeta = map[string]any{}
-	}
-	if cfg.SystemPrompt != "" {
-		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": cfg.SystemPrompt}
-	}
-	if cfg.ClaudeCode {
-		// Claude's adapter forwards a subagent's text and thinking only when
-		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
-	}
+	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
 		open = func(context.Context) error {
@@ -434,9 +427,43 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 func (s *Session) open(ctx context.Context) error {
 	err := s.conn.initialize(ctx)
 	s.part("initialize")
-	if err != nil {
+	if err != nil || s.cfg.Hold {
 		return err
 	}
+	return s.openConversation(ctx)
+}
+
+// setSessionMeta sets the _meta the conversation is created or restored with.
+func (s *Session) setSessionMeta() {
+	s.conn.sessionMeta = nil
+	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode {
+		s.conn.sessionMeta = map[string]any{}
+	}
+	if s.cfg.SystemPrompt != "" {
+		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
+	}
+	if s.cfg.ClaudeCode {
+		// Claude's adapter forwards a subagent's text and thinking only when
+		// asked; they arrive stamped with the subagent's parent link.
+		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
+	}
+}
+
+// Open opens the conversation of a session Start held back with Config.Hold,
+// as Start opens any other, with the system prompt and MCP servers of now.
+// The agent was told of no conversation before it. Nothing else uses the
+// session meanwhile.
+func (s *Session) Open(ctx context.Context, systemPrompt string, mcp []acp.McpServer, onPart func(name string)) error {
+	s.cfg.SystemPrompt, s.cfg.MCPServers, s.cfg.OnPart = systemPrompt, mcp, onPart
+	s.setSessionMeta()
+	s.mu.Lock()
+	s.openedAt = time.Now()
+	s.mu.Unlock()
+	return s.openConversation(ctx)
+}
+
+func (s *Session) openConversation(ctx context.Context) error {
+	var err error
 	info := s.conn.Info()
 	var res sessionResult
 	var restoreErr error
