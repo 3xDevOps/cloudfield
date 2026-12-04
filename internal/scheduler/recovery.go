@@ -1090,7 +1090,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) {
 			}
 			if captureErr := s.captureFinishEvidence(ctx, r.ID, r.Status, identity); captureErr != nil {
 				logEvidenceFailure(r.ID, captureErr)
-				s.persistEvidencePending(r.ID, identity, cleanupEvidenceError)
+				s.persistEvidencePending(r.ID, identity)
 				owner.lifecycleMu.Unlock()
 				continue
 			}
@@ -1367,10 +1367,6 @@ func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, 
 func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outcome domain.RunStatus, identity string) error {
 	s.mu.Lock()
 	entry := s.runs[run]
-	was := ""
-	if entry != nil {
-		was = entry.cleanupError
-	}
 	s.mu.Unlock()
 	var err error
 	if entry != nil {
@@ -1380,7 +1376,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 		logEvidenceFailure(run, err)
 	}
 	if err != nil {
-		s.persistEvidencePending(run, identity, captureCause(err, was))
+		s.persistEvidencePending(run, identity)
 	}
 	return err
 }

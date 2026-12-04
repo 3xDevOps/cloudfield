@@ -2235,6 +2235,13 @@ the capture up; the outcome only labels the session. Only a stored boot failure 
 publish that failed in the booted VM stores no boot error, the warning
 carries none, and the close fails as before.
 
+A session whose sandbox removal is already pending, such as one whose
+retention ran out while the server was down, does not close this way. Its
+warning carries no `boot_error`, and an `acknowledged` close is a plain
+one: as its own outcome it retries the removal, which tries the capture
+first; as the other outcome it is refused with
+`session cleanup is pending`.
+
 ### Relaunching a closed session
 
 **Relaunch**, or `cloudfield reopen <session-id>`, brings a closed session
