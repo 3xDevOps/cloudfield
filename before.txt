@@ -1,0 +1,60 @@
+== commit under test: ceae36d37 ==
+$ dist/aether version
+aether v0.11.0-nightly.11-2-gceae36d37 (ceae36d37)
+== server A: verify-cloudfield launch ==
+run       /tmp/cfv-bo7fv9
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-bo7fv9
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-bo7fv9/stack.log
+server    127.0.0.1:21000 (pid 799, data /tmp/cfv-bo7fv9/data)
+gateway   127.0.0.1:21001 (pid 818); its tokened URL stays in /tmp/cfv-bo7fv9/state.json
+member    alice mem-3148n21pdy
+workspace project ws-z94kr86xr5, clone /tmp/cfv-bo7fv9/repos/project
+agent     mock (the acpmock agent, Enhanced mode)
+next: /workspace/.claude/worktrees/agent-a8f5adef06d009bc8/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-bo7fv9
+$ /workspace/.claude/worktrees/agent-a8f5adef06d009bc8/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-bo7fv9
+ok   supervisor pid 790 runs cfv.ts stack /tmp/cfv-bo7fv9
+ok   server pid 799 serves 127.0.0.1:21000 from /tmp/cfv-bo7fv9/data
+ok   gateway pid 818 serves 127.0.0.1:21001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:21001
+ok   dist/aether is built from ceae36d37; checkout HEAD ceae36d37c41; launched at ceae36d37c41
+ok   gateway is linked to 127.0.0.1:21000, this run's server is 127.0.0.1:21000
+ok   gateway answers this run's token; it serves the dashboard of v0.11.0-nightly.11-2-gceae36d37 (ceae36d37)
+ok   signed in as alice mem-3148n21pdy (super_admin) on server v0.11.0-nightly.11-2-gceae36d37 in 2 ms
+ok   workspace project ws-z94kr86xr5 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+worth driving
+== plant: A's standard tag and A's egress session (stand-ins) ==
+$ docker tag busybox:1.36 ghcr.io/3xdevops/aether-standard:cfv1484-a
+$ docker network create --driver bridge --internal -o com.docker.network.bridge.enable_icc=false aether-egress
+d97b87aed1e0de1d543937d9efdc6f03cb7056cc72a42bdaab3722a011dc9889
+$ docker run -d --name cfv1484-a-session --network aether-egress --label aether.creation-key=run-of-server-a busybox:1.36 sleep 600
+9b909cd8682bf8ccfcf20048f7ce1325314b078f34f371a3d02207c4caecc893
+egress gateway: 172.21.0.1
+== before B starts ==
+$ docker image ls ghcr.io/3xdevops/aether-standard
+WARNING: This output is designed for human readability. For machine-readable output, please use --format.
+IMAGE                                        ID             DISK USAGE   CONTENT SIZE   EXTRA
+ghcr.io/3xdevops/aether-standard:cfv1484-a   73aaf090f3d8       6.76MB         2.21MB   U    
+$ ss -ltn sport = :3128
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+== server B: aether-server serve on the same daemon ==
+B pid 1104 listens on 127.0.0.1:23655
+== after B's startup sweep and egress resume ==
+$ docker image ls ghcr.io/3xdevops/aether-standard
+WARNING: This output is designed for human readability. For machine-readable output, please use --format.
+IMAGE   ID             DISK USAGE   CONTENT SIZE   EXTRA
+$ ss -ltnp sport = :3128
+State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+LISTEN 0      0         172.21.0.1:3128      0.0.0.0:*    users:(("aether-server",pid=1104,fd=17))
+-- B's log lines about images or egress --
+-- B still running: yes --
+-- B's default-images record (branch only) --
+$ sh -c ls -l /tmp/cfv1484b-IUyguY/data/scheduler/ 2>&1; cat /tmp/cfv1484b-IUyguY/data/scheduler/default-images 2>&1; echo '(end of record)'
+total 4
+drwx------ 2 ubuntu ubuntu 4096 Dec  4 05:11 browser
+cat: /tmp/cfv1484b-IUyguY/data/scheduler/default-images: No such file or directory
+(end of record)
+-- last lines of B's log --
+aether-server v0.11.0-nightly.11-2-gceae36d37 (ceae36d37) serving SSH on 127.0.0.1:23655 (data dir /tmp/cfv1484b-IUyguY/data)
