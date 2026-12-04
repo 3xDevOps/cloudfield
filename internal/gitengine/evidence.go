@@ -171,7 +171,13 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	}
 	// The staging repo reads base from the workspace repository directly, so
 	// it survives a concurrent checkout removal detaching the run's store.
-	if alternatesErr := writeEvidenceAlternates(staging, store, checkout, repo); alternatesErr != nil {
+	var checkoutObjects string
+	if checkout != "" {
+		if _, checkoutObjects, err = e.checkoutGitFiles(checkout); err != nil {
+			return EvidenceRevision{}, err
+		}
+	}
+	if alternatesErr := writeEvidenceAlternates(staging, store, checkoutObjects, repo); alternatesErr != nil {
 		return EvidenceRevision{}, alternatesErr
 	}
 	commit, err := e.commitEvidence(ctx, staging, tree, base, run, packetID)
@@ -561,14 +567,14 @@ func parseDiffCount(value string) (int, error) {
 // writeEvidenceAlternates points the staging repository at the objects it
 // needs: the run's store (the snapshot tree and its blobs), the workspace
 // repository (the base commit), and the checkout when one is on disk.
-func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) error {
+func writeEvidenceAlternates(staging, store, checkoutObjects, workspaceRepo string) error {
 	objects := filepath.Join(staging, "objects")
 	if err := os.MkdirAll(filepath.Join(objects, "info"), 0o700); err != nil {
 		return fmt.Errorf("gitengine: stage evidence alternates: %w", err)
 	}
 	sources := []string{filepath.Join(store, "objects"), filepath.Join(workspaceRepo, "objects")}
-	if checkout != "" {
-		sources = append(sources, filepath.Join(checkout, ".git", "objects"))
+	if checkoutObjects != "" {
+		sources = append(sources, checkoutObjects)
 	}
 	alternates := []byte(strings.Join(sources, "\n") + "\n")
 	if err := os.WriteFile(filepath.Join(objects, "info", "alternates"), alternates, 0o600); err != nil {
