@@ -1000,7 +1000,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return err
 		}
 		s.mu.Lock()
-		kept := entry.captureRetry.spent() && !entry.captureWaived
+		kept := entry.captureHeld()
 		s.mu.Unlock()
 		if s.cfg.RunContainerTTL < 0 && !kept {
 			return s.expireRetainedLocked(ctx, entry, actor)

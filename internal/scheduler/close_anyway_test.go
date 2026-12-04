@@ -156,3 +156,22 @@ func TestAnAcknowledgedCloseWaitsForHostMemory(t *testing.T) {
 		t.Fatalf("reason %q records the work as not captured before the boot was tried", got.Reason)
 	}
 }
+
+// Disk reclaim leaves the VM of a session closed without its work: its disk
+// may hold the only copy, and only a delete removes it.
+func TestDiskReclaimKeepsAVMClosedWithoutItsWork(t *testing.T) {
+	t.Parallel()
+	e, _, _, run, _, _ := closeAVMThatCannotBoot(t)
+	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("acknowledged close: %v", err)
+	}
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxDisk(e, 100<<30, 1<<30, 79<<30, r)
+	e.sched.reclaimDisk(t.Context(), "")
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("disk reclaim removed the VM of a session closed without its work")
+	}
+}

@@ -844,6 +844,14 @@ func (s *Scheduler) captureWaitingLocked(entry *supervised) bool {
 	return !entry.captureWaived && (entry.captureRetry.spent() || !entry.captureRetry.due(time.Time{}, s.cfg.Now()))
 }
 
+// captureHeld reports that only entry's evidence capture or a delete may
+// remove its sandbox: the capture is still to make, or the sandbox was kept
+// without it, as keepUncaptured keeps one, since its disk may hold the only
+// copy of the work. Caller holds Scheduler.mu.
+func (e *supervised) captureHeld() bool {
+	return e.evidencePending || e.captureRetry.spent() && !e.captureWaived
+}
+
 // evidenceCause is the public cleanup error for cause, which says that a
 // failed evidence capture is no longer retried once it was given up. Caller
 // holds Scheduler.mu.
