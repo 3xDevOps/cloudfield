@@ -441,7 +441,7 @@ func TestFollowSignInAsksAgainOnANewConnectionAfterALostOne(t *testing.T) {
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", lost, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
-	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want || dialed.Load() != 1 {
+	if got, want := out.String(), addedWork; got != want || dialed.Load() != 1 {
 		t.Errorf("stdout = %q after %d new connections, want %q after 1", got, dialed.Load(), want)
 	}
 	if got := string(result.params()); got != `{"agent":"claude","login_id":"lgn-test1"}` {
@@ -537,7 +537,7 @@ func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || dialed.Load() != 1 || opened.Load() != 1 {
+	if out.String() != addedWork || dialed.Load() != 1 || opened.Load() != 1 {
 		t.Errorf("stdout %q after %d opens and %d new connections; want the added login after one of each", out.String(), opened.Load(), dialed.Load())
 	}
 }
