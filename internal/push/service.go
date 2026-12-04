@@ -627,13 +627,9 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 	}
 	// A question follows the agent's own requests and the run's status,
 	// and comes before a finished run's notice.
-	if !held && (n == nil || strings.HasPrefix(n.key, "finished:")) {
-		asked, askErr := s.questionNeed(ctx, run)
-		if askErr != nil {
-			return nil, nil, false, askErr
-		}
-		if asked != nil {
-			n = asked
+	if !held {
+		if n, err = s.asked(ctx, run, n); err != nil {
+			return nil, nil, false, err
 		}
 	}
 	if n == nil {

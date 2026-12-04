@@ -352,6 +352,19 @@ func (s *Service) QuestionSettled(ctx context.Context, q *store.Question) {
 	s.questionChanged(ctx, q)
 }
 
+// SupersedeNeedsInput marks run's open needs-input question superseded: a
+// member's prompt reached the session in its place.
+func (s *Service) SupersedeNeedsInput(ctx context.Context, run domain.RunID) error {
+	superseded, err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, "")
+	if err != nil {
+		return err
+	}
+	for _, q := range superseded {
+		s.questionChanged(ctx, q)
+	}
+	return nil
+}
+
 // questionMail is the reply an answer writes: the cleaned head, then the
 // answer as the person wrote it. CloseQuestion picks its recipient.
 func questionMail(q *store.Question, to, head, shown string) *store.RunMessage {

@@ -348,6 +348,26 @@ func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, kind 
 type runItems struct{ s *Service }
 
 func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, error) {
+	if member, key, _ := strings.Cut(item.Key, "|"); strings.HasPrefix(key, "question:") {
+		if _, held := r.s.runs.InputState(item.RunID); held {
+			return "", ErrNotYet
+		}
+		run, err := r.s.store.GetRun(ctx, item.RunID)
+		if errors.Is(err, store.ErrNotFound) {
+			return "Resolved before the digest was sent", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		asks, err := r.s.stillAsks(ctx, run, strings.TrimPrefix(key, "question:"), domain.MemberID(member))
+		if err != nil {
+			return "", err
+		}
+		if !asks {
+			return "Resolved before the digest was sent", nil
+		}
+		return "", nil
+	}
 	run, n, held, err := r.s.read(ctx, item.RunID)
 	if err != nil {
 		return "", err

@@ -56,6 +56,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	readAt := time.Now()
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return nil, rpcError(err)
@@ -77,7 +78,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	defaultedSince := time.Now().Add(-protocol.AttentionDefaultedFor)
+	defaultedSince := readAt.Add(-protocol.AttentionDefaultedFor)
 	if p.DefaultedSince != "" {
 		if defaultedSince, err = time.Parse(time.RFC3339Nano, p.DefaultedSince); err != nil {
 			return nil, invalidParams("defaulted_since: " + err.Error())
@@ -85,6 +86,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	}
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
+	asked := false
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
@@ -98,6 +100,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		if err != nil {
 			return nil, rpcError(err)
 		}
+		asked = asked || asks != nil
 		for _, run := range runs {
 			if run.ArchivedAt != nil || !reachesRun(actor, run) {
 				continue
@@ -151,7 +154,11 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		}
 		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
-	return protocol.AttentionListResult{Items: items, Defaulted: defaulted}, nil
+	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
+	if asked {
+		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
+	}
+	return result, nil
 }
 
 // endedShownFor bounds how long a session the server ended stays listed

@@ -468,7 +468,7 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	}
 	if len(questions) > 0 {
 		out["questions"] = questions
-		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each with aether_answer and its answer_id.", len(questions))
+		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each as its answer_with says, by its answer_id.", len(questions))
 	}
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]

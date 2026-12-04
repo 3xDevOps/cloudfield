@@ -731,22 +731,36 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 	if perr != nil {
 		return nil, perr
 	}
+	out, run, perr := s.inject(ctx, rooms, member, p)
+	if perr != nil {
+		return nil, perr
+	}
+	if out.Receipt == string(collab.ReceiptSent) {
+		if perr = s.promptAnswersInput(ctx, run); perr != nil {
+			return nil, perr
+		}
+	}
+	return out, nil
+}
+
+// inject posts p as run.inject does, and returns the run it reached.
+func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.MemberID, p protocol.RunInjectParams) (protocol.RunRoomPostResult, *domain.Run, *protocol.Error) {
 	if p.RunID == "" || (p.Message == "" && len(p.Attachments) == 0) || p.IdempotencyKey == "" {
-		return nil, invalidParams("run_id, message or attachments, and idempotency_key are required")
+		return protocol.RunRoomPostResult{}, nil, invalidParams("run_id, message or attachments, and idempotency_key are required")
 	}
 	if len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes {
-		return nil, invalidParams("idempotency_key is too long")
+		return protocol.RunRoomPostResult{}, nil, invalidParams("idempotency_key is too long")
 	}
-	if perr = validateCollaborationAttachments(p.Attachments); perr != nil {
-		return nil, perr
+	if perr := validateCollaborationAttachments(p.Attachments); perr != nil {
+		return protocol.RunRoomPostResult{}, nil, perr
 	}
 	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 	if err != nil {
-		return nil, rpcError(err)
+		return protocol.RunRoomPostResult{}, nil, rpcError(err)
 	}
 	// Woken before the room's delivery admission, which a wake must not hold.
 	if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
-		return nil, rpcError(err)
+		return protocol.RunRoomPostResult{}, nil, rpcError(err)
 	}
 	result, err := rooms.Post(ctx, collab.MessageInput{
 		WorkspaceID:    run.WorkspaceID,
@@ -762,13 +776,13 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 		ControllerGeneration: p.ControlGeneration,
 	})
 	if err != nil {
-		return nil, collaborationRPCError(err)
+		return protocol.RunRoomPostResult{}, nil, collaborationRPCError(err)
 	}
 	out := roomMutationResult(result)
 	marked := []protocol.RoomMessage{out.Message}
 	s.markBehindTurn(marked, time.Now())
 	out.Message = marked[0]
-	return out, nil
+	return out, run, nil
 }
 
 func (s *Server) runClose(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {

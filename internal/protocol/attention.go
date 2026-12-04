@@ -58,6 +58,10 @@ type AttentionListParams struct {
 type AttentionListResult struct {
 	Items     []AttentionItem `json:"items"`
 	Defaulted []AttentionItem `json:"defaulted,omitempty"`
+	// ReadAt is the server time the read began (RFC 3339), set when a
+	// workspace read has the questions setting on: a caller that showed
+	// this result has seen every default up to it.
+	ReadAt string `json:"read_at,omitempty"`
 }
 
 // AttentionDefaultedFor is how far back Defaulted reaches without
@@ -86,9 +90,10 @@ type AttentionItem struct {
 
 // AttentionQuestion is an ask item's question, answered with
 // question.answer by option id or, for a person, in words. State is open,
-// or defaulted for one that took its default while nobody answered: its
-// session is live, so a different answer still reaches it as a late
-// answer. Ended says the session ended; ToParent that an answer then
+// or defaulted for one that took its default while nobody answered.
+// Answers says the caller may answer it now, as question.answer admits
+// them: a defaulted one takes a late answer only while its session is
+// live. Ended says the session ended; ToParent that an answer then
 // reaches its live parent session, as nothing else would read it.
 type AttentionQuestion struct {
 	ID       string            `json:"id"`
@@ -104,6 +109,7 @@ type AttentionQuestion struct {
 	State    string            `json:"state"`
 	Ended    bool              `json:"ended,omitempty"`
 	ToParent bool              `json:"to_parent,omitempty"`
+	Answers  bool              `json:"answers,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with

@@ -76,10 +76,15 @@ func TestSessionKeepsItsPriorityNeedBesideItsQuestions(t *testing.T) {
 		{Kind: protocol.AttentionKindPermission, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Permission requested", Since: "2026-12-04T10:00:00Z",
 			Request: &protocol.AttentionRequest{ID: "req-1", Kind: "permission", Title: "Run npm test", Options: []protocol.AttentionOption{{ID: "allow", Label: "Allow"}}}},
 		{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you", Since: "2026-12-04T11:00:00Z",
-			Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}},
+			Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen, InPerson: true}},
 	}})
 	cs := connectorSession(t, f)
-	_, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	// Each question says how it is answered: an in-person one is not the
+	// connector's to answer with aether_answer.
+	if !strings.Contains(text, "answer each as its answer_with says") || strings.Contains(text, "answer each with aether_answer") {
+		t.Fatalf("aether_get_session summary %q, want it to point at each question's answer_with", text)
+	}
 	needs, _ := out["needs_you"].(map[string]any)
 	questions, _ := out["questions"].([]any)
 	if needs == nil || needs["answer_id"] != "req-1" || len(questions) != 1 || questions[0].(map[string]any)["answer_id"] != "q-1" {

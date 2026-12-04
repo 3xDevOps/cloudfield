@@ -29,9 +29,9 @@ type workspaceAsks struct {
 // workspaceAsks reads, with the questions setting on, the questions
 // member answers in ws, and the defaults their sessions took after since:
 // in one query on idx_questions_open the open ones of the sessions member
-// owns, in one query by session the open ones of the live sessions member
-// controls and does not own, and in one query on idx_questions_defaulted
-// the defaulted ones of the sessions member owns. The sessions not listed
+// owns, in one query by session the open ones and the defaults of the live
+// sessions member controls and does not own, and in one query on
+// idx_questions_defaulted the defaulted ones of the sessions member owns. The sessions not listed
 // are read in one more query. Nothing is read per row.
 func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor permissions.Actor, runs []*domain.Run, since time.Time) (*workspaceAsks, error) {
 	svc := s.cfg.Services.Questions
@@ -55,7 +55,7 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			controlled = append(controlled, run.ID)
 		}
 	}
-	more, err := svc.RunQuestions(ctx, controlled, time.Now())
+	more, err := svc.RunQuestions(ctx, controlled, since)
 	if err != nil {
 		return nil, err
 	}
@@ -103,20 +103,23 @@ func (s *Server) controllerOf(run domain.RunID) domain.MemberID {
 }
 
 // of are run's ask items for the viewer: the open questions they answer,
-// a needs-input one only while run waits on it, and in defaulted those
-// that took their default, live or ended.
+// a needs-input one while run waits on it or after it ended, and in
+// defaulted those that took their default, live or ended. Each says
+// whether question.answer would admit the viewer's answer now.
 func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.AttentionItem) {
 	if a == nil {
 		return nil, nil
 	}
+	ended := run.Status.Terminal()
 	for _, q := range a.byRun[run.ID] {
 		switch {
 		case q.State == protocol.QuestionDefaulted:
-			defaulted = append(defaulted, askItem(run, q, false))
+			defaulted = append(defaulted, askItem(run, q, false, a.answers[run.ID] && !ended))
 		case !a.answers[run.ID]:
-		case q.Source == store.QuestionFromNeedsInput && !waitsOnInput(run):
+		case q.Source == store.QuestionFromNeedsInput && !ended && !waitsOnInput(run):
 		default:
-			open = append(open, askItem(run, q, a.toParent(run, q)))
+			toParent := a.toParent(run, q)
+			open = append(open, askItem(run, q, toParent, !ended || toParent))
 		}
 	}
 	return open, defaulted
@@ -126,10 +129,11 @@ func waitsOnInput(run *domain.Run) bool {
 	return !run.Status.Terminal() && strings.HasPrefix(run.Reason, needsInputPrefix)
 }
 
-// replacesNeedsInput reports whether run's needs-input row is, for the
-// viewer, one of its open needs-input questions, which is listed instead.
+// replacesNeedsInput reports whether run's needs-input row is one of its
+// open needs-input questions, which is listed instead to its recipient
+// alone.
 func (a *workspaceAsks) replacesNeedsInput(run *domain.Run) bool {
-	if a == nil || !a.answers[run.ID] || !waitsOnInput(run) {
+	if a == nil || !waitsOnInput(run) {
 		return false
 	}
 	return slices.ContainsFunc(a.byRun[run.ID], func(q *store.Question) bool {
@@ -148,13 +152,13 @@ func (a *workspaceAsks) toParent(run *domain.Run, q *store.Question) bool {
 	return ok && !parent.Status.Terminal()
 }
 
-func askItem(run *domain.Run, q *store.Question, toParent bool) protocol.AttentionItem {
+func askItem(run *domain.Run, q *store.Question, toParent, answers bool) protocol.AttentionItem {
 	item := protocol.AttentionItem{
 		Kind: protocol.AttentionKindAsk, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(&q.CreatedAt), Reason: askReason(run, q),
 		Question: &protocol.AttentionQuestion{
 			ID: q.ID, Text: q.Text, Source: q.Source, Pick: q.Pick, Reason: q.Reason, Default: q.Default,
-			Urgency: q.Urgency, InPerson: q.InPerson, State: q.State, Ended: run.Status.Terminal(), ToParent: toParent,
+			Urgency: q.Urgency, InPerson: q.InPerson, State: q.State, Ended: run.Status.Terminal(), ToParent: toParent, Answers: answers,
 			Deadline: since(q.Deadline),
 		},
 	}

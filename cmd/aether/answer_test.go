@@ -395,13 +395,19 @@ func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
 	list := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{}, Defaulted: []protocol.AttentionItem{defaulted(false)}}}
 	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnsweredLate}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
+		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", CreatedAt: "2026-11-01T09:00:00Z"}}},
 		protocol.MethodAttentionList:  list,
 		protocol.MethodQuestionAnswer: respond,
 	})
 	var out bytes.Buffer
 	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
 		t.Fatal(err)
+	}
+	// A default taken days ago still takes a late answer, so defaults are
+	// read from the session's start, not the last day's.
+	var asked protocol.AttentionListParams
+	if err := json.Unmarshal(list.params(), &asked); err != nil || asked.DefaultedSince != "2026-11-01T09:00:00Z" {
+		t.Fatalf("attention.list params = %s, %v; want defaulted_since at the session's start", list.params(), err)
 	}
 	if got, want := out.String(), "session r1 question q-1: answered late merge (Merge now)\n"; got != want {
 		t.Fatalf("late answer printed %q, want %q", got, want)

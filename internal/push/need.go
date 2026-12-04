@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,39 +67,69 @@ const loopingDefaults = 2
 
 var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.QuestionUrgencySoon: 1, protocol.QuestionUrgencyFYI: 2}
 
-// questionNeed is the need of run's most urgent open question, the oldest
-// of those, for its recipient as question.answer admits them: the member
-// in control of run while one is, else its owner, with Steer on it. It
-// holds while run's workspace has the questions setting on. A needs-input
-// report's question is the run's status need already. An fyi question
-// goes to the digest, and so does any question of a run whose questions
-// took their default loopingDefaults times in the last hour.
-func (s *Service) questionNeed(ctx context.Context, run *domain.Run) (*need, error) {
-	ws, err := s.store.GetWorkspace(ctx, run.WorkspaceID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
+// asked is what run's questions make of its need n, while run's workspace
+// has the questions setting on. A needs-input status whose report filed
+// a question that is still open goes to that question's recipient, and to
+// nobody when no member may answer it. With no other need, or a finished
+// run's notice, the run's most urgent open question, the oldest of those,
+// is its recipient's need. An fyi question goes to the digest, and so does
+// any question of a run whose questions took their default
+// loopingDefaults times in the last hour.
+func (s *Service) asked(ctx context.Context, run *domain.Run, n *need) (*need, error) {
+	inputStatus := n != nil && strings.HasPrefix(n.key, "status:") && strings.HasPrefix(run.Reason, needsInputPrefix)
+	if n != nil && !inputStatus && !strings.HasPrefix(n.key, "finished:") {
+		return n, nil
 	}
-	if err != nil || !ws.Questions {
-		return nil, err
+	recipient, on, err := s.questionRecipient(ctx, run)
+	if err != nil || !on {
+		return n, err
 	}
 	asked, err := s.store.RunQuestions(ctx, []domain.RunID{run.ID}, s.now().Add(-time.Hour))
 	if err != nil {
 		return nil, err
 	}
-	defaulted := 0
+	defaulted, input := 0, false
 	var first *store.Question
 	for _, q := range asked {
 		switch {
 		case q.State == protocol.QuestionDefaulted:
 			defaulted++
-		case q.Source != store.QuestionFromNeedsInput && (first == nil || questionRank[q.Urgency] < questionRank[first.Urgency]):
+		case q.Source == store.QuestionFromNeedsInput:
+			input = true
+		case first == nil || questionRank[q.Urgency] < questionRank[first.Urgency]:
 			first = q
 		}
 	}
-	if first == nil {
-		return nil, nil
+	if inputStatus {
+		if !input {
+			return n, nil
+		}
+		if recipient == "" {
+			return nil, nil
+		}
+		n.member = recipient
+		return n, nil
 	}
-	recipient := run.MemberID
+	if first == nil || recipient == "" {
+		return n, nil
+	}
+	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
+		member: recipient, url: QuestionLink(first.ID), digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults}, nil
+}
+
+// questionRecipient is the member run's questions go to as question.answer
+// admits them: the member in control of run while one is, else its owner,
+// with Steer on it; empty when that member may not answer. on is false
+// while run's workspace has the questions setting off.
+func (s *Service) questionRecipient(ctx context.Context, run *domain.Run) (recipient domain.MemberID, on bool, err error) {
+	ws, err := s.store.GetWorkspace(ctx, run.WorkspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil || !ws.Questions {
+		return "", false, err
+	}
+	recipient = run.MemberID
 	if s.control != nil {
 		if holder, held := s.control.Status(string(run.ID)); held {
 			recipient = holder.MemberID
@@ -106,17 +137,31 @@ func (s *Service) questionNeed(ctx context.Context, run *domain.Run) (*need, err
 	}
 	m, err := s.store.GetMember(ctx, recipient)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
+		return "", true, nil
 	}
 	if err != nil {
-		return nil, err
+		return "", true, err
 	}
 	target := permissions.Target{Workspace: run.WorkspaceID, Extra: run.ExtraWorkspaces(), Owner: run.MemberID, Protected: run.Protected, SteerOthers: ws.SteerOthers}
 	if permissions.Check(permissions.Steer, permissions.ActorOf(m), target) != nil {
-		return nil, nil
+		return "", true, nil
 	}
-	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
-		member: recipient, url: QuestionLink(first.ID), digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults}, nil
+	return recipient, true, nil
+}
+
+// stillAsks reports whether question id of run is open and still member's
+// to answer: a queued question notification holds on that, not on being
+// the run's foremost need.
+func (s *Service) stillAsks(ctx context.Context, run *domain.Run, id string, member domain.MemberID) (bool, error) {
+	recipient, on, err := s.questionRecipient(ctx, run)
+	if err != nil || !on || recipient != member {
+		return false, err
+	}
+	asked, err := s.store.RunQuestions(ctx, []domain.RunID{run.ID}, s.now())
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(asked, func(q *store.Question) bool { return q.ID == id && q.State == protocol.QuestionOpen }), nil
 }
 
 // QuestionLink is the dashboard path that opens Needs you at question id.

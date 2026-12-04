@@ -162,3 +162,48 @@ func TestQuestionPushGoesToItsRecipient(t *testing.T) {
 	h.ask(h.run(viewer, "Read only", domain.LaunchACP), "k2", protocol.QuestionUrgencyBlocking)
 	vics.expectNone(t, testQuiet)
 }
+
+// A needs-input report whose question is open waits on that question's
+// recipient: while a teammate controls the run, its status pushes to them
+// and not to the owner.
+func TestNeedsInputPushGoesToTheQuestionsRecipient(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	adas, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Pick a region", domain.LaunchACP)
+	h.take(run, h.bob)
+	q := &store.Question{RunID: run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:1", Text: "which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := h.db.CreateQuestion(h.ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: which region?")
+	bobs.expect(t, notification{Title: "Pick a region", Body: "which region?", Run: string(run.ID)})
+	adas.expectNone(t, testQuiet)
+}
+
+// A queued question notification holds while its question is open and
+// its member's to answer, though a more urgent question of the same run
+// is pushed meanwhile.
+func TestQueuedQuestionStaysBesideAMoreUrgentOne(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Ship it", domain.LaunchACP)
+	fyi := h.ask(run, "k1", protocol.QuestionUrgencyFYI)
+	h.eventuallyQueued(h.ada, 1)
+	h.ask(run, "k2", protocol.QuestionUrgencyBlocking)
+	item := h.digestItems(h.ada)[0]
+	if why, err := (runItems{h.svc}).Stale(h.ctx, item); err != nil || why != "" {
+		t.Fatalf("fyi beside a blocking question: stale %q, %v; want it kept", why, err)
+	}
+	h.closeQuestion(run, fyi, protocol.QuestionAnswered)
+	if why, err := (runItems{h.svc}).Stale(h.ctx, item); err != nil || why == "" {
+		t.Fatalf("answered fyi: stale %q, %v; want it dropped", why, err)
+	}
+}
