@@ -262,22 +262,27 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	}
 }
 
-// A wake that failed once it started the container logs its steps with its
-// error, as one that succeeds does, and each counts the wakes tried since
-// the session fell asleep, so a wake that keeps failing shows.
-func TestAWakeLogsItsStepsAndAttemptAlsoWhenItFails(t *testing.T) {
-	e, _ := newSleepEnv(t)
+// A wake logs its steps, then each part of taking up the saved VM's agent
+// again. One that failed once it started the VM logs its steps with its
+// error too, and each counts the wakes tried since the session fell
+// asleep, so a wake that keeps failing shows.
+func TestAWakeLogsItsStepsAndPartsAlsoWhenItFails(t *testing.T) {
+	e, _, sr := newSaveEnv(t, false)
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.sleepRun(t, run.ID)
 	logs := captureLog(t)
-	e.rt.startErr = errors.New("no space left on device")
+	sr.saveMu.Lock()
+	sr.restoreErr = errors.New("restore: monitor exited")
+	sr.saveMu.Unlock()
 	for range 2 {
 		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
 			t.Fatal("the wake did not fail")
 		}
 	}
-	e.rt.startErr = nil
+	sr.saveMu.Lock()
+	sr.restoreErr = nil
+	sr.saveMu.Unlock()
 	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
 		t.Fatalf("the wake after the failures: %v", err)
 	}
@@ -285,11 +290,22 @@ func TestAWakeLogsItsStepsAndAttemptAlsoWhenItFails(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("three wakes logged %d steps lines: %q", len(lines), lines)
 	}
-	for i, line := range lines {
-		failed := i < 2
-		if !strings.Contains(line, fmt.Sprintf(" attempt=%d ", i+1)) || strings.Contains(line, "no space left on device") != failed || !strings.Contains(line, " admission_ms=") {
-			t.Errorf("wake %d (failed %v) logged %q", i+1, failed, line)
+	for i, line := range lines[:2] {
+		if !strings.Contains(line, fmt.Sprintf(" attempt=%d ", i+1)) || !strings.Contains(line, "monitor exited") {
+			t.Errorf("failed wake %d logged %q", i+1, line)
 		}
+	}
+	at := 0
+	for _, want := range []string{" attempt=3 ", " admission_ms=", " reattach_ms=", " vm_resume_ms=", " attach_ms=", " agent_prep_ms=",
+		" keeper_recover_ms=", " bridge_ms=", " adopt_ms=", " diff_watch_ms=", " terminals_ms=", " terminals=0"} {
+		i := strings.Index(lines[2][at:], want)
+		if i < 0 {
+			t.Fatalf("the wake logged %q, which lacks %q after what comes before it", lines[2], want)
+		}
+		at += i
+	}
+	if strings.Contains(lines[2], " error=") {
+		t.Errorf("the wake that succeeded logged an error: %q", lines[2])
 	}
 }
 
