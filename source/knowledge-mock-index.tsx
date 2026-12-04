@@ -95,10 +95,10 @@ function Overview({ go }: { go: () => void }) {
           They run rule set v12; the current one is v13. {ruleSetNote}
         </Callout>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {card('Preferences and decisions (yours)', '6 standing preferences · 2 items on your Keep or Remove list', 'Open Keep or Remove', true)}
           {card('Rules', '14 active · 2 proposed', 'Open Rules')}
           {card('Review', '5 proposals waiting', 'Open Review')}
           {card('Stale', '5 items cite code that changed (4 notes, 1 lesson)', 'Show', true)}
-          {card('Preferences and decisions (yours)', '6 standing preferences · 2 items on your Keep or Remove list', 'Open Keep or Remove', true)}
         </div>
         <p className="text-ui-sm text-muted">Delivery: median 2.1 KB per session, 0 overflow.</p>
       </div>
@@ -216,6 +216,7 @@ function Pref({ words, where, scope, uses, chip, listed, switchOn, note, buttons
           <span>Listed because: {listed}</span>
           <Button size="sm" variant="secondary">Keep</Button>
           <Button size="sm" variant="secondary">Remove</Button>
+          <span className="text-muted">Remove stops applying it</span>
         </div>
       )}
       <Actions>
@@ -252,9 +253,9 @@ function Preferences() {
           </ul>
         </Callout>
       </div>
-      <Pref words="Keep pull requests under 400 lines" where="said in run-fix-reattach, 28 Nov (recorded by the agent)" uses="applied 14 times, last 4 Dec · overruled 1" chip={<Badge tone="done">Standing</Badge>} switchOn buttons={std} />
+      <Pref words="Keep pull requests under 400 lines" where="said in run-fix-reattach, 28 Nov · made standing by you, 28 Nov" uses="applied 14 times, last 4 Dec · overruled 1" chip={<Badge tone="done">Standing</Badge>} switchOn buttons={std} />
       <Pref words="Do not touch generated files" where="said to the Assistant, 1 Dec" uses="applied 0 times · overruled 0" note="from the Assistant; not in your sessions until you turn it on" chip={<Badge tone="done">Standing</Badge>} switchOn={false} buttons={std} />
-      <Pref words="Squash fixup commits before pushing" where="said in run-docs-links, 12 Nov" uses="applied 5 times, last 3 Dec in run-docs-links · overruled 2" listed="overruled twice since it was made standing" chip={<Badge tone="needs-you">On your Keep or Remove list</Badge>} switchOn buttons={std} />
+      <Pref words="Squash fixup commits before pushing" where="said in run-docs-links, 12 Nov" uses="applied 5 times, last 3 Dec in run-docs-links · overruled 2" listed="overruled twice since it was made standing" chip={<Badge tone="needs-you">On your Keep or Remove list</Badge>} switchOn buttons={<><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="ghost">Forget</Button></>} />
       <Pref words="Rebase on main before opening a pull request" where="said in run-lint-sweep, 9 Nov" uses="stopped by you, 2 Dec · applied 9 times · overruled 0" chip={<Badge tone="closed">Stopped</Badge>} switchOn stopped buttons={<><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="secondary">Turn back on</Button><Button size="sm" variant="ghost">Forget</Button></>} />
       <Pref words="Use the staging database" where="said by Dana in run-fix-reattach, 4 Dec" scope="run-fix-reattach only" uses="applied 2 times" chip={<Badge tone="neutral">This session only</Badge>} buttons={session} />
       <Pref words="Run the integration suite with -count=1" where="speaker unknown (recorded by the agent) in run-fix-reattach, 4 Dec" scope="run-fix-reattach only" uses="applied 1 time" note="Make standing makes you its speaker" chip={<Badge tone="neutral">This session only</Badge>} buttons={session} />
@@ -339,21 +340,49 @@ function Lessons() {
   )
 }
 
+const decisionRoles = 'Only the decider or an admin of its scope can withdraw a decision; anyone else can stop it in their own sessions.'
+
+function DecisionsOther() {
+  return (
+    <>
+      <Pills value="All" items={[['All', '7'], ['Current', '4'], ['Recorded', '1'], ['Expired', '1'], ['Superseded', '1']]} />
+      <Note>{decisionRoles}</Note>
+      <Item title="May a session mark a draft pull request ready after two clean review rounds?">
+        <p className="text-ui">Yes.</p>
+        <Meta><Badge tone="working">Assistant</Badge><span>decided for Dana under grant <Link>review gates</Link>, 1 Dec</span><Dot /><Scope>repo acme/api</Scope><Dot /><span>no expiry</span></Meta>
+        <Actions><Button size="sm" variant="secondary">Stop in my sessions</Button><span className="text-ui-sm text-muted">stops it only in sessions you own; Dana or an admin of repo acme/api can withdraw it for everyone</span></Actions>
+      </Item>
+      <Item title="May a lead run a fourth review round?" dim>
+        <p className="text-ui">Yes, without asking, when the change is scoped to one security fix.</p>
+        <Meta><span>decided by Dana, 3 Dec</span><Dot /><Scope>workspace api</Scope><Dot /><span>expires 31 Dec</span></Meta>
+        <Meta className="text-state-needs-you"><span>stopped in your sessions, 4 Dec</span></Meta>
+        <Actions><Button size="sm" variant="secondary">Undo</Button></Actions>
+      </Item>
+      <Item title="Which branch do hotfixes start from?" dim>
+        <p className="text-ui text-muted">release/1.4</p>
+        <Meta><Badge tone="closed">Superseded</Badge><span>decided by Dana, 20 Nov · replaced 1 Dec by <Link>release/1.5</Link> (Dana)</span></Meta>
+        <Actions><Button variant="link" size="sm" className="text-ui-sm" hint="kn-5hb2d8m4ve → kn-9wk3t7c2pa">Show chain</Button></Actions>
+      </Item>
+      <div className="flex items-center justify-between px-4 py-2"><span className="text-ui-sm text-muted">Showing 3 of 7</span><Button size="sm" variant="secondary">Show all 7</Button></div>
+    </>
+  )
+}
+
 function Decisions() {
   return (
     <>
       <Pills value="All" items={[['All', '7'], ['Current', '4'], ['Recorded', '1'], ['Expired', '1'], ['Superseded', '1']]} />
-      <Note>Renew, Supersede and Withdraw are for the decider and admins of the decision's scope. Anyone else sees <span className="text-text">Stop in my sessions</span>, which stops it in their own sessions only, and <span className="text-text">Undo</span> on one they stopped.</Note>
+      <Note>{decisionRoles}</Note>
       <Item title="May a lead run a fourth review round?">
         <p className="text-ui">Yes, without asking, when the change is scoped to one security fix.</p>
         <Meta><span>decided by Dana, 3 Dec</span><Dot /><Scope>workspace api</Scope><Dot /><span>expires 31 Dec</span></Meta>
         <Meta><span>stopped in their own sessions by Sam, 4 Dec</span></Meta>
-        <Actions><Button size="sm" variant="secondary">Renew</Button><Button size="sm" variant="secondary">Supersede</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
+        <Actions><Button size="sm" variant="secondary">Supersede</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
       </Item>
       <Item title="May a session mark a draft pull request ready after two clean review rounds?">
         <p className="text-ui">Yes.</p>
         <Meta><Badge tone="working">Assistant</Badge><span>decided for Dana under grant <Link>review gates</Link>, 1 Dec</span><Dot /><Scope>repo acme/api</Scope><Dot /><span>no expiry</span></Meta>
-        <Actions><Button size="sm" variant="secondary">Renew</Button><Button size="sm" variant="secondary">Supersede</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
+        <Actions><Button size="sm" variant="secondary">Supersede</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
       </Item>
       <Item title="May acme/api#1210 merge with one approval?">
         <p className="text-ui">Yes.</p>
@@ -392,16 +421,27 @@ function Proposal({ type, tone, title, scope, text, reason, from }: { type: stri
   )
 }
 
-function Listed({ type, words, why, last, keep, remove }: { type: string; words: string; why: string; last: string; keep: string; remove: string }) {
+function Listed({ type, words, why, last, by, keep, remove, effect }: { type: string; words: string; why: string; last: string; by?: ReactNode; keep: string; remove: string; effect?: string }) {
   return (
     <Item title={type === 'Preference' ? `"${words}"` : words}>
-      <Meta><Badge tone="needs-you">Keep or Remove</Badge><Badge>{type}</Badge><span>{last}</span></Meta>
+      <Meta><Badge tone="needs-you">Keep or Remove</Badge><Badge>{type}</Badge>{by}<span>{last}</span></Meta>
       <p className="text-ui-sm text-state-needs-you">Listed because: {why}</p>
       <Actions>
         <Button size="sm" variant="secondary">{keep}</Button>
         <Button size="sm" variant="secondary">{remove}</Button>
+        {effect && <span className="text-ui-sm text-muted">{effect}</span>}
       </Actions>
     </Item>
+  )
+}
+
+function ReviewOther() {
+  return (
+    <>
+      <Pills value="Keep or Remove" items={[['All', '7'], ['Keep or Remove', '2'], ['Rules', '2'], ['Decisions', '2'], ['Promotions', '1']]} />
+      <Listed type="Preference" words="Prefer table-driven tests" why="not used or confirmed in 30 days" last="last applied in run-ci-flake, 1 Nov" keep="Keep" remove="Remove" effect="Remove stops applying it" />
+      <Listed type="Decision" words="May a session mark a draft pull request ready after two clean review rounds? Yes." why="you overruled its answer twice" by={<><span>decided by the Assistant for Dana</span><Scope>repo acme/api</Scope></>} last="last applied in run-vet-pass, 3 Dec" keep="Keep" remove="Stop in my sessions" effect="stops it only in sessions you own" />
+    </>
   )
 }
 
@@ -409,8 +449,8 @@ function Review() {
   return (
     <>
       <Pills value="All" items={[['All', '7'], ['Keep or Remove', '2'], ['Rules', '2'], ['Decisions', '2'], ['Promotions', '1']]} />
-      <Listed type="Preference" words="Squash fixup commits before pushing" why="overruled twice since it was made standing" last="last applied in run-docs-links, 3 Dec" keep="Keep" remove="Remove" />
-      <Listed type="Decision" words="May a session rerun a failed CI job once without asking? Yes." why="not used or confirmed in 30 days" last="last applied in run-ci-flake, 2 Nov" keep="Renew" remove="Withdraw" />
+      <Listed type="Preference" words="Squash fixup commits before pushing" why="overruled twice since it was made standing" last="last applied in run-docs-links, 3 Dec" keep="Keep" remove="Remove" effect="Remove stops applying it" />
+      <Listed type="Decision" words="May a session rerun a failed CI job once without asking? Yes." why="not used or confirmed in 30 days" by={<><span>decided by Dana</span><Scope>repo acme/api</Scope></>} last="last applied in run-ci-flake, 2 Nov" keep="Renew" remove="Withdraw" effect="Withdraw ends it for everyone" />
       <Proposal type="Rule" tone="needs-you" scope="repo acme/api" title={<>Run <Code>go test -race</Code> on touched packages before marking a pull request ready</>} text="Before marking a pull request ready, run go test -race on every package the diff touches and paste the result in the pull request." reason="two flaky data races reached main last week" from="proposed by session run-docs-sweep (agent, claude-opus), 4 Dec" />
       <Proposal type="Rule" tone="needs-you" scope="workspace api" title="Pin base images by digest in every Dockerfile" text="A Dockerfile in this workspace names its base image by digest, not by tag." reason="a tag moved and broke a build" from="proposed by session run-api-lint (agent, claude-sonnet), 3 Dec" />
       <Proposal type="Decision" tone="review" scope="repo acme/api" title="Which merge style do release branches use?" text="Squash." reason="Alex answered this in run-docs-sweep and said it applies to every release branch" from="candidate from Alex's answer, 3 Dec" />
@@ -479,8 +519,8 @@ function Sessions() {
   )
 }
 
-function Context({ outdated }: { outdated?: boolean }) {
-  const line = (title: ReactNode, why: ReactNode, source: string, controls?: ReactNode, lift?: boolean) => (
+function Context({ outdated, other }: { outdated?: boolean; other?: boolean }) {
+  const line = (title: ReactNode, why: ReactNode, source: string, controls?: ReactNode, lift?: boolean, grid?: boolean) => (
     <li className="flex min-w-0 flex-col gap-0.5 py-1.5">
       <span className="min-w-0 break-words text-ui">{title}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-muted">
@@ -488,14 +528,13 @@ function Context({ outdated }: { outdated?: boolean }) {
         <span>why: {why}</span>
         {lift && <Button size="sm" variant="secondary" className="ml-auto">Lift hold</Button>}
       </span>
-      {controls && <CardControls className="flex-wrap items-center gap-2">{controls}</CardControls>}
+      {controls && <CardControls className={cn('flex-wrap items-center gap-2', grid && 'max-sm:grid max-sm:grid-cols-2')}>{controls}</CardControls>}
     </li>
   )
   const stop = <Button size="sm" variant="secondary">Stop applying this</Button>
   const pref = <>{stop}<Button size="sm" variant="secondary">Change</Button><Button size="sm" variant="ghost">Forget</Button></>
   const sessionPref = <><Button size="sm" variant="secondary">Make standing</Button>{pref}</>
-  const decision = outdated ? undefined : <>{stop}<span className="text-ui-sm text-muted">withdraws it for everyone</span></>
-  const withdrawer = (scope: string) => (outdated ? `; Dana or an admin of ${scope} can withdraw it` : '')
+  const decision = <>{stop}<span className="text-ui-sm text-muted">withdraws it for everyone</span></>
   const listed = <span className="text-state-needs-you">on your Keep or Remove list: overruled twice</span>
   const group = (name: string, n: number, children: ReactNode) => (
     <div className="flex flex-col">
@@ -504,6 +543,26 @@ function Context({ outdated }: { outdated?: boolean }) {
     </div>
   )
   const rule = (t: ReactNode) => <Button variant="link" size="sm" className="h-auto whitespace-normal text-left text-ui text-text">{t}</Button>
+  if (other) {
+    return (
+      <>
+        <p className="text-ui">Rule set v13 · delivered at launch, updated 14:02, acknowledged 14:01 <Badge tone="done" className="ml-1">current</Badge></p>
+        <p className="text-ui-sm text-muted">{ruleSetNote}</p>
+        {group('Directives', 1, line(<>HOLD merges to main <span className="text-muted">· expires in 5h</span></>, 'workspace api', 'Directive, Dana', false, true))}
+        {group('Rules', 3, <>
+          {line(rule('Scheduler changes need a test that restarts the server'), 'path internal/scheduler/** matched a changed file', 'Rule v3 · Dana')}
+          {line(rule(<>Run <Code>make lint</Code> before every commit</>), 'always on for workspace api', 'Rule v1 · Dana')}
+          {line(rule('Commit messages follow Conventional Commits'), 'always on for repo acme/api', 'Rule v2 · Dana')}
+        </>)}
+        {group('Decisions', 1, line(
+          'A draft pull request may be marked ready after two clean review rounds',
+          'always on for repo acme/api',
+          'Decision · Assistant for Dana',
+          <><Button size="sm" variant="secondary">Stop in my sessions</Button><span className="text-ui-sm text-muted">stops it only in sessions you own; Dana or an admin of repo acme/api can withdraw it for everyone</span></>,
+        ))}
+        {group('Preferences', 1, line('Prefer table-driven tests', 'always on for this workspace', 'standing, Sam', pref))}      </>
+    )
+  }
   return (
     <>
       {outdated ? (
@@ -533,8 +592,8 @@ function Context({ outdated }: { outdated?: boolean }) {
         {line(rule('Commit messages follow Conventional Commits'), 'always on for repo acme/api', 'Rule v2 · Dana')}
       </>)}
       {group('Decisions', 2, <>
-        {line('A lead may run a fourth review round when the change is one security fix', `the task mentions a review round${withdrawer('workspace api')}`, 'Decision · Dana', decision)}
-        {line('A draft pull request may be marked ready after two clean review rounds', `always on for repo acme/api${withdrawer('repo acme/api')}`, 'Decision · Assistant for Dana', decision)}
+        {line('A lead may run a fourth review round when the change is one security fix', `the task mentions a review round`, 'Decision · you', decision)}
+        {line('A draft pull request may be marked ready after two clean review rounds', `always on for repo acme/api`, 'Decision · Assistant for you', decision)}
       </>)}
       {group('Preferences', outdated ? 2 : 5, outdated ? <>
         {line(<>Open one pull request per package <span className="text-muted">· changed since this was applied</span></>, 'always on for this workspace', 'standing, Alex')}
@@ -542,9 +601,9 @@ function Context({ outdated }: { outdated?: boolean }) {
       </> : <>
         {line('Keep pull requests under 400 lines', 'always on for this workspace', 'standing, Dana', pref)}
         {line('Squash fixup commits before pushing', <>always on for this workspace; {listed}</>, 'standing, Dana', pref)}
-        {line(<>Use <Code>bun</Code>, not <Code>npm</Code></>, 'Dana said it in this session', 'this session, said by Dana', sessionPref)}
-        {line('Use the staging database', 'Dana said it in this session', 'this session, said by Dana', sessionPref)}
-        {line(<>Run the integration suite with <Code>-count=1</Code></>, 'recorded by the agent from terminal input', 'this session, speaker unknown', sessionPref)}
+        {line(<>Use <Code>bun</Code>, not <Code>npm</Code></>, 'Dana said it in this session', 'this session, said by Dana', sessionPref, false, true)}
+        {line('Use the staging database', 'Dana said it in this session', 'this session, said by Dana', sessionPref, false, true)}
+        {line(<>Run the integration suite with <Code>-count=1</Code></>, 'recorded by the agent from terminal input', 'this session, speaker unknown', sessionPref, false, true)}
       </>)}
       <p className="text-ui-sm text-muted">Held back 1: "The retry helper hid a failed push" (cited file deleted).</p>
       {!outdated && <p className="text-ui-sm text-muted">Changed files not fully known; path rules may arrive late.</p>}
@@ -552,13 +611,13 @@ function Context({ outdated }: { outdated?: boolean }) {
   )
 }
 
-function Facts({ outdated }: { outdated?: boolean }) {
+function Facts({ outdated, other }: { outdated?: boolean; other?: boolean }) {
   const row = (k: string, v: string) => (
     <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5"><dt className="text-muted">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>
   )
   return (
     <dl className="flex flex-col text-ui">
-      {row('Owner', outdated ? 'Alex' : 'Dana')}{row('Agent', 'claude · opus')}{row('Branch', outdated ? 'cloudfield/run-docs-sweep' : 'cloudfield/run-fix-reattach')}
+      {row('Owner', other ? 'Sam' : outdated ? 'Alex' : 'Dana')}{row('Agent', 'claude · opus')}{row('Branch', `cloudfield/${other ? 'run-vet-pass' : outdated ? 'run-docs-sweep' : 'run-fix-reattach'}`)}
     </dl>
   )
 }
@@ -585,13 +644,13 @@ function RunBackdrop({ id }: { id: string }) {
   )
 }
 
-function RunContext({ outdated }: { outdated?: boolean }) {
+function RunContext({ outdated, other }: { outdated?: boolean; other?: boolean }) {
   const mobile = useIsMobile()
-  const id = outdated ? 'run-docs-sweep' : 'run-fix-reattach'
+  const id = other ? 'run-vet-pass' : outdated ? 'run-docs-sweep' : 'run-fix-reattach'
   const body = (inset: boolean) => (
     <>
-      <DetailsSection title="Context" inset={inset}><Context outdated={outdated} /></DetailsSection>
-      <DetailsSection title="Details" inset={inset}><Facts outdated={outdated} /></DetailsSection>
+      <DetailsSection title="Context" inset={inset}><Context outdated={outdated} other={other} /></DetailsSection>
+      <DetailsSection title="Details" inset={inset}><Facts outdated={outdated} other={other} /></DetailsSection>
     </>
   )
   if (mobile) {
@@ -628,7 +687,9 @@ const screens: Record<string, { tab: string; view: (open: () => void, go: () => 
   '05': { tab: 'Knowledge', view: () => <Knowledge /> },
   '06': { tab: 'Lessons', view: () => <Lessons /> },
   '07': { tab: 'Decisions', view: () => <Decisions /> },
+  '07b': { tab: 'Decisions', view: () => <DecisionsOther /> },
   '08': { tab: 'Review', view: () => <Review /> },
+  '08b': { tab: 'Review', view: () => <ReviewOther /> },
   '10': { tab: 'Sessions', view: () => <Sessions /> },
 }
 
@@ -645,8 +706,8 @@ function KnowledgeMock() {
       <SelectContent><SelectItem value="api">api</SelectItem></SelectContent>
     </Select>
   )
-  if (screen === '09' || screen === '09b') {
-    return <div className="flex min-h-0 flex-1 flex-col"><RunContext outdated={screen === '09b'} /></div>
+  if (screen === '09' || screen === '09b' || screen === '09d') {
+    return <div className="flex min-h-0 flex-1 flex-col"><RunContext outdated={screen === '09b'} other={screen === '09d'} /></div>
   }
   const spec = screens[screen] ?? screens['01']
   return (

@@ -2,7 +2,7 @@ import { chromium } from '@playwright/test'
 
 const base = 'http://127.0.0.1:3100'
 const out = '/tmp/kl/shots'
-const names = ['01-overview', '02-rules', '03-rule-detail', '04-preferences', '05-knowledge', '06-lessons', '07-decisions', '08-review', '09-run-context', '09b-run-context-outdated', '09c-run-context-bottom', '10-fleet']
+const names = ['01-overview', '02-rules', '03-rule-detail', '04-preferences', '05-knowledge', '06-lessons', '07-decisions', '07b-decisions-other', '08-review', '08b-review-other', '09-run-context', '09b-run-context-outdated', '09c-run-context-bottom', '09d-run-context-other', '10-fleet']
 const only = process.argv[2]
 const probe = process.argv[3] === 'probe'
 
@@ -39,7 +39,7 @@ async function shoot(browser, name, kind) {
     if (!seen.has(m)) { seen.add(m); if (probe) console.log('rpc', m) }
     const j = {
       capabilities: { gateway: 'cloudfield', methods, ws: ['events'], local: [] },
-      'server.info': info,
+      'server.info': name.endsWith('-other') ? { ...info, member: sam } : info,
       'member.list': { members: [alice, alex, sam] },
       'workspace.list': { workspaces: [ws] },
       'run.list': { runs },
