@@ -4,8 +4,8 @@ Your home is a directory on the server that Cloudfield mounts read-write as
 `$HOME` in your environment (see [environments.md](environments.md)) and in
 every session you launch, including sessions on another member's shared agent
 account. Agent installs, logins, GitHub credentials and agent configuration live
-here. This guide covers what survives, how to set up an agent and GitHub, and
-how to edit files in the home.
+here. This guide covers what survives, how to set up an agent and GitHub, how
+to edit files in the home, and how to see who holds a lock on one.
 
 A share of your agent account exposes only that agent's login to the
 recipient's sessions and, when they have no installation of that agent, your
@@ -329,4 +329,57 @@ to <branch>** (one commit, not pushed) and needs permission to push. Saving a
 live session's file edits its uncommitted checkout and needs permission to steer the
 session
 ([local-gateway.md](local-gateway.md#files-and-member-configuration)).
+
+## Who holds a lock on a home file
+
+Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
+database or a `*.lock` file. Every session that mounts your home shares them,
+so an agent can wait on a lock another session holds. `cloudfield home locks
+<path>` lists the locks on one regular file, the path relative to your home,
+and who holds each:
+
+```console
+$ cloudfield home locks .claude/history.db
+KIND   MODE   RANGE          HOLDER                        SESSION     STATE
+fcntl  write  bytes 0-9      your session "Fix the login"  run-abc123  running
+flock  write  whole file     Bob's session                 run-def456  paused
+flock  read   whole file     your Environment terminal                 running
+fcntl  read   bytes 124-124  unknown holder
+$ cloudfield home locks notes.txt
+no lock on notes.txt
+```
+
+- `RANGE` is the locked bytes; a `flock` always covers the whole file.
+- A session is named only when it is yours, mounts your home, or runs on your
+  agent account: your own by its title (none for a session without one),
+  another member's by that member's name. `STATE` is a closed session's final
+  status, even while its sandbox still runs; otherwise `paused` or the
+  session's status. Your Environment terminal's is `running`.
+- `unknown holder` is a lock the server cannot name, with only its kind, mode
+  and range: another member's Environment terminal, a session not related to
+  you, a process outside every session, a `flock` whose taker has exited, or
+  an OFD lock (`F_OFD_SETLK`) a container session holds.
+- `no lock` means none was seen. The kernel does not list locks as one
+  snapshot, so a lock held throughout can be missed: ask again.
+- A session in a virtual machine holds its locks only inside its VM, and so
+  does the Environment terminal on a server whose sessions run in VMs: none
+  of their locks is listed until VMs take host locks
+  ([vm-guest.md](vm-guest.md#the-file-service)).
+
+The server's refusals are printed as they are, for example:
+
+```text
+cloudfield: rpc error -32001: "../x" is not a path inside the home
+cloudfield: rpc error -32001: .claude/history.db is on Btrfs: locks cannot be told apart on this file system
+cloudfield: rpc error -32001: home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>
+cloudfield: rpc error -32603: could not read the host's locks; the server log has the cause
+```
+
+A file on another mount than the home, or on Btrfs or overlayfs, is refused.
+A host kernel older than Linux 5.14 cannot name lock holders
+([install.md](install.md#server-prerequisites)). The last line needs an
+admin, who reads the cause in the server log.
+[local-gateway.md](local-gateway.md#files-and-member-configuration) documents
+the `home.locks` method behind the command. When a lock does not come free,
+see [failure-handling.md](failure-handling.md#a-lock-in-your-home-does-not-come-free).
 
