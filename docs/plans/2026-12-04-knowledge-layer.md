@@ -1423,7 +1423,7 @@ Residual risks:
 The mocks below are dark-mode screenshots at desktop (1440×900) and phone
 (390×844) width. They are built from the dashboard's own components with
 test data. They are pictures, not product code. They live on the branch
-`assets/knowledge-layer-mocks`, linked by commit in the pull request.
+`assets/knowledge-layer-mocks` at commit 8f604cd, with the throwaway page and the script that rendered them.
 
 ### The Knowledge page
 
@@ -1476,7 +1476,18 @@ On a phone, the same section sits in the Details bottom sheet.
 
 | Screen | Desktop | Phone |
 | --- | --- | --- |
-SHOTS_TABLE
+| Overview | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/01-overview-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/01-overview-phone.png) |
+| Rules, with a hold and a proposal | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/02-rules-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/02-rules-phone.png) |
+| Rule detail and outdated sessions | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/03-rule-detail-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/03-rule-detail-phone.png) |
+| Preferences (yours) | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/04-preferences-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/04-preferences-phone.png) |
+| Knowledge | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/05-knowledge-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/05-knowledge-phone.png) |
+| Lessons | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/06-lessons-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/06-lessons-phone.png) |
+| Decisions | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/07-decisions-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/07-decisions-phone.png) |
+| Review | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/08-review-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/08-review-phone.png) |
+| Session Context | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09-run-context-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09-run-context-phone.png) |
+| Session Context, outdated session | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09b-run-context-outdated-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09b-run-context-outdated-phone.png) |
+| Session Context, held back items | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09c-run-context-bottom-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09c-run-context-bottom-phone.png) |
+| Sessions (fleet view) | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/10-fleet-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/10-fleet-phone.png) |
 
 ### From the person's side
 
