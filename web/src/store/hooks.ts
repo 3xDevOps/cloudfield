@@ -202,6 +202,11 @@ export function usePerUseUnsharedServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes('logins-per-use-unshared'))
 }
 
+/** Whether the server honours `shared` on agent.login.add and remembers it; an older one adds a subscription login shared. */
+export function useShareChoiceServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-share-choice'))
+}
+
 export function useIsSuperAdmin(): boolean {
   return useStore((s) => administersServer(s.info))
 }

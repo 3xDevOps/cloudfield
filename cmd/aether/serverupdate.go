@@ -53,17 +53,17 @@ const serverUpdateUsage = "usage: cloudfield server update [--status] [--version
 
 // autoUpdateMeaning says what each automatic-updates setting does, in the
 // words the dashboard's Settings uses. Nightly publishes about every hour
-// (scripts/nightly-plan.sh), but the server looks only every 6 hours
-// (internal/serverupdate/check.go) or when someone checks by hand.
+// (scripts/nightly-plan.sh); with automatic updates on the server looks
+// every 5 minutes (internal/serverupdate/check.go).
 var autoUpdateMeaning = map[string]string{
-	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
-	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
-	protocol.AutoUpdateAvailable: "as soon as a release is out: the server applies it whatever is running, waiting only for sessions that are starting. " +
+	protocol.AutoUpdateOff:  "off: the server never updates itself; it looks for a release every 6 hours and tells its super admins when one is out",
+	protocol.AutoUpdateIdle: "when idle: the server looks for a release every 5 minutes and applies one once no session is working, no terminal is attached and no ssh connection into a session is open",
+	protocol.AutoUpdateAvailable: "as soon as a release is out: the server looks for a release every 5 minutes and applies it whatever is running, waiting only for sessions that are starting. " +
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
-		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour and the server checks every 6 hours, " +
-		"so on nightly it installs up to about 4 a day on its own, more when someone checks for updates by hand or a release is rolled back",
+		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour, " +
+		"so on nightly the server restarts up to about once an hour, more when a nightly is built by hand or a release is rolled back",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status
