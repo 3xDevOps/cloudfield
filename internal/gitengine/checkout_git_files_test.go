@@ -3,6 +3,7 @@ package gitengine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -22,19 +23,23 @@ func gitFilesCheckout(t *testing.T, ws domain.WorkspaceID, run domain.RunID) (*E
 }
 
 // exerciseCheckoutGit runs the paths that read or write a checkout's own Git
-// metadata: the file listing, the evidence capture (snapshot), the commit and
-// the branch fetch.
+// files: the file listing, the single-file diff, the evidence capture
+// (snapshot), the commit and the branch fetch.
 func exerciseCheckoutGit(t *testing.T, e *Engine, ws domain.WorkspaceID, run domain.RunID) map[string]error {
 	t.Helper()
 	_, list := e.FilesTree(t.Context(), ws, run, "", "")
+	_, diff := e.FileDiff(t.Context(), run, "file.txt")
 	_, capture := e.CaptureEvidence(t.Context(), run, "packet-"+string(run))
 	_, commit := e.CommitAll(t.Context(), run, "server commit", domain.GitIdentity{}, nil)
 	_, fetch := e.FetchRunBranch(t.Context(), ws, "main", run, "refs/heads/fetched")
-	return map[string]error{"listing": list, "capture": capture, "commit": commit, "fetch": fetch}
+	return map[string]error{"listing": list, "diff": diff, "capture": capture, "commit": commit, "fetch": fetch}
 }
 
 func TestNormalCheckoutIsListedCapturedAndCommitted(t *testing.T) {
-	e, _ := gitFilesCheckout(t, "ws-normal-git", "run-normal-git")
+	e, checkout := gitFilesCheckout(t, "ws-normal-git", "run-normal-git")
+	if _, err := os.Lstat(filepath.Join(checkout, ".git", "commondir")); !os.IsNotExist(err) {
+		t.Fatalf("a new checkout has .git/commondir: %v", err)
+	}
 	for path, err := range exerciseCheckoutGit(t, e, "ws-normal-git", "run-normal-git") {
 		if err != nil {
 			t.Errorf("%s of a normal checkout: %v", path, err)
@@ -42,21 +47,42 @@ func TestNormalCheckoutIsListedCapturedAndCommitted(t *testing.T) {
 	}
 }
 
-// TestCheckoutGitFilesRefuseALinkOutOfTheCheckout replaces .git, .git/index or
-// .git/objects with a symlink to a valid copy outside the checkout. Every path
-// must refuse it rather than follow it.
+// objectFolder returns the first two-hex object folder in a checkout.
+func objectFolder(t *testing.T, checkout string) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(checkout, ".git", "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if len(entry.Name()) == 2 {
+			return ".git/objects/" + entry.Name()
+		}
+	}
+	t.Fatal("checkout has no loose object folder")
+	return ""
+}
+
+// TestCheckoutGitFilesRefuseALinkOutOfTheCheckout replaces a part of .git with
+// a symlink to a valid copy outside the checkout. Every path must refuse it
+// rather than follow it, and the commit must not remove a file through it.
 func TestCheckoutGitFilesRefuseALinkOutOfTheCheckout(t *testing.T) {
-	cases := []string{".git", ".git/index", ".git/objects"}
-	for i, entry := range cases {
-		t.Run("symlinked "+entry, func(t *testing.T) {
+	cases := []string{".git", ".git/index", ".git/info", ".git/objects", ".git/objects/info", ".git/objects/pack", "object folder"}
+	for i, name := range cases {
+		t.Run("symlinked "+name, func(t *testing.T) {
 			ws := domain.WorkspaceID("ws-link" + string(rune('a'+i)))
 			run := domain.RunID("run-link" + string(rune('a'+i)))
 			e, checkout := gitFilesCheckout(t, ws, run)
+			entry := name
+			if name == "object folder" {
+				entry = objectFolder(t, checkout)
+			}
 			inside := filepath.Join(checkout, entry)
 			outside := filepath.Join(t.TempDir(), "target")
 			copyPath(t, inside, outside)
-			if entry == ".git" {
-				writeGitFile(t, filepath.Join(outside, "info", "attributes"), "")
+			attributes := map[string]string{".git": "info/attributes", ".git/info": "attributes"}[entry]
+			if attributes != "" {
+				writeGitFile(t, filepath.Join(outside, attributes), "")
 			}
 			if err := os.RemoveAll(inside); err != nil {
 				t.Fatal(err)
@@ -66,27 +92,45 @@ func TestCheckoutGitFilesRefuseALinkOutOfTheCheckout(t *testing.T) {
 			}
 			for path, err := range exerciseCheckoutGit(t, e, ws, run) {
 				if err == nil {
-					t.Errorf("%s followed symlinked %s", path, entry)
+					t.Errorf("%s followed symlinked %s", path, name)
+				} else if strings.Contains(err.Error(), "alternates") {
+					t.Errorf("%s names the alternates file for symlinked %s: %v", path, name, err)
 				}
 			}
-			if entry == ".git" {
-				if _, err := os.Stat(filepath.Join(outside, "info", "attributes")); err != nil {
-					t.Errorf("file under the symlinked .git target was removed: %v", err)
+			if attributes != "" {
+				if _, err := os.Stat(filepath.Join(outside, attributes)); err != nil {
+					t.Errorf("file under the symlinked %s target was removed: %v", name, err)
 				}
 			}
 		})
 	}
 }
 
-func TestCheckoutGitFilesRefuseAnAlternatesFile(t *testing.T) {
-	e, checkout := gitFilesCheckout(t, "ws-alternates", "run-alternates")
-	outside := filepath.Join(t.TempDir(), "objects")
-	copyPath(t, filepath.Join(checkout, ".git", "objects"), outside)
-	writeGitFile(t, filepath.Join(checkout, ".git", "objects", "info", "alternates"), outside+"\n")
-	for path, err := range exerciseCheckoutGit(t, e, "ws-alternates", "run-alternates") {
-		if err == nil {
-			t.Errorf("%s accepted a checkout with an alternates file", path)
-		}
+func TestCheckoutGitFilesRefuseAnotherRepository(t *testing.T) {
+	cases := map[string]string{
+		"an alternates file": "objects/info/alternates",
+		"a commondir file":   "commondir",
+	}
+	for name, file := range cases {
+		t.Run(name, func(t *testing.T) {
+			ws := domain.WorkspaceID("ws-" + strings.ReplaceAll(filepath.Base(file), ".", "-"))
+			run := domain.RunID("run-" + strings.ReplaceAll(filepath.Base(file), ".", "-"))
+			e, checkout := gitFilesCheckout(t, ws, run)
+			outside := filepath.Join(t.TempDir(), "git")
+			copyPath(t, filepath.Join(checkout, ".git"), outside)
+			target := outside
+			if file == "objects/info/alternates" {
+				target = filepath.Join(outside, "objects")
+			}
+			writeGitFile(t, filepath.Join(checkout, ".git", file), target+"\n")
+			for path, err := range exerciseCheckoutGit(t, e, ws, run) {
+				if err == nil {
+					t.Errorf("%s accepted a checkout with %s", path, name)
+				} else if !strings.Contains(err.Error(), ".git/"+file) {
+					t.Errorf("%s error does not name .git/%s: %v", path, file, err)
+				}
+			}
+		})
 	}
 }
 

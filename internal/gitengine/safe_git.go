@@ -419,12 +419,24 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	index, _, err := e.checkoutGitFiles(checkout)
+	data, _, err := e.readCheckoutIndex(checkout)
 	if err != nil {
 		return "", false, err
 	}
-	out, over, err := e.gitWorktree(ctx, checkout, store, index, limit, args...)
-	return out, over, err
+	// git reads a server-owned copy of the index; a missing file is an empty
+	// index, as for a checkout that has none.
+	dir, err := os.MkdirTemp("", "aether-checkout-index-")
+	if err != nil {
+		return "", false, fmt.Errorf("gitengine: copy index for session %s: %w", run, err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	index := filepath.Join(dir, "index")
+	if data != nil {
+		if err = os.WriteFile(index, data, 0o600); err != nil {
+			return "", false, fmt.Errorf("gitengine: copy index for session %s: %w", run, err)
+		}
+	}
+	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,
