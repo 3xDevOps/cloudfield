@@ -214,9 +214,9 @@ func TestARestartSavesAHaltedVMTheBrakeFrozeWithoutAskingItsMonitor(t *testing.T
 	cid := e.launchVM(t, rt.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	e.sleepRun(t, run)
-	rt.frozenVMs.mu.Lock()
+	rt.mu.Lock()
 	rt.frozen = []runtime.ID{cid}
-	rt.frozenVMs.mu.Unlock()
+	rt.mu.Unlock()
 
 	s2 := e.restartACP(t)
 	if rt.askedFrozen.Load() {
