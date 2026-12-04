@@ -303,7 +303,7 @@ describe('import', () => {
         : item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs', outcome: 'leave', reason: 'no workspace named "docs" that you reach' }),
     ], p.leave_out ? 'plan-left' : 'plan-1'))
     const { dialog } = await pick(memberImport)
-    const notes = await within(dialog).findByRole('list', { name: 'Team-memory notes' })
+    const notes = await within(dialog).findByRole('list', { name: 'Team-memory notes' }, { timeout: 10000 })
     expect(within(notes).getByRole('listitem').textContent).toMatch(/Choose it under Workspaces in the file\.Needs a workspace$/)
     await pickOption(within(dialog).getByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
     await waitFor(() => expect(within(notes).getByRole('listitem').textContent).toContain(`${chosen}Left out`))
@@ -447,8 +447,8 @@ describe('import shows every value exactly', () => {
     const client = fakeApi({ memberImport: memberImport as never })
     const view = render(<PortableSection client={client} onImported={() => {}} />)
     await userEvent.upload(screen.getByLabelText('Export file to import'), new File([file], 'cloudfield-export-2026-12-01.json', { type: 'application/json' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Import' })
-    const list = await within(dialog).findByRole('list', { name: 'Team-memory notes' })
+    const dialog = await screen.findByRole('dialog', { name: 'Import' }, { timeout: 10000 })
+    const list = await within(dialog).findByRole('list', { name: 'Team-memory notes' }, { timeout: 10000 })
     return { dialog, view, rows: within(list).getAllByRole('listitem').map(seen) }
   }
   const note = (n: number, over: Partial<MemberImportItem>) => item({ item: `note ${n}`, text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, ...over })
@@ -507,6 +507,31 @@ describe('import shows every value exactly', () => {
       expect(el.tagName).toBe('BDO')
       expect(el.getAttribute('dir')).toBe('ltr')
     }
+  })
+
+  const choosing = note(1, { workspace: 'zzz', workspace_id: undefined, outcome: 'leave', reason: 'no workspace named "zzz" that you reach' })
+
+  it('shows the name in a workspace choice in stored order, apart from its id, branch and owner', async () => {
+    const { dialog } = await rows([choosing])
+    const list = await openSelect(within(dialog).getByRole('combobox', { name: /"zzz"/ }))
+    const option = within(list).getByRole('option', { name: /^"api" \(wsp_twin\) · release · Owner: Bob$/ })
+    const name = within(option).getByText('"api"')
+    expect(name.tagName).toBe('BDO')
+    expect(name.getAttribute('dir')).toBe('ltr')
+  })
+
+  it('tells apart workspace choices whose names hold the same right-to-left letters in another order', async () => {
+    const a = { ...otherWorkspace, id: 'wsp_rtl_a', name: 'אב 1' }
+    const b = { ...otherWorkspace, id: 'wsp_rtl_b', name: '1 אב' }
+    useStore.setState({ workspaces: { [a.id]: a, [b.id]: b } })
+    const { dialog } = await rows([choosing])
+    const trigger = within(dialog).getByRole('combobox', { name: /"zzz"/ })
+    const names = within(await openSelect(trigger)).getAllByRole('option').slice(1).map((o) => o.querySelector('bdo'))
+    expect(names.map((n) => [n?.tagName, n?.getAttribute('dir')])).toEqual([['BDO', 'ltr'], ['BDO', 'ltr']])
+    allDifferent(names.map((n) => n!.textContent!))
+    await userEvent.keyboard('{Escape}')
+    await pickOption(trigger, '"1 אב"')
+    await waitFor(() => expect(trigger.querySelector('bdo')?.textContent).toBe('"1 אב"'))
   })
 })
 

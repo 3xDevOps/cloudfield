@@ -262,7 +262,7 @@ function Outcome({ outcome, done, choice }: { outcome: MemberImportItem['outcome
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
-type Option = { id: string; label: string; description?: string }
+type Option = { id: string; name: string; suffix?: string; description?: string }
 
 /** The reached workspaces as choices; one that shares its name is told apart the way Manage workspaces shows it. */
 function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> } {
@@ -275,11 +275,12 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
     const named = new Map<string, number>()
     for (const w of reached) named.set(w.name, (named.get(w.name) ?? 0) + 1)
     const options = reached.map((w): Option => {
-      if (named.get(w.name) === 1) return { id: w.id, label: quoted(w.name) }
+      if (named.get(w.name) === 1) return { id: w.id, name: w.name }
       const owner = w.owner_member_id && (w.owner_member_id === selfID ? 'you' : memberName({ members, mergedInto }, w.owner_member_id))
       return {
         id: w.id,
-        label: [`${quoted(w.name)} (${w.id})`, visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).join(' · '),
+        name: w.name,
+        suffix: [` (${w.id})`, visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).join(' · '),
         description: w.origin ? visible(w.origin) : undefined,
       }
     })
@@ -575,12 +576,12 @@ function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
         <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : count === 1 ? 'A workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
       <Select value={value ?? ''} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} className="w-64 max-w-full">
+        <SelectTrigger id={id} className="w-64 max-w-full [&_bdo]:whitespace-pre">
           <SelectValue placeholder="Choose a workspace" />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={leaveOut}>Leave its items out</SelectItem>
-          {options.map((o) => <SelectItem key={o.id} value={o.id} description={o.description}>{o.label}</SelectItem>)}
+          {options.map((o) => <SelectItem key={o.id} value={o.id} description={o.description}><Value text={o.name} />{o.suffix}</SelectItem>)}
         </SelectContent>
       </Select>
     </InsetListItem>
