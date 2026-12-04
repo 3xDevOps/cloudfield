@@ -288,7 +288,7 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 
 		limit := wakeTimeout
 		if saver, ok := s.saver(cid); ok {
-			saved, _ := saver.SavedMemory(cid)
+			saved, _ := saver.SavedMemory(timed, cid)
 			limit += time.Duration(saved/restoreRate) * time.Second
 		}
 		wakeCtx, cancel := context.WithTimeout(timed, limit)
