@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,11 @@ func TestAddedLoginsRunOnSessionVMs(t *testing.T) {
 	console := e.addLogin(t, e.member.ID, "lgn-cons000000", "console", "")
 	if _, err = e.launchOn(t, console, domain.PermissionIsolated); err == nil || !strings.Contains(err.Error(), "Isolated session cannot use a Console login") {
 		t.Fatalf("an Isolated launch on a Console login: %v", err)
+	}
+
+	out := e.addLogin(t, e.member.ID, "lgn-gone000000", "gone", `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`)
+	if _, err = e.launchOn(t, out, ""); !errors.Is(err, ErrSignedOut) || !strings.Contains(err.Error(), "its owner removes it and adds it again, with cloudfield agent logins remove gone") || strings.Contains(err.Error(), "Sign in again") {
+		t.Fatalf("a launch on a signed-out login on a VM server: %v; want only remove and add as the remedy", err)
 	}
 
 	sign := domain.LoginID("lgn-sign000000")

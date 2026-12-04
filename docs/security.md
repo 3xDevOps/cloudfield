@@ -670,7 +670,8 @@ What they do not stop:
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
   added with; its owner uses Sign in again on the Agents page, or removes it
-  and adds it again`.
+  and adds it again` (on a server that runs sessions as VMs, `its owner
+  removes it and adds it again`).
 - **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
   sign-in of another kind, or of another account than the email and
   organisation the login recorded. That check guards against a mistake, not
