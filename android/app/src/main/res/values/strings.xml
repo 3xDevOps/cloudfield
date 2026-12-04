@@ -33,6 +33,11 @@
     <string name="renderer_killed">Android stopped the dashboard\'s renderer</string>
     <string name="renderer_crashed">The dashboard\'s renderer crashed</string>
     <string name="renderer_unresponsive">The dashboard\'s renderer stopped responding and was ended</string>
+    <string name="moved_title">Cloudfield moved to a new app</string>
+    <string name="moved_download_detail">Download the new app fetches cloudfield-android.apk in your browser. Open it, and Android installs it next to this app. Sign in there again; this app\'s sign-in and settings do not carry over.</string>
+    <string name="moved_remove_detail">The new app is installed. Sign in there, turn on Notify this device, then remove this app.</string>
+    <string name="moved_download">Download the new app</string>
+    <string name="moved_remove">Remove this app</string>
     <string name="update_title">Cloudfield %1$s is available.</string>
     <string name="update_running">You are running %1$s.</string>
     <string name="update_play_detail">Google Play installs it. Nothing downloads until you update there.</string>
