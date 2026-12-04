@@ -832,11 +832,8 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 	// start a turn Codex owns, which the session does not track for Codex.
 	// A question the notice cannot be recorded for goes to a person.
 	if p.Mode == "form" && asyncQuestion(params) {
-		if c.dismissedBefore(rpcID) {
-			return map[string]any{"action": "cancel"}, nil
-		}
 		titles := questionTitles(p.RequestedSchema)
-		n := Notice{Severity: "warning", Title: "Codex question dismissed", RPCID: rpcID, Description: "Cloudfield cannot yet answer questions" +
+		n := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Cloudfield cannot yet answer questions" +
 			" Codex asks while it keeps working, so it dismissed them. To answer, send your answer as a message.\nCodex asked:\n" +
 			strings.Join(titles, "\n")}
 		if len(titles) > 1 {
@@ -900,14 +897,6 @@ func questionTitles(schema json.RawMessage) []string {
 		}
 		quoted = append(quoted, `"`+title+`"`)
 	}
-}
-
-// dismissedBefore reports whether the item log holds the notice of a Codex
-// question with rpcID, which the keeper sends again after a restart.
-func (c *Conn) dismissedBefore(rpcID string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return rpcID != "" && c.logged[rpcID]
 }
 
 // wait registers a pending request and blocks until it is answered, the

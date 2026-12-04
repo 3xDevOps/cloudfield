@@ -277,9 +277,6 @@ type Notice struct {
 	Description string `json:"description,omitempty"`
 	// Action is set on a notice that records an assistant action.
 	Action *protocol.AssistantAction `json:"action,omitempty"`
-	// RPCID is the agent's JSON-RPC id for the request the notice answered,
-	// which the keeper sends again unchanged.
-	RPCID string `json:"rpc_id,omitempty"`
 }
 
 func (it *Item) encode() ([]byte, error) {

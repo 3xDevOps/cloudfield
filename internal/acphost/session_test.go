@@ -917,8 +917,8 @@ func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 		" To answer, send your answer as a message.\nCodex asked:\n"
 	notices := ofKind(its, KindNotice)
 	if len(notices) != 2 ||
-		*notices[0].Notice != (Notice{Severity: "warning", Title: "Codex questions dismissed", Description: why + "\"Which environment?\"\n\"Deploy now?\"", RPCID: notices[0].Notice.RPCID}) ||
-		*notices[1].Notice != (Notice{Severity: "warning", Title: "Codex question dismissed", Description: why + "\"Keep the [cache](?run=other)?\"", RPCID: notices[1].Notice.RPCID}) {
+		*notices[0].Notice != (Notice{Severity: "warning", Title: "Codex questions dismissed", Description: why + "\"Which environment?\"\n\"Deploy now?\""}) ||
+		*notices[1].Notice != (Notice{Severity: "warning", Title: "Codex question dismissed", Description: why + "\"Keep the [cache](?run=other)?\""}) {
 		t.Fatalf("notices %+v", notices)
 	}
 }
@@ -971,17 +971,18 @@ func TestCodexAsyncQuestionsStayQuestionsWhenNotDismissed(t *testing.T) {
 	}
 }
 
-// After a restart the keeper sends a dismissed question again until it
-// gets the answer; the notice already in the log is not written twice.
-func TestADismissedCodexQuestionSentAgainIsNotNoticedTwice(t *testing.T) {
+// codex-acp numbers its requests from 0 in each process, and a resumed
+// session's log keeps the ids of the process before: a new question that
+// reuses one is still dismissed with a notice, never silently.
+func TestANewCodexQuestionReusingAnOldIDIsNoticed(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	path := filepath.Join(t.TempDir(), "run.items.jsonl")
 	log, err := OpenLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	notice := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "logged", RPCID: "1"}
-	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindNotice, Turn: 1, Notice: &notice}} {
+	old := Request{ID: "req-1", Kind: RequestQuestion, Title: "Which?", Options: elicitationOptions, Status: RequestAnswered, Answer: "accept", RPCID: "1"}
+	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindRequest, Turn: 1, Request: &old}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
 		if err := log.Append(&it); err != nil {
 			t.Fatal(err)
 		}
@@ -990,13 +991,13 @@ func TestADismissedCodexQuestionSentAgainIsNotNoticedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, rec := startMock(t, m, Config{LogPath: path, Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 1, ReplayWait: time.Minute,
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), ReplayWait: time.Minute,
 	}})
 	rec.waitIdle(t)
 	got := make(chan string, 1)
 	ask(t, m, context.Background(), got, asyncForm(m, map[string]any{"question_0": question("Which branch?")}))
 	if res := receive(t, got); res != `{"action":"cancel"}` {
-		t.Fatalf("the question sent again was answered %s, want cancel", res)
+		t.Fatalf("the question was answered %s, want cancel", res)
 	}
 	var dismissed []Notice
 	for _, it := range ofKind(items(t, s), KindNotice) {
@@ -1004,8 +1005,8 @@ func TestADismissedCodexQuestionSentAgainIsNotNoticedTwice(t *testing.T) {
 			dismissed = append(dismissed, *it.Notice)
 		}
 	}
-	if len(dismissed) != 1 || dismissed[0].Description != "logged" {
-		t.Fatalf("dismissal notices %+v", dismissed)
+	if len(dismissed) != 1 {
+		t.Fatalf("dismissal notices %+v, want one", dismissed)
 	}
 }
 

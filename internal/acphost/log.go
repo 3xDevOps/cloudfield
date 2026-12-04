@@ -593,8 +593,6 @@ func LoggedRequestRPCs(log *Log) (ids map[string]bool, ok bool) {
 				return ids, true
 			case it.Kind == KindTurnStart:
 				lastTurn = false
-			case it.Kind == KindNotice && it.Notice.RPCID != "":
-				ids[it.Notice.RPCID] = true
 			case it.Kind != KindRequest:
 			case it.Request.RPCID == "":
 				// It cannot be told from a request sent again.
