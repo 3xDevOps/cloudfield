@@ -474,6 +474,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         delete next.container_retained_until
         delete next.cleanup_pending
         delete next.cleanup_error
+        delete next.publish_note
       }
       return { runs: { ...s.runs, [runID]: next } }
     }),

@@ -455,6 +455,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <RunLineage run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
+        <PublishNote run={run} />
         {dialogs}
       </>
     )
@@ -510,10 +511,17 @@ export function RunHeader({
       </div>
       <RunLineage run={run} />
       <RunRetention run={run} className="border-b border-seam px-4 py-2" />
+      <PublishNote run={run} />
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>
       {dialogs}
     </>
   )
+}
+
+/** Which branches of the ended session Cloudfield has not published, and why: the server writes each line. */
+function PublishNote({ run }: { run: RunRecord }) {
+  if (!run.publish_note) return null
+  return <p role="status" className="whitespace-pre-line break-words border-b border-seam px-4 py-2 text-ui-sm text-muted">{run.publish_note}</p>
 }
