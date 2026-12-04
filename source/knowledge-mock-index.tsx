@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils'
 import { registerRoute } from '@/routes/registry'
 
 const tabs = ['Overview', 'Rules', 'Preferences', 'Knowledge', 'Lessons', 'Decisions', 'Handoffs', 'Review', 'Sessions']
-const counts: Record<string, string> = { Rules: '17', Knowledge: '9', Lessons: '4', Decisions: '6', Review: '5', Sessions: '23' }
+const counts: Record<string, string> = { Rules: '17', Knowledge: '9', Lessons: '4', Decisions: '7', Review: '7', Sessions: '23' }
 const ruleSetNote = 'A rule set is the version of all rules and decisions a session was given.'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -96,9 +96,9 @@ function Overview({ go }: { go: () => void }) {
         </Callout>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {card('Rules', '14 active · 2 proposed', 'Open Rules')}
-          {card('Review', '5 waiting', 'Open Review')}
+          {card('Review', '5 proposals waiting', 'Open Review')}
           {card('Stale', '5 items cite code that changed (4 notes, 1 lesson)', 'Show', true)}
-          {card('Preferences (yours)', '6 standing · 1 may be outdated · 1 paused', 'Review outdated preference', true)}
+          {card('Preferences and decisions (yours)', '6 standing preferences · 2 items on your Keep or Remove list', 'Open Keep or Remove', true)}
         </div>
         <p className="text-ui-sm text-muted">Delivery: median 2.1 KB per session, 0 overflow.</p>
       </div>
@@ -199,9 +199,9 @@ function RuleDetail() {
   )
 }
 
-function Pref({ words, where, scope, uses, chip, tone, switchOn, note, buttons, paused }: { words: string; where: ReactNode; scope?: string; uses: string; chip: ReactNode; tone?: 'amber'; switchOn?: boolean; note?: string; buttons: ReactNode; paused?: boolean }) {
+function Pref({ words, where, scope, uses, chip, listed, switchOn, note, buttons, stopped }: { words: string; where: ReactNode; scope?: string; uses: string; chip: ReactNode; listed?: string; switchOn?: boolean; note?: string; buttons: ReactNode; stopped?: boolean }) {
   return (
-    <Item title={<span>"{words}"</span>}>
+    <Item title={<span>"{words}"</span>} dim={stopped}>
       <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
       <Meta>
         {chip}
@@ -209,13 +209,20 @@ function Pref({ words, where, scope, uses, chip, tone, switchOn, note, buttons, 
         <Dot />
         <span className="max-sm:basis-full">{scope ?? 'this workspace'}</span>
       </Meta>
-      <Meta className={tone === 'amber' ? 'text-state-needs-you' : undefined}>{uses}{note && <span className="text-muted"> · {note}</span>}</Meta>
+      <Meta>{uses}{note && <span> · {note}</span>}</Meta>
       </div>
+      {listed && (
+        <div className="flex flex-wrap items-center gap-2 text-ui-sm text-state-needs-you">
+          <span>Listed because: {listed}</span>
+          <Button size="sm" variant="secondary">Keep</Button>
+          <Button size="sm" variant="secondary">Remove</Button>
+        </div>
+      )}
       <Actions>
         {buttons}
         {switchOn !== undefined && (
           <label className="ml-auto flex items-center gap-2 text-ui-sm text-muted">
-            Use in my sessions <Switch defaultChecked={switchOn} disabled={paused} aria-label={`Use in my sessions: ${words}`} />
+            Use in my sessions <Switch defaultChecked={switchOn} aria-label={`Use in my sessions: ${words}`} />
           </label>
         )}
       </Actions>
@@ -223,18 +230,13 @@ function Pref({ words, where, scope, uses, chip, tone, switchOn, note, buttons, 
   )
 }
 
-const std = <><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="secondary">Pause</Button><Button size="sm" variant="ghost">Forget</Button></>
+const std = <><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="secondary">Stop applying this</Button><Button size="sm" variant="ghost">Forget</Button></>
+const session = <><Button size="sm" variant="secondary">Make standing</Button><Button size="sm" variant="secondary">Stop applying this</Button><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="ghost">Forget</Button></>
 
 function Preferences() {
   return (
     <>
-      <div className="flex items-center justify-between gap-3 border-b border-seam px-4 py-3">
-        <label htmlFor="use-prefs" className="flex min-w-0 flex-col text-ui">
-          <span className="font-medium">Use my preferences in my sessions</span>
-          <span className="text-ui-sm text-muted">Your list is private. A preference delivered to a session is visible to anyone who can open that session.</span>
-        </label>
-        <Switch id="use-prefs" defaultChecked />
-      </div>
+      <Note>Your list is private. A preference delivered to a session is visible to anyone who can open that session. <span className="text-text">Stop applying this</span> stops it everywhere, the Assistant included; <span className="text-text">Use in my sessions</span> only decides whether a standing preference may reach your sessions.</Note>
       <div className="border-b border-seam px-4 py-3">
         <Callout
           tone="review"
@@ -250,11 +252,12 @@ function Preferences() {
           </ul>
         </Callout>
       </div>
-      <Pref words="Keep pull requests under 400 lines" where="said in run-fix-reattach, 28 Nov (recorded by the agent)" uses="applied 14 times · overridden 1" chip={<Badge tone="done">Standing</Badge>} switchOn buttons={std} />
-      <Pref words="Do not touch generated files" where="said to the Assistant, 1 Dec" uses="applied 0 times · not used in sessions yet" note="from the Assistant; off until you turn it on" chip={<Badge tone="done">Standing</Badge>} switchOn={false} buttons={std} />
-      <Pref words="Squash fixup commits before pushing" where="said in run-docs-links, 12 Nov" uses="applied 5 times · overridden 2 of the last 5 sessions" tone="amber" chip={<Badge tone="needs-you">May be outdated</Badge>} switchOn buttons={std} />
-      <Pref words="Rebase on main before opening a pull request" where="said in run-lint-sweep, 9 Nov" uses="You overrode it in 3 of the last 5 sessions, so Cloudfield paused it." tone="amber" chip={<Badge tone="paused">Paused</Badge>} switchOn paused buttons={<><Button size="sm" variant="secondary">Resume</Button><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="ghost">Forget</Button></>} />
-      <Pref words="Use the staging database" where="said in run-fix-reattach, 4 Dec" scope="run-fix-reattach only" uses="applied 2 times · overridden 0" chip={<Badge tone="neutral">This session only</Badge>} buttons={<><Button size="sm" variant="secondary">Make standing</Button><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="ghost">Forget</Button></>} />
+      <Pref words="Keep pull requests under 400 lines" where="said in run-fix-reattach, 28 Nov (recorded by the agent)" uses="applied 14 times, last 4 Dec · overruled 1" chip={<Badge tone="done">Standing</Badge>} switchOn buttons={std} />
+      <Pref words="Do not touch generated files" where="said to the Assistant, 1 Dec" uses="applied 0 times · overruled 0" note="from the Assistant; not in your sessions until you turn it on" chip={<Badge tone="done">Standing</Badge>} switchOn={false} buttons={std} />
+      <Pref words="Squash fixup commits before pushing" where="said in run-docs-links, 12 Nov" uses="applied 5 times, last 3 Dec in run-docs-links · overruled 2" listed="overruled twice since it was made standing" chip={<Badge tone="needs-you">On your Keep or Remove list</Badge>} switchOn buttons={std} />
+      <Pref words="Rebase on main before opening a pull request" where="said in run-lint-sweep, 9 Nov" uses="stopped by you, 2 Dec · applied 9 times · overruled 0" chip={<Badge tone="closed">Stopped</Badge>} switchOn stopped buttons={<><Button size="sm" variant="secondary">Edit</Button><Button size="sm" variant="secondary">Turn back on</Button><Button size="sm" variant="ghost">Forget</Button></>} />
+      <Pref words="Use the staging database" where="said by Dana in run-fix-reattach, 4 Dec" scope="run-fix-reattach only" uses="applied 2 times" chip={<Badge tone="neutral">This session only</Badge>} buttons={session} />
+      <Pref words="Run the integration suite with -count=1" where="speaker unknown (recorded by the agent) in run-fix-reattach, 4 Dec" scope="run-fix-reattach only" uses="applied 1 time" note="Make standing makes you its speaker" chip={<Badge tone="neutral">This session only</Badge>} buttons={session} />
     </>
   )
 }
@@ -339,16 +342,24 @@ function Lessons() {
 function Decisions() {
   return (
     <>
-      <Pills value="All" items={[['All', '6'], ['Current', '4'], ['Recorded', '1'], ['Superseded', '1']]} />
+      <Pills value="All" items={[['All', '7'], ['Current', '4'], ['Recorded', '1'], ['Expired', '1'], ['Superseded', '1']]} />
+      <Note>Renew, Supersede and Withdraw are for the decider and admins of the decision's scope. Anyone else sees <span className="text-text">Stop in my sessions</span>, which stops it in their own sessions only, and <span className="text-text">Undo</span> on one they stopped.</Note>
       <Item title="May a lead run a fourth review round?">
         <p className="text-ui">Yes, without asking, when the change is scoped to one security fix.</p>
-        <Meta><span>decided by Dana, 3 Dec</span><Dot /><Scope>workspace api</Scope><Dot /><span>expires 31 Dec</span><Dot /><span>answered 4 asks since 3 Dec, last 4 Dec</span></Meta>
+        <Meta><span>decided by Dana, 3 Dec</span><Dot /><Scope>workspace api</Scope><Dot /><span>expires 31 Dec</span></Meta>
+        <Meta><span>stopped in their own sessions by Sam, 4 Dec</span></Meta>
         <Actions><Button size="sm" variant="secondary">Renew</Button><Button size="sm" variant="secondary">Supersede</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
       </Item>
       <Item title="May a session mark a draft pull request ready after two clean review rounds?">
         <p className="text-ui">Yes.</p>
-        <Meta><Badge tone="working">Assistant</Badge><span>decided for Dana under grant <Link>review gates</Link>, 1 Dec</span><Dot /><Scope>repo acme/api</Scope><Dot /><span>no expiry</span><Dot /><span>answered 7 asks since 1 Dec, last 4 Dec</span></Meta>
+        <Meta><Badge tone="working">Assistant</Badge><span>decided for Dana under grant <Link>review gates</Link>, 1 Dec</span><Dot /><Scope>repo acme/api</Scope><Dot /><span>no expiry</span></Meta>
         <Actions><Button size="sm" variant="secondary">Renew</Button><Button size="sm" variant="secondary">Supersede</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
+      </Item>
+      <Item title="May acme/api#1210 merge with one approval?">
+        <p className="text-ui">Yes.</p>
+        <Meta><Badge tone="needs-you">Expired</Badge><span>decided by Dana, 4 Dec</span><Dot /><Scope>repo acme/api</Scope><Dot /><span>subject <Code>acme/api#1210@3f30337</Code></span></Meta>
+        <Meta className="text-state-needs-you"><span>head changed from <Code>3f30337</Code> to <Code>8c21d0e</Code>; no longer applied</span></Meta>
+        <Actions><Button size="sm" variant="secondary">Approve the new head</Button><Button size="sm" variant="ghost">Withdraw</Button></Actions>
       </Item>
       <Item title="Which test runner does the api repo use?">
         <p className="text-ui">go test, with -race on CI.</p>
@@ -361,7 +372,7 @@ function Decisions() {
         <Meta><Badge tone="closed">Superseded</Badge><span>decided by Dana, 20 Nov · replaced 1 Dec by <Link>release/1.5</Link> (Dana)</span></Meta>
         <Actions><Button variant="link" size="sm" className="text-ui-sm" hint="kn-5hb2d8m4ve → kn-9wk3t7c2pa">Show chain</Button></Actions>
       </Item>
-      <div className="flex items-center justify-between px-4 py-2"><span className="text-ui-sm text-muted">Showing 4 of 6</span><Button size="sm" variant="secondary">Show all 6</Button></div>
+      <div className="flex items-center justify-between px-4 py-2"><span className="text-ui-sm text-muted">Showing 5 of 7</span><Button size="sm" variant="secondary">Show all 7</Button></div>
     </>
   )
 }
@@ -381,10 +392,25 @@ function Proposal({ type, tone, title, scope, text, reason, from }: { type: stri
   )
 }
 
+function Listed({ type, words, why, last, keep, remove }: { type: string; words: string; why: string; last: string; keep: string; remove: string }) {
+  return (
+    <Item title={type === 'Preference' ? `"${words}"` : words}>
+      <Meta><Badge tone="needs-you">Keep or Remove</Badge><Badge>{type}</Badge><span>{last}</span></Meta>
+      <p className="text-ui-sm text-state-needs-you">Listed because: {why}</p>
+      <Actions>
+        <Button size="sm" variant="secondary">{keep}</Button>
+        <Button size="sm" variant="secondary">{remove}</Button>
+      </Actions>
+    </Item>
+  )
+}
+
 function Review() {
   return (
     <>
-      <Pills value="All" items={[['All', '5'], ['Rules', '2'], ['Decisions', '2'], ['Promotions', '1']]} />
+      <Pills value="All" items={[['All', '7'], ['Keep or Remove', '2'], ['Rules', '2'], ['Decisions', '2'], ['Promotions', '1']]} />
+      <Listed type="Preference" words="Squash fixup commits before pushing" why="overruled twice since it was made standing" last="last applied in run-docs-links, 3 Dec" keep="Keep" remove="Remove" />
+      <Listed type="Decision" words="May a session rerun a failed CI job once without asking? Yes." why="not used or confirmed in 30 days" last="last applied in run-ci-flake, 2 Nov" keep="Renew" remove="Withdraw" />
       <Proposal type="Rule" tone="needs-you" scope="repo acme/api" title={<>Run <Code>go test -race</Code> on touched packages before marking a pull request ready</>} text="Before marking a pull request ready, run go test -race on every package the diff touches and paste the result in the pull request." reason="two flaky data races reached main last week" from="proposed by session run-docs-sweep (agent, claude-opus), 4 Dec" />
       <Proposal type="Rule" tone="needs-you" scope="workspace api" title="Pin base images by digest in every Dockerfile" text="A Dockerfile in this workspace names its base image by digest, not by tag." reason="a tag moved and broke a build" from="proposed by session run-api-lint (agent, claude-sonnet), 3 Dec" />
       <Proposal type="Decision" tone="review" scope="repo acme/api" title="Which merge style do release branches use?" text="Squash." reason="Alex answered this in run-docs-sweep and said it applies to every release branch" from="candidate from Alex's answer, 3 Dec" />
@@ -454,7 +480,7 @@ function Sessions() {
 }
 
 function Context({ outdated }: { outdated?: boolean }) {
-  const line = (title: ReactNode, why: string, source: string, change?: boolean | 'session', lift?: boolean) => (
+  const line = (title: ReactNode, why: ReactNode, source: string, controls?: ReactNode, lift?: boolean) => (
     <li className="flex min-w-0 flex-col gap-0.5 py-1.5">
       <span className="min-w-0 break-words text-ui">{title}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-muted">
@@ -462,9 +488,15 @@ function Context({ outdated }: { outdated?: boolean }) {
         <span>why: {why}</span>
         {lift && <Button size="sm" variant="secondary" className="ml-auto">Lift hold</Button>}
       </span>
-      {change && <CardControls className="flex-wrap gap-2">{change === 'session' ? <Button size="sm" variant="secondary">Make standing</Button> : <Button size="sm" variant="secondary">Pause</Button>}<Button size="sm" variant="secondary">Change</Button><Button size="sm" variant="ghost">Forget</Button></CardControls>}
+      {controls && <CardControls className="flex-wrap items-center gap-2">{controls}</CardControls>}
     </li>
   )
+  const stop = <Button size="sm" variant="secondary">Stop applying this</Button>
+  const pref = <>{stop}<Button size="sm" variant="secondary">Change</Button><Button size="sm" variant="ghost">Forget</Button></>
+  const sessionPref = <><Button size="sm" variant="secondary">Make standing</Button>{pref}</>
+  const decision = outdated ? undefined : <>{stop}<span className="text-ui-sm text-muted">withdraws it for everyone</span></>
+  const withdrawer = (scope: string) => (outdated ? `; Dana or an admin of ${scope} can withdraw it` : '')
+  const listed = <span className="text-state-needs-you">on your Keep or Remove list: overruled twice</span>
   const group = (name: string, n: number, children: ReactNode) => (
     <div className="flex flex-col">
       <SectionLabel as="h3" className="flex items-center gap-1.5">{name} <span className="text-text tabular-nums">{n}</span></SectionLabel>
@@ -501,16 +533,21 @@ function Context({ outdated }: { outdated?: boolean }) {
         {line(rule('Commit messages follow Conventional Commits'), 'always on for repo acme/api', 'Rule v2 · Dana')}
       </>)}
       {group('Decisions', 2, <>
-        {line('A lead may run a fourth review round when the change is one security fix', 'the task mentions a review round', 'Decision · Dana')}
-        {line('A draft pull request may be marked ready after two clean review rounds', 'always on for repo acme/api', 'Decision · Assistant for Dana')}
+        {line('A lead may run a fourth review round when the change is one security fix', `the task mentions a review round${withdrawer('workspace api')}`, 'Decision · Dana', decision)}
+        {line('A draft pull request may be marked ready after two clean review rounds', `always on for repo acme/api${withdrawer('repo acme/api')}`, 'Decision · Assistant for Dana', decision)}
       </>)}
-      {group(outdated ? "Alex's preferences" : 'Your preferences', outdated ? 2 : 4, <>
-        {line(outdated ? 'Open one pull request per package' : 'Keep pull requests under 400 lines', 'always on for this workspace', 'Preference', !outdated)}
-        {!outdated && line('Squash fixup commits before pushing (may be outdated: overridden 2 of last 5)', 'always on for this workspace', 'Preference', true)}
-        {line(<>Use <Code>bun</Code>, not <Code>npm</Code></>, outdated ? 'Alex said it in this session' : 'you said it in this session; this session only', 'Preference', outdated ? false : 'session')}
-        {!outdated && line('Use the staging database', 'you said it in this session; this session only', 'Preference', 'session')}
+      {group('Preferences', outdated ? 2 : 5, outdated ? <>
+        {line(<>Open one pull request per package <span className="text-muted">· changed since this was applied</span></>, 'always on for this workspace', 'standing, Alex')}
+        {line(<>Use <Code>bun</Code>, not <Code>npm</Code></>, 'Alex said it in this session', 'this session, said by Alex')}
+      </> : <>
+        {line('Keep pull requests under 400 lines', 'always on for this workspace', 'standing, Dana', pref)}
+        {line('Squash fixup commits before pushing', <>always on for this workspace; {listed}</>, 'standing, Dana', pref)}
+        {line(<>Use <Code>bun</Code>, not <Code>npm</Code></>, 'Dana said it in this session', 'this session, said by Dana', sessionPref)}
+        {line('Use the staging database', 'Dana said it in this session', 'this session, said by Dana', sessionPref)}
+        {line(<>Run the integration suite with <Code>-count=1</Code></>, 'recorded by the agent from terminal input', 'this session, speaker unknown', sessionPref)}
       </>)}
       <p className="text-ui-sm text-muted">Held back 1: "The retry helper hid a failed push" (cited file deleted).</p>
+      {!outdated && <p className="text-ui-sm text-muted">Changed files not fully known; path rules may arrive late.</p>}
     </>
   )
 }
