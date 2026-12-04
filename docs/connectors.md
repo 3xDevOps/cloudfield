@@ -971,7 +971,9 @@ the server returns, so a full page reads `at least 50` and sets
 succeeds with `state: "not_found"`, so a retry is safe.
 `aether_memory_add` returns the existing note for a duplicate, and repeating
 a replacement (`supersedes`) that went through returns the note that replaced
-the old one.
+the old one. A step that failed after the note was stored does not fail the
+call: the result still holds the note's `id`, and names the step in
+`warnings` and in a `Warning:` sentence of the text.
 
 `aether_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
 pull request's `repository`, `number` and `head_oid` `aether_pr_status`
