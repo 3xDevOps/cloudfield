@@ -329,9 +329,9 @@ PR 1.1 merged as #1866. Its migration took the number free at its last
 rebase, v132 (`internal/store/migrate.go`), and the deadline sweep reads its
 own partial index, `idx_questions_due` (`internal/store/migrate.go`).
 
-PR 1.2 also makes a handoff (`store.TransferRun`) move an open question's
-`owner_member_id` to the new owner: the new owner may answer, the old one may
-not. Its proof on a private instance shows a second member: the owner
+Every transfer of a run moves an open question's `owner_member_id` to the new
+owner, so the new owner may answer and the old one may not: #1866 does it for
+a handoff (`store.TransferRunWithHandoff`), PR 1.2 for `store.TransferRun`. Its proof on a private instance shows a second member: the owner
 answers; a teammate who is neither owner nor controller is refused or sees no
 answer buttons; after a handoff the new owner answers and the old owner
 cannot.
