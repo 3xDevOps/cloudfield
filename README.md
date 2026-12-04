@@ -47,8 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 
 To install the client app on **Windows**, run the Windows installer instead. 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
 ```
 > See the [Windows install guide](docs/install.md#windows-install-script) for supported releases and script-policy requirements.
 
