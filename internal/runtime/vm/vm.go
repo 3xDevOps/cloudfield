@@ -33,6 +33,8 @@ type Runtime struct {
 	// them, so a server switched back to docker finds them as they were,
 	// even when a terminal open finds one first by the ID its record kept.
 	stopped sync.Map
+	// remote runs the session VMs on hosts; nil on a server with none.
+	remote *remote
 }
 
 var (
@@ -75,6 +77,9 @@ type Config struct {
 	// start none, and Create fails with it. VMs that exist keep running,
 	// sleeping and waking.
 	HostCheck func() error
+	// Hosts, when set, is how a session whose run lives on another machine
+	// reaches its VM there.
+	Hosts Hosts
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
@@ -86,7 +91,11 @@ func New(cfg Config) (*Runtime, error) {
 	e := newEngine(cfg, SystemdUnits{}, dialHelper)
 	go e.settle(context.Background())
 	e.warmBrowser()
-	return &Runtime{Docker: cfg.Docker, vms: e}, nil
+	rt := &Runtime{Docker: cfg.Docker, vms: e}
+	if cfg.Hosts != nil {
+		rt.remote = newRemote(cfg.Hosts)
+	}
+	return rt, nil
 }
 
 // kinds are the containers besides sessions that run in VMs, by the prefix
@@ -147,6 +156,18 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 	name, opts, ok := vmFor(spec)
 	if !ok {
 		return r.Docker.Create(ctx, spec)
+	}
+	if r.remote != nil && isSession(spec) {
+		host, generation, err := r.remote.hosts.Machine(ctx, name)
+		if err != nil {
+			return "", fmt.Errorf("vm runtime: find the machine of session %s: %w", name, err)
+		}
+		if host != "" {
+			if err = r.remote.create(ctx, name, host, generation, spec); err != nil {
+				return "", err
+			}
+			return runtime.ID(idPrefix + name), nil
+		}
 	}
 	if err := r.vms.cfg.HostCheck(); err != nil {
 		return "", err
@@ -240,6 +261,9 @@ func memberKind(key string, members []string) bool {
 }
 
 func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "boot")
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.startBrowser(ctx, key)
 	}
@@ -250,6 +274,9 @@ func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "pause")
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, true)
 	}
@@ -260,6 +287,9 @@ func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "resume")
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, false)
 	}
@@ -270,6 +300,9 @@ func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "stop")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.stop(ctx, key, grace)
 	}
@@ -277,6 +310,9 @@ func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) 
 }
 
 func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.destroy(ctx, v)
+	}
 	if _, ok := r.stopped.Load(id); ok {
 		return nil
 	}
@@ -290,6 +326,9 @@ func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("attach to")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.attach(ctx, key)
 	}
@@ -297,6 +336,9 @@ func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment
 }
 
 func (r *Runtime) ContainerIP(ctx context.Context, id runtime.ID) (string, error) {
+	if v, ok := r.onHost(id); ok {
+		return "", v.notHere("read the address of")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.containerIP(ctx, key)
 	}
@@ -304,6 +346,9 @@ func (r *Runtime) ContainerIP(ctx context.Context, id runtime.ID) (string, error
 }
 
 func (r *Runtime) ExecTTY(ctx context.Context, id runtime.ID, argv []string, workDir string, cols, rows uint) (runtime.Attachment, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.execTTY(ctx, key, argv, workDir, cols, rows)
 	}
@@ -311,6 +356,9 @@ func (r *Runtime) ExecTTY(ctx context.Context, id runtime.ID, argv []string, wor
 }
 
 func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDir string) (int, string, string, error) {
+	if v, ok := r.onHost(id); ok {
+		return 0, "", "", v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.exec(ctx, key, argv, workDir)
 	}
@@ -325,6 +373,9 @@ func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal)
 }
 
 func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.wait(ctx, v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.wait(ctx, key)
 	}
@@ -332,6 +383,9 @@ func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, 
 }
 
 func (r *Runtime) Inspect(ctx context.Context, id runtime.ID) (runtime.ContainerInfo, error) {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.inspect(ctx, v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.inspect(ctx, key)
 	}
@@ -341,6 +395,9 @@ func (r *Runtime) Inspect(ctx context.Context, id runtime.ID) (runtime.Container
 // FindByCreationKey finds the kinds only among VMs, and a session among VMs
 // first: its key names a VM only when it was created under this runtime.
 func (r *Runtime) FindByCreationKey(ctx context.Context, key string) (runtime.ID, error) {
+	if _, ok := r.remote.on(key); ok {
+		return runtime.ID(idPrefix + key), nil
+	}
 	if name, _, ok := kindVM(key); ok {
 		return r.vms.find(name)
 	}
@@ -371,6 +428,9 @@ func (r *Runtime) EgressCreationKey(_ context.Context, ip netip.Addr) (string, e
 }
 
 func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
+	if v, ok := r.onHost(id); ok {
+		return 0, v.notHere("read the init process of")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.initPID(ctx, key)
 	}
@@ -378,6 +438,9 @@ func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
 }
 
 func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.MemoryEvents, bool, error) {
+	if v, ok := r.onHost(id); ok {
+		return runtime.MemoryEvents{}, true, v.notHere("read the memory events of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return runtime.MemoryEvents{}, false, nil
@@ -387,6 +450,9 @@ func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.Memo
 }
 
 func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, true)
 	}
@@ -394,6 +460,9 @@ func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.
 }
 
 func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, false)
 	}
@@ -401,6 +470,9 @@ func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime
 }
 
 func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	if v, ok := r.onHost(identity.ContainerID); ok {
+		return nil, v.notHere("recover a command in")
+	}
 	if key, ok := vmKey(identity.ContainerID); ok {
 		return r.vms.recoverExec(ctx, key, identity)
 	}
@@ -415,6 +487,9 @@ func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (i
 }
 
 func (r *Runtime) SettingUp(id runtime.ID) bool {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.booting(v)
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.settingUp(key)
 	}
@@ -422,6 +497,9 @@ func (r *Runtime) SettingUp(id runtime.ID) bool {
 }
 
 func (r *Runtime) ExecAttached(ctx context.Context, id runtime.ID, spec runtime.AttachedExec) (int, error) {
+	if v, ok := r.onHost(id); ok {
+		return 0, v.notHere("run a command in")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.execAttached(ctx, key, spec)
 	}
@@ -429,6 +507,9 @@ func (r *Runtime) ExecAttached(ctx context.Context, id runtime.ID, spec runtime.
 }
 
 func (r *Runtime) CreateBrowser(ctx context.Context, spec runtime.BrowserSpec) (runtime.ID, error) {
+	if v, ok := r.onHost(spec.RunContainer); ok {
+		return "", v.notHere("start a browser beside")
+	}
 	if key, ok := vmKey(spec.RunContainer); ok {
 		return r.vms.createBrowser(ctx, key, spec)
 	}
@@ -469,6 +550,9 @@ func (r *Runtime) Saves(id runtime.ID) bool {
 }
 
 func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "save")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM can be saved; Docker containers cannot")
@@ -477,6 +561,9 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("halt")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
@@ -485,6 +572,9 @@ func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("unhalt")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM can be halted; Docker containers cannot")
@@ -493,11 +583,17 @@ func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
+	if _, ok := r.onHost(id); ok {
+		return false
+	}
 	key, ok := vmKey(id)
 	return ok && r.vms.halted(ctx, key)
 }
 
 func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
+	if v, ok := r.onHost(id); ok {
+		return 0, v.notHere("read the saved memory of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return 0, nil
@@ -506,6 +602,9 @@ func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
 }
 
 func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return r.remote.call(ctx, v, "restore")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM can be restored; Docker containers cannot")
@@ -516,6 +615,9 @@ func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) SetCommand(_ context.Context, id runtime.ID, command []string) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("set the command of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM takes a new command; Docker containers cannot")
@@ -535,6 +637,9 @@ func (e *engine) setCommand(key string, command []string) error {
 }
 
 func (r *Runtime) PublishCache(_ context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("publish the cache of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM has a cache disk to publish; Docker containers cannot")
