@@ -277,6 +277,30 @@ func TestAdoptionKeepsTheSubagentsTheKeeperReported(t *testing.T) {
 	}
 }
 
+func TestAFollowUpToAnAdoptedSubagentIsNotItsTask(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	announced, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": map[string]any{
+		"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, rec := startMock(t, m, Config{LogPath: adoptLog(t), Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: []json.RawMessage{announced},
+	}})
+	rec.waitIdle(t)
+	m.updateOn("child", map[string]any{
+		"sessionUpdate": "session_message", "messageId": "item-follow-up", "recipientSessionId": "child", "senderSessionId": m.sessionID(),
+		"content": []map[string]any{{"type": "text", "text": "Also check Windows"}},
+	})
+	waitFor(t, "the follow-up's item", func() bool {
+		return len(ofKind(items(t, s), KindUnknown)) > 0 || lastCalls(items(t, s))["subagent:child"] != nil
+	})
+	if tc := lastCalls(items(t, s))["subagent:child"]; tc != nil {
+		t.Fatalf("the follow-up became the launch call's task: %+v", tc)
+	}
+}
+
 func TestAdoptionKeepsTheTurnsStartTime(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	started := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)

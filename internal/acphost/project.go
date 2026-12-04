@@ -251,7 +251,10 @@ func (p *projector) subagentTask(parent string, raw json.RawMessage) bool {
 			text.WriteString(block.Text)
 		}
 	}
-	if text.Len() == 0 {
+	// Labels adopted after a restart lack the prompt, so a follow-up to the
+	// child would pass for its task; only a launch call announced in an open
+	// turn of this projector is still waiting for one.
+	if st, ok := p.tools[parent]; !ok || st.ended || text.Len() == 0 {
 		return false
 	}
 	prompt := text.String()
