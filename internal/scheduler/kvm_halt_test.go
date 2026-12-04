@@ -3,6 +3,8 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,10 +12,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 )
 
@@ -153,5 +157,54 @@ func TestKVMIdleSessionHaltsInMemoryAndWakesAtOnce(t *testing.T) {
 	})
 	if err != nil || logs == 0 {
 		t.Fatalf("read the guest's console log: %d files, %v", logs, err)
+	}
+}
+
+// TestKVMBrakeLeavesAHaltedVMsMonitorAnswering halts an idle session's real
+// VM between two checks of the memory brake, the second on a host short of
+// memory, and asks for the VM's git service as the Changes and Files views
+// do. The brake must leave the VM thawed, so the answer, that the VM does
+// not run, comes at once and the views read the last recorded snapshot.
+func TestKVMBrakeLeavesAHaltedVMsMonitorAnswering(t *testing.T) {
+	var short atomic.Bool
+	e, run, cid := kvmEnhancedSession(t, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = 2*time.Second, time.Hour
+		cfg.hostMemory = func() (total, available uint64, err error) {
+			if short.Load() {
+				return 32 << 30, 3 << 30, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
+	})
+	vms := e.cfg.Runtime.(*vm.Runtime)
+	e.sched.brakeVMMemory(t.Context(), vms)
+	e.sleepRun(t, run.ID)
+	if !vms.Halted(t.Context(), cid) {
+		t.Fatal("the idle session's VM is not halted")
+	}
+	short.Store(true)
+	for range 2 {
+		e.sched.brakeVMMemory(t.Context(), vms)
+	}
+	if frozen := vms.Frozen(); len(frozen) != 0 {
+		t.Errorf("the brake left %v frozen, want the halted VM thawed", frozen)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := vms.Git(ctx, run.ID)
+	if took := time.Since(start); !errors.Is(err, guest.ErrVMNotRunning) || took > 5*time.Second {
+		t.Fatalf("the halted VM's git service answered %v after %s; want at once that the VM does not run", err, took)
+	}
+	t.Logf("the git service of the halted VM said after %s that the VM does not run", time.Since(start))
+
+	short.Store(false)
+	release, err := e.sched.HoldRunAwake(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("wake: %v", err)
+	}
+	defer release()
+	if code, _, stderr, execErr := vms.Exec(t.Context(), cid, []string{"/bin/true"}, ""); execErr != nil || code != 0 {
+		t.Fatalf("a command after the wake: exit %d, %v: %s", code, execErr, stderr)
 	}
 }

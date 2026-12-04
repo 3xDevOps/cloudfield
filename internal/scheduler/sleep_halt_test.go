@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -223,5 +224,73 @@ func TestARestartSavesAHaltedVMTheBrakeFrozeWithoutAskingItsMonitor(t *testing.T
 	}
 	if state := s2.Sleep(run); rt.savedFrom(cid) != "paused" || !state.Saved || state.InMemory {
 		t.Fatalf("the restart left the frozen VM saved from %q and the session %+v; want it saved as it stood", rt.savedFrom(cid), state)
+	}
+}
+
+// freezingHaltRuntime is haltRuntime with freezeRuntime's cgroup freezer.
+type freezingHaltRuntime struct {
+	*haltRuntime
+	runtime.FreezeRuntime
+}
+
+// A frozen monitor does not say whether its VM is halted, so a file view of
+// a halted VM the brake froze would wait for it instead of reading the last
+// recorded snapshot.
+func TestTheMemoryBrakeLeavesAHaltedVMThawed(t *testing.T) {
+	t.Parallel()
+	var hr *haltRuntime
+	var fr *freezeRuntime
+	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		hr = &haltRuntime{memoryRuntime: mr}
+		fr = &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}
+		return &freezingHaltRuntime{haltRuntime: hr, FreezeRuntime: fr}
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+	})
+	working := e.launchVM(t, hr.memoryRuntime, acpmock.PromptWait, 1<<30)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+
+	// The check lists the VM while it is awake, so the next one freezes it
+	// although it was halted in between.
+	e.brake(fr, 4<<30)
+	e.sleepRun(t, run)
+	for range 2 {
+		e.brake(fr, 3<<30)
+		if frozen := fr.Frozen(); !slices.Equal(frozen, []runtime.ID{working}) {
+			t.Fatalf("frozen = %v, want only the working session's VM, not the halted one", frozen)
+		}
+	}
+	if !hr.Halted(t.Context(), cid) || hr.isSaved(cid) {
+		t.Fatal("the brake's checks did not leave the halted VM as it was")
+	}
+
+	hr.setAvailable(16 << 30)
+	e.prompt(t, e.sched, run, "after the halt")
+	waitItems(t, e.sched, run, "a turn after the halt", turnEnded("end_turn", 2))
+	waitFor(t, "the woken VM frozen as any awake one", func() bool {
+		e.brake(fr, 3<<30)
+		return slices.Contains(fr.Frozen(), cid)
+	})
+}
+
+func TestTheMemoryBrakeLeavesAHaltedVMThawedAfterARestart(t *testing.T) {
+	t.Parallel()
+	var hr *haltRuntime
+	var fr *freezeRuntime
+	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		hr = &haltRuntime{memoryRuntime: mr}
+		fr = &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}
+		return &freezingHaltRuntime{haltRuntime: hr, FreezeRuntime: fr}
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+	})
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	e.sleepRun(t, e.runOf(t, cid))
+	hr.setAvailable(3 << 30)
+	s2 := e.restartACP(t)
+	time.Sleep(3 * vmMemoryBrake)
+	if frozen := fr.Frozen(); len(frozen) != 0 || !s2.Sleep(e.runOf(t, cid)).InMemory {
+		t.Fatalf("frozen = %v, asleep %+v; want the VM the last server halted left thawed in memory", frozen, s2.Sleep(e.runOf(t, cid)))
 	}
 }

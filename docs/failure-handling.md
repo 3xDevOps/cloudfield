@@ -841,7 +841,10 @@ floor it freezes every session's VM by writing `1` to the
 one write per VM, no new process and no answer from systemd, Cloud
 Hypervisor or the guest, so it works on a host with no memory left. A
 frozen VM runs no vCPU: its guest allocates nothing, keeps all its memory,
-and answers nothing, so its terminals, messages and file views wait. Its
+and answers nothing, so its terminals, messages and file views wait. A VM
+asleep in memory ([Sessions in VMs](#sessions-in-vms)) is not frozen: its
+CPUs are stopped already, so it takes no more memory, and its Changes and
+Files views go on showing the last recorded state. A frozen VM's
 timeline says `Paused: the server was running out of memory. It carries on
 by itself once memory is free again. If it has to be saved to disk for
 that, it wakes with every process where it was.`, at most once in 5
@@ -1915,8 +1918,9 @@ agent and terminals as the wake of a saved VM does, without reading memory
 from disk, and says `Cloudfield had left this sleeping session's VM in
 memory, not saved to disk, and took it up again`. A
 VM recorded asleep that still runs when the server starts, as a stop during
-its save leaves one, or one paused in memory that the memory brake had
-frozen, is saved then only if its memory fits on the data disk
+its save leaves one, or one paused in memory that the server finds frozen,
+as a crash during the memory guard's save of it leaves one, is saved then
+only if its memory fits on the data disk
 by the memory guard's rule
 ([Recover from memory pressure](#recover-from-memory-pressure)).
 One that does not fit stays as it is and logs `scheduler: save a sleeping

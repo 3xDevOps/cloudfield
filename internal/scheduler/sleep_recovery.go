@@ -30,7 +30,7 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 	s.mu.Lock()
 	if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
 		entry = s.entryFromSidecar(r, sc)
-		entry.paused, entry.asleepRunning = true, halted
+		entry.paused, entry.asleepRunning, entry.asleepHalted = true, halted, halted
 		s.runs[r.ID] = entry
 		s.syncRunUserReservationsLocked()
 	}

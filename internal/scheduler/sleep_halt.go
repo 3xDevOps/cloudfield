@@ -52,7 +52,7 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), entry), s.unmarkAsleep(entry))
 	}
 	s.mu.Lock()
-	entry.asleepRunning, entry.asleepHeld = true, true
+	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
 	s.mu.Unlock()
 	s.endSleep(entry, true)
 	return detachErr
@@ -113,7 +113,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 	}
 	runtime.Step(ctx, "resume")
 	s.mu.Lock()
-	entry.paused = false
+	entry.paused, entry.asleepHalted = false, false
 	s.mu.Unlock()
 	if err = s.takeUpTerminals(ctx, entry); err != nil {
 		return err
@@ -183,16 +183,20 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		}
 		return err
 	}
+	s.mu.Lock()
+	entry.asleepHeld, entry.asleepHalted = false, false
+	s.mu.Unlock()
 	if !held {
 		if err = s.saveRecoveredAsleep(ctx, entry, saver); err != nil {
-			return errors.Join(err, vms.Halt(context.WithoutCancel(ctx), cid))
+			haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
+			s.mu.Lock()
+			entry.asleepHalted = haltErr == nil
+			s.mu.Unlock()
+			return errors.Join(err, haltErr)
 		}
 		s.publishSleep(entry)
 		return nil
 	}
-	s.mu.Lock()
-	entry.asleepHeld = false
-	s.mu.Unlock()
 	defer s.countBackgroundSave(entry, causeIdleSleep, s.agentTasksAlive(entry.runID))
 	return s.saveMarked(ctx, entry, saver, false)
 }

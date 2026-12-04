@@ -148,7 +148,8 @@ func (s *Scheduler) brakeVMMemory(ctx context.Context, vms runtime.FreezeRuntime
 }
 
 // settleFrozen lists the VMs the next check freezes: those of the sessions
-// the server is doing nothing to. The VM of a session it launches, wakes,
+// the server is doing nothing to, except the ones halted in memory, which
+// it thaws. The VM of a session it launches, wakes,
 // closes, kills, finishes, saves the ordinary way, takes up after a restart
 // or restarts the agent of needs its guest to answer, so it is thawed and
 // left out until that is done. A VM the guard saves frozen stays so. It
@@ -179,6 +180,10 @@ func (s *Scheduler) settleFrozen(ctx context.Context, vms runtime.FreezeRuntime,
 		case e.frozenSave:
 			saving = append(saving, cid)
 		case s.guestsNeeded[cid] > 0:
+		// It takes no more memory, and frozen, its monitor would not say
+		// that it is halted. A check may have listed it before the halt.
+		case e.asleepRunning && e.asleepHalted:
+			s.thawBraked(vms, cid)
 		case busy && !e.admitting || e.status == domain.RunProvisioning || !e.retained && (e.status.Terminal() || e.killRequested || e.finalizing):
 			s.thawBraked(vms, cid)
 		// A spare is removed, never frozen.
