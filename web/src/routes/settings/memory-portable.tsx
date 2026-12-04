@@ -489,15 +489,15 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {groups.map(({ title, list }) => {
           const limit = rows[title] ?? page
           const rest = list.length - limit
-          const tally = { waiting: 0, leave: 0, add: 0, skip: 0 }
-          for (const it of list) tally[choice(it) === 'waiting' ? 'waiting' : it.outcome]++
-          const words = { ...outcomeWords[done ? 'done' : 'preview'], waiting: tally.waiting === 1 ? 'Needs a workspace' : 'Need a workspace' }
+          const tally = { waiting: 0, leave: 0, add: 0, skip: 0, gone: 0 }
+          for (const it of list) tally[choice(it) === 'waiting' ? 'waiting' : goneSkip(it) ? 'gone' : it.outcome]++
+          const words = { ...outcomeWords[done ? 'done' : 'preview'], gone: 'Skipped', waiting: tally.waiting === 1 ? 'Needs a workspace' : 'Need a workspace' }
           return (
             <div key={title} className="flex min-w-0 flex-col gap-2">
               <p className="flex flex-wrap justify-between gap-x-2 text-ui font-medium text-text">
                 {title}
                 <span className="text-ui-sm font-normal text-muted tabular-nums">
-                  {(['waiting', 'leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
+                  {(['waiting', 'leave', 'add', 'skip', 'gone'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
                 </span>
               </p>
               {title === 'Team-memory notes' && list.some((it) => it.outcome === 'add' || (!done && it.outcome === 'leave' && it.workspace && !it.workspace_id)) && (

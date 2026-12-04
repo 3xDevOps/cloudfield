@@ -477,6 +477,7 @@ describe('import', () => {
       expect.stringMatching(/^"Squash-merge".*removed by Alice on 2026-12-04Skipped$/),
     ])
     expect(notes[0]!.textContent).not.toContain('already a note')
+    expect(within(dialog).getByRole('list', { name: 'Team-memory notes' }).previousElementSibling!.textContent).toBe('Team-memory notes1 already here, 1 skipped')
   })
 
   it('keeps rows in file order as a workspace is chosen', async () => {

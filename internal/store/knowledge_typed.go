@@ -51,8 +51,10 @@ type KnowledgeMatch struct {
 // MatchKnowledge is what a note of body in workspace would duplicate or
 // bring back, nil when nothing: a live item version 1 can hold whose text
 // is body's, else the newest removal record of body or superseded or
-// invalidated item that held body in any version. A non-nil workspaces
-// counts only what lies within it.
+// invalidated item that held body in any version. A note's copy is dated
+// by the note's invalid_at, which removing a later note of its chain
+// leaves alone while it moves updated_at. A non-nil workspaces counts
+// only what lies within it.
 func (d *DB) MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (*KnowledgeMatch, error) {
 	reached := `1`
 	var reach []any
@@ -76,7 +78,9 @@ func (d *DB) MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, b
 		WHERE i.workspace_id = ? AND v.hash = ? AND i.note_kind = '' AND i.state IN ('active', 'proposed') AND i.directive = 0
 			AND i.scope_kind IN ('workspace', 'member') AND length(CAST(v.body AS BLOB)) <= ? AND `+reached+`
 		UNION ALL
-		SELECT 0, i.id, i.state, i.updated_at, i.state_by, i.state_reason FROM knowledge_items i
+		SELECT 0, i.id, i.state, CASE WHEN i.note_kind = '' THEN i.updated_at
+				ELSE COALESCE((SELECT m.invalid_at FROM memory m WHERE m.id = i.id), i.updated_at) END, i.state_by, i.state_reason
+		FROM knowledge_items i
 		WHERE i.workspace_id = ? AND i.state IN ('superseded', 'invalidated')
 			AND EXISTS (SELECT 1 FROM knowledge_versions v WHERE v.item_id = i.id AND v.hash = ?) AND `+reached+`
 		ORDER BY live DESC, at DESC LIMIT 1`, args...).Scan(new(int), &m.ItemID, &m.State, &at, &m.By, &m.Why)

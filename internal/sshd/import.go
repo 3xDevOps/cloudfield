@@ -333,33 +333,48 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 	return items
 }
 
-// skipLabel is why a note matching m is skipped. It names the member the
-// match records only when name gives one, and a supersession's actor only
-// when one was recorded.
+// skipLabel is why a note matching m is skipped. It asks name for the
+// member a removal or supersession recorded, and names them only when
+// name gives one.
 func skipLabel(m *store.KnowledgeMatch, name func(domain.MemberID) (string, error)) (string, error) {
-	who, err := name(m.By)
-	if err != nil {
-		return "", err
-	}
 	on := m.At.Format(time.DateOnly)
-	switch {
-	case m.State == "removed" && who != "":
-		return "removed by " + who + " on " + on, nil
-	case m.State == string(store.KnowledgeInvalidated) && m.Why != "":
-		return fmt.Sprintf("invalidated on %s (%s)", on, m.Why), nil
-	case m.State == string(store.KnowledgeSuperseded) && who != "":
-		return fmt.Sprintf("superseded on %s by %s", on, who), nil
+	switch m.State {
+	case "removed", string(store.KnowledgeSuperseded):
+		who, err := name(m.By)
+		switch {
+		case err != nil:
+			return "", err
+		case who != "" && m.State == "removed":
+			return "removed by " + who + " on " + on, nil
+		case who != "":
+			return fmt.Sprintf("superseded on %s by %s", on, who), nil
+		}
+	case string(store.KnowledgeInvalidated):
+		if m.Why != "" {
+			return fmt.Sprintf("invalidated on %s (%s)", on, m.Why), nil
+		}
 	}
 	return m.State + " on " + on, nil
 }
 
-// memberName is the display name of a member the actor sees, empty for
-// one they do not or who no longer exists.
+// memberName is the display name of the member id is now, after any merge
+// that absorbed it, when actor sees them; empty for one actor does not see
+// or who no longer exists. Who actor sees is read on the first id.
 func (s *Server) memberName(ctx context.Context, actor permissions.Actor) func(domain.MemberID) (string, error) {
-	sees := s.memberSight(ctx, actor)
+	var sees func(domain.MemberID) bool
 	return func(id domain.MemberID) (string, error) {
-		if id == "" || !sees(id) {
+		if id == "" {
 			return "", nil
+		}
+		if sees == nil {
+			var err error
+			if sees, err = s.visibleMembers(ctx, actor); err != nil {
+				return "", err
+			}
+		}
+		id, err := s.survivor(ctx, id)
+		if err != nil || !sees(id) {
+			return "", err
 		}
 		m, err := s.cfg.Store.GetMember(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
@@ -370,4 +385,23 @@ func (s *Server) memberName(ctx context.Context, actor permissions.Actor) func(d
 		}
 		return m.DisplayName, nil
 	}
+}
+
+// survivor is id, or the member a merge that absorbed it made it; a merge
+// moves the earlier merges into its survivor too, so one step is enough.
+func (s *Server) survivor(ctx context.Context, id domain.MemberID) (domain.MemberID, error) {
+	ms, ok := s.cfg.Store.(store.MergeStore)
+	if !ok {
+		return id, nil
+	}
+	into, err := ms.MergedInto(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return id, nil
+	case err != nil:
+		return "", err
+	case into != "":
+		return into, nil
+	}
+	return id, nil
 }

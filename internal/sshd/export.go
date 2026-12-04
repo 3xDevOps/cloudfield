@@ -98,7 +98,15 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			}
 			kind := cmp.Or(n.NoteKind, noteKinds[n.Type])
 			item := fmt.Sprintf("%s note in %s, added %s", kind, name, n.CreatedAt.Format(time.DateOnly))
+			holder := domain.MemberID(n.ScopeRef)
+			if n.ScopeKind == store.KnowledgeScopeMember {
+				if holder, err = s.survivor(ctx, holder); err != nil {
+					return protocol.MemberExportResult{}, err
+				}
+			}
 			switch {
+			case n.ScopeKind == store.KnowledgeScopeMember && holder != member:
+				f.Leave(item, "it is for another member; a version-1 member note is its holder's own")
 			case n.Directive:
 				f.Leave(item, "it is a directive, which expires; version 1 has no expiry")
 			case n.ScopeKind != store.KnowledgeScopeWorkspace && n.ScopeKind != store.KnowledgeScopeMember:
