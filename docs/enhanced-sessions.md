@@ -204,10 +204,12 @@ by its member, among the largest storage owners.
   the session that launch would start now: the same member, account,
   workspace, agent, permission tier, limits, base branch, profile snapshot
   and sandbox (image, user, mounts, environment, secrets, installed agent
-  programs and agent command). The launch returns the spare's session,
-  makes its branch, named after the task, sets its `--model` and `--effort`
-  on the running agent and sends the task as the agent's first prompt. The
-  agent is not started again.
+  programs and agent command). The launch makes the spare's branch, named
+  after the task, and returns the spare's session. As after a launch with
+  no spare, the rest follows the launch: the server sets `--model` and
+  `--effort` on the running agent and sends the task as the agent's first
+  prompt, and a message you send meanwhile reaches the agent after the
+  task. The agent is not started again.
 - **A base that moved.** The spare started at the base of the launch
   before it. When your launch's base is a later commit of the same branch,
   the claim brings the spare's checkout those commits and fast-forwards it
@@ -282,7 +284,8 @@ spare returned in 36 to 88 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes. The same launch
 with no spare returned in 592 to 612 ms, and its agent took the first
 message 0.17 to 0.19 s after that. Bringing a checkout one commit ahead
-took 77 to 99 ms.
+took 77 to 99 ms. A claim with a task and a model returned in 31 to 48 ms,
+whether the agent answered the task at once or sent nothing for 3 s.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
