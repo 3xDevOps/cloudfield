@@ -100,6 +100,9 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"connectors", `UPDATE connectors SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `UPDATE OR IGNORE slack_links SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `DELETE FROM slack_links WHERE member_id = ?1`},
+		// A person who chose off for new logins on either side gets no
+		// login shared they did not choose.
+		{"share new logins", `UPDATE members SET share_new_logins = share_new_logins AND (SELECT share_new_logins FROM members WHERE id = ?1) WHERE id = ?2`},
 		{"merge records", `UPDATE member_merges SET survivor_id = ?2 WHERE survivor_id = ?1`},
 		{"tombstones", `UPDATE members SET merged_into = ?2 WHERE merged_into = ?1`},
 		{"tombstone", `UPDATE members SET merged_into = ?2, public_key = '', tailnet_login = '' WHERE id = ?1`},
