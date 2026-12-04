@@ -18,7 +18,13 @@ const (
 	MethodAgentLoginResult = "agent.login.result"
 	// MethodAgentLoginCancel ends the caller's running sign-in and removes
 	// what it made, waiting up to AgentLoginCancelWait for it to end.
-	MethodAgentLoginCancel    = "agent.login.cancel"
+	MethodAgentLoginCancel = "agent.login.cancel"
+	// MethodAgentLoginCheck asks whether the caller may sign their default
+	// login in again now, before a client types its sign-in into their
+	// Environment terminal. While sessions use the default login it refuses
+	// with CodeConflict, naming the caller's own sessions and counting
+	// their teammates'. It takes AgentLoginParams without a login id.
+	MethodAgentLoginCheck     = "agent.login.check"
 	MethodAgentLoginRename    = "agent.login.rename"
 	MethodAgentLoginRemove    = "agent.login.remove"
 	MethodAgentLoginOrder     = "agent.login.order"

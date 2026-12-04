@@ -350,7 +350,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onShare: (on: boolean) => void
   onRename: () => void
   onRemove: () => void
-  /** Opens its sign-in; absent where no sign-in can run. */
+  /** Opens its sign-in, which for a signed-in default login switches its account; absent where no sign-in can run. */
   onSignIn?: () => void
   /** The id of the line saying why the server refuses added logins: an added login's Sign in again shows disabled, described by it. */
   signInRefusedBy?: string
@@ -410,9 +410,11 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
           {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
           {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
-          {onSignIn && (added || problem || login.kind === undefined) && (
+          {onSignIn && (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-              <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
+              {added || problem || login.kind === undefined
+                ? <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
+                : <Button size="sm" variant="secondary" aria-label={`Switch the account of ${login.name}`} onClick={onSignIn}>Switch account</Button>}
             </span>
           )}
         </div>

@@ -406,7 +406,28 @@ describe('Claude Code logins', () => {
     const work = within(claudeRow()).getByRole('listitem', { name: 'Login work' })
     fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
-    expect(within(within(claudeRow()).getByRole('listitem', { name: 'Login default' })).queryByRole('button', { name: /^Sign in/ })).toBeNull()
+    const fallback = within(claudeRow()).getByRole('listitem', { name: 'Login default' })
+    expect(within(fallback).queryByRole('button', { name: /^Sign in/ })).toBeNull()
+    fireEvent.click(within(fallback).getByRole('button', { name: 'Switch the account of default' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', switching: true })
+    expect(within(claudeRow()).queryByRole('button', { name: 'Switch the account of Claude Code' })).toBeNull()
+  })
+
+  it('puts Switch account beside Run while only the signed-in default login is shown, and none beside a signed-out one', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!]))
+    const view = mount()
+    await flush()
+    expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+    fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Switch the account of Claude Code' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', switching: true })
+    view.unmount()
+
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, login_problem: 'OAuth token has expired', enhanced: 'adapter' })])
+    mount()
+    await flush()
+    expect(within(claudeRow()).queryByRole('button', { name: 'Switch the account of Claude Code' })).toBeNull()
   })
 
   it('offers Sign in again, not Run, when the default and every added login are signed out', async () => {

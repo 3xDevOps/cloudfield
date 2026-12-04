@@ -546,8 +546,10 @@ func loginOf(id domain.LoginID) domain.LoginID {
 }
 
 // LoginInUse lists, with the member who owns each, the sessions a removal
-// of an added login must wait for: those on it that have not ended, those a
-// move is taking to it, and the subsessions queued or launching on it.
+// of an added login or a sign-in again of the default login must wait for:
+// those on it that have not ended, those a move is taking to it, and the
+// subsessions queued or launching on it. A spare is not listed: nobody can
+// see or end one, so listing it would refuse with nothing to act on.
 // Callers hold the launch authorization mutex, under which launches and
 // moves choose their login.
 func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error) {
@@ -600,7 +602,7 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account) (map
 			// Not named: it may be a teammate's session.
 			return nil, fmt.Errorf("a kept session container's session could not be read, so it may still mount this login: %w", getErr)
 		}
-		if r.Account() == account {
+		if r.Account() == account && !r.Spare {
 			inUse[id] = r.MemberID
 		}
 	}

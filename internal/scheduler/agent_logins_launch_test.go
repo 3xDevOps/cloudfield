@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -778,6 +779,45 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 	})
 	if inUse, err := e.sched.LoginInUse(ctx, work); err == nil || !strings.Contains(err.Error(), "could not be read") {
 		t.Fatalf("LoginInUse with a kept container whose session cannot be read = %v, %v; want refused", inUse, err)
+	}
+}
+
+// A spare on the default login is not in use for a sign-in again: nobody
+// can see or end it. A running session beside it is.
+func TestLoginInUseOfTheDefaultLoginPassesOverSpares(t *testing.T) {
+	e := newShareEnv(t, func(c *Config) { c.Store = storetest.Unscoped{DB: c.Store.(storetest.Unscoped).WithSpares()} })
+	ctx := t.Context()
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	e.sched.cleanupTerminalSidecars(ctx)
+	var ids []domain.RunID
+	for _, spare := range []bool{true, false} {
+		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: spare}
+		if err := e.db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+		e.sched.mu.Lock()
+		e.sched.runs[r.ID] = &supervised{runID: r.ID, containerID: runtime.ID("container-" + string(r.ID)), done: make(chan struct{})}
+		e.sched.mu.Unlock()
+	}
+	t.Cleanup(func() {
+		e.sched.mu.Lock()
+		for _, id := range ids {
+			delete(e.sched.runs, id)
+		}
+		e.sched.mu.Unlock()
+	})
+	inUse, err := e.sched.LoginInUse(ctx, domain.Account{Member: e.member.ID})
+	if err != nil || len(inUse) != 1 || inUse[ids[1]] != e.member.ID {
+		t.Fatalf("LoginInUse of the default login = %v, %v; want only the session %s, not the spare %s", inUse, err, ids[1], ids[0])
 	}
 }
 

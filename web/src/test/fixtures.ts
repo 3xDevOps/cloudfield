@@ -805,6 +805,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     agentLoginAdd: vi.fn<Api['agentLoginAdd']>(async () => needsOverride('agentLoginAdd')),
     agentLoginResult: vi.fn<Api['agentLoginResult']>(async () => needsOverride('agentLoginResult')),
     agentLoginCancel: vi.fn<Api['agentLoginCancel']>(async () => needsOverride('agentLoginCancel')),
+    agentLoginCheck: vi.fn<Api['agentLoginCheck']>(async () => ({})),
     agentLoginRename: vi.fn<Api['agentLoginRename']>(async () => needsOverride('agentLoginRename')),
     agentLoginRemove: vi.fn<Api['agentLoginRemove']>(async () => needsOverride('agentLoginRemove')),
     agentLoginOrder: vi.fn<Api['agentLoginOrder']>(async () => needsOverride('agentLoginOrder')),

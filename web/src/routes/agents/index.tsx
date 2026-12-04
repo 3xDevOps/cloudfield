@@ -36,6 +36,9 @@ import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialo
 const addScreen = '@add'
 const githubScreen = '@github'
 
+/** A sign-in again of Claude Code's default login while it is signed in, which the dialog checks with agent.login.check first. */
+const switchDefault = { agent: loginAgent, mode: 'again', switching: true } as const
+
 function DefaultMode({ agent }: { agent: AgentInfo }) {
   const saved = useLaunchDefaults((s) => s.result)
   const local = useStore((s) => s.launchDefaults[agent.name]?.mode)
@@ -57,7 +60,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, ...actions }: { agents: AgentInfo[] } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'onRun' | 'onRemove' | 'onSignIn' | 'primary' | 'returnFocusTo' | 'below' | 'logins'>) {
+function AgentRows({ agents, ...actions }: { agents: AgentInfo[] } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'onRun' | 'onRemove' | 'onSignIn' | 'switchAccount' | 'primary' | 'returnFocusTo' | 'below' | 'logins'>) {
   const list = (shown: AgentInfo[], label?: string) => (
     <AgentList
       agents={shown}
@@ -215,6 +218,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
                   onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
+                  switchAccount={canSignIn && !shown ? (agent) => (agent.name === loginAgent && agent.login_found === true ? () => openSignIn(switchDefault) : undefined) : undefined}
                   primary={firstSignIn}
                   logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
                   below={(agent) => agent.name === loginAgent && agent.installed === true && (
@@ -243,9 +247,10 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           sharedError={sharedWith.error}
                           client={client}
                           onChanged={logins.reload}
-                          onSignIn={canSignIn ? (login) => openSignIn(login.id === 'default'
-                            ? { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }
-                            : { agent: loginAgent, mode: 'again', login: login.id, name: login.name }) : undefined}
+                          onSignIn={canSignIn ? (login) => openSignIn(login.id !== 'default'
+                            ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name }
+                            : agent.login_problem ? { agent: loginAgent, mode: 'again' }
+                              : login.kind === undefined ? { agent: loginAgent, mode: 'first' } : switchDefault) : undefined}
                           addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
                         />
                       )}

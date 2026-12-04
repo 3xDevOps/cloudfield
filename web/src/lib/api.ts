@@ -1093,6 +1093,8 @@ export const api = {
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
   /** Ends the sign-in and waits until what it made is removed. */
   agentLoginCancel: (agent: string, loginID: string) => call<unknown>('agent.login.cancel', { agent, login_id: loginID }),
+  /** Refuses, in the server's words, while sessions use the default login; an older server answers method not found. */
+  agentLoginCheck: (agent: string) => call<unknown>('agent.login.check', { agent }),
   agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
   agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
   /** Names every login once, `default` included, first to last. */

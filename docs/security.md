@@ -660,7 +660,7 @@ session on the added login, and the session reaches no other member's
 login.
 
 Only the member signs a login in. `agent.login.add`, `agent.login.result`,
-`agent.login.cancel` and the sign-in's terminal refuse the assistant with
+`agent.login.cancel`, `agent.login.check` and the sign-in's terminal refuse the assistant with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
 assistant cannot`, and its tools offer no `agent.login` method. No connector
 can call an `agent.login` method or open a terminal, and a session's

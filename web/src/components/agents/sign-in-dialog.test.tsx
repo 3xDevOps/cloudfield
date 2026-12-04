@@ -794,3 +794,65 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     })
   }
 })
+
+describe('sign-in dialog: switching the default login', () => {
+  const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true })
+  const refusal = 'agent.login.check: your default login is in use by your sessions run-test000001 (end them, or free the sandbox of one that has ended), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it'
+
+  async function signInWith(client: Api, kind: string, after: AgentLogin) {
+    const user = userEvent.setup()
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    await user.click(await within(dialog).findByRole('radio', { name: kind }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    accept(tabSockets()[0]!)
+    vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [after] }))
+    act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
+    await within(dialog).findByRole('button', { name: 'Done' })
+    return dialog
+  }
+
+  it("refuses in the server's words while sessions use the default login, opens no terminal, and starts once Retry passes", async () => {
+    const user = userEvent.setup()
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue({}) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(`${refusal}Retry`)
+    expect(client.agentLoginCheck).toHaveBeenCalledWith('claude')
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Sign in with' })).toBeNull()
+    expect(tabSockets()).toHaveLength(0)
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
+  })
+
+  it('checks nothing for a sign-in that is not switching, and runs on a server without agent.login.check', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>(async () => { throw new ApiError(200, 'unknown method agent.login.check', -32601) }) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(client.agentLoginCheck).not.toHaveBeenCalled()
+    act(() => closeSignIn())
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
+  it('says which file still signs the default login in when the kind read back is not the one chosen', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, email: 'ada@example.test' })
+    expect(within(dialog).getByRole('alert').textContent).toBe('You chose Anthropic Console, but ~/.claude/.credentials.json still signs Claude Code in with a Claude subscription: Anthropic documents that a claude.ai login that still works ranks above a keyless Console sign-in. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
+    expect(within(dialog).getByRole('status').textContent).toContain('Subscription · max')
+  })
+
+  it('shows a plain success when the kind read back is the one chosen', async () => {
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, kind: 'console', plan: undefined, per_use: true, email: 'ivy@example.test' })
+    expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login --console; exit\r'])
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(within(dialog).getByRole('status').textContent).toContain('Console · ivy@example.test')
+  })
+})

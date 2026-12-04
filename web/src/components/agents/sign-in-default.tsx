@@ -8,9 +8,9 @@ import { Callout } from '@/components/ui/callout'
 import { ServerText } from '@/components/ui/server-text'
 import { DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { StepIndicator } from '@/components/ui/step-indicator'
-import type { Api } from '@/lib/api'
+import { type Api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { AgentInfo } from '@/lib/types'
+import type { AgentInfo, AgentLogin } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
 import { useStore } from '@/store'
 import { useLoginsServer } from '@/store/hooks'
@@ -27,6 +27,20 @@ function loginTab(agent: string): string {
 const exitAfterMs = 2000
 
 type Ended = { agent: AgentInfo } | { error: string }
+
+/** What still signs the default login in when the kind read back after its sign-in is not the kind chosen; null when it is. */
+function kindMismatch(chosen: SignInKind, kind: AgentLogin['kind']): string | null {
+  if (chosen === 'console' && kind === 'subscription') {
+    return 'You chose Anthropic Console, but ~/.claude/.credentials.json still signs Claude Code in with a Claude subscription: Anthropic documents that a claude.ai login that still works ranks above a keyless Console sign-in. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.'
+  }
+  if (chosen === 'subscription' && kind === 'console') {
+    return 'You chose Claude subscription, but your default login still signs in with Anthropic Console: no subscription sign-in was saved in ~/.claude/.credentials.json, so the Anthropic profile in ~/.config/anthropic signs it in.'
+  }
+  if (chosen === 'subscription' && kind === 'api_key') {
+    return "You chose Claude subscription, but your default login still signs in with an API key: no subscription sign-in was saved in ~/.claude/.credentials.json, so the API key (primaryApiKey) in ~/.claude.json, or in ~/.claude/.config.json where that exists, signs it in."
+  }
+  return null
+}
 
 /**
  * Signs an agent's default login in as `cloudfield agent login` does: its login_command runs in a fresh Environment terminal tab
@@ -66,6 +80,18 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const choosing = !!agent?.console_login_command && startedCommand === null
   const command = startedCommand ?? (agent && (agent.console_login_command ? kind && signInCommand(agent, kind) : signInCommand(agent, 'subscription')))
   const steps = ['Sign in', 'Done']
+  // Switching waits for agent.login.check: 'checking', null once it answers, else its refusal verbatim. An older server has no check.
+  const [check, setCheck] = useState<string | null>(target.switching ? 'checking' : null)
+  const runCheck = useCallback(() => {
+    setCheck('checking')
+    client.agentLoginCheck(target.agent).then(
+      () => setCheck(null),
+      (err: unknown) => setCheck(err instanceof ApiError && err.code === codeMethodNotFound ? null : message(err)),
+    )
+  }, [client, target.agent])
+  useEffect(() => {
+    if (target.switching) runCheck()
+  }, [target.switching, runCheck])
 
   useEffect(() => {
     if (!exited) return
@@ -98,6 +124,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
     setAttached(false)
     setEnded(null)
     setAttempt((n) => n + 1)
+    if (target.switching) runCheck()
   }
   const header = (
     <DialogHeader>
@@ -126,6 +153,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
       : read!.login_problem ? `${name} is still signed out: ${read!.login_problem}`
         : read!.login_found === false ? `${command} ended, but no login was found in your home` : null
     const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
+    const mismatch = chosen && login ? kindMismatch(chosen, login.kind) : null
     return (
       <>
         {header}
@@ -135,7 +163,8 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         ) : (
           <>
             <StepBody>
-              <Callout tone="done" title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
+              <Callout tone={mismatch ? 'needs-you' : 'done'} title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
+                {mismatch && <p role="alert" className="text-ui-sm text-text">{mismatch}</p>}
                 {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
                 {loginsOn && loginsRead === 'reading' && <p className="text-ui-sm text-muted">Reading your logins…</p>}
                 {loginsOn && loginsRead === 'failed' && (
@@ -151,6 +180,27 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
             </div>
           </>
         )}
+      </>
+    )
+  }
+
+  if (check !== null) {
+    return (
+      <>
+        {header}
+        <StepIndicator steps={steps} current={0} />
+        <StepBody>
+          {check === 'checking'
+            ? <p role="status" className="text-ui-sm text-muted">Checking the sessions on your default login…</p>
+            : (
+                <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={runCheck}>Retry</Button>}>
+                  <span className="font-code"><ServerText text={check} /></span>
+                </Callout>
+              )}
+        </StepBody>
+        <div className={dialogFooterClass}>
+          <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
+        </div>
       </>
     )
   }
