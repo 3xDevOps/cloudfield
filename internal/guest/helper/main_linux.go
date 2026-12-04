@@ -252,6 +252,7 @@ func serve() error {
 		bootError = failures[0].Error()
 	}
 	svc := newService(procs, cgroup, rand.Text(), bootError)
+	svc.mounts = cfg.Mounts
 	svc.powerOff = func() error { return unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF) }
 	svc.reclaim = dropCaches
 	svc.freeFrames = func() ([]byte, error) { return freeFrames("/proc/iomem", "/proc/kpageflags") }
