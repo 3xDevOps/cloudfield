@@ -115,7 +115,7 @@ func (s *Scheduler) captureStoppedVM(ctx context.Context, r *domain.Run, cause e
 	}
 	// A note already given, by an earlier capture or another cleanup step,
 	// is the outcome.
-	if !hasCleanupNote(r.Reason) {
+	if _, noted := withoutCleanupNote(r.Reason); noted == "" {
 		cid, err := s.cfg.Runtime.FindByCreationKey(ctx, string(r.ID))
 		if err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return protocol.EvidencePacket{}, fmt.Errorf("scheduler: find the stopped VM: %w", err)
@@ -702,12 +702,10 @@ func (s *Scheduler) noteCleanup(ctx context.Context, run domain.RunID, note stri
 		s.evidenceUnavailable[run] = note
 		return nil
 	}
-	if hasCleanupNote(r.Reason) {
+	if _, noted := withoutCleanupNote(r.Reason); noted != "" {
 		return nil
 	}
-	// A refused publish's note stays last.
-	reason := withCleanupNote(withCleanupNote(withoutPublishRefusedNote(r.Reason), note), publishRefusedNote(r.Reason))
-	if err := s.relabelLocked(ctx, run, r.WorkspaceID, r.Status, reason, ""); err != nil {
+	if err := s.relabelLocked(ctx, run, r.WorkspaceID, r.Status, withCleanupNote(r.Reason, note), ""); err != nil {
 		return fmt.Errorf("scheduler: record cleanup note: %w", err)
 	}
 	return nil
