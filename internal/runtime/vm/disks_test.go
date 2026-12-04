@@ -269,3 +269,56 @@ func TestBootForCaptureRestoresASavedVM(t *testing.T) {
 			err, rec != nil && rec.Saved, len(g.boots), boots, g.isSessionFrozen())
 	}
 }
+
+// A restore resumes its guest no longer than its caller's context: a
+// resume that hangs leaves the guest paused, and the saved state kept.
+func TestARestoreStopsResumingWithItsContext(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	defer close(hold)
+	h.units.mu.Lock()
+	h.units.resumeHold = hold
+	h.units.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	restored := make(chan error, 1)
+	go func() { restored <- h.engine.restore(ctx, "run-a") }()
+	select {
+	case err := <-restored:
+		if err == nil {
+			t.Fatal("a restore whose resume hung went ahead")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restore still resumes its guest after its context ended")
+	}
+	if rec, err := h.engine.load("run-a"); err != nil || !rec.Saved {
+		t.Errorf("after the resume gave up the VM is saved = %v, %v; want its saved state kept", rec != nil && rec.Saved, err)
+	}
+}
+
+// A stop whose guest never confirms its end powers the VM off no longer
+// than the stop's context, its unit's stop included.
+func TestAStopPowersOffWithinItsContext(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.guest("run-a").unresponsive = true
+	h.units.mu.Lock()
+	h.units.stopHangs = true
+	h.units.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.engine.stop(ctx, "run-a", 0) }()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stop past its context = %v, want its deadline", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stop still powers the VM off after its context ended")
+	}
+}

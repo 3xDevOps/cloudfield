@@ -471,20 +471,10 @@ func (e *engine) restore(ctx context.Context, key string) error {
 	}
 	live, cancel := context.WithTimeout(after, BootTimeout)
 	defer cancel()
-	state := func() string {
-		s, _ := api.state(live)
-		return s
-	}
-	// A guest still paused has not run, so a refused resume is tried again.
-	var resumeErr error
-	for try := 0; try < 3 && state() != "Running"; try++ {
-		resumeErr = api.resume(live)
-	}
-	stuck := state() == "Paused"
-	runtime.Step(ctx, "resume")
-	// The wait for the resumed guest's answer is also the caller's to end,
-	// with ctx's own error: a guest that has not answered by then runs on,
-	// and the record reads it running.
+	// The resume and the wait for the resumed guest's answer are also the
+	// caller's to end, with ctx's own error: a guest left paused has not
+	// run, and one that has not answered runs on, and the record reads it
+	// running.
 	answer, stopAnswer := context.WithCancel(live)
 	defer stopAnswer()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -492,6 +482,20 @@ func (e *engine) restore(ctx context.Context, key string) error {
 		answer, stopAtDeadline = context.WithDeadline(answer, deadline)
 		defer stopAtDeadline()
 	}
+	state := func(ctx context.Context) string {
+		s, _ := api.state(ctx)
+		return s
+	}
+	// A guest still paused has not run, so a refused resume is tried again.
+	var resumeErr error
+	for try := 0; try < 3 && answer.Err() == nil && state(answer) != "Running"; try++ {
+		resumeErr = api.resume(answer)
+	}
+	stuck := state(live) == "Paused"
+	if stuck && resumeErr == nil {
+		resumeErr = answer.Err()
+	}
+	runtime.Step(ctx, "resume")
 	defer context.AfterFunc(ctx, func() {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			stopAnswer()
