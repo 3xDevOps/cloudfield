@@ -175,7 +175,7 @@ func TestALaunchNoSpareCanStandInForMakesTheMissingSpareAgain(t *testing.T) {
 	if _, err := rt.get(spare); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("the dropped spare's VM: %v, want it gone", err)
 	}
-	e.sched.launchBegan(e.member.ID)(first, nil)
+	e.sched.launchBegan(e.member.ID)(first, nil, false)
 	e.waitSpare(t)
 }
 
@@ -189,7 +189,7 @@ func TestALaunchThatRanThroughADropLeavesNoSpare(t *testing.T) {
 	e.waitSpare(t)
 	ended := e.sched.launchBegan(e.member.ID)
 	e.sched.DropSpares(t.Context(), e.member.ID, true)
-	ended(first, &spareTarget{workspace: e.ws.ID, harness: "claude", permission: domain.PermissionRoot})
+	ended(first, &spareTarget{workspace: e.ws.ID, harness: "claude", permission: domain.PermissionRoot}, false)
 	e.sched.mu.Lock()
 	live := 0
 	for _, slot := range e.sched.members[e.member.ID].slots {

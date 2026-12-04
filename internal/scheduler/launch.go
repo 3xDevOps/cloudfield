@@ -283,7 +283,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 		defer admitted()
 		ended := s.launchBegan(member)
-		defer func() { ended(made, target) }()
+		defer func() { ended(made, target, s.SpareMissed(err)) }()
 	}
 	for _, id := range append([]domain.WorkspaceID{workspace}, opts.ExtraWorkspaces...) {
 		lock := s.workspaceLock(id)
@@ -362,21 +362,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
-		kind, spareable := spareTargetOf(run, opts, profile, parent)
-		if held := s.takeSpare(member, kind, reserved); held != nil {
-			claimed, claimErr := s.claimSpare(ctx, held, kind, spareable, run, ws, actor, profile, opts)
-			if claimed != nil || claimErr != nil {
-				if claimed != nil && !opts.Scheduled {
-					target = &kind
-				}
-				return claimed, claimErr
-			}
+		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, opts)
+		if claimed != nil && !opts.Scheduled {
+			target = &kind
 		}
-		// The session starts under the ID of the spare it missed.
-		if reserved != "" {
-			if err = s.awaitSpareGone(ctx, reserved); err != nil {
-				return nil, err
-			}
+		if claimed != nil || claimErr != nil {
+			return claimed, claimErr
 		}
 	}
 	if opts.Queue {

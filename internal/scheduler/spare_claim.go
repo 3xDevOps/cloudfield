@@ -17,6 +17,38 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// claimFor makes launch out of its member's spare for that kind of launch,
+// or out of the one a subsession of parent was reserved under the session
+// ID reserved of, and returns the run with its kind. It returns nil, nil
+// for a launch that goes on cold. A subsession never does under a spare's
+// ID: it gets errSpareMissed, and is launched again after AwaitSpare.
+func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
+	kind, spareable := spareTargetOf(launch, opts, profile, parent)
+	switch {
+	case reserved == "" && !spareable:
+		// A launch no spare can stand in for leaves the member's spare.
+		return nil, kind, nil
+	case s.cachesBusy(launch.MemberID):
+		// So does one that cannot be compared with the spare now.
+		slog.Info("scheduler: launch left the spare sessions", "member", launch.MemberID, "reason", "the member's caches are busy")
+		if reserved != "" {
+			return nil, kind, fmt.Errorf("scheduler: start session %s: the member's caches are busy: %w", reserved, errSpareMissed)
+		}
+		return nil, kind, nil
+	}
+	if held := s.takeSpare(launch.MemberID, kind, reserved); held != nil {
+		if claimed, err := s.claimSpare(ctx, held, kind, spareable, launch, ws, actor, profile, opts); claimed != nil || err != nil {
+			return claimed, kind, err
+		}
+	}
+	// The subsession starts under the ID of the spare it missed once that
+	// is gone, which its caller's admission is not held for.
+	if reserved != "" {
+		return nil, kind, fmt.Errorf("scheduler: start session %s: its spare session is being removed: %w", reserved, errSpareMissed)
+	}
+	return nil, kind, nil
+}
+
 // claimSpare makes launch, of kind target, out of its member's spare sp
 // when the spare is the session a cold launch would start now but for its
 // base, and returns the run. It returns nil, nil for a miss, a launch that

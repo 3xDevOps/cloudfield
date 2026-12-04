@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	if !h.e.halted(t.Context(), key) {
 		t.Fatal("the spare's vCPUs run after the pause")
 	}
-	paused := cpu()
+	paused, pausedAt := cpu(), time.Now()
 	clone := t.TempDir()
 	hostGit(t, clone, "clone", "--quiet", repo, ".")
 	if err = os.WriteFile(filepath.Join(clone, "later.txt"), []byte("landed while the spare waited\n"), 0o644); err != nil {
@@ -72,6 +73,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	}
 
 	began := time.Now()
+	stopped := began.Sub(pausedAt)
 	if err = h.e.resume(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +91,13 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	t.Logf("claim of a spare paused for 10 s: resume %s, checkout brought one commit ahead %s, whole claim %s",
 		resumed.Round(time.Millisecond), advanced.Round(time.Millisecond), time.Since(began).Round(time.Millisecond))
 
+	guest, err := strconv.ParseInt(h.sh(t, key, "date +%s"), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if behind := time.Now().Unix() - guest; behind < -2 || behind > 2 {
+		t.Errorf("the claimed session's clock is %d s behind the host's after its vCPUs were stopped for %s", behind, stopped.Round(time.Second))
+	}
 	if got := h.sh(t, key, "git rev-parse HEAD && git symbolic-ref --short HEAD && git rev-parse origin/main && cat later.txt && git status --porcelain"); got != later+"\n"+branch+"\n"+later+"\nlanded while the spare waited" {
 		t.Fatalf("the claimed checkout is at\n%s\nwant %s on %s with origin/main there, later.txt and nothing changed", got, later, branch)
 	}

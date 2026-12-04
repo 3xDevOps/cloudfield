@@ -30,10 +30,13 @@ import (
 
 type fakeRuns struct {
 	// spare is the session ID of the spare session that waits for a
-	// subsession, and released those given back.
-	spare    domain.RunID
-	released []domain.RunID
-	db       *store.DB
+	// subsession, and dropped those removed. A launch misses the spare
+	// while missed is set, which AwaitSpare clears after awaitGone.
+	spare     domain.RunID
+	dropped   []domain.RunID
+	missed    bool
+	awaitGone func()
+	db        *store.DB
 	// inflight counts launches still running: repairStarted can mark a
 	// child started once its row exists, before its launch has finished.
 	inflight atomic.Int32
@@ -57,7 +60,10 @@ type fakeRuns struct {
 	perUse bool
 }
 
-var errNoRoom = errors.New("scheduler: insufficient host memory headroom")
+var (
+	errNoRoom      = errors.New("scheduler: insufficient host memory headroom")
+	errSpareMissed = errors.New("scheduler: the spare session it was reserved under is being removed")
+)
 
 func (f *fakeRuns) tried() int {
 	f.mu.Lock()
@@ -73,6 +79,9 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID,
 	f.mu.Lock()
 	f.attempts++
 	full := f.full
+	if f.missed {
+		full = errSpareMissed
+	}
 	f.mu.Unlock()
 	if full != nil {
 		return nil, full
@@ -159,8 +168,25 @@ func (f *fakeRuns) ReserveSpare(domain.MemberID, domain.RunID, string, domain.Me
 	return f.spare
 }
 
-func (f *fakeRuns) ReleaseSpare(_ domain.MemberID, run domain.RunID) {
-	f.released = append(f.released, run)
+func (f *fakeRuns) DropReservedSpare(_ domain.MemberID, run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dropped = append(f.dropped, run)
+}
+
+func (f *fakeRuns) drops() []domain.RunID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.dropped)
+}
+
+func (f *fakeRuns) SpareMissed(err error) bool { return errors.Is(err, errSpareMissed) }
+
+func (f *fakeRuns) AwaitSpare(context.Context, domain.RunID) {
+	f.awaitGone()
+	f.mu.Lock()
+	f.missed = false
+	f.mu.Unlock()
 }
 
 // ChildLogin inherits an added login and starts on the default otherwise.
@@ -437,8 +463,72 @@ func TestStartReservesTheSubsessionUnderItsSparesID(t *testing.T) {
 	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
 	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
 	h.runs.spare = "run-spare"
-	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID != "run-spare" || len(h.runs.released) != 0 {
-		t.Fatalf("started %s and gave back %v, want the subsession under the spare's ID", got.RunID, h.runs.released)
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID != "run-spare" || len(h.runs.drops()) != 0 {
+		t.Fatalf("started %s and dropped %v, want the subsession under the spare's ID", got.RunID, h.runs.drops())
+	}
+}
+
+// A subsession that misses the spare it was reserved under waits for the
+// spare's removal with the launch lock released, so every other launch on
+// the server goes on, and then starts under the same ID.
+func TestASubsessionThatMissesItsSpareWaitsWithoutTheLaunchLock(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	free := false
+	h.runs.spare, h.runs.missed = "run-spare", true
+	h.runs.awaitGone = func() {
+		if free = h.svc.cfg.AuthorizationMu.TryLock(); free {
+			h.svc.cfg.AuthorizationMu.Unlock()
+		}
+	}
+	h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	h.settle()
+	child, err := h.db.GetChild(h.ctx, "run-spare")
+	if err != nil || child.State != domain.ChildStarted || !free || h.runs.tried() != 2 {
+		t.Fatalf("the subsession = %+v, %v after %d launches, the launch lock free while its spare went = %v; want it started by the second launch, and the lock free", child, err, h.runs.tried(), free)
+	}
+}
+
+// A spare whose subsession ends before it started is removed: it would
+// stay reserved, and keep its lead from another.
+func TestASpareIsDroppedWhenItsSubsessionNeverStarts(t *testing.T) {
+	for name, end := range map[string]func(h *harness, parent domain.RunID){
+		"cancelled while it waits for room": func(h *harness, parent domain.RunID) {
+			h.runs.full = errNoRoom
+			h.mustStart(parent, protocol.ChildStartParams{Harness: "codex"})
+			h.settle()
+			if _, err := h.svc.HandleAgent(h.ctx, parent, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"run-spare"}`)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"refused": func(h *harness, parent domain.RunID) {
+			h.mustStart(parent, protocol.ChildStartParams{Harness: "codex"})
+			h.runs.childRefusal = errors.New("the login was turned off for shares")
+			h.settle()
+		},
+		"its parent ended": func(h *harness, parent domain.RunID) {
+			h.mustStart(parent, protocol.ChildStartParams{Harness: "codex"})
+			now := time.Now()
+			if _, err := h.db.UpdateRunStatus(h.ctx, parent, domain.RunAbandoned, "closed", "", nil, &now); err != nil {
+				t.Fatal(err)
+			}
+			h.settle()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+			parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+			h.runs.spare = "run-spare"
+			end(h, parent.ID)
+			if child, err := h.db.GetChild(h.ctx, "run-spare"); err != nil || child.State != domain.ChildCancelled && child.State != domain.ChildRefused {
+				t.Fatalf("the subsession = %+v, %v; want it ended before it started", child, err)
+			}
+			if got := h.runs.drops(); !slices.Equal(got, []domain.RunID{"run-spare"}) {
+				t.Fatalf("dropped %v, want the spare the subsession was reserved under", got)
+			}
+		})
 	}
 }
 

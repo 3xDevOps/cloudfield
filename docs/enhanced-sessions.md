@@ -216,10 +216,16 @@ by its member, among the largest storage owners.
   that lead's subsessions waits, the subsession gets the spare's session
   ID, and its launch claims that spare alone. The spare started as a
   subsession of that lead, from the lead's branch at its last subsession's
-  base.
+  base. A spare whose subsession is cancelled or refused before it starts
+  is removed, and the lead's next subsession leaves a new one.
 - **Miss.** When anything else differs, the spare is removed and the
-  launch runs as it does without one. A subsession waits until its spare is
-  gone, since it starts under the same session ID.
+  launch runs as it does without one. A subsession starts once its spare is
+  gone, since it starts under the same session ID. No other launch waits
+  for that removal.
+- **Busy caches.** The claim compares the spare under your cache lock,
+  which another start of yours holds until its VM has booted. A launch that
+  finds the lock held leaves the spare and runs as it does without one. A
+  subsession starts once the lock is free, and then claims its spare.
 - **Removal.** A spare is removed 2 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),

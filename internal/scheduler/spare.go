@@ -122,8 +122,10 @@ func spareTargetOf(run *domain.Run, opts domain.LaunchOptions, profile harness.P
 // holds the member's cache lock, and keeps another from starting while the
 // launch runs. The returned func ends the launch: run is what it made, and
 // target the kind of launch to keep a spare for after it, nil for a launch
-// no spare can stand in for or one a schedule fired.
-func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, target *spareTarget) {
+// no spare can stand in for or one a schedule fired. A launch that comes
+// back for its spare starts none: a starting spare holds the cache lock
+// that launch waits for.
+func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, target *spareTarget, again bool) {
 	s.mu.Lock()
 	if s.members == nil {
 		s.members = make(map[domain.MemberID]*memberSpare)
@@ -147,7 +149,7 @@ func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, ta
 	for _, sp := range starting {
 		s.goRemoveSpare(sp)
 	}
-	return func(run *domain.Run, target *spareTarget) {
+	return func(run *domain.Run, target *spareTarget, again bool) {
 		s.mu.Lock()
 		m.launching--
 		// A launch DropSpares ran during was admitted as what the member
@@ -165,7 +167,9 @@ func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, ta
 		}
 		s.mu.Unlock()
 		if run == nil {
-			s.goSpares(member)
+			if !again {
+				s.goSpares(member)
+			}
 			return
 		}
 		// After the launch's agent has opened, so a spare's start takes
@@ -306,13 +310,14 @@ func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
 // pauseSpare stops the vCPUs of spare run's VM and reports whether it did.
 func (s *Scheduler) pauseSpare(ctx context.Context, run domain.RunID) bool {
 	vms, ok := s.cfg.Runtime.(vcpuPauser)
-	if !ok {
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	// A run that ended since its agent opened has no VM to stop.
+	if !ok || entry == nil {
 		return false
 	}
-	s.mu.Lock()
-	cid := s.runs[run].containerID
-	s.mu.Unlock()
-	if err := vms.PauseVCPUs(ctx, cid); err != nil {
+	if err := vms.PauseVCPUs(ctx, entry.containerID); err != nil {
 		slog.Warn("scheduler: the spare session waits with its vCPUs running", "run", run, "error", err)
 		return false
 	}
@@ -393,37 +398,71 @@ func (s *Scheduler) ReserveSpare(member domain.MemberID, parent domain.RunID, ha
 	return ""
 }
 
-// ReleaseSpare gives back a spare ReserveSpare returned that no
-// subsession was reserved under.
-func (s *Scheduler) ReleaseSpare(member domain.MemberID, run domain.RunID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if m := s.members[member]; m != nil {
-		for _, slot := range m.slots {
-			if slot.spare != nil && slot.spare.run == run {
-				slot.spare.reserved = false
-			}
-		}
+// DropReservedSpare removes the spare ReserveSpare returned as run, which
+// no subsession starts as. The member's next launch makes another.
+func (s *Scheduler) DropReservedSpare(member domain.MemberID, run domain.RunID) {
+	if sp := s.takeSpare(member, spareTarget{}, run); sp != nil {
+		slog.Info("scheduler: removed a spare session whose subsession did not start", "member", member, "run", run)
+		s.goRemoveSpare(sp)
 	}
 }
 
-// awaitSpareGone waits until the spare a subsession was reserved under,
-// which no longer waits for it, is removed, so the subsession starts under
-// that session ID as any other does.
-func (s *Scheduler) awaitSpareGone(ctx context.Context, run domain.RunID) error {
+// errSpareMissed is the launch of a subsession that cannot start yet under
+// the session ID of the spare it was reserved under.
+var errSpareMissed = errors.New("its spare session is not to be claimed now")
+
+// SpareMissed reports whether err is the launch of a subsession that did
+// not claim the spare it was reserved under, and is launched again once
+// AwaitSpare has returned. The spare differs from it and is being removed,
+// and it then starts cold under the same session ID; or the member's cache
+// lock was held, and it then claims the spare.
+func (s *Scheduler) SpareMissed(err error) bool { return errors.Is(err, errSpareMissed) }
+
+// AwaitSpare returns once spare session run is removed, or waits for its
+// subsession while its member's cache lock is free, or after
+// finalizeTimeout.
+func (s *Scheduler) AwaitSpare(ctx context.Context, run domain.RunID) {
 	ctx, cancel := context.WithTimeout(ctx, finalizeTimeout)
 	defer cancel()
 	for {
 		row, err := s.cfg.Store.GetRun(ctx, run)
-		if errors.Is(err, store.ErrNotFound) || err == nil && !row.Spare {
-			return nil
+		if errors.Is(err, store.ErrNotFound) || err == nil && (!row.Spare || s.spareWaits(row.MemberID, run) && !s.cachesBusy(row.HomeMember())) {
+			return
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("scheduler: the spare session that session %s was reserved under is still being removed: %w", run, ctx.Err())
+			return
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// spareWaits reports whether member keeps the ready spare run.
+func (s *Scheduler) spareWaits(member domain.MemberID, run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m := s.members[member]; m != nil {
+		for _, slot := range m.slots {
+			if slot.spare != nil && slot.spare.ready && slot.spare.run == run {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// cachesBusy reports whether member's cache lock is held, as by another
+// start of theirs, which may hold it through a VM boot. A claim needs the
+// lock and never waits for it under its caller's admission.
+func (s *Scheduler) cachesBusy(member domain.MemberID) bool {
+	if s.cfg.Homes == nil {
+		return false
+	}
+	unlock, free := s.cfg.Homes.TryLockCaches(member)
+	if free {
+		unlock()
+	}
+	return !free
 }
 
 // savedWaits reports whether a session the memory guard saved while it
