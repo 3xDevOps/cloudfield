@@ -24,6 +24,10 @@ const (
 	// header of every reply, and the guest sends with every attempt of an
 	// operation the id it last heard before the first attempt.
 	ServiceKey = "cloudfield-service"
+	// LocksKey is sent by a guest that holds locks: "<service>.<lock_gen>",
+	// the run of the service and the generation it took them under. A call
+	// that changes a file is refused when its stamp is not the current one.
+	LocksKey = "cloudfield-locks"
 )
 
 // Port is the vsock port the helper reaches the service on; Cloud
