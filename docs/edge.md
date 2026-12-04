@@ -2032,6 +2032,17 @@ restart `systemd-journald`, and state the period in your privacy notice
 ([privacy.md](privacy.md#what-an-edge-stores)). nginx keeps its own access log in
 `/var/log/nginx/access.log`.
 
+When the edge cannot store the directory (members and invitations) a server
+pushed, for example because the database is busy, it logs `relay: directory not
+stored; retrying` with the server id, the `delay` before the next attempt (5 s,
+doubling up to 60 s) and the error, and keeps the server connected. Until a store
+succeeds it admits clients by the directory it stored before: a member added
+since is refused, and a member removed since is refused by the server itself. A
+newer push replaces the one waiting. The retries end with the control
+connection; the server pushes its directory again when it reconnects. A
+directory the edge refuses closes the control connection with `relay: directory
+not stored; closing the control channel`.
+
 ### Egress budget
 
 `--egress-budget` counts the bytes the relay copies, in both directions, per UTC

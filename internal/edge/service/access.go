@@ -227,18 +227,20 @@ func (s *Service) RemoveServer(ctx context.Context, serverID string) error {
 }
 
 // ReplaceDirectory replaces the directory of the claimed server serverID.
+// A directory it will never store is an edgeproto.Refusal; any other
+// error may pass on a retry.
 func (s *Service) ReplaceDirectory(ctx context.Context, serverID string, d edgeproto.Directory) error {
 	if len(d.Entries) > edgeproto.MaxDirectoryEntries {
-		return fmt.Errorf("edge: directory has %d entries, limit %d", len(d.Entries), edgeproto.MaxDirectoryEntries)
+		return edgeproto.Refusal(fmt.Sprintf("edge: directory has %d entries, limit %d", len(d.Entries), edgeproto.MaxDirectoryEntries))
 	}
 	for i, e := range d.Entries {
 		if err := e.Validate(); err != nil {
-			return fmt.Errorf("edge: directory entry %d: %w", i, err)
+			return edgeproto.Refusal(fmt.Sprintf("edge: directory entry %d: %v", i, err))
 		}
 	}
 	err := s.store.ReplaceDirectory(ctx, serverID, d.Entries)
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return fmt.Errorf("edge: server %s is not claimed; its directory is ignored", serverID)
+		return edgeproto.Refusal(fmt.Sprintf("edge: server %s is not claimed; its directory is ignored", serverID))
 	}
 	return err
 }

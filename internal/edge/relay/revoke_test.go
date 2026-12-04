@@ -75,7 +75,7 @@ func TestOwnerOutlivesADirectoryPushedBeforeTheClaim(t *testing.T) {
 	storing, store := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(store) })
 	e.dir.mu.Lock()
-	e.dir.replaceHook = func() {
+	e.dir.replaceHook = func() error {
 		e.dir.mu.Lock()
 		first := e.dir.dirWrites == 0
 		e.dir.mu.Unlock()
@@ -83,6 +83,7 @@ func TestOwnerOutlivesADirectoryPushedBeforeTheClaim(t *testing.T) {
 			close(storing)
 			<-store
 		}
+		return nil
 	}
 	e.dir.mu.Unlock()
 	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})

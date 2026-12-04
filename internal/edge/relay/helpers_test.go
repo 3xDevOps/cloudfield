@@ -35,8 +35,9 @@ type fakeDir struct {
 	dirWrites int
 	// admitHook, when set, runs once at the start of the next Admit.
 	admitHook func()
-	// replaceHook, when set, runs at the start of every ReplaceDirectory.
-	replaceHook func()
+	// replaceHook, when set, runs at the start of every ReplaceDirectory
+	// and fails it with the error it returns.
+	replaceHook func() error
 	// admittedErr fails Admit and Admitted for a principal, as a store
 	// that cannot be read does.
 	admittedErr map[edgeproto.Principal]error
@@ -233,7 +234,9 @@ func (d *fakeDir) ReplaceDirectory(_ context.Context, serverID string, entries [
 	hook := d.replaceHook
 	d.mu.Unlock()
 	if hook != nil {
-		hook()
+		if err := hook(); err != nil {
+			return err
+		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

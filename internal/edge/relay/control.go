@@ -675,11 +675,19 @@ func (r *Relay) queueDirectoryLocked(reg *registration, entries []edgeproto.Dire
 	w.reg, w.entries, w.pending = reg, entries, true
 }
 
+// maxDirectoryRetry bounds the wait before storing again a directory whose
+// store failed.
+const maxDirectoryRetry = time.Minute
+
 // storeDirectories stores serverID's latest pushed directory at most once
 // per directoryInterval, and ends after an interval with no push. It is
 // keyed by server id, not by control channel, so reconnecting does not
-// skip the wait.
+// skip the wait. A store that fails other than by a refusal is retried
+// while its control channel lasts, at a doubling interval: the server
+// pushes a directory only when it changes, so it would not send this one
+// again.
 func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
+	retry := r.directoryInterval
 	for {
 		r.mu.Lock()
 		if !w.pending {
@@ -690,11 +698,26 @@ func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
 		reg, entries := w.reg, w.entries
 		w.pending, w.entries = false, nil
 		r.mu.Unlock()
-		if err := r.storeDirectory(reg, entries); err != nil && reg.ctx.Err() == nil {
+		wait := r.directoryInterval
+		err := r.storeDirectory(reg, entries)
+		var refusal edgeproto.Refusal
+		switch {
+		case err == nil || reg.ctx.Err() != nil:
+			retry = r.directoryInterval
+		case errors.As(err, &refusal):
 			slog.Warn("relay: directory not stored; closing the control channel", "server", serverID, "error", err)
 			reg.cancel(err)
+			retry = r.directoryInterval
+		default:
+			wait, retry = retry, min(2*retry, maxDirectoryRetry)
+			slog.Warn("relay: directory not stored; retrying", "server", serverID, "delay", wait, "error", err)
+			r.mu.Lock()
+			if !w.pending {
+				w.reg, w.entries, w.pending = reg, entries, true
+			}
+			r.mu.Unlock()
 		}
-		if !sleep(r.ctx, r.directoryInterval) {
+		if !sleep(r.ctx, wait) {
 			return
 		}
 	}
