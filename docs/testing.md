@@ -589,6 +589,18 @@ a `usageLimitExceeded` error, and the run must end needing you with the reason
 `Usage limit reached on Ada's account; no other account is shared to fall back
 on`. The suite has no second Codex login, so it does not show the session
 moving to one.
+`TestIntegrationRealCodexEnhancedSession`
+(`internal/server/realagents_codex_integration_test.go`) reads what the real
+Enhanced Codex adapter offers without a model: its sign-in methods must be
+`api-key` and `chat-gpt-device-code` (the session's keeper sets
+`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must list the models of the
+catalog Codex bundles, since the mock answers no `/models`. It then switches
+the session to the `read-only` mode, where the mock's `escalated` step asks
+Codex to run a command outside its sandbox: the session must wait on an
+approval titled by the command, the run must need you, and allowing it once
+must run the command. In `TestIntegrationRealAgents` an Enhanced session's
+`subagent` turn must also leave the subagent's launch call holding the prompt
+that started it.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message

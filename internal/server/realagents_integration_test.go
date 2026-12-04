@@ -318,6 +318,9 @@ func TestIntegrationRealAgents(t *testing.T) {
 								}
 							}
 							a.check(ctx, t, turn, seq, want)
+							if want.subagent != "" && mode == domain.LaunchACP {
+								a.subagentPrompt(ctx, t, subagentTagged(want.subagent))
+							}
 						}) {
 							return
 						}
@@ -562,6 +565,27 @@ func (a *realAgentRun) turnBodies(turn string) []string {
 		}
 	}
 	return out
+}
+
+// subagentPrompt waits for a subagent's launch call in the session's items
+// to hold the prompt that started it, as the subagent page shows it.
+func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, prompt string) {
+	t.Helper()
+	a.waitFor(ctx, t, "the subagent's Prompt on its launch call", func() bool {
+		page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
+		if err != nil {
+			t.Fatalf("ACP history: %v", err)
+		}
+		for _, it := range page.Items {
+			var in struct {
+				Prompt string `json:"prompt"`
+			}
+			if tc := it.ToolCall; tc != nil && tc.Subagent != nil && json.Unmarshal(tc.RawInput, &in) == nil && strings.Contains(in.Prompt, prompt) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (a *realAgentRun) subagentBodies(script string) []string {

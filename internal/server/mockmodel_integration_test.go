@@ -50,6 +50,9 @@ type step struct {
 	// limit answers a Responses request with Codex's usage limit: a 429
 	// whose error type is usage_limit_reached.
 	limit bool
+	// escalated asks Codex to run the command outside its sandbox, which a
+	// mode whose approval policy is on-request asks the member about.
+	escalated bool
 }
 
 type modelRequest struct {
@@ -421,6 +424,11 @@ func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segm
 				rep = start(s.subagent+stepMark(name, done), stepMark(name, done))
 			}
 		}
+	}
+	// Codex's exec_command fields (codex-rs/protocol/src/models.rs
+	// SandboxPermissions, at rust-v0.172.0).
+	if args, ok := rep.args.(map[string]string); ok && s.escalated && rep.tool == "exec_command" {
+		args["sandbox_permissions"], args["justification"] = "require_escalated", "The test asks for approval."
 	}
 	if args, ok := rep.args.(map[string]string); ok && s.background {
 		background := map[string]any{"run_in_background": true}
