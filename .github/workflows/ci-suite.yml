@@ -58,9 +58,9 @@ jobs:
         . .github/server-test-lists.env
         cache_to=()
         [ "$GITHUB_REF" != refs/heads/main ] || cache_to=(--cache-to type=gha,mode=max,scope=browser-amd64-main)
-        docker buildx build --load --tag aether/browser:test --file images/browser/Dockerfile \
-          --cache-from type=gha,scope=browser-amd64-main "${cache_to[@]}" .
         status=0
+        docker buildx build --load --tag aether/browser:test --file images/browser/Dockerfile \
+          --cache-from type=gha,scope=browser-amd64-main "${cache_to[@]}" . || status=1
         make browser-smoke || status=1
         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
           AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
@@ -138,16 +138,16 @@ jobs:
       # The smoke and agents images build at once and before the first
       # test: an image export that lands beside a container start can leave
       # that container's session without output. The token is for reading
-      # opencode's newest release and for the agents image's build; no test
-      # sees it. Each command after the images runs when an earlier one
-      # failed, so one run reports every failure.
+      # opencode's newest release; no test sees it. Each command runs when
+      # an earlier one failed, so one run reports every failure.
       run: |
         . .github/server-test-lists.env
         cache_to=()
         [ "$GITHUB_REF" != refs/heads/main ] || cache_to=(--cache-to type=gha,mode=max,scope=standard-amd64-main)
+        status=0
         docker buildx build --load --tag aether-standard:ci --file images/standard/Dockerfile \
-          --cache-from type=gha,scope=standard-amd64-main "${cache_to[@]}" .
-        opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")')
+          --cache-from type=gha,scope=standard-amd64-main "${cache_to[@]}" . || status=1
+        opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")') || status=1
         BUILDX_BUILDER=default make agents-image AGENTS_BASE=aether-standard:ci \
           > "$RUNNER_TEMP/agents-image.log" 2>&1 < /dev/null &
         agents=$!
@@ -158,7 +158,6 @@ jobs:
           --file images/smoke/Dockerfile . > "$RUNNER_TEMP/smoke-image.log" 2>&1 < /dev/null &
         smoke=$!
         unset GH_TOKEN
-        status=0
         echo "::group::Build the agent smoke image"
         wait "$smoke" || status=1
         cat "$RUNNER_TEMP/smoke-image.log"
