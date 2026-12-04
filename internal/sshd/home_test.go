@@ -193,7 +193,9 @@ func TestHomeRPCListsButNeverReadsCredentials(t *testing.T) {
 	// A rename would turn a credential into a file home.read serves.
 	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".netrc", To: "notes.txt"}, nil),
 		protocol.CodeDenied, ".netrc is a credential file; rename or move it in the Environment terminal")
-	for _, dir := range []string{".ssh", ".config", ".config/gh"} {
+	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".config", To: "moved"}, nil),
+		protocol.CodeDenied, ".config holds a login running sessions mount; Files cannot rename or move it without detaching them")
+	for _, dir := range []string{".ssh", ".config/gh"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
 			protocol.CodeDenied, dir+" holds credential files; rename or move it in the Environment terminal")
 	}

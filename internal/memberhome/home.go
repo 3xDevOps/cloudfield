@@ -282,11 +282,11 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 		if homeLocked(from) {
 			return refuseLocked(from, "rename or move")
 		}
-		if homeHoldsCredentials(from) {
-			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
-		}
 		if m.homeHoldsPinned(from) {
 			return refuse(ErrConfigDenied, "%s holds a login running sessions mount; Files cannot rename or move it without detaching them", from)
+		}
+		if homeHoldsCredentials(from) {
+			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
 		}
 		if strings.HasPrefix(to, from+"/") {
 			return refuse(ErrConfigDenied, "%s cannot be moved into itself", from)
