@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -550,6 +551,66 @@ func TestStreamsCloseWithTheirRunAndLink(t *testing.T) {
 	closedWithin(t, "host stream after its host ended", h, time.Second)
 }
 
+// One session's VM cannot take a host's every stream: it stops at its own
+// cap, and another session on the host still opens streams and, past the
+// host's cap, its home.
+func TestOneSessionCannotStarveAnother(t *testing.T) {
+	t.Parallel()
+	l := newLink(t)
+	l.primary.maxHost, l.primary.maxRun, l.primary.maxPort = 3, 2, 2
+	vmSide := map[string]map[uint32]string{}
+	for _, run := range []string{"run-a", "run-b"} {
+		sockets := map[uint32]string{}
+		vmSide[run] = map[uint32]string{home.Port: filepath.Join(l.dir, run+"-vm-home.sock")}
+		for _, port := range []uint32{1025, 1026, 1027} {
+			sockets[port] = filepath.Join(l.dir, fmt.Sprintf("%s-%d.sock", run, port))
+			serve(t, sockets[port], echo("agent"))
+			vmSide[run][port] = filepath.Join(l.dir, fmt.Sprintf("%s-vm-%d.sock", run, port))
+		}
+		serve(t, filepath.Join(l.dir, run+"-home.sock"), echo("home"))
+		l.primary.Route(run, host, 1, sockets)
+		lns, err := l.host.Listen(run, 1, vmSide[run])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lns.Close() })
+	}
+	stream := func(run string, port uint32) error {
+		c, err := net.Dial("unix", vmSide[run][port])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		want := "agent:x"
+		if port == home.Port {
+			want = "home:x"
+		}
+		if got, serr := say(c, "x"); serr != nil || got != want {
+			return fmt.Errorf("session %s port %d answered %q, %v", run, port, got, serr)
+		}
+		return nil
+	}
+	for _, port := range []uint32{1025, 1026} {
+		if err := stream("run-a", port); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream("run-a", 1027); err == nil {
+		t.Fatal("a session's VM opened more streams than one session may")
+	}
+	if err := stream("run-b", 1025); err != nil {
+		t.Fatalf("another session's stream while the first is at its cap: %v", err)
+	}
+	if err := stream("run-b", 1026); err == nil {
+		t.Fatal("a stream past the host's cap was carried")
+	}
+	for range 2 {
+		if err := stream("run-b", home.Port); err != nil {
+			t.Fatalf("a home stream while the host is at its cap: %v", err)
+		}
+	}
+}
+
 // A cut link closes a stream whose socket stopped reading on either end,
 // and gives back its place under the host's cap.
 func TestStalledStreamsCloseWhenTheLinkIsCut(t *testing.T) {
@@ -614,5 +675,84 @@ func TestStalledStreamsCloseWhenTheLinkIsCut(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the host still holds a VM's connection that stopped reading after its link was cut")
 		}
+	}
+}
+
+// rejected is a stream the host opens; it records how it was refused.
+type rejected struct {
+	extra  []byte
+	reason ssh.RejectionReason
+	text   string
+}
+
+func (r *rejected) Accept() (ssh.Channel, <-chan *ssh.Request, error) {
+	return nil, nil, errors.New("accepted a stream that should have been refused")
+}
+
+func (r *rejected) Reject(reason ssh.RejectionReason, text string) error {
+	r.reason, r.text = reason, text
+	return nil
+}
+
+func (r *rejected) ChannelType() string { return hostproto.ChannelStream }
+func (r *rejected) ExtraData() []byte   { return r.extra }
+
+// A socket that does not answer refuses the stream with the error, and
+// never tells the host where the socket is on this machine.
+func TestRefusalHidesTheSocketPath(t *testing.T) {
+	t.Parallel()
+	p := NewPrimary(nil, nil)
+	path := filepath.Join(shortDir(t), "missing.sock")
+	p.Route("run-a", host, 1, map[uint32]string{1025: path})
+	nc := &rejected{extra: Target{RunID: "run-a", Generation: 1, Port: 1025}.payload()}
+	p.Stream(context.Background(), host, nc)
+	if nc.reason != ssh.ConnectionFailed || !strings.Contains(nc.text, "dial the socket of port 1025") {
+		t.Fatalf("refused with %v %q", nc.reason, nc.text)
+	}
+	if strings.Contains(nc.text, path) || strings.Contains(nc.text, "missing.sock") {
+		t.Fatalf("the refusal names the socket: %q", nc.text)
+	}
+}
+
+// failingListener fails one Accept, then hands out one connection, then
+// reads as closed.
+type failingListener struct {
+	net.Listener
+	calls chan struct{}
+	conn  net.Conn
+	n     int
+}
+
+func (f *failingListener) Accept() (net.Conn, error) {
+	f.calls <- struct{}{}
+	f.n++
+	switch f.n {
+	case 1:
+		return nil, &net.OpError{Op: "accept", Net: "unix", Err: os.NewSyscallError("accept4", syscall.EMFILE)}
+	case 2:
+		return f.conn, nil
+	}
+	return nil, net.ErrClosed
+}
+
+// An Accept that fails, such as with no file descriptor left, is tried
+// again; a closed listener stops the port.
+func TestAcceptRetriesUntilClosed(t *testing.T) {
+	t.Parallel()
+	vm, ours := net.Pipe()
+	ln := &failingListener{calls: make(chan struct{}, 4), conn: ours}
+	done := make(chan struct{})
+	go func() {
+		NewHost(nil).accept(ln, Target{RunID: "run-a", Generation: 1, Port: 1025})
+		close(done)
+	}()
+	closedWithin(t, "a connection taken after a failed Accept", vm, closedBound)
+	select {
+	case <-done:
+	case <-time.After(closedBound):
+		t.Fatal("accept kept going after its listener closed")
+	}
+	if len(ln.calls) != 3 {
+		t.Fatalf("Accept called %d times; want 3", len(ln.calls))
 	}
 }

@@ -17,12 +17,14 @@ import (
 )
 
 // A host's VMs may hold hostStreams open streams to this machine at once,
-// and a session portStreams on one port either way, as a local VM may on
-// one forwarded socket. The streams this machine opens do not count
-// against the host's: what the VMs open must not lock this machine out
-// of the others.
+// one session's VM runStreams of them, so that one session cannot lock the
+// others on its host out, and a session portStreams on one port either
+// way, as a local VM may on one forwarded socket. The streams this machine
+// opens and a VM's streams to its home count only per port: what one VM
+// opens must not cut this machine off a VM, or a VM off its home.
 const (
 	hostStreams = 256
+	runStreams  = 64
 	portStreams = 16
 )
 
@@ -46,9 +48,9 @@ var ErrNoRoute = errors.New("hosttunnel: the session has no VM on a host")
 type Primary struct {
 	opener GuestOpener
 	home   func(run string) string
-	// maxHost and maxPort are hostStreams and portStreams; tests lower
-	// them.
-	maxHost, maxPort int
+	// maxHost, maxRun and maxPort are hostStreams, runStreams and
+	// portStreams; tests lower them.
+	maxHost, maxRun, maxPort int
 
 	mu     sync.Mutex
 	routes map[string]*route
@@ -68,8 +70,9 @@ type route struct {
 type stream struct {
 	route *route
 	port  uint32
-	// fromHost is a stream a VM opened, which counts against its host's.
-	fromHost bool
+	// pooled is a stream a VM opened to a port other than its home's,
+	// which counts against its session's and its host's caps.
+	pooled bool
 
 	mu    sync.Mutex
 	ended bool
@@ -101,7 +104,7 @@ func (s *stream) end() {
 // opener. home names the socket of a session's home unit, which serves
 // its VM's remote home on home.Port; nil serves none.
 func NewPrimary(opener GuestOpener, home func(run string) string) *Primary {
-	return &Primary{opener: opener, home: home, maxHost: hostStreams, maxPort: portStreams,
+	return &Primary{opener: opener, home: home, maxHost: hostStreams, maxRun: runStreams, maxPort: portStreams,
 		routes: map[string]*route{}, open: map[domain.HostID]int{}}
 }
 
@@ -194,21 +197,28 @@ func (p *Primary) reserve(run string, port uint32, from *Target, host domain.Hos
 	} else if r == nil {
 		return nil, "", fmt.Errorf("%w: %s", ErrNoRoute, run)
 	}
-	if n := p.open[r.host]; from != nil && n >= p.maxHost {
+	pooled := from != nil && port != home.Port
+	if n := p.open[r.host]; pooled && n >= p.maxHost {
 		return nil, "", &refusal{ssh.ResourceShortage, fmt.Sprintf("this machine has %d tunnel streams open, the most a host may", n)}
 	}
-	n := 0
+	onPort, inPool := 0, 0
 	for s := range r.streams {
 		if s.port == port {
-			n++
+			onPort++
+		}
+		if s.pooled {
+			inPool++
 		}
 	}
-	if n >= p.maxPort {
-		return nil, "", &refusal{ssh.ResourceShortage, fmt.Sprintf("session %s has %d tunnel streams open on port %d, the most one port may", run, n, port)}
+	if pooled && inPool >= p.maxRun {
+		return nil, "", &refusal{ssh.ResourceShortage, fmt.Sprintf("session %s has %d tunnel streams from its VM open, the most one session may", run, inPool)}
 	}
-	s := &stream{route: r, port: port, fromHost: from != nil}
+	if onPort >= p.maxPort {
+		return nil, "", &refusal{ssh.ResourceShortage, fmt.Sprintf("session %s has %d tunnel streams open on port %d, the most one port may", run, onPort, port)}
+	}
+	s := &stream{route: r, port: port, pooled: pooled}
 	r.streams[s] = struct{}{}
-	if s.fromHost {
+	if s.pooled {
 		p.open[r.host]++
 	}
 	return s, path, nil
@@ -221,7 +231,7 @@ func (p *Primary) release(s *stream) {
 		return
 	}
 	delete(s.route.streams, s)
-	if !s.fromHost {
+	if !s.pooled {
 		return
 	}
 	if p.open[s.route.host]--; p.open[s.route.host] == 0 {
