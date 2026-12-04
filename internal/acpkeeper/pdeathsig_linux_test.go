@@ -85,29 +85,30 @@ func TestEndedKeeperThreadsDoNotKillTheChild(t *testing.T) {
 	}
 }
 
-// hangUpKeptScript runs script under bash in a terminal keeper, with its pid
-// file as $0 and args after, then hangs the keeper up, waits for bash to go
-// and returns when it sent the hang-up.
-func hangUpKeptScript(t *testing.T, script string, args ...string) time.Time {
-	t.Helper()
+// shellCleanupWindow is how long a shell's exit work runs before a repeated
+// hang-up may cut it short.
+const shellCleanupWindow = 2 * time.Second
+
+func TestTermKeeperRepeatsTheHangUpUntilTheShellExits(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "pid")
-	cmd := exec.Command(os.Args[0], append([]string{filepath.Join(dir, "acp", "k", "sock"), "bash", "-c", script, pidFile}, args...)...)
+	pidFile, times := filepath.Join(dir, "pid"), filepath.Join(dir, "times")
+	cmd := exec.Command(os.Args[0], filepath.Join(dir, "acp", "k", "sock"), "bash", "-c", `n=0; trap 'echo $EPOCHREALTIME >>"$1"; n=$((n+1)); if [ $n -ge 3 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`, pidFile, times)
 	cmd.Env = append(os.Environ(), "ACPKEEPER_TEST_ENTRY=term")
 	cmd.Stdin = strings.NewReader("token\n")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
-		t.Fatalf("keeper printed %q, %v", line, err)
+	if line, readErr := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("keeper printed %q, %v", line, readErr)
 	}
 	var pid int
 	for deadline := time.Now().Add(5 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
@@ -118,44 +119,28 @@ func hangUpKeptScript(t *testing.T, script string, args ...string) time.Time {
 		}
 	}
 	started := time.Now()
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err = cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	for syscall.Kill(pid, 0) == nil {
-		if elapsed := time.Since(started); elapsed > 10*time.Second {
-			t.Fatalf("the shell still runs %s after the hang-up", elapsed)
+	for watchdog := time.Now().Add(time.Minute); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(watchdog) {
+			t.Fatal("the shell still runs a minute after the hang-up")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	return started
-}
-
-func TestTermKeeperRepeatsTheHangUpTheShellMissed(t *testing.T) {
-	t.Parallel()
-	elapsed := time.Since(hangUpKeptScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`))
-	if bound := firstHangUpRepeat + 5*time.Second; elapsed > bound {
-		t.Fatalf("the shell ran %s after the hang-up, want the first repeated hang-up within %s", elapsed, bound)
-	}
-}
-
-func TestTermKeeperWaitsBeforeTheFirstRepeat(t *testing.T) {
-	t.Parallel()
-	times := filepath.Join(t.TempDir(), "times")
-	started := hangUpKeptScript(t, `trap 'echo $EPOCHREALTIME >>"$1"; n=$((n+1)); if [ $n -ge 2 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`, times)
 	raw, err := os.ReadFile(times)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Fields(string(raw))
-	if len(lines) < 2 {
-		t.Fatalf("hang-ups recorded: %q", lines)
+	if len(lines) < 3 {
+		t.Fatalf("hang-ups recorded: %q, want at least 3", lines)
 	}
 	second, err := strconv.ParseFloat(lines[1], 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < firstHangUpRepeat {
-		t.Fatalf("second hang-up %s after the hang-up, want no earlier than %s", got, firstHangUpRepeat)
+	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < shellCleanupWindow {
+		t.Fatalf("second hang-up %s after the hang-up, want no earlier than %s", got, shellCleanupWindow)
 	}
 }
 

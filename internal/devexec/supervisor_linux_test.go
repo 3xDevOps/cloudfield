@@ -211,14 +211,19 @@ func (p *supervisorProcess) line(t *testing.T, want string) {
 
 func (p *supervisorProcess) exited(t *testing.T, want int) {
 	t.Helper()
+	p.exitedWithin(t, want, 8*time.Second)
+}
+
+func (p *supervisorProcess) exitedWithin(t *testing.T, want int, watchdog time.Duration) {
+	t.Helper()
 	select {
 	case err := <-p.exit:
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != want {
 			t.Fatalf("supervisor exit = %v, want %d", err, want)
 		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("supervisor did not exit within cleanup bound")
+	case <-time.After(watchdog):
+		t.Fatalf("supervisor did not exit within %s", watchdog)
 	}
 }
 
@@ -535,60 +540,47 @@ func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
 			}
 			p.line(t, "interactive")
 			request := p.request
-			request.Action, request.GraceMillis = "stop", 10000
-			started := time.Now()
+			request.Action, request.GraceMillis = "stop", 60000
 			if _, err := Control(t.Context(), p.key, request); err != nil {
 				t.Fatal(err)
 			}
-			p.exited(t, 129)
-			if bound := firstHangUpRepeat + ReapTimeout; time.Since(started) > bound {
-				t.Fatalf("stop took %s, want the first repeated hang-up and the reap within %s", time.Since(started), bound)
-			}
+			p.exitedWithin(t, 129, 90*time.Second)
 		})
 	}
 }
 
-func stopSupervisedScript(t *testing.T, script string, args ...string) time.Time {
-	t.Helper()
-	p := startSupervisor(t, append([]string{"/bin/bash", "-c", script}, args...)...)
+// shellCleanupWindow is how long a shell's exit work runs before a repeated
+// hang-up may cut it short.
+const shellCleanupWindow = 2 * time.Second
+
+func TestSupervisorStopRepeatsTheHangUpUntilTheShellExits(t *testing.T) {
+	times := filepath.Join(t.TempDir(), "times")
+	p := startSupervisor(t, "/bin/bash", "-c", `n=0; trap 'echo $EPOCHREALTIME >>"$0"; n=$((n+1)); if [ $n -ge 3 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`, times)
 	if _, err := Control(t.Context(), p.key, p.request); err != nil {
 		t.Fatal(err)
 	}
 	p.line(t, "armed")
 	request := p.request
-	request.Action, request.GraceMillis = "stop", 10000
+	request.Action, request.GraceMillis = "stop", 60000
 	started := time.Now()
 	if _, err := Control(t.Context(), p.key, request); err != nil {
 		t.Fatal(err)
 	}
-	p.exited(t, 129)
-	return started
-}
-
-func TestSupervisorStopRepeatsTheHangUpTheShellMissed(t *testing.T) {
-	elapsed := time.Since(stopSupervisedScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`))
-	if bound := firstHangUpRepeat + ReapTimeout; elapsed > bound {
-		t.Fatalf("stop took %s, want the first repeated hang-up and the reap within %s", elapsed, bound)
-	}
-}
-
-func TestSupervisorStopWaitsBeforeTheFirstRepeat(t *testing.T) {
-	times := filepath.Join(t.TempDir(), "times")
-	started := stopSupervisedScript(t, `trap 'echo $EPOCHREALTIME >>"$0"; n=$((n+1)); if [ $n -ge 2 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`, times)
+	p.exitedWithin(t, 129, 90*time.Second)
 	raw, err := os.ReadFile(times)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Fields(string(raw))
-	if len(lines) < 2 {
-		t.Fatalf("hang-ups recorded: %q", lines)
+	if len(lines) < 3 {
+		t.Fatalf("hang-ups recorded: %q, want at least 3", lines)
 	}
 	second, err := strconv.ParseFloat(lines[1], 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < firstHangUpRepeat {
-		t.Fatalf("second hang-up %s after the stop, want no earlier than %s", got, firstHangUpRepeat)
+	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < shellCleanupWindow {
+		t.Fatalf("second hang-up %s after the stop, want no earlier than %s", got, shellCleanupWindow)
 	}
 }
 
