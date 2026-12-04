@@ -692,45 +692,18 @@ func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) er
 
 // wakeBeforeEnd wakes a sleeping session VM before a kill or close takes its
 // lifecycle lock, so its processes end, and its work is committed, in a
-// running VM as in any running session. A run whose last wake failed,
-// other than for want of host capacity, is not woken again: it is left to
-// endAsleepVM, so the kill or close goes ahead, as after a wake that fails
-// here. The wake runs on the server and
-// joins one under way: one still under way when the call is to answer
-// (answering) fails the call, and goes on for a later call to find done.
-func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) error {
+// running VM as in any running session. A wake that fails leaves the run to
+// endAsleepVM, so the kill or close goes ahead.
+func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) {
 	s.mu.Lock()
 	asleep := !entry.asleepSince.IsZero() && !entry.retained && !entry.status.Terminal()
-	cid, failed := entry.containerID, entry.waking == nil && entry.wakeErr != nil && !IsCapacityRefusal(entry.wakeErr)
+	cid := entry.containerID
 	s.mu.Unlock()
-	if _, saving := s.saver(cid); !saving || !asleep || failed {
-		return nil
+	if _, saving := s.saver(cid); !saving || !asleep {
+		return
 	}
-	s.mu.Lock()
-	if err := s.superCtx.Err(); err != nil {
-		s.mu.Unlock()
-		return fmt.Errorf("scheduler: wake session %s to end it; the server is stopping: %w", entry.runID, err)
-	}
-	s.wg.Add(1)
-	s.mu.Unlock()
-	woke := make(chan error, 1)
-	go func() {
-		defer s.wg.Done()
-		woke <- s.WakeRun(s.superCtx, entry.runID, actor)
-	}()
-	ctx = s.answering(ctx)
-	answer := time.NewTimer(time.Until(ctx.Value(answerKey{}).(time.Time)))
-	defer answer.Stop()
-	select {
-	case err := <-woke:
-		if err != nil {
-			slog.Warn("scheduler: wake a sleeping session to end it; ending it asleep", "run", entry.runID, "error", err)
-		}
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("scheduler: wake session %s to end it: %w", entry.runID, ctx.Err())
-	case <-answer.C:
-		return fmt.Errorf("scheduler: wake session %s to end it: Cloudfield is still waking its VM; try again once it is awake", entry.runID)
+	if err := s.WakeRun(ctx, entry.runID, actor); err != nil {
+		slog.Warn("scheduler: wake a sleeping session to end it; ending it asleep", "run", entry.runID, "error", err)
 	}
 }
 

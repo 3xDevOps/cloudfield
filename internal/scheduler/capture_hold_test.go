@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,64 +40,6 @@ func TestACaptureBootThatCommitsLeavesNoBootErrorStanding(t *testing.T) {
 	waitFor(t, "the committed boot's error cleared", func() bool {
 		return !strings.HasPrefix(e.cleanupError(t, run), domain.WorkNotCapturedPrefix)
 	})
-}
-
-// A close of a sleeping session whose wake failed after an earlier close
-// answered does not wake it again: it ends the session asleep, as after a
-// wake that fails while the close waits.
-func TestACloseAfterAWakeThatFailedLateDoesNotWakeAgain(t *testing.T) {
-	t.Parallel()
-	e, vr, _, run := sleepingVMThatCannotWake(t, time.Minute)
-	wakeEnds := make(chan error)
-	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreWait = nil, wakeEnds
-	vr.saveMu.Unlock()
-	if err := e.closeAnswered(t, run); err == nil || !strings.Contains(err.Error(), "still waking") {
-		t.Fatalf("close while the wake runs = %v, want that the wake is under way", err)
-	}
-	wakeEnds <- errors.New("restore: monitor exited")
-	waitFor(t, "the late wake failure recorded", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		entry := e.sched.runs[run]
-		return entry != nil && entry.waking == nil && entry.wakeErr != nil
-	})
-	vr.saveMu.Lock()
-	restores := vr.restores
-	vr.saveMu.Unlock()
-	if err := e.closeAnswered(t, run); err != nil && strings.Contains(err.Error(), "still waking") {
-		t.Fatalf("close after the wake failed = %v, want it to end the session asleep", err)
-	}
-	vr.saveMu.Lock()
-	defer vr.saveMu.Unlock()
-	if vr.restores != restores {
-		t.Fatalf("%d restores after the wake failed, want none", vr.restores-restores)
-	}
-}
-
-// A close whose wake fails just before the close is to answer answers by
-// then, not a capture boot's answer wait later.
-func TestACloseWhoseWakeFailsLateAnswersByItsOwnDeadline(t *testing.T) {
-	t.Parallel()
-	e, vr, run := sleepingVMThatNeverAnswers(t, time.Minute)
-	const answer = 15 * time.Second
-	e.sched.cfg.captureAnswer = answer
-	wakeEnds := make(chan error)
-	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreWait = nil, wakeEnds
-	vr.saveMu.Unlock()
-	start := time.Now()
-	go func() {
-		time.Sleep(answer - 2*time.Second)
-		wakeEnds <- errors.New("restore: monitor exited")
-	}()
-	err := e.closeAnswered(t, run)
-	if took := time.Since(start); took > answer+4*time.Second {
-		t.Fatalf("close answered after %v, want by its own answer wait of %v", took, answer)
-	}
-	if err == nil || !strings.Contains(err.Error(), "gives up by") {
-		t.Fatalf("close whose wake failed late = %v, want when the capture boot gives up", err)
-	}
 }
 
 // An acknowledged close that waited for the session's lifecycle lock while
@@ -243,32 +184,6 @@ func TestADeleteAfterAnOwnerlessBootFailedForgetsTheBoot(t *testing.T) {
 	defer e.sched.mu.Unlock()
 	if _, backoff := e.sched.captureBoots[run]; backoff {
 		t.Fatal("the deleted session's capture boot backoff stays")
-	}
-}
-
-// A close of a sleeping session whose last wake was refused for want of
-// host capacity wakes it again, instead of discarding its saved memory.
-func TestACloseAfterAWakeRefusedForCapacityWakesAgain(t *testing.T) {
-	t.Parallel()
-	e, vr, _, _ := newVMEnv(t, nil)
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	e.sleepRun(t, run.ID)
-	vr.refuse.Store(true)
-	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); !IsCapacityRefusal(err) {
-		t.Fatalf("wake refused by admission = %v, want a capacity refusal", err)
-	}
-	vr.refuse.Store(false)
-	vr.saveMu.Lock()
-	restores := vr.restores
-	vr.saveMu.Unlock()
-	if err := e.closeAnswered(t, run.ID); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	vr.saveMu.Lock()
-	defer vr.saveMu.Unlock()
-	if vr.restores == restores {
-		t.Fatal("the close discarded the saved session without waking it again")
 	}
 }
 

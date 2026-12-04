@@ -38,8 +38,8 @@ type holdKey domain.RunID
 type answerKey struct{}
 
 // answering gives ctx the time by which a call a person waits for answers:
-// captureAnswer from now, unless a caller set it earlier. A wake and a
-// capture job it waits for end their wait there.
+// captureAnswer from now, unless a caller set it earlier. A wait for a
+// capture job ends there.
 func (s *Scheduler) answering(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(answerKey{}).(time.Time); ok {
 		return ctx

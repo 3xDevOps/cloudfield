@@ -53,9 +53,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
-	if err := s.wakeBeforeEnd(ctx, entry, actor); err != nil {
-		return err
-	}
+	s.wakeBeforeEnd(ctx, entry, actor)
 
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
@@ -971,9 +969,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		release()
 	}
 
-	if err := s.wakeBeforeEnd(ctx, entry, actor); err != nil {
-		return err
-	}
+	s.wakeBeforeEnd(ctx, entry, actor)
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
 	}

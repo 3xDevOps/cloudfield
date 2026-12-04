@@ -44,9 +44,6 @@ type saveRuntime struct {
 	// restoreHang holds a restore until its ctx ends, keeping the saved
 	// state, as a restore that never gets an answer from its VM does.
 	restoreHang bool
-	// restoreWait, when set, holds a restore until it receives the
-	// restore's error, keeping the saved state, or its ctx ends.
-	restoreWait chan error
 	restores    int
 	// restoreTime is what was left of the last restore's ctx as it began.
 	restoreTime time.Duration
@@ -155,15 +152,6 @@ func (r *saveRuntime) Restore(ctx context.Context, id runtime.ID) error {
 		r.saveMu.Unlock()
 		<-ctx.Done()
 		return ctx.Err()
-	}
-	if wait := r.restoreWait; wait != nil {
-		r.saveMu.Unlock()
-		select {
-		case err := <-wait:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
 	}
 	err, late, saved := r.restoreErr, r.restoreLate, r.saved[id]
 	if err == nil || late {

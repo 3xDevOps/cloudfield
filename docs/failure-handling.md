@@ -1994,12 +1994,7 @@ What applies to both steps:
   `--run-sleep-after` is, and keeps its disks, except the cache disk, without its memory
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
-  for a running one. A close or kill answers within 20 seconds of its
-  start, the wake and any capture boot after it included: a wake still
-  under way then fails it with `Cloudfield is still waking its VM; try
-  again once it is awake`, and the wake goes on. A later close joins that
-  wake. Once a wake has failed, a close or kill does not wake the session
-  again; it ends it asleep and boots its VM to commit its work.
+  for a running one.
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser

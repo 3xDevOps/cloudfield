@@ -193,19 +193,6 @@ func TestACaptureDuringTheCaptureBootReadsNoGuest(t *testing.T) {
 	}
 }
 
-// A close of a sleeping session whose wake never gets an answer from its VM
-// answers while the wake goes on.
-func TestACloseOfAVMThatNeverWakesAnswersInTime(t *testing.T) {
-	t.Parallel()
-	e, vr, _, run := sleepingVMThatCannotWake(t, time.Minute)
-	vr.saveMu.Lock()
-	vr.restoreErr, vr.restoreHang = nil, true
-	vr.saveMu.Unlock()
-	if err := e.closeAnswered(t, run); err == nil || !strings.Contains(err.Error(), "still waking") {
-		t.Fatalf("close while the wake runs = %v, want that the wake is under way", err)
-	}
-}
-
 // A delete of a live session whose exit needs a capture boot answers while
 // that boot runs, and keeps the VM.
 func TestADeleteOfALiveSessionAnswersDuringItsCaptureBoot(t *testing.T) {
