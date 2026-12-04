@@ -2336,7 +2336,8 @@ has the colour coding.
 (with one open, one click on another lane, mark or link moves it there,
 clicking its own lane again closes it, and dragging the track or a pinned
 button closes it):
-"agent · state · elapsed", the title, the reason, next step, branch and diff,
+"agent · state", the title, when it was created and its age (or how long it lasted),
+the reason, next step, branch and diff,
 unread mail, pending inputs, overlaps and the state span under the pointer,
 then the card's primary action (Reply opens the same composer as a card),
 **Open session** and, for Enhanced sessions, **Show agents**, then the
@@ -7532,8 +7533,8 @@ again** of a login the list no longer has, as one removed on another
 device, says "Login <name> is no longer in your logins." with **Close**.
 
 When `agent.login.list` carries `added_refused`, the server starts no
-added login of this agent (on a server whose sessions run in VMs, for
-one): **Add login** and each added login's **Sign in again** show
+added login of this agent (on a server whose `--agent-definitions` entry
+gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
 disabled, and one line under **Add login**, "Added logins cannot run on
 this server:" and the reason verbatim, describes them all
 (`aria-describedby`). The dialog opened in add or again mode shows the
@@ -7541,7 +7542,16 @@ title "Added logins cannot run on this server", the reason verbatim and
 **Close**, with no steps, and a sign-in that ended refused offers no
 **Start again**. The default login's
 **Sign in** stays. **Start again** of a **Sign in again** shows only while
-that read still lists the login.
+that read still lists the login and carries no `replace_refused`.
+
+When `agent.login.list` carries `replace_refused` and not `added_refused`,
+the server adds logins but signs none in again (on a server whose sessions
+run in VMs): each added login's **Sign in again** shows disabled, and one
+line under **Add login**, "Sign in again cannot run on this server:" and the
+reason verbatim, describes them (`aria-describedby`); the line shows only
+while there is an added login. **Add login** stays. The dialog opened for
+**Sign in again** of an added login shows the title "Sign in again cannot
+run on this server", the reason verbatim and **Close**.
 
 A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab
@@ -9133,7 +9143,8 @@ from a nightly is not older than that nightly.
   (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
   carries `auto_update`: **Off**, **When idle** and **As soon as released**
   pills for a super admin, the current value as a badge for everyone else,
-  and under it what the current value does
+  and under it what the current value does, including how often the server
+  looks for a release: every 6 hours under Off, every 5 minutes otherwise
   ([install.md](install.md#automatic-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
@@ -9155,9 +9166,12 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  on nightly, *at most about once an hour* published, of which the server's
-  6-hour check installs *up to about 4 a day, each a restart*, more when someone
-  checks for updates by hand or a release is rolled back. Once saved,
+  on nightly, *at most about once an hour* published, and the server
+  *restarts about that often*, within 5 minutes of each nightly, more when a
+  nightly is built by hand or a release is rolled back. On a server that
+  follows nightly the dialog's first line adds *This server follows nightly,
+  so it restarts up to about once an hour*, and its last item that *each
+  restart cuts attached terminals and refuses launches for a moment*. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,

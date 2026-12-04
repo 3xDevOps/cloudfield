@@ -132,8 +132,8 @@ func TestIntegrationChaosRebootSurvivingContainer(t *testing.T) {
 	// git survived too: the explicit close committed and published the
 	// agent's work on the run's own branch.
 	head := env.fetchBranch(t, branch)
-	if !strings.Contains(head.message, "aether:") {
-		t.Errorf("run branch head message = %q, want the clean-exit \"aether:\" commit", head.message)
+	if !strings.Contains(head.message, "cloudfield:") {
+		t.Errorf("run branch head message = %q, want the clean-exit \"cloudfield:\" commit", head.message)
 	}
 	if head.files["result.txt"] != "hello-from-agent\n" {
 		t.Errorf("result.txt on the published branch = %q, want the agent's post-reboot write",
@@ -272,8 +272,8 @@ func TestIntegrationChaosRebootRetainedTUI(t *testing.T) {
 	env.waitStatus(t, ctrl, runID, domain.RunMerged)
 
 	head := env.fetchBranch(t, branch)
-	if !strings.Contains(head.message, "aether:") {
-		t.Errorf("run branch head message = %q, want the clean-exit \"aether:\" commit", head.message)
+	if !strings.Contains(head.message, "cloudfield:") {
+		t.Errorf("run branch head message = %q, want the clean-exit \"cloudfield:\" commit", head.message)
 	}
 	if head.files["result.txt"] != "hello-from-agent\n" {
 		t.Errorf("result.txt on the published branch = %q, want the retained agent's result",

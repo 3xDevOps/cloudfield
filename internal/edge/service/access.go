@@ -226,6 +226,20 @@ func (s *Service) RemoveServer(ctx context.Context, serverID string) error {
 	return nil
 }
 
+// RemoveOwnedServer forgets serverID and its directory, as owner asked
+// from the Servers page. It forgets nothing, and fails with the error the
+// page shows, when serverID is not claimed or owner does not own it.
+func (s *Service) RemoveOwnedServer(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	err := s.store.DeleteOwnedServer(ctx, serverID, owner)
+	switch {
+	case errors.Is(err, edgestore.ErrNotFound):
+		return edgeproto.RefusalUnknownServer
+	case errors.Is(err, edgestore.ErrNotOwner):
+		return pageErr(http.StatusForbidden, "only the owner of %s can remove it", serverID)
+	}
+	return err
+}
+
 // ReplaceDirectory replaces the directory of the claimed server serverID.
 func (s *Service) ReplaceDirectory(ctx context.Context, serverID string, d edgeproto.Directory) error {
 	if len(d.Entries) > edgeproto.MaxDirectoryEntries {

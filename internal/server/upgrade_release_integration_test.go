@@ -197,6 +197,9 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	if got := strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%cn <%ce>", "FETCH_HEAD")); got != "Cloudfield <cloudfield@localhost>" {
 		t.Errorf("the session started on the release ends with a commit by %q, want Cloudfield <cloudfield@localhost>", got)
 	}
+	if got := strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%s", "FETCH_HEAD")); !strings.HasPrefix(got, "cloudfield: ") {
+		t.Errorf("the session started on the release ends with the commit %q, want a subject that starts with \"cloudfield: \"", got)
+	}
 }
 
 // releaseTurn finds the turn that streamed the first numbered line and

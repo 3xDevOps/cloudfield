@@ -40,25 +40,25 @@ func TestReadyCarriesSignedNotices(t *testing.T) {
 	nonce := bytes.Repeat([]byte{7}, edgeproto.NonceSize)
 
 	r := enrollWith(nonce)
-	if r.Notices != nil || edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, nil, r.NoticesSignature) != nil {
+	if (r.Notices.Sent != nil || r.Notices.Err != nil) || edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, nil, r.NoticesSignature) != nil {
 		t.Fatalf("ready with nothing retiring: notices %+v, signature %x; want a signed empty list", r.Notices, r.NoticesSignature)
 	}
 
 	want := []edgeproto.Notice{{State: edgeproto.NoticeRetiring, Origin: e.origin, Replacement: "https://edge2.example.test", Date: "2027-03-01"}}
 	e.r.notices = want
 	r = enrollWith(nonce)
-	if !slices.Equal(r.Notices, want) {
+	if !slices.Equal(r.Notices.Sent, want) {
 		t.Fatalf("ready carries notices %+v, want %+v", r.Notices, want)
 	}
-	if err := edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, r.Notices, r.NoticesSignature); err != nil {
+	if err := edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, r.Notices.Sent, r.NoticesSignature); err != nil {
 		t.Fatalf("notices do not verify for this server, origin and nonce: %v", err)
 	}
 	other := enrollWith(nonce)
-	if edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, other.Notices, other.NoticesSignature) == nil {
+	if edgeproto.VerifyNotices(pub, r.ServerID, e.origin, nonce, other.Notices.Sent, other.NoticesSignature) == nil {
 		t.Error("the notices signed for another server verify for this one")
 	}
 	for _, n := range [][]byte{nil, nonce[:16]} {
-		if r := enrollWith(n); r.Notices != nil || r.NoticesSignature != nil {
+		if r := enrollWith(n); (r.Notices.Sent != nil || r.Notices.Err != nil) || r.NoticesSignature != nil {
 			t.Errorf("hello with notice nonce %x: ready carries notices %+v, signature %x", n, r.Notices, r.NoticesSignature)
 		}
 	}
