@@ -1654,16 +1654,17 @@ describe('applyEvent', () => {
   it('re-reads a run when its unpublished branches change, and not on another note', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
-    const client = fakeApi({ runGet: vi.fn(async () => run({ publish_note: 'Cloudfield did not publish branch b: a member deleted it' })) })
+    const deleted = { branch: 'b', outcome: 'branch-deleted' as const, head: 'h', size: 0, whole: true, bound: 1, note: 'Cloudfield did not publish branch b: a member deleted it' }
+    const client = fakeApi({ runGet: vi.fn(async () => run({ publish_refusals: [deleted] })) })
     const note = (seq: number, message: string) => statusEvent({ id: `evt_${seq}`, seq, type: 'workspace.timeline', payload: { kind: 'note', message } })
 
     await applyEvent(store, note(5, 'a note about something else'), client)
     expect(client.runGet).not.toHaveBeenCalled()
     await applyEvent(store, note(6, 'Cloudfield did not publish branch b: a member deleted it'), client)
-    expect(store.getState().runs.run_1.publish_note).toBe('Cloudfield did not publish branch b: a member deleted it')
+    expect(store.getState().runs.run_1.publish_refusals).toEqual([deleted])
     vi.mocked(client.runGet).mockResolvedValue(run())
     await applyEvent(store, note(7, 'Cloudfield published branch b, which it did not publish when the session ended.'), client)
-    expect(store.getState().runs.run_1.publish_note).toBeUndefined()
+    expect(store.getState().runs.run_1.publish_refusals).toBeUndefined()
   })
   it('re-reads a run on an Always allow change, and not on an automatic answer', async () => {
     const store = createRootStore()

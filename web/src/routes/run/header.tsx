@@ -4,6 +4,7 @@ import { ArrowUpRight, Camera, Eye, MessageSquarePlus, Network, PanelRight, Scro
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunRetention } from '@/components/run-retention'
+import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { narrowBelow } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -455,7 +456,7 @@ export function RunHeader({
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <RunLineage run={run} />}
         <RunRetention run={run} className="border-b border-seam px-4 py-2" />
-        <PublishNote run={run} />
+        <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
         {dialogs}
       </>
     )
@@ -511,17 +512,11 @@ export function RunHeader({
       </div>
       <RunLineage run={run} />
       <RunRetention run={run} className="border-b border-seam px-4 py-2" />
-      <PublishNote run={run} />
+      <UnpublishedBranches refusals={run.publish_refusals} className="border-b border-seam px-4 py-2" />
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>
       {dialogs}
     </>
   )
-}
-
-/** Which branches of the ended session Cloudfield has not published, and why: the server writes each line. */
-function PublishNote({ run }: { run: RunRecord }) {
-  if (!run.publish_note) return null
-  return <p role="status" className="whitespace-pre-line break-words border-b border-seam px-4 py-2 text-ui-sm text-muted">{run.publish_note}</p>
 }
