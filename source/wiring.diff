@@ -1,0 +1,25 @@
+diff --git a/web/src/lib/surfaces.ts b/web/src/lib/surfaces.ts
+index 8e2ccbd86..9469f98f2 100644
+--- a/web/src/lib/surfaces.ts
++++ b/web/src/lib/surfaces.ts
+@@ -40,7 +40,7 @@ export function surfaces(cap: Capability): Surface[] {
+   if (cap.hasMethod('linear.issues') && cap.linearConnected)
+     list.push({ name: 'linear', label: 'Linear', Icon: Linear, place: 'nav', keywords: 'issues tickets assigned' })
+   if (cap.hasMethod('memory.search'))
+-    list.push({ name: 'memory', label: 'Memory', Icon: BookMarked, place: 'nav', keywords: 'Team memory notes brief pins' })
++    list.push({ name: 'knowledge-mock', label: 'Knowledge', Icon: BookMarked, place: 'nav', keywords: 'Team memory notes brief pins' })
+   if (cap.hasMethod('files.tree') || cap.hasMethod('home.tree'))
+     list.push({ name: 'files', label: 'Files', Icon: FolderTree, place: 'nav' })
+   if (cap.hasWS('terminal'))
+diff --git a/web/src/routes/index.ts b/web/src/routes/index.ts
+index 7e7f00d33..ba2ee0bac 100644
+--- a/web/src/routes/index.ts
++++ b/web/src/routes/index.ts
+@@ -10,6 +10,7 @@ import '@/routes/linear'
+ import '@/routes/members'
+ import '@/routes/needs-you'
+ import '@/routes/memory'
++import '@/routes/knowledge-mock'
+ import '@/routes/onboarding'
+ import '@/routes/overview'
+ import '@/routes/run'
