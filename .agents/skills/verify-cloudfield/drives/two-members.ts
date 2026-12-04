@@ -75,8 +75,9 @@ export default async function ({ page, open, step, shot, rpc, cli, note, expect,
   await step('the CLI signs in as each member', async () => {
     for (const [who, run, id] of [['alice', cli, state.member_id], ['bob', bob.cli, bob.member_id]]) {
       const res = run('status', '--json')
-      const got = res.code === 0 ? JSON.parse(res.stdout).server?.member?.id : undefined
-      if (got !== id) throw new Error(`${who}: cloudfield status --json exited ${res.code}, signed in as ${got}, not ${id}: ${res.stderr}`)
+      if (res.code !== 0) throw new Error(`${who}: cloudfield status --json exited ${res.code}: ${res.stdout}${res.stderr}`)
+      const got = JSON.parse(res.stdout).server?.member?.id
+      if (got !== id) throw new Error(`${who}: cloudfield status --json signed in as ${got}, not ${id}`)
     }
   })
 
