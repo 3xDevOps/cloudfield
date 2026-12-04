@@ -505,6 +505,8 @@ func (s *Server) invitationDevice(ctx context.Context, ids store.IdentityStore, 
 	switch {
 	case errors.Is(err, store.ErrLimit):
 		return tooManyWaiting(err, account)
+	case errors.Is(err, store.ErrKeyHeld):
+		return errKeyOfAnotherAccount
 	case errors.Is(err, store.ErrConflict):
 		dev, err = ids.GetDeviceByCredential(ctx, keyLine)
 	case err == nil:
@@ -612,6 +614,8 @@ func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member
 		switch {
 		case errors.Is(err, store.ErrLimit):
 			return nil, tooManyWaiting(err, account)
+		case errors.Is(err, store.ErrKeyHeld):
+			return nil, errKeyOfAnotherAccount
 		case errors.Is(err, store.ErrConflict):
 			// A concurrent first contact of the same device registered it.
 			dev, err = ids.GetDeviceByCredential(ctx, keyLine)

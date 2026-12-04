@@ -460,3 +460,22 @@ func TestInvitationClosedDuringAJoinIsNoAdmissionFailure(t *testing.T) {
 		})
 	}
 }
+
+// A device key that is a host's on this server is refused as another
+// account's when a join tries to register it, under either policy: a
+// retry cannot fix it, so it is no failed admission.
+func TestJoinWithAKeyHeldElsewhereIsRefusedAsAnotherAccounts(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []edgeproto.AccessPolicy{edgeproto.PolicyAccount, edgeproto.PolicyApprovedDevices} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, withPolicy(policy))
+			hostKey, _ := e.joinHost(t)
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+			_, banner, err := e.dialEdge(t, grantFor(octo, hostKey, "laptop"), hostKey, e.edgeUser(t, octo))
+			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedKeyOfAnotherAccount {
+				t.Fatalf("join with a host's key = %v, banner %q; want %s", err, banner, edgeproto.RefusedKeyOfAnotherAccount)
+			}
+		})
+	}
+}
