@@ -20,6 +20,20 @@ class MovedTest {
     }
 
     @Test
+    fun closingTheBannerHidesItUntilTheNewAppIsInstalled() {
+        assertEquals(Move.NONE, shownMove(Move.DOWNLOAD, dismissed = Move.DOWNLOAD, hasDownload = true))
+        assertEquals(Move.REMOVE, shownMove(Move.REMOVE, dismissed = Move.DOWNLOAD, hasDownload = true))
+        assertEquals(Move.NONE, shownMove(Move.REMOVE, dismissed = Move.REMOVE, hasDownload = true))
+        assertEquals(Move.DOWNLOAD, shownMove(Move.DOWNLOAD, dismissed = null, hasDownload = true))
+    }
+
+    @Test
+    fun aBuildWithNoFileOffersNoDownload() {
+        assertEquals(Move.NONE, shownMove(Move.DOWNLOAD, dismissed = null, hasDownload = false))
+        assertEquals(Move.REMOVE, shownMove(Move.REMOVE, dismissed = null, hasDownload = false))
+    }
+
+    @Test
     fun theNewAppIsDownloadedFromTheReleaseOfThisBuild() {
         for (versionName in listOf("0.11.0", "0.11.0-nightly.7", "0.11.0-beta.2")) {
             assertEquals(

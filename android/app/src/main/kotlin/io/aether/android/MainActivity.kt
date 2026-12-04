@@ -278,10 +278,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        moved?.start()
         val page = reclaimedPage ?: return
         reclaimedPage = null
         loaded?.let { web.loadUrl(recoveryUrl(it, page)) }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) moved?.check()
     }
 
     override fun onResume() {

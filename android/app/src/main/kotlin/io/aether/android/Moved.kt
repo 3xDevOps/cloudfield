@@ -36,6 +36,17 @@ fun moveFor(packageName: String, newInstalled: Boolean): Move =
     }
 
 /**
+ * What the banner shows: [move], unless the person closed it while it showed
+ * that same move, or it would offer a download this build has no file for.
+ */
+fun shownMove(move: Move, dismissed: Move?, hasDownload: Boolean): Move =
+    when {
+        move == dismissed -> Move.NONE
+        move == Move.DOWNLOAD && !hasDownload -> Move.NONE
+        else -> move
+    }
+
+/**
  * The new app's APK on the release this build came from, which carries
  * cloudfield-android.apk beside aether-android.apk. The build drops the tag's
  * leading v from [versionName] (Makefile ANDROID_VERSION_NAME). Null for a
@@ -55,7 +66,8 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
     private val main = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private var versionName = ""
-    private var dismissed = false
+    private var shown = Move.NONE
+    private var dismissed: Move? = null
     private var destroyed = false
 
     private val detail = banner.findViewById<TextView>(R.id.moved_detail)
@@ -65,7 +77,7 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
 
     init {
         banner.findViewById<View>(R.id.moved_dismiss).setOnClickListener {
-            dismissed = true
+            dismissed = shown
             banner.visibility = View.GONE
         }
         download.setOnClickListener {
@@ -85,11 +97,10 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
     }
 
     /**
-     * Each time the app comes to the foreground: a dismissal lasts one visit,
-     * and the new app can only have been installed while this one was away.
+     * Each time the window gains focus: the new app may have been installed
+     * while this one was away or, in split screen, beside it.
      */
-    fun start() {
-        dismissed = false
+    fun check() {
         if (activity.packageName != OLD_PACKAGE) return
         val context = activity.applicationContext
         executor.submit {
@@ -116,11 +127,12 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
     private fun render(version: String, newInstalled: Boolean) {
         versionName = version
         val move = moveFor(activity.packageName, newInstalled)
-        if (move == Move.NONE || dismissed || (move == Move.DOWNLOAD && newAppTarget(versionName) == null)) {
+        shown = shownMove(move, dismissed, newAppTarget(versionName) != null)
+        if (shown == Move.NONE) {
             banner.visibility = View.GONE
             return
         }
-        val installing = move == Move.DOWNLOAD
+        val installing = shown == Move.DOWNLOAD
         detail.setText(if (installing) R.string.moved_download_detail else R.string.moved_remove_detail)
         download.visibility = if (installing) View.VISIBLE else View.GONE
         remove.visibility = if (installing) View.GONE else View.VISIBLE
