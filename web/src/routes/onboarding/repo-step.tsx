@@ -154,7 +154,7 @@ export function RepoStep({
   // Every run forks from the workspace's base branch, so that is the branch
   // to seed - not always `main`.
   const branch = workspace?.base_branch ?? 'main'
-  const pushCmd = `git push -u aether ${shellQuote(branch)}`
+  const pushCmd = `git push -u ${shellQuote(connected?.remote.remote || 'aether')} ${shellQuote(branch)}`
   const canWrite = isAdminRole(role) || role === 'collaborator'
   const canPush = caps.hasLocal('repo.push') && canWrite && !mirrored && !sourcePending
   const pushAllowed = useRef(canPush)

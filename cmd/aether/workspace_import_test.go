@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
@@ -99,7 +101,7 @@ func TestImportRefusesAPushURLThatGoesElsewhere(t *testing.T) {
 		}
 	}
 	ws := protocol.Workspace{ID: "ws-new", Name: "app", BaseBranch: "main"}
-	err := pushBase(root, ws, "ssh://alice@host:2222/ws-new.git")
+	err := pushBase(cli.Config{Addr: "host:2222"}, root, ws, localops.Remote{Name: "aether", URL: "ssh://alice@host:2222/ws-new.git"})
 	if err == nil || !strings.Contains(err.Error(), "pushes to ssh://alice@host:2222/ws-old.git") || !strings.Contains(err.Error(), "--unset-all remote.aether.pushurl") {
 		t.Fatalf("pushBase = %v, want the refusal naming the push URL", err)
 	}
@@ -111,7 +113,7 @@ func TestImportRefusesAPushURLThatGoesElsewhere(t *testing.T) {
 			t.Fatalf("git %v: %v: %s", args, gerr, out)
 		}
 	}
-	if err = pushBase(root, ws, "ssh://alice@host:2222/ws-new.git"); err == nil || !strings.Contains(err.Error(), "ws-other.git") {
+	if err = pushBase(cli.Config{Addr: "host:2222"}, root, ws, localops.Remote{Name: "aether", URL: "ssh://alice@host:2222/ws-new.git"}); err == nil || !strings.Contains(err.Error(), "ws-other.git") {
 		t.Fatalf("pushBase with a second push URL = %v, want the refusal naming it", err)
 	}
 }

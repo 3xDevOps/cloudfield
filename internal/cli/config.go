@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,11 +178,30 @@ func (c Config) MovedGitURL(prev Config, rawURL string) (string, bool) {
 	if c.GitHost() == prev.GitHost() {
 		return "", false
 	}
-	workspace, ok := strings.CutPrefix(rawURL, strings.TrimSuffix(GitURL(prev.User, prev.GitHost(), ""), ".git"))
+	workspace, ok := prev.GitURLWorkspace(rawURL)
 	if !ok {
 		return "", false
 	}
-	return GitURL(c.User, c.GitHost(), strings.TrimSuffix(workspace, ".git")), true
+	return GitURL(c.User, c.GitHost(), workspace), true
+}
+
+// GitURLWorkspace returns the workspace id rawURL names when it is an ssh
+// URL on c's git host. The user is not compared, because the server ignores
+// it, and an edge link's host may carry either edge domain.
+func (c Config) GitURLWorkspace(rawURL string) (string, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "ssh" {
+		return "", false
+	}
+	if c.ServerID != "" {
+		if id, ok := ServerIDFromEdgeHost(u.Host); !ok || id != c.ServerID {
+			return "", false
+		}
+	} else if c.Addr == "" || u.Host != c.Addr {
+		return "", false
+	}
+	workspace := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git")
+	return workspace, workspace != ""
 }
 
 func (c Config) user() string {

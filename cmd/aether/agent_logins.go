@@ -35,7 +35,7 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string) error {
 		if err := c.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: agent.Name, Name: name}, &added); err != nil {
 			return addRefused(olderServer(err), agent.Name)
 		}
-		if _, err := fmt.Fprintf(out, "adding login %s as %s: %s runs in a container of its own; follow its prompts\n"+
+		if _, err := fmt.Fprintf(out, "adding login %s as %s: %s runs in a sandbox of its own; follow its prompts\n"+
 			"if this terminal goes before the sign-in ends, return to it with: %s\n",
 			name, added.LoginID, agent.LoginCommand, attachCommand(agent.Name, added.LoginID)); err != nil {
 			return err
@@ -47,7 +47,7 @@ func addLogin(out io.Writer, agent protocol.AgentInfo, name string) error {
 // attachLogin reopens the terminal of a sign-in addLogin started.
 func attachLogin(out io.Writer, agent protocol.AgentInfo, id string) error {
 	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
-		if _, err := fmt.Fprintf(out, "returning to the sign-in of login %s: %s runs in a container of its own; follow its prompts\n", id, agent.LoginCommand); err != nil {
+		if _, err := fmt.Fprintf(out, "returning to the sign-in of login %s: %s runs in a sandbox of its own; follow its prompts\n", id, agent.LoginCommand); err != nil {
 			return err
 		}
 		return signIn(out, cfg, conn, c, agent.Name, id)

@@ -31,7 +31,7 @@ import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { rememberChoice, rememberedChoice, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
-import { openSignIn, useSignInDialog } from '@/store/sign-in-dialog'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addScreen = '@add'
 const githubScreen = '@github'
@@ -147,9 +147,11 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
       void reloadLogins()
     }
   }, [dialogOpen, reload, reloadLogins])
-  const canSignIn = caps.hasWS('terminal')
+  const canSignIn = useCanSignIn()
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
   const addedRefusedID = useId()
+  const replaceRefusedID = useId()
+  const replaceRefused = !logins.addedRefused && logins.logins?.some((login) => login.id !== 'default') ? logins.replaceRefused : null
   const firstSignIn = signIn ? undefined : agents?.find((agent) => agent.installed === true && agent.login_command && agent.login_found === false)?.name
   // The phone tab bar's New stays unfilled while this page shows its own filled button.
   useHeaderPrimary(!screen && ((canSignIn && firstSignIn !== undefined) || (!!signIn && loginsServer && claudeInstalled)))
@@ -247,13 +249,17 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                             ? { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }
                             : { agent: loginAgent, mode: 'again', login: login.id, name: login.name }) : undefined}
                           addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
+                          replaceRefusedBy={replaceRefused ? replaceRefusedID : undefined}
                         />
                       )}
-                      {(canAddLogin || logins.addedRefused) && (
+                      {(canAddLogin || logins.addedRefused || replaceRefused) && (
                         <span className="flex flex-col items-start gap-1 sm:pl-11">
                           {canAddLogin && <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>}
                           {logins.addedRefused && (
                             <span id={addedRefusedID} className="text-ui-sm text-muted">Added logins cannot run on this server: <span className="font-code break-words">{logins.addedRefused}</span></span>
+                          )}
+                          {replaceRefused && (
+                            <span id={replaceRefusedID} className="text-ui-sm text-muted">Sign in again cannot run on this server: <span className="font-code break-words">{replaceRefused}</span></span>
                           )}
                         </span>
                       )}

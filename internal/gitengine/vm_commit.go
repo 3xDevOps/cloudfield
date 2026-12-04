@@ -175,30 +175,51 @@ func (e *Engine) vmFetchBranch(ctx context.Context, repo, branch string, into do
 // vmEvidenceTree is the tree evidence of a checkout in a VM retains: staged
 // now while the VM runs, or the tree the session's last commit recorded
 // while it does not, which nothing can have changed since. Without such a
-// commit it fails, so cleanup keeps the checkout. The caller must hold no
+// commit it fails, so cleanup keeps the checkout. The VM counts the tree's
+// new content, asking the server what the workspace repository holds, and
+// refuses before it sends anything; the server counts it again before the
+// objects leave quarantine. A guest older than that question counts, and
+// the server checks, every blob, as before. The caller must hold no
 // engine-wide mutex, because it reaches into the guest, and no per-run
-// snapshot lock, because lastSnapshotTree takes that lock and the guest's own
-// diff watch holds it while awaiting the server ack that needs it.
+// snapshot lock, because lastSnapshotTree takes that lock and the guest's
+// own diff watch holds it while awaiting the server ack that needs it.
 func (e *Engine) vmEvidenceTree(ctx context.Context, run domain.RunID, meta runMeta, store string) (string, error) {
 	g, err := e.vmGit(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) {
 		if meta.FinalTree == "" {
 			return "", fmt.Errorf("gitengine: session %s has uncommitted work its VM holds: %w", run, err)
 		}
-		return meta.FinalTree, e.checkTreeBounds(ctx, store, heldContent{}, meta.FinalTree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		held, heldErr := e.heldBy(meta)
+		if heldErr != nil {
+			return "", heldErr
+		}
+		return meta.FinalTree, e.checkTreeBounds(ctx, store, nil, held, meta.FinalTree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	}
 	if err != nil {
 		return "", err
 	}
-	tree, _, err := g.Stage(ctx, string(run), true)
+	haves := []string{meta.Base, e.lastSnapshotTree(run)}
+	tree, _, err := g.StageEvidence(ctx, string(run), e.vmHeld(meta))
+	if errors.Is(err, guest.ErrGuestOutdated) {
+		if tree, _, err = g.Stage(ctx, string(run), true); err != nil {
+			return "", outdatedGuest(vmErr(err))
+		}
+		if err = e.fetchVMObjects(ctx, run, store, []string{tree}, haves, maxVMPackBytes); err != nil {
+			return "", err
+		}
+		if kind := e.objectType(ctx, store, tree); kind != "tree" {
+			return "", fmt.Errorf("%w: session %s staged a %s, not a tree", ErrInvalidObjectID, run, kind)
+		}
+		return tree, outdatedGuest(e.checkTreeBounds(ctx, store, nil, heldContent{}, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit))
+	}
 	if err != nil {
 		return "", vmErr(err)
 	}
-	if err = e.fetchVMObjects(ctx, run, store, []string{tree}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMPackBytes); err != nil {
-		return "", err
-	}
-	if kind := e.objectType(ctx, store, tree); kind != "tree" {
-		return "", fmt.Errorf("%w: session %s staged a %s, not a tree", ErrInvalidObjectID, run, kind)
-	}
-	return tree, e.checkTreeBounds(ctx, store, heldContent{}, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+	err = e.receiveVMCounted(ctx, run, meta, store, []string{tree}, haves, ErrEvidenceStorageLimit, func(env []string, held heldContent) error {
+		if kind := e.objectTypeIn(ctx, store, env, tree); kind != "tree" {
+			return fmt.Errorf("%w: session %s staged a %s, not a tree", ErrInvalidObjectID, run, kind)
+		}
+		return e.checkTreeBounds(ctx, store, env, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+	})
+	return tree, err
 }

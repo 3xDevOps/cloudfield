@@ -36,9 +36,11 @@ const (
 // keeps none.
 var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
 
-// ErrVMAddedLogins refuses an added login on a server that runs sessions
-// as VMs.
-var ErrVMAddedLogins = errors.New("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
+// ErrReplaceOnVMs refuses Sign in again on a server that runs sessions as
+// VMs: a session VM reads its login through the file service by path, so
+// one running on the login would write its old sign-in over the new one,
+// where a container keeps writing to the file it mounted.
+var ErrReplaceOnVMs = errors.New("sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again")
 
 // ErrNoStartLogin refuses a launch that names no login when none of the
 // launcher's own logins serves without being named.
@@ -110,14 +112,33 @@ func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.Member
 	return ""
 }
 
+// LoginReplaceRefusal is why Sign in again of member's added logins of
+// agent cannot run on this server, in words a person reads; empty when it
+// can.
+func (s *Scheduler) LoginReplaceRefusal(ctx context.Context, member domain.MemberID, agent string) string {
+	if err := s.refuseReplace(ctx, member, agent); err != nil {
+		return strings.TrimPrefix(err.Error(), "scheduler: ")
+	}
+	return ""
+}
+
+// refuseReplace refuses Sign in again where no added login can start a
+// session, then on a server that runs sessions as VMs.
+func (s *Scheduler) refuseReplace(ctx context.Context, member domain.MemberID, agent string) error {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+		return err
+	}
+	if s.sessionVMs() {
+		return fmt.Errorf("scheduler: %w", ErrReplaceOnVMs)
+	}
+	return nil
+}
+
 // refuseAddedLogins refuses a sign-in no added login of agent could start
 // member's own sessions after.
 func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberID, agent string) error {
 	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
 		return err
-	}
-	if s.sessionVMs() {
-		return ErrVMAddedLogins
 	}
 	return nil
 }
@@ -152,7 +173,7 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 // the login's, which keeps its id, name, place and switches. replaced, when
 // set, is called with the login once that happened.
 func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
-	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+	if err := s.refuseReplace(ctx, member, agent); err != nil {
 		return "", err
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
@@ -309,7 +330,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		return nil, err
 	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
-		Name:             "aether-login-" + string(sign.id),
+		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
 		Env:              plan.Env,
 		WorkingDir:       plan.Home,

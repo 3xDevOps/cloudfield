@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     private var mode = ConnectionMode.TAILSCALE
     private var gateway: Gateway? = null
     private var updates: UpdateNotice? = null
+    private var moved: MovedNotice? = null
     private lateinit var push: PushBridge
     private var gate: UpdateGate? = null
 
@@ -199,6 +200,7 @@ class MainActivity : ComponentActivity() {
         }
         findViewById<Button>(R.id.gateway_connection).setOnClickListener { openSetup() }
         updates = UpdateNotice(this, findViewById(R.id.update_notice))
+        moved = MovedNotice(this, findViewById(R.id.moved_notice))
         gate =
             UpdateGate(this, findViewById(R.id.update_gate), onConnection = ::openSetup) { shown ->
                 web.visibility = if (shown) View.INVISIBLE else View.VISIBLE
@@ -281,6 +283,11 @@ class MainActivity : ComponentActivity() {
         loaded?.let { web.loadUrl(recoveryUrl(it, page)) }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) moved?.check()
+    }
+
     override fun onResume() {
         super.onResume()
         updates?.resume(gatewayUrl, mode == ConnectionMode.EDGE)
@@ -295,6 +302,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         updates?.destroy()
+        moved?.destroy()
         gate?.destroy()
         // A first launch with nothing set up finishes before the bridge exists.
         if (::push.isInitialized) push.destroy()
@@ -342,6 +350,7 @@ class MainActivity : ComponentActivity() {
         val root = findViewById<View>(R.id.root)
         val margin = resources.getDimensionPixelSize(R.dimen.edge_margin)
         val notice = findViewById<View>(R.id.update_notice)
+        val movedNotice = findViewById<View>(R.id.moved_notice)
         val noticeMargin = resources.getDimensionPixelSize(R.dimen.update_notice_margin)
         val pageHandlesSafeAreas =
             forwardsSafeAreaInsets(WebView.getCurrentWebViewPackage()?.versionName)
@@ -378,6 +387,15 @@ class MainActivity : ComponentActivity() {
                 noticeParams.marginEnd = noticeMargin + if (rtl) bars.left else bars.right
             }
             notice.requestLayout()
+            val movedParams = movedNotice.layoutParams as ViewGroup.MarginLayoutParams
+            movedParams.bottomMargin = noticeMargin + if (pageHandlesSafeAreas) maxOf(bars.bottom - ime, 0) else 0
+            if (pageHandlesSafeAreas) {
+                val rtl = movedNotice.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                movedParams.marginStart = noticeMargin + if (rtl) bars.right else bars.left
+                movedParams.marginEnd = noticeMargin + if (rtl) bars.left else bars.right
+            }
+            movedNotice.requestLayout()
+            moved?.keyboard(ime > 0)
             val panel = gatewayError
             panel.setPadding(
                 margin,

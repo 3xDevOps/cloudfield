@@ -61,6 +61,12 @@ func TestNoticesSignature(t *testing.T) {
 		"no signature":              VerifyNotices(pub, noticeServer, noticeOrigin, nonce, list, nil),
 		"short signature":           VerifyNotices(pub, noticeServer, noticeOrigin, nonce, list, sig[:32]),
 		"short key":                 VerifyNotices(pub[:16], noticeServer, noticeOrigin, nonce, list, sig),
+		"fields shifted by a NUL byte": VerifyNotices(pub, noticeServer, noticeOrigin, nonce,
+			[]Notice{{State: list[0].State + "\x00" + list[0].Origin, Origin: list[0].Replacement, Replacement: list[0].Date + "\x00" + list[1].State + "\x00" + list[1].Origin + "\x00" + list[1].Replacement, Date: list[1].Date}}, sig),
+	}
+	later := append([]Notice{{State: "moved", Origin: "https://edge3.example", Replacement: "https://edge2.example"}}, list...)
+	if err := VerifyNotices(pub, noticeServer, noticeOrigin, nonce, later, SignNotices(key, noticeServer, noticeOrigin, nonce, later)); err != nil {
+		t.Errorf("VerifyNotices of a signed list with a state this build does not know: %v", err)
 	}
 	for name, err := range refused {
 		if err == nil {
@@ -102,7 +108,7 @@ func TestNoticesContextIsItsOwn(t *testing.T) {
 func TestReadyNoticesRoundTrip(t *testing.T) {
 	nonce := bytes.Repeat([]byte{2}, NonceSize)
 	list := testNotices()
-	r := Ready{ServerID: noticeServer, State: StateClaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey), Notices: list,
+	r := Ready{ServerID: noticeServer, State: StateClaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey), Notices: Notices{Sent: list},
 		NoticesSignature: SignNotices(edgeKey(1), noticeServer, noticeOrigin, nonce, list)}
 	data, err := EncodeControl(r)
 	if err != nil {
@@ -117,20 +123,20 @@ func TestReadyNoticesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := m.(Ready)
-	if err := VerifyNotices(r.EdgeKey, noticeServer, noticeOrigin, nonce, got.Notices, got.NoticesSignature); err != nil {
+	if err := VerifyNotices(r.EdgeKey, noticeServer, noticeOrigin, nonce, got.Notices.Sent, got.NoticesSignature); err != nil {
 		t.Fatalf("decoded notices do not verify: %v", err)
 	}
 
 	bad := r
-	bad.Notices = Notices{{State: "moved", Origin: list[0].Origin, Replacement: list[0].Replacement}}
+	bad.Notices = Notices{Sent: []Notice{{State: "moved", Origin: list[0].Origin, Replacement: list[0].Replacement}}}
 	if _, err := EncodeControl(bad); err == nil {
 		t.Fatal("EncodeControl sent a notice with an unknown state")
 	}
 }
 
-// TestNoticeFixturesVerify checks the signed fixture, and the fixture
-// whose notices hold entries this build cannot read: that ready is
-// accepted, and the list it keeps no longer matches the signature.
+// TestNoticeFixturesVerify checks the signed fixture, and the fixtures
+// whose notices this build cannot read as sent: those readies are
+// accepted, and their list does not verify.
 func TestNoticeFixturesVerify(t *testing.T) {
 	for name, valid := range map[string]bool{"ready_notices": true, "ready_bad_notices": false, "ready_notices_not_a_list": false} {
 		data, err := os.ReadFile("testdata/v1/" + name + ".json")
@@ -142,9 +148,12 @@ func TestNoticeFixturesVerify(t *testing.T) {
 			t.Fatalf("%s refused: %v", name, err)
 		}
 		r := m.(Ready)
-		err = VerifyNotices(r.EdgeKey, noticeServer, noticeOrigin, bytes.Repeat([]byte{2}, NonceSize), r.Notices, r.NoticesSignature)
+		err = r.Notices.Err
+		if err == nil {
+			err = VerifyNotices(r.EdgeKey, noticeServer, noticeOrigin, bytes.Repeat([]byte{2}, NonceSize), r.Notices.Sent, r.NoticesSignature)
+		}
 		if (err == nil) != valid {
-			t.Errorf("%s: VerifyNotices = %v, want valid %v", name, err, valid)
+			t.Errorf("%s: notices verify = %v, want valid %v", name, err, valid)
 		}
 	}
 }
@@ -173,8 +182,23 @@ func TestReadyWithoutNoticesUnchanged(t *testing.T) {
 	}
 }
 
+// readyWithNotices decodes a ready whose notices members are members,
+// raw JSON text such as `"notices":[]`.
+func readyWithNotices(t *testing.T, members string) Ready {
+	t.Helper()
+	data := `{"type":"ready","server_id":"` + noticeServer + `","state":"claimed","edge_key":"zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="`
+	if members != "" {
+		data += "," + members
+	}
+	m, err := DecodeControl([]byte(data + `,"notices_signature":"c2ln"}`))
+	if err != nil {
+		t.Fatalf("ready with %s refused: %v", members, err)
+	}
+	return m.(Ready)
+}
+
 // TestReadyNoticesCap checks that a list of MaxRelayOrigins notices is
-// kept, and a longer one dropped whole without refusing the ready.
+// kept, and a longer one does not verify without refusing the ready.
 func TestReadyNoticesCap(t *testing.T) {
 	for _, n := range []int{MaxRelayOrigins, MaxRelayOrigins + 1} {
 		var sent []Notice
@@ -191,12 +215,52 @@ func TestReadyNoticesCap(t *testing.T) {
 			t.Fatalf("ready with %d notices or a long signature refused: %v", n, err)
 		}
 		got := m.(Ready).Notices
-		if want := sent; n > MaxRelayOrigins {
-			if got != nil {
-				t.Errorf("%d notices: kept %d, want none", n, len(got))
+		if n > MaxRelayOrigins {
+			if got.Sent != nil || got.Err == nil || got.Err.Error() != "edgeproto: the ready holds more than 16 notices" {
+				t.Errorf("%d notices: %+v, want none and the limit as the error", n, got)
 			}
-		} else if !slices.Equal(got, want) {
-			t.Errorf("%d notices: kept %d, want all", n, len(got))
+		} else if !slices.Equal(got.Sent, sent) || got.Err != nil {
+			t.Errorf("%d notices: %+v, want all", n, got)
+		}
+	}
+}
+
+// TestNoticesPastTheCapAreNotDecoded checks that no entry past
+// MaxRelayOrigins is decoded: one that is not a notice there still reads
+// as a list over the limit.
+func TestNoticesPastTheCapAreNotDecoded(t *testing.T) {
+	entry := `{"state":"retiring","origin":"https://edge.example","replacement":"https://edge2.example"}`
+	full := strings.Repeat(entry+",", MaxRelayOrigins)
+	for _, last := range []string{`{"state":5}`, `7`, `"retiring"`} {
+		got := readyWithNotices(t, `"notices":[`+full+last+`]`).Notices
+		if got.Sent != nil || got.Err == nil || got.Err.Error() != "edgeproto: the ready holds more than 16 notices" {
+			t.Errorf("%d entries, then %s: %+v, want the limit as the error", MaxRelayOrigins, last, got)
+		}
+	}
+}
+
+// TestUnreadableNoticesNeverReadAsAList checks that a notices member that
+// is not an array, comes more than once under any spelling, or has an
+// entry that is not a notice object decodes with an error and no
+// entries, never as an empty list, while a ready without the member, or
+// with an empty array, holds an empty list without an error.
+func TestUnreadableNoticesNeverReadAsAList(t *testing.T) {
+	entry := `{"state":"retired","origin":"https://edge.example","replacement":"https://edge2.example"}`
+	for _, members := range []string{
+		`"notices":5`, `"notices":null`, `"notices":{}`, `"notices":"[]"`,
+		`"notices":[` + entry + `],"notices":[]`, `"notices":[],"notices":[` + entry + `]`,
+		`"notices":5,"notices":[` + entry + `]`, `"notices":[` + entry + `],"notices":5`,
+		`"notices":[],"notices":[]`, `"notices":[],"Notices":[]`, `"NOTICES":[` + entry + `],"notices":[]`,
+		`"notices":[{"state":5}]`, `"notices":[` + entry + `,7]`, `"notices":[null]`, `"notices":["retired"]`,
+		`"notices":[{"state":"retired","origin":["https://edge.example"]}]`,
+	} {
+		if got := readyWithNotices(t, members).Notices; got.Sent != nil || got.Err == nil {
+			t.Errorf("%s decodes as %+v, want an error and no entries", members, got)
+		}
+	}
+	for _, members := range []string{``, `"notices":[]`} {
+		if got := readyWithNotices(t, members).Notices; len(got.Sent) != 0 || got.Err != nil {
+			t.Errorf("%q decodes as %+v, want an empty list", members, got)
 		}
 	}
 }
@@ -289,28 +353,35 @@ func TestParseRetiring(t *testing.T) {
 	}
 }
 
-// TestNoticesDecodingStopsAtTheCap checks that decoding a list far past
-// the cap allocates no more than decoding one just past it: the entries
-// after the cap are never built.
+// TestNoticesDecodingStopsAtTheCap checks that decoding a ready whose
+// list is far past the cap allocates no more than decoding one just past
+// it: the entries after the cap are never built.
 func TestNoticesDecodingStopsAtTheCap(t *testing.T) {
-	list := func(n int) []byte {
+	const many = 10000
+	ready := func(n int) []byte {
 		var entries []string
 		for i := range n {
 			entries = append(entries, fmt.Sprintf(`{"state":"retiring","origin":"https://old%d.example","replacement":"https://edge2.example"}`, i))
 		}
-		return []byte("[" + strings.Join(entries, ",") + "]")
+		return []byte(`{"type":"ready","server_id":"` + noticeServer + `","state":"claimed","edge_key":"zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw=",` +
+			`"notices":[` + strings.Join(entries, ",") + `]}`)
 	}
-	short, long := list(MaxRelayOrigins+1), list(20000)
+	short, long := ready(MaxRelayOrigins+1), ready(many)
+	if len(long) > MaxControlMessageSize {
+		t.Fatalf("the long ready is %d bytes, over the limit", len(long))
+	}
 	allocs := func(data []byte) float64 {
 		return testing.AllocsPerRun(20, func() {
-			var n Notices
-			_ = n.UnmarshalJSON(data)
-			if n != nil {
+			m, err := DecodeControl(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := m.(Ready).Notices; n.Sent != nil || n.Err == nil {
 				t.Fatal("a list past the cap was kept")
 			}
 		})
 	}
 	if s, l := allocs(short), allocs(long); l > s+8 {
-		t.Errorf("decoding %d notices allocates %.0f times, %d notices %.0f times: want the same bound", 20000, l, MaxRelayOrigins+1, s)
+		t.Errorf("decoding a ready with %d notices allocates %.0f times, with %d notices %.0f times: want the same bound", many, l, MaxRelayOrigins+1, s)
 	}
 }
