@@ -1,0 +1,69 @@
+== commit under test: aa9ed8996 ==
+$ dist/aether version
+aether aa9ed8996 (aa9ed8996)
+== server A: verify-cloudfield launch ==
+run       /tmp/cfv-7rchGo
+evidence  /tmp/cloudfield-verify-evidence-1000/cfv-7rchGo
+building the mock agent (go build ./internal/acphost/acpmock/agent)
+starting the stack as root (sudo -n); log: /tmp/cfv-7rchGo/stack.log
+server    127.0.0.1:22000 (pid 15322, data /tmp/cfv-7rchGo/data)
+gateway   127.0.0.1:22001 (pid 15365); its tokened URL stays in /tmp/cfv-7rchGo/state.json
+member    alice mem-r6grkhwp6a
+workspace project ws-0gvcgzzpy9, clone /tmp/cfv-7rchGo/repos/project
+agent     mock (the acpmock agent, Enhanced mode)
+next: /tmp/lead/wt1766/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-7rchGo
+$ /tmp/lead/wt1766/.agents/skills/verify-cloudfield/control-cloudfield doctor /tmp/cfv-7rchGo
+ok   supervisor pid 15305 runs cfv.ts stack /tmp/cfv-7rchGo
+ok   server pid 15322 serves 127.0.0.1:22000 from /tmp/cfv-7rchGo/data
+ok   gateway pid 15365 serves 127.0.0.1:22001
+ok   server and gateway are on loopback and the dashboard URL names the gateway 127.0.0.1:22001
+ok   dist/aether is built from aa9ed8996; checkout HEAD aa9ed8996316; launched at aa9ed8996316
+ok   gateway is linked to 127.0.0.1:22000, this run's server is 127.0.0.1:22000
+ok   gateway answers this run's token; it serves the dashboard of aa9ed8996 (aa9ed8996)
+ok   signed in as alice mem-r6grkhwp6a (super_admin) on server aa9ed8996 in 6 ms
+ok   workspace project ws-0gvcgzzpy9 exists
+ok   agent mock is installed
+ok   docker info answers on unix:///var/run/docker.sock (sessions need it)
+note load average 12.01 on 8 CPUs, server.info took 6 ms: pages can show `Not connected` or `Loading session details…` for a minute; wait until `uptime` drops below 8, then run doctor again
+worth driving
+== plant: A's standard tag and A's egress session (stand-ins) ==
+$ docker tag busybox:1.36 ghcr.io/3xdevops/aether-standard:cfv1484-a
+$ docker network create --driver bridge --internal -o com.docker.network.bridge.enable_icc=false aether-egress
+933ffe9bf5fcdb3899ed3740a130b6e6e38e1fd928fe4473b8bf4cae9acbc89b
+$ docker run -d --name cfv1484-a-session --network aether-egress --label aether.creation-key=run-of-server-a busybox:1.36 sleep 600
+3b0ced86bbc97fab4aafae60ba67d1c40c773340cca763d5df7d8f0818c3e358
+egress gateway: 172.18.0.1
+== before B starts ==
+$ docker image ls ghcr.io/3xdevops/aether-standard
+WARNING: This output is designed for human readability. For machine-readable output, please use --format.
+IMAGE                                        ID             DISK USAGE   CONTENT SIZE   EXTRA
+ghcr.io/3xdevops/aether-standard:cfv1484-a   73aaf090f3d8       6.76MB         2.21MB   U    
+$ ss -ltn sport = :3128
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+== server B: aether-server serve on the same daemon ==
+B pid 15682 listens on 127.0.0.1:34327
+== after B's startup sweep and egress resume ==
+$ docker image ls ghcr.io/3xdevops/aether-standard
+WARNING: This output is designed for human readability. For machine-readable output, please use --format.
+IMAGE                                        ID             DISK USAGE   CONTENT SIZE   EXTRA
+ghcr.io/3xdevops/aether-standard:cfv1484-a   73aaf090f3d8       6.76MB         2.21MB   U    
+$ ss -ltnp sport = :3128
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+-- B's log lines about images or egress --
+-- B still running: yes --
+-- B's default-images record (branch only) --
+$ sh -c ls -l /tmp/cfv1484b-ZCe5Qd/data/scheduler/ 2>&1; cat /tmp/cfv1484b-ZCe5Qd/data/scheduler/default-images 2>&1; echo '(end of record)'
+total 4
+drwx------ 2 ubuntu ubuntu 4096 Dec  4 09:33 browser
+-rw------- 1 ubuntu ubuntu    0 Dec  4 09:33 default-images
+(end of record)
+-- last lines of B's log --
+aether-server aa9ed8996 (aa9ed8996) serving SSH on 127.0.0.1:34327 (data dir /tmp/cfv1484b-ZCe5Qd/data)
+== cleanup of server A ==
+$ /tmp/lead/wt1766/.agents/skills/verify-cloudfield/control-cloudfield cleanup /tmp/cfv-7rchGo
+stopping the stack (pid 15305); it stops the gateway, the server and their containers
+removed /tmp/cfv-7rchGo
+no root-owned file in /tmp/lead/wt1766
+evidence kept in /tmp/cloudfield-verify-evidence-1000/cfv-7rchGo:
+  server.log
+  stack.log
