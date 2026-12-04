@@ -48,10 +48,25 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	// The tree of a HEAD the store already holds, such as one the VM
 	// published, is a have, so the VM sends only what the staged tree adds to
 	// it: for a tree it sends, pack-objects leaves out what a have tree
-	// reaches, not what a have commit's tree does.
-	haves := []string{meta.Base, e.lastSnapshotTree(run)}
-	if out, _, treeErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", head+"^{tree}"); treeErr == nil {
-		haves = append(haves, strings.TrimSpace(out))
+	// reaches, not what a have commit's tree does. So are the HEAD the VM
+	// last staged and its tree, for a HEAD that moved on from it and has not
+	// reached the store.
+	staged, _, err := publishRefs(run, meta)
+	if err != nil {
+		return "", err
+	}
+	last, err := e.refTip(ctx, store, staged)
+	if err != nil {
+		return "", err
+	}
+	haves := []string{meta.Base, e.lastSnapshotTree(run), last}
+	for _, commit := range []string{head, last} {
+		if commit == "" {
+			continue
+		}
+		if out, _, treeErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", commit+"^{tree}"); treeErr == nil {
+			haves = append(haves, strings.TrimSpace(out))
+		}
 	}
 	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, haves, limit); err != nil {
 		if limit < bound && errors.Is(err, errPackTooLarge) {

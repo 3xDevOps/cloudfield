@@ -710,3 +710,24 @@ func TestAStoppedVMDoesNotPublishAStagedHeadItReplaced(t *testing.T) {
 		t.Fatalf("%s = %s, want it left at %s", p.branch, got, p.base)
 	}
 }
+
+// The final commit of a VM whose HEAD moved past what it published, and
+// never reached the server, is not charged for the published commits: a
+// one-line change commits under a bound they are over.
+func TestAVMFinalCommitIsNotChargedForWhatItPublished(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	big := commitRandomIn(t, p.checkout, "big.bin", 100_000)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != big {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, big)
+	}
+	runGit(t, p.checkout, "rm", "--quiet", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "drop big")
+	runGit(t, p.repo, "config", "receive.maxInputSize", "20000")
+	if err := os.WriteFile(filepath.Join(p.checkout, "note.txt"), []byte("one line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.host.CommitAll(ctx, testRun, "note", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil); err != nil {
+		t.Fatalf("CommitAll of a one-line change = %v, want it committed", err)
+	}
+}
