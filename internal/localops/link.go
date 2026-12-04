@@ -256,7 +256,8 @@ func gitSSHCommand(repo string, stdout io.Writer) error {
 }
 
 // aetherEdgeSSH reports whether command is exactly what EdgeSSHCommand
-// returns for some binary named aether.
+// returns for some binary named aether, or by an absolute path named
+// cloudfield. A bare or relative cloudfield is the user's own command.
 func aetherEdgeSSH(command string) bool {
 	exe, ok := strings.CutSuffix(command, " edge-ssh")
 	if !ok {
@@ -265,6 +266,14 @@ func aetherEdgeSSH(command string) bool {
 	if len(exe) >= 2 && strings.HasPrefix(exe, "'") && strings.HasSuffix(exe, "'") {
 		exe = strings.ReplaceAll(exe[1:len(exe)-1], `'\''`, "'")
 	}
-	name := filepath.Base(exe)
-	return (name == "aether" || name == "aether.exe") && shellquote.Quote(exe)+" edge-ssh" == command
+	if shellquote.Quote(exe)+" edge-ssh" != command {
+		return false
+	}
+	switch filepath.Base(exe) {
+	case "aether", "aether.exe":
+		return true
+	case "cloudfield", "cloudfield.exe":
+		return filepath.IsAbs(exe)
+	}
+	return false
 }

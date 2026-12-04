@@ -25,11 +25,13 @@ import (
 const (
 	sendBurst  = 5
 	sendRefill = 5 * time.Second
-
-	// Evidence capture may perform bounded Git and transcript I/O. Keep the
-	// request finite even when the connection remains open.
-	reportCaptureTimeout = 2 * time.Minute
 )
+
+// Evidence capture may perform bounded Git and transcript I/O. Keep the
+// request finite even when the connection remains open.
+var reportCaptureTimeout = 2 * time.Minute
+
+var errReportCaptureTimeout = errors.New("evidence capture time limit")
 
 const (
 	inboxBurst  = 10
@@ -710,14 +712,19 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			return protocol.CoordReportResult{}, internalError(method, loadErr)
 		}
 	} else {
-		captureCtx, cancel := context.WithTimeout(ctx, reportCaptureTimeout)
+		captureCtx, cancel := context.WithTimeoutCause(ctx, reportCaptureTimeout, errReportCaptureTimeout)
 		packet, err = s.cfg.Evidence.Capture(captureCtx, evidence.Request{
 			RunID: run, Origin: store.EvidenceOrigin{Kind: store.EvidenceOriginRun, ID: string(run)},
 			PublicationOwner: store.EvidencePublicationOwnerCoordReport,
 			Trigger:          store.EvidenceReport, Objective: self.Task, IdempotencyKey: report.IdempotencyKey,
 			NextAction: report.NextAction, Provenance: "coord.report",
 		})
+		timedOut := errors.Is(context.Cause(captureCtx), errReportCaptureTimeout)
 		cancel()
+		if err != nil && timedOut {
+			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf(
+				"capture evidence: ran out of time (the limit is %s); the work is not lost, report again: %w", reportCaptureTimeout, err))
+		}
 		if err != nil {
 			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("capture evidence: %w", err))
 		}

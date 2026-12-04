@@ -73,7 +73,7 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 
 // kvmEnhancedSession launches an Enhanced session of the mock agent in a
 // real VM, as the server runs one, and returns once its task's turn ended.
-func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
+func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
 	t.Helper()
 	agent := filepath.Join(t.TempDir(), "acp-mock")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
@@ -87,6 +87,9 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 		// sessions is, with the mock as its adapter.
 		cfg.Harnesses = map[string]HarnessSpec{
 			"claude": {ACPArgs: []string{"sh", "-c", `ACP_MOCK_BALLAST_MIB=` + strconv.Itoa(kvmAgentMiB) + ` exec "$HOME/.local/bin/acp-mock"`}},
+		}
+		for _, m := range mutate {
+			m(cfg)
 		}
 	})
 	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)

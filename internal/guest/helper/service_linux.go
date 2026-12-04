@@ -27,9 +27,11 @@ type service struct {
 	cgroup    *sessionCgroup
 	bootID    string
 	bootError string
-	powerOff  func() error
-	setClock  func(time.Time) error
-	reclaim   func()
+	// mounts are the configured mounts Boot checks before the session runs.
+	mounts   []guest.Mount
+	powerOff func() error
+	setClock func(time.Time) error
+	reclaim  func()
 	// freeFrames lists the page frames the kernel holds free.
 	freeFrames func() ([]byte, error)
 	freezer    *freezer

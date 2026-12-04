@@ -34,6 +34,12 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 	if err != nil {
 		return protocol.MemberExportResult{}, err
 	}
+	if p.AgentFiles || p.AgentMemory {
+		if deniedErr := s.agentFilesAllowed(method, actor); deniedErr != nil {
+			return protocol.MemberExportResult{}, deniedErr
+		}
+		include[portable.SectionFiles] = true
+	}
 	reached, err := s.reachableWorkspaces(ctx, actor)
 	if err != nil {
 		return protocol.MemberExportResult{}, err
@@ -79,6 +85,14 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			})
 		}
 	}
+	if include[portable.SectionFiles] {
+		if filesErr := s.exportAgentFiles(ctx, member, f, p.AgentFiles, p.AgentMemory); filesErr != nil {
+			return protocol.MemberExportResult{}, filesErr
+		}
+	}
+	if p.AgentMemory {
+		f.NeverIncluded = portable.NeverIncludedWithAgentMemory
+	}
 	b, err := f.Encode()
 	if tooLarge := (*portable.TooLargeError)(nil); errors.As(err, &tooLarge) {
 		return protocol.MemberExportResult{}, &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": " + err.Error()}
@@ -93,11 +107,18 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			out.Sections = append(out.Sections, section)
 		}
 	}
+	if include[portable.SectionFiles] {
+		out.Sections = append(out.Sections, portable.SectionFiles)
+	}
 	inWorkspace := map[string]bool{}
 	for _, n := range f.Notes {
 		inWorkspace[n.Workspace] = true
 	}
 	out.NoteWorkspaces = len(inWorkspace)
+	for _, a := range f.Files {
+		slot, _ := portable.SlotOf(a.Agent, a.Path)
+		out.Files = append(out.Files, protocol.MemberExportFile{Label: portable.Label(a.Agent, a.Path), Size: len(a.Content()), Memory: slot.Memory})
+	}
 	if !p.DryRun {
 		sum := sha256.Sum256(b)
 		out.Content, out.SHA256 = b, hex.EncodeToString(sum[:])

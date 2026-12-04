@@ -189,6 +189,7 @@ describe('Claude Code login methods', () => {
 
     await api.agentLoginList('claude')
     await api.agentLoginAdd('claude', 'work')
+    await api.agentLoginAdd('claude', 'work', { shared: false, replace: 'lgn-old00000001' })
     await api.agentLoginResult('claude', 'lgn-new00000001')
     await api.agentLoginCancel('claude', 'lgn-new00000001')
     await api.agentLoginRename('claude', 'lgn-new00000001', 'office')
@@ -200,6 +201,7 @@ describe('Claude Code login methods', () => {
     expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
       ['/api/v1/agent.login.list', { agent: 'claude' }],
       ['/api/v1/agent.login.add', { agent: 'claude', name: 'work' }],
+      ['/api/v1/agent.login.add', { agent: 'claude', name: 'work', shared: false, replace: 'lgn-old00000001' }],
       ['/api/v1/agent.login.result', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.cancel', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.rename', { agent: 'claude', login_id: 'lgn-new00000001', name: 'office' }],

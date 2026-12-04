@@ -19,11 +19,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type Network interface {
 	EgressGateway(ctx context.Context, create bool) (netip.Addr, error)
 	EgressCreationKey(ctx context.Context, ip netip.Addr) (string, error)
+}
+
+// SharedNetwork is an egress network other servers' containers may be on
+// too: a Docker daemon's. It lists the creation keys of every container on it.
+type SharedNetwork interface {
+	Network
+	EgressCreationKeys(ctx context.Context) ([]string, error)
 }
 
 type Store interface {
@@ -68,11 +76,14 @@ type addrsKey struct{}
 // running runs at once.
 type Proxy struct {
 	network   Network
+	shared    SharedNetwork
 	store     Store
 	bus       Publisher
 	forwarder *httputil.ReverseProxy
 	lookup    func(ctx context.Context, host string) (resolved, reachable []netip.Addr, err error)
 	recheck   time.Duration
+	// port is Port; tests listen on an ephemeral one instead.
+	port uint16
 
 	mu       sync.Mutex
 	server   *http.Server
@@ -88,6 +99,7 @@ func New(network Network, store Store, bus Publisher) *Proxy {
 		bus:      bus,
 		lookup:   lookup,
 		recheck:  recheckInterval,
+		port:     Port,
 		reported: map[domain.RunID]map[string]bool{},
 	}
 	p.forwarder = &httputil.ReverseProxy{
@@ -115,6 +127,15 @@ func (p *Proxy) Prepare(ctx context.Context) (map[string]string, error) {
 	return Env(addr), nil
 }
 
+// NewShared is New for a SharedNetwork: Resume binds only when one of the
+// network's containers is a run in store, so a server with none leaves the
+// address to the server whose runs need it.
+func NewShared(network SharedNetwork, store Store, bus Publisher) *Proxy {
+	p := New(network, store, bus)
+	p.shared = network
+	return p
+}
+
 // Resume serves the runs that kept their containers across a server restart.
 // Without an egress network there are none.
 func (p *Proxy) Resume(ctx context.Context) error {
@@ -125,12 +146,31 @@ func (p *Proxy) Resume(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if p.shared != nil {
+		var keys []string
+		if keys, err = p.shared.EgressCreationKeys(ctx); err != nil {
+			return err
+		}
+		own := false
+		for _, key := range keys {
+			if _, err = p.store.GetRun(ctx, domain.RunID(key)); err == nil {
+				own = true
+				break
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("look up session %s: %w", key, err)
+			}
+		}
+		if !own {
+			return nil
+		}
+	}
 	_, err = p.listen(gateway)
 	return err
 }
 
 func (p *Proxy) listen(gateway netip.Addr) (netip.AddrPort, error) {
-	addr := netip.AddrPortFrom(gateway, Port)
+	addr := netip.AddrPortFrom(gateway, p.port)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.server != nil && p.addr == addr {

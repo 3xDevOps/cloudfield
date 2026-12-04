@@ -475,6 +475,14 @@ func testExitDuringFailedMove(t *testing.T, probeFails bool) {
 		t.Fatal(err)
 	}
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].pendingInputs = []domain.RunInputRequest{{ID: "permission-1", SessionID: "session-1", Kind: "permission"}}
+	e.sched.mu.Unlock()
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
 	mu.Lock()
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 	waitFor(t, "the move's claim", func() bool {
@@ -498,10 +506,29 @@ func testExitDuringFailedMove(t *testing.T, probeFails bool) {
 		if got, err := e.db.GetRun(t.Context(), run.ID); err != nil || got.Status.Terminal() {
 			t.Fatalf("run = %+v, %v; want it live until the runtime answers", got, err)
 		}
+		// The container exited: nobody can answer its request.
+		if _, held := e.sched.InputState(run.ID); !held {
+			t.Fatal("the exited container's request is not held while the runtime cannot be read")
+		}
 		e.rt.setWaitError(nil)
 	}
 	if got := e.waitStoreStatus(t, run.ID, domain.RunFailed); !strings.HasPrefix(got.Reason, exitedFailedReasonPrefix) {
 		t.Fatalf("reason %q, want the exit", got.Reason)
+	}
+	// The final status clears the request; nothing announced it before.
+	for {
+		select {
+		case ev := <-sub.Events():
+			p, ok := ev.Payload.(events.RunInputPayload)
+			if ok && len(p.PendingInputs) != 0 {
+				t.Fatalf("published %+v: the exited container's request was announced again", p.PendingInputs)
+			}
+			if ok {
+				return
+			}
+		case <-time.After(waitTimeout):
+			t.Fatal("the final status did not clear the request")
+		}
 	}
 }
 
