@@ -113,6 +113,26 @@ exits on a kernel whose KVM lacks `KVM_CAP_USER_MEMORY2`, which 6.8 added.
 `uname -r` prints the version. Ubuntu 24.04 ships 6.8; the 6.1 Debian 12
 ships is too old.
 
+Every start of a server with `session-runtime vm` writes two of the host's
+huge page settings and logs each one it changes, so the host backs a booting
+guest's memory with 2 MiB pages
+([vm-guest.md](vm-guest.md#memory-the-guest-returns)):
+
+```sh
+cat /sys/kernel/mm/transparent_hugepage/shmem_enabled               # never becomes advise
+cat /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none    # becomes 0
+```
+
+Under `advise` only shared memory that asks for huge pages gets them, as
+Cloud Hypervisor asks for a guest's. With `max_ptes_none` at 0 the kernel
+merges 4 KiB pages into a huge page only where all 512 are in use, for
+every process on the host, so it does not refill memory a guest returned.
+Any other value of `shmem_enabled` is left as it is. To keep guest memory on
+4 KiB pages write `deny` there before the server starts, after each boot of
+the host: the server then writes neither file. `deny` is the kernel's
+emergency setting and also turns huge pages off on every tmpfs mount of the
+host. Both settings last until the host reboots.
+
 On a cloud VM, a session that has just woken from sleep runs slower until
 it has used its memory again: the guest reads each page from its saved
 memory file on first use
