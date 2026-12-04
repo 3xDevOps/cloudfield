@@ -238,13 +238,39 @@ func TestSignInAgainRefusesAnotherKindOrAccount(t *testing.T) {
 		{"no account", e.saving(t, "", "", false),
 			`this sign-in is an account Claude Code recorded no email or organisation of, not ada@work.example.test in organisation Test Org, the account your login "work" holds`},
 	} {
-		e.console = tc.name == "console"
 		id, _, err := e.replace(t, work.ID, tc.save)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: %v; want %q", tc.name, err, tc.want)
 		}
 		e.wantUntouched(t, work.ID, before)
 		e.wantGone(t, id)
+	}
+}
+
+// Signing a login in again runs the sign-in of the kind it recorded: a
+// Console login runs the Console sign-in though the client, older than
+// console, asked for none, and a Console sign-in asked for a subscription
+// login is refused before anything runs.
+func TestSignInAgainRunsTheKindTheLoginRecorded(t *testing.T) {
+	e := newSignInEnv(t)
+	e.console = true
+	_, api, err := e.signIn(t, "api", e.saving(t, "ada@api.example.test", "org-api", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", api.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runSignIn(t, id, e.saving(t, "ada@api.example.test", "org-api", true)); err != nil {
+		t.Fatalf("signing the Console login in again without console: %v; want the Console sign-in run and kept", err)
+	}
+
+	e.console = false
+	work := e.addWork(t, false)
+	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, true, nil); !errors.Is(err, ErrNoConsoleSignIn) ||
+		err.Error() != `no Anthropic Console sign-in: your login "work" is a subscription login, so it signs in again with a subscription; add an Anthropic Console login as a new login` {
+		t.Fatalf("a Console sign-in again of a subscription login = %v; want it refused", err)
 	}
 }
 

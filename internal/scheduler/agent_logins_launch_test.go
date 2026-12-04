@@ -781,6 +781,20 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 	}
 }
 
+// The CLI step that adds a signed-out login again carries --console for a
+// Console login, so it adds the login back as the kind it was.
+func TestReaddStepsAddAConsoleLoginBackAsConsole(t *testing.T) {
+	e := newLoginShareEnv(t)
+	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	api := e.addLogin(t, e.member.ID, "lgn-api0000000", "api", "")
+	if got := e.sched.readdSteps(work, "claude", "work"); !strings.HasSuffix(got, "then cloudfield agent login claude --as work") {
+		t.Fatalf("readdSteps of a subscription login = %q; want it to end with --as work", got)
+	}
+	if got := e.sched.readdSteps(api, "claude", "api"); !strings.HasSuffix(got, "then cloudfield agent login claude --as api --console") {
+		t.Fatalf("readdSteps of a Console login = %q; want it to end with --as api --console", got)
+	}
+}
+
 // An agent's refusal for want of a sign-in in a session on an added login
 // is remembered for that login, not the default one, and a turn that works
 // there forgets it. Its advice names the login and how to sign it in again.

@@ -7461,7 +7461,9 @@ scrolls; wider, it is 576px, and 768px on the Sign in step. A
 that added nothing crosses out the last step and names it "Not added".
 
 When `agent.list` gives the agent a `console_login_command` (Claude Code on a
-current server), every path asks **Sign in with** before anything runs:
+current server), every path but one asks **Sign in with** before anything
+runs; **Sign in again** of an added login of known kind runs that kind
+(below):
 `SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
 two options, "Claude subscription" ("Pro, Max, Ultra, Team or Enterprise,
 signed in at claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
@@ -7472,7 +7474,7 @@ Code may ask next (`ConsoleDetail`), starting "If Claude Code asks how to
 sign in": "Sign in with your Console account" creates no API key, and a
 sign-in that saves one adds nothing for an added login, replaces nothing
 when it signs an added login in again, and for the default login keeps it in
-Claude Code's configuration, billed per use and unusable by a share. The
+Claude Code's configuration, billed per use. The
 default login's dialog shows "Reading your logins…" with **Start sign-in**
 disabled until `agent.login.list` answers, then starts at "Anthropic Console"
 when the default login's `kind` is `console` or `api_key`, else at "Claude

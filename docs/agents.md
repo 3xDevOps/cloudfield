@@ -356,7 +356,8 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   the text tells its owner where to sign in.
 
 For Claude Code, the dialog first asks which account to sign in to, before
-anything runs ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
+anything runs, except when it signs an added login of known kind in again,
+which runs that kind ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 
 The sign-in step shows the agent's terminal: the dialog types the agent's own
 sign-in command, such as `claude auth login`, into it. For a sign-in link on a
@@ -417,9 +418,11 @@ used by a session on your account that a teammate starts
 ([harnesses.md](harnesses.md#claude-code)). For the default login, **Sign
 in with** starts at **Anthropic Console** when that login is of kind
 `console` or `api_key`, else at **Claude subscription**. **Sign in again** of
-an added login offers no choice: it signs in as the login's own kind, since
-the server refuses a sign-in of another kind, and says so; to use the other
-kind, add a new login. The dialog offers it,
+an added login of kind `subscription` or `console` offers no choice: the
+server runs the sign-in of the kind the login recorded, whatever the client
+sends, and refuses `console` for a subscription login, so the dialog says
+which kind it runs; to use the other kind, add a new login. One of unknown
+kind offers **Sign in with**, and the server runs what it sends. The dialog offers it,
 and the CLI takes `--console`, only when `agent.list` gives the agent a
 `console_login_command`: an older server lists none, and would ignore a
 `console` it does not know and run `claude auth login`. `--console` without
@@ -428,8 +431,9 @@ gives no console_login_command): only Claude Code has one, and a server older
 than this CLI lists none; an admin updates it with cloudfield server update`.
 `--attach` with `--console` is refused, because the sign-in it returns to
 already runs the command it started with; on a terminal it names that
-command when `agent.login.list` lists the sign-in. On a terminal, a Claude Code
-sign-in without `--console` first prints `claude auth login signs in with a
+command when `agent.login.list` lists the sign-in. A Claude Code sign-in run
+on a terminal, without `--console` and without `--attach`, on a server whose
+`agent.list` gives a `console_login_command`, first prints `claude auth login signs in with a
 Claude subscription; add --console to sign in with an Anthropic Console
 account (API usage billing) instead`.
 
@@ -596,8 +600,12 @@ Anthropic Console login what an API key leads to (nothing is replaced); then
 know offers **Sign in with** instead. On a server whose `agent.list` gives no
 `console_login_command`, an Anthropic Console login is not signed in again:
 the dialog says the server must be updated, and offers **Close**. It runs
-`agent.login.add` with `replace` set to the login's id, and `console` for an
-Anthropic Console sign-in, and, when it succeeds, keeps the
+`agent.login.add` with `replace` set to the login's id; the server runs the
+sign-in of the kind the login recorded, `console` deciding only for a login
+of unknown kind, and refuses `console` for a subscription login with
+`no Anthropic Console sign-in: your login "work" is a subscription login, so
+it signs in again with a subscription; add an Anthropic Console login as a
+new login`. When it succeeds, it keeps the
 login's id, name, place in your order and both switches as they are when it
 ends, so a rename or switch you change meanwhile stays. The CLI has no such
 command: `cloudfield agent logins remove <name>`, then `cloudfield agent

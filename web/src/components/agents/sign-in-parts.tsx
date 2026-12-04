@@ -187,7 +187,7 @@ export function ConsoleDetail({ id, use }: { id: string; use: ConsoleUse }) {
         ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, adds nothing: Cloudfield does not keep an added login holding an API key.</>
         : use === 'again'
           ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, replaces nothing: this login stays as it was.</>
-          : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.</>}
+          : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request.</>}
     </p>
   )
 }

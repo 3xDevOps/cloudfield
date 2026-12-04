@@ -185,9 +185,6 @@ func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberI
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
-	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
-		return "", err
-	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
 	if err != nil {
 		return "", err
@@ -196,7 +193,33 @@ func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberI
 	if i < 0 {
 		return "", fmt.Errorf("%w: you have no login %q", store.ErrNotFound, replaces)
 	}
+	if console, err = s.replaceConsole(member, agent, logins[i], console); err != nil {
+		return "", err
+	}
+	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
+		return "", err
+	}
 	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: logins[i].Name, replaces: replaces, console: console, added: replaced})
+}
+
+// replaceConsole is whether signing login in again runs the Console
+// sign-in: the kind login recorded decides, since a client that predates
+// console sends none, and asked is used only when the kind is unknown. A
+// Console sign-in asked for a subscription login is refused.
+func (s *Scheduler) replaceConsole(member domain.MemberID, agent string, login domain.AgentLogin, asked bool) (bool, error) {
+	recorded, err := s.cfg.Logins.Identity(member, agent, login.ID)
+	if err != nil {
+		return asked, nil
+	}
+	switch recorded.Kind {
+	case memberhome.LoginConsole:
+		return true, nil
+	case memberhome.LoginSubscription:
+		if asked {
+			return false, fmt.Errorf("%w: your login %q is a subscription login, so it signs in again with a subscription; add an Anthropic Console login as a new login", ErrNoConsoleSignIn, login.Name)
+		}
+	}
+	return asked, nil
 }
 
 func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) {

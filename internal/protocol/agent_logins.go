@@ -61,8 +61,10 @@ type AgentLoginParams struct {
 // again instead: Name and Shared are ignored, and on success the sign-in's
 // files replace the login's, which keeps its id, name, place and switches.
 // Console runs the agent's Anthropic Console sign-in
-// (AgentInfo.ConsoleLoginCommand) instead of its subscription one, for a
-// new login and for Replace alike.
+// (AgentInfo.ConsoleLoginCommand) instead of its subscription one for a new
+// login. For Replace the kind the login recorded decides: a Console login
+// runs the Console sign-in without Console, Console on a subscription login
+// is refused, and Console is used only for a login of unknown kind.
 type AgentLoginAddParams struct {
 	Agent   string `json:"agent"`
 	Name    string `json:"name"`

@@ -627,7 +627,7 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     expect(tabSockets()).toHaveLength(0)
     await user.click(within(dialog).getByRole('radio', { name: 'Anthropic Console' }))
     expect(within(dialog).getByText('claude auth login --console', { selector: 'span' })).toBeDefined()
-    expect(consoleDetail(dialog)).toBe("If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, keeps that key as your default login, in Claude Code's configuration in your home. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.")
+    expect(consoleDetail(dialog)).toBe("If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, keeps that key as your default login, in Claude Code's configuration in your home. Either way the API bills each request.")
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     accept(tabSockets()[0]!)
