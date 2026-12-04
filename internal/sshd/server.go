@@ -215,6 +215,11 @@ type Server struct {
 	// concurrent demotions must not both observe two admins and leave the
 	// deployment with none.
 	registerMu sync.Mutex
+	// sealing holds a token while a sign-ins file is encrypted, which takes
+	// about 256 MiB, so the server encrypts one at a time.
+	sealing chan struct{}
+	// sealWaiting counts the exports waiting for sealing.
+	sealWaiting atomic.Int32
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
 	// account checks through the durable scheduler admission boundary, while
@@ -347,6 +352,7 @@ func New(cfg Config) (*Server, error) {
 		hostKey:          signer,
 		handshakes:       make(chan struct{}, cfg.maxHandshakes),
 		edgeHandshakes:   make(chan struct{}, cfg.maxHandshakes),
+		sealing:          make(chan struct{}, 1),
 		directoryChanged: make(chan struct{}, 1),
 		conns:            make(map[net.Conn]struct{}),
 		connIdentities:   make(map[net.Conn]connIdentity),

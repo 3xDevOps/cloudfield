@@ -1815,7 +1815,9 @@ What you leave out is recreated on start, with these effects:
 > and signing keys, the mirror deploy keys, the workspace secrets, the Slack
 > tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
-> ([security.md](security.md#github-credentials-and-signing-keys)).
+> ([security.md](security.md#github-credentials-and-signing-keys)). To move one
+> member's sign-ins instead, they run `cloudfield export --logins`
+> ([privacy.md](privacy.md#sign-ins)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
 Keep the path short: one too deep for Unix sockets under `coord/` (over 107

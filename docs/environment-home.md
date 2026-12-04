@@ -318,6 +318,8 @@ to upload. Deleting, moving and replacing ask first, and there is no trash.
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,
   `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`, `~/.git-credentials`,
   `~/.netrc`, `*.pem` and `.env*`. You can delete or upload over one.
+  Only `cloudfield export --logins` carries named fields of some of them off
+  the server, encrypted ([privacy.md](privacy.md#sign-ins)).
 - Text files up to 64 MiB open in the editor. Binary and larger files are
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
   or stale save keeps your draft, and **Reload from server** discards it.

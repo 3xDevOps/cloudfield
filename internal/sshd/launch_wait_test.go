@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -936,5 +937,33 @@ func TestALaunchRefusedForAServerUpdateWaitsOrSaysSo(t *testing.T) {
 	}
 	if _, perr = e.launch(e.member.ID, protocol.RunLaunchParams{Task: "no wait"}); perr == nil || perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "restarting for an update") {
 		t.Fatalf("a launch that does not ask to wait = %v, want unavailable and the restart for an update", perr)
+	}
+}
+
+// A waiting launch whose device was revoked, or whose member was removed,
+// is refused at once, not counted as a check that could not be made.
+func TestLaunchIdentityRefusesARevokedDeviceAtOnce(t *testing.T) {
+	e := newWaitEnv(t)
+	ctx := t.Context()
+	ids := identities(t, e.testEnv)
+	identity := &domain.Identity{Member: e.member.ID, Provider: "github", Subject: "sub-test", Login: "login-test"}
+	if err := ids.BindIdentity(ctx, identity); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: e.member.ID, Provider: "github", Subject: identity.Subject, Login: identity.Login,
+		Credential: edgeproto.DeviceKeyLine(newSigner(t).PublicKey()), Label: "test", Status: domain.DeviceApproved}
+	if err := ids.RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	if err := ids.RevokeDevice(ctx, dev.ID, domain.DeviceApproved); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]*domain.LaunchIntent{
+		"a revoked device": {MemberID: e.member.ID, Device: dev.ID},
+		"a removed member": {MemberID: "mem-gone-test", Device: dev.ID},
+	} {
+		if _, err := e.srv.launchIdentity(ctx, in, time.Now()); err == nil || errors.Is(err, errUnverified) {
+			t.Errorf("a launch from %s = %v, want refused at once", name, err)
+		}
 	}
 }

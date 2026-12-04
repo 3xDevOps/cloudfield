@@ -222,6 +222,9 @@ func memberUnlink(args []string) error {
 		for _, d := range res.Revoked {
 			fmt.Printf("  %s %q %s\n", d.ID, d.Label, d.Fingerprint)
 		}
+		if res.SlackMessageError != "" {
+			fmt.Println("slack last message failed: " + visible(res.SlackMessageError))
+		}
 		return nil
 	})
 }
