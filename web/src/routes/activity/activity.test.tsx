@@ -140,6 +140,24 @@ describe('activity feed', () => {
     expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(40)
   })
 
+  it('reserves no session-link line in placeholders for agent messages, which have none', async () => {
+    seed()
+    useStore.setState({ feedLoading: true, feedFilters: { ...emptyFilters, workspaceID: workspace.id, type: 'coord.message' } })
+    const { rerender } = render(<EventFeed client={feedApi()} raw={false} />)
+    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(32)
+
+    rerender(<EventFeed client={feedApi()} raw />)
+    expect(screen.getByRole('status', { name: 'Loading activity' }).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(40)
+  })
+
+  it('claims no count before there is a workspace to read', () => {
+    seed()
+    useStore.setState({ workspaces: {}, activeWorkspace: '' })
+    render(<ActivityRoute params={{}} client={feedApi()} />)
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeDefined()
+    expect(screen.queryByText(/entries|Loading…/)).toBeNull()
+  })
+
   it('counts entries in the header only once the read shows them', async () => {
     let answer: (page: TimelinePage) => void = () => {}
     const page = new Promise<TimelinePage>((resolve) => { answer = resolve })

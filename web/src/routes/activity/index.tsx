@@ -30,12 +30,12 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
   const [messageFilters, setMessageFilters] = useState<MessageFilters>(noMessageFilters)
   const [raw, setRaw] = useState(false)
   const count = useStore((s) => feedItems(s.feed, raw).length)
-  const loading = useStore((s) => s.feedLoading)
   const failed = useStore((s) => s.feedError !== null)
-  // Zero is a claim only once a read finished; rows on screen are counted as they stand.
-  const feedSubtitle = count > 0 || (!loading && !failed)
+  const finished = useStore((s) => s.feedReached === 'page' && !s.feedLoading)
+  // Zero is a claim only once a read for these filters finished; rows on screen are counted as they stand.
+  const feedSubtitle = count > 0 || (finished && !failed)
     ? `${count} ${count === 1 ? 'entry' : 'entries'}`
-    : loading ? 'Loading…' : undefined
+    : failed || !filters.workspaceID ? undefined : 'Loading…'
 
   useEffect(() => {
     if (filters.workspaceID) return

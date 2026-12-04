@@ -5,7 +5,7 @@ import { rowGrid } from '@/routes/activity/event-row'
 const widths = ['w-2/3', 'w-1/2', 'w-3/4', 'w-2/5', 'w-3/5', 'w-1/2', 'w-2/3', 'w-1/3']
 
 /** Rows laid out on the feed row's own grid, so nothing moves when the rows arrive. */
-export function FeedSkeleton({ label }: { label: string }) {
+export function FeedSkeleton({ label, runLink = true }: { label: string; runLink?: boolean }) {
   return (
     <div role="status" aria-label={label}>
       {widths.map((width, row) => (
@@ -23,9 +23,11 @@ export function FeedSkeleton({ label }: { label: string }) {
             <Skeleton className={cn('h-3', width)} />
           </span>
           {/* RunLink's small button less its -my-0.5. */}
-          <span className="flex h-5 items-center justify-self-start [grid-area:run] coarse:h-10">
-            <Skeleton className="h-3 w-24" />
-          </span>
+          {runLink && (
+            <span className="flex h-5 items-center justify-self-start [grid-area:run] coarse:h-10">
+              <Skeleton className="h-3 w-24" />
+            </span>
+          )}
         </div>
       ))}
     </div>

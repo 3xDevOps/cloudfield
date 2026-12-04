@@ -14,6 +14,8 @@ import { olderFeed, pageBudget } from '@/routes/team/sync'
 import { useStore } from '@/store'
 import { useHeldRuns } from '@/store/run-history'
 
+const messageTypes = new Set(['coord.message', 'coord.message.acked'])
+
 export function feedItems(feed: readonly Event[], raw: boolean): FeedItem[] {
   return raw ? feed.map((event) => ({ kind: 'event', event })) : foldVisits(feed)
 }
@@ -25,6 +27,8 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
   const error = useStore((s) => s.feedError)
   const truncated = useStore((s) => s.feedTruncated)
   const paged = useStore((s) => s.feedReached === 'page')
+  // EventRow gives agent-message rows no session link unless they are shown raw.
+  const runLink = useStore((s) => raw || !messageTypes.has(s.feedFilters.type))
   const newestFirst = useMemo(() => feedItems(feed, raw).reverse(), [feed, raw])
   useHeldRuns(useMemo(() => [...new Set(feed.flatMap((event) => event.run_id || []))], [feed]))
   const scroller = useRef<HTMLDivElement>(null)
@@ -34,7 +38,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
     <>
     {error && <Callout tone="failed" role="alert" className="m-3">{error}</Callout>}
     <div ref={scroller} role="region" aria-label="Activity feed" className="min-h-0 flex-1 overflow-y-auto">
-      {waiting && <FeedSkeleton label="Loading activity" />}
+      {waiting && <FeedSkeleton label="Loading activity" runLink={runLink} />}
       {feed.length === 0 && !loading && !error && (
         <EmptyState icon={<History />} title="Nothing here yet">Activity appears here as your team works in this workspace.</EmptyState>
       )}
