@@ -251,7 +251,11 @@ func (l *linker) session(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		go l.serveCalls(ctx, control, ch, lost)
+		var link uint64
+		if l.opts.Guard != nil {
+			link = l.opts.Guard.Link()
+		}
+		go l.serveCalls(ctx, control, ch, link, lost)
 		return nil
 	}
 	down := l.opts.Calls == nil
@@ -393,14 +397,11 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 }
 
 // serveCalls serves the primary's calls on ch, the down channel of
-// control, until either closes. Its end is the link's: the primary closes
-// the channel only with the connection.
-func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, lost chan<- error) {
+// control, until either closes, each carrying link. Its end is the link's:
+// the primary closes the channel only with the connection. The caller reads
+// link while the link is up: read here, a Guard.Down could come first.
+func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, link uint64, lost chan<- error) {
 	conn := chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())
-	var link uint64
-	if l.opts.Guard != nil {
-		link = l.opts.Guard.Link()
-	}
 	g := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		return handler(context.WithValue(ctx, callLinkKey{}, link), req)
 	}))
