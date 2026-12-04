@@ -392,6 +392,13 @@ subscription logins.
 Claude Code refuses `--dangerously-skip-permissions` as root, so every `claude`
 session gets `IS_SANDBOX=1`.
 
+Cloudfield updates Claude Code itself, with `claude update`
+([Updates before launch](#updates-before-launch)), so every `claude` session
+gets `DISABLE_AUTOUPDATER=1`: no Claude Code a session starts downloads an
+update of its own into the home all your sessions share. The variable also
+stops Claude Code's automatic plugin updates in sessions; `claude` in
+`cloudfield terminal` still makes them.
+
 Claude Code reruns a model call that ends without text, adding the hidden
 prompt `[Your previous response had no visible output...]`. A turn whose
 agent writes nothing after its report would be rerun, so every `claude` session gets
