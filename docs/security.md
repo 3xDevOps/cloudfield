@@ -724,11 +724,16 @@ What they do not stop:
 - A member merge moves the absorbed member's logins to the surviving member,
   at the merge or at the next start, except a login signed in again on a
   server that runs sessions as VMs: that one stays whole with the absorbed
-  member, the server logs the refused move at the merge and at every start,
-  and the survivor's launches on it fail with `login <id> has no directory
-  on this server; it was removed` until a move that keeps it whole at every
-  step lands ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)).
-  The survivor can remove that login and add it again.
+  member, the server logs the refused move (`memberhome: move login <id>: it
+  was signed in again on a server that runs sessions as VMs, and a member
+  merge does not move such a login yet (#1945); it stays whole with its old
+  owner`) at the merge and at every start, and the survivor's launches on it
+  fail with `memberhome: open login <id>: rootfs: inspect directory "<id>":
+  statat <id>: no such file or directory` until a move that keeps it whole at
+  every step lands ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)).
+  The survivor removes that login with `cloudfield agent logins remove
+  <name>`, which deletes the files left with the absorbed member, and adds it
+  again.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a
   session with content one organisation must not see move onto another's
