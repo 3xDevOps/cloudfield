@@ -393,7 +393,8 @@ A refused publish leaves the branch where it was and the commits in the
 session. The agent gets the refusal in its inbox, and the session's page
 shows it in Chat and under Details' **Agent messages**, once per published
 tip and bound, and once more after a server restart if the size changed.
-The size is counted as for a push:
+The size is counted as for a push, and counted again only for a new HEAD or
+bound:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:
