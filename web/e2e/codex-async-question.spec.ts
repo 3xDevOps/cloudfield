@@ -1,6 +1,6 @@
 // Codex's async questions, as codex-acp 2.13.0 sends them, are dismissed
-// (#1928): the session shows a notice naming the questions and why, and the
-// agent is told they were not answered.
+// (#1928): the session shows a notice saying why and what to do, then the
+// questions, and the agent is told they went unanswered.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -28,7 +28,13 @@ test('a Codex async question is dismissed with a notice', async ({ page, aether 
   await box.fill('ask an async question')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(log.getByText('async: cancel')).toBeVisible({ timeout: 30_000 })
-  await expect(log.getByText('Codex question dismissed')).toBeVisible()
-  await expect(log.getByText(/Codex asked: "Which environment should I deploy to\?" "Should I run the migrations first\?"/)).toBeVisible()
+  await expect(log.getByText('Codex questions dismissed')).toBeVisible()
+  // Codex writes its own questions, so the reason comes first and the
+  // notice is never clamped, at any width.
+  const detail = log.getByText(/^Cloudfield cannot yet answer questions Codex asks while it keeps working/)
+  await expect(detail).toContainText('To answer, send your answer as a message.')
+  await expect(detail).toContainText('Codex asked:')
+  await expect(detail).toContainText('Should I run the pending database migrations before deploying')
+  expect(await detail.evaluate((p) => p.scrollHeight <= p.clientHeight + 1)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('codex-async-question.png') })
 })

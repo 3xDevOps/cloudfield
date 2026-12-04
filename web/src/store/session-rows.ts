@@ -304,6 +304,8 @@ export function turnRows(turn: Turn): SessionRow[] {
             text: item.notice.title,
             detail: item.notice.description,
             tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'needs-you' : 'neutral',
+            // A warning says what happened and what to do; its reason must not be cut off.
+            ...(item.notice.severity === 'warning' ? { full: true as const } : {}),
           } })
         }
         break

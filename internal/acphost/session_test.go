@@ -887,20 +887,22 @@ func TestElicitations(t *testing.T) {
 // Codex, so they are dismissed with a notice the session shows.
 func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
-	got := make(chan string, 2)
+	got := make(chan string, 3)
 	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
 		question := func(title string) map[string]any {
 			return map[string]any{"type": "string", "title": title}
 		}
+		ask := func(properties map[string]any) {
+			res, _ := m.request(call.ctx, acp.ClientMethodElicitationCreate, map[string]any{
+				"sessionId": m.sessionID(), "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+				"requestedSchema": map[string]any{"type": "object", "properties": properties},
+				"_meta":           map[string]any{"codex": map[string]any{"delivery": "async"}},
+			})
+			got <- string(res)
+		}
+		ask(map[string]any{"question_0": question("Which environment?"), "question_1": question("Deploy now?")})
+		ask(map[string]any{"question_0": question("Keep the cache?")})
 		res, _ := m.request(call.ctx, acp.ClientMethodElicitationCreate, map[string]any{
-			"sessionId": m.sessionID(), "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
-			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
-				"question_0": question("Which environment?"), "question_1": question("Deploy now?"),
-			}},
-			"_meta": map[string]any{"codex": map[string]any{"delivery": "async"}},
-		})
-		got <- string(res)
-		res, _ = m.request(call.ctx, acp.ClientMethodElicitationCreate, map[string]any{
 			"sessionId": m.sessionID(), "mode": "form", "message": "Which branch?",
 			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"branch": question("Branch")}},
 		})
@@ -911,13 +913,15 @@ func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case res := <-got:
-		if res != `{"action":"cancel"}` {
-			t.Fatalf("the async question was answered %s, want cancel", res)
+	for range 2 {
+		select {
+		case res := <-got:
+			if res != `{"action":"cancel"}` {
+				t.Fatalf("the async question was answered %s, want cancel", res)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the async question was not dismissed")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the async question was not dismissed")
 	}
 	q := rec.waitInputs(t, 1)[0]
 	if q.Kind != "question" || s.State().Pending[0].Title != "Which branch?" {
@@ -934,9 +938,12 @@ func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 	if reqs := ofKind(its, KindRequest); len(reqs) == 0 || slices.ContainsFunc(reqs, func(it Item) bool { return it.Request.Title != "Which branch?" }) {
 		t.Fatalf("requests %+v, want only the plain question", reqs)
 	}
+	const why = "Cloudfield cannot yet answer questions Codex asks while it keeps working, so it dismissed them and told Codex they went unanswered." +
+		" To answer, send your answer as a message.\nCodex asked:\n"
 	notices := ofKind(its, KindNotice)
-	if len(notices) != 1 || notices[0].Notice.Title != "Codex question dismissed" ||
-		notices[0].Notice.Description != "Codex asked: \"Which environment?\" \"Deploy now?\" Cloudfield does not answer Codex's async questions yet (#1928), so it dismissed them; Codex is told they were not answered." {
+	if len(notices) != 2 ||
+		*notices[0].Notice != (Notice{Severity: "warning", Title: "Codex questions dismissed", Description: why + "\"Which environment?\"\n\"Deploy now?\""}) ||
+		*notices[1].Notice != (Notice{Severity: "warning", Title: "Codex question dismissed", Description: why + "\"Keep the cache?\""}) {
 		t.Fatalf("notices %+v", notices)
 	}
 }

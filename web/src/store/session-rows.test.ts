@@ -201,6 +201,12 @@ describe('session rows from the item log', () => {
     ])
   })
 
+  it('shows a warning notice whole and clamps the others', () => {
+    const notice = (severity: string, title: string) => item('notice', 2, { notice: { severity, title, description: 'Why.' } })
+    const rows = turnRows(turnOf([notice('warning', 'Codex questions dismissed'), notice('error', 'Turn interrupted'), notice('info', 'Effort set')]))
+    expect(rows.map((row) => row.kind === 'event' && row.full === true)).toEqual([true, false, false])
+  })
+
   it('keeps a prompt\'s room images and attached files apart and ignores any other link', () => {
     const file = `/home/alice/.aether/terminal-files/${'a'.repeat(32)}/Q3 report.pdf`
     const [row] = turnRows(turnOf([item('message', 1, { message: { role: 'user', message_id: 'u', text: 'read these', complete: true, attachments: [

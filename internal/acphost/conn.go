@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -836,8 +835,14 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 	// codex-acp asks Codex's async questions this way (#1928): an answer can
 	// start a turn Codex owns, which the session does not track for Codex.
 	if p.Mode == "form" && p.Meta.Codex.Delivery == "async" {
-		c.events.notice(Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Codex asked: " + schemaTitles(p.RequestedSchema) +
-			" Cloudfield does not answer Codex's async questions yet (#1928), so it dismissed them; Codex is told they were not answered."})
+		titles := schemaTitles(p.RequestedSchema)
+		n := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Cloudfield cannot yet answer questions Codex asks while it" +
+			" keeps working, so it dismissed them and told Codex they went unanswered. To answer, send your answer as a message.\nCodex asked:\n" +
+			strings.Join(titles, "\n")}
+		if len(titles) > 1 {
+			n.Title = "Codex questions dismissed"
+		}
+		c.events.notice(n)
 		return map[string]any{"action": "cancel"}, nil
 	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
@@ -862,7 +867,7 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 
 // schemaTitles quotes the titles of a form's questions, in the order of their
 // ids, which codex-acp numbers question_0, question_1 and on.
-func schemaTitles(schema json.RawMessage) string {
+func schemaTitles(schema json.RawMessage) []string {
 	var s struct {
 		Properties map[string]struct {
 			Title string `json:"title"`
@@ -873,9 +878,9 @@ func schemaTitles(schema json.RawMessage) string {
 	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) })
 	quoted := make([]string, len(ids))
 	for i, id := range ids {
-		quoted[i] = strconv.Quote(cmp.Or(s.Properties[id].Title, id))
+		quoted[i] = `"` + cmp.Or(s.Properties[id].Title, id) + `"`
 	}
-	return strings.Join(quoted, " ")
+	return quoted
 }
 
 // wait registers a pending request and blocks until it is answered, the

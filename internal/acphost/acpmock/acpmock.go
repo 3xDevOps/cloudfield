@@ -570,7 +570,8 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		}](a.conn, ctx, acp.ClientMethodElicitationCreate, map[string]any{
 			"sessionId": session, "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
 			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
-				"question_0": question("Which environment should I deploy to?"), "question_1": question("Should I run the migrations first?"),
+				"question_0": question("Which environment should I deploy this release to: staging, which mirrors production data from last night, or the preview environment that the design team reviews?"),
+				"question_1": question("Should I run the pending database migrations before deploying, given that two of them rewrite large tables and may lock writes for several minutes?"),
 			}},
 			"_meta": map[string]any{"codex": map[string]any{"delivery": "async"}},
 		})
