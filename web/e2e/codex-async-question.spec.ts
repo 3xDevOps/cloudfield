@@ -1,0 +1,34 @@
+// Codex's async questions, as codex-acp 2.13.0 sends them, are dismissed
+// (#1928): the session shows a notice naming the questions and why, and the
+// agent is told they were not answered.
+
+import { expect, test } from './fixtures'
+import { dockerReachable } from './harness/server'
+import { memberID, seedWorkspace } from './harness/setup'
+
+test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
+
+test('a Codex async question is dismissed with a notice', async ({ page, aether }, testInfo) => {
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('project')
+  await seedWorkspace(alice, aether.server.addr, repo)
+  await aether.installACPMock(alice, await memberID(alice))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
+    workspace_id: workspaces[0].id,
+    harness: 'mock',
+    mode: 'acp',
+    task: 'demo',
+  })
+
+  await page.goto(`${alice.url}&run=${run.id}`)
+  const log = page.getByRole('log', { name: 'Chat' })
+  await expect(log.getByText('pong').first()).toBeVisible({ timeout: 60_000 })
+  const box = page.getByRole('combobox', { name: 'Message the agent' })
+  await box.fill('ask an async question')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(log.getByText('async: cancel')).toBeVisible({ timeout: 30_000 })
+  await expect(log.getByText('Codex question dismissed')).toBeVisible()
+  await expect(log.getByText(/Codex asked: "Which environment should I deploy to\?" "Should I run the migrations first\?"/)).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('codex-async-question.png') })
+})

@@ -59,6 +59,10 @@ const (
 	// PromptAskForm makes the agent ask a form question and reply with the
 	// answer: "form: <action> <content as JSON>".
 	PromptAskForm = "ask form"
+	// PromptAskAsync asks two questions the way codex-acp 2.13.0 sends
+	// Codex's async questions, a form marked _meta.codex.delivery "async",
+	// and replies with the answer: "async: <action>".
+	PromptAskAsync = "ask an async question"
 	// PromptRefuse makes the agent refuse the prompt with authRequired.
 	PromptRefuse = "refuse"
 	// PromptUsageLimit makes the agent fail the prompt as Claude's adapter
@@ -555,6 +559,25 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		}
 		content, _ := json.Marshal(res.Content)
 		a.text(ctx, "form: "+res.Action+" "+string(content))
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptAskAsync:
+		a.mu.Lock()
+		session := a.session
+		a.mu.Unlock()
+		question := func(title string) map[string]any { return map[string]any{"type": "string", "title": title} }
+		res, err := acp.SendRequest[struct {
+			Action string `json:"action"`
+		}](a.conn, ctx, acp.ClientMethodElicitationCreate, map[string]any{
+			"sessionId": session, "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"question_0": question("Which environment should I deploy to?"), "question_1": question("Should I run the migrations first?"),
+			}},
+			"_meta": map[string]any{"codex": map[string]any{"delivery": "async"}},
+		})
+		if err != nil {
+			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+		}
+		a.text(ctx, "async: "+res.Action)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptDemo, PromptDemoEdit:
 		return a.demo(ctx, cancelled, text == PromptDemoEdit, false), nil

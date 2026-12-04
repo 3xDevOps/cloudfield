@@ -959,6 +959,9 @@ prints, a secret included, can be in it
 - Codex subagents do not nest in the timeline yet: a spawn shows as a
   `spawnAgent` tool call holding its prompt, the subagent's own work is not
   shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice with the questions, and Codex is told
+  they were not answered (#1928). Its ordinary questions still wait for you.
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.

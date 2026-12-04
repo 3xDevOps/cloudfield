@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,6 +121,8 @@ type connEvents interface {
 	flushText()
 	requestOpened(r Request)
 	requestClosed(r Request)
+	// notice writes a notice item into the session.
+	notice(n Notice)
 }
 
 type answer struct {
@@ -809,6 +812,11 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		URL             string          `json:"url"`
 		ToolCallID      string          `json:"toolCallId"`
 		RequestedSchema json.RawMessage `json:"requestedSchema"`
+		Meta            struct {
+			Codex struct {
+				Delivery string `json:"delivery"`
+			} `json:"codex"`
+		} `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
@@ -824,6 +832,13 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		case err != nil:
 			return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
 		}
+	}
+	// codex-acp asks Codex's async questions this way (#1928): an answer can
+	// start a turn Codex owns, which the session does not track for Codex.
+	if p.Mode == "form" && p.Meta.Codex.Delivery == "async" {
+		c.events.notice(Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Codex asked: " + schemaTitles(p.RequestedSchema) +
+			" Cloudfield does not answer Codex's async questions yet (#1928), so it dismissed them; Codex is told they were not answered."})
+		return map[string]any{"action": "cancel"}, nil
 	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
 	switch p.Mode {
@@ -843,6 +858,24 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		res["content"] = a.content
 	}
 	return res, nil
+}
+
+// schemaTitles quotes the titles of a form's questions, in the order of their
+// ids, which codex-acp numbers question_0, question_1 and on.
+func schemaTitles(schema json.RawMessage) string {
+	var s struct {
+		Properties map[string]struct {
+			Title string `json:"title"`
+		} `json:"properties"`
+	}
+	_ = json.Unmarshal(schema, &s)
+	ids := slices.Collect(maps.Keys(s.Properties))
+	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) })
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = strconv.Quote(cmp.Or(s.Properties[id].Title, id))
+	}
+	return strings.Join(quoted, " ")
 }
 
 // wait registers a pending request and blocks until it is answered, the

@@ -881,6 +881,66 @@ func TestElicitations(t *testing.T) {
 	rec.waitIdle(t)
 }
 
+// codex-acp 2.13.0 sends Codex's async questions as form elicitations
+// marked _meta.codex.delivery "async" (src/CodexAsyncQuestions.ts). An
+// answer can start a turn Codex owns, which Cloudfield does not track for
+// Codex, so they are dismissed with a notice the session shows.
+func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 2)
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		question := func(title string) map[string]any {
+			return map[string]any{"type": "string", "title": title}
+		}
+		res, _ := m.request(call.ctx, acp.ClientMethodElicitationCreate, map[string]any{
+			"sessionId": m.sessionID(), "mode": "form", "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"question_0": question("Which environment?"), "question_1": question("Deploy now?"),
+			}},
+			"_meta": map[string]any{"codex": map[string]any{"delivery": "async"}},
+		})
+		got <- string(res)
+		res, _ = m.request(call.ctx, acp.ClientMethodElicitationCreate, map[string]any{
+			"sessionId": m.sessionID(), "mode": "form", "message": "Which branch?",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"branch": question("Branch")}},
+		})
+		got <- string(res)
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-got:
+		if res != `{"action":"cancel"}` {
+			t.Fatalf("the async question was answered %s, want cancel", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the async question was not dismissed")
+	}
+	q := rec.waitInputs(t, 1)[0]
+	if q.Kind != "question" || s.State().Pending[0].Title != "Which branch?" {
+		t.Fatalf("pending %+v, want the plain form question", s.State().Pending)
+	}
+	if err := s.Answer(q.ID, "accept", map[string]any{"branch": "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-got; res != `{"action":"accept","content":{"branch":"main"}}` {
+		t.Fatalf("agent got %s", res)
+	}
+	rec.waitIdle(t)
+	its := items(t, s)
+	if reqs := ofKind(its, KindRequest); len(reqs) == 0 || slices.ContainsFunc(reqs, func(it Item) bool { return it.Request.Title != "Which branch?" }) {
+		t.Fatalf("requests %+v, want only the plain question", reqs)
+	}
+	notices := ofKind(its, KindNotice)
+	if len(notices) != 1 || notices[0].Notice.Title != "Codex question dismissed" ||
+		notices[0].Notice.Description != "Codex asked: \"Which environment?\" \"Deploy now?\" Cloudfield does not answer Codex's async questions yet (#1928), so it dismissed them; Codex is told they were not answered." {
+		t.Fatalf("notices %+v", notices)
+	}
+}
+
 func TestRestore(t *testing.T) {
 	fix := loadFixture(t, "codex")
 	failed := &acp.RequestError{Code: -32603, Message: "Internal error"}
