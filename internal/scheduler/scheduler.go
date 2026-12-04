@@ -171,13 +171,15 @@ type Config struct {
 	// installed in the member home.
 	HarnessUpdateDisabled bool
 	// Test-only overrides: turnTail of defaultTurnTail,
-	// harnessUpdateContext of context.WithTimeout for a harness update, and
-	// hostMemory of the memory guard's /proc/meminfo read.
+	// harnessUpdateContext of context.WithTimeout for a harness update,
+	// hostMemory of the memory guard's /proc/meminfo read, and wakeWaited,
+	// called when Wake's wait for a wake under way ends.
 	sleepAnyAgent        bool
 	turnTail             time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
+	wakeWaited           func(domain.RunID)
 }
 
 const (
