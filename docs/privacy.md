@@ -639,23 +639,30 @@ nothing is written, and the command asks you to run it again. Past that
 check each item is written on its own, so a duplicate or lost access that
 arrives during the write leaves that item skipped or left out after others
 were added; the result lists each item as added, skipped or left out.
-Each item is one line. Every value from the file, and the workspace it
-would go to, is shown in double quotes, so no text can pass for another
-part of the line: a preference reads `"Use tabs" in "api"`, a note
-`would add to "backend"` then `convention: "Use bun" files
+Each item is one line. Each text, cited file and workspace name, from the
+file or the one it would go to, is shown in double quotes, so no text can
+pass for another part of the line: a preference reads `"Use tabs" in
+"api"`, a note `would add to "backend"` then `convention: "Use bun" files
 "web/package.json" "web/bun.lock"`, with `(scope member)` after the kind
-when it is `member`. When `--workspace OLD=<id>` picked the workspace by
-id, the id follows its name, `would add to "dup" (<id>)` or `"Use tabs" in
-"dup" (<id>)`, since two workspaces may share a name. A note shows the text it would store, without leading
-or trailing whitespace; a preference shows its stored form. Inside the
-quotes no two texts look the same: a backslash is written `\\`, a quote
-`\"`, and every character other than a visible one or the ASCII
-space is written as an escape such as `\u000a`. Escaped characters
-include control characters, spaces other than ASCII's such as
+when it is `member`. A kind `cloudfield memory add` takes and `(scope
+member)` come from fixed sets and are shown bare; any other kind is
+quoted. When `--workspace OLD=<id>` picked the workspace by id, the id
+follows its name, `would add to "dup" (<id>)` or `"Use tabs" in "dup"
+(<id>)`, since two workspaces may share a name. A note shows the text it
+would store, without leading or trailing whitespace; a preference shows
+its stored form. Inside the quotes each text has exactly one written
+form, so two different texts never print the same: a backslash is
+written `\\`, a quote `\"`, and every character other than a visible one
+or the ASCII space is written as an escape such as `\u000a`. Escaped
+characters include control characters, spaces other than ASCII's such as
 `\u00a0`, format characters such as the bidi override `\u202e`, variation
 selectors (`\ufe0f`, even after an emoji), other default-ignorables,
-U+2028, U+2029 and U+2800. Why an item is skipped or left out is the
-server's text, escaped the same way but not quoted.
+U+2028, U+2029 and U+2800. Letters drawn alike still look alike: a letter
+with a combining accent beside the precomposed letter, or another
+script's lookalike letter. Why an item is skipped or left out is the
+server's text, not quoted; each value from the file in it is in Go's
+quoted form, such as `"a\\b"`, and its invisible characters are escaped
+as above.
 
 - A preference is saved as yours, on or off as in the file; one you
   already keep for the same workspace is skipped.
