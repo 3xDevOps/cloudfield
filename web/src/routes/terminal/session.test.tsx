@@ -811,6 +811,73 @@ describe('useRunTerminalSession', () => {
       mounted.unmount()
     })
 
+    it('asks again on the next attach when the re-ask was dropped unanswered', () => {
+      const { mounted, mirror } = refusedOwner()
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([{ ...plainAsk, request_id: 1 }])
+      act(() => mirror.onclose?.({ code: 1006 }))
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const next = StubSocket.last()
+      act(() => next.onopen?.())
+      expect(next.frames()[0]).not.toHaveProperty('write')
+      attachMirror(next)
+      expect(controlFrames(next)).toEqual([{ ...plainAsk, request_id: 2 }])
+      mounted.unmount()
+    })
+
+    it('arms after an automatic live ask is refused as occupied', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, {}, run({ controller_member_id: 'mem_bob' }))
+      const socket = StubSocket.last()
+      act(() => socket.onopen?.())
+      attachMirror(socket)
+      mounted.rerender(owner)
+      expect(controlFrames(socket)).toEqual([{ ...plainAsk, request_id: 1 }])
+      act(() =>
+        socket.onmessage?.({
+          data: JSON.stringify({ type: 'control', request_id: 1, ok: false, code: -32003, error: 'occupied', has_control: false }),
+        }),
+      )
+      setController(mounted, '')
+      expect(controlFrames(socket)).toEqual([
+        { ...plainAsk, request_id: 1 },
+        { ...plainAsk, request_id: 2 },
+      ])
+      mounted.unmount()
+    })
+
+    it('does not wait after a live takeover and an occupied reconnect', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_alice' }))
+      const socket = StubSocket.last()
+      act(() => socket.onopen?.())
+      const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+      act(() => {
+        socket.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, has_control: true, control_generation: 5 }) })
+        socket.onmessage?.({
+          data: JSON.stringify({
+            type: 'control', ok: false, has_control: false, control_session_id,
+            control_generation: 5, revocation_reason: 'takeover',
+          }),
+        })
+        socket.onclose?.({ code: 1006 })
+      })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      act(() => StubSocket.last().onopen?.())
+      expect(StubSocket.last().frames()[0]).toMatchObject({ write: true })
+      expect(StubSocket.last().frames()[0]).not.toHaveProperty('takeover')
+      const mirror = occupyAndReconnect()
+      attachMirror(mirror)
+      setController(mounted, 'mem_bob')
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+
     it('does not wait after the lease is taken over', () => {
       vi.useFakeTimers()
       const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_alice' }))

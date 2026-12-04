@@ -11,6 +11,7 @@ import type { Terminal } from '@xterm/xterm'
 import { api } from '@/lib/api'
 import type { Run, RunStatus } from '@/lib/types'
 import {
+  codeConflict,
   codeDenied,
   codeUnavailable,
   connectAttach,
@@ -182,6 +183,8 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   // Set after an automatic write ask is refused as occupied; `asked` while
   // the one re-ask for the controller becoming nobody is unanswered.
   const freedAskRef = useRef<{ asked: boolean } | null>(null)
+  // A takeover in this mount stops automatic re-asks until Take control.
+  const takenOverRef = useRef(false)
   const controllerID = run?.controller_member_id
   terminalRef.current = terminal
   // Render the new authority as revoked immediately; the layout cleanup below
@@ -304,6 +307,12 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     attachmentRef.current?.setControl(true)
   }, [])
 
+  const armFreedAsk = useCallback(() => {
+    if (takenOverRef.current) return
+    freedAskRef.current = { asked: false }
+    if (refs.current.run?.controller_member_id === '') askWhenFree()
+  }, [askWhenFree, refs])
+
   const updateControl = useCallback(
     (metadata: ControlMetadata) => {
       if (metadata.has_control && freedAskRef.current) {
@@ -328,6 +337,10 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         }
         if (!result.ok) freedAskRef.current = null
       }
+      if (result.loss === 'takeover') takenOverRef.current = true
+      const automaticRefused =
+        !result.ok && result.code === codeConflict && result.request_id !== undefined &&
+        explicitWriteRef.current === null && refs.current.automaticWrite
       updateControl(result)
       if (result.ok) {
         if (result.has_control && takeoverRequestedRef.current) {
@@ -339,6 +352,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
       }
       explicitWriteRef.current = null
       clearWriteIntent(runID)
+      if (automaticRefused) armFreedAsk()
       if (result.code === codeDenied) {
         setTerminal(runID, {
           write: false,
@@ -352,7 +366,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         })
       }
     },
-    [clearWriteIntent, rememberWriteIntent, runID, setTerminal, updateControl],
+    [armFreedAsk, clearWriteIntent, refs, rememberWriteIntent, runID, setTerminal, updateControl],
   )
 
   const relaunchIfEnded = useCallback(() => {
@@ -410,6 +424,12 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         })
         setSessionMissing(false)
         setTerminal(runID, { message: null, refused: false, write })
+        // A re-ask whose transport dropped before its answer is asked again on this one.
+        const armed = freedAskRef.current
+        if (armed?.asked && !write) {
+          armed.asked = false
+          if (refs.current.run?.controller_member_id === '') askWhenFree()
+        }
       },
       onReplayAbort: (full) => {
         abortedReplayRef.current = full
@@ -515,8 +535,9 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         clearWriteIntent(runID)
         setTerminal(runID, { steerDenied: true, write: false })
       },
-      onControlLost: (occupied) => {
-        const automatic = occupied && explicitWriteRef.current === null && refs.current.automaticWrite
+      onControlLost: (cause) => {
+        const automatic = cause === 'occupied' && explicitWriteRef.current === null && refs.current.automaticWrite
+        if (cause === 'takeover') takenOverRef.current = true
         // An occupied lease must reconnect as a mirror. Leaving the ref null
         // makes an owner ask for write again and conflict in a loop.
         explicitWriteRef.current = false
@@ -527,8 +548,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         if (armed?.asked) {
           armed.asked = false
         } else if (automatic) {
-          freedAskRef.current = { asked: false }
-          if (refs.current.run?.controller_member_id === '') askWhenFree()
+          armFreedAsk()
         }
       },
       onGeometry: refs.current.setGeometry,
@@ -549,6 +569,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     attachmentRef.current = attachment
     if (relaunchPendingRef.current) relaunchPendingRef.current = false
   }, [
+    armFreedAsk,
     askWhenFree,
     beginStructuralReplay,
     clearControlSession,
@@ -697,6 +718,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
 
   const takeControl = useCallback(() => {
     freedAskRef.current = null
+    takenOverRef.current = false
     rememberWriteIntent(true)
     attachmentRef.current?.setControl(true)
   }, [rememberWriteIntent])

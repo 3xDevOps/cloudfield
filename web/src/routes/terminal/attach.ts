@@ -232,11 +232,12 @@ export interface AttachHandlers {
   onWriteDenied: (message?: string) => void
   /**
    * Another session took or released writable control. This is an ephemeral
-   * lease loss, not a permission denial. `occupied` says another client held
-   * the lease when this attach asked for it; false is a lease this terminal
-   * held being taken or gone.
+   * lease loss, not a permission denial. `occupied`: a plain ask found
+   * another client holding the lease. `fenced`: an ask carrying a takeover
+   * or this terminal's old generation was refused. `takeover`: another
+   * client took the lease this terminal held.
    */
-  onControlLost?: (occupied: boolean) => void
+  onControlLost?: (cause: 'occupied' | 'fenced' | 'takeover') => void
   /** A geometry update from the session; replay draining awaits its reflow. */
   onGeometry?: (cols: number, rows: number) => AttachDataResult
   /** Whether this client follows the session geometry. */
@@ -1213,7 +1214,7 @@ export function connectAttach(
           attempt = Math.max(attempt, 1)
           return
         }
-        handlers.onControlLost?.(!askedTakeover)
+        handlers.onControlLost?.(askedTakeover ? 'fenced' : 'occupied')
         attempt = 0
         return
       }
@@ -1262,7 +1263,7 @@ export function connectAttach(
         if (controlTakenOver) {
           // This loss is ephemeral: clear the caller's write preference but
           // leave the permanent permission-denied latch untouched.
-          handlers.onControlLost?.(false)
+          handlers.onControlLost?.('takeover')
         } else {
           writeDenied = true
           handlers.onWriteDenied()
