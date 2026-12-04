@@ -81,8 +81,16 @@ func (d relayDirectory) Unenroll(ctx context.Context, serverID string) error {
 	return d.s.RemoveServer(ctx, serverID)
 }
 
+func (d relayDirectory) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	return d.s.RemoveOwnedServer(ctx, serverID, owner)
+}
+
 func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
 	return d.s.RecordClaim(ctx, serverID, name, policy, owner, origin, agentVersion)
+}
+
+func (d relayDirectory) ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error) {
+	return d.s.store.OwnedBy(ctx, serverID, owner)
 }
 
 func (d relayDirectory) ConnectorUsed(ctx context.Context, serverID, origin string) error {

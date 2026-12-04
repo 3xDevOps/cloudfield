@@ -1,9 +1,11 @@
 package sshd
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type forwardTestPayload struct {
@@ -329,11 +332,10 @@ func TestDirectTCPIPTerminalTarget(t *testing.T) {
 }
 
 func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
-	// Serial: asserts revocation latency against a 50ms cadence, which
-	// parallel load would blur.
 	for _, tc := range []struct {
-		name   string
-		revoke func(*testing.T, *testEnv, *domain.Member)
+		name    string
+		revoke  func(*testing.T, *testEnv, *domain.Member)
+		revoked func(*domain.Member, error) bool
 	}{
 		{
 			name: "pending",
@@ -343,6 +345,7 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 					t.Fatalf("mark member pending: %v", err)
 				}
 			},
+			revoked: func(m *domain.Member, err error) bool { return err == nil && m.Pending },
 		},
 		{
 			name: "removed",
@@ -351,17 +354,17 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 					t.Fatalf("remove member: %v", err)
 				}
 			},
+			revoked: func(_ *domain.Member, err error) bool { return errors.Is(err, store.ErrNotFound) },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Serial: asserts revocation latency against a 50ms cadence,
-			// which parallel load would blur.
 			e := newTestEnv(t, func(c *Config) {
 				c.revalidateInterval = 50 * time.Millisecond
 			})
 			listener := startForwardEchoBackend(t)
 			e.runs.setTerminalAddr("127.0.0.1")
 			signer, member := addMember(t, e, "Terminal user", domain.RoleCollaborator, false)
+			watch := watchMemberRevocation(e, member.ID, tc.revoked)
 			ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
 				DestHost: "terminal",
 				DestPort: uint32(listener.Addr().(*net.TCPAddr).Port),
@@ -376,20 +379,21 @@ func TestDirectTCPIPTerminalRevokesOnMembershipChange(t *testing.T) {
 			}
 
 			tc.revoke(t, e, member)
-			waitForwardClosed(t, ch, e.srv.cfg.revalidateInterval)
+			waitForwardClosed(t, ch, watch)
 		})
 	}
 }
 
 func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
-	// Serial: asserts revocation latency against a 50ms cadence, which
-	// parallel load would blur.
 	e := newTestEnv(t, func(c *Config) {
 		c.revalidateInterval = 50 * time.Millisecond
 	})
 	listener := startForwardEchoBackend(t)
 	e.runs.setAddr("127.0.0.1")
 	signer, member := addMember(t, e, "Run user", domain.RoleCollaborator, false)
+	watch := watchMemberRevocation(e, member.ID, func(m *domain.Member, err error) bool {
+		return err == nil && m.Role == domain.RoleViewer
+	})
 	ch := openDirectTCPIPChannel(t, e, signer, forwardTestPayload{
 		DestHost: "run:" + string(e.run.ID),
 		DestPort: uint32(listener.Addr().(*net.TCPAddr).Port),
@@ -407,7 +411,7 @@ func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 	if err := e.store.UpdateMember(t.Context(), member); err != nil {
 		t.Fatalf("demote member: %v", err)
 	}
-	waitForwardClosed(t, ch, e.srv.cfg.revalidateInterval)
+	waitForwardClosed(t, ch, watch)
 }
 
 func TestDirectTCPIPRejectsUnavailableTerminal(t *testing.T) {
@@ -494,12 +498,43 @@ func openDirectTCPIPChannel(t *testing.T, e *testEnv, signer ssh.Signer, payload
 	return ch
 }
 
-// waitForwardClosed asserts the revalidation goroutine notices and closes
-// ch within 4x interval: the property under test is that revocation is
-// prompt, not merely eventual, so the caller must not run parallel with
-// the rest of the package - see the "serial" comments on its callers.
-func waitForwardClosed(t *testing.T, ch ssh.Channel, interval time.Duration) {
+// revocationWatch counts the server's reads of member that return what
+// revoked recognizes, and closes seen on the first: once a forward's check
+// has read the revocation, the forward must close without reading it again.
+type revocationWatch struct {
+	store.Store
+	member  domain.MemberID
+	revoked func(*domain.Member, error) bool
+	reads   atomic.Int32
+	seen    chan struct{}
+}
+
+func (w *revocationWatch) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
+	m, err := w.Store.GetMember(ctx, id)
+	if id == w.member && w.revoked(m, err) && w.reads.Add(1) == 1 {
+		close(w.seen)
+	}
+	return m, err
+}
+
+func watchMemberRevocation(e *testEnv, member domain.MemberID, revoked func(*domain.Member, error) bool) *revocationWatch {
+	w := &revocationWatch{Store: e.store, member: member, revoked: revoked, seen: make(chan struct{})}
+	e.srv.cfg.Store = w
+	return w
+}
+
+// waitForwardClosed waits for the forward's revalidation to read the
+// revocation, then for ch to close. The forward's loop returns after the
+// check that cancels it, so a second revoked read before the close means a
+// check saw the revocation and kept the forward open; the waits only catch
+// a forward that never rechecks or never closes.
+func waitForwardClosed(t *testing.T, ch ssh.Channel, w *revocationWatch) {
 	t.Helper()
+	select {
+	case <-w.seen:
+	case <-time.After(5 * time.Second):
+		t.Fatal("forward did not recheck authorization after the revocation")
+	}
 	closed := make(chan error, 1)
 	go func() {
 		buf := make([]byte, 1)
@@ -511,7 +546,10 @@ func waitForwardClosed(t *testing.T, ch ssh.Channel, interval time.Duration) {
 		if err == nil {
 			t.Fatal("forward read returned data after authorization revocation")
 		}
-	case <-time.After(4 * interval):
+		if n := w.reads.Load(); n != 1 {
+			t.Fatalf("forward closed after %d checks read the revocation, want 1", n)
+		}
+	case <-time.After(5 * time.Second):
 		t.Fatal("forward remained open after authorization revocation")
 	}
 }

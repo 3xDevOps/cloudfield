@@ -4,7 +4,7 @@ Cloudfield is self-hosted software. Nothing about you reaches the people who
 publish it unless you sign in to the edge they run, at `auth.cloudfield.ai`
 and `edge.cloudfield.ai`, or at that edge's older addresses
 ([What an edge stores](#what-an-edge-stores)). This page is the privacy
-policy for the Cloudfield Android app (package `io.aether.android`), whether it
+policy for the Cloudfield Android app (package `ai.cloudfield.android`, or `io.aether.android` for the older app that tells you to move), whether it
 came from a GitHub release or from Google Play, for the dashboard the app
 shows, and for that edge. Effective 2026-10-16.
 
@@ -502,7 +502,13 @@ delete it.
 
 Team memory is a store of short notes per workspace, kept in
 `<data-dir>/aether.db` (tables `memory` and its full-text index
-`memory_fts`). A note holds its text, its kind (decision, convention,
+`memory_fts`). The server keeps a copy of every note, with the same id,
+in the knowledge store (`knowledge_items`, `knowledge_versions` and the
+index `knowledge_fts`). Removing the note removes its copy and every
+version of it; a change to the note's text adds a version and keeps the
+earlier text. After each start the server also records, for each cited
+file, the git blob it had at the note's commit, or none where the commit
+or file is missing. A note holds its text, its kind (decision, convention,
 gotcha, preference or outcome), up to 20 file paths it cites, the member it
 is attributed to, the session, agent and commit it came from, and who pinned
 it and when. Notes reach the store two ways:
@@ -512,7 +518,9 @@ it and when. Notes reach the store two ways:
 - When a session's agent reports success or failure, the server writes one
   outcome note for that session: the report's summary and next action, with the
   files and HEAD commit of the session's latest snapshot. A later report
-  rewrites it and clears its pin. Nothing is written while the session's
+  rewrites it and clears its pin; the copy in `knowledge_versions` keeps
+  each earlier report's text until the note is removed or its session is
+  deleted. Nothing is written while the session's
   owner is a viewer.
 
 Every member who reaches the workspace, viewers included, can read its
@@ -520,7 +528,12 @@ notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an
 extra repository in a workspace the member does not reach is left out, and
 the notes of a deleted session reach only super admins
-([team memory](memory.md)). The first line of each pinned
+([team memory](memory.md)). No command or page reads the knowledge copies
+yet. The store answers for a copy only to a reader who reaches every
+workspace the note's session reached when it was written, so the copy of
+a deleted session's pinned note stays readable to those members; the copy of a
+note whose session was already gone when the copy was made reaches only
+super admins. The first line of each pinned
 note also goes into the brief each new session in the workspace receives at
 launch; a note a member pinned for themselves goes only into their own sessions'
 briefs. That limits whose briefs carry the note, not who reads it: team
@@ -539,8 +552,12 @@ report with a secret is still recorded, with its text replaced by
 secrets it has rules for, so keep credentials out of reports.
 
 Notes do not expire. A collaborator or admin deletes one with
-`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes; pinned notes stay until
-removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
+`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes and their copies, and the
+earlier reports of its outcome note when that note is pinned. For each
+deleted note, `knowledge_purges` keeps the note's id, the deleted session's
+id, the workspace, the workspaces the note reached, the reason and the
+time, never its text, until the workspace is deleted. Pinned notes stay
+until removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
 
@@ -598,12 +615,13 @@ are forgotten.
 
 ## Portable export
 
-`cloudfield export` writes a portable file of your preferences and the
-team-memory notes you typed: `cloudfield-export-<YYYY-MM-DD>.json` in the
+`cloudfield export` writes a portable file of your preferences, the
+team-memory notes you typed and your environment recipe:
+`cloudfield-export-<YYYY-MM-DD>.json` in the
 current directory, or the file `--out` names, with mode 0600. It never
 replaces an existing file. It is not a full copy of your data: it holds no
 transcripts, sessions, messages or logins, and no file from your home but
-the agent files you ask for. A full copy
+the recipe and the agent files you ask for. A full copy
 is the server administrator's, who owns the data directory.
 
 The file is JSON. It holds each preference's text, whether it is on, and the
@@ -615,9 +633,27 @@ note another member wrote, even one you pinned. A preference for a workspace
 you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
 `gitleaks:allow` marker in it;
 an item it flags is left out and listed under `left_out` with the rule and
-line:col it matched, never its text. `--only preferences` or `--only notes`
-narrows the file; give a teammate only what they may read. `--dry-run`
-prints what the file would hold and writes nothing.
+line:col it matched, never its text. `--only` with a comma-separated list
+of `preferences`, `notes` and `recipe` narrows the file; give a teammate
+only what they may read. `--dry-run` prints what the file would hold and
+writes nothing.
+
+When `~/.aether/environment.sh`, your [environment
+recipe](environments.md#recipe), exists, the file holds it as its SHA-256
+and its lines, and the output reads `environment recipe   1 script, N
+bytes`; without one it reads `environment recipe   none: no
+~/.aether/environment.sh; cloudfield env draft writes one`. The recipe is
+read by the rules agent files follow below: a symlink is never followed,
+and a recipe over 256 KiB, not text, holding a control character other
+than tab or a Unicode bidirectional control, or one the secret scanner
+flags is left out and listed under `left_out`. A carriage return, a
+terminal escape or a reordering can hide a line from whoever reads the
+recipe, so the reason names it by line and column, as in `control
+character at 2:17` or `bidirectional control at 1:11`, and never quotes
+it. Without the right to launch
+sessions, or on a server without persistent homes, the default export has
+no recipe section, and `--only recipe` lists the recipe under `left_out`
+with the reason.
 
 `--agent-files` and `--agent-memory` add files from your agents'
 directories in your home, from this allow list and nothing else:
@@ -677,9 +713,12 @@ can still be skipped or refused on its own; the result lists each. The
 dashboard writes each value from the file as `cloudfield import` does
 below, quoted and with the same escapes, so no two items look alike,
 keeps right-to-left letters in their stored order, and shows the id
-beside a workspace name that two workspaces you reach share.
+beside a workspace name that two workspaces you reach share. The
+dashboard does not export the environment recipe yet, and its import
+lists a file's recipe as left alone; use `cloudfield export` and `cloudfield
+import` for it.
 
-`cloudfield import FILE` adds a file's preferences and notes as yours. It
+`cloudfield import FILE` adds a file's preferences and notes as yours, and writes its recipe. It
 first prints every item and what would happen to it, then asks before it
 writes; `--yes` imports without asking (required without a terminal) and
 `--dry-run` stops after the preview. `--only` narrows it as on export.
@@ -764,6 +803,23 @@ as above.
   ([Claude Code: subagents](https://code.claude.com/docs/en/sub-agents)). Import
   runs nothing, but agent memory can be another person's agent's notes:
   read the files in the export file before you import.
+- The recipe needs no flag; `--only` without `recipe` leaves it out. The
+  preview reads `recipe   would write ~/.aether/environment.sh (N bytes);
+  not run`. It is written as `cloudfield env draft` writes one, mode 0755
+  and owned like your home, never through a symlink, and by the agent-file
+  rules above: the same script already there is skipped, a different one
+  is left out unless `--overwrite`, which keeps its mode. Nothing runs it:
+  the result reads `wrote ~/.aether/environment.sh; read it, then run it
+  in cloudfield terminal and cloudfield env save`. A recipe is a script
+  that runs as you with passwordless `sudo` once you run it, so read one
+  someone gave you first; your own sessions can write it too
+  ([environments.md](environments.md#recipe)). A file whose recipe lines
+  do not match its SHA-256 is refused whole, and so is a file that holds
+  any top-level key twice. A client that did not show the recipe in its
+  preview cannot have it written: the write names the recipe it showed
+  by its SHA-256, and without that the recipe is left out. A recipe
+  holding a control character other than tab or a bidirectional
+  control is left out, as on export.
 - Every text is scanned with gitleaks again, with the workspace name,
   kind and scope the reply would show, and a preference's text once more
   with invisible characters removed, before any other check; an item it
@@ -775,12 +831,13 @@ as above.
 - A file over 4 MiB, not valid UTF-8 or escaping half of a UTF-16
   surrogate pair, of another format or version, with
   more items than an export of that size can hold (53,773 preferences,
-  27,413 notes or 22,795 files), or with a key a preference, note or file
-  does not have, such as an id, is refused whole and nothing is written;
+  27,413 notes or 22,795 files), or with a key a preference, note, file or
+  the recipe does not have, such as an id, is refused whole and nothing is
+  written;
   the message never quotes the file. A section this server does not know
   is listed as left alone, by its name in quotes, or as `a section whose
   name the secret scanner flags`, unquoted and without the name. Import
-  never deletes or pins anything, replaces an agent file only with
+  never deletes or pins anything, replaces an agent file or the recipe only with
   `--overwrite`, and never runs anything from the file.
 
 Only you can import, into your own preferences, notes and home; the same callers

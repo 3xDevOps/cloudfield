@@ -527,8 +527,11 @@ wake fails stays asleep with the message unread. `run.get` then carries
 `asleep_since`, the failure as `wake_error` and, from the first failed wake
 until one succeeds, `wake_error_since` (absent when the failures began
 before the server last started; a failure the earlier server could not
-write to disk is dated from the new server's first failure). The server keeps retrying the wake
-every 30 seconds and logs the first failure and the recovery. What was read
+write to disk is dated from the new server's first failure). The server tries the wake again
+on its own, waiting 30 seconds after the first failure and twice as long
+after each further one, up to 10 minutes
+([failure-handling.md](failure-handling.md#a-wake-that-keeps-failing)), and
+logs the first failure and the recovery. What was read
 with the owner's GitHub login (`observed`, `summary`, `detail`, a read
 `head_sha`, `last_error`) and the free text of `ended_cause` and
 `last_delivery_error` are returned only to the session's owner and admins;

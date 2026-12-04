@@ -398,7 +398,7 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 	s.loginRefused(login.account, login.agent, login.stamp, cause)
 	steps, which := signInSteps(login.agent, login.profile), login.label+" login"
 	if login.name != "" {
-		steps, which = readdSteps(login.agent, login.name), which+" "+login.name
+		steps, which = s.readdSteps(login.agent, login.name), which+" "+login.name
 	}
 	switch {
 	case login.fileProblem != "" && how == refusedRestarting:
@@ -416,8 +416,17 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 // readdSteps is how the owner of agent's added login name signs it in
 // again: Sign in again keeps the login, and the CLI removes it and adds it
 // again.
-func readdSteps(agent, name string) string {
-	return fmt.Sprintf("its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s", name, agent, name)
+func (s *Scheduler) readdSteps(agent, name string) string {
+	return fmt.Sprintf("%s, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s", s.readd(), name, agent, name)
+}
+
+// readd is what the owner of a signed-out added login does: on a server
+// that runs sessions as VMs Sign in again is refused (ErrReplaceOnVMs).
+func (s *Scheduler) readd() string {
+	if s.sessionVMs() {
+		return "its owner removes it and adds it again"
+	}
+	return "its owner uses Sign in again on the Agents page, or removes it and adds it again"
 }
 
 // turnWorked forgets a refusal on the run's account once a turn there ends

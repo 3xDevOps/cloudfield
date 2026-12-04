@@ -100,6 +100,7 @@ var kinds = []struct {
 	{"assistant:", "assistant-", options{}},
 	{"assistant-install:", "assistant-install-", options{}},
 	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
+	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
 }
 
 // terminalKind is the one kind whose Docker container holds anything.
@@ -108,6 +109,10 @@ const terminalKind = "terminal:"
 // updaterLifetime ends an agent updater's VM that a server crash left
 // running: the container's own sleep 900 would have ended it.
 const updaterLifetime = 20 * time.Minute
+
+// signInLifetime ends a login's sign-in VM that a server crash left
+// running, after the 30 minutes protocol.AgentLoginSignIn* give a sign-in.
+const signInLifetime = 35 * time.Minute
 
 // isSession matches a session container, which carries its run ID both as
 // creation key and in AETHER_RUN_ID.
@@ -545,6 +550,38 @@ func (e *engine) publishCache(key string) error {
 		return err
 	}
 	rec.CacheUnpublished = false
+	return e.store(rec)
+}
+
+func (r *Runtime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM has a cache mount; Docker containers cannot")
+	}
+	return r.vms.setCacheMount(key, m)
+}
+
+// setCacheMount sets the record's cache mount, which names the pool a cold boot
+// builds a disk over and a stop promotes one to, and whose overlay keeps an
+// isolated session's cache out of the pool. It adds the mount when the record
+// has none, as a migrated record does, and overwrites one already present.
+func (e *engine) setCacheMount(key string, m runtime.Mount) error {
+	unlock := e.lock(key)
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	for i := range rec.Mounts {
+		if rec.Mounts[i].Kind == runtime.MountCache {
+			if rec.Mounts[i] == m {
+				return nil
+			}
+			rec.Mounts[i] = m
+			return e.store(rec)
+		}
+	}
+	rec.Mounts = append(rec.Mounts, m)
 	return e.store(rec)
 }
 

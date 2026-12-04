@@ -904,8 +904,8 @@ func deleteRunRows(ctx context.Context, tx *sql.Tx, id domain.RunID) error {
 			return fmt.Errorf("store: delete session: %w", mapConstraint(execErr, ErrInUse))
 		}
 	}
-	if _, err := deleteMemory(ctx, tx, `run_id = ? AND pinned_at IS NULL`, id); err != nil {
-		return fmt.Errorf("store: delete session: memory: %w", err)
+	if err := purgeRunKnowledge(ctx, tx, id); err != nil {
+		return fmt.Errorf("store: delete session: %w", err)
 	}
 
 	result, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id)

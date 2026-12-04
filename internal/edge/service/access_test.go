@@ -374,6 +374,36 @@ func TestRemoveServer(t *testing.T) {
 	}
 }
 
+// TestRemoveServerTransferredMeanwhile has the server's transfer to
+// another account commit after the Servers page checked the owner and
+// before the removal ran: the removal forgets nothing, tells the server
+// nothing, and the page shows why.
+func TestRemoveServerTransferredMeanwhile(t *testing.T) {
+	h := newHarness(t)
+	b := signedInBrowser(t, h)
+	ctx := context.Background()
+	mine, other := testServerID(t), testServerID(t)
+	h.claim(t, mine, "mine", sessionAccount(t, h, b))
+	next := edgeproto.Account{Provider: "github", Subject: "2"}
+	h.claim(t, other, "other", next)
+	h.link.removing = func() {
+		if err := h.svc.TransferOwner(ctx, mine, edgeproto.AccountPrincipal(next)); err != nil {
+			t.Error(err)
+		}
+	}
+	resp, body := b.post(t, "/servers/remove", url.Values{"server": {mine}})
+	if want := "only the owner of " + mine + " can remove it"; resp.StatusCode != http.StatusForbidden || !strings.Contains(body, want) {
+		t.Errorf("removal after a transfer: %s, want 403 and %q in:\n%s", resp.Status, want, body)
+	}
+	srv, err := h.svc.store.Server(ctx, mine)
+	if err != nil || srv.Owner == nil || srv.Owner.Subject != next.Subject {
+		t.Errorf("server after the refused removal: %+v, %v; want it owned by %s", srv, err, next.Subject)
+	}
+	if len(h.link.unenroll) != 0 {
+		t.Errorf("unenrolled = %v, want none", h.link.unenroll)
+	}
+}
+
 func TestEdgeKeyPersists(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, keyFile)

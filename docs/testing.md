@@ -1230,9 +1230,9 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
-- In CI each shard uploads `playwright-report-<shard>` and
-  `playwright-results-<shard>` for seven days, on success and failure:
-  `gh run download <session-id> -n playwright-report-1`.
+- In CI each shard uploads one artifact, `playwright-<shard>`, for seven
+  days, on success and failure. It holds `playwright-report/` and
+  `test-results/`: `gh run download <session-id> -n playwright-1`.
 
 In CI (`CI` set) a failed test is retried once, on a new server and new
 gateways like any other test; locally nothing is retried. A test that failed
@@ -1704,8 +1704,9 @@ cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
-merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
-`release-build`) first run `.github/actions/apt-mirrors`. It asks
+merge queue job that installs Ubuntu packages on a hosted runner
+(`release-build`) first runs `.github/actions/apt-mirrors`; `dashboard-e2e`
+instead tries Playwright's install up to three times. The action asks
 `archive.ubuntu.com`, `azure.archive.ubuntu.com` and
 `mirrors.edge.kernel.org` for the release's `InRelease` file, 5 s each, and
 writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
@@ -1718,9 +1719,9 @@ timeout and orders the same three mirrors by asking each for `InRelease` with
 http, where a silent one costs 10 s a file. The test fails after 3 minutes
 with the build's output instead of running into `go test`'s limit.
 
-Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
-`ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
-for the Windows ones. Outside contributors' runs wait for a maintainer's approval
+A job that does not go through `azure-job.yml` (below) runs on a
+GitHub-hosted runner: `ubuntu-latest` and `ubuntu-24.04-arm` for the Linux
+jobs, `windows-latest` and `windows-11-arm` for the Windows ones. Outside contributors' runs wait for a maintainer's approval
 (`gh api repos/3xDevOps/cloudfield/actions/permissions/fork-pr-contributor-approval`
 reports `all_external_contributors`; organization members and repository
 collaborators are not asked). A fork can edit the workflows, so read its
@@ -1728,11 +1729,13 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
-The four `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
-toolchains preinstalled on the runner (`.github/actions/free-disk`). The
-deletion runs as the systemd unit `free-disk` while the job restores its
-caches and builds its images. The step before the job's first test step waits
-for it, prints `df -h /` and fails the job if `rm` failed.
+On a hosted runner the four `integration` jobs, `arm64` and `dashboard-e2e`
+delete about 22 GB of toolchains preinstalled on the runner
+(`.github/actions/free-disk`); an Azure runner has the room. The deletion
+runs as the systemd unit `free-disk` while the job restores its caches, and
+in `arm64` while it builds its images too. A later step waits for it, before
+the job's commands in a job that goes through `azure-job.yml`, prints
+`df -h /` and fails the job if `rm` failed.
 
 | Job | Sessions | Locally |
 | --- | --- | --- |
@@ -1767,10 +1770,9 @@ pass or a failure.
 A job that passes `group` stays on a hosted runner while the repository
 variable `AZURE_HOSTED_GROUPS` lists that group. The `unit-tests` jobs pass
 `unit`: they are no faster on Azure.
-`script-tests`, `unit-tests`, `store-tests`,
-`integration (scheduler, other packages)` and
-`integration (server-restart, server-flows)` run through it, so their checks
-are named `<job> / run`.
+`script-tests`, `unit-tests`, `store-tests`, `dashboard`, the four
+`integration` jobs and `dashboard-e2e` run through it, so their checks are
+named `<job> / run`.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,

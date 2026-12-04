@@ -83,7 +83,7 @@ func (p Profile) nativeLaunch(dir string, argv []string, env map[string]string) 
 		return NativeLaunch{
 			Files: map[string][]byte{"aether.ts": body},
 			Args:  []string{"-e", extension},
-			Env:   map[string]string{"AETHER_MANAGED_NATIVE_WAKE": path.Join(dir, "aether.ts")},
+			Env:   map[string]string{coordtransport.ManagedNativeWakeEnv: path.Join(dir, "aether.ts")},
 		}, nil
 	case "claude":
 		return claudeNativeLaunch(dir)

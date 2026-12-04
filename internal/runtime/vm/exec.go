@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -133,6 +134,24 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 		return nil, nil, err
 	}
 	return p, p.Attach(true), nil
+}
+
+// spawnManaged is spawn for a process of a managed execution, named kind and
+// a random ID. A start the helper gave up on is made again until ctx's
+// deadline: the guest was short of CPU or still loading its memory after a
+// restore, which says nothing about what already runs in it, and nothing of
+// that program ran. A ctx with no deadline gets the one start: a close or a
+// kill must not wait for a guest that may never start a program again.
+func (e *engine) spawnManaged(ctx context.Context, key, kind string, spec guest.ProcessSpec) (string, process, runtime.Attachment, error) {
+	_, bounded := ctx.Deadline()
+	for {
+		spec.ID = processID(kind)
+		p, att, err := e.spawn(ctx, key, spec)
+		if start, ok := errors.AsType[*guest.StartError](err); !ok || !start.TimedOut || !bounded || ctx.Err() != nil {
+			return spec.ID, p, att, err
+		}
+		slog.Info("vm runtime: the guest took too long to start a program; starting it again", "vm", key, "error", err)
+	}
 }
 
 func (e *engine) exec(ctx context.Context, key string, argv []string, workDir string) (int, string, string, error) {

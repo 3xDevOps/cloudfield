@@ -186,7 +186,7 @@ func ownerRefusal(err error) error {
 // policy and agentVersion are from its hello, and origin the relay
 // origin it enrolled at. It records nothing, and fails with an
 // edgeproto.Refusal, when the server or the account is blocked, the
-// account no longer exists, or the server has an owner.
+// account no longer exists, or another account owns the server.
 func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
 	if !edgeproto.ValidServerID(serverID) {
 		return fmt.Errorf("edge: record claim: invalid server id %q", serverID)
@@ -224,6 +224,20 @@ func (s *Service) RemoveServer(ctx context.Context, serverID string) error {
 		return err
 	}
 	return nil
+}
+
+// RemoveOwnedServer forgets serverID and its directory, as owner asked
+// from the Servers page. It forgets nothing, and fails with the error the
+// page shows, when serverID is not claimed or owner does not own it.
+func (s *Service) RemoveOwnedServer(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	err := s.store.DeleteOwnedServer(ctx, serverID, owner)
+	switch {
+	case errors.Is(err, edgestore.ErrNotFound):
+		return edgeproto.RefusalUnknownServer
+	case errors.Is(err, edgestore.ErrNotOwner):
+		return pageErr(http.StatusForbidden, "only the owner of %s can remove it", serverID)
+	}
+	return err
 }
 
 // ReplaceDirectory replaces the directory of the claimed server serverID.

@@ -116,11 +116,10 @@ func TestFailedThawKeepsTheDeadline(t *testing.T) {
 
 func TestASessionFreezeWaitsForASpawnOnlyAsLongAsItsCaller(t *testing.T) {
 	procs := newProcesses(nil)
-	procs.mu.Lock()
+	procs.sessionStarts = 1
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	err := procs.refuseSessionSpawns(ctx)
-	procs.mu.Unlock()
 	if !errors.Is(err, context.DeadlineExceeded) || procs.sessionFrozen {
 		t.Fatalf("a freeze behind a spawn whose caller gave up = %v, spawns refused %t", err, procs.sessionFrozen)
 	}

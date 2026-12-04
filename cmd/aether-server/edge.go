@@ -251,6 +251,14 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	}
 	if pinned != nil {
 		_, _ = fmt.Fprintf(tw, "edge key\t%s\n", edgeproto.EdgeKeyFingerprint(pinned))
+		switch since, serr := state.SignedSince(pinned); {
+		case serr != nil:
+			_, _ = fmt.Fprintf(tw, "key proof\tunreadable: %s; the server refuses every connection until edge trust removes it\n", edgeagent.Clean(serr.Error()))
+		case since.IsZero():
+			_, _ = fmt.Fprintln(tw, "key proof\tnone recorded; a connection without it is accepted")
+		default:
+			_, _ = fmt.Fprintf(tw, "key proof\tfirst on %s; a connection without it is refused\n", since.Format(time.DateOnly))
+		}
 	} else {
 		_, _ = fmt.Fprintln(tw, "edge key\tnot pinned yet; the server pins it when it first connects")
 	}
@@ -426,8 +434,30 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	}
 	key := info.Key
 	offered := edgeproto.EdgeKeyFingerprint(key)
+	since, serr := state.SignedSince(key)
 	if pinned.Equal(key) {
 		_, _ = fmt.Fprintf(w, "the pinned edge key already is %s\n", offered)
+		switch {
+		case serr != nil:
+			_, _ = fmt.Fprintf(w, "The record of the edge's key proof cannot be read (%v), so the server refuses every connection.\n", serr)
+			_, _ = fmt.Fprint(w, "Type yes to remove it and accept connections without the proof until the next one with it: ")
+		case since.IsZero():
+			return nil
+		default:
+			_, _ = fmt.Fprintf(w, "The edge first proved it holds this key on %s, and since then the server refuses a connection without the proof.\n", since.Format(time.DateOnly))
+			_, _ = fmt.Fprint(w, "Type yes to accept connections without it until the next one with it: ")
+		}
+		answer, rerr := bufio.NewReader(in).ReadString('\n')
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return rerr
+		}
+		if strings.TrimSpace(answer) != "yes" {
+			return errors.New("unchanged; the server still refuses connections from this edge without the proof")
+		}
+		if err = state.Trust(key, pinned, since, serr); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(w, "accepted; the server takes connections from this edge without the proof until the next one with it")
 		return nil
 	}
 	old := "none"
@@ -436,6 +466,12 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	}
 	_, _ = fmt.Fprintf(w, "pinned edge key:  %s\n%s presents: %s\n", old, edgeURL, offered)
 	_, _ = fmt.Fprintln(w, "Compare it with the fingerprint the edge's operator publishes. A key you did not expect means another party may be answering for the edge.")
+	switch {
+	case serr != nil:
+		_, _ = fmt.Fprintf(w, "The record of this key's proof cannot be read (%v); pinning the key removes it.\n", serr)
+	case !since.IsZero():
+		_, _ = fmt.Fprintf(w, "The edge holding this key first proved it holds it on %s. Pinning the key removes that record, so the server accepts connections without the proof until the next one with it.\n", since.Format(time.DateOnly))
+	}
 	_, _ = fmt.Fprint(w, "Type yes to pin the new key: ")
 	answer, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -444,7 +480,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	if strings.TrimSpace(answer) != "yes" {
 		return errors.New("not pinned; the edge key is unchanged")
 	}
-	if err = state.Pin(key); err != nil {
+	if err = state.Trust(key, pinned, since, serr); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "pinned %s; the server uses it when it next reconnects\n", offered)
@@ -540,7 +576,7 @@ func applyMove(w io.Writer, dataDir, edgeURL, configPath string, snapshot map[st
 		}
 		for _, key := range []string{"edge-url", "data-dir"} {
 			if now[key] != snapshot[key] {
-				return fmt.Errorf("%s changed while edge move ran: %s is now %q, was %q; nothing changed, run it again", configPath, key, now[key], snapshot[key])
+				return fmt.Errorf("%s changed while edge move ran: %s is now %q, was %q; edge-url was not changed, run it again", configPath, key, now[key], snapshot[key])
 			}
 		}
 		now["edge-url"] = m.To
