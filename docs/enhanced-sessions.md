@@ -952,7 +952,10 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
+- A Codex subagent nests in the timeline with the task it was given as its
+  Prompt, and one interrupted while Codex goes on shows stopped. It does not
+  keep the session working, so the session can read idle while the subagent
+  works. A subagent spawned just as the server restarts can show no Prompt.
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.

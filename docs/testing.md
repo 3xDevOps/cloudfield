@@ -539,8 +539,9 @@ Standard session whose agent sets `IdleWake` in its capabilities
 (`internal/harness/capabilities.go`); the others skip it. A session must never
 need you while its subagent works. It should show `working`, or
 `waiting-agents` when Standard Claude Code ends the turn with the subagent
-still running in the background. Cloudfield gets no
-signal for a Codex subagent, and Standard Claude Code's Stop hook can arrive
+still running in the background. A Codex subagent does not hold a session
+working (Standard Codex sends no signal for it, and Enhanced shows it in the
+timeline only), and Standard Claude Code's Stop hook can arrive
 without the subagent among its background tasks, so those sessions can read as
 idle; the test logs their idle states as a known gap and fails any other.
 

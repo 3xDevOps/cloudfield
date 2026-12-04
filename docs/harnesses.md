@@ -19,7 +19,7 @@ agent once without input, commits the result and exits.
 | --- | --- | --- | --- |
 | `antigravity` | Antigravity CLI (runs as `agy`) | run `agy` | None known |
 | `claude` | Claude Code | `claude auth login`, or `/login` inside `claude` | Set up suggests Standard until the Enhanced adapter is installed: it runs on the Claude Agent SDK |
-| `codex` | OpenAI Codex CLI | `codex login --device-auth` | Standard sessions need Codex 0.131.0 or newer; subagents do not nest in Enhanced |
+| `codex` | OpenAI Codex CLI | `codex login --device-auth` | Standard sessions need Codex 0.131.0 or newer; Enhanced subagents nest, but the session can read idle while one works |
 | `copilot` | GitHub Copilot CLI | `copilot login --device-code` | Enhanced sessions cannot take back `--allow-all` |
 | `cursor` | Cursor CLI (runs as `agent`) | `NO_OPEN_BROWSER=1 agent login` | A Cursor admin policy can bring back approval prompts |
 | `gemini` | Gemini CLI | API key, or `NO_BROWSER=true gemini` | Serves paid API keys and Code Assist only |
@@ -1221,7 +1221,10 @@ mounts.
 - Antigravity has no Enhanced mode.
 - Only Claude Code and oh-my-pi can switch a running session between Standard
   and Enhanced ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
-- Codex subagents do not nest in the Enhanced timeline.
+- An Enhanced Codex subagent nests in the timeline with the task it was
+  given as its Prompt, but it does not keep the session working: the session
+  can read idle while the subagent works. A subagent spawned just as the
+  server restarts can show no Prompt.
 - Antigravity has no hooks and no idle wake. A
   [subsession](teams.md#subsessions) refuses it Standard, so it runs
   Background there.
