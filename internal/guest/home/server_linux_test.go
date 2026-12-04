@@ -195,10 +195,57 @@ func TestServerKeepsADirectoryHoldingAPin(t *testing.T) {
 	}
 }
 
+// A pin can sit several directories deep: a Cursor login at
+// .config/cursor/auth.json and an OpenCode login at
+// .local/share/opencode/auth.json. Every directory on the way to either is
+// held in place, not only its immediate parent, and a RENAME_EXCHANGE that
+// would move one is refused like a plain rename, while an unrelated directory
+// still moves.
+func TestServerKeepsEveryDirectoryAboveAPin(t *testing.T) {
+	dir := t.TempDir()
+	h := filepath.Join(dir, "home")
+	pins := []string{".config/cursor/auth.json", ".local/share/opencode/auth.json"}
+	for _, d := range []string{filepath.Join(h, ".config/cursor"), filepath.Join(h, ".local/share/opencode"), filepath.Join(h, "free")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shares := []Share{{Source: h}}
+	for _, rel := range pins {
+		if err := os.WriteFile(filepath.Join(h, rel), []byte("token"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		shares = append(shares, Share{Source: h, Subpath: rel})
+	}
+	s := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: shares}, Reserve{MinFree: -1})
+	t.Cleanup(s.close)
+	ctx := t.Context()
+	for _, held := range []string{"0/.config", "0/.config/cursor", "0/.local", "0/.local/share", "0/.local/share/opencode"} {
+		if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: held, NewPath: held + "-old"}); syscall.Errno(r.GetErrno()) != unix.EBUSY {
+			t.Errorf("rename %s = %v, want EBUSY", held, syscall.Errno(r.GetErrno()))
+		}
+		if r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: held, Dir: true}); syscall.Errno(r.GetErrno()) != unix.EBUSY {
+			t.Errorf("remove %s = %v, want EBUSY", held, syscall.Errno(r.GetErrno()))
+		}
+	}
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/.config", NewPath: "0/free", Flags: unix.RENAME_EXCHANGE}); syscall.Errno(r.GetErrno()) != unix.EBUSY {
+		t.Errorf("exchange of a directory holding a pin = %v, want EBUSY", syscall.Errno(r.GetErrno()))
+	}
+	for _, rel := range pins {
+		if _, err := os.Stat(filepath.Join(h, rel)); err != nil {
+			t.Errorf("a directory holding %s was changed: %v", rel, err)
+		}
+	}
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/free", NewPath: "0/free-moved"}); r.GetErrno() != 0 {
+		t.Errorf("rename of an unrelated directory = %v, want 0", syscall.Errno(r.GetErrno()))
+	}
+}
+
 // An Isolated session serves the home read-only, so a directory holding a pin
 // is never renamed or removed on the real home: the guest's overlay copies it
-// up to the VM disk (proven end to end under the kvm build tag). The host
-// refuses the write with EROFS and the real home stays intact.
+// up to the VM disk (proven end to end in
+// TestKVMIsolatedHomeDirectoryCopiesUp). The host refuses the write with
+// EROFS and the real home stays intact.
 func TestServerNeverMovesAnIsolatedHomeDirectory(t *testing.T) {
 	dir := t.TempDir()
 	h := filepath.Join(dir, "home")
