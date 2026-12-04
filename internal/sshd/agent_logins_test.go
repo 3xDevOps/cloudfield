@@ -334,9 +334,6 @@ func TestRemovingALoginInUseNamesTheOwnersSessionsAndCountsTheRest(t *testing.T)
 	}
 }
 
-// Removing a login removes the volume its sessions' mounts came from
-// before its directory and row; a volume the runtime will not remove keeps
-// the login, so the removal can be asked again.
 // agent.login.check asks about the default login, which a run records as
 // "", and refuses while sessions use it in the words a removal uses; with
 // none it answers. The member has no added login: the check needs none.
@@ -365,6 +362,9 @@ func TestCheckingTheDefaultLoginNamesTheSessionsOnIt(t *testing.T) {
 	}
 }
 
+// Removing a login removes the volume its sessions' mounts came from
+// before its directory and row; a volume the runtime will not remove keeps
+// the login, so the removal can be asked again.
 func TestRemovingALoginRemovesItsVolume(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")

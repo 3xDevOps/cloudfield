@@ -408,18 +408,19 @@ cloudfield: rpc error -32003: your default login is in use by your sessions run-
 ```
 
 A spare session, made ahead of a launch and hidden from everyone, does not
-count. The check runs once, before the sign-in; a session started while the
-sign-in runs is not refused. The CLI checks only a default login that is
+count. The check runs before the sign-in, and again on **Start again**; a
+session started while the sign-in runs is not refused. The CLI checks only a default login that is
 signed in with no problem, and the dialog only from **Switch account**: the
 other entries (**Sign in again** on a signed-out login, a session's Chat, the
 Usage page) answer a refused sign-in, and the sessions waiting for it would
 otherwise hold it up. A server without `agent.login.check` checks nothing.
 
 **Done** reads the default login back. When its kind is not the one you
-chose, it says which file still signs it in instead of a plain success. A
-Console sign-in does not remove `~/.claude/.credentials.json`, and Anthropic
-documents that a claude.ai login that still works ranks above a keyless
-Console sign-in, so the login still reads as a subscription. Anthropic does
+chose, it says which file still signs it in instead of a plain success.
+Anthropic documents that a keyless Console sign-in signs out a claude.ai login
+stored on the machine; when `~/.claude/.credentials.json` is still there
+afterwards, a claude.ai login that still works ranks above a keyless Console
+sign-in, so the login still reads as a subscription. Anthropic does
 not document which of a subscription sign-in and a saved Console API key
 Claude Code uses; when the sign-in may have saved one, Done says Cloudfield
 cannot tell. How Cloudfield labels a home holding several sign-ins, and when
