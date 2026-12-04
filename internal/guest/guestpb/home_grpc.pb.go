@@ -25,22 +25,25 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Home_Lookup_FullMethodName   = "/aether.guest.v1.Home/Lookup"
-	Home_Getattr_FullMethodName  = "/aether.guest.v1.Home/Getattr"
-	Home_Setattr_FullMethodName  = "/aether.guest.v1.Home/Setattr"
-	Home_Readlink_FullMethodName = "/aether.guest.v1.Home/Readlink"
-	Home_Readdir_FullMethodName  = "/aether.guest.v1.Home/Readdir"
-	Home_Mknod_FullMethodName    = "/aether.guest.v1.Home/Mknod"
-	Home_Symlink_FullMethodName  = "/aether.guest.v1.Home/Symlink"
-	Home_Link_FullMethodName     = "/aether.guest.v1.Home/Link"
-	Home_Remove_FullMethodName   = "/aether.guest.v1.Home/Remove"
-	Home_Rename_FullMethodName   = "/aether.guest.v1.Home/Rename"
-	Home_Open_FullMethodName     = "/aether.guest.v1.Home/Open"
-	Home_Read_FullMethodName     = "/aether.guest.v1.Home/Read"
-	Home_Write_FullMethodName    = "/aether.guest.v1.Home/Write"
-	Home_Fsync_FullMethodName    = "/aether.guest.v1.Home/Fsync"
-	Home_Release_FullMethodName  = "/aether.guest.v1.Home/Release"
-	Home_Statfs_FullMethodName   = "/aether.guest.v1.Home/Statfs"
+	Home_Lookup_FullMethodName      = "/aether.guest.v1.Home/Lookup"
+	Home_Getattr_FullMethodName     = "/aether.guest.v1.Home/Getattr"
+	Home_Setattr_FullMethodName     = "/aether.guest.v1.Home/Setattr"
+	Home_Readlink_FullMethodName    = "/aether.guest.v1.Home/Readlink"
+	Home_Readdir_FullMethodName     = "/aether.guest.v1.Home/Readdir"
+	Home_Mknod_FullMethodName       = "/aether.guest.v1.Home/Mknod"
+	Home_Symlink_FullMethodName     = "/aether.guest.v1.Home/Symlink"
+	Home_Link_FullMethodName        = "/aether.guest.v1.Home/Link"
+	Home_Remove_FullMethodName      = "/aether.guest.v1.Home/Remove"
+	Home_Rename_FullMethodName      = "/aether.guest.v1.Home/Rename"
+	Home_Open_FullMethodName        = "/aether.guest.v1.Home/Open"
+	Home_Read_FullMethodName        = "/aether.guest.v1.Home/Read"
+	Home_Write_FullMethodName       = "/aether.guest.v1.Home/Write"
+	Home_Fsync_FullMethodName       = "/aether.guest.v1.Home/Fsync"
+	Home_Release_FullMethodName     = "/aether.guest.v1.Home/Release"
+	Home_Statfs_FullMethodName      = "/aether.guest.v1.Home/Statfs"
+	Home_Lock_FullMethodName        = "/aether.guest.v1.Home/Lock"
+	Home_Getlk_FullMethodName       = "/aether.guest.v1.Home/Getlk"
+	Home_LockRelease_FullMethodName = "/aether.guest.v1.Home/LockRelease"
 )
 
 // HomeClient is the client API for Home service.
@@ -63,6 +66,11 @@ type HomeClient interface {
 	Fsync(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	Release(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	Statfs(ctx context.Context, in *HomeNodeRequest, opts ...grpc.CallOption) (*HomeStatfsReply, error)
+	Lock(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
+	Getlk(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeLockReply, error)
+	// LockRelease drops every byte-range lock of owner on the handle's file,
+	// as a close does.
+	LockRelease(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 }
 
 type homeClient struct {
@@ -233,6 +241,36 @@ func (c *homeClient) Statfs(ctx context.Context, in *HomeNodeRequest, opts ...gr
 	return out, nil
 }
 
+func (c *homeClient) Lock(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeErrnoReply)
+	err := c.cc.Invoke(ctx, Home_Lock_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *homeClient) Getlk(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeLockReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeLockReply)
+	err := c.cc.Invoke(ctx, Home_Getlk_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *homeClient) LockRelease(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeErrnoReply)
+	err := c.cc.Invoke(ctx, Home_LockRelease_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HomeServer is the server API for Home service.
 // All implementations must embed UnimplementedHomeServer
 // for forward compatibility.
@@ -253,6 +291,11 @@ type HomeServer interface {
 	Fsync(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error)
 	Release(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error)
 	Statfs(context.Context, *HomeNodeRequest) (*HomeStatfsReply, error)
+	Lock(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
+	Getlk(context.Context, *HomeLockRequest) (*HomeLockReply, error)
+	// LockRelease drops every byte-range lock of owner on the handle's file,
+	// as a close does.
+	LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
 	mustEmbedUnimplementedHomeServer()
 }
 
@@ -310,6 +353,15 @@ func (UnimplementedHomeServer) Release(context.Context, *HomeHandleRequest) (*Ho
 }
 func (UnimplementedHomeServer) Statfs(context.Context, *HomeNodeRequest) (*HomeStatfsReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Statfs not implemented")
+}
+func (UnimplementedHomeServer) Lock(context.Context, *HomeLockRequest) (*HomeErrnoReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Lock not implemented")
+}
+func (UnimplementedHomeServer) Getlk(context.Context, *HomeLockRequest) (*HomeLockReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Getlk not implemented")
+}
+func (UnimplementedHomeServer) LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method LockRelease not implemented")
 }
 func (UnimplementedHomeServer) mustEmbedUnimplementedHomeServer() {}
 func (UnimplementedHomeServer) testEmbeddedByValue()              {}
@@ -620,6 +672,60 @@ func _Home_Statfs_Handler(srv interface{}, ctx context.Context, dec func(interfa
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Home_Lock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeLockRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HomeServer).Lock(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Home_Lock_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HomeServer).Lock(ctx, req.(*HomeLockRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Home_Getlk_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeLockRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HomeServer).Getlk(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Home_Getlk_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HomeServer).Getlk(ctx, req.(*HomeLockRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Home_LockRelease_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeLockRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HomeServer).LockRelease(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Home_LockRelease_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HomeServer).LockRelease(ctx, req.(*HomeLockRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Home_ServiceDesc is the grpc.ServiceDesc for Home service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -690,6 +796,18 @@ var Home_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Statfs",
 			Handler:    _Home_Statfs_Handler,
+		},
+		{
+			MethodName: "Lock",
+			Handler:    _Home_Lock_Handler,
+		},
+		{
+			MethodName: "Getlk",
+			Handler:    _Home_Getlk_Handler,
+		},
+		{
+			MethodName: "LockRelease",
+			Handler:    _Home_LockRelease_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

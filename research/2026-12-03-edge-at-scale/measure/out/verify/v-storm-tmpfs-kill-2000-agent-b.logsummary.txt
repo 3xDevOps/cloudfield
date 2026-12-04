@@ -1,0 +1,44 @@
+log: v-storm-tmpfs-kill-2000-agent-b.edge.log
+servers enrolled (lines): 5078
+enrollments refused (lines): 23900
+
+per minute: enrolled refused
+05:54 499 64
+05:55 144 2536
+05:56 209 5453
+05:57 563 4611
+05:58 1284 864
+05:59 132 0
+06:00 207 133
+06:01 141 3590
+06:02 868 6481
+06:03 1031 168
+
+refusal reasons (server ids and addresses removed):
+  23699 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+     88 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+     85 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+     25 "relay: send to server <id>: failed to write msg: use of closed network connection"
+      1 "relay: send to server <id>: failed to write msg: failed to write frame: use of closed network connection"
+      1 "relay: send challenge: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+      1 "relay: read hello: failed to get reader: failed to read frame header: EOF"
+
+goroutine dump: 3381 goroutines; frames by count:
+   1686 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration.gowrap3()
+   1686 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).keepAlive
+   1646 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   1646 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   1646 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+   1644 github.com/3xDevOps/cloudfield/internal/edge/relay.readControl
+   1638 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration
+     25 github.com/3xDevOps/cloudfield/internal/edge/relay.sleep
+     25 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).storeDirectories
+     25 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).queueDirectoryLocked.gowrap1()
+      7 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+      6 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration.func1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.New.gowrap1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl.func1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).keepAlive.deferwrap1()
+      1 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).flushLoop
+      1 database/sql.OpenDB.gowrap1()
+      1 database/sql.(*DB).connectionOpener

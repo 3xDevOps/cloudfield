@@ -140,7 +140,7 @@ export class BrowserSession {
     requireValue(request && typeof request === 'object' && request.session_id === this.sessionID, 'Browser session changed; list pages again', 'stale_target');
     const state = this.pages.get(request.page_id);
     requireValue(state && !state.page.isClosed(), 'Page closed or unknown; list pages again', 'stale_target');
-    requireValue(request.page_revision === state.revision, 'Page navigated; take another snapshot', 'stale_target');
+    requireValue(request.page_revision === state.revision, 'Page navigated; list pages again for the current revision', 'stale_target');
     return state;
   }
   async node(state, request) {

@@ -22,6 +22,9 @@ type launch struct {
 	// MinFreeDisk is the server's --min-free-disk as this monitor started,
 	// the reserve its file service leaves on the data filesystem.
 	MinFreeDisk int64 `json:"min_free_disk,omitempty"`
+	// UnitID is the record's: the uid and gid the monitor takes once the
+	// share is made, before Cloud Hypervisor and the file service start.
+	UnitID int `json:"unit_id,omitempty"`
 }
 
 func readLaunch(dir string) (launch, error) {
