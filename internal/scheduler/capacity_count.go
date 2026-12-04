@@ -125,8 +125,7 @@ func (s *Scheduler) countCapacityEvents(ctx context.Context, counts store.Capaci
 			if total, available, err := s.hostMemoryTotal(); err == nil {
 				e.UsedBytes = total - available
 			}
-			candidates, _ := s.memoryCandidates(ctx)
-			for _, candidate := range candidates {
+			for _, candidate := range s.memoryCandidates(ctx) {
 				// A closed session's VM has no time of last use and is idle.
 				if candidate.closed || candidate.idle && e.At.Sub(candidate.since) >= idleHour {
 					e.IdleHourBytes += candidate.memory

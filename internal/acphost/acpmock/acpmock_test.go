@@ -2,8 +2,11 @@ package acpmock
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +200,198 @@ func nextLine(t *testing.T, lines <-chan string) string {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for agent output")
 		return ""
+	}
+}
+
+// askDemo plays PromptDemoAsk wrapped in session instructions in a session
+// rooted at cwd, answers its permission request with option and returns the
+// agent's lines up to and including the request, and the lines after it.
+func askDemo(t *testing.T, cwd, option string) (before, after []string) {
+	t.Helper()
+	fix, err := Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go New(fix).Serve(agentIn, agentOut)
+	t.Cleanup(func() { _ = hostOut.Close(); _ = hostIn.Close() })
+	lines := make(chan string, 64)
+	go func() {
+		scan := bufio.NewScanner(hostIn)
+		for scan.Scan() {
+			lines <- scan.Text()
+		}
+		close(lines)
+	}()
+	send := func(line string) { go func() { _, _ = io.WriteString(hostOut, line+"\n") }() }
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":%q,"mcpServers":[]}}`, cwd))
+	nextLine(t, lines)
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`,
+		fix.SessionID(), PromptDemoAsk+"\n\nYou are a Cloudfield session."))
+	for {
+		line := nextLine(t, lines)
+		before = append(before, line)
+		if !strings.Contains(line, `"method":"session/request_permission"`) {
+			continue
+		}
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			t.Fatal(err)
+		}
+		outcome := fmt.Sprintf(`{"outcome":"selected","optionId":%q}`, option)
+		if option == "cancelled" {
+			outcome = `{"outcome":"cancelled"}`
+		}
+		send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":%s}}`, req.ID, outcome))
+		break
+	}
+	for {
+		line := nextLine(t, lines)
+		after = append(after, line)
+		if strings.Contains(line, `"stopReason"`) {
+			return before, after
+		}
+	}
+}
+
+type askLine struct {
+	Method string
+	Kind   string
+	ID     string
+	Status string
+	Title  string
+	Stop   string
+	Plan   []string
+}
+
+func parseAskLines(lines []string) []askLine {
+	var out []askLine
+	for _, line := range lines {
+		var msg struct {
+			Method string `json:"method"`
+			Result struct {
+				Stop string `json:"stopReason"`
+			} `json:"result"`
+			Params struct {
+				ToolCall struct {
+					ID string `json:"toolCallId"`
+				} `json:"toolCall"`
+				Update struct {
+					Kind   string `json:"sessionUpdate"`
+					ID     string `json:"toolCallId"`
+					Status string `json:"status"`
+					Title  string `json:"title"`
+					Plan   []struct {
+						Content string `json:"content"`
+					} `json:"entries"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &msg) != nil {
+			continue
+		}
+		u := msg.Params.Update
+		l := askLine{Method: msg.Method, Kind: u.Kind, ID: u.ID, Status: u.Status, Title: u.Title, Stop: msg.Result.Stop}
+		for _, e := range u.Plan {
+			l.Plan = append(l.Plan, e.Content)
+		}
+		if msg.Method == "session/request_permission" {
+			l.ID = msg.Params.ToolCall.ID
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func finishedBeforeText(t *testing.T, lines []askLine) {
+	t.Helper()
+	open := map[string]bool{}
+	for _, l := range lines {
+		switch {
+		case l.Method == "session/request_permission":
+			open[l.ID] = true
+		case l.Kind == "tool_call" || l.Kind == "tool_call_update":
+			open[l.ID] = l.Status != "completed" && l.Status != "failed"
+		case l.Kind == "agent_message_chunk":
+			for id, running := range open {
+				if running {
+					t.Fatalf("text started while tool call %s was unfinished", id)
+				}
+			}
+		}
+	}
+}
+
+func TestPromptDemoAskEditsThenRunsTheTestsOnlyWhenAllowed(t *testing.T) {
+	cwd := t.TempDir()
+	before, after := askDemo(t, cwd, "allow")
+	var plan []string
+	reads := map[string]string{}
+	var edited bool
+	for _, l := range parseAskLines(before) {
+		switch {
+		case l.Kind == "plan" && plan == nil:
+			plan = l.Plan
+		case l.Kind == "tool_call" && strings.HasPrefix(l.ID, "demo-read-"):
+			reads[l.ID] = l.Title
+		case l.ID == "demo-edit" && l.Status == "completed":
+			edited = true
+		case l.ID == "demo-test" && l.Method != "session/request_permission":
+			t.Fatalf("npm test was reported before Allow: %+v", l)
+		}
+	}
+	if want := []string{"Read the billing module", "Round totals to cents", "Run the tests"}; strings.Join(plan, "|") != strings.Join(want, "|") {
+		t.Fatalf("plan = %v, want %v", plan, want)
+	}
+	if reads["demo-read-1"] != "Read src/billing.js" || reads["demo-read-2"] != "Read test/billing.test.js" || !edited {
+		t.Fatalf("before the request: reads %v, edited %v", reads, edited)
+	}
+	ran := strings.Join(after, "\n")
+	if !strings.Contains(ran, "ok 1 - total adds two amounts") || !strings.Contains(ran, "passes") {
+		t.Fatalf("after allow:\n%s", ran)
+	}
+	if got, err := os.ReadFile(filepath.Join(cwd, "src", "billing.js")); err != nil || string(got) != demoNewBilling {
+		t.Fatalf("src/billing.js = %q, %v", got, err)
+	}
+	finishedBeforeText(t, parseAskLines(append(before, after...)))
+}
+
+func TestPromptDemoAskFailsTheCommandWhenRejected(t *testing.T) {
+	cwd := t.TempDir()
+	before, after := askDemo(t, cwd, "reject")
+	out := strings.Join(after, "\n")
+	if strings.Contains(out, "ok 1 - total adds two amounts") || !strings.Contains(out, "the tests were not run") {
+		t.Fatalf("after reject:\n%s", out)
+	}
+	var failed bool
+	for _, l := range parseAskLines(after) {
+		failed = failed || (l.ID == "demo-test" && l.Status == "failed")
+	}
+	if !failed {
+		t.Fatalf("the rejected npm test was not marked failed:\n%s", out)
+	}
+	finishedBeforeText(t, parseAskLines(append(before, after...)))
+	if got, err := os.ReadFile(filepath.Join(cwd, "src", "billing.js")); err != nil || string(got) != demoNewBilling {
+		t.Fatalf("the edit comes before the ask, so src/billing.js = %q, %v", got, err)
+	}
+}
+
+func TestPromptDemoAskEndsCancelledWhenInterrupted(t *testing.T) {
+	cwd := t.TempDir()
+	_, after := askDemo(t, cwd, "cancelled")
+	var stop string
+	for _, l := range parseAskLines(after) {
+		if l.Kind == "agent_message_chunk" {
+			t.Fatalf("an interrupted ask sent text:\n%s", strings.Join(after, "\n"))
+		}
+		if l.Stop != "" {
+			stop = l.Stop
+		}
+	}
+	if stop != "cancelled" {
+		t.Fatalf("stopReason = %q, want cancelled", stop)
 	}
 }

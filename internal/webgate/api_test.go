@@ -802,59 +802,101 @@ func TestImportReplyAfterASlowBackend(t *testing.T) {
 // A reply cut short at the import's total limit ends as a truncated body,
 // not as a complete response carrying only a prefix of the JSON.
 func TestImportReplyCutAtTotalLimitIsTruncated(t *testing.T) {
-	server := importTestServer(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	server := importTestUnstarted(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
 		return json.RawMessage(`"` + strings.Repeat("x", 8<<20) + `"`), nil
 	}}, 30*time.Second, 300*time.Millisecond)
+	// Without small buffers on both ends the kernel may absorb the reply.
+	server.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			if err := c.(*importConn).Conn.(*net.TCPConn).SetWriteBuffer(128 << 10); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	server.Start()
 	conn, reader := importTestConn(t, server)
+	if err := conn.(*net.TCPConn).SetReadBuffer(128 << 10); err != nil {
+		t.Fatal(err)
+	}
+	// The server's idle limit, not a load-dependent client deadline, ends
+	// a stuck reply.
+	if err := conn.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := io.WriteString(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
 		t.Fatal(err)
 	}
-	// The reply's first pieces fill the socket buffers; the total limit
-	// passes while the next one waits.
-	time.Sleep(time.Second)
 	res, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The reply has started, so its total limit is running; it passes
+	// while the next piece waits for the full socket buffers.
+	time.Sleep(time.Second)
 	body, err := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("reply cut at the total limit: status %d, %d of %d bytes, error %v", res.StatusCode, len(body), 8<<20+2, err)
 	}
 }
 
-// Over HTTP/2 a reader that keeps granting credit at about one TLS record
-// per idle limit keeps its reply: the stream deadline covers one piece.
-func TestImportReplyKeepsASlowReaderOverHTTP2(t *testing.T) {
-	size := 80 << 10
-	server := importTestUnstarted(t, &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
-		return json.RawMessage(`"` + strings.Repeat("x", size-2) + `"`), nil
-	}}, 3*time.Second, time.Minute)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	framer := importTestH2Conn(t, server, 0)
-	importTestH2Request(t, server, framer, 1, "config.import", "{}")
-	done := make(chan struct{})
-	granted := make(chan struct{})
-	go func() {
-		defer close(granted)
-		// 16 KiB a second: a 16 KiB piece takes one, a 64 KiB piece four.
-		for tick := time.NewTicker(250 * time.Millisecond); ; {
-			select {
-			case <-done:
-				tick.Stop()
-				return
-			case <-tick.C:
-				if framer.WriteWindowUpdate(1, 4<<10) != nil {
-					return
-				}
-			}
+// pieceRecorder records an import reply's writes and the write deadlines
+// set through http.ResponseController, in order.
+type pieceRecorder struct {
+	header http.Header
+	events []pieceEvent
+}
+
+type pieceEvent struct {
+	deadline, at time.Time
+	write        []byte
+}
+
+func (p *pieceRecorder) Header() http.Header { return p.header }
+
+func (p *pieceRecorder) WriteHeader(int) {}
+
+func (p *pieceRecorder) Write(b []byte) (int, error) {
+	p.events = append(p.events, pieceEvent{write: bytes.Clone(b), at: time.Now()})
+	return len(b), nil
+}
+
+func (p *pieceRecorder) SetWriteDeadline(deadline time.Time) error {
+	p.events = append(p.events, pieceEvent{deadline: deadline})
+	return nil
+}
+
+func (p *pieceRecorder) FlushError() error { return nil }
+
+// Over HTTP/2 an import reply goes out in pieces of at most one TLS record,
+// each after a fresh stream write deadline, so a reader granting about a
+// record per idle limit keeps its reply.
+func TestImportReplyPiecesOverHTTP2(t *testing.T) {
+	reply := []byte(`"` + strings.Repeat("x", 80<<10-2) + `"`)
+	g := &Gateway{configImportIdle: time.Minute, configImportDuration: time.Hour}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/config.import", nil)
+	r.ProtoMajor, r.ProtoMinor = 2, 0
+	w := &pieceRecorder{header: http.Header{}}
+	start := time.Now()
+	g.writeImportReply(w, r, http.StatusOK, reply)
+	if got := w.header.Get("Content-Length"); got != strconv.Itoa(len(reply)) {
+		t.Fatalf("Content-Length = %q, want %d", got, len(reply))
+	}
+	var sent []byte
+	last := start
+	for i, e := range w.events {
+		if e.write == nil {
+			continue
 		}
-	}()
-	n := importTestH2Read(t, framer, 1)
-	close(done)
-	<-granted
-	if n != size {
-		t.Fatalf("a reader granting 16 KiB a second got %d of %d bytes", n, size)
+		if len(e.write) > 16<<10 {
+			t.Fatalf("piece of %d bytes is larger than a TLS record", len(e.write))
+		}
+		if i == 0 || w.events[i-1].write != nil || w.events[i-1].deadline.Before(last.Add(g.configImportIdle)) {
+			t.Fatalf("piece %d bytes into the reply was written without a fresh write deadline", len(sent))
+		}
+		sent, last = append(sent, e.write...), e.at
+	}
+	if !bytes.Equal(sent, reply) {
+		t.Fatalf("pieces carry %d bytes that differ from the %d-byte reply", len(sent), len(reply))
 	}
 }
 

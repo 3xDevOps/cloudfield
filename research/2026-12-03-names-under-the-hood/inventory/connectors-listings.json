@@ -1,0 +1,427 @@
+[
+  {
+    "name": "aether_* tool names, run-session bridge (12 tools)",
+    "kind": "tool",
+    "members": ["aether_status", "aether_send", "aether_inbox", "aether_ask", "aether_reply", "aether_report", "aether_subsession_options", "aether_subsession_start", "aether_subsessions", "aether_subsession_cancel", "aether_memory_search", "aether_memory_add"],
+    "defined_at": [
+      "internal/mcpbridge/tools.go:20-25 (six consts toolStatus..toolReport, each a full literal)",
+      "internal/mcpbridge/children.go:23,34,47,57",
+      "internal/mcpbridge/memory.go:16-17"
+    ],
+    "written_by": ["aether-server mcp (internal/mcpbridge.Run, cmd/aether-server/mcp.go:17-26) registers them in the stdio MCP server inside a session container; registerTools/registerChildTools/registerMemoryTools are called from internal/mcpbridge/mcpbridge.go:72-75"],
+    "readers": [
+      {"program": "the coding agent in an Enhanced (ACP) session: it lists the tools and calls them by name; the model also reads the names in the role card, hook texts and tool descriptions", "evidence": "internal/coordhooks/guide.go:86-94,128,156-167,245-248 (names in text); internal/protocol/coord.go:84,272,286", "can_follow_a_rename": "yes for new text and new tool lists; a model resuming a long transcript that contains the old names still sees them in its own history"},
+      {"program": "dashboard (web), reads saved and live transcripts to find aether_report calls", "evidence": "web/src/store/session-steps.ts:148 (regex accepts aether_report only, already accepts both aether-internal and cloudfield-internal); web/src/routes/run/stall-recovery.tsx:28-30 mirrors ReportReminderLead text 'Report your state with aether_report or aether-internal report'", "can_follow_a_rename": "yes for new dashboards; an already-installed old dashboard (the browser reloads, the Android/desktop shell embeds or loads the server's dashboard) would not recognise a renamed tool until reloaded; internal/coordhooks/guide.go:126-127 says released dashboards recognise the lead text"},
+      {"program": "Claude Code (CLAUDE_CODE_TERMINAL_MCP_TOOLS names mcp__aether__aether_report)", "evidence": "internal/harness/harness.go:470", "can_follow_a_rename": "yes, the env is built per launch, but a running container keeps the old value (docs/harnesses.md:391-395 says a running session picks the variable up when its container is next launched)"},
+      {"program": "scenario evals", "evidence": "internal/sessioneval/run.go:277-278; internal/server/testdata/coordagent/main.go:32-34; internal/server/testdata/soakagent/main.go:339,461,477", "can_follow_a_rename": "yes, in-repo"}
+    ],
+    "already_has_cloudfield_twin": "none for tools. The CLI twin cloudfield-internal exists (internal/coordhooks/guide.go:50-51,57-62); no cloudfield_* tool alias is registered anywhere",
+    "where_a_person_meets_it": "In the dashboard, an Enhanced session's step list shows the tool call (for example aether_report; web/src/lib/assistant-actions.ts parses it for assistant cards). In Claude Code/Codex's own tool-permission prompt for an Enhanced session the person sees mcp__aether__aether_send etc. In docs/mcp-bridge.md:92 onward (tool table) and docs/coordination.md.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: a person's CLAUDE.md/AGENTS.md or prompt templates naming aether_report; Claude Code permission allow rules mcp__aether__aether_* saved by the agent (see the permission-rules record)",
+    "notes": "aether_memory_search and aether_memory_add exist on two surfaces with the same name: here (bridge, per-session socket, schema in memory.go) and in internal/ops (connector/assistant). Total aether_* tool registrations on main: 43 in internal/ops + 12 here = 55, 53 distinct names. Parameter jsonschema tags also embed tool names: internal/protocol/coord.go:272,286, internal/protocol/children.go:98,101. Bridge tool descriptions also say 'aether-internal' via coordhooks.Named (internal/mcpbridge/tools.go:78,178), which already switches to cloudfield-internal in containers that have it."
+  },
+  {
+    "name": "aether_* tool names, ops registry (43 tools, plus bare search and fetch)",
+    "kind": "tool",
+    "members": ["aether_session_lifecycle", "aether_switch_session_mode", "aether_handoff_session", "aether_ask_assistant", "aether_decide_assistant_card", "aether_get_workspace", "aether_usage", "aether_environment_status", "aether_docs", "aether_view_context", "aether_save_launch_defaults", "aether_save_environment", "aether_changes", "aether_launch_options", "aether_memory_add", "aether_memory_pin", "aether_pr_create", "aether_pr_merge", "aether_my_preferences", "aether_remember", "aether_forget", "aether_list_workspaces", "aether_list_sessions", "aether_get_session", "aether_session_history", "aether_needs_attention", "aether_read_request", "aether_activity_summary", "aether_session_changes", "aether_pr_status", "aether_overlaps", "aether_memory_search", "aether_watches", "aether_watch", "aether_unwatch", "aether_launch_session", "aether_message_session", "aether_answer", "aether_pause_session", "aether_resume_session", "aether_mark_reviewed", "aether_decide_approval", "aether_stop_session"],
+    "defined_at": [
+      "internal/ops/act.go:41,47,52", "internal/ops/ask.go:25,29", "internal/ops/assistant.go:36,39,42,46,49,52,56", "internal/ops/changes.go:21", "internal/ops/launch.go:164", "internal/ops/memory.go:27,31", "internal/ops/pr.go:31,35", "internal/ops/preference.go:27,32,38", "internal/ops/read.go:81,84,89,93,97,100,103,107,110,113,116", "internal/ops/watch.go:42,45,48", "internal/ops/write.go:108,116,120,124,127,130,137,141",
+      "the prefix is NOT one constant: each is a string literal passed to opOf (internal/ops/ops.go:220), and register() uses it as the MCP tool name (internal/ops/ops.go:432-436)",
+      "tool names are repeated inside other tools' descriptions and error hints: internal/ops/attention.go:148-173, deadline.go:57-92, defaults.go:182-241, history.go:36, launch.go:107-194,452, pr.go:54-175, write.go:118,450,453,625-701, progress.go; internal/connector/connector.go:71-72 (serverInfo instructions); internal/assistant/instructions.md:23-392 (about 60 mentions)"
+    ],
+    "written_by": ["ops.RegisterConnector (internal/ops/ops.go:410-412) on each connector HTTP request, called from internal/connector/connector.go:293; ops.RegisterAssistant (internal/ops/ops.go:415-417) via internal/mcpbridge/assistant.go:16-20 for the member assistant (aether-server mcp --assistant)"],
+    "readers": [
+      {"program": "ChatGPT and Claude (remote connector clients): they read tools/list and call by name; the model sees the names", "evidence": "internal/ops/connector_test.go:269-293 (list shape); docs/connectors.md:390-413 (tool table); docs/chatgpt-plugin.md:125-143", "can_follow_a_rename": "no for a connector already registered in a person's ChatGPT or Claude: those apps cache tool lists per connector and a model's saved chats/instructions may reference old names; yes for a refreshed list (not verified how each app refreshes)"},
+      {"program": "ChatGPT directory review package: test cases name tools", "evidence": "packaging/chatgpt-plugin/plugin.json:54,60,66,72,78 (tools_triggered); docs/chatgpt-plugin.md:261-285", "can_follow_a_rename": "yes in repo, but a submitted listing needs resubmission (status not verified: docs/chatgpt-plugin.md table at lines 59-72 has status columns)"},
+      {"program": "the member assistant (Enhanced agent in the member's environment container)", "evidence": "internal/assistant/instructions.md:23-67; internal/assistant/eval/testdata/scenarios.json (about 40 tool names as expected calls)", "can_follow_a_rename": "yes, instructions are compiled into the server"},
+      {"program": "dashboard assistant action cards", "evidence": "web/src/lib/assistant-actions.ts:103-115 (regex ^aether_..., also maps retired aether_child_*, aether_children, *_run* to current names, so saved transcripts are read through a rename table already); web/src/components/assistant/action-card.tsx:60-64; web/e2e/assistant-script.ts:39", "can_follow_a_rename": "yes in new dashboards; saved transcripts in member homes/logs keep the old names forever, so the parser must keep reading the old names"},
+      {"program": "docs and eval harness", "evidence": "docs/connectors.md:328-1083; docs/mcp-bridge.md:92-310; internal/assistant/eval/scenario.go:66,159", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none: no cloudfield_* alias; web/src/lib/assistant-actions.ts:108-110 is a precedent for reading older names (aether_child_ -> aether_subsession_)",
+    "where_a_person_meets_it": "In ChatGPT or Claude, after adding the connector, the tool list and each tool call confirmation show aether_launch_session, aether_message_session, aether_stop_session etc. (the list comes from tools/list; exact client rendering not verified). In the dashboard's Assistant panel, action cards and step rows. In docs/connectors.md. In Claude Code/Codex permission prompts for the assistant.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: ChatGPT/Claude saved prompts, custom GPT or project instructions that tell the model to call aether_needs_attention or aether_launch_session; ChatGPT 'always allow' per-tool choices (docs/connectors.md:1080 says Claude/ChatGPT offer 'Allow once' and 'Always allow' per tool, stored by the client against the tool name; not verified how stored)",
+    "notes": "Counts on main (commit 204dfacdd), measured with a scratch test over ops.Ops: 45 ops in total (43 aether_* + the bare tools search and fetch at internal/ops/read.go:120,123); 39 are offered to the assistant (Tier != TierNone, internal/ops/ops.go:416); 35 are served to a connector with every scope granted (Scope != '', internal/ops/ops.go:412; TestConnectorToolList logs '35 tools'). Prefix rename effect measured on a scratch copy by replacing aether_ with cloudfield_ in internal/ops, internal/protocol, internal/coordhooks, internal/mcpbridge: TestConnectorToolList's 'names, descriptions and schemas' total goes from 14814 to 14998 bytes against the 15000 limit (2 bytes spare; see the budget record), so any longer name or added hint would fail it. internal/connector/connector.go:340 special-cases the bare names search and fetch (JSON-only answers)."
+  },
+  {
+    "name": "MCP server name aether (stdio bridge in Enhanced sessions and manual registration)",
+    "kind": "mcp-server",
+    "members": ["internal/mcpbridge.ServerName", "scheduler ACP session/new McpServerStdio.Name", "docs manual config key"],
+    "defined_at": [
+      "internal/mcpbridge/mcpbridge.go:29 (ServerName = \"aether\"; also the Implementation name the bridge serves at mcpbridge.go:70)",
+      "internal/scheduler/acp_driver.go:634-635 (Name: \"aether\", Command /opt/aether/aether-server, Args [mcp], passed as ACP session/new, resume and load McpServers)",
+      "internal/sessioneval/run.go:263 (config key), docs/mcp-bridge.md:41,51 (documented stdio server aether; manual JSON {\"mcpServers\":{\"aether\":...}} for Standard sessions)",
+      "docs/dashboard-frontend.md:929 (Codex call title mcp.aether.aether_*)"
+    ],
+    "written_by": ["the server's scheduler for each Enhanced session (internal/scheduler/acp_driver.go:627-637); acphost sends it in session/new, session/resume, session/load (internal/acphost/conn.go:326-356). Cloudfield writes no agent config file for it (docs/mcp-bridge.md:43-44)"],
+    "readers": [
+      {"program": "the ACP adapters for Claude Code and Codex: the server name becomes the tool namespace (mcp__aether__<tool> in Claude Code, mcp.aether.<tool> titles in Codex)", "evidence": "web/src/lib/assistant-actions.ts:103,113-115; internal/harness/harness.go:470; docs/harnesses.md:391", "can_follow_a_rename": "yes for new launches; resumed sessions re-send the config on resume/load (internal/acphost/session.go:434-445) so they would come back under the new name, while the agent's own saved history keeps the old fully qualified names"},
+      {"program": "a person's own script for Standard sessions (copy of the docs JSON)", "evidence": "docs/mcp-bridge.md:49-53", "can_follow_a_rename": "no for copies already made in /tmp or a repo; the doc is the only source"}
+    ],
+    "already_has_cloudfield_twin": "none. Server-side: the same binary is also reachable as /opt/aether/aether-server only (internal/coordtransport/paths.go:21-23); no /opt/cloudfield path exists",
+    "where_a_person_meets_it": "Claude Code in an Enhanced session: any permission prompt for a Cloudfield tool reads mcp__aether__aether_...; the /mcp list of the agent shows a server called aether; Codex shows mcp.aether.aether_*. In the dashboard transcript the tool_name field. In docs/mcp-bridge.md.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: person's agent config (settings.json allow rules, --allowedTools) naming mcp__aether__*",
+    "notes": "The name is a namespace for every Enhanced agent's tool names, so renaming it also renames every fully qualified name (see the fully-qualified-names record). A person who runs claude mcp add aether (docs/connectors.md:328) for the remote connector and uses it inside an Enhanced session gets two servers named aether with the same tool names (plausible clash, not verified how Claude Code resolves it)."
+  },
+  {
+    "name": "MCP server name aether (member assistant bridge)",
+    "kind": "mcp-server",
+    "defined_at": [
+      "internal/assistant/assistant.go:563-565 (Name: \"aether\", Args [mcp --assistant], Command /opt/aether/aether-server)",
+      "internal/mcpbridge/assistant.go:14 (AssistantSocketPath /run/aether-assistant/assistant.sock)",
+      "internal/assistant/eval/run.go:44,50 and internal/assistant/eval/fake.go:123 (eval harness, key aether; --allowedTools mcp__aether)"
+    ],
+    "written_by": ["internal/assistant when it opens the assistant's ACP session (acphost.Config.MCPServers)"],
+    "readers": [
+      {"program": "the assistant's agent (Claude Code or Codex via ACP) which namespaces the 39 assistant tools", "evidence": "internal/assistant/assistant.go:563-565; internal/server/assistant_integration_test.go:326 (env CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report is set for the assistant too)", "can_follow_a_rename": "yes for new assistant sessions"},
+      {"program": "dashboard assistant cards (tool_name suffix match)", "evidence": "web/src/lib/assistant-actions.ts:103-115; web/src/store/session-rows.test.ts:92", "can_follow_a_rename": "yes in new dashboards; saved transcripts keep old names"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Assistant panel: the step rows and action cards show tool titles such as aether_launch_session; the person sees these names when expanding a tool call (exact rendering not verified).",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "none plausible beyond the member's own assistant instructions/preferences naming tools (internal/assistant/preference.go:28,177 text mentions)",
+    "notes": "Resume re-sends the config, so the assistant's persisted session sees the server under whatever name the running server uses."
+  },
+  {
+    "name": "MCP server name aether (remote connector serverInfo.name)",
+    "kind": "mcp-server",
+    "defined_at": [
+      "internal/connector/connector.go:291 (mcp.Implementation{Name: mcpbridge.ServerName, Title: \"Cloudfield\", Version: version.String()}); the Title is already Cloudfield"
+    ],
+    "written_by": ["aether-server connector handler, built per HTTP request (internal/connector/connector.go:287-296), served at <edge>/mcp and <edge>/mcp/<server id>"],
+    "readers": [
+      {"program": "ChatGPT and Claude, in initialize result serverInfo", "evidence": "internal/connector/connector.go:291; client use of serverInfo.name not verified", "can_follow_a_rename": "unknown: a client may show the title (Cloudfield) and ignore the name; not verified"},
+      {"program": "Claude Code added with claude mcp add (the config key is the person's, not serverInfo.name)", "evidence": "docs/connectors.md:328", "can_follow_a_rename": "n/a for serverInfo; the config key is in the person's own ~/.claude.json"}
+    ],
+    "already_has_cloudfield_twin": "Title: Cloudfield (connector.go:291)",
+    "where_a_person_meets_it": "Only if a client or an MCP inspector displays serverInfo.name; not verified in ChatGPT or Claude UIs.",
+    "class_guess": "b (only programs), unverified",
+    "third_party_tooling": "plausible: MCP inspectors and client logs",
+    "notes": "Shares mcpbridge.ServerName with the stdio bridge (one constant at internal/mcpbridge/mcpbridge.go:29), so a rename of the constant changes both surfaces at once; the connector one is stateless (a new server instance per request), so no migration of stored state."
+  },
+  {
+    "name": "claude mcp add --transport http aether https://edge.cloudfield.ai/mcp",
+    "kind": "mcp-server",
+    "defined_at": ["docs/connectors.md:328"],
+    "written_by": ["a person runs it; Claude Code writes the entry (key aether) into its own config (location not verified here)"],
+    "readers": [
+      {"program": "Claude Code on the person's computer: the key is the MCP server name and so the prefix of every tool (mcp__aether__aether_needs_attention)", "evidence": "docs/connectors.md:328-330; docs/claude-connector.md:163 uses --tool-name aether_needs_attention", "can_follow_a_rename": "no: the entry already lives in the person's own Claude Code config; only the doc text can change"}
+    ],
+    "already_has_cloudfield_twin": "none; the URL host is already edge.cloudfield.ai",
+    "where_a_person_meets_it": "docs/connectors.md Claude Code section; they run the command and then /mcp.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "our doc tells people to run it (docs/connectors.md:328); allow rules in their Claude Code settings naming mcp__aether__* are plausible, not verified",
+    "notes": "Changing the doc to a new key leaves existing people with a server named aether next to a new one if they follow it again."
+  },
+  {
+    "name": "ChatGPT plugin identity: plugin.json name aether, mcp.json server key aether",
+    "kind": "identifier",
+    "members": ["packaging/chatgpt-plugin/plugin.json name", "packaging/chatgpt-plugin/mcp.json mcpServers key", "dist/aether-chatgpt-plugin.zip", "aether-demo reviewer workspace name"],
+    "defined_at": [
+      "packaging/chatgpt-plugin/plugin.json:3 (\"name\": \"aether\")",
+      "packaging/chatgpt-plugin/mcp.json:4 (\"aether\": streamable-http at https://edge.cloudfield.ai/mcp, OAuth client mode cimd)",
+      "Makefile:483 (dist/aether-chatgpt-plugin.zip)",
+      "packaging/chatgpt-plugin/plugin.json:53,64,85 (aether-demo workspace in review prompts); docs/chatgpt-plugin.md:29-30,38,83,86,244,261-285",
+      "displayName is already Cloudfield Coding Agents (plugin.json:18)"
+    ],
+    "written_by": ["scripts/chatgpt-plugin.sh builds the zip (Makefile:483); a person uploads it at platform.openai.com/plugins (docs/chatgpt-plugin.md:78-92)"],
+    "readers": [
+      {"program": "OpenAI plugin portal and ChatGPT: the plugin name and MCP key identify the plugin and its connected server", "evidence": "docs/chatgpt-plugin.md:29-30,86 ('In MCPs, select aether')", "can_follow_a_rename": "unknown: docs/chatgpt-plugin.md:63 quotes OpenAI that URL changes need support; whether a name change of an existing submitted plugin is allowed is not verified. Whether a plugin was actually submitted is not verified (docs table lines 59-72 has status columns)"},
+      {"program": "scripts/chatgpt-plugin.sh checks schemas only", "evidence": "scripts/chatgpt-plugin.sh:40,65 (checks $schema; no reference to the name aether, only the usage comment at line 4)", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none for name and key; Claude's listing already has name Cloudfield and slug cloudfield (see next record)",
+    "where_a_person_meets_it": "In the OpenAI plugin portal (reviewer or developer) as the plugin id and its MCP; an end user sees displayName Cloudfield Coding Agents, not the name.",
+    "class_guess": "c (cannot change without becoming a different thing) if the plugin is already published; otherwise b",
+    "third_party_tooling": "OpenAI review state and any workspace admin's saved allowlist of plugins (plausible, not verified)",
+    "notes": "The key aether in mcp.json is also the MCP server prefix ChatGPT uses for tool names (client rendering not verified). aether-demo is the reviewer sample workspace name (docs/chatgpt-plugin.md:244) and appears in review test prompts shipped inside plugin.json."
+  },
+  {
+    "name": "Claude directory listing: slug cloudfield, name Cloudfield, dist/aether-claude-connector",
+    "kind": "identifier",
+    "defined_at": [
+      "packaging/claude-connector/listing.json:1-5,10 (server_url https://edge.cloudfield.ai/mcp, name Cloudfield, slug cloudfield)",
+      "packaging/claude-connector/listing.json:16 (prerequisites mention 'a one-time code from aether mcp')",
+      "Makefile:487 (dist/aether-claude-connector), docs/claude-connector.md:86,216"
+    ],
+    "written_by": ["scripts/claude-connector.sh packages it (Makefile:487); a person submits it"],
+    "readers": [
+      {"program": "Claude directory review and Claude clients", "evidence": "packaging/claude-connector/listing.json:2-10; docs/claude-connector.md", "can_follow_a_rename": "yes for listing fields (no aether in name or slug); text 'aether mcp' in prerequisites is prose a person reads"}
+    ],
+    "already_has_cloudfield_twin": "the listing identity is already cloudfield (slug and name); only the CLI command in the prerequisites text and the dist directory name say aether",
+    "where_a_person_meets_it": "Claude directory page prerequisites line says 'a one-time code from aether mcp'; the person runs that command.",
+    "class_guess": "a (leftover prose naming the old CLI command)",
+    "third_party_tooling": "none plausible",
+    "notes": "Recorded as a leftover: no identifier here needs migration beyond the CLI command name in the text."
+  },
+  {
+    "name": "OAuth, token and metadata names in the connector",
+    "kind": "identifier",
+    "members": ["HMAC context aether-connector-<purpose>-v1 (purpose: consent)", "access/refresh token prefix <server id>.", "scopes read, write, control", "well-known paths /.well-known/oauth-protected-resource/mcp[/<server id>] and oauth-authorization-server/mcp[/<server id>]", "client ids (third-party https URLs)", "/.well-known/openai-apps-challenge"],
+    "defined_at": [
+      "internal/connector/connector.go:512 (m.Write(\"aether-connector-\" + purpose + \"-v1\\x00\")); the only purpose is 'consent' (internal/connector/authorize.go:212,322)",
+      "internal/connector/connector.go:249 (res.prefix = h.serverID + \".\"): tokens carry no product name",
+      "internal/protocol/connector.go:40 and internal/connector/authorize.go:328 (scopes read, write, control)",
+      "internal/edge/proto/connector.go:27-34 and internal/edge/proto/api.go:40-45 (paths; no aether)",
+      "internal/connector/authorize.go:44-93 (client_id is the client's own metadata URL, e.g. chatgpt.com, claude.ai)"
+    ],
+    "written_by": ["the connector handler signs consent forms with the key at <data>/connector/hmac.key (internal/server/server.go:764; internal/connector/connector.go:82-84)"],
+    "readers": [
+      {"program": "the connector handler itself (verifies consent forms it signed)", "evidence": "internal/connector/connector.go:491-513", "can_follow_a_rename": "yes: the context string is derived input to an HMAC over a consent form that lives for one page view; renaming only invalidates consent pages open at the restart, no stored data"}
+    ],
+    "already_has_cloudfield_twin": "none needed; token prefix, scopes, audience (resource = the connector URL) and client ids contain no aether. Searched internal/connector, internal/edge/proto and internal/protocol/connector.go for 'aether' in these roles and found only the HMAC context (and edge-side contexts, other area)",
+    "where_a_person_meets_it": "no way found: the HMAC string is never shown.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none plausible",
+    "notes": "The OAuth audience/resource is the connector URL on the edge host (internal/connector/authorize.go:188-189, token.go:49,77,132); its host name is the thing that changes, not aether text. The edge-side signing contexts aether-edge-*-v1 (grant, notices, enroll, browser, regional-pass) are the edge area's."
+  },
+  {
+    "name": "edge.onaether.dev (former edge host in connector resource URLs)",
+    "kind": "hostname",
+    "defined_at": [
+      "internal/edge/client/edgeclient.go:35 (FormerURL = \"https://edge.onaether.dev\")",
+      "docs/connectors.md:32,98-122,219,239,304,1219; docs/chatgpt-plugin.md:20,59,63,67; docs/claude-connector.md:11,29,36,249"
+    ],
+    "written_by": ["the hosted edge still answers there (docs/connectors.md:98-99 says as of 2026-11-26 it still answers and connectors added there keep working); servers enrolled at it store connector Resource = <that host>/mcp"],
+    "readers": [
+      {"program": "a server enrolled at the old address: refuses a connector at the new address with invalid_target 'resource must be https://edge.onaether.dev/mcp' on servers older than v0.8.7", "evidence": "docs/connectors.md:109-112; internal/connector/authorize.go:188-189", "can_follow_a_rename": "yes per server via sudo cloudfield-server edge move (docs/connectors.md:119-122)"},
+      {"program": "ChatGPT and Claude: every connector people added before the move is registered at this URL and works only while the old host answers", "evidence": "docs/connectors.md:98-99,153-155", "can_follow_a_rename": "no from our side: each person re-adds the connector and revokes the old row (docs/connectors.md:123-160)"}
+    ],
+    "already_has_cloudfield_twin": "edge.cloudfield.ai is live and the listings use it (packaging/claude-connector/listing.json:2, packaging/chatgpt-plugin/mcp.json:7); server learns both addresses (docs/connectors.md:98-122)",
+    "where_a_person_meets_it": "cloudfield mcp and Settings > ChatGPT and Claude print a URL starting https://edge.onaether.dev/mcp for a server still enrolled there; the connector row in Settings shows the old URL with a retiring notice.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "registered connectors in ChatGPT/Claude accounts (documented, docs/connectors.md:98-160)",
+    "notes": "Owned mostly by the edge area; recorded because connectors are bound to it. Stored per connector row in the server database (Resource column; internal/protocol/connector.go:37-39). The retire machinery (retiring notices) is in internal/connector/authorize.go:551 and retiring_test.go."
+  },
+  {
+    "name": "AETHER-prefixed names as the CLI command in connector-facing and assistant-facing text: aether mcp, aether agent login, aether terminal, aether memory pin, aether member link, aether server update, aether edge connect",
+    "kind": "context-string",
+    "defined_at": [
+      "internal/connector/authorize.go:196,350,653 (consent page: 'a code from aether mcp')",
+      "internal/connector/token.go:28 (reconnect hint 'aether mcp prints the URL and a code')",
+      "internal/connector/connector.go:4 (comment only)",
+      "internal/ops/launch.go:192,194 ('aether agent login <name>', 'aether terminal')",
+      "internal/mcpbridge/memory.go:96 ('aether memory pin <id>')",
+      "internal/assistant/instructions.md:17 ('aether terminal')",
+      "cmd/aether/mcp.go:58,103,153,156,158,165 (CLI output 'Remove one: aether mcp revoke <id>' etc.; the usage lines already say cloudfield mcp at mcp.go:20-28)",
+      "web/src/routes/settings/connectors.tsx:45,200,477,578,590 (Settings text: sudo aether-server update, aether member link, sudo aether-server edge status, aether mcp code)",
+      "web/src/routes/settings/remote-access.tsx:89-90 (aether edge connect)",
+      "packaging/claude-connector/listing.json:16; docs/connectors.md:71,153,155,160,1191,1199,1214 (docs/connectors.md:100 says aether mcp is the same command under its older name)",
+      "internal/edge/service/templates/choose.html:8 (edge page: 'a code from aether mcp')"
+    ],
+    "written_by": ["the server, CLI and dashboard emit the text"],
+    "readers": [
+      {"program": "a person who copies the command; the shell resolves aether (a real file, with cloudfield as a symlink per docs/plans/2026-11-15-cloudfield-rename.md:190)", "evidence": "docs/connectors.md:100", "can_follow_a_rename": "yes: both names resolve today, so text can move to cloudfield"}
+    ],
+    "already_has_cloudfield_twin": "the cloudfield CLI name works (cmd/aether/mcp.go:20-28 usage already shows cloudfield mcp); not every message was switched",
+    "where_a_person_meets_it": "On the connector consent page and in error text of a failed ChatGPT/Claude connection; in the dashboard's Settings > ChatGPT and Claude retiring/old-server notices; in cloudfield mcp output ('Remove one: aether mcp revoke <id>'); in a tool error an agent reads.",
+    "class_guess": "a (leftover prose naming the old command)",
+    "third_party_tooling": "none plausible",
+    "notes": "Prose, listed as one leftover family; the binary name itself belongs to the CLI/binary collector. internal/edge/service/templates/choose.html is the edge's."
+  },
+  {
+    "name": "CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report",
+    "kind": "env",
+    "defined_at": ["internal/harness/harness.go:470", "internal/server/assistant_integration_test.go:326 (assistant container gets it too)", "docs/harnesses.md:391"],
+    "written_by": ["the server sets it in the env of every claude session container (harness profile Env); not read by Cloudfield"],
+    "readers": [
+      {"program": "Claude Code: exempts a turn in which that tool succeeded from its empty-response rerun", "evidence": "internal/harness/harness.go:464-470 comment; docs/harnesses.md:384-395", "can_follow_a_rename": "yes for new containers; docs/harnesses.md:394-395 says a running session picks it up only when its container is next launched, so the value must change in step with the server name and tool name, or the rerun returns"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "env of a session container (printenv in a Claude Code session); docs/harnesses.md.",
+    "class_guess": "b (only programs), but couples to the server-name and tool-name renames",
+    "third_party_tooling": "none plausible",
+    "notes": "Ordering hazard: if the tool or server is renamed in a server but old containers keep the old env value, Claude Code does not exempt the report call and re-prompts the model. The value must name whatever the running bridge calls the tool."
+  },
+  {
+    "name": "mcp__aether__aether_<tool> (Claude Code) and mcp.aether.aether_<tool> (Codex) fully qualified names, and saved permission rules",
+    "kind": "tool",
+    "members": ["mcp__aether__aether_* (Claude Code tool_name)", "mcp.aether.aether_* (Codex call title)", "allow-list entries such as mcp__aether__aether_status in an agent's settings"],
+    "defined_at": [
+      "formed by the agent adapter from ServerName + tool name; Cloudfield only parses them: web/src/lib/assistant-actions.ts:103-115",
+      "internal/assistant/eval/run.go:50 (--allowedTools mcp__aether, eval only)",
+      "internal/sessioneval/run.go:277-278 (mcp__ + ServerName + __aether_*)",
+      "docs/dashboard-frontend.md:929, docs/harnesses.md:391"
+    ],
+    "written_by": ["Claude Code/Codex form the names. No Cloudfield code writes a permission allow-list entry into any agent home: searched internal and cmd for allowedTools, permissions.allow, settings.json writers; the only hits are reads of ~/.claude/settings.json for sign-in (internal/memberhome/owner_login.go:24, internal/scheduler/agent_login.go:249-284), hook-install guidance text (internal/coordcli/hook_install.go:198) and opencode's inline config {permission: allow} (internal/harness/harness.go:609)"],
+    "readers": [
+      {"program": "Claude Code / Codex permission engines, reading rules a person or the agent saved themselves", "evidence": "not verified: what the ACP adapters persist when a person picks 'always allow' for an MCP tool is outside this repository; Cloudfield's own Always allow is stored by Cloudfield per session and per member (docs/dashboard-frontend.md:723-736; internal/domain/auto_allow.go) and matches no tool name (no aether_ in internal/domain, internal/permissions or internal/approvals)", "can_follow_a_rename": "no for rules already written into a member home (homes are shared across server versions and outlive containers)"},
+      {"program": "the dashboard", "evidence": "web/src/lib/assistant-actions.ts:103-115", "can_follow_a_rename": "yes (parser can accept both)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Claude Code's permission prompt and its permission settings for an Enhanced session; in the dashboard's tool_name on a step; in docs.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: a person's ~/.claude/settings.json or .claude/settings.local.json permissions.allow entries copied from the docs or saved by Claude Code",
+    "notes": "No file written by Cloudfield contains these names except the CLAUDE_CODE_TERMINAL_MCP_TOOLS env value (separate record). A migration cannot rewrite rules in people's homes without touching agent settings Cloudfield says it never rewrites (internal/scheduler/coordination.go:157 'User-supplied MCP configuration is never rewritten')."
+  },
+  {
+    "name": "tool-description budget test (TestConnectorToolList)",
+    "kind": "other",
+    "defined_at": [
+      "internal/ops/connector_test.go:263-296 (limits: at most 40 tools; names + descriptions + compact input schemas at most 15000 bytes total and 3500 per tool; line 294 checks len(all) > 40 || sum > 15000)",
+      "docs/chatgpt-plugin.md:151-170 states 35 tools, 14814 bytes, largest aether_launch_session 2041, tools/list JSON 20953"
+    ],
+    "written_by": ["go test ./internal/ops -run TestConnectorToolList (I ran it on main: 'tools/list: 35 tools, 20953 bytes as JSON; names, descriptions and schemas 14814 bytes, largest aether_launch_session at 2041')"],
+    "readers": [
+      {"program": "CI (make test)", "evidence": "internal/ops/connector_test.go:293-296", "can_follow_a_rename": "yes, but headroom is 186 bytes"}
+    ],
+    "already_has_cloudfield_twin": "n/a",
+    "where_a_person_meets_it": "A contributor sees it fail; no end user.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "ChatGPT's tool-size limit, quoted unverified at docs/chatgpt-plugin.md:152-160 (5000 tokens)",
+    "notes": "Measured effect of a blanket aether_ -> cloudfield_ rename (scratch copy, not main): 14814 becomes 14998 of 15000 bytes (+184), JSON 21137, largest tool 2049. That leaves 2 bytes; an alternative shorter prefix would keep room. The bridge (12 tools) and assistant surface (39 tools) have no byte-budget test; I found none in internal/mcpbridge or internal/assistant tests."
+  },
+  {
+    "name": "aether-internal / cloudfield-internal command name shown in prompts",
+    "kind": "binary",
+    "members": ["/usr/local/bin/aether-internal", "/usr/local/bin/cloudfield-internal", "aether-internal skill [terminal|browser|git|subsessions]"],
+    "defined_at": [
+      "internal/coordhooks/guide.go:50-51 (OldCLI = aether-internal, NewCLI = cloudfield-internal), guide.go:57-62 (Named), guide.go:73-78 (LocalCLI)",
+      "internal/coordtransport/paths.go:25-30 (CLIPath, CloudfieldCLIPath)",
+      "internal/coordcli/cli.go:127,203 (skill subcommand and its usage), cli.go:242,425",
+      "text in role card and hooks: internal/coordhooks/guide.go:86-95,128,159,223,280-294"
+    ],
+    "written_by": ["the server mounts the staged binary at both paths in new containers (internal/scheduler/coordination.go:217-221,345); prompts use the new name only where the container has it (internal/scheduler/coordination.go:324 createdCLI)"],
+    "readers": [
+      {"program": "agents (role card, tool descriptions, SessionStart/UserPromptSubmit hook text)", "evidence": "internal/mcpbridge/tools.go:78,178 call coordhooks.Named(text, cli)", "can_follow_a_rename": "yes: already switched per container"},
+      {"program": "hook files and extensions already in member homes or mounted earlier: they exec /usr/local/bin/aether-internal", "evidence": "internal/coordhooks/claude.json:8, codex.json:8, cursor.json:6, gemini.json:9, generic.sh:13, omp.ts:73; internal/coordtransport/paths.go:26-30 comment: every file persisted outside one container keeps calling OldCLI", "can_follow_a_rename": "no for files a person copied into a home following the hook-install guidance; yes for files mounted from /run/aether at each launch"},
+      {"program": "dashboard", "evidence": "web/src/store/session-steps.ts:148 accepts (aether|cloudfield)-internal report; web/src/routes/run/stall-recovery.tsx:28-30 matches the old lead text", "can_follow_a_rename": "yes; already dual"}
+    ],
+    "already_has_cloudfield_twin": "yes: cloudfield-internal binary and Named() switch (internal/coordhooks/guide.go:50-62; internal/coordtransport/paths.go:26-30)",
+    "where_a_person_meets_it": "In any agent's session text and in the dashboard transcript: agents run 'aether-internal status' or 'cloudfield-internal status' in their shell tool; tool descriptions tell the agent to run `aether-internal skill`.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: a person's own hook scripts or AGENTS.md calling /usr/local/bin/aether-internal; documented only in aether-internal skill --hooks guidance (internal/coordcli/hook_install.go:198-206)",
+    "notes": "Covered by the coordination collector too; kept here because the tool descriptions and role card carry it. The word 'skill' here is a CLI subcommand, not a harness skill: no skill or plugin file named by Cloudfield is installed into any agent home (searched internal for SKILL.md and skills/ writers)."
+  },
+  {
+    "name": "plugin, extension and hook names Cloudfield mounts or tells agents to install: aether.ts (omp, pi), aether-inbox (Copilot plugin, Gemini hook), aether-mailbox and aether-status (opencode), aether.js, hooks/aether.json",
+    "kind": "identifier",
+    "members": ["aether.ts (omp extension; extension-module:aether)", "aether-inbox (Copilot plugin name; Gemini hook name)", "aether-mailbox, aether-status (opencode v2 discovery ids under /.opencode/plugins)", "aether.js and aether-mailbox/index.js (opencode manual install paths)", "hooks/aether.json (Copilot manual install path)", "aether-mailbox-pending, aether-mailbox-wake (omp custom types)", "msg_aether_mailbox_context, Symbol aether.opencode.mailbox"],
+    "defined_at": [
+      "internal/harness/native.go:77,84,86 (aether.ts written for pi/omp launches), native.go:97 (plugin.json name aether-inbox)",
+      "internal/harness/native_opencode.go:105-106 (discovery ids aether-mailbox, aether-status), internal/agentstatus/agentstatus.go:113 (OpenCodeV2PluginName opencode-status-v2.js)",
+      "internal/coordhooks/gemini.json:7,20,32 (hook name aether-inbox)",
+      "internal/coordhooks/omp.ts:21-22; internal/coordhooks/opencode-v1.js:7-8",
+      "internal/coordcli/hook_install.go:183-206 (manual install paths printed by aether-internal skill --hooks; line 201 tells the agent '/hooks enable aether-inbox')"
+    ],
+    "written_by": ["the server provisions the managed copies into the session coordination directory at every launch (internal/scheduler/coordination.go:223-249); the manual-install copies are written by an agent or person when they follow the skill output"],
+    "readers": [
+      {"program": "Claude Code, Copilot CLI, Gemini CLI, pi, omp, opencode loading these", "evidence": "internal/harness/native.go:76-98; internal/coordcli/hook_install.go:198-206 (agent-specific loaders and disable lists: disabledExtensions: extension-module:aether, /hooks enable aether-inbox)", "can_follow_a_rename": "yes for managed launches (re-written each launch); no for a manual copy already in a home or project (collision check at hook_install.go:329 detects older copies claiming aether-mailbox)"},
+      {"program": "a person's agent settings that disable or enable them by name", "evidence": "internal/coordcli/hook_install.go:201,204 (text tells people how)", "can_follow_a_rename": "no, lives in the person's settings"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "In the agent's own extension or plugin listing (omp extension list, Copilot /plugin, Gemini /hooks list, opencode plugin list) inside a session; in aether-internal skill --hooks output.",
+    "class_guess": "a (a person meets it), mostly in agent UIs",
+    "third_party_tooling": "plausible, not verified: person's disabledExtensions entries; documented as guidance in hook_install.go:201,204",
+    "notes": "Env names that gate these (AETHER_MANAGED_HOOKS, AETHER_MANAGED_NATIVE_WAKE, AETHER_NATIVE_HOOK_OWNER) are the env collector's. Collision logic at internal/coordcli/hook_install.go:329 depends on the exact aether-mailbox name."
+  },
+  {
+    "name": "aether-assistant (SSH subsystem), /run/aether-assistant, /opt/aether-assistant, AETHER_ASSISTANT=1",
+    "kind": "subsystem",
+    "members": ["aether-assistant (protocol.SubsystemAssistant)", "/run/aether-assistant (AssistantMountDir) and /run/aether-assistant/assistant.sock", "/opt/aether-assistant (AssistantInstallPath)", "AETHER_ASSISTANT=1"],
+    "defined_at": [
+      "internal/protocol/assistant.go:447 (SubsystemAssistant = \"aether-assistant\"); internal/cli/channel.go:213; internal/sshd/session.go:112",
+      "internal/coordtransport/paths.go:15; internal/mcpbridge/assistant.go:14; docs/mcp-bridge.md:255-257",
+      "internal/scheduler/assistant_container.go:29,160",
+      "internal/assistant/assistant.go:537 (env AETHER_ASSISTANT=1); no reader found in Go source (git grep AETHER_ASSISTANT\\b shows only the setter and a test)"
+    ],
+    "written_by": ["server sshd/scheduler/assistant packages"],
+    "readers": [
+      {"program": "the CLI (and desktop/Android gateways) opening the assistant stream by subsystem name", "evidence": "internal/cli/channel.go:213; internal/sshd/session.go:112", "can_follow_a_rename": "no for old released CLIs: they send the old subsystem name, so the server must keep answering it"},
+      {"program": "the assistant container and the aether-server mcp --assistant bridge (path)", "evidence": "internal/mcpbridge/assistant.go:14; scheduler/assistant_container.go:160-176", "can_follow_a_rename": "yes, both ends ship in one server binary; the container is recreated"},
+      {"program": "reader of AETHER_ASSISTANT=1", "evidence": "not verified: no reader in this repository", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none for the subsystem; internal/envname maps AETHER_* to CLOUDFIELD_* for readers that use it (internal/envname/envname.go:1-27) but AETHER_ASSISTANT has no reader",
+    "where_a_person_meets_it": "The paths show in a member's environment container (ls /run); the subsystem name appears in SSH protocol traces. No dashboard or CLI screen shows them.",
+    "class_guess": "b (only programs); subsystem is c for old released CLIs unless both names stay",
+    "third_party_tooling": "none plausible",
+    "notes": "Included because it carries the assistant's MCP socket. The subsystem name is a wire contract with deployed clients."
+  },
+  {
+    "name": "aether:// and <aether-view-context> / <aether-preference-changes> markers in assistant prompts",
+    "kind": "context-string",
+    "members": ["aether://view-context", "<aether-view-context>", "</aether-view-context>", "<aether-preference-changes>"],
+    "defined_at": [
+      "internal/assistant/viewcontext.go:21,148-149",
+      "internal/assistant/preference.go:511",
+      "internal/assistant/instructions.md:133-134 (teaches the assistant these markers)",
+      "internal/assistant/eval/run.go:92"
+    ],
+    "written_by": ["the server builds the prompt blocks sent to the assistant; the dashboard supplies the view context JSON through the server (no web file contains the marker strings: git grep over web/src found none)"],
+    "readers": [
+      {"program": "the assistant model (instructions.md names the markers)", "evidence": "internal/assistant/instructions.md:133-134", "can_follow_a_rename": "yes, server and instructions ship together; saved assistant conversations keep old markers in history"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "No way found in normal use; a person sees them only by reading a saved assistant transcript.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none plausible",
+    "notes": "aether:// as a URI scheme here is distinct from the Android/desktop link schemes aether://run and aether://join, which have cloudfield:// twins in android/app/src/main/AndroidManifest.xml:60-77."
+  },
+  {
+    "name": "aether/error_code and aether/inbox_call_id MCP _meta keys",
+    "kind": "other",
+    "defined_at": ["internal/ops/ops.go:99 (MetaErrorCode = \"aether/error_code\")", "internal/mcpbridge/tools.go:30 (metaCallID = \"aether/inbox_call_id\")", "internal/mcpbridge/gate.go:313-333", "docs/mcp-bridge.md:196"],
+    "written_by": ["MetaErrorCode: ops failed() on every tool error (internal/mcpbridge/tools.go:208 also sets it); metaCallID: the bridge transport gate stamps it onto tools/call request params (gate.go:333)"],
+    "readers": [
+      {"program": "the bridge reads metaCallID back in its own inbox handler", "evidence": "internal/mcpbridge/tools.go:39", "can_follow_a_rename": "yes, both ends are the same binary"},
+      {"program": "MCP clients may read aether/error_code (documented)", "evidence": "docs/mcp-bridge.md:196; internal/mcpbridge/bridge_test.go:549", "can_follow_a_rename": "unknown: whether ChatGPT, Claude or a person's script reads it is not verified"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Only in raw MCP traffic.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "plausible, not verified: a script that branches on the code",
+    "notes": "Documented in docs/mcp-bridge.md:196 as the place the numeric code is."
+  },
+  {
+    "name": "clientInfo name aether in the ACP initialize request",
+    "kind": "identifier",
+    "defined_at": ["internal/acphost/conn.go:294 (acp.Implementation{Name: \"aether\", Version: version.Version})"],
+    "written_by": ["internal/acphost sends it on every ACP connection to Claude Code/Codex adapters"],
+    "readers": [
+      {"program": "ACP agent adapters (they may log or branch on clientInfo)", "evidence": "not verified: no adapter source read", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; at most in an adapter's debug log.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "plausible, not verified: adapter or agent telemetry keyed by client name",
+    "notes": "Outside the MCP server name but sent to the same agents; an adapter that gates features on the client name is the risk."
+  },
+  {
+    "name": "aether:connector-move-claims (browser localStorage key in connector settings)",
+    "kind": "storage-key",
+    "defined_at": ["web/src/routes/settings/connectors.tsx:73 (used at 77,80)"],
+    "written_by": ["the dashboard's Settings > ChatGPT and Claude page when a person moves a connector to the new address"],
+    "readers": [
+      {"program": "the same dashboard, across browser tabs (comment at connectors.tsx:70-72)", "evidence": "web/src/routes/settings/connectors.tsx:75-80", "can_follow_a_rename": "yes in principle; a claim in the old key is lost on rename, and it holds only in-flight move state (cleared when the id is no longer live)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Browser devtools > Application > Local Storage; no screen shows it.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none plausible",
+    "notes": "Other dashboard storage keys (aether.ui, aether.token, aether.assistant.sent and so on) belong to the dashboard collector; this one is recorded because it sits in the connector setup route."
+  },
+  {
+    "name": "io.aether.android application id and aether://run link in the Play listing",
+    "kind": "app-id",
+    "members": ["io.aether.android", "aether-android.aab", "aether://run link", ".config/aether/ in the app's files directory", "aether who"],
+    "defined_at": [
+      "android/listing/README.md:59,134 (io.aether.android), README.md:49 (aether-android.aab), README.md:20,87-88 (aether-server; 'The Aether mark and wordmark' and 'The Aether board' in the graphics brief)",
+      "android/listing/full-description.txt:10 (aether://run link)",
+      "android/listing/data-safety.md:20,48 (.config/aether/, aether who)",
+      "android/app/build.gradle.kts:43,50 (namespace and applicationId io.aether.android)",
+      "android/app/src/main/AndroidManifest.xml:62-77 (aether:// and cloudfield:// schemes)",
+      "Makefile:193 (ANDROID_AAB aether-android.aab); .github/workflows/release-build.yml:782-1098"
+    ],
+    "written_by": ["make android builds the aab/apk; the Play listing is hand-submitted"],
+    "readers": [
+      {"program": "Google Play and Android package manager (applicationId identifies the app)", "evidence": "android/app/build.gradle.kts:50; android/listing/README.md:59 says the store link is a PLACEHOLDER, unpublished", "can_follow_a_rename": "no once installed or published: a different applicationId is a different app; README.md:134 says the id is to be confirmed under Android developer verification after the first Play release. The README marks it unpublished, so a rename before first publication may be possible (publication state not verified)"},
+      {"program": "GitHub release APK installers (off Play)", "evidence": "android/listing/README.md:136 (GitHub release APK distributed off Play)", "can_follow_a_rename": "no for installed copies: they would not update to a different application id"}
+    ],
+    "already_has_cloudfield_twin": "the cloudfield:// link scheme twin is in the manifest (AndroidManifest.xml:71-77); no application id twin",
+    "where_a_person_meets_it": "Android Settings > Apps > app info (package name); Play listing URL; the listing text and graphics brief still say Aether in README.md:87-88 (leftover prose a reviewer reads).",
+    "class_guess": "c (cannot change without becoming a different app) once published or sideloaded",
+    "third_party_tooling": "plausible, not verified: MDM allowlists keyed by package name; adb scripts",
+    "notes": "Android is another collector's area; recorded because the listing documents it. Also leftovers: listing README.md:87-88 describes graphics as the Aether mark and board, and README.md:59 is a placeholder store link."
+  }
+]

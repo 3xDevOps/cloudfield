@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 type fakeEngine struct {
@@ -215,20 +216,29 @@ type fixture struct {
 	engine  *fakeEngine
 	egress  *fakeEgress
 	holds   Holds
+	machine scheduler.MachineStatus
 	journal string
 	svc     *Service
 	seq     int64
 }
 
+// roomy is a machine with room for four starts and no more.
+var roomy = scheduler.MachineStatus{
+	MemoryTotalBytes: 16 << 30, MemoryAvailableBytes: 4<<30 + 4*(512<<20), MemoryFloorBytes: 4 << 30, StartMemoryBytes: 512 << 20,
+	StartDiskBytes: 1 << 30, Filesystems: []scheduler.MachineFilesystem{{Name: "Cloudfield data filesystem", TotalBytes: 100 << 30, FreeBytes: 60 << 30, ReserveBytes: 10 << 30}},
+}
+
 func newFixture(t *testing.T) *fixture {
-	f := &fixture{t: t, engine: &fakeEngine{vms: map[string]*vm.VM{}}, egress: &fakeEgress{lists: map[string]*hostpb.EgressRequest{}},
+	f := &fixture{t: t, machine: roomy, engine: &fakeEngine{vms: map[string]*vm.VM{}}, egress: &fakeEgress{lists: map[string]*hostpb.EgressRequest{}},
 		journal: filepath.Join(t.TempDir(), "host", "journal.jsonl")}
 	f.open()
 	return f
 }
 
+func (f *fixture) measure() scheduler.MachineStatus { return f.machine }
+
 func (f *fixture) open() {
-	svc, err := New(f.engine, f.egress, f.holds, f.journal, time.Now())
+	svc, err := New(f.engine, f.egress, f.holds, f.measure, f.journal, time.Now())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -243,6 +253,13 @@ func (f *fixture) call(run, op string, spec *hostpb.HostSpec) *hostpb.CallReply 
 
 func (f *fixture) send(req *hostpb.CallRequest) *hostpb.CallReply {
 	f.t.Helper()
+	if req.GetOp() == "create" && req.GetReservation() == nil {
+		admitted := f.send(&hostpb.CallRequest{RunId: req.GetRunId(), Op: "admit"})
+		if admitted.GetStatus() != hostcall.StatusDone {
+			f.t.Fatalf("admit = %v", admitted)
+		}
+		req.Reservation = admitted.GetReservation()
+	}
 	f.seq++
 	req.OpId, req.Generation, req.Seq = fmt.Sprintf("op-%s-%d", req.GetOp(), f.seq), 1, f.seq
 	reply, err := f.svc.Call(f.t.Context(), req)
@@ -271,14 +288,14 @@ func TestCreateBootAndListCarryTheSecretsOnlyInTheList(t *testing.T) {
 		t.Error("create did not set the VM's egress list")
 	}
 	r := f.call(run, "boot", nil)
-	if r.GetStatus() != hostcall.StatusDone || !r.GetState().GetBooted() || r.GetState().GetSeq() != 2 || r.GetState().GetUser() != "" {
+	if r.GetStatus() != hostcall.StatusDone || !r.GetState().GetBooted() || r.GetState().GetSeq() != 3 || r.GetState().GetUser() != "" {
 		t.Fatalf("boot = %v", r)
 	}
 	list, err := f.svc.List(t.Context(), &hostpb.ListRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.GetVms()) != 1 || list.GetVms()[0].GetGeneration() != 1 || list.GetVms()[0].GetSeq() != 2 ||
+	if len(list.GetVms()) != 1 || list.GetVms()[0].GetGeneration() != 1 || list.GetVms()[0].GetSeq() != 3 ||
 		!slices.Contains(list.GetVms()[0].GetEnv(), "TOKEN=s3cret") || list.GetVms()[0].GetUser() != "1000:1000" {
 		t.Fatalf("list = %v", list)
 	}
@@ -294,7 +311,8 @@ func TestCreateBootAndListCarryTheSecretsOnlyInTheList(t *testing.T) {
 func TestARepeatIsAnsweredFromTheJournalAfterARestart(t *testing.T) {
 	f := newFixture(t)
 	const run = "run-bbbbbbbbbb"
-	req := &hostpb.CallRequest{OpId: "op-1", RunId: run, Generation: 1, Seq: 1, Op: "create", Spec: hostSpec(run)}
+	admitted, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-0", RunId: run, Generation: 1, Seq: 1, Op: "admit"})
+	req := &hostpb.CallRequest{OpId: "op-1", RunId: run, Generation: 1, Seq: 2, Op: "create", Spec: hostSpec(run), Reservation: admitted.GetReservation()}
 	if r, _ := f.svc.Call(t.Context(), req); r.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("create = %v", r)
 	}
@@ -308,7 +326,7 @@ func TestARepeatIsAnsweredFromTheJournalAfterARestart(t *testing.T) {
 		t.Errorf("engine calls = %v", got)
 	}
 	list, _ := f.svc.List(t.Context(), &hostpb.ListRequest{})
-	if len(list.GetVms()) != 1 || list.GetVms()[0].GetGeneration() != 1 || list.GetVms()[0].GetSeq() != 1 {
+	if len(list.GetVms()) != 1 || list.GetVms()[0].GetGeneration() != 1 || list.GetVms()[0].GetSeq() != 2 {
 		t.Errorf("list after a restart = %v", list)
 	}
 }
@@ -348,7 +366,6 @@ func TestCallsTheHostCannotServeAreRefusedBeforeTheEngine(t *testing.T) {
 		{run, "create", wrongRun, `AETHER_RUN_ID is "run-ffffffffff", not the session's`},
 		{run, "create", wrongList, `the egress list is for session "run-ffffffffff"`},
 		{run, "create", nil, "a create carries the VM's spec"},
-		{run, "admit", nil, "does not take admit calls yet"},
 	} {
 		r := f.call(c.run, c.op, c.spec)
 		if r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), c.want) {
@@ -421,8 +438,8 @@ func TestARefusedNewerCreateLeavesTheVMItsGenerationAndList(t *testing.T) {
 	f.call(run, "create", hostSpec(run))
 	newer := hostSpec(run)
 	newer.EgressList = &hostpb.EgressRequest{RunId: run, Generation: 2, Hosts: []string{"other.example"}, Version: 9}
-	f.seq++
-	r, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-newer", RunId: run, Generation: 2, Seq: 1, Op: "create", Spec: newer})
+	admitted, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-newer-admit", RunId: run, Generation: 2, Seq: 1, Op: "admit"})
+	r, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-newer", RunId: run, Generation: 2, Seq: 2, Op: "create", Spec: newer, Reservation: admitted.GetReservation()})
 	if r.GetStatus() != hostcall.StatusFailed || r.GetState().GetGeneration() != 1 || r.GetState().GetSeq() != 0 {
 		t.Fatalf("create over a live VM = %v", r)
 	}
@@ -477,7 +494,8 @@ func TestAHalfMadeVMListsByTheCreateThatMadeIt(t *testing.T) {
 	f.open()
 	newer := hostSpec(run)
 	newer.EgressList.Generation = 2
-	r, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-newer", RunId: run, Generation: 2, Seq: 1, Op: "create", Spec: newer})
+	admitted, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-newer-admit", RunId: run, Generation: 2, Seq: 1, Op: "admit"})
+	r, _ := f.svc.Call(t.Context(), &hostpb.CallRequest{OpId: "op-newer", RunId: run, Generation: 2, Seq: 2, Op: "create", Spec: newer, Reservation: admitted.GetReservation()})
 	if r.GetStatus() != hostcall.StatusFailed || r.GetState().GetGeneration() != 1 || r.GetState().GetSeq() != 0 {
 		t.Errorf("newer create = %v", r)
 	}

@@ -98,6 +98,10 @@ func updateCmd(args []string) error {
 		return fmt.Errorf("the %s unit runs %s, not this binary (%s): run `sudo %s update`", updateUnit, unitExe, self, unitExe)
 	}
 	stateDir, database := server.UpdateStateDir(*o.dataDir), server.StorePath(*o.dataDir)
+	ledger, err := server.DataLedger(*o.dataDir, *o.minFreeDisk, *o.sessionRuntime)
+	if err != nil {
+		return err
+	}
 	baseURL := selfupdate.DefaultChecker().BaseURL()
 	if *channel != "" {
 		return setChannel(context.Background(), os.Stdout, baseURL, stateDir, database, *channel, *yes)
@@ -135,6 +139,7 @@ func updateCmd(args []string) error {
 			Self:     self,
 			StateDir: stateDir,
 			Database: database,
+			Ledger:   ledger,
 			// Read without opening the store, so without migrating it.
 			Schema: func(context.Context) (int, error) { return store.ReadSchemaVersion(database) },
 			Now:    time.Now,

@@ -95,13 +95,6 @@ The dashboard bundles these fonts under the SIL Open Font License 1.1:
     --output-file=web/src/fonts/noto-sans-symbols-2-spinners.woff2
   ```
 
-`scripts/make-icons.py` uses VT323 to draw the wordmark on the Play
-listing's feature graphic, `android/listing/feature-graphic.png`, whose
-tagline is JetBrainsMono NFM. The dashboard does not bundle VT323: the
-repository carries `web/src/fonts/vt323-latin.woff2`, the Latin subset at
-weight 400, under the SIL Open Font License 1.1
-([`web/public/fonts/LICENSE-vt323.txt`](../web/public/fonts/LICENSE-vt323.txt)).
-
 Agent glyphs are their vendors' marks, used only to identify each agent; each
 mark is its owner's trademark. The paths in `web/src/components/icons.ts` come
 from:
