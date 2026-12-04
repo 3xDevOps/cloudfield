@@ -242,6 +242,9 @@ func (f *frames) read(ctx context.Context, timeout time.Duration) (edgeproto.Mes
 			slog.Debug("edge: skipping unknown control message", "error", err)
 			continue
 		}
+		if err != nil && f.key != nil {
+			return nil, badFrame{f.next - 1, err}
+		}
 		return m, err
 	}
 }
