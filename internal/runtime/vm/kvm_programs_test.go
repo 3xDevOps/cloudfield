@@ -105,3 +105,79 @@ func TestKVMAgentProgramLoadsFromItsDisk(t *testing.T) {
 		t.Errorf("an Isolated session's agent: %q (%d), want v2 from its disk", out, code)
 	}
 }
+
+// TestKVMABorrowedAgentProgramLoadsFromItsDisk boots a session that sees
+// only ~/.local/bin of another member's home, as one on a shared account
+// does: the guest runs the agent from the owner's disk, which holds
+// nothing else of the owner's, and takes the owner's update at the next
+// cold boot.
+func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
+	e := kvmEngine(t)
+	src := filepath.Join(e.root, "..", "src-borrowed")
+	t.Cleanup(func() { _ = os.RemoveAll(src) })
+	owner, launcher := filepath.Join(src, "owner"), filepath.Join(src, "launcher")
+	const bin = "/root/.aether/account/bin"
+	install := func(version string) {
+		t.Helper()
+		writeHome(t, owner, map[string]string{".local/bin/agent.new": "#!/bin/sh\necho " + version + "\n"})
+		if err := os.Chmod(filepath.Join(owner, ".local/bin/agent.new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(owner, ".local/bin/agent.new"), filepath.Join(owner, ".local/bin/agent")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHome(t, owner, map[string]string{".local/bin/other": "other", ".ssh/key": "secret"})
+	if err := os.MkdirAll(filepath.Join(launcher, ".aether/account/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	install("v1")
+
+	const key = "run-vmborrow"
+	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
+	spec := runtime.Spec{
+		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
+		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: 1, MemoryLimitBytes: 512 << 20,
+		Mounts: []runtime.Mount{
+			{HostPath: launcher, ContainerPath: "/root"},
+			{HostPath: owner, Subpath: ".local/bin", ContainerPath: bin, ReadOnly: true},
+		},
+		Programs: []runtime.Program{{Home: owner, Executable: "agent", Dirs: map[string]string{".local/bin": bin}}},
+	}
+	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.start(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	runs := func(want string) {
+		t.Helper()
+		out, code := vmRun(t, e, key, `[ "$(stat -c %d `+bin+`/agent)" = "$(stat -c %d `+bin+`)" ] && printf 'home ' || printf 'disk '; `+bin+`/agent`)
+		if code != 0 || out != want+"\n" {
+			t.Fatalf("the agent ran as %q (%d), want %q", out, code, want)
+		}
+	}
+	restart := func() {
+		t.Helper()
+		if err := e.stop(t.Context(), key, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.start(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs("home v1")
+	e.builds.Wait()
+	restart()
+	runs("disk v1")
+	if out, code := vmRun(t, e, key, "cd /run/aether-guest/programs/0 && cat program && find . -type f"); code != 0 || out != "#!/bin/sh\necho v1\n./program\n" {
+		t.Errorf("the disk holds %q (%d), want only the agent", out, code)
+	}
+
+	install("v2")
+	restart()
+	runs("home v2")
+	e.builds.Wait()
+	restart()
+	runs("disk v2")
+}

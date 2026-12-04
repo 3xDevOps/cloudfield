@@ -216,11 +216,14 @@ const (
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,
-// which the session sees at Target.
+// which the session sees at Target. A session that sees only some
+// directories of that home names them in Dirs, each relative to Home, with
+// the path it sees it at; a program in none of them gets no disk.
 type Program struct {
 	Home       string
 	Target     string
 	Executable string
+	Dirs       map[string]string `json:",omitempty"`
 }
 
 // ContainerInfo is immutable metadata captured from a live or stopped

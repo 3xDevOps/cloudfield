@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
@@ -31,7 +32,8 @@ func (e *engine) attachPrograms(rec *record) error {
 	}
 	for _, p := range rec.Programs {
 		unit := e.programUnit(p)
-		if unit == "" {
+		target, visible := programTarget(p, unit)
+		if !visible {
 			continue
 		}
 		link := e.path(rec.Key, programSerial(len(rec.ProgramDisks))+".img")
@@ -40,12 +42,29 @@ func (e *engine) attachPrograms(rec *record) error {
 		case err != nil:
 			slog.Warn("vm runtime: attach an agent program's disk; the home serves it", "vm", rec.Key, "program", unit, "error", err)
 		case ok:
-			rec.ProgramDisks = append(rec.ProgramDisks, programDisk{Disk: d, Target: path.Join(p.Target, unit)})
+			rec.ProgramDisks = append(rec.ProgramDisks, programDisk{Disk: d, Target: target})
 		default:
 			e.buildProgram(p, unit)
 		}
 	}
 	return nil
+}
+
+// programTarget is where the session sees unit, the file or directory of
+// p's home its program runs from, and false when it sees none of it.
+func programTarget(p runtime.Program, unit string) (string, bool) {
+	if unit == "" {
+		return "", false
+	}
+	if p.Dirs == nil {
+		return path.Join(p.Target, unit), true
+	}
+	for dir, target := range p.Dirs {
+		if rest, ok := strings.CutPrefix(unit, dir+"/"); ok {
+			return path.Join(target, rest), true
+		}
+	}
+	return "", false
 }
 
 // releasePrograms lets go of the program disks of a VM that is down, so the

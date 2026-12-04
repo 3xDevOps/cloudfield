@@ -52,3 +52,47 @@ func TestAColdBootAttachesTheDiskBuiltForTheHomesProgram(t *testing.T) {
 		t.Error("a VM that powered off still holds its program's disk")
 	}
 }
+
+// A session that sees only some directories of another home, as one that
+// borrows an account owner's installation does, binds the program's disk
+// where it sees the program, and a program outside those directories gets
+// no disk and no build.
+func TestAProgramOfAnotherHomeIsBoundWhereTheSessionSeesIt(t *testing.T) {
+	h := newHarness(t)
+	owner := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(owner, ".local", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"omp", "unshared"} {
+		if err := os.WriteFile(filepath.Join(owner, ".local", "bin", name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := sessionSpec("run-a")
+	spec.Mounts = []runtime.Mount{
+		{HostPath: t.TempDir(), ContainerPath: "/root"},
+		{HostPath: owner, Subpath: ".local/bin", ContainerPath: "/root/.aether/account/bin", ReadOnly: true},
+	}
+	spec.Programs = []runtime.Program{
+		{Home: owner, Executable: "unshared", Dirs: map[string]string{".local/lib": "/root/.aether/account/lib"}},
+		{Home: owner, Executable: "omp", Dirs: map[string]string{".local/bin": "/root/.aether/account/bin"}},
+	}
+	h.createStarted("run-a", spec)
+	h.engine.builds.Wait()
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(h.units.last().launch.Args, " ")
+	if want := "aether.mount=program,0,/root/.aether/account/bin/omp"; !strings.Contains(args, want) {
+		t.Errorf("the boot after the build lacks %q:\n%s", want, args)
+	}
+	h.images.mu.Lock()
+	built := h.images.programs[".local/bin/unshared"]
+	h.images.mu.Unlock()
+	if built || strings.Contains(args, "program-1") {
+		t.Errorf("a program outside the directories the session sees got a disk (built: %v):\n%s", built, args)
+	}
+}

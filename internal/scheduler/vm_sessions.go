@@ -84,10 +84,18 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, member domain.MemberID, prof
 
 // vmPrograms are the programs a session VM may load from disks of their
 // own: the agent's CLI and, when the server drives the agent over ACP, its
-// ACP server. Only the member's own ~/.local/bin is looked in, so a session
-// that borrows the account owner's installation reads it through the file
-// service.
-func vmPrograms(homePath, home string, profile harness.Profile, acp bool) []runtime.Program {
+// ACP server. They are the member's own, in homePath, unless the session
+// borrows the account owner's installation: borrowed are the mounts of that
+// (installMounts), and the programs are then the owner's, each where those
+// mounts show it.
+func vmPrograms(homePath, home string, borrowed []runtime.Mount, profile harness.Profile, acp bool) []runtime.Program {
+	from := runtime.Program{Home: homePath, Target: home}
+	if len(borrowed) > 0 {
+		from = runtime.Program{Home: borrowed[0].HostPath, Dirs: map[string]string{}}
+		for _, m := range borrowed {
+			from.Dirs[m.Subpath] = m.ContainerPath
+		}
+	}
 	var names []string
 	if len(profile.TUIArgs) > 0 {
 		names = append(names, profile.TUIArgs[0])
@@ -98,7 +106,8 @@ func vmPrograms(homePath, home string, profile harness.Profile, acp bool) []runt
 	var programs []runtime.Program
 	for _, name := range names {
 		if !strings.Contains(name, "/") {
-			programs = append(programs, runtime.Program{Home: homePath, Target: home, Executable: name})
+			from.Executable = name
+			programs = append(programs, from)
 		}
 	}
 	return programs
