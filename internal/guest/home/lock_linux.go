@@ -340,7 +340,7 @@ func (l *locks) apply(r *record, start, end uint64, typ int16) syscall.Errno {
 // upgrade takes a write lock for an owner whose descriptor was opened for
 // reading only: it moves the owner's ranges to a descriptor opened for
 // writing, and back if the lock is refused, so a refused lock leaves no
-// descriptor open for writing. s.mu is held.
+// descriptor open for writing unless the move back fails too. s.mu is held.
 func (l *locks) upgrade(r *record, f *openFile, start, end uint64) syscall.Errno {
 	if next := set(r.ranges, start, end, unix.F_WRLCK); l.ranges-len(r.ranges)+len(next) > maxLockRanges {
 		return unix.ENOLCK
@@ -356,12 +356,10 @@ func (l *locks) upgrade(r *record, f *openFile, start, end uint64) syscall.Errno
 		return errno
 	}
 	errno := l.apply(r, start, end, unix.F_WRLCK)
-	if errno != 0 && l.move(r, f, false) != 0 {
-		// The writable descriptor stays; ending with f bounds it by f's own.
-		if _, linked := r.handles[f]; !linked {
-			r.handles[f] = struct{}{}
-			l.links++
-		}
+	if errno != 0 {
+		// A failed move back leaves the writable descriptor until the
+		// record ends, never a link of f: no lock was taken through it.
+		_ = l.move(r, f, false)
 	}
 	return errno
 }
