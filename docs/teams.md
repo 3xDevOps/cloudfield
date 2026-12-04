@@ -381,11 +381,14 @@ To <remote>
  ! [remote rejected] HEAD -> main (unpacker error)
 error: failed to push some refs to '<remote>'
 cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the bound on what one push sends to this workspace. To raise it, an operator runs on the server:
-  git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+  sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
 ```
 
 The command names the repository as one shell argument, quoted when the
-data directory's path needs it. To set the bound for one workspace, run it
+data directory's path needs it. It uses `sudo` because the default install
+runs the server as root and keeps the data directory private to it; on an
+install that runs the server as another user, run it as that user. To set
+the bound for one workspace, run it
 on the server with a byte count (git's `k`, `m` and `g` suffixes work; `0`
 removes the bound):
 

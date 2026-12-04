@@ -65,7 +65,7 @@ func describeBound(n int64) string {
 }
 
 func raiseBoundCommand(repo string) string {
-	return "git -C " + shellquote.Quote(repo) + " config " + boundKey + " <bytes>"
+	return "sudo git -C " + shellquote.Quote(repo) + " config " + boundKey + " <bytes>"
 }
 
 // pushRefusal is what a member whose push of a size-byte pack git refused at

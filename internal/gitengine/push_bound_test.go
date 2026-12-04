@@ -102,7 +102,13 @@ func TestThePushRefusalsCommandRunsAsPrinted(t *testing.T) {
 	if !found {
 		t.Fatalf("the pusher read no command:\n%s", stderr.String())
 	}
-	command = strings.Replace(strings.TrimSpace(command), "<bytes>", "10m", 1)
+	// The test runs as the server's own user, so it runs the command without
+	// the sudo a default install, whose server runs as root, needs.
+	command, found = strings.CutPrefix(strings.TrimSpace(command), "sudo ")
+	if !found {
+		t.Fatalf("the printed command %q does not run as the server's user", command)
+	}
+	command = strings.Replace(command, "<bytes>", "10m", 1)
 	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
 		t.Fatalf("the printed command %q failed: %v\n%s", command, err, out)
 	}
