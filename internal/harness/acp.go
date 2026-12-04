@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -81,17 +83,47 @@ func (p Profile) HeadlessResumeCommand(session, prompt, model, effort string) []
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI
 // runs cli from PATH instead when it is at least the bundled version and the
-// environment names no CLI.
-func (p Profile) ACPCommand(adapter []string, cli string) []string {
+// environment names no CLI. version is that of cli in the session's
+// ~/.local/bin, the first directory on its PATH, as the server read it from
+// the member's home. Without one the session asks the CLI it finds with
+// --version, which starts the CLI once more.
+func (p Profile) ACPCommand(adapter []string, cli, version string) []string {
 	i := p.ACPInstall
 	if i == nil || i.CLIEnv == "" || cli == "" || adapter[0] != i.Binary {
 		return adapter
+	}
+	if have, ok := versionNumbers(version); ok {
+		want, _ := versionNumbers(i.CLIVersion)
+		if slices.Compare(have, want) < 0 {
+			return adapter
+		}
+		script := `export ` + i.CLIEnv + `="${` + i.CLIEnv + `:-$HOME/.local/bin/$1}"; shift; exec "$@"`
+		return append([]string{"/bin/sh", "-c", script, "sh", cli}, adapter...)
 	}
 	script := `if [ -z "${` + i.CLIEnv + `:-}" ] && cli=$(command -v "$1") && timeout 10 "$cli" --version </dev/null 2>/dev/null | awk -v min="$2" '
 NR == 1 { for (f = 1; f < NF && $f !~ /^[0-9]+\./; f++); split($f, have, "."); split(min, want, "."); ok = 1
 	for (n = 1; n <= 3; n++) { if (have[n] + 0 > want[n] + 0) break; if (have[n] + 0 < want[n] + 0) { ok = 0; break } } }
 END { exit !ok }' 2>/dev/null; then export ` + i.CLIEnv + `="$cli"; fi; shift 2; exec "$@"`
 	return append([]string{"/bin/sh", "-c", script, "sh", cli, i.CLIVersion}, adapter...)
+}
+
+// versionNumbers is the three numbers a version such as 2.1.335 or
+// 0.168.0-alpha.1 starts with, false for any other text.
+func versionNumbers(version string) ([]int, bool) {
+	core, _, _ := strings.Cut(version, "-")
+	fields := strings.Split(core, ".")
+	if len(fields) != 3 {
+		return nil, false
+	}
+	numbers := make([]int, len(fields))
+	for i, field := range fields {
+		n, err := strconv.Atoi(field)
+		if err != nil || n < 0 {
+			return nil, false
+		}
+		numbers[i] = n
+	}
+	return numbers, true
 }
 
 // InstallCommand is the shell command that installs the agent into the member home.

@@ -291,13 +291,20 @@ Standard sessions run, by setting `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` to
 it. A CLI in `~/.local/bin` is the one Cloudfield
 [updates before launch](#updates-before-launch), so a new model reaches
 Enhanced sessions with the next CLI update, without a Cloudfield release. The
-adapter runs its own copy instead when the CLI is not on `PATH`, or its
-`--version` is older than the adapter's copy or prints no version Cloudfield can
-read within 10 seconds. Update a CLI in your home in `cloudfield terminal`, with
-`claude update` or the `npm install` line under [Codex](#codex), and one
-installed in the image by rebuilding the image. A `CLAUDE_CODE_EXECUTABLE` or
-`CODEX_PATH` set as a workspace variable wins, so a session can go back to the
-adapter's own Codex with `CODEX_PATH` set to
+adapter runs its own copy instead when the CLI is not on `PATH` or is older
+than the adapter's copy. For a CLI in your `~/.local/bin`, the first directory
+on the session's `PATH`, the server reads the version from where the installer
+put it, without starting the CLI: the file name under
+`~/.local/share/claude/versions/` for Claude Code's native installer, or the
+`version` in the npm package's `package.json`. When it cannot, as for a CLI
+installed in the image or the account owner's that a session on a shared
+account borrows, the session runs the CLI's `--version` before the adapter
+starts, one more start of the CLI, and a CLI that prints no version Cloudfield
+can read within 10 seconds counts as older. Update a CLI in your home in
+`cloudfield terminal`, with `claude update` or the `npm install` line under
+[Codex](#codex), and one installed in the image by rebuilding the image. A
+`CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` set as a workspace variable wins, so
+a session can go back to the adapter's own Codex with `CODEX_PATH` set to
 `<home>/.local/lib/node_modules/@agentclientprotocol/codex-acp/node_modules/.bin/codex`,
 where `<home>` is what `echo "$HOME"` prints in `cloudfield terminal`: `/root`, or
 `/home/aether` in an image whose user is not root.

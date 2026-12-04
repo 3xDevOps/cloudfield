@@ -201,7 +201,8 @@ mkdir -p "$dir" && printf '{"version":"%s"}' "${last##*@}" > "$dir/package.json"
 
 // An Enhanced Claude Code or Codex session runs the CLI on PATH, which Aether
 // updates, rather than the one the pinned adapter installs, unless that CLI is
-// older than the adapter's.
+// older than the adapter's. A version the server read from the home decides
+// without asking the CLI.
 func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("adapters run in Linux containers")
@@ -215,9 +216,13 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 			install := *profile.ACPInstall
 			install.CLIVersion = "2.1.287"
 			profile.ACPInstall = &install
-			run := func(t *testing.T, version string, env ...string) string {
+			run := func(t *testing.T, version, read string, env ...string) string {
 				t.Helper()
-				bin := t.TempDir()
+				home := t.TempDir()
+				bin := filepath.Join(home, ".local", "bin")
+				if err := os.MkdirAll(bin, 0o755); err != nil {
+					t.Fatal(err)
+				}
 				stubs := map[string]string{install.Binary: "#!/bin/sh\necho \"cli=${" + install.CLIEnv + "-unset} args=$*\"\n"}
 				if version != "-" {
 					stubs["my-cli"] = "#!/bin/sh\n[ \"$1\" = --version ] && [ -n \"" + version + "\" ] && echo \"" + fmt.Sprintf(agent.version, version) + "\"\n"
@@ -227,9 +232,10 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				argv := profile.ACPCommand([]string{install.Binary, "--flag"}, "my-cli")
-				cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
-				cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin"}, env...)
+				argv := profile.ACPCommand([]string{install.Binary, "--flag"}, "my-cli", read)
+				// env finds the adapter on the session's PATH, not the test's.
+				cmd := exec.CommandContext(t.Context(), "/usr/bin/env", argv...)
+				cmd.Env = append([]string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}, env...)
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("%v: %v\n%s", argv, err, out)
@@ -238,21 +244,26 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 			}
 			const onPath, bundled = "cli=$BIN/my-cli args=--flag", "cli=unset args=--flag"
 			for _, c := range []struct {
-				name, version string
-				env           []string
-				want          string
+				name, version, read string
+				env                 []string
+				want                string
 			}{
-				{"newer", "2.1.322", nil, onPath},
-				{"same", "2.1.287", nil, onPath},
-				{"newer minor", "2.2.0", nil, onPath},
-				{"older", "2.1.250", nil, bundled},
-				{"older minor", "2.0.999", nil, bundled},
-				{"no version", "", nil, bundled},
-				{"not on path", "-", nil, bundled},
-				{"already named", "2.1.322", []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
+				{"newer", "2.1.322", "", nil, onPath},
+				{"same", "2.1.287", "", nil, onPath},
+				{"newer minor", "2.2.0", "", nil, onPath},
+				{"older", "2.1.250", "", nil, bundled},
+				{"older minor", "2.0.999", "", nil, bundled},
+				{"no version", "", "", nil, bundled},
+				{"not on path", "-", "", nil, bundled},
+				{"already named", "2.1.322", "", []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
+				{"read newer", "2.1.250", "2.1.322", nil, onPath},
+				{"read prerelease", "2.1.250", "2.1.287-beta.1", nil, onPath},
+				{"read older", "2.1.322", "2.1.250", nil, bundled},
+				{"read no version", "2.1.322", "latest", nil, onPath},
+				{"read and already named", "2.1.322", "2.1.322", []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
 			} {
 				t.Run(c.name, func(t *testing.T) {
-					if got := run(t, c.version, c.env...); got != c.want {
+					if got := run(t, c.version, c.read, c.env...); got != c.want {
 						t.Fatalf("adapter saw %q, want %q", got, c.want)
 					}
 				})
@@ -262,11 +273,11 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 
 	claude, _ := Lookup("claude")
 	custom := []string{"my-acp"}
-	if got := claude.ACPCommand(custom, "claude"); !slices.Equal(got, custom) {
+	if got := claude.ACPCommand(custom, "claude", "9.9.9"); !slices.Equal(got, custom) {
 		t.Fatalf("an overridden ACP command = %q, want it unchanged", got)
 	}
 	pi, _ := Lookup("pi")
-	if got := pi.ACPCommand(pi.ACPArgs, "pi"); !slices.Equal(got, pi.ACPArgs) {
+	if got := pi.ACPCommand(pi.ACPArgs, "pi", "9.9.9"); !slices.Equal(got, pi.ACPArgs) {
 		t.Fatalf("pi ACPCommand = %q, want its adapter unchanged", got)
 	}
 }

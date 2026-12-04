@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -304,6 +309,75 @@ func TestEnhancedRunReportsAnEffortTheAgentRefused(t *testing.T) {
 		})
 	})
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+}
+
+// An Enhanced Claude Code or Codex session reads the version of the member's
+// CLI from where its installer put it, and names that CLI to the adapter, or
+// leaves the adapter its own when the member's is older, without starting
+// the CLI.
+func TestEnhancedSessionPicksTheCLIWithoutStartingIt(t *testing.T) {
+	t.Parallel()
+	const npmCodex = ".local/lib/node_modules/@openai/codex"
+	for _, c := range []struct {
+		name, agent, file, link string
+		manifest                map[string]string
+		named                   bool
+	}{
+		{"claude native installer", "claude", ".local/share/claude/versions/9.9.9", "../share/claude/versions/9.9.9", nil, true},
+		{"claude older than the adapter's", "claude", ".local/share/claude/versions/2.0.0", "../share/claude/versions/2.0.0", nil, false},
+		{"codex from npm", "codex", npmCodex + "/bin/codex.js", "../lib/node_modules/@openai/codex/bin/codex.js",
+			map[string]string{npmCodex + "/package.json": `{"name":"@openai/codex","version":"9.9.9"}`}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, rt := newACPEnv(t)
+			home, err := e.cfg.Homes.Path(e.member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile, _ := harness.Lookup(c.agent)
+			cli, install := profile.TUIArgs[0], profile.ACPInstall
+			files := map[string]string{
+				c.file:                         "#!/bin/sh\necho \"$*\" >> \"$HOME/cli-starts\"\n",
+				".local/bin/" + install.Binary: "#!/bin/sh\necho \"${" + install.CLIEnv + "-unset}\"\n",
+			}
+			maps.Copy(files, c.manifest)
+			for rel, body := range files {
+				if err = os.MkdirAll(filepath.Dir(filepath.Join(home, rel)), 0o755); err == nil {
+					err = os.WriteFile(filepath.Join(home, rel), []byte(body), 0o755)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = os.Symlink(c.link, filepath.Join(home, ".local/bin", cli)); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", c.agent, domain.LaunchACP); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the adapter's start", func() bool { return len(rt.all()) > 0 })
+			argv := rt.all()[0].argv
+			// env finds the adapter on the session's PATH, not the test's.
+			cmd := exec.CommandContext(t.Context(), "/usr/bin/env", argv...)
+			cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Join(home, ".local/bin") + ":/usr/bin:/bin"}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%q: %v\n%s", argv, err, out)
+			}
+			want := "unset"
+			if c.named {
+				want = filepath.Join(home, ".local/bin", cli)
+			}
+			if got := strings.TrimSpace(string(out)); got != want {
+				t.Fatalf("%q gave the adapter %s=%s, want %s", argv, install.CLIEnv, got, want)
+			}
+			if starts, readErr := os.ReadFile(filepath.Join(home, "cli-starts")); !errors.Is(readErr, fs.ErrNotExist) {
+				t.Fatalf("%q started the CLI: %q (%v)", argv, starts, readErr)
+			}
+		})
+	}
 }
 
 func TestEnhancedCopilotTakesItsEffortAsAnAdapterFlag(t *testing.T) {

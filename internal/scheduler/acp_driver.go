@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -528,11 +529,17 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	if profile.ACPEffortArgs {
 		adapter = append(slices.Clone(adapter), profile.EffortLaunchArgs(run.Effort)...)
 	}
-	var cli string
+	var cli, version string
 	if tui := argv[domain.LaunchTUI]; len(tui) > 0 {
 		cli = tui[0]
 	}
-	command := profile.ACPCommand(adapter, cli)
+	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
+		var readErr error
+		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.MemberID, cli); readErr != nil {
+			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", entry.runID, "error", readErr)
+		}
+	}
+	command := profile.ACPCommand(adapter, cli, version)
 	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
 		return fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
