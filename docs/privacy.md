@@ -502,7 +502,9 @@ delete it.
 
 Team memory is a store of short notes per workspace, kept in
 `<data-dir>/aether.db` (tables `memory` and its full-text index
-`memory_fts`). A note holds its text, its kind (decision, convention,
+`memory_fts`). The server keeps a copy of every note, with the same id,
+in the knowledge store (`knowledge_items`, `knowledge_versions` and the
+index `knowledge_fts`), and changes or deletes the copy with the note. A note holds its text, its kind (decision, convention,
 gotcha, preference or outcome), up to 20 file paths it cites, the member it
 is attributed to, the session, agent and commit it came from, and who pinned
 it and when. Notes reach the store two ways:
@@ -539,7 +541,8 @@ report with a secret is still recorded, with its text replaced by
 secrets it has rules for, so keep credentials out of reports.
 
 Notes do not expire. A collaborator or admin deletes one with
-`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes; pinned notes stay until
+`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes and their copies, and keeps
+each deleted note's id, without its text, in `knowledge_purges`; pinned notes stay until
 removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.

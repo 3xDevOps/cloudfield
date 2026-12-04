@@ -1,0 +1,537 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+type KnowledgeType string
+
+const (
+	KnowledgeRule     KnowledgeType = "rule"
+	KnowledgeFact     KnowledgeType = "knowledge"
+	KnowledgeLesson   KnowledgeType = "lesson"
+	KnowledgeDecision KnowledgeType = "decision"
+)
+
+type KnowledgeState string
+
+const (
+	KnowledgeProposed   KnowledgeState = "proposed"
+	KnowledgeActive     KnowledgeState = "active"
+	KnowledgeSuperseded KnowledgeState = "superseded"
+)
+
+type KnowledgeTrust string
+
+const (
+	KnowledgeTrustAgent     KnowledgeTrust = "agent"
+	KnowledgeTrustConfirmed KnowledgeTrust = "confirmed"
+	KnowledgeTrustAuthority KnowledgeTrust = "authority"
+)
+
+// KnowledgeScope is where an item applies. A member scope names a member,
+// a run scope a session, a repository scope a repository name and a path
+// scope newline-joined globs; a workspace scope names nothing.
+type KnowledgeScope string
+
+const (
+	KnowledgeScopeMember     KnowledgeScope = "member"
+	KnowledgeScopeRun        KnowledgeScope = "run"
+	KnowledgeScopeWorkspace  KnowledgeScope = "workspace"
+	KnowledgeScopeRepository KnowledgeScope = "repository"
+	KnowledgeScopePath       KnowledgeScope = "path"
+)
+
+const (
+	KnowledgeMaxRuleBodyBytes = 2 << 10
+	KnowledgeMaxBodyBytes     = 1 << 10
+	KnowledgeDirectiveMaxLife = 24 * time.Hour
+)
+
+// knowledgePolicy is one row of the policy table: what a write of its type
+// becomes. A proposed type waits for a person to activate it, and an
+// authority type carries authority once a person has. Preferences and
+// handoffs keep their own tables and are not items.
+type knowledgePolicy struct {
+	proposed  bool
+	authority bool
+	maxBody   int
+}
+
+var knowledgePolicies = map[KnowledgeType]knowledgePolicy{
+	KnowledgeRule:     {proposed: true, authority: true, maxBody: KnowledgeMaxRuleBodyBytes},
+	KnowledgeFact:     {maxBody: KnowledgeMaxBodyBytes},
+	KnowledgeLesson:   {maxBody: KnowledgeMaxBodyBytes},
+	KnowledgeDecision: {authority: true, maxBody: KnowledgeMaxBodyBytes},
+}
+
+// KnowledgeItem is one item at its current version. NoteKind is the kind
+// of the memory note it was copied from, empty for an item no note made.
+type KnowledgeItem struct {
+	ID           string
+	Type         KnowledgeType
+	Directive    bool
+	WorkspaceID  domain.WorkspaceID
+	ScopeKind    KnowledgeScope
+	ScopeRef     string
+	State        KnowledgeState
+	Trust        KnowledgeTrust
+	Version      int
+	SupersededBy string
+	OwnerID      domain.MemberID
+	PinnedBy     domain.MemberID
+	PinnedAt     *time.Time
+	ExpiresAt    *time.Time
+	NoteKind     MemoryKind
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Current      KnowledgeVersion
+}
+
+// KnowledgeVersion is one immutable version of an item's text with its
+// provenance. ApprovedBy is the person who activated it.
+type KnowledgeVersion struct {
+	Version    int
+	Title      string
+	Body       string
+	Files      []string
+	Source     MemorySource
+	SourceRef  string
+	Hash       string
+	AuthorID   domain.MemberID
+	RunID      domain.RunID
+	Harness    string
+	Model      string
+	Commit     string
+	ApprovedBy domain.MemberID
+	ApprovedAt *time.Time
+	CreatedAt  time.Time
+}
+
+const knowledgeVersionCols = `v.version, v.title, v.body, v.files, v.source, v.source_ref, v.hash, v.author_member_id, v.run_id,
+	v.harness, v.model, v.commit_sha, v.approved_by, v.approved_at, v.created_at`
+
+const knowledgeCols = `i.id, i.type, i.directive, i.workspace_id, i.scope_kind, i.scope_ref, i.state, i.trust, i.version,
+	i.superseded_by, i.owner_member_id, i.pinned_by, i.pinned_at, i.expires_at, i.note_kind, i.created_at, i.updated_at, ` + knowledgeVersionCols
+
+const knowledgeFrom = ` FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version`
+
+// knowledgeReached keeps an item whose stored reach lies within the JSON
+// array bound to it. An item whose session was gone when it was copied
+// has no reach and is left out, as memory leaves out its note.
+const knowledgeReached = `(i.reach IS NOT NULL AND NOT EXISTS (
+	SELECT 1 FROM json_each(i.reach) WHERE value NOT IN (SELECT value FROM json_each(?))))`
+
+// knowledgeRunReach is the reach of session ?1 now: [] for none, NULL for
+// a session that does not exist.
+const knowledgeRunReach = `SELECT CASE WHEN ?1 = '' THEN '[]' WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = ?1) THEN (
+	SELECT json_group_array(w) FROM (SELECT workspace_id AS w FROM visible_runs WHERE id = ?1
+		UNION SELECT workspace_id FROM run_repos WHERE run_id = ?1)) END`
+
+func scanKnowledgeVersion(row interface{ Scan(...any) error }, extra ...any) (*KnowledgeVersion, error) {
+	var (
+		v        KnowledgeVersion
+		files    string
+		approved *int64
+		created  int64
+	)
+	dest := append(extra, &v.Version, &v.Title, &v.Body, &files, &v.Source, &v.SourceRef, &v.Hash, &v.AuthorID, &v.RunID,
+		&v.Harness, &v.Model, &v.Commit, &v.ApprovedBy, &approved, &created)
+	if err := row.Scan(dest...); err != nil {
+		return nil, err
+	}
+	if files != "" {
+		v.Files = strings.Split(files, "\n")
+	}
+	v.ApprovedAt, v.CreatedAt = decodeTimePtr(approved), decodeTime(created)
+	return &v, nil
+}
+
+func scanKnowledge(row interface{ Scan(...any) error }) (*KnowledgeItem, error) {
+	var (
+		item             KnowledgeItem
+		pinned, expires  *int64
+		created, updated int64
+	)
+	v, err := scanKnowledgeVersion(row, &item.ID, &item.Type, &item.Directive, &item.WorkspaceID, &item.ScopeKind, &item.ScopeRef,
+		&item.State, &item.Trust, &item.Version, &item.SupersededBy, &item.OwnerID, &item.PinnedBy, &pinned, &expires,
+		&item.NoteKind, &created, &updated)
+	if err != nil {
+		return nil, err
+	}
+	item.Current = *v
+	item.PinnedAt, item.ExpiresAt = decodeTimePtr(pinned), decodeTimePtr(expires)
+	item.CreatedAt, item.UpdatedAt = decodeTime(created), decodeTime(updated)
+	return &item, nil
+}
+
+func readKnowledge(ctx context.Context, q memoryQuerier, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*KnowledgeItem, error) {
+	where, args := `i.workspace_id = ? AND i.id = ?`, []any{workspace, id}
+	if workspaces != nil {
+		reach, err := reachArgs(workspaces)
+		if err != nil {
+			return nil, fmt.Errorf("store: read knowledge item %s: %w", id, err)
+		}
+		where, args = where+` AND `+knowledgeReached, append(args, reach[0])
+	}
+	item, err := scanKnowledge(q.QueryRowContext(ctx, `SELECT `+knowledgeCols+knowledgeFrom+` WHERE `+where, args...))
+	if err == nil {
+		return item, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: read knowledge item %s: %w", id, err)
+	}
+	var reason string
+	err = q.QueryRowContext(ctx, `SELECT reason FROM knowledge_purges WHERE workspace_id = ? AND item_id = ?`, workspace, id).Scan(&reason)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, fmt.Errorf("%w: knowledge item %s", ErrNotFound, id)
+	case err != nil:
+		return nil, fmt.Errorf("store: read knowledge item %s: %w", id, err)
+	}
+	return nil, fmt.Errorf("%w: knowledge item %s was purged: %s", ErrNotFound, id, reason)
+}
+
+func checkKnowledge(item *KnowledgeItem) (knowledgePolicy, error) {
+	policy, ok := knowledgePolicies[item.Type]
+	switch {
+	case item.WorkspaceID == "":
+		return policy, errors.New("store: knowledge: workspace is required")
+	case !ok:
+		return policy, fmt.Errorf("store: knowledge: type must be rule, knowledge, lesson or decision; got %q", item.Type)
+	}
+	switch item.ScopeKind {
+	case KnowledgeScopeWorkspace:
+		if item.ScopeRef != "" {
+			return policy, errors.New("store: knowledge: a workspace scope names nothing")
+		}
+	case KnowledgeScopeMember, KnowledgeScopeRun, KnowledgeScopeRepository, KnowledgeScopePath:
+		if item.ScopeRef == "" {
+			return policy, fmt.Errorf("store: knowledge: a %s scope names what it applies to", item.ScopeKind)
+		}
+	default:
+		return policy, fmt.Errorf("store: knowledge: scope must be member, run, workspace, repository or path; got %q", item.ScopeKind)
+	}
+	if item.Directive {
+		if item.Type != KnowledgeRule {
+			return policy, errors.New("store: knowledge: only a rule can be a directive")
+		}
+		if now := time.Now(); item.ExpiresAt == nil || !item.ExpiresAt.After(now) || item.ExpiresAt.After(now.Add(KnowledgeDirectiveMaxLife)) {
+			return policy, fmt.Errorf("store: knowledge: a directive expires within %s", KnowledgeDirectiveMaxLife)
+		}
+	}
+	return policy, checkKnowledgeVersion(item.Type, policy, &item.Current)
+}
+
+// checkKnowledgeVersion refuses a version a person or an agent may not
+// write and fills in its title from its first line.
+func checkKnowledgeVersion(typ KnowledgeType, policy knowledgePolicy, v *KnowledgeVersion) error {
+	body := strings.TrimSpace(v.Body)
+	switch {
+	case v.Source != MemoryFromAgent && v.Source != MemoryFromMember:
+		return fmt.Errorf("store: knowledge: source must be agent or member; got %q", v.Source)
+	case body == "":
+		return errors.New("store: knowledge: text is required")
+	case len(body) > policy.maxBody:
+		return fmt.Errorf("store: knowledge: a %s holds at most %d bytes; got %d", typ, policy.maxBody, len(body))
+	case len(v.Files) > MemoryMaxFiles:
+		return fmt.Errorf("store: knowledge: an item cites at most %d files; got %d", MemoryMaxFiles, len(v.Files))
+	}
+	v.Body, v.Title = body, memoryTitle(body)
+	return nil
+}
+
+func insertKnowledgeVersion(ctx context.Context, tx *sql.Tx, id string, version int, v *KnowledgeVersion, created int64) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash,
+			author_member_id, run_id, harness, model, commit_sha, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, version, v.Title, v.Body, strings.Join(v.Files, "\n"), v.Source, v.SourceRef, MemoryHash(v.Body),
+		v.AuthorID, v.RunID, v.Harness, v.Model, v.Commit, created); err != nil {
+		return fmt.Errorf("store: write version %d of knowledge item %s: %w", version, id, err)
+	}
+	return nil
+}
+
+func runReach(ctx context.Context, tx *sql.Tx, run domain.RunID) (*string, error) {
+	var reach *string
+	if err := tx.QueryRowContext(ctx, knowledgeRunReach, run).Scan(&reach); err != nil {
+		return nil, fmt.Errorf("store: read the workspaces session %s reaches: %w", run, err)
+	}
+	return reach, nil
+}
+
+// CreateKnowledge stores item at version 1, item.Current, and reads it
+// back into item. Its type's policy sets its state and trust: an agent's
+// write is at trust agent, a person's at confirmed unless it waits for
+// activation. It stores the workspaces the authoring session reaches now.
+func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
+	if item == nil {
+		return errors.New("store: create knowledge: item is required")
+	}
+	policy, err := checkKnowledge(item)
+	if err != nil {
+		return err
+	}
+	id, ts, err := prepareCreate("kn", time.Time{})
+	if err != nil {
+		return err
+	}
+	now, err := encodeTime(ts)
+	if err != nil {
+		return fmt.Errorf("store: create knowledge: %w", err)
+	}
+	expires, err := encodeTimePtr(item.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("store: create knowledge: %w", err)
+	}
+	state, trust := KnowledgeActive, KnowledgeTrustAgent
+	if policy.proposed {
+		state = KnowledgeProposed
+	} else if item.Current.Source == MemoryFromMember {
+		trust = KnowledgeTrustConfirmed
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: create knowledge: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	reach, err := runReach(ctx, tx, item.Current.RunID)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_items (id, type, directive, workspace_id, scope_kind, scope_ref, state, trust,
+			owner_member_id, expires_at, reach, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, item.Type, item.Directive, item.WorkspaceID, item.ScopeKind, item.ScopeRef, state, trust,
+		item.Current.AuthorID, expires, reach, now, now); err != nil {
+		return fmt.Errorf("store: create knowledge: %w", mapConstraint(err, ErrNotFound))
+	}
+	if err = insertKnowledgeVersion(ctx, tx, id, 1, &item.Current, now); err != nil {
+		return err
+	}
+	stored, err := readKnowledge(ctx, tx, item.WorkspaceID, id, nil)
+	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: create knowledge: commit: %w", err)
+	}
+	*item = *stored
+	return nil
+}
+
+// ReviseKnowledge stores v as the next version of a proposed or active
+// item, refusing it unless the item is still at version from. The item's
+// reach widens to the reviser's session, so it never reaches a reader the
+// new text could not.
+func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, from int, v KnowledgeVersion) (*KnowledgeItem, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: revise knowledge item %s: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	item, err := readKnowledge(ctx, tx, workspace, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	if item.State != KnowledgeProposed && item.State != KnowledgeActive {
+		return nil, fmt.Errorf("%w: %s %s is %s; only a proposed or active item takes a new version", ErrConflict, item.Type, id, item.State)
+	}
+	if item.Version != from {
+		return nil, fmt.Errorf("%w: %s %s changed since you opened it (now v%d); review v%d and save again",
+			ErrConflict, item.Type, id, item.Version, item.Version)
+	}
+	if err = checkKnowledgeVersion(item.Type, knowledgePolicies[item.Type], &v); err != nil {
+		return nil, err
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	reach, err := runReach(ctx, tx, v.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if err = insertKnowledgeVersion(ctx, tx, id, from+1, &v, now); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_items SET version = ?1, updated_at = ?2,
+			reach = CASE WHEN reach IS NULL OR ?3 IS NULL THEN NULL ELSE (SELECT json_group_array(value) FROM (
+				SELECT value FROM json_each(reach) UNION SELECT value FROM json_each(?3))) END
+		WHERE id = ?4`, from+1, now, reach, id); err != nil {
+		return nil, fmt.Errorf("store: revise knowledge item %s: %w", id, err)
+	}
+	if item, err = readKnowledge(ctx, tx, workspace, id, nil); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, fmt.Errorf("store: revise knowledge item %s: commit: %w", id, err)
+	}
+	return item, nil
+}
+
+// ActivateKnowledge makes a proposal active, recording by as the approver
+// of its current version. An authority type gains authority.
+func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID) (*KnowledgeItem, error) {
+	if by == "" {
+		return nil, errors.New("store: activate knowledge: member is required")
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: activate knowledge item %s: begin: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	item, err := readKnowledge(ctx, tx, workspace, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	if item.State != KnowledgeProposed {
+		return nil, fmt.Errorf("%w: %s %s is %s; only a proposal can be activated", ErrConflict, item.Type, id, item.State)
+	}
+	trust := item.Trust
+	if knowledgePolicies[item.Type].authority {
+		trust = KnowledgeTrustAuthority
+	}
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_items SET state = 'active', trust = ?, updated_at = ? WHERE id = ?`, trust, now, id); err != nil {
+		return nil, fmt.Errorf("store: activate knowledge item %s: %w", id, err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_versions SET approved_by = ?, approved_at = ? WHERE item_id = ? AND version = ?`,
+		by, now, id, item.Version); err != nil {
+		return nil, fmt.Errorf("store: activate knowledge item %s: %w", id, err)
+	}
+	if item, err = readKnowledge(ctx, tx, workspace, id, nil); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, fmt.Errorf("store: activate knowledge item %s: commit: %w", id, err)
+	}
+	return item, nil
+}
+
+// GetKnowledge returns an item and all its versions, oldest first. A
+// non-nil workspaces leaves out an item whose stored reach lies outside
+// it. A purged item reads as missing, with the purge's reason.
+func (d *DB) GetKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*KnowledgeItem, []*KnowledgeVersion, error) {
+	item, err := readKnowledge(ctx, d.db, workspace, id, workspaces)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+knowledgeVersionCols+` FROM knowledge_versions v WHERE v.item_id = ? ORDER BY v.version`, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: read versions of knowledge item %s: %w", id, err)
+	}
+	versions, err := collect(rows, func(row interface{ Scan(...any) error }) (*KnowledgeVersion, error) {
+		return scanKnowledgeVersion(row)
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: read versions of knowledge item %s: %w", id, err)
+	}
+	return item, versions, nil
+}
+
+// KnowledgeQuery selects active items. Words match any word in the
+// current version's title, body and files, titles weighing most; without
+// words the newest come first. Session outcomes copied from memory are
+// left out unless Sessions asks for them alone. A non-nil Workspaces
+// leaves out items whose stored reach lies outside it.
+type KnowledgeQuery struct {
+	Workspace  domain.WorkspaceID
+	Workspaces []domain.WorkspaceID
+	Words      string
+	Type       KnowledgeType
+	Sessions   bool
+	Limit      int
+}
+
+// SearchKnowledge ranks matches as SearchMemory does: bm25 decayed by age.
+func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*KnowledgeItem, error) {
+	if q.Workspace == "" || q.Limit <= 0 {
+		return nil, errors.New("store: search knowledge: workspace and a positive limit are required")
+	}
+	where, args := `i.workspace_id = ? AND i.state = 'active' AND i.note_kind <> 'outcome'`, []any{q.Workspace}
+	if q.Sessions {
+		where = `i.workspace_id = ? AND i.state = 'active' AND i.note_kind = 'outcome'`
+	}
+	if q.Type != "" {
+		where += ` AND i.type = ?`
+		args = append(args, q.Type)
+	}
+	if q.Workspaces != nil {
+		reach, err := reachArgs(q.Workspaces)
+		if err != nil {
+			return nil, fmt.Errorf("store: search knowledge: %w", err)
+		}
+		where += ` AND ` + knowledgeReached
+		args = append(args, reach[0])
+	}
+	var words []string
+	for _, word := range strings.Fields(q.Words) {
+		words = append(words, ftsPhrase(word))
+	}
+	query := `SELECT ` + knowledgeCols + knowledgeFrom + ` WHERE ` + where + ` ORDER BY i.created_at DESC, i.rowid DESC LIMIT ?`
+	if len(words) > 0 {
+		query = `SELECT ` + knowledgeCols + ` FROM knowledge_fts f JOIN knowledge_items i ON i.rowid = f.rowid
+			JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+			WHERE knowledge_fts MATCH ? AND ` + where + `
+			ORDER BY bm25(knowledge_fts, 4.0, 1.0, 2.0) / (1 + (? - i.created_at) / 86400e9 / 30), i.created_at DESC LIMIT ?`
+		args = append([]any{strings.Join(words, " OR ")}, args...)
+		args = append(args, time.Now().UnixNano())
+	}
+	rows, err := d.db.QueryContext(ctx, query, append(args, q.Limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("store: search knowledge: %w", err)
+	}
+	return collect(rows, scanKnowledge)
+}
+
+// purgeRunKnowledge erases what deleting session run erases, requirement
+// R3 of the knowledge layer plan: its unpinned notes, from memory too, and
+// its unpinned knowledge and lessons still at trust agent. A pinned item,
+// one with authority and one a person activated stay. The pin is read
+// from the knowledge store. Each purged item leaves a tombstone.
+func purgeRunKnowledge(ctx context.Context, tx *sql.Tx, run domain.RunID) error {
+	now, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reason, run_id, purged_at)
+		SELECT i.id, i.workspace_id, 'session deleted', ?1, ?2 FROM knowledge_items i
+		WHERE i.id IN (SELECT item_id FROM knowledge_versions WHERE run_id = ?1 AND version = 1)
+			AND i.pinned_at IS NULL AND i.trust <> 'authority'
+			AND (i.note_kind <> '' OR (i.type IN ('knowledge', 'lesson') AND i.trust = 'agent'))
+			AND NOT EXISTS (SELECT 1 FROM knowledge_versions a WHERE a.item_id = i.id AND a.approved_by <> '')
+		RETURNING item_id`, run, now)
+	if err != nil {
+		return fmt.Errorf("purge the knowledge of session %s: %w", run, err)
+	}
+	purged, err := collect(rows, func(row interface{ Scan(...any) error }) (*string, error) {
+		var id string
+		return &id, row.Scan(&id)
+	})
+	if err != nil {
+		return fmt.Errorf("purge the knowledge of session %s: %w", run, err)
+	}
+	ids, err := json.Marshal(purged)
+	if err != nil {
+		return fmt.Errorf("purge the knowledge of session %s: %w", run, err)
+	}
+	if _, err = deleteMemory(ctx, tx, `id IN (SELECT value FROM json_each(?))`, string(ids)); err != nil {
+		return fmt.Errorf("purge the notes of session %s: %w", run, err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM knowledge_items WHERE id IN (SELECT value FROM json_each(?))`, string(ids)); err != nil {
+		return fmt.Errorf("purge the knowledge of session %s: %w", run, err)
+	}
+	return nil
+}

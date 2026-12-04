@@ -2926,6 +2926,138 @@ CREATE INDEX idx_runs_ended_unopened ON runs(workspace_id, member_id, finished_a
 	`
 ALTER TABLE members ADD COLUMN share_new_logins INTEGER NOT NULL DEFAULT 1;
 `,
+	// v131: the knowledge store. An item keeps its current state and every
+	// version of its text; knowledge_fts indexes each item's latest version
+	// under the item's rowid. reach is the JSON array of workspaces the
+	// authoring session reached at write time: [] when no session wrote it,
+	// NULL when that session was already gone. Every memory note is copied
+	// with its id, and the memory triggers keep each copy in step while
+	// memory is the store sessions and members write. knowledge_purges keeps
+	// the id and reason of each item a purge erased, never its text.
+	`
+CREATE TABLE knowledge_items (
+	rowid           INTEGER PRIMARY KEY,
+	id              TEXT NOT NULL UNIQUE,
+	type            TEXT NOT NULL CHECK (type IN ('rule', 'knowledge', 'lesson', 'decision')),
+	directive       INTEGER NOT NULL DEFAULT 0 CHECK (directive = 0 OR (directive = 1 AND type = 'rule' AND expires_at IS NOT NULL)),
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	scope_kind      TEXT NOT NULL CHECK (scope_kind IN ('member', 'run', 'workspace', 'repository', 'path')),
+	scope_ref       TEXT NOT NULL DEFAULT '',
+	state           TEXT NOT NULL CHECK (state IN ('proposed', 'active', 'superseded', 'invalidated', 'expired')),
+	trust           TEXT NOT NULL CHECK (trust IN ('agent', 'validated', 'confirmed', 'authority')),
+	version         INTEGER NOT NULL DEFAULT 1,
+	superseded_by   TEXT NOT NULL DEFAULT '',
+	owner_member_id TEXT NOT NULL DEFAULT '',
+	pinned_by       TEXT NOT NULL DEFAULT '',
+	pinned_at       INTEGER,
+	expires_at      INTEGER,
+	note_kind       TEXT NOT NULL DEFAULT '' CHECK (note_kind IN ('', 'decision', 'convention', 'gotcha', 'preference', 'outcome')),
+	reach           TEXT,
+	created_at      INTEGER NOT NULL,
+	updated_at      INTEGER NOT NULL
+);
+CREATE INDEX idx_knowledge_items_workspace ON knowledge_items(workspace_id, state, type);
+CREATE TABLE knowledge_versions (
+	item_id          TEXT NOT NULL REFERENCES knowledge_items(id) ON DELETE CASCADE,
+	version          INTEGER NOT NULL,
+	title            TEXT NOT NULL,
+	body             TEXT NOT NULL,
+	files            TEXT NOT NULL DEFAULT '',
+	source           TEXT NOT NULL CHECK (source IN ('agent', 'member', 'report', 'answer')),
+	source_ref       TEXT NOT NULL DEFAULT '',
+	hash             TEXT NOT NULL,
+	author_member_id TEXT NOT NULL DEFAULT '',
+	run_id           TEXT NOT NULL DEFAULT '',
+	harness          TEXT NOT NULL DEFAULT '',
+	model            TEXT NOT NULL DEFAULT '',
+	commit_sha       TEXT NOT NULL DEFAULT '',
+	approved_by      TEXT NOT NULL DEFAULT '',
+	approved_at      INTEGER,
+	created_at       INTEGER NOT NULL,
+	PRIMARY KEY (item_id, version)
+);
+CREATE INDEX idx_knowledge_versions_run ON knowledge_versions(run_id, version);
+CREATE TABLE knowledge_purges (
+	item_id      TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	reason       TEXT NOT NULL,
+	run_id       TEXT NOT NULL DEFAULT '',
+	purged_at    INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE knowledge_fts USING fts5(title, body, files, tokenize = 'porter unicode61');
+INSERT INTO knowledge_fts (knowledge_fts, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER knowledge_fts_delete AFTER DELETE ON knowledge_items BEGIN
+	DELETE FROM knowledge_fts WHERE rowid = old.rowid;
+END;
+INSERT INTO knowledge_items (id, type, workspace_id, scope_kind, scope_ref, state, trust, superseded_by, owner_member_id,
+	pinned_by, pinned_at, note_kind, reach, created_at, updated_at)
+SELECT m.id, CASE m.kind WHEN 'decision' THEN 'decision' ELSE 'knowledge' END, m.workspace_id,
+	CASE m.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
+	CASE m.scope WHEN 'member' THEN COALESCE(NULLIF(m.pinned_by, ''), NULLIF(author.merged_into, ''), m.author_member_id) ELSE '' END,
+	CASE WHEN m.invalid_at IS NULL AND m.superseded_by = '' THEN 'active' ELSE 'superseded' END,
+	CASE WHEN m.source IN ('member', 'answer') THEN 'confirmed' ELSE 'agent' END,
+	m.superseded_by, COALESCE(NULLIF(author.merged_into, ''), m.author_member_id), m.pinned_by, m.pinned_at, m.kind,
+	CASE WHEN m.run_id = '' THEN '[]'
+		WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = m.run_id) THEN (SELECT json_group_array(w) FROM (
+			SELECT workspace_id AS w FROM visible_runs WHERE id = m.run_id UNION SELECT workspace_id FROM run_repos WHERE run_id = m.run_id)) END,
+	m.created_at, m.updated_at
+FROM memory m LEFT JOIN members author ON author.id = m.author_member_id
+ORDER BY m.rowid;
+INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash, author_member_id, run_id,
+	harness, commit_sha, created_at)
+SELECT id, 1, title, body, files, source, source_ref, hash, author_member_id, run_id, harness, commit_sha, created_at
+FROM memory ORDER BY rowid;
+INSERT INTO knowledge_fts (rowid, title, body, files)
+SELECT i.rowid, v.title, v.body, v.files FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version;
+CREATE TRIGGER knowledge_fts_version AFTER INSERT ON knowledge_versions BEGIN
+	DELETE FROM knowledge_fts WHERE rowid = (SELECT rowid FROM knowledge_items WHERE id = new.item_id);
+	INSERT INTO knowledge_fts (rowid, title, body, files)
+		SELECT rowid, new.title, new.body, new.files FROM knowledge_items WHERE id = new.item_id;
+END;
+CREATE TRIGGER knowledge_memory_insert AFTER INSERT ON memory BEGIN
+	INSERT INTO knowledge_items (id, type, workspace_id, scope_kind, scope_ref, state, trust, superseded_by, owner_member_id,
+		pinned_by, pinned_at, note_kind, reach, created_at, updated_at)
+	VALUES (new.id, CASE new.kind WHEN 'decision' THEN 'decision' ELSE 'knowledge' END, new.workspace_id,
+		CASE new.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
+		CASE new.scope WHEN 'member' THEN COALESCE(NULLIF(new.pinned_by, ''),
+			(SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id) ELSE '' END,
+		CASE WHEN new.invalid_at IS NULL AND new.superseded_by = '' THEN 'active' ELSE 'superseded' END,
+		CASE WHEN new.source IN ('member', 'answer') THEN 'confirmed' ELSE 'agent' END,
+		new.superseded_by, COALESCE((SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id),
+		new.pinned_by, new.pinned_at, new.kind,
+		CASE WHEN new.run_id = '' THEN '[]'
+			WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = new.run_id) THEN (SELECT json_group_array(w) FROM (
+				SELECT workspace_id AS w FROM visible_runs WHERE id = new.run_id UNION SELECT workspace_id FROM run_repos WHERE run_id = new.run_id)) END,
+		new.created_at, new.updated_at);
+	INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash, author_member_id, run_id,
+		harness, commit_sha, created_at)
+	VALUES (new.id, 1, new.title, new.body, new.files, new.source, new.source_ref, new.hash, new.author_member_id, new.run_id,
+		new.harness, new.commit_sha, new.created_at);
+END;
+CREATE TRIGGER knowledge_memory_update AFTER UPDATE ON memory BEGIN
+	UPDATE knowledge_items SET
+		scope_kind = CASE new.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
+		scope_ref = CASE new.scope WHEN 'member' THEN COALESCE(NULLIF(new.pinned_by, ''),
+			(SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id) ELSE '' END,
+		state = CASE WHEN new.invalid_at IS NULL AND new.superseded_by = '' THEN 'active' ELSE 'superseded' END,
+		superseded_by = new.superseded_by, pinned_by = new.pinned_by, pinned_at = new.pinned_at, updated_at = new.updated_at
+	WHERE id = new.id;
+END;
+CREATE TRIGGER knowledge_memory_rewrite AFTER UPDATE OF title, body, files, source_ref, author_member_id, harness, commit_sha ON memory
+WHEN new.title IS NOT old.title OR new.body IS NOT old.body OR new.files IS NOT old.files OR new.source_ref IS NOT old.source_ref
+	OR new.author_member_id IS NOT old.author_member_id OR new.harness IS NOT old.harness OR new.commit_sha IS NOT old.commit_sha
+BEGIN
+	INSERT INTO knowledge_versions (item_id, version, title, body, files, source, source_ref, hash, author_member_id, run_id,
+		harness, commit_sha, created_at)
+	SELECT new.id, version + 1, new.title, new.body, new.files, new.source, new.source_ref, new.hash, new.author_member_id,
+		new.run_id, new.harness, new.commit_sha, new.updated_at
+	FROM knowledge_items WHERE id = new.id;
+	UPDATE knowledge_items SET version = version + 1 WHERE id = new.id;
+END;
+CREATE TRIGGER knowledge_memory_delete AFTER DELETE ON memory BEGIN
+	DELETE FROM knowledge_items WHERE id = old.id;
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

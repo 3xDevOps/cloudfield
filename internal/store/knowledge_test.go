@@ -1,0 +1,439 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// seedKnowledgeV130 opens a v130 database with members m-ada (collaborator)
+// and m-root (admin), workspaces w1 and w2, sessions r1 and r2 in w1 (r2
+// with an extra repository in w2), and the notes given, then migrates it.
+func seedKnowledgeV130(t *testing.T, notes string) *DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 130)
+	seed := `
+		INSERT INTO members (id, display_name, public_key, color, role, created_at) VALUES
+			('m-ada', 'Ada', ?1, '#e6194b', 'collaborator', 1),
+			('m-root', 'Root', ?2, '#3cb44b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin) VALUES
+			('w1', 'proj', 1, '{}', 'main', '', ''),
+			('w2', 'lib', 1, '{}', 'main', '', '');
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at) VALUES
+			('r1', 'w1', 'm-ada', 'm-ada', 'a', 'claude', 'acp', 'completed', 'b1', 'w', 1),
+			('r2', 'w1', 'm-ada', 'm-ada', 'b', 'claude', 'acp', 'completed', 'b2', 'w', 1);
+		INSERT INTO run_repos (run_id, position, workspace_id, name, mount_path, base_branch, base_commit) VALUES
+			('r2', 1, 'w2', 'lib', '/lib', 'main', 'c0');
+		` + notes
+	if _, err := raw.Exec(seed, testKey(t, "ada"), testKey(t, "root")); err != nil {
+		t.Fatalf("seed v130: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open (migration from v130): %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func columnIDs(t *testing.T, db *DB, query string, args ...any) []string {
+	t.Helper()
+	rows, err := db.db.Query(query, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer func() { _ = rows.Close() }()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func mustCreateKnowledge(t *testing.T, db *DB, item *KnowledgeItem) *KnowledgeItem {
+	t.Helper()
+	if err := db.CreateKnowledge(context.Background(), item); err != nil {
+		t.Fatalf("CreateKnowledge: %v", err)
+	}
+	return item
+}
+
+// Requirement R3: deleting a session purges, from both stores and the
+// full-text indexes, its unpinned notes (one pinned at migration and
+// unpinned since included) and its unpinned agent knowledge, and keeps its
+// pinned note, a rule it proposed that an admin activated and its proposal
+// nobody activated, each with its provenance and stored reach.
+func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
+	t.Parallel()
+	db := seedKnowledgeV130(t, `
+		INSERT INTO memory (id, workspace_id, kind, scope, source, source_ref, title, body, author_member_id, run_id, hash,
+			pinned_by, pinned_at, created_at, updated_at) VALUES
+			('note-loose', 'w1', 'gotcha', 'workspace', 'agent', '', 'Loose zebracorn', 'Loose zebracorn', 'm-ada', 'r1', 'h1', '', NULL, 1, 1),
+			('note-unpinned', 'w1', 'gotcha', 'workspace', 'agent', '', 'Was pinned quokkabeam', 'Was pinned quokkabeam', 'm-ada', 'r1', 'h2', 'm-root', 2, 2, 2),
+			('note-kept', 'w1', 'gotcha', 'workspace', 'agent', '', 'Still pinned yakshaver', 'Still pinned yakshaver', 'm-ada', 'r1', 'h3', 'm-root', 3, 3, 3),
+			('note-outcome', 'w1', 'outcome', 'workspace', 'report', 'rep-1', 'success: narwhalfin', 'narwhalfin', 'm-ada', 'r1', 'h4', '', NULL, 4, 4),
+			('note-other', 'w1', 'gotcha', 'workspace', 'agent', '', 'Other session ocelotwing', 'Other session ocelotwing', 'm-ada', 'r2', 'h5', '', NULL, 5, 5);`)
+	ctx := context.Background()
+	if _, err := db.UnpinMemory(ctx, "w1", "note-unpinned", nil); err != nil {
+		t.Fatalf("UnpinMemory: %v", err)
+	}
+	fromRun := func(body string) KnowledgeVersion {
+		return KnowledgeVersion{Body: body, Source: MemoryFromAgent, AuthorID: "m-ada", RunID: "r1"}
+	}
+	rule := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: fromRun("Run make lint before pushing gnuwhistle")})
+	if _, err := db.ActivateKnowledge(ctx, "w1", rule.ID, "m-root"); err != nil {
+		t.Fatalf("ActivateKnowledge: %v", err)
+	}
+	proposal := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: fromRun("Unapproved lemurtide")})
+	fact := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeFact, ScopeKind: KnowledgeScopeWorkspace,
+		Current: fromRun("Agent fact wombatquill")})
+
+	if err := db.DeleteRun(ctx, "r1"); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+
+	kept := []string{"note-kept", "note-other", proposal.ID, rule.ID}
+	slices.Sort(kept)
+	purged := []string{"note-loose", "note-outcome", "note-unpinned", fact.ID}
+	slices.Sort(purged)
+	if got := columnIDs(t, db, `SELECT id FROM memory`); !slices.Equal(got, []string{"note-kept", "note-other"}) {
+		t.Errorf("memory after DeleteRun = %v; want the pinned note and the other session's", got)
+	}
+	if got := columnIDs(t, db, `SELECT id FROM knowledge_items`); !slices.Equal(got, kept) {
+		t.Errorf("knowledge items after DeleteRun = %v; want %v", got, kept)
+	}
+	if got := columnIDs(t, db, `SELECT DISTINCT item_id FROM knowledge_versions`); !slices.Equal(got, kept) {
+		t.Errorf("knowledge versions after DeleteRun = %v; want %v", got, kept)
+	}
+	if got := columnIDs(t, db, `SELECT item_id FROM knowledge_purges WHERE reason = 'session deleted' AND run_id = 'r1'`); !slices.Equal(got, purged) {
+		t.Errorf("purge tombstones = %v; want %v", got, purged)
+	}
+	for _, word := range []string{"zebracorn", "quokkabeam", "narwhalfin", "wombatquill"} {
+		for _, index := range []string{"knowledge_fts", "memory_fts"} {
+			if got := columnIDs(t, db, `SELECT rowid FROM `+index+` WHERE `+index+` MATCH ?`, word); len(got) != 0 {
+				t.Errorf("%s still matches purged %q: %v", index, word, got)
+			}
+		}
+	}
+	for _, word := range []string{"yakshaver", "gnuwhistle", "lemurtide", "ocelotwing"} {
+		if got := columnIDs(t, db, `SELECT rowid FROM knowledge_fts WHERE knowledge_fts MATCH ?`, word); len(got) != 1 {
+			t.Errorf("knowledge_fts matches kept %q %d times; want once", word, len(got))
+		}
+	}
+	if _, _, err := db.GetKnowledge(ctx, "w1", "note-loose", nil); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "purged: session deleted") {
+		t.Errorf("GetKnowledge of a purged note = %v; want not found, purged: session deleted", err)
+	}
+	got, versions, err := db.GetKnowledge(ctx, "w1", rule.ID, []domain.WorkspaceID{"w1"})
+	if err != nil {
+		t.Fatalf("GetKnowledge(rule) by a member reaching w1: %v", err)
+	}
+	if got.State != KnowledgeActive || got.Trust != KnowledgeTrustAuthority || versions[0].RunID != "r1" || versions[0].ApprovedBy != "m-root" {
+		t.Errorf("rule after DeleteRun = %s %s, run %q approved by %q; want active authority from r1 approved by m-root",
+			got.State, got.Trust, versions[0].RunID, versions[0].ApprovedBy)
+	}
+	if _, _, err := db.GetKnowledge(ctx, "w1", "note-kept", []domain.WorkspaceID{"w1"}); err != nil {
+		t.Errorf("pinned note of the deleted session, read by a member reaching w1: %v", err)
+	}
+}
+
+// Every memory row becomes an item with its id, state, trust, pin and
+// stored reach, and version 1 holds its text and provenance.
+func TestKnowledgeMigrationFromV130(t *testing.T) {
+	t.Parallel()
+	db := seedKnowledgeV130(t, `
+		UPDATE members SET merged_into = 'm-root' WHERE id = 'm-ada';
+		INSERT INTO memory (id, workspace_id, kind, scope, source, source_ref, title, body, files, author_member_id, run_id,
+			harness, commit_sha, hash, superseded_by, invalid_at, pinned_by, pinned_at, created_at, updated_at) VALUES
+			('note-old', 'w1', 'convention', 'workspace', 'member', '', 'Old', 'Old', '', 'm-root', '', '', '', 'h1', 'note-new', 5, '', NULL, 1, 5),
+			('note-new', 'w1', 'decision', 'workspace', 'member', '', 'New', 'New', 'a.go' || char(10) || 'b.go', 'm-root', '', '', 'c1', 'h2', '', NULL, 'm-root', 6, 2, 6),
+			('note-mine', 'w1', 'preference', 'member', 'agent', '', 'Mine', 'Mine', '', 'm-ada', 'r2', 'codex', '', 'h3', '', NULL, '', NULL, 3, 3),
+			('note-gone', 'w1', 'outcome', 'workspace', 'report', 'rep-9', 'success: gone', 'gone', '', 'm-ada', 'r-deleted', 'claude', '', 'h4', '', NULL, '', NULL, 4, 4);`)
+	type row struct{ typ, scopeKind, scopeRef, state, trust, superseded, owner, pinnedBy, noteKind, reach string }
+	rows, err := db.db.Query(`SELECT id, type, scope_kind, scope_ref, state, trust, superseded_by, owner_member_id, pinned_by, note_kind,
+		CASE WHEN reach IS NULL THEN 'NULL' ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(reach) ORDER BY value)) END
+		FROM knowledge_items`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]row{}
+	for rows.Next() {
+		var id string
+		var r row
+		if scanErr := rows.Scan(&id, &r.typ, &r.scopeKind, &r.scopeRef, &r.state, &r.trust, &r.superseded, &r.owner, &r.pinnedBy, &r.noteKind, &r.reach); scanErr != nil {
+			t.Fatal(scanErr)
+		}
+		got[id] = r
+	}
+	if err = rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]row{
+		"note-old":  {"knowledge", "workspace", "", "superseded", "confirmed", "note-new", "m-root", "", "convention", "[]"},
+		"note-new":  {"decision", "workspace", "", "active", "confirmed", "", "m-root", "m-root", "decision", "[]"},
+		"note-mine": {"knowledge", "member", "m-root", "active", "agent", "", "m-root", "", "preference", `["w1","w2"]`},
+		"note-gone": {"knowledge", "workspace", "", "active", "agent", "", "m-root", "", "outcome", "NULL"},
+	}
+	if len(got) != len(want) {
+		t.Errorf("migrated %d items; want %d", len(got), len(want))
+	}
+	for id, w := range want {
+		if g := got[id]; g != w {
+			t.Errorf("%s: migrated as %+v; want %+v", id, g, w)
+		}
+	}
+	ctx := context.Background()
+	item, versions, err := db.GetKnowledge(ctx, "w1", "note-new", nil)
+	if err != nil {
+		t.Fatalf("GetKnowledge: %v", err)
+	}
+	v := versions[0]
+	if len(versions) != 1 || v.Version != 1 || v.Body != "New" || !slices.Equal(v.Files, []string{"a.go", "b.go"}) ||
+		v.Commit != "c1" || v.Source != MemoryFromMember || v.Hash != "h2" || item.Current.Body != "New" {
+		t.Errorf("note-new versions = %+v; want one version with its text, files, commit, source and hash", versions)
+	}
+	if _, versions, err = db.GetKnowledge(ctx, "w1", "note-gone", nil); err != nil || versions[0].SourceRef != "rep-9" || versions[0].RunID != "r-deleted" {
+		t.Errorf("outcome note of a deleted session = %+v, %v; want report rep-9 from r-deleted", versions, err)
+	}
+	if _, _, err = db.GetKnowledge(ctx, "w1", "note-gone", []domain.WorkspaceID{"w1", "w2"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("note of a session deleted before the migration, read by a member = %v; want not found, as memory hides it", err)
+	}
+	if _, _, err = db.GetKnowledge(ctx, "w1", "note-mine", []domain.WorkspaceID{"w1"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("note of a session with a repository in w2, read by a member reaching w1 only = %v; want not found", err)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: "w1", Words: "new old"}); !slices.Equal(ids, []string{"note-new"}) {
+		t.Errorf("search after migration = %v; want the live note only", ids)
+	}
+}
+
+func knowledgeIDs(t *testing.T, db *DB, q KnowledgeQuery) []string {
+	t.Helper()
+	if q.Limit == 0 {
+		q.Limit = 10
+	}
+	items, err := db.SearchKnowledge(context.Background(), q)
+	if err != nil {
+		t.Fatalf("SearchKnowledge(%+v): %v", q, err)
+	}
+	ids := []string{}
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	return ids
+}
+
+// Every write to memory lands on its item in the same transaction: an add,
+// a replacement, a pin and unpin, an outcome rewrite as a new version, a
+// removal and a member merge.
+func TestKnowledgeMirrorsMemory(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	run := mustCreateRun(t, db, w.ID, ada.ID, domain.RunRunning)
+	item := func(id string) *KnowledgeItem {
+		t.Helper()
+		got, _, err := db.GetKnowledge(ctx, w.ID, id, nil)
+		if err != nil {
+			t.Fatalf("GetKnowledge(%s): %v", id, err)
+		}
+		return got
+	}
+	old := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, RunID: run.ID, AuthorID: ada.ID, Body: "Hold the lease first."})
+	if got := item(old.ID); got.State != KnowledgeActive || got.Trust != KnowledgeTrustAgent || got.NoteKind != MemoryGotcha || got.Current.RunID != run.ID {
+		t.Fatalf("added note's item = %+v; want an active agent gotcha from the session", got)
+	}
+	if _, err := db.PinMemory(ctx, w.ID, old.ID, ada.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := item(old.ID); got.PinnedBy != ada.ID || got.PinnedAt == nil {
+		t.Fatalf("pinned note's item pinned by %q at %v; want Ada", got.PinnedBy, got.PinnedAt)
+	}
+	replacement := &Memory{WorkspaceID: w.ID, Kind: MemoryGotcha, Source: MemoryFromMember, AuthorID: ada.ID, Body: "Hold the lease, then reattach."}
+	if _, _, err := db.SupersedeMemory(ctx, old.ID, replacement, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := item(old.ID); got.State != KnowledgeSuperseded || got.SupersededBy != replacement.ID || got.PinnedAt != nil {
+		t.Errorf("replaced note's item = %s by %q pinned %v; want superseded by %s, unpinned", got.State, got.SupersededBy, got.PinnedAt, replacement.ID)
+	}
+	if got := item(replacement.ID); got.PinnedBy != ada.ID || got.Trust != KnowledgeTrustConfirmed {
+		t.Errorf("replacement's item pinned by %q trust %s; want Ada's pin and confirmed", got.PinnedBy, got.Trust)
+	}
+	mine := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, Scope: MemoryScopeMember, Source: MemoryFromMember, AuthorID: ada.ID, Body: "Prefer tables."})
+	if _, err := db.PinMemory(ctx, w.ID, mine.ID, ada.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = mergeRows(ctx, tx, *bob, *ada, domain.RoleCollaborator, false, time.Now()); err != nil {
+		t.Fatalf("mergeRows: %v", err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{replacement.ID, mine.ID} {
+		if got := item(id); got.PinnedBy != bob.ID || got.OwnerID != bob.ID {
+			t.Errorf("%s after merging Ada into Bob: pinned by %q, owner %q; want Bob", id, got.PinnedBy, got.OwnerID)
+		}
+	}
+	if _, err = db.UnpinMemory(ctx, w.ID, mine.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := item(mine.ID); got.ScopeKind != KnowledgeScopeMember || got.ScopeRef != string(bob.ID) || got.PinnedAt != nil {
+		t.Errorf("member note unpinned after the merge: scope %s %q pinned %v; want Bob's, unpinned", got.ScopeKind, got.ScopeRef, got.PinnedAt)
+	}
+
+	tx, err = db.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := &Memory{WorkspaceID: w.ID, Kind: MemoryOutcome, Scope: MemoryScopeWorkspace, Source: MemoryFromReport,
+		SourceRef: "rep-1", Title: "success: first", Body: "first", RunID: run.ID}
+	first, err := upsertReportMemory(ctx, tx, outcome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome.SourceRef, outcome.Title, outcome.Body = "rep-2", "success: second", "second"
+	if _, err = upsertReportMemory(ctx, tx, outcome); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got, versions, err := db.GetKnowledge(ctx, w.ID, first.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != 2 || len(versions) != 2 || versions[0].Body != "first" || versions[1].Body != "second" || versions[1].SourceRef != "rep-2" {
+		t.Errorf("rewritten outcome = v%d %+v; want two versions, the second from rep-2", got.Version, versions)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "first second"}); len(ids) != 0 {
+		t.Errorf("default search = %v; want no session outcome", ids)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "first second", Sessions: true}); !slices.Equal(ids, []string{first.ID}) {
+		t.Errorf("session search = %v; want the outcome at its latest version only", ids)
+	}
+
+	if err := db.DeleteMemory(ctx, w.ID, mine.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.GetKnowledge(ctx, w.ID, mine.ID, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("removed note's item = %v; want not found", err)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "tables"}); len(ids) != 0 {
+		t.Errorf("search for a removed note = %v; want none", ids)
+	}
+	if err := db.DeleteRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteWorkspace(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnIDs(t, db, `SELECT rowid FROM knowledge_fts`); len(got) != 0 {
+		t.Errorf("knowledge_fts after the workspace is deleted = %v; want empty", got)
+	}
+}
+
+// The policy table decides what a write becomes: an agent's rule is a
+// proposal until a person activates it with authority, a directive expires
+// within a day, knowledge is active at once and capped at confirmed, and a
+// revision needs the version it was made from.
+func TestKnowledgeWritesFollowPolicy(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	ada := mustCreateMember(t, db)
+	rule := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Never force-push main\n\n1. Rebase\n\t2. Push", Source: MemoryFromAgent}})
+	if rule.State != KnowledgeProposed || rule.Trust != KnowledgeTrustAgent || !strings.HasPrefix(rule.ID, "kn-") || rule.Current.Title != "Never force-push main" {
+		t.Fatalf("agent rule = %s %s %s %q; want a kn- proposal at agent titled by its first line", rule.ID, rule.State, rule.Trust, rule.Current.Title)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "force"}); len(ids) != 0 {
+		t.Errorf("default search found the proposal %v; want active items only", ids)
+	}
+	activated, err := db.ActivateKnowledge(ctx, w.ID, rule.ID, ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activated.State != KnowledgeActive || activated.Trust != KnowledgeTrustAuthority || activated.Current.ApprovedBy != ada.ID || activated.Current.ApprovedAt == nil {
+		t.Errorf("activated rule = %+v; want active authority approved by Ada", activated)
+	}
+	if _, err = db.ActivateKnowledge(ctx, w.ID, rule.ID, ada.ID); !errors.Is(err, ErrConflict) {
+		t.Errorf("second activation = %v; want conflict", err)
+	}
+	if _, err = db.ReviseKnowledge(ctx, w.ID, rule.ID, 2, KnowledgeVersion{Body: "Never push main", Source: MemoryFromMember, AuthorID: ada.ID}); !errors.Is(err, ErrConflict) ||
+		err.Error() != "store: conflict: rule "+rule.ID+" changed since you opened it (now v1); review v1 and save again" {
+		t.Errorf("revision from a version that does not exist = %v; want the changed-since conflict", err)
+	}
+	revised, err := db.ReviseKnowledge(ctx, w.ID, rule.ID, 1, KnowledgeVersion{Body: "Never push main", Source: MemoryFromMember, AuthorID: ada.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revised.Version != 2 || revised.Current.Body != "Never push main" || revised.State != KnowledgeActive {
+		t.Errorf("revised rule = v%d %q %s; want v2 with the new body, still active", revised.Version, revised.Current.Body, revised.State)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "force"}); len(ids) != 0 {
+		t.Errorf("search for the old version's word = %v; want only the current version indexed", ids)
+	}
+	if ids := knowledgeIDs(t, db, KnowledgeQuery{Workspace: w.ID, Words: "push", Type: KnowledgeRule}); !slices.Equal(ids, []string{rule.ID}) {
+		t.Errorf("rule search = %v; want %s", ids, rule.ID)
+	}
+
+	fact := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeFact, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "The scheduler owns containers.", Source: MemoryFromMember, AuthorID: ada.ID}})
+	if fact.State != KnowledgeActive || fact.Trust != KnowledgeTrustConfirmed || fact.OwnerID != ada.ID {
+		t.Errorf("member knowledge = %s %s owner %q; want active confirmed owned by Ada", fact.State, fact.Trust, fact.OwnerID)
+	}
+	if _, err := db.ActivateKnowledge(ctx, w.ID, fact.ID, ada.ID); !errors.Is(err, ErrConflict) {
+		t.Errorf("activating active knowledge = %v; want conflict", err)
+	}
+
+	soon, late := time.Now().Add(time.Hour), time.Now().Add(25*time.Hour)
+	for _, c := range []struct {
+		name string
+		item KnowledgeItem
+		want string
+	}{
+		{"long directive", KnowledgeItem{Type: KnowledgeRule, Directive: true, ExpiresAt: &late, ScopeKind: KnowledgeScopeWorkspace}, "a directive expires within 24h0m0s"},
+		{"directive knowledge", KnowledgeItem{Type: KnowledgeFact, Directive: true, ExpiresAt: &soon, ScopeKind: KnowledgeScopeWorkspace}, "only a rule can be a directive"},
+		{"unknown type", KnowledgeItem{Type: "preference", ScopeKind: KnowledgeScopeWorkspace}, `type must be rule, knowledge, lesson or decision; got "preference"`},
+		{"member scope without member", KnowledgeItem{Type: KnowledgeFact, ScopeKind: KnowledgeScopeMember}, "a member scope names what it applies to"},
+		{"workspace scope with ref", KnowledgeItem{Type: KnowledgeFact, ScopeKind: KnowledgeScopeWorkspace, ScopeRef: "x"}, "a workspace scope names nothing"},
+		{"long knowledge", KnowledgeItem{Type: KnowledgeLesson, ScopeKind: KnowledgeScopeWorkspace, Current: KnowledgeVersion{Body: strings.Repeat("a", 1025)}}, "a lesson holds at most 1024 bytes; got 1025"},
+	} {
+		c.item.WorkspaceID = w.ID
+		if c.item.Current.Body == "" {
+			c.item.Current.Body = "Hold merges."
+		}
+		c.item.Current.Source = MemoryFromMember
+		if err := db.CreateKnowledge(ctx, &c.item); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: CreateKnowledge = %v; want %q", c.name, err, c.want)
+		}
+	}
+	directive := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: w.ID, Type: KnowledgeRule, Directive: true, ExpiresAt: &soon,
+		ScopeKind: KnowledgeScopeWorkspace, Current: KnowledgeVersion{Body: strings.Repeat("Hold merges. ", 150), Source: MemoryFromMember}})
+	if !directive.Directive || directive.ExpiresAt == nil || directive.State != KnowledgeProposed {
+		t.Errorf("directive = %+v; want a proposed directive with its expiry", directive)
+	}
+}
