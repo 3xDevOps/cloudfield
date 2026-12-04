@@ -2174,6 +2174,13 @@ after the same line-ending conversion that checked it out. A linked worktree
 repository, not a change: its directory is left out of all of them and of
 `files.tree`, whatever the checkout's ignore rules say.
 
+No git process the server runs on a checkout runs a program that the
+checkout or a repository inside it configures. The stats compare a tracked
+repository inside the checkout by the commit it has checked out, not by
+changes inside it, and leave out one `.gitmodules` marks `ignore = all`,
+as git's diff does. Staging refuses an index that holds a gitlink at a path
+that is not in canonical form, or at stage 0 and in conflict at once.
+
 A `run.diff` stat set lists every changed path, each with a `status` of
 `added`, `deleted` or `modified`, but reads at most 128 MiB of
 untracked content to count lines. Past that the event carries
