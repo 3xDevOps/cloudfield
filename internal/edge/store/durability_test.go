@@ -16,7 +16,7 @@ import (
 var reads = []string{
 	"AccountAccess", "Close", "DeviceAuth", "Devices", "Egress", "HasIdentities", "ListAccounts",
 	"ListServers", "OwnedBy", "Pairings", "PendingDeletions", "PendingDeviceAuth", "Ping", "Recorded",
-	"Server", "ServerAccess", "ServerBlocked", "ServerOwned", "SignInOrigins", "SignInsWithoutOrigin",
+	"Server", "ServerAccess", "ServerBlocked", "ServerOwned", "SignInOrigins", "SignInsWithoutOrigin", "TraceWrites",
 }
 
 // writeHelpers take a write; with Close, they are the only code that uses
