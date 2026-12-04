@@ -222,15 +222,15 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 					stopSignals := []unix.Signal{unix.SIGTERM}
 					if tty {
 						stopSignals = []unix.Signal{unix.SIGHUP, unix.SIGTERM}
-						if nextHangUp.IsZero() {
-							nextHangUp = time.Now().Add(firstHangUpRepeat)
-						}
 					}
 					for _, sig := range stopSignals {
 						if err := unix.Kill(-child.Process.Pid, sig); err != nil && !errors.Is(err, unix.ESRCH) {
 							response.Error = err.Error()
 							break
 						}
+					}
+					if tty && nextHangUp.IsZero() {
+						nextHangUp = time.Now().Add(firstHangUpRepeat)
 					}
 				}
 			default:
