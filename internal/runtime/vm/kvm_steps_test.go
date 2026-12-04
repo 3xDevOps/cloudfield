@@ -55,7 +55,7 @@ func TestKVMLaunchAndWakeLogTheirSteps(t *testing.T) {
 	}
 	runtime.LogSteps(ctx, "launch steps")
 	steps("launch steps", []string{
-		"image", "disks", "checkout_disk", "prepare", "helper_disk", "network", "unit", "hypervisor", "guest_boot", "guest_setup", "helper_boot",
+		"image", "disks", "checkout_disk", "prepare", "helper_disk", "network", "unit", "hypervisor", "guest_boot", "guest_setup", "setup_user", "setup_git", "helper_boot",
 		"boot_kernel", "boot_root", "boot_system", "boot_volumes", "boot_programs", "boot_checkouts", "boot_network", "boot_cgroups", "boot_sockets", "boot_swap", "boot_damon",
 	})
 	// The helper makes the swap file after it began to serve.

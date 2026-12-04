@@ -1480,7 +1480,7 @@ sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake) steps'
 ```
 
 ```
-INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... helper_boot_ms=... boot_kernel_ms=... boot_root_ms=... boot_system_ms=... boot_volumes_ms=... boot_programs_ms=... boot_checkouts_ms=... boot_network_ms=... boot_cgroups_ms=... boot_sockets_ms=... boot_swap_ms=... boot_damon_ms=... agent_ms=...
+INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... setup_user_ms=... setup_git_ms=... helper_boot_ms=... boot_kernel_ms=... boot_root_ms=... boot_system_ms=... boot_volumes_ms=... boot_programs_ms=... boot_checkouts_ms=... boot_network_ms=... boot_cgroups_ms=... boot_sockets_ms=... boot_swap_ms=... boot_damon_ms=... agent_ms=...
 INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... admission_ms=... network_ms=... unit_ms=... hypervisor_ms=... restore_ms=... resume_ms=... helper_ms=... saved_state_ms=... reattach_ms=... vm_resume_ms=... attach_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=... diff_watch_ms=... terminals_ms=... terminals=...
 INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... resume_ms=... terminal_ms=...
 ```
@@ -1524,7 +1524,12 @@ launch retried on an older image, is on the line twice.
 | `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
 
-The fields that begin with `boot_` are not steps. They come after
+The fields that begin with `setup_` and `boot_` are not steps. `setup_user_ms`
+and `setup_git_ms`, after `guest_setup_ms`, are the two calls that make up
+most of it: the session user's account, and the checkout's git setup. Each
+is 0 for a VM that has none.
+
+The `boot_` fields come after
 `helper_boot_ms` and are what the VM's helper
 ([vm-guest.md](vm-guest.md#boot)) timed in the guest as it booted, each on
 its own. Those up to `boot_sockets_ms` add up to the part of

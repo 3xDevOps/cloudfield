@@ -755,6 +755,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		}
 		return err
 	}
+	setupBegan := time.Now()
 	if runtime.Unprivileged(rec.User) {
 		allow := ""
 		if rec.Sudo {
@@ -772,6 +773,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			return fmt.Errorf("vm runtime: prepare user %s exited %d: %s: %w", rec.User, code, strings.TrimSpace(out), runtime.ErrUnstartableImage)
 		}
 	}
+	userDone := time.Now()
 	if len(rec.CheckoutDisks) > 0 {
 		g, gitErr := e.gitClient(rec.Key)
 		if gitErr == nil {
@@ -783,6 +785,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			return fmt.Errorf("vm runtime: set up the checkouts of VM %s: %w", rec.Key, gitErr)
 		}
 	}
+	gitDone := time.Now()
 	for _, dir := range rec.OwnedDirs {
 		code, out, dirErr := e.runAsRoot(ctx, h, rec, []string{"/bin/sh", "-c", `mkdir -p -- "$1" && chown -- "$2" "$1"`, "aether-dir", dir, rec.User})
 		if dirErr != nil || code != 0 {
@@ -811,6 +814,8 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		argv, script = captureMain, ""
 	}
 	runtime.Step(ctx, "guest_setup")
+	runtime.Within(ctx, "setup_user", userDone.Sub(setupBegan))
+	runtime.Within(ctx, "setup_git", gitDone.Sub(userDone))
 	e.setFlag(e.booting, rec.Key, true)
 	bootSteps, err := h.Boot(upCtx, guest.BootSpec{
 		Main: guest.ProcessSpec{
