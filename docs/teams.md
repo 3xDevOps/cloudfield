@@ -433,12 +433,37 @@ repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
 session's repositories does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
-or on the server's disk; nothing publishes them until the checkout is due
-for cleanup, `--checkout-ttl` (72 hours) after the session ended, except
-for an ended subsession: its parent's `aether-internal subsession fetch`
-publishes the checkout of the branch it fetches as cleanup does, so after
-the bound is raised the parent can fetch again at once. While that publish
-fails, the fetch fails with its error. Cleanup
+or on the server's disk. When the publish a session makes as it ends is
+refused, its page shows a line under its header for each repository not
+published; the session's status and reason stay what its end set:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay with the session's checkout, and the server, when it starts and then every hour, publishes them once the bound is raised. To raise it, an operator runs on the server: sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+The server tries each such publish again when it starts and then every
+hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
+HEAD from the tip the refused publish was to move it from, even to a HEAD
+that does not descend from that tip, such as an amended commit, or from a
+tip a member pushed that the HEAD descends from. A try at an unchanged
+bound packs nothing; each change of the bound packs once, even to a bound
+still below the size, and so does the first try after a server restart. A
+try has no deadline: like any publish, it fails once its pack stops
+arriving for 2 minutes. Once the branch holds the HEAD, the line goes and
+the session's timeline notes the publish. When a member deleted the
+branch, or moved it to a commit that does not hold the HEAD, the try writes
+nothing and the line says so instead:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it to a commit that does not hold the session's HEAD <commit>. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.
+```
+
+A parent's `aether-internal subsession fetch` of an ended subsession
+publishes the checkout of the branch it fetches as cleanup does, without
+waiting for the next try, and fails with that publish's error while it
+cannot.
+
+Checkout cleanup, `--checkout-ttl` (72 hours) after a session ended,
 removes a checkout only once the session's branch holds its HEAD. When the
 branch is behind the HEAD, or still at the last tip the session's own
 publish moved it to, as after the session amended a published commit,
@@ -451,9 +476,7 @@ When a member deleted the branch, cleanup does not bring it back and keeps
 the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
 live again with **Relaunch** or `cloudfield reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
-while it runs, it publishes as above.
-A follow-up change retries an ended session's refused publish without
-waiting for cleanup. Both commands name the repository as one shell
+while it runs, it publishes as above. Both commands name the repository as one shell
 argument, quoted when the data directory's path needs it, and use `sudo`
 because the default install runs the server as root and keeps the data
 directory private to it; on an install that runs the server as another
