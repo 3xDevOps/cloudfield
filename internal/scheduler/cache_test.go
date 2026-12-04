@@ -963,3 +963,56 @@ func TestALaunchTriedAgainUnaskedReclaimsNoDisk(t *testing.T) {
 		t.Fatalf("a retry that may reclaim reclaimed %d times and measured the disk %d times, want one reclaim and a fresh measurement", reclaims, calls)
 	}
 }
+
+// A server on the cloudfield-* names sweeps the aether-* tags of the images
+// it ran before the update too, and keeps one a terminal row, a container or
+// the current version under the other name still uses.
+func TestSweepCoversBothNamesOfTheSessionImages(t *testing.T) {
+	e := newTestEnv(t, nil)
+	host := "registry.example/"
+	current := host + "cloudfield-standard:v2"
+	twin, unused, kept, busy := host+"aether-standard:v2", host+"aether-standard:v0", host+"aether-standard:v1", host+"aether-standard:v0.5"
+	oldBrowser, newBrowser := host+"aether-browser:v1.0.0", host+"cloudfield-browser:v1.0.1"
+	unusedNew := host + "cloudfield-standard:v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = newBrowser, newBrowser
+	e.rt.images = map[string]string{current: "image", twin: "image", unused: "image", kept: "image", busy: "image", oldBrowser: "image", newBrowser: "image", unusedNew: "image"}
+	e.rt.holdImage(busy, true)
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: kept}); err != nil {
+		t.Fatal(err)
+	}
+	writeImageRecord(t, e, unused, kept, busy, unusedNew, oldBrowser)
+	e.sched.sweepCaches(t.Context(), false)
+	for _, image := range []string{current, twin, kept, busy, newBrowser} {
+		if !e.rt.hasImage(image) {
+			t.Errorf("sweep removed %s, which is current, the other name of the current tag, in use or not this version's browser", image)
+		}
+	}
+	for _, image := range []string{unused, unusedNew, oldBrowser} {
+		if e.rt.hasImage(image) {
+			t.Errorf("sweep kept the unused recorded image %s", image)
+		}
+	}
+}
+
+func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
+	e := newTestEnv(t, nil)
+	host := "registry.example/"
+	current, previous := host+"cloudfield-standard:v2", host+"aether-standard:v1"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images = map[string]string{current: "image", previous: "image"}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if got := readImageRecord(t, e); got != previous+"\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's aether-* image seeded", got)
+	}
+	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: current}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sweepCaches(t.Context(), false)
+	if e.rt.hasImage(previous) {
+		t.Fatal("sweep kept the aether-* image nothing references any more")
+	}
+}

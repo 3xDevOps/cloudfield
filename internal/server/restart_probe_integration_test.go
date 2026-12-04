@@ -50,17 +50,20 @@ func dockerOut(args ...string) (string, error) {
 }
 
 type soakContainer struct {
-	id, started string
+	id, started, image string
 }
 
 func containerIdentity(t *testing.T, runID string) soakContainer {
 	t.Helper()
-	out, err := dockerOut("inspect", "--format", "{{.Id}} {{.State.StartedAt}}", containerName(runID))
+	out, err := dockerOut("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.Config.Image}}", containerName(runID))
 	if err != nil {
 		t.Fatalf("inspect %s: %v (%s)", containerName(runID), err, out)
 	}
-	id, started, _ := strings.Cut(out, " ")
-	return soakContainer{id: id, started: started}
+	fields := strings.Fields(out)
+	if len(fields) != 3 {
+		t.Fatalf("inspect %s: %q, want id, start time and image", containerName(runID), out)
+	}
+	return soakContainer{id: fields[0], started: fields[1], image: fields[2]}
 }
 
 func containerFile(runID, path string) (string, error) {

@@ -1,0 +1,76 @@
+package server
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/version"
+)
+
+func digestOf(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+
+func TestUseReleaseImageNamesFollowsTheSignedManifest(t *testing.T) {
+	oldOnly := map[string]string{"aether-browser": digestOf("b"), "aether-edge": digestOf("e"), "aether-standard": digestOf("5")}
+	both := map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5")}
+	for name, images := range map[string]map[string]string{
+		"both names":      {"aether-browser": digestOf("b"), "aether-edge": digestOf("e"), "aether-standard": digestOf("5"), "cloudfield-browser": both["cloudfield-browser"], "cloudfield-standard": both["cloudfield-standard"]},
+		"old names only":  oldOnly,
+		"no images":       nil,
+		"one new name":    {"aether-browser": digestOf("b"), "aether-standard": digestOf("5"), "cloudfield-standard": digestOf("5")},
+		"another digest":  {"aether-browser": digestOf("b"), "aether-standard": digestOf("5"), "cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("c")},
+		"a malformed one": {"aether-browser": digestOf("b"), "aether-standard": digestOf("5"), "cloudfield-browser": "latest", "cloudfield-standard": digestOf("5")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer restoreImageDefaults()()
+			version.Version = "v1.4.0"
+			DefaultStandardImage = standardImageRepo + ":v1.4.0"
+			DefaultBrowserImage = defaultBrowserImage("v1.4.0", browserImageRepo)
+			host := releasetest.Serve(t, "v1.4.0", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
+			host.SetImages(images)
+			if err := UseReleaseImageNames(t.Context(), host.URL); err != nil {
+				t.Fatal(err)
+			}
+			wantStandard, wantBrowser := standardImageRepo+":v1.4.0", browserImageRepo+":v1.4.0"
+			if name == "both names" {
+				wantStandard, wantBrowser = cloudfieldStandardImageRepo+":v1.4.0", cloudfieldBrowserImageRepo+":v1.4.0"
+			}
+			if DefaultStandardImage != wantStandard || DefaultBrowserImage != wantBrowser {
+				t.Fatalf("images = %s, %s; want %s, %s", DefaultStandardImage, DefaultBrowserImage, wantStandard, wantBrowser)
+			}
+		})
+	}
+}
+
+func TestUseReleaseImageNamesKeepsTheOldNamesWithoutAManifest(t *testing.T) {
+	defer restoreImageDefaults()()
+	version.Version = "v1.4.0"
+	DefaultStandardImage = standardImageRepo + ":v1.4.0"
+	host := releasetest.Serve(t, "v1.4.0", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
+	host.Unsign()
+	if err := UseReleaseImageNames(t.Context(), host.URL); err == nil {
+		t.Fatal("an unsigned release was read without an error")
+	}
+	if DefaultStandardImage != standardImageRepo+":v1.4.0" {
+		t.Fatalf("standard image = %s", DefaultStandardImage)
+	}
+}
+
+func TestUseReleaseImageNamesLeavesADevelopmentBuildAlone(t *testing.T) {
+	defer restoreImageDefaults()()
+	version.Version = "dev"
+	DefaultStandardImage = standardImageRepo + ":latest"
+	host := releasetest.Serve(t, "v1.4.0", map[string][]byte{"cloudfield-server-linux-amd64": []byte("server")})
+	host.SetImages(map[string]string{"cloudfield-browser": digestOf("b"), "cloudfield-standard": digestOf("5"), "aether-browser": digestOf("b"), "aether-standard": digestOf("5")})
+	if err := UseReleaseImageNames(t.Context(), host.URL); err != nil {
+		t.Fatal(err)
+	}
+	if DefaultStandardImage != standardImageRepo+":latest" {
+		t.Fatalf("a development build changed its image to %s", DefaultStandardImage)
+	}
+}
+
+func restoreImageDefaults() func() {
+	v, s, b := version.Version, DefaultStandardImage, DefaultBrowserImage
+	return func() { version.Version, DefaultStandardImage, DefaultBrowserImage = v, s, b }
+}

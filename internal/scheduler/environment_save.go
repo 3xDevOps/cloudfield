@@ -178,6 +178,7 @@ func (s *Scheduler) currentImageReferences(ctx context.Context) (map[string]bool
 	}
 	for _, image := range []string{s.cfg.StandardImage, s.cfg.DefaultStandardImage, s.cfg.BrowserImage, s.cfg.DefaultBrowserImage} {
 		refs[image] = true
+		refs[twinImage(image)] = true
 	}
 	return refs, nil
 }
@@ -301,7 +302,7 @@ func (r recordingBrowserRuntime) CreateBrowser(ctx context.Context, spec runtime
 	}
 	s.imageRecordMu.Lock()
 	defer s.imageRecordMu.Unlock()
-	tags, data, missing, recordErr := s.readImageRecord(ctx, imageRepo(s.cfg.DefaultStandardImage))
+	tags, data, missing, recordErr := s.readImageRecord(ctx, sessionImageRepos(imageRepo(s.cfg.DefaultStandardImage)))
 	if recordErr != nil {
 		slog.Warn("scheduler: the image record cannot be used; the browser image is not recorded", "tag", spec.Image, "error", recordErr)
 		return id, nil
@@ -318,11 +319,11 @@ type vmImageStore interface {
 }
 
 // readImageRecord returns the tags in imageRecordFile and the file's content.
-// A missing record is seeded from this server's stored references in repo.
+// A missing record is seeded from this server's stored references in repos.
 // Every line must be a tagged image reference
 // with no digest; otherwise, or when the file cannot be read, it returns an
 // error and nothing may be removed.
-func (s *Scheduler) readImageRecord(ctx context.Context, repo string) (tags []string, data string, missing bool, err error) {
+func (s *Scheduler) readImageRecord(ctx context.Context, repos []string) (tags []string, data string, missing bool, err error) {
 	path := filepath.Join(s.cfg.StateDir, imageRecordFile)
 	raw, err := os.ReadFile(path)
 	if missing = errors.Is(err, os.ErrNotExist); err != nil && !missing {
@@ -348,7 +349,7 @@ func (s *Scheduler) readImageRecord(ctx context.Context, repo string) (tags []st
 		return nil, "", true, fmt.Errorf("seed %s: %w", path, err)
 	}
 	for tag := range stored {
-		if imageRepo(tag) == repo {
+		if slices.Contains(repos, imageRepo(tag)) {
 			tags = append(tags, tag)
 		}
 	}
@@ -391,16 +392,18 @@ func (s *Scheduler) writeImageRecordFile(data []byte) error {
 // recorded while it is this server's default and its --standard-image. A
 // record that cannot be read or parsed stops the Docker sweep until a person
 // removes it. Only the default
-// repositories are swept: a browser image pinned by --browser-image (a tag,
+// repositories are swept, each under its aether-* and cloudfield-* name, and
+// the other name of a current tag is kept. A browser image pinned by --browser-image (a tag,
 // digest or image ID) stops the browser sweep, since removing the last tag of
 // a pinned ID deletes the image, and a source build's browser image is built
 // locally, not pulled. Docker refuses to remove an image a container uses;
 // that tag stays recorded until a later sweep.
 func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 	repo := imageRepo(s.cfg.DefaultStandardImage)
-	repos := []string{repo}
+	standardRepos := sessionImageRepos(repo)
+	repos := slices.Clone(standardRepos)
 	if s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage) {
-		repos = append(repos, imageRepo(s.cfg.DefaultBrowserImage))
+		repos = append(repos, sessionImageRepos(imageRepo(s.cfg.DefaultBrowserImage))...)
 	}
 	refs, err := s.currentImageReferences(ctx)
 	if err != nil {
@@ -432,7 +435,7 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 	}
 	s.imageRecordMu.Lock()
 	defer s.imageRecordMu.Unlock()
-	recorded, data, missing, err := s.readImageRecord(ctx, repo)
+	recorded, data, missing, err := s.readImageRecord(ctx, standardRepos)
 	if err != nil {
 		slog.Warn("scheduler: the image record cannot be used; no Docker image is swept", "error", err)
 		return
@@ -465,4 +468,39 @@ func imageRepo(ref string) string {
 		return ""
 	}
 	return ref[:i]
+}
+
+// twinRepo returns the other name a session image repository is published
+// under, aether-standard and cloudfield-standard or aether-browser and
+// cloudfield-browser, or "" for any other repository.
+func twinRepo(repo string) string {
+	for _, kind := range []string{"standard", "browser"} {
+		if dir, ok := strings.CutSuffix(repo, "/aether-"+kind); ok {
+			return dir + "/cloudfield-" + kind
+		}
+		if dir, ok := strings.CutSuffix(repo, "/cloudfield-"+kind); ok {
+			return dir + "/aether-" + kind
+		}
+	}
+	return ""
+}
+
+// sessionImageRepos is repo and its twin; none for "".
+func sessionImageRepos(repo string) []string {
+	if repo == "" {
+		return nil
+	}
+	if twin := twinRepo(repo); twin != "" {
+		return []string{repo, twin}
+	}
+	return []string{repo}
+}
+
+// twinImage is ref under its repository's other name, or "" when it has none.
+func twinImage(ref string) string {
+	repo := imageRepo(ref)
+	if twin := twinRepo(repo); twin != "" {
+		return twin + ref[len(repo):]
+	}
+	return ""
 }

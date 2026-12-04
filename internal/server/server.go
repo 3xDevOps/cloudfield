@@ -59,7 +59,8 @@ const (
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo = "ghcr.io/3xdevops/aether-standard"
+	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
+	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
 const (
