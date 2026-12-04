@@ -120,7 +120,7 @@ func (c CoordQuestionChoice) Deadline() time.Duration {
 
 // ValidateQuestion refuses a question the server would not store: text
 // empty or over CoordMaxBodyBytes, an option without an id or label or
-// with one twice, a pick or default that names no option, a deadline
+// with one twice, an option id of -, a pick or default that names no option, a deadline
 // without a default or out of range, or an unknown urgency.
 func ValidateQuestion(text string, c CoordQuestionChoice) error {
 	switch {
@@ -139,6 +139,9 @@ func ValidateQuestion(text string, c CoordQuestionChoice) error {
 	}
 	seen := map[string]bool{}
 	for _, o := range c.Options {
+		if o.ID == "-" {
+			return errors.New("option id - is reserved: cloudfield answer reads an answer in words from stdin for it")
+		}
 		if !validOptionID(o.ID) {
 			return fmt.Errorf("option id %q must be 1 to %d letters, digits, - or _", o.ID, CoordMaxOptionIDBytes)
 		}

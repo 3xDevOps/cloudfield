@@ -136,7 +136,7 @@ export function RunFields({
   onChoice,
   disabled = false,
   autoFocus = false,
-  shared = false,
+  shared,
   linked,
   account,
   owner,
@@ -149,7 +149,7 @@ export function RunFields({
   onChoice?: () => void
   disabled?: boolean
   autoFocus?: boolean
-  shared?: boolean
+  shared?: string
   linked?: React.ReactNode
   account?: React.ReactNode
   owner?: string
@@ -187,13 +187,13 @@ export function RunFields({
   )
 }
 
-/** `shared` marks text another app handed over, which shows whole until edited. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared = false, linked, brief = false, disabled = false }: {
+/** `shared` titles a notice over text handed over from elsewhere, which shows whole until edited. */
+export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, brief = false, disabled = false }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
   autoFocus?: boolean
-  shared?: boolean
+  shared?: string
   linked?: React.ReactNode
   /** One-word help, for a phone. */
   brief?: boolean
@@ -208,7 +208,7 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared = fals
   return (
     <>
       {shared && (
-        <Callout tone="needs-you" role="status" title="Shared from another app: review it before launching">
+        <Callout tone="needs-you" role="status" title={shared}>
           {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
         </Callout>
       )}

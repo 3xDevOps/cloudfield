@@ -14,7 +14,7 @@ import { PermissionControl, permissionFeature } from '@/components/launch/permis
 import { PermissionPromptsControl } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
-import { LinkedIssue, OfferedIssue } from '@/components/launch/linked-issue'
+import { LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { AgentOptions, needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
@@ -62,7 +62,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const outsideClick = useRef(false)
   const storageFailed = useRef(false)
   const choiceEdited = useRef(false)
-  const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(restored?.workspace ?? null)
+  const [pickedWorkspace, setPickedWorkspace] = useState<string | null>(() => (restored ? restored.workspace ?? null : useStore.getState().paletteLaunchFollowUp?.workspace ?? null))
   const [last] = useState(() => (window.matchMedia(mobileScreen).matches ? lastSession(useStore.getState()) : undefined))
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaces = useStore((s) => s.workspaces)
@@ -131,15 +131,34 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [taken, setTaken] = useState(() => (restored && restored.linear?.url !== offered?.url ? null : offered))
   const [link, setLink] = useState(restored ? restored.linear ?? null : offered)
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
+  const [task, setTask] = useState(restored?.task ?? prefill)
+  const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
+  // The follow-up whose question a successful launch settles, and the last follow-up offer the person used or kept the draft over.
+  const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
+  const [answeredOffer, setAnsweredOffer] = useState(() => (restored ? null : offeredFollowUp))
+  const pendingFollowUp = offeredFollowUp && offeredFollowUp !== answeredOffer && (offeredFollowUp.question !== followUp?.question || offeredTask !== task) ? offeredFollowUp : null
   // Text from the Linear page is the member's own pick, not text shared from another app.
-  const [shared] = useState(() => (offered ? '' : prefill))
+  const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : sharedNotice }))
+  const shared = handed && task === handed.text ? handed.title : undefined
   const linked = (
     <>
       {link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
-      {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending) }} />}
+      {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null) }} />}
+      {pendingFollowUp && (
+        <OfferedFollowUp
+          onUse={() => {
+            setTask(offeredTask)
+            setHanded({ text: offeredTask, title: followUpNotice })
+            setPickedWorkspace(pendingFollowUp.workspace)
+            setLink(null)
+            setFollowUp(pendingFollowUp)
+            setAnsweredOffer(pendingFollowUp)
+          }}
+          onKeep={() => setAnsweredOffer(pendingFollowUp)}
+        />
+      )}
     </>
   )
-  const [task, setTask] = useState(restored?.task ?? prefill)
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
@@ -253,11 +272,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       permission, childRuns, limits, harness, mode, model, effort, task,
       ...(link ? { linear: link } : {}),
       ...(login ? { login } : {}),
+      ...(followUp ? { followUp } : {}),
     }
     const failure = state.setLaunchDraft(draft, !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, launchDraftError, linkStatus])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, launchDraftError, linkStatus])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -371,6 +391,10 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
     else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
     else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
+    // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
+    if (run && followUp) {
+      api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))
+    }
   }
 
   const submit = async () => {
@@ -564,7 +588,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         onSubmit={() => { if (!dictating) void submit() }}
         task={task}
         onTask={setTask}
-        shared={shared !== '' && task === shared}
+        shared={shared}
         linked={linked}
         choice={choice}
         onAgent={(name) => { setError(null); choice.choose(name) }}
@@ -634,7 +658,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} />
+          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
           {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}
@@ -671,6 +695,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </Dialog>
   )
 }
+
+const sharedNotice = 'Shared from another app: review it before launching'
+const followUpNotice = 'Your answer from Needs you: review it before launching'
 
 /** Your newest session you started yourself, in a workspace that still exists; subsessions and connector launches do not count. */
 function lastSession(s: RootState): Run | undefined {
