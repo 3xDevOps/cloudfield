@@ -535,7 +535,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	}
 	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
 		var readErr error
-		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.MemberID, cli); readErr != nil {
+		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
 			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", entry.runID, "error", readErr)
 		}
 	}

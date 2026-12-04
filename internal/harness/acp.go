@@ -85,8 +85,8 @@ func (p Profile) HeadlessResumeCommand(session, prompt, model, effort string) []
 // runs cli from PATH instead when it is at least the bundled version and the
 // environment names no CLI. version is that of cli in the session's
 // ~/.local/bin, the first directory on its PATH, as the server read it from
-// the member's home. Without one the session asks the CLI it finds with
-// --version, which starts the CLI once more.
+// the home the session mounts. Without one the session asks the CLI it finds
+// with --version, which starts the CLI once more.
 func (p Profile) ACPCommand(adapter []string, cli, version string) []string {
 	i := p.ACPInstall
 	if i == nil || i.CLIEnv == "" || cli == "" || adapter[0] != i.Binary {
