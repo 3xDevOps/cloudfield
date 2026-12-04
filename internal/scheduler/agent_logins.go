@@ -47,6 +47,8 @@ type loginSignIn struct {
 	agent  string
 	id     domain.LoginID
 	name   string
+	// shared: the add chose the login on for shares.
+	shared bool
 	// started: its terminal opened; created: this attempt made the login's
 	// directory, which only it may remove; cancelled: why it was ended from
 	// outside, so it must not provision further nor add a login.
@@ -94,9 +96,10 @@ func carriesAddedLogin(profile harness.Profile) error {
 
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
-// member runs one sign-in at a time. added, when set, is called with the
-// login once the sign-in adds it.
-func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, added func(domain.AgentLogin)) (domain.LoginID, error) {
+// member runs one sign-in at a time. The login is added on for shares when
+// shared is true, unless it is billed per use. added, when set, is called
+// with the login once the sign-in adds it.
+func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
 		return "", err
 	}
@@ -116,7 +119,7 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	if err != nil {
 		return "", err
 	}
-	sign := &loginSignIn{member: member, agent: agent, id: id, name: name, done: make(chan struct{}),
+	sign := &loginSignIn{member: member, agent: agent, id: id, name: name, shared: shared, done: make(chan struct{}),
 		endsAt: time.Now().Add(loginSignInOpenWithin), added: added}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -549,7 +552,7 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		MemberID: sign.member, Agent: sign.agent, ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC(),
 		// A teammate's session on a login billed per use spends its owner's
 		// money, so only the owner puts one in a share.
-		Shared: !identity.PerUse(),
+		Shared: sign.shared && !identity.PerUse(),
 	}, s.addedLoginPlace(sign, identity, logins))
 	switch {
 	case errors.Is(err, store.ErrConflict):
