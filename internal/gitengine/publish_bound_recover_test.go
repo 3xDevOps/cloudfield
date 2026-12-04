@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // A publish that moved the branch but stopped before it recorded the tip,
@@ -114,5 +116,43 @@ func TestAWatchThatCannotReadItsBranchKeepsAMembersPush(t *testing.T) {
 	restarted.StopDiffWatch("run1")
 	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
 		t.Fatalf("%s = %s, want the member's push %s", branch, tip, member)
+	}
+}
+
+// Publishing an ended session's kept main checkout, as a parent's fetch of
+// its ended subsession does, is not held up by an extra repository whose
+// commits are over its own workspace's bound: the fetch copies the main
+// branch alone.
+func TestPublishKeptBranchLeavesTheExtrasOut(t *testing.T) {
+	e, _, _ := boundEngine(t)
+	ctx := t.Context()
+	extraRepo, err := e.InitWorkspaceRepo(ctx, "ws2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws2")
+	main, branch, err := e.CreateRunCheckout(ctx, "ws1", "run-multi", "main", "multi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, _, err := e.CreateRunCheckout(ctx, "ws2", domain.RepoKey("run-multi", 1), "main", "multi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, extraRepo, "config", boundKey, "20000")
+	head := commitRandom(t, main, "small.bin", 100)
+	commitRandom(t, extra, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run-multi"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want the extra repository's refusal", err)
+	}
+	if err = e.PublishKeptBranch(ctx, "run-multi"); err != nil {
+		t.Fatalf("publishing the kept main checkout = %v, want nil beside the extra's refusal", err)
+	}
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
 	}
 }

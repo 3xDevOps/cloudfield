@@ -212,7 +212,7 @@ type fakeGit struct {
 }
 
 func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) { return g.head, nil }
-func (g *fakeGit) PublishKept(context.Context, domain.RunID) error                { return g.keptErr }
+func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error          { return g.keptErr }
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	return g.head, nil
 }

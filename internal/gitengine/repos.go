@@ -158,13 +158,20 @@ func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
 			}
 			return nil
 		}
-		checkout, err := e.checkoutPath(key)
-		if err != nil {
-			return err
-		}
-		return e.keepUnpublished(ctx, key, checkout)
+		return e.PublishKeptBranch(ctx, key)
 	}
 	return errors.Join(one(run), e.eachExtra(run, false, one))
+}
+
+// PublishKeptBranch publishes the kept checkout of run alone, not of its
+// extra repositories, as checkout cleanup does. A VM's checkout, which
+// cleanup does not keep, it leaves as it is.
+func (e *Engine) PublishKeptBranch(ctx context.Context, run domain.RunID) error {
+	checkout, err := e.checkoutPath(run)
+	if err != nil {
+		return err
+	}
+	return e.keepUnpublished(ctx, run, checkout)
 }
 
 func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {
