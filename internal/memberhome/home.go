@@ -70,13 +70,17 @@ func homeLocked(rel string) bool {
 	return profilesvc.DeniedBasename(rel, shippedDenyNames())
 }
 
-// pinnedLoginPaths are the home paths a session mounts a login over or pins
-// in place (the scheduler's pinnedLogins). Replacing or removing one on the
-// server, outside every session's mount namespace, detaches the mounts over
-// it, and a session then runs on whatever file the home holds there.
+// pinnedLoginPaths are the home paths a session mounts a login over: a
+// shared or added login (the scheduler's loginMounts and addedLoginMounts)
+// or the home's own login pinned in place (pinnedLogins). Replacing or
+// removing one on the server, outside every session's mount namespace,
+// detaches the mounts over it, and a session then runs on whatever the home
+// holds there.
 var pinnedLoginPaths = sync.OnceValue(func() []string {
-	var paths []string
+	paths := []string{AnthropicProfileDir}
 	for _, p := range harness.Profiles() {
+		logins, _ := p.LoginPaths()
+		paths = append(paths, logins...)
 		paths = append(paths, p.PinnedLogins...)
 		if ac := p.AccountConfig; ac != nil {
 			paths = append(paths, path.Join(ac.Dir, path.Base(ac.File)), ac.Legacy)
@@ -90,7 +94,7 @@ func homePinned(rel string) bool {
 }
 
 func refusePinned(rel, verb string) error {
-	return refuse(ErrConfigDenied, "%s is a login file sessions mount; %s it in the Environment terminal", rel, verb)
+	return refuse(ErrConfigDenied, "%s is a login sessions mount; %s it in the Environment terminal", rel, verb)
 }
 
 // homeHoldsCredentials reports whether renaming the directory rel would move
@@ -214,6 +218,7 @@ func (m *Manager) HomeRead(ctx context.Context, member domain.MemberID, raw stri
 			return refuseLocked(rel, "read")
 		}
 		out, err = readConfigFile(ctx, home, rel)
+		out.Writable = out.Writable && !homePinned(rel)
 		return err
 	})
 	return out, err
@@ -307,7 +312,7 @@ func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 		case homePinned(rel):
 			return refusePinned(rel, "delete")
 		case homeHoldsPinned(rel):
-			return refuse(ErrConfigDenied, "%s holds login files sessions mount; delete it in the Environment terminal", rel)
+			return refuse(ErrConfigDenied, "%s holds a login sessions mount; delete it in the Environment terminal", rel)
 		}
 		parent, err := openHomeParent(home, rel)
 		if err != nil {

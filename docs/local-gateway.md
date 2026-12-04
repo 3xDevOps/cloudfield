@@ -1963,17 +1963,19 @@ in `.pub`; or when it is
 `.config/gh/hosts.yml`, `.git-credentials`, or `.netrc`. `home.rename`
 refuses a credential file, and a folder holding one of those fixed paths,
 with the same code, since a renamed copy would be readable. `home.remove`
-and `home.upload` work on a credential file, except a login file sessions
-mount: `.claude/.credentials.json`, `.claude/.claude.json`,
-`.claude/.config.json` and `.gemini/oauth_creds.json`. A running session
-mounts these over themselves, and replacing or deleting one from the server
-detaches that mount, so the session goes on with whatever the home then holds
-there. `home.write`, `home.upload` over an existing one, `home.rename`,
-and `home.remove` of one, or of `.claude` or `.gemini`, are refused with
-`-32001` and a message such as
-`.claude/.credentials.json is a login file sessions mount; replace it in the Environment terminal`.
-`config.write` refuses `.claude/.config.json` the same way, and
-`config.import` leaves it out. The lock keeps credential bytes
+and `home.upload` work on a credential file, except a path a session mounts
+a login over: each agent's login paths, its `CredentialPaths`
+([adapters.md](adapters.md)), such as `.claude/.credentials.json` or
+`.codex/auth.json`; `.claude/.claude.json`,
+`.claude/.config.json`, and `.config/anthropic`. Replacing or deleting one
+from the server detaches the mounts over it, so a running session goes on with
+whatever the home then holds there. `home.write`, `home.upload` over an
+existing one, `home.rename`, and `home.remove` of one, or of a folder holding
+one such as `.claude`, are refused with `-32001` and a message such as
+`.claude/.credentials.json is a login sessions mount; replace it in the Environment terminal`.
+`home.read` of one returns `writable` false. `config.write` refuses
+`.claude/.config.json` with the same message after `config: `, and
+`cloudfield config push` leaves it out as an ignored file. The lock keeps credential bytes
 out of the browser and is not a boundary against the member, whose terminal
 reads the same home
 ([security.md](security.md#agent-configuration-and-files)).

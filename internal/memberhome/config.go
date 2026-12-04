@@ -517,11 +517,11 @@ func (m *Manager) ConfigWrite(ctx context.Context, member domain.MemberID, harne
 	if err != nil {
 		return ConfigRead{}, err
 	}
-	if profilesvc.DeniedBasename(rel, deny) || isDefaultIgnored(harnessName, rel) {
-		return ConfigRead{}, ErrConfigDenied
-	}
 	if homePinned(path.Join(rootRel, rel)) {
 		return ConfigRead{}, refusePinned(path.Join(rootRel, rel), "edit")
+	}
+	if profilesvc.DeniedBasename(rel, deny) || isDefaultIgnored(harnessName, rel) {
+		return ConfigRead{}, ErrConfigDenied
 	}
 	profileRoot, err := openProfileRoot(home, rootRel, expected == "")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -620,7 +620,7 @@ func (m *Manager) ConfigImport(ctx context.Context, member domain.MemberID, harn
 			continue
 		}
 		if homePinned(path.Join(rootRel, rel)) {
-			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login file sessions mount excluded; replace it in the Environment terminal"})
+			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login sessions mount excluded; replace it in the Environment terminal"})
 			continue
 		}
 		if rel == ".aether-profile-ignore" || isDefaultIgnored(harnessName, rel) {

@@ -216,7 +216,7 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 		"claude (Claude Code): ~/.claude, exists on this computer, installed on the server\n",
 		"codex (Codex): ~/.codex, does not exist on this computer, not installed on the server\n",
 		"agent.db-shm, *.pem, .env, .env.*\n",
-		"  always left out, runtime and history: projects/, shell-snapshots/, statsig/, todos/, file-history/, history.jsonl, daemon/, transcripts/, sessions/, session-env/, cache/, backups/, plugins/cache/, plugins/marketplaces/, plugins/synced/, skills/synced/, plugins/.trash/, plugins/plugin-directory-cache-*.json, telemetry/\n",
+		"  always left out, runtime and history: projects/, shell-snapshots/, statsig/, todos/, file-history/, history.jsonl, daemon/, transcripts/, sessions/, session-env/, cache/, backups/, plugins/cache/, plugins/marketplaces/, plugins/synced/, skills/synced/, plugins/.trash/, plugins/plugin-directory-cache-*.json, telemetry/, .config.json\n",
 		"*.sqlite, *.sqlite-shm, *.sqlite-wal\n",
 		"  always left out, runtime and history: node_modules/, .git/\n",
 	} {
