@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { Pin } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -152,13 +153,20 @@ export function NoteDialog({
     void read()
   }, [read])
 
+  useEffect(() => () => {
+    request.current++
+  }, [])
+
   const act = async (done: string, call: () => Promise<MemoryPinResult>) => {
+    const at = request.current
     setBusy(true)
     setError('')
     setNotice(null)
     try {
       const { item, warnings } = await call()
-      if (warnings?.length) setNotice({ done, warnings })
+      // Closed, or showing another note: the warning would be lost with this one.
+      if (warnings?.length && at === request.current) setNotice({ done, warnings })
+      else for (const warning of warnings ?? []) toast.warning(warning)
       setLoad((current) => (current.kind === 'ready' && current.result.item.id === item.id ? { kind: 'ready', result: { ...current.result, item } } : current))
       onChanged()
     } catch (err) {

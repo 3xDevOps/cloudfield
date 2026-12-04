@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -301,7 +302,15 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   const [busy, setBusy] = useState(false)
   const [rows, setRows] = useState<Record<string, number>>({})
   const [names, setNames] = useState(page)
+  const open = useRef(true)
   const fileName = visible(file.name)
+
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (file.size > maxFileBytes) {
@@ -362,6 +371,10 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     setPinned((current) => new Map(current).set(it.item, 'pending'))
     try {
       const result = await client.memoryPin(it.workspace_id, it.id, 'member')
+      if (!open.current) {
+        for (const warning of result.warnings ?? []) toast.warning(warning)
+        return
+      }
       setPinned((current) => new Map(current).set(it.item, 'done'))
       setWarnings((current) => [...current, ...(result.warnings ?? [])])
     } catch (err) {

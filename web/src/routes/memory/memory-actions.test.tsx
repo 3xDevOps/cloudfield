@@ -294,6 +294,22 @@ describe('memory page writes', () => {
     expect(within(opened).queryByRole('status')).toBeNull()
   })
 
+  it('shows a pin warning as a toast when the detail closed before the pin answered', async () => {
+    seed()
+    const said = `Activity may not show that ${agentNote.id} was pinned: bus down`
+    const warning = vi.spyOn(toast, 'warning')
+    const pinning = Promise.withResolvers<Awaited<ReturnType<Api['memoryPin']>>>()
+    const memoryPin = vi.fn<Api['memoryPin']>(() => pinning.promise)
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })), memoryShow: vi.fn(async () => ({ item: agentNote })), memoryPin })} />)
+    fireEvent.click(await screen.findByRole('button', { name: agentNote.title }))
+    const dialog = await screen.findByRole('dialog', { name: agentNote.title })
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Pin' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await act(async () => pinning.resolve({ item: { ...agentNote, pinned_at: '2026-10-19T02:00:00Z' }, warnings: [said] }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(said))
+  })
+
   it('pins a member-scope note for the pinning member only, as aether memory pin does', async () => {
     seed()
     const mine = { ...myPin, pinned_by: undefined, pinned_by_name: undefined, pinned_at: undefined }

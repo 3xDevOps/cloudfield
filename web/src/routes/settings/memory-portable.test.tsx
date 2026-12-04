@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ApiError } from '@/lib/api'
+import { toast } from 'sonner'
+import { type Api, ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import type { MemberExportResult, MemberImportItem, MemberImportResult, Preference } from '@/lib/types'
 import { PortableSection, quoted, visible } from '@/routes/settings/memory-portable'
@@ -420,6 +421,23 @@ describe('import', () => {
     expect((await within(done).findByRole('status')).textContent).toBe(`Pinned${said}`)
     expect(within(done).getByText('Pinned for you')).toBeDefined()
     expect(within(done).queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a pin warning as a toast when the import dialog closed before the pin answered', async () => {
+    const said = 'Activity may not show that note-new was pinned: bus down'
+    const warning = vi.spyOn(toast, 'warning')
+    const pinning = Promise.withResolvers<Awaited<ReturnType<Api['memoryPin']>>>()
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => preview([item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, pinned_for_me: true, ...(p.dry_run ? {} : { id: 'note-new' }) })]))
+    const { client, dialog } = await pick(memberImport)
+    vi.mocked(client.memoryPin).mockReturnValueOnce(pinning.promise)
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    const done = await screen.findByRole('dialog', { name: 'Imported' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
+    await userEvent.click(within(done).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    pinning.resolve({ item: memoryItem({ id: 'note-new' }), warnings: [said] })
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(said))
+    warning.mockRestore()
   })
 
   it('shows file text, a note’s kind and its files the way the CLI does', async () => {
