@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -49,33 +50,37 @@ func workspaceEnvEgress(args []string) error {
 		return fmt.Errorf("unknown workspace env egress command %q", verb)
 	}
 	return withControl(func(c *protocol.Client) error {
-		ws, err := resolveMirrorWorkspace(c, *workspace, false)
-		if err != nil {
-			return err
-		}
-		var res protocol.WorkspaceEnvironmentResult
-		if verb == "list" {
-			err = c.Call(protocol.MethodWorkspaceEnvironmentGet, protocol.WorkspaceEnvironmentGetParams{WorkspaceID: ws.ID}, &res)
-		} else {
-			change.WorkspaceID = ws.ID
-			err = c.Call(protocol.MethodWorkspaceEnvironmentSet, change, &res)
-		}
-		if err != nil {
-			return err
-		}
-		// A server from before egress control ignores the change and
-		// answers without the host list.
-		if res.EgressHosts == nil {
-			return errors.New("this server has no egress control; update aether-server, then run the command again")
-		}
-		if err = printWorkspaceEgress(os.Stdout, ws, res); err != nil || verb == "list" {
-			return err
-		}
-		if _, err = fmt.Fprintln(os.Stdout, scope); err != nil {
-			return err
-		}
-		return printMirrorWarning(os.Stdout, res.Warning)
+		return workspaceEgressCall(c, *workspace, verb, change, scope)
 	})
+}
+
+func workspaceEgressCall(c *protocol.Client, workspace, verb string, change protocol.WorkspaceEnvironmentSetParams, scope string) error {
+	ws, err := resolveMirrorWorkspace(c, workspace, false)
+	if err != nil {
+		return err
+	}
+	var res protocol.WorkspaceEnvironmentResult
+	if verb == "list" {
+		err = c.Call(protocol.MethodWorkspaceEnvironmentGet, protocol.WorkspaceEnvironmentGetParams{WorkspaceID: ws.ID}, &res)
+	} else {
+		change.WorkspaceID = ws.ID
+		err = c.Call(protocol.MethodWorkspaceEnvironmentSet, change, &res)
+	}
+	if err != nil {
+		return err
+	}
+	// A server from before egress control ignores the change and
+	// answers without the host list.
+	if res.EgressHosts == nil {
+		return errors.New("this server has no egress control; " + cli.ServerUpdateHint + ", then run the command again")
+	}
+	if err = printWorkspaceEgress(os.Stdout, ws, res); err != nil || verb == "list" {
+		return err
+	}
+	if _, err = fmt.Fprintln(os.Stdout, scope); err != nil {
+		return err
+	}
+	return printMirrorWarning(os.Stdout, res.Warning)
 }
 
 func printWorkspaceEgress(w io.Writer, ws protocol.Workspace, res protocol.WorkspaceEnvironmentResult) error {

@@ -844,6 +844,19 @@ an Isolated session keeps its own, so nothing it writes there reaches the home.
 omp's memories, history and model cache are each session's own. Settings in
 `~/.omp/agent/config.yml` stay shared.
 
+At its start omp unpacks its native module, 130 to 150 MB, into
+`<omp version>/` of its natives directory, unless the file is there at its
+size. In an omp session's VM that directory is not in the session's own
+`~/.local/share/omp`, where every session would unpack it again:
+`PI_NATIVES_DIR` is `/aether-cache/omp/natives`, in the member's tool caches
+([environments.md](environments.md#sessions-in-virtual-machines)), unless the
+workspace sets the variable. One session of the member unpacks a version, and
+the sessions that start after its caches became the member's newest read it
+from there. Only the member's own sessions write those caches, the sessions
+that also write the member's home and omp plugins, and what an Isolated
+session writes to them never goes back. An omp release that does not read
+`PI_NATIVES_DIR` (18.0.0 does not, 18.10.0 does) unpacks in every session.
+
 The server checks every request: a session reaches only the broker of the
 account it runs on, while it is open and its launcher may still launch on that
 account. A session on another member's account may only read the logins,
@@ -1252,7 +1265,9 @@ mounts.
 - Antigravity has no Enhanced mode.
 - Only Claude Code and oh-my-pi can switch a running session between Standard
   and Enhanced ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
-- Codex subagents do not nest in the Enhanced timeline.
+- Codex subagents do not nest in the Enhanced timeline: Cloudfield does not
+  ask Codex for subagent sessions, so a spawn shows as a `spawnAgent` tool
+  call holding its prompt, and the subagent's own work is not shown (#1900).
 - Antigravity has no hooks and no idle wake. A
   [subsession](teams.md#subsessions) refuses it Standard, so it runs
   Background there.

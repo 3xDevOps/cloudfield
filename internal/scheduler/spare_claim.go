@@ -185,7 +185,13 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 			}
 		}
 		if err == nil {
-			err = s.acp.claim(ctx, entry, run, profile, session)
+			id, compared, readied := run.ID, resuming.Sub(began), time.Since(switching)-switched
+			err = s.acp.claim(ctx, entry, run, profile, session, func(returned time.Time, task ...any) {
+				slog.Info("scheduler: launch claimed the spare session", append([]any{"member", sp.member, "run", id,
+					"took", returned.Sub(began).Round(time.Millisecond), "compare", compared.Round(time.Millisecond),
+					"resume", resumed.Round(time.Millisecond), "base", switched.Round(time.Millisecond),
+					"session", readied.Round(time.Millisecond), "waited", waited.Round(time.Second)}, task...)...)
+			})
 		}
 	}
 	if err != nil {
@@ -198,9 +204,6 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	}
 	run.Status = domain.RunRunning
 	s.leaveIfRevoked(ctx, entry, run)
-	slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID,
-		"took", time.Since(began).Round(time.Millisecond), "resume", resumed.Round(time.Millisecond),
-		"base", switched.Round(time.Millisecond), "waited", waited.Round(time.Second))
 	return s.freshen(ctx, run), nil
 }
 
@@ -267,37 +270,63 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 }
 
 // claim gives the open session of a claimed spare what the launch chose,
-// without starting its agent again: the model and effort, then the task as
-// its first prompt, as the open of a new session does. session is the agent
-// session the run forgot for the claim, recorded again once it has the task.
-func (d *acpDriver) claim(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, session string) error {
-	defer d.lockOp(run.ID)()
+// without starting its agent again and without holding the launch, as the
+// open of a new session does: the model and effort, then the task as its
+// first prompt. session is the agent session the run forgot for the claim,
+// recorded again once it has the task. claimed then gets when the launch was
+// let go and what giving the task took.
+func (d *acpDriver) claim(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, session string, claimed func(returned time.Time, task ...any)) error {
 	sess, err, _ := d.liveNow(run.ID)
 	if err != nil {
 		return err
 	}
-	_, _ = d.setModelAndEffort(ctx, sess, run, profile, false)
-	d.s.mu.Lock()
-	coordDir := entry.coordDir
-	d.s.mu.Unlock()
-	if coordDir != "" {
-		d.noteInstructions(ctx, run, profile.ACPSystemPrompt)
-	}
-	if run.Task != "" {
-		// An agent that takes no system prompt is still owed its
-		// instructions, which go with its first prompt.
-		instructions, settle := d.claimInstructions(run.ID, sess)
-		prompt := []acp.ContentBlock{acp.TextBlock(withInstructions(run.Task, instructions))}
-		_, err := sess.Prompt(ctx, prompt, false, func(_ bool, taken error) { settle(taken) })
-		if err != nil {
-			settle(err)
-			slog.Warn("scheduler: send the task to the agent", "run", run.ID, "error", err)
+	// The launch returns its own copy of the row.
+	row := *run
+	run = &row
+	ctx = context.WithoutCancel(ctx)
+	give := func() []any {
+		timed, cancel := context.WithTimeout(ctx, acpConnectTimeout)
+		defer cancel()
+		began := time.Now()
+		_, _ = d.setModelAndEffort(timed, sess, run, profile, false)
+		task := []any{"model_effort", time.Since(began).Round(time.Millisecond)}
+		d.s.mu.Lock()
+		coordDir := entry.coordDir
+		d.s.mu.Unlock()
+		if coordDir != "" {
+			d.noteInstructions(timed, run, profile.ACPSystemPrompt)
 		}
+		if run.Task != "" {
+			// An agent that takes no system prompt is still owed its
+			// instructions, which go with its first prompt.
+			instructions, settle := d.claimInstructions(run.ID, sess)
+			prompt := []acp.ContentBlock{acp.TextBlock(withInstructions(run.Task, instructions))}
+			sending := time.Now()
+			receipt, err := sess.Prompt(timed, prompt, false, func(_ bool, taken error) { settle(taken) })
+			accepted := "agent"
+			switch {
+			case err != nil:
+				accepted = "no"
+				settle(err)
+				slog.Warn("scheduler: send the task to the agent", "run", run.ID, "error", err)
+			case receipt.Grace:
+				accepted = "grace"
+			}
+			task = append(task, "prompt", time.Since(sending).Round(time.Millisecond), "prompt_accepted", accepted)
+		}
+		if err := d.s.cfg.Store.SetRunAgentSession(timed, run.ID, session); err != nil {
+			slog.Warn("scheduler: record agent session", "run", run.ID, "error", err)
+		}
+		d.record(entry, func() { entry.agentSessionID = session })
+		return task
 	}
-	if err := d.s.cfg.Store.SetRunAgentSession(ctx, run.ID, session); err != nil {
-		slog.Warn("scheduler: record agent session", "run", run.ID, "error", err)
+	returned := time.Now()
+	if !d.behindLaunch(entry, func() { claimed(returned, give()...) }) {
+		unlock := d.lockOp(run.ID)
+		task := give()
+		unlock()
+		claimed(time.Now(), task...)
 	}
-	d.record(entry, func() { entry.agentSessionID = session })
 	return nil
 }
 

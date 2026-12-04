@@ -204,10 +204,12 @@ by its member, among the largest storage owners.
   the session that launch would start now: the same member, account,
   workspace, agent, permission tier, limits, base branch, profile snapshot
   and sandbox (image, user, mounts, environment, secrets, installed agent
-  programs and agent command). The launch returns the spare's session,
-  makes its branch, named after the task, sets its `--model` and `--effort`
-  on the running agent and sends the task as the agent's first prompt. The
-  agent is not started again.
+  programs and agent command). The launch makes the spare's branch, named
+  after the task, and returns the spare's session. As after a launch with
+  no spare, the rest follows the launch: the server sets `--model` and
+  `--effort` on the running agent and sends the task as the agent's first
+  prompt, and a message you send meanwhile reaches the agent after the
+  task. The agent is not started again.
 - **A base that moved.** The spare started at the base of the launch
   before it. When your launch's base is another commit, ahead of the
   spare's, behind it or on a history that diverged, the claim switches the
@@ -292,11 +294,13 @@ On a bare-metal test host with a scripted agent, a launch that claimed a
 spare returned in 36 to 88 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes. The same launch
 with no spare returned in 592 to 612 ms, and its agent took the first
-message 0.17 to 0.19 s after that. Switching a checkout of 50 files took
-145 ms to a commit one ahead and 155 to 275 ms to a commit on a diverged
-history that 16 files differ in. Switching one of 20,000 files to a commit
-that 10,005 differ in took 0.75 s, and 1.15 s when a `.gitattributes`
-differs too, which writes every file again.
+message 0.17 to 0.19 s after that. A claim with a task and a model returned
+in 31 to 48 ms, whether the agent answered the task at once or sent nothing
+for 3 s. Switching a checkout of 50 files took 145 ms to a commit one ahead
+and 155 to 275 ms to a commit on a diverged history that 16 files differ
+in. Switching one of 20,000 files to a commit that 10,005 differ in took
+0.75 s, and 1.15 s when a `.gitattributes` differs too, which writes every
+file again.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
@@ -1029,7 +1033,15 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
+- Codex subagents do not nest in the timeline yet: a spawn shows as a
+  `spawnAgent` tool call holding its prompt, the subagent's own work is not
+  shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice that says so and quotes them, and
+  you can answer one by sending your answer as a message (#1928). Its
+  ordinary questions still wait for you. Only when the session cannot append
+  to its item log (a full disk or a closed log) is a dismissal visible just
+  in the server log, as an error naming the questions (#1963).
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.

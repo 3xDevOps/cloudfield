@@ -1657,17 +1657,24 @@ restored one's include `resume-transcript`, `session-ready` and `replay`.
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
 logs neither line. It logs one of these, a claim or a miss with what
 differed, after which the launch's own `launch steps` line follows. A
-claim's `took` runs from finding the spare to the agent having the task.
-Of it, `resume` is the start of the spare's vCPUs and `base` switching its
-checkout to the launch's base, 0 when the spare started there. `waited` is how
-long the spare was ready before the launch:
+claim's `took` runs from finding the spare to the launch returning. Of it,
+`compare` is checking that the spare is the session the launch would
+start, `resume` the start of the spare's vCPUs, `base` switching its
+checkout to the launch's base, 0 when the spare started there, and `session`
+making the session the launcher's: its branch, its row and the name of the
+branch in its checkout. `waited` is how long the spare was ready before the
+launch. The rest ran after the launch returned, and the line is written
+when it ends: `model_effort` is setting the model and effort on the agent,
+and `prompt` sending the task, until the agent takes it or 1.5 seconds
+pass. `prompt_accepted` says which: `agent`, `grace`, or `no` when the
+prompt failed. A launch with no task has neither:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> resume=<duration> base=<duration> waited=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration> model_effort=<duration> prompt=<duration> prompt_accepted=agent
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 

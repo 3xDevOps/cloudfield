@@ -318,6 +318,9 @@ func TestIntegrationRealAgents(t *testing.T) {
 								}
 							}
 							a.check(ctx, t, turn, seq, want)
+							if want.subagent != "" && mode == domain.LaunchACP {
+								a.subagentPrompt(ctx, t, subagentTagged(want.subagent), subagentTagged(want.subagent)+" run the subagent's step."+stepMark(turn, 0))
+							}
 						}) {
 							return
 						}
@@ -562,6 +565,41 @@ func (a *realAgentRun) turnBodies(turn string) []string {
 		}
 	}
 	return out
+}
+
+// subagentPrompt waits for the call that launched the subagent, the one call
+// whose input ever carried tag, to hold the whole prompt that started it in its
+// newest snapshot: Claude Code's subagent launch call, and for Codex, which
+// Cloudfield does not ask for subagent sessions
+// (harness.Capabilities.HiddenSubagents), the spawnAgent tool call codex-acp
+// renders through CollabAgentReporter.
+func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, tag, prompt string) {
+	t.Helper()
+	a.waitFor(ctx, t, "the subagent's prompt on the call that launched it", func() bool {
+		page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
+		if err != nil {
+			t.Fatalf("ACP history: %v", err)
+		}
+		last := map[string]json.RawMessage{}
+		var tagged []string
+		for _, it := range page.Items {
+			tc := it.ToolCall
+			if tc == nil {
+				continue
+			}
+			last[tc.ID] = tc.RawInput
+			if strings.Contains(string(tc.RawInput), tag) && !slices.Contains(tagged, tc.ID) {
+				tagged = append(tagged, tc.ID)
+			}
+		}
+		if len(tagged) != 1 {
+			return false
+		}
+		var in struct {
+			Prompt string `json:"prompt"`
+		}
+		return json.Unmarshal(last[tagged[0]], &in) == nil && in.Prompt == prompt
+	})
 }
 
 func (a *realAgentRun) subagentBodies(script string) []string {
