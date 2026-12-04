@@ -433,8 +433,14 @@ func TestAgentLoginListSaysWhenAddedLoginsCannotRun(t *testing.T) {
 	if out, raw := e.list(t, e.member.ID); out.AddedRefused != reason {
 		t.Fatalf("agent.login.list on a session-VM server = %s; want added_refused %q", raw, reason)
 	}
-	_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "work"})
-	if perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != reason {
-		t.Fatalf("agent.login.add on a session-VM server = %v; want invalid state %q", perr, reason)
+	for _, name := range []string{"work", "Team"} {
+		_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name})
+		if perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != reason {
+			t.Fatalf("agent.login.add %q on a session-VM server = %v; want invalid state %q", name, perr, reason)
+		}
+	}
+	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
+	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Team"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("agent.login.add \"Team\" where added logins run = %v; want the name refused", perr)
 	}
 }

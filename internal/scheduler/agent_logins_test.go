@@ -383,7 +383,7 @@ func TestSessionVMsRefuseASignInBeforeReservingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
-	want := "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on your default login"
+	want := "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one"
 	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
 		t.Fatalf("refusal on session VMs = %q; want %q", refusal, want)
 	}

@@ -38,7 +38,7 @@ var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
 
 // ErrVMAddedLogins refuses an added login on a server that runs sessions
 // as VMs.
-var ErrVMAddedLogins = errors.New("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on your default login")
+var ErrVMAddedLogins = errors.New("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
 
 // ErrNoStartLogin refuses a launch that names no login when none of the
 // launcher's own logins serves without being named.

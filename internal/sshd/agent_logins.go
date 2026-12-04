@@ -191,6 +191,13 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	signIns, perr := s.loginSignIns()
+	if perr != nil {
+		return nil, perr
+	}
+	if perr = s.mayLaunch(ctx, member, protocol.MethodAgentLoginAdd); perr != nil {
+		return nil, perr
+	}
 	var replaced domain.AgentLogin
 	switch {
 	case domain.LoginID(p.Replace) == domain.DefaultLogin:
@@ -200,16 +207,12 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 			return nil, perr
 		}
 	default:
+		if refusal := signIns.AddedLoginsRefusal(ctx, member, p.Agent); refusal != "" {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}
+		}
 		if err := domain.ValidateLoginName(p.Name); err != nil {
 			return nil, invalidParams(err.Error())
 		}
-	}
-	signIns, perr := s.loginSignIns()
-	if perr != nil {
-		return nil, perr
-	}
-	if perr = s.mayLaunch(ctx, member, protocol.MethodAgentLoginAdd); perr != nil {
-		return nil, perr
 	}
 	via, _, _ := auditVia(ctx)
 	audit := func(method string) func(domain.AgentLogin) {

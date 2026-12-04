@@ -209,14 +209,14 @@ func TestAccountUsageReadsTheOwnersAddedLogin(t *testing.T) {
 	}
 }
 
-// Without the sign-in seam the server says it keeps no added logins.
+// Without the sign-in seam the server says it keeps no added logins, before
+// it reads the name: no name could be added.
 func TestAgentLoginAddNeedsTheSignInSeam(t *testing.T) {
 	e := newLoginEnv(t)
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "work"}); perr == nil || perr.Code != protocol.CodeUnavailable {
-		t.Fatalf("agent.login.add without the seam: %v; want unavailable", perr)
-	}
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Default"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
-		t.Fatalf("agent.login.add with a bad name: %v; want invalid params", perr)
+	for _, name := range []string{"work", "Default"} {
+		if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name}); perr == nil || perr.Code != protocol.CodeUnavailable {
+			t.Fatalf("agent.login.add %q without the seam: %v; want unavailable", name, perr)
+		}
 	}
 }
 
