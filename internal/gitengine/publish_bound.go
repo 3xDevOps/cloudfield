@@ -417,6 +417,11 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && (meta.VM || meta.Spare)) {
 		return nil
 	}
+	// A .git the server refuses to read holds nothing a publish could ever
+	// carry, so it is no reason to keep the checkout.
+	if _, gitErr := e.checkoutGitFiles(checkout); errors.Is(gitErr, ErrInvalidPath) {
+		return nil
+	}
 	var repo, tip, head, store string
 	if err == nil {
 		repo, tip, err = e.publishedTip(ctx, run, meta)
