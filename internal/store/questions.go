@@ -178,7 +178,7 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 		if txErr == nil {
 			// A needs-input question may have been filed in person because
 			// of another open in-person question; a retry may not know that.
-			weaker := prior.InPerson != q.InPerson && !(q.Source == QuestionFromNeedsInput && prior.InPerson)
+			weaker := prior.InPerson != q.InPerson && (q.Source != QuestionFromNeedsInput || !prior.InPerson)
 			if prior.Text != q.Text || prior.Source != q.Source || weaker || prior.Urgency != q.Urgency {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}

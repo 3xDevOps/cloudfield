@@ -132,12 +132,12 @@ func TestConnectorQuestionAnswerScopes(t *testing.T) {
 		return e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", append([]string{ConnectorScopeRead}, scopes...))
 	}
 	blocking := askOwner(t, svc, e.run.ID, "blocking", protocol.CoordQuestionChoice{Urgency: protocol.QuestionUrgencyBlocking})
-	inPerson := askOwner(t, svc, e.run.ID, "in-person", protocol.CoordQuestionChoice{InPerson: true})
 	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
 		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
 	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
 		t.Fatal(err)
 	}
+	inPerson := askOwner(t, svc, e.run.ID, "in-person", protocol.CoordQuestionChoice{InPerson: true})
 
 	if _, perr := answerQuestion(t, connector(ConnectorScopeWrite), protocol.QuestionAnswerParams{QuestionID: blocking, OptionID: "wait"}); perr == nil ||
 		perr.Code != protocol.CodeDenied || !strings.HasPrefix(perr.Message, "question.answer needs the control scope") {
