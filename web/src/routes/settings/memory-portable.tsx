@@ -486,8 +486,8 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
               {title === 'Environment recipe' && list.some((it) => it.outcome === 'add') && (
                 <p className="text-ui-sm text-muted">
                   {done
-                    ? <>Read it, then run it in <Code>cloudfield terminal</Code> and save with <Code>cloudfield env save</Code>.</>
-                    : 'Import writes the script and does not run it. When you run it, it runs as you, with sudo; read it in the export file first.'}
+                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>cloudfield terminal</Code> and save with <Code>cloudfield env save</Code>.</>
+                    : 'Read it in the export file first.'}
                 </p>
               )}
               {title === 'Environment recipe' && list.some((it) => it.reason?.startsWith('a different file is already there')) && (
@@ -610,8 +610,10 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
 
 function summary(result: MemberImportResult): string {
   const added = (prefix: string) => result.items.filter((it) => it.outcome === 'add' && it.item.startsWith(prefix)).length
-  const recipe = result.items.some((it) => it.item === 'recipe' && it.outcome === 'add') ? ' Wrote your environment recipe, not run.' : ''
-  return `Added ${counted(added('preference '), 'preference')} and ${counted(added('note '), 'note')}.${recipe}`
+  const [prefs, notes] = [added('preference '), added('note ')]
+  const counts = `Added ${counted(prefs, 'preference')} and ${counted(notes, 'note')}.`
+  if (!result.items.some((it) => it.item === 'recipe' && it.outcome === 'add')) return counts
+  return prefs + notes === 0 ? 'Wrote your environment recipe, not run.' : `${counts} Wrote your environment recipe, not run.`
 }
 
 function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
