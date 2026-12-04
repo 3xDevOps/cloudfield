@@ -37,7 +37,10 @@ tool and no "Generated with" line, in any commit or pull request description.
 Pull requests are squash-merged and the squash copies co-author trailers from
 branch commits onto `main`, so remove them from every commit in the branch.
 Most tools add these by default; turn that off in the tool's settings or
-check `git log` before pushing.
+check `git log` before pushing. For Claude Code, the repository's
+`.claude/settings.json` turns its attribution off unless your
+`.claude/settings.local.json`, a `--settings` value or managed settings set
+`attribution` again; other tools need their own settings.
 
 **Prefer pull requests over AI-generated issues.** If AI helped you find a
 bug, fix it and open a pull request. Do not paste the AI's output into an
