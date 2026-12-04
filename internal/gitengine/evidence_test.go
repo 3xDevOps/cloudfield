@@ -231,8 +231,9 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	gcLog, failGC, slowGC := filepath.Join(bin, "gc.log"), filepath.Join(bin, "fail"), filepath.Join(bin, "slow")
 	prepared := filepath.Join(bin, "prepared")
 	// The slow gc holds packed-refs.lock in a real git, as gc's pack-refs
-	// does, and its sleep holds stderr like a repack child would.
-	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = gc ]; then\n" +
+	// does, and its sleep holds stderr like a repack child would. The
+	// evidence capture's compaction runs gc --auto, which passes through.
+	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = --prune=now ]; then\n" +
 		"\t\techo gc >> '" + gcLog + "'\n" +
 		"\t\t[ -e '" + failGC + "' ] && exit 1\n" +
 		"\t\t[ -e '" + slowGC + "' ] && { printf 'start\\ndelete refs/aether/gc-probe\\nprepare\\n'; sleep 60; } |\n" +
@@ -265,7 +266,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 			t.Fatal(newErr)
 		}
 		t.Cleanup(func() { _ = e.Close() })
-		e.evidencePruneDelay = 20 * time.Millisecond
+		e.gcDelay = 20 * time.Millisecond
 		return e
 	}
 	ctx := t.Context()
@@ -317,16 +318,16 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	// debounce, so the burst runs under a debounce it cannot outlast, each
 	// removal must restart the first one's timer, and the test then fires it.
 	e.mu.Lock()
-	e.evidencePruneDelay = time.Hour
+	e.gcDelay = time.Hour
 	e.mu.Unlock()
-	var burst *evidencePrune
+	var burst *repoGC
 	var burstTimer *time.Timer
 	for _, packet := range packets {
 		if removeErr := e.RemoveEvidence(ctx, "ws1", packet); removeErr != nil {
 			t.Fatalf("RemoveEvidence(%s) with a failing gc: %v", packet, removeErr)
 		}
 		e.mu.Lock()
-		p := e.evidencePrunes["ws1"]
+		p := e.evidencePrunes.pending["ws1"]
 		if burst == nil {
 			burst, burstTimer = p, p.timer
 		}
@@ -340,15 +341,15 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 		t.Fatalf("RemoveRunHistory: %v", removeErr)
 	}
 	e.mu.Lock()
-	e.evidencePruneDelay = 20 * time.Millisecond
-	e.evidencePrunes["ws1"].timer.Reset(0)
+	e.gcDelay = 20 * time.Millisecond
+	e.evidencePrunes.pending["ws1"].timer.Reset(0)
 	e.mu.Unlock()
 	waitUntil("the failed prune", func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return len(e.evidencePrunes) == 0
+		return len(e.evidencePrunes.pending) == 0
 	})
-	time.Sleep(5 * e.evidencePruneDelay)
+	time.Sleep(5 * e.gcDelay)
 	if n := gcRuns(); n != 1 {
 		t.Fatalf("gc runs after removing %d packets = %d, want 1", len(packets), n)
 	}

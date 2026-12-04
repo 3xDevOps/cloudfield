@@ -126,14 +126,14 @@ type Engine struct {
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
 	// repoMaintenanceMu prevents internal repository writers from racing
-	// evidence object pruning and repacking.
+	// the evidence prune's and the compaction's gc.
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
 	// repository, which links or copies each object file it lists, holds it
-	// shared; the evidence gc, which deletes object files, holds it alone.
+	// shared; a gc, which deletes object files, holds it alone.
 	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
-	// mu, and nothing holding it waits for those: the gc only tries it under
-	// the engine locks (pruneEvidence). mu guards the map.
+	// mu, and nothing holding it waits for those: a gc only tries it under
+	// the engine locks (lockRepoRewrite). mu guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
@@ -144,15 +144,16 @@ type Engine struct {
 	// floor the way an independent disk.Free check each would.
 	vmReceiveMu       sync.Mutex
 	vmReceiveReserved int64
-	// evidencePrunes holds each workspace's debounced object prune. mu
-	// guards it and may be taken under repoLocks, fileWriteMu and
-	// repoMaintenanceMu, never the reverse. Close cancels pruneCtx and
-	// waits for prunesRunning.
-	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
-	evidencePruneDelay time.Duration
-	pruneCtx           context.Context
-	cancelPrunes       context.CancelFunc
-	prunesRunning      sync.WaitGroup
+	// evidencePrunes and compactions hold each workspace's pending gc of
+	// each kind. mu guards them and may be taken under repoLocks,
+	// fileWriteMu and repoMaintenanceMu, never the reverse. Close cancels
+	// pruneCtx and waits for prunesRunning.
+	evidencePrunes repoGCs
+	compactions    repoGCs
+	gcDelay        time.Duration
+	pruneCtx       context.Context
+	cancelPrunes   context.CancelFunc
+	prunesRunning  sync.WaitGroup
 	// preparing counts the background preparations of checkout disks. Close
 	// waits for them to stop; a build already started outlives them.
 	preparing sync.WaitGroup
@@ -192,23 +193,34 @@ func New(cfg Config) (*Engine, error) {
 		return nil, fmt.Errorf("gitengine: open checkouts root: %w", err)
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
-	return &Engine{
-		cfg:                cfg,
-		checkoutsRoot:      checkoutsRoot,
-		watches:            make(map[domain.RunID]watcher),
-		registry:           make(map[domain.RunID]runInfo),
-		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
-		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
-		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
-		evidencePruneDelay: evidencePruneDelay,
-		pruneCtx:           pruneCtx,
-		cancelPrunes:       cancelPrunes,
-		prepareNext:        make(map[domain.WorkspaceID]string),
-	}, nil
+	e := &Engine{
+		cfg:           cfg,
+		checkoutsRoot: checkoutsRoot,
+		watches:       make(map[domain.RunID]watcher),
+		registry:      make(map[domain.RunID]runInfo),
+		snapshotLocks: make(map[domain.RunID]*sync.Mutex),
+		repoLocks:     make(map[domain.WorkspaceID]*sync.RWMutex),
+		gcDelay:       repoGCDelay,
+		pruneCtx:      pruneCtx,
+		cancelPrunes:  cancelPrunes,
+		prepareNext:   make(map[domain.WorkspaceID]string),
+	}
+	e.evidencePrunes = repoGCs{
+		pending: make(map[domain.WorkspaceID]*repoGC),
+		restart: true,
+		run:     e.pruneEvidence,
+		failed:  "gitengine: evidence prune failed; the next evidence retention sweep retries it",
+	}
+	e.compactions = repoGCs{
+		pending: make(map[domain.WorkspaceID]*repoGC),
+		run:     e.compactRepo,
+		failed:  "gitengine: compaction failed; the next write into the repository retries it",
+	}
+	return e, nil
 }
 
-// Close stops all diff watchers and evidence prunes and waits for them to
-// finish.
+// Close stops all diff watchers, evidence prunes and compactions and waits
+// for them to finish.
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	if e.closed {
@@ -543,7 +555,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // concurrent clone --local of that repository fails to link a file it
 // removes. git 2.43's receive-pack runs gc --auto itself unless
 // receive.autoGC is false. These come last so Config.GitConfig and the
-// caller's settings cannot turn them back on.
+// caller's settings cannot turn them back on; compactRepo runs gc --auto
+// instead, under the workspace's lock.
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),

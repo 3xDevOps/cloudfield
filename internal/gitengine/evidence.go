@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -23,8 +21,6 @@ const (
 	// evidencePrunePending marks a workspace repository whose removed
 	// evidence refs still await a gc. It is a file so it survives restarts.
 	evidencePrunePending = "aether-evidence-prune"
-	evidencePruneDelay   = 30 * time.Second
-	evidencePruneTimeout = 5 * time.Minute
 
 	// Evidence diff statistics are metadata, not patch content. Keep both the
 	// subprocess output and the parsed facts bounded before either can grow a
@@ -191,6 +187,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		}
 		return EvidenceRevision{}, fmt.Errorf("gitengine: retain evidence: %w", err)
 	}
+	e.compactAfterWrite(meta.Workspace)
 	revision, readErr := e.readEvidenceRevision(ctx, repo, meta.Workspace, commit)
 	revision.RetainedRefCreated = true
 	return revision, readErr
@@ -271,17 +268,9 @@ func (e *Engine) RemoveEvidence(ctx context.Context, workspaceID domain.Workspac
 		return fmt.Errorf("gitengine: remove evidence: %w", err)
 	}
 	e.mu.Lock()
-	e.scheduleEvidencePruneLocked(workspaceID)
+	e.scheduleRepoGCLocked(&e.evidencePrunes, workspaceID)
 	e.mu.Unlock()
 	return nil
-}
-
-// evidencePrune is one workspace's debounced object prune. A removal while
-// the gc runs sets again, which schedules one more gc after it.
-type evidencePrune struct {
-	timer   *time.Timer
-	running bool
-	again   bool
 }
 
 // RetryEvidencePrunes schedules a prune for every workspace whose pending
@@ -307,58 +296,9 @@ func (e *Engine) RetryEvidencePrunes() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, ws := range pending {
-		e.scheduleEvidencePruneLocked(ws)
+		e.scheduleRepoGCLocked(&e.evidencePrunes, ws)
 	}
 	return nil
-}
-
-// scheduleEvidencePruneLocked restarts ws's debounce, so a burst of removals
-// costs one gc. The caller holds e.mu.
-func (e *Engine) scheduleEvidencePruneLocked(ws domain.WorkspaceID) {
-	if e.closed {
-		return
-	}
-	p := e.evidencePrunes[ws]
-	switch {
-	case p == nil:
-		p = &evidencePrune{}
-		p.timer = time.AfterFunc(e.evidencePruneDelay, func() { e.runEvidencePrune(ws, p) })
-		e.evidencePrunes[ws] = p
-	case p.running:
-		p.again = true
-	// Stop fails only once the timer fired. That callback is waiting for
-	// e.mu and its gc starts after this request's ref removal, so it covers
-	// this request too.
-	case p.timer.Stop():
-		p.timer.Reset(e.evidencePruneDelay)
-	}
-}
-
-func (e *Engine) runEvidencePrune(ws domain.WorkspaceID, p *evidencePrune) {
-	e.mu.Lock()
-	if e.closed {
-		e.mu.Unlock()
-		return
-	}
-	p.running, p.again = true, false
-	e.prunesRunning.Add(1)
-	e.mu.Unlock()
-	defer e.prunesRunning.Done()
-
-	ctx, cancel := context.WithTimeout(e.pruneCtx, evidencePruneTimeout)
-	err := e.pruneEvidence(ctx, ws)
-	cancel()
-	if err != nil && !errors.Is(err, ErrRepoNotFound) && e.pruneCtx.Err() == nil {
-		slog.Warn("gitengine: evidence prune failed; the next evidence retention sweep retries it", "workspace", string(ws), "error", err)
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	p.running = false
-	if p.again && !e.closed {
-		p.timer.Reset(e.evidencePruneDelay)
-		return
-	}
-	delete(e.evidencePrunes, ws)
 }
 
 // pruneEvidence reclaims removed evidence with git gc. Git's reachability
@@ -366,51 +306,17 @@ func (e *Engine) runEvidencePrune(ws domain.WorkspaceID, p *evidencePrune) {
 // It holds RemoveEvidence's locks, so clearing the pending marker cannot
 // drop a removal made while the gc ran.
 func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error {
-	// The prune never waits for the workspace's clones while it holds an
-	// engine-wide lock, nor for an engine-wide lock while it holds back the
-	// workspace's launches. It waits for each kind holding nothing, only
-	// tries the other, and goes round again until one try succeeds: a
-	// stream of launches leaves the engine locks to try, and a busy engine
-	// lock leaves the moments the workspace has no clone running.
-	lock := e.repoLock(ws)
-	for {
-		lock.Lock()
-		if e.fileWriteMu.TryLock() {
-			if e.repoMaintenanceMu.TryLock() {
-				break
-			}
-			e.fileWriteMu.Unlock()
-		}
-		lock.Unlock()
-		e.fileWriteMu.Lock()
-		e.repoMaintenanceMu.Lock()
-		if lock.TryLock() {
-			break
-		}
-		e.repoMaintenanceMu.Unlock()
-		e.fileWriteMu.Unlock()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
+	unlock, err := e.lockRepoRewrite(ctx, ws)
+	if err != nil {
+		return err
 	}
-	defer e.fileWriteMu.Unlock()
-	defer e.repoMaintenanceMu.Unlock()
-	defer lock.Unlock()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
-	}
+	defer unlock()
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
-	cmd.Env = e.gitEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	// gc's repack, pack-objects and prune children outlive a killed gc and
-	// would keep rewriting the repository after the locks are released.
-	if runErr := runInProcessGroup(cmd); runErr != nil {
-		return fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+	if runErr := e.runGC(ctx, repo, e.gitEnv(), "--prune=now", "--quiet"); runErr != nil {
+		return fmt.Errorf("gitengine: prune evidence objects: %w", runErr)
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: clear pending evidence prune: %w", removeErr)

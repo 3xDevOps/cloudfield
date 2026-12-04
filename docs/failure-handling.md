@@ -2011,6 +2011,20 @@ less free, or less than what they may write plus 128 MiB, with
 that error; a refused store waits for the next start, and the server logs
 `server: share diff history with workspace repositories`.
 
+A push, a session's publish, a mirror refresh or an evidence capture can leave
+loose objects in the workspace repository, and the server turns off the
+`git gc` that git would start after a fetch or push. Instead, 30 seconds after
+such a write, the server runs `git gc --auto` on that repository; later writes
+in those 30 seconds share it. It does nothing until git estimates more than
+`gc.auto` loose objects (6,700 by default, estimated from `objects/17`). Then
+it packs them, keeps every object a branch, a `refs/aether/` ref or a reflog
+reaches, and deletes only unreachable objects older than two weeks
+(`gc.pruneExpire`). While it runs, a launch in that workspace waits for it
+before cloning; a launch in another workspace does not, unless it refreshes a
+mirror. File saves, mirror refreshes and evidence captures in every workspace
+wait for it too. A gc that fails or runs past 5 minutes logs
+`gitengine: compaction failed; the next write into the repository retries it`.
+
 A member's containers share one uid:gid mapping, so a launch under another
 mapping is refused while one of them is live. A closed session whose cleanup
 is still retrying counts only while its container exists: Cloudfield asks Docker
