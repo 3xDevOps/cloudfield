@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -164,17 +163,11 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 		return signinfile.Payload{}, protocol.MemberSignInsExportResult{}, err
 	}
 	if data, ok := home(signinfile.CodexFile); ok {
-		fields, dropped, ok := named("~/"+signinfile.CodexFile, data, signinfile.Fields[signinfile.CodexFile])
-		kind, moves, unused := codexKind(fields)
+		fields, kind, moves, dropped, why := codexSignIn(data)
 		switch {
-		case !ok:
-		case slices.ContainsFunc(dropped, func(d string) bool { return strings.HasPrefix(d, "auth_mode ") }):
-			leave(signinfile.Codex, "its auth_mode is neither chatgpt nor apikey; "+signInAgain)
+		case why != "":
+			leave("~/"+signinfile.CodexFile, why)
 		case kind != "":
-			if raw, held := fields[unused]; held && string(raw) != "null" {
-				delete(fields, unused)
-				dropped = append(dropped, unused)
-			}
 			add(signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: fields}, kind, "", moves, len(dropped))
 		}
 	}
@@ -215,7 +208,7 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 		if err != nil || len(paths) == 0 {
 			continue
 		}
-		found, err := homes.LoginFound(member, paths)
+		found, err := homes.LoginPresent(member, paths)
 		if err != nil {
 			leave(profile.Name, err.Error())
 		} else if found {
@@ -293,6 +286,7 @@ func (s *Server) readAddedSignIns(ctx context.Context, member domain.MemberID, a
 			continue
 		}
 		account := claudeAccount(identity)
+		account.Plan = claudePlan(fields)
 		add(signinfile.SignIn{Agent: signinfile.Claude, Slot: l.Name, Account: account, Fields: fields},
 			memberhome.LoginSubscription, accountText(account), true, len(dropped))
 	}
@@ -310,29 +304,40 @@ func claudeSubscription(fields map[string]json.RawMessage) bool {
 	return strings.TrimSpace(oauth.AccessToken) != "" || strings.TrimSpace(oauth.RefreshToken) != ""
 }
 
-// codexKind is the kind of the login Codex uses from fields, chosen as
-// Codex does: auth_mode, else an API key when the file has one, else a
-// ChatGPT sign-in, which moves; unused names the other login's field. Kind
-// is empty when the login Codex uses has no key or token.
-func codexKind(fields map[string]json.RawMessage) (kind string, moves bool, unused string) {
-	var mode, key string
+// codexSignIn reads Codex's auth.json data as Codex picks its login, and
+// keeps that login's fields alone: an API key, a copy, or a ChatGPT
+// sign-in, which moves. A login of another mode is left out, why says
+// why, and none of its values is kept. Kind is empty when the login Codex
+// uses has no key or token.
+func codexSignIn(data []byte) (fields map[string]json.RawMessage, kind string, moves bool, dropped []string, why string) {
+	const again = "; sign in again on the other server"
+	mode, err := signinfile.CodexMode(data)
+	switch {
+	case errors.Is(err, signinfile.ErrNotObject):
+		return nil, "", false, nil, "it does not parse as JSON" + again
+	case err != nil:
+		return nil, "", false, nil, err.Error() + again
+	case mode != signinfile.CodexAPIKey && mode != signinfile.CodexChatGPT:
+		return nil, "", false, nil, fmt.Sprintf("Codex signs in here with %q, which a sign-ins file does not carry", mode) + again
+	}
+	fields, dropped, err = signinfile.Keep(data, signinfile.CodexFields(mode))
+	if err != nil {
+		return nil, "", false, nil, "it does not parse as JSON" + again
+	}
+	var key string
 	var tokens struct {
 		Access  string `json:"access_token"`
 		Refresh string `json:"refresh_token"`
 	}
-	_ = json.Unmarshal(fields["auth_mode"], &mode)
 	_ = json.Unmarshal(fields["OPENAI_API_KEY"], &key)
 	_ = json.Unmarshal(fields["tokens"], &tokens)
-	if mode == "" && key != "" {
-		mode = "apikey"
-	}
 	switch {
-	case mode == "apikey" && key != "":
-		return "API key", false, "tokens"
-	case mode != "apikey" && (tokens.Access != "" || tokens.Refresh != ""):
-		return "ChatGPT sign-in", true, "OPENAI_API_KEY"
+	case mode == signinfile.CodexAPIKey && key != "":
+		return fields, "API key", false, dropped, ""
+	case mode == signinfile.CodexChatGPT && (tokens.Access != "" || tokens.Refresh != ""):
+		return fields, "ChatGPT sign-in", true, dropped, ""
 	}
-	return "", false, ""
+	return nil, "", false, nil, ""
 }
 
 // claudePlan is the subscription type of fields, which Keep left with only

@@ -804,7 +804,7 @@ consequences below; with `--dry-run` it stops there and writes nothing.
 | --- | --- | --- | --- |
 | Claude Code subscription login in your home | `~/.claude/.credentials.json` | `claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt`, `refreshTokenExpiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`, `clientId`; the plan, email and organisation Claude Code cached | Moves |
 | Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, and the plan, email and organisation in its `identity.json` | Moves |
-| Codex | `~/.codex/auth.json` | `auth_mode` (`chatgpt` or `apikey`), `OPENAI_API_KEY`, `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`), `last_refresh` | A ChatGPT sign-in moves; an API key is a copy |
+| Codex | `~/.codex/auth.json` | The login Codex uses, never both: `OPENAI_API_KEY`, or `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`) and `last_refresh`; with `auth_mode` (`chatgpt` or `apikey`) | A ChatGPT sign-in moves; an API key is a copy |
 | GitHub | `~/.config/gh/hosts.yml` | The `github.com` entry's `oauth_token`, `user` and `git_protocol` | Copy |
 | Linear | `<data-dir>/linear/<member-id>.key` | The key | Copy |
 
@@ -812,10 +812,13 @@ Every other field of those files is left out and counted, never copied:
 Claude Code also reads a gateway URL, MCP tokens and plugin secrets from its
 file, and `hosts.yml` can hold other hosts. A named field is carried only as
 a string, number, boolean or null (`scopes` as a list of strings); one
-holding anything else is left out and counted the same way. Codex is shown
-as the login it uses: `auth_mode`, else the API key when there is one, else
-the ChatGPT sign-in, and is skipped when that login has no key or token. A
-file that does not parse is
+holding anything else is left out and counted the same way. Codex's login
+is the one Codex itself picks from the whole file: `auth_mode` when set,
+else the first present of a personal access token, Bedrock keys and
+`OPENAI_API_KEY`, else the ChatGPT sign-in. Only that login's fields are
+carried; the other's are left out and counted. A personal access token,
+Bedrock or any other mode is left out whole, to sign in again, and a login
+with no key or token is skipped. A file that does not parse is
 left out and listed. An empty login file holds no sign-in and is skipped,
 such as the placeholder a teammate's shared account is mounted over.
 

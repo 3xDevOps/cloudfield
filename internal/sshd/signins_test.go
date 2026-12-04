@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -117,6 +118,13 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	writeFixture(t, home, ".config/gh/hosts.yml", "github.com:\n  user: octo-test\n  oauth_token: made-up-gh\n  git_protocol: https\n  extra_key: made-up-extra\n"+
 		"ghe.example.com:\n  user: other\n  oauth_token: made-up-ghe\n")
 	writeFixture(t, home, ".copilot/config.json", `{"made-up":"copilot"}`)
+	writeFixture(t, home, ".made-up-elsewhere/auth.json", `{"made-up":"omp"}`)
+	if err = os.MkdirAll(filepath.Join(home, ".omp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(filepath.Join(home, ".made-up-elsewhere"), filepath.Join(home, ".omp", "agent")); err != nil {
+		t.Fatal(err)
+	}
 	if err = keys.Put(alice.ID, "made-up-linear"); err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +139,11 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 			t.Fatal(addErr)
 		}
 		writeFixture(t, dir, memberhome.LoginCredentials, credentials)
+		inspected, addErr := logins.Inspect(alice.ID, signinfile.Claude, id)
+		if addErr != nil {
+			t.Fatal(addErr)
+		}
+		identity.Plan = inspected.Plan
 		if addErr = logins.Settle(alice.ID, signinfile.Claude, id, identity); addErr != nil {
 			t.Fatal(addErr)
 		}
@@ -139,8 +152,9 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		}
 		return dir
 	}
-	work := added("lgn-work", "work", `{"claudeAiOauth":{"refreshToken":"made-up-work-refresh","clientId":"made-up-client"},"pluginSecrets":"made-up-plugin"}`,
-		memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "team", Email: "alice@example.com", OrganizationID: "org-work", OrganizationName: "Work Org"})
+	work := added("lgn-work", "work", `{"claudeAiOauth":{"refreshToken":"made-up-work-refresh","clientId":"made-up-client","subscriptionType":"team",`+
+		`"SubscriptionType":"made-up-variant"},"pluginSecrets":"made-up-plugin"}`,
+		memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Email: "alice@example.com", OrganizationID: "org-work", OrganizationName: "Work Org"})
 	writeFixture(t, work+".replaced", "lgn-old/credentials.json", `{"claudeAiOauth":{"refreshToken":"made-up-replaced"}}`)
 	added("lgn-ops", "ops", "", memberhome.LoginIdentity{Kind: memberhome.LoginConsole})
 	bobHome, err := homes.Path(bob.ID)
@@ -157,7 +171,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	}
 	wantSignIns := []protocol.MemberSignIn{
 		{Agent: "claude", Login: "default", Kind: "subscription", Account: "max, alice@example.com, Test Org", Moves: true, Dropped: 4},
-		{Agent: "claude", Login: "work", Kind: "subscription", Account: "team, alice@example.com, Work Org", Moves: true, Dropped: 1},
+		{Agent: "claude", Login: "work", Kind: "subscription", Account: "team, alice@example.com, Work Org", Moves: true, Dropped: 2},
 		{Agent: "codex", Login: "default", Kind: "API key", Dropped: 3},
 		{Agent: "github", Login: "octo-test", Kind: "gh token", Dropped: 2},
 		{Agent: "linear", Login: "default", Kind: "API key"},
@@ -253,7 +267,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 
 	var none protocol.MemberSignInsExportResult
 	if err = controlAs(t, e, bobKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 || len(none.LeftOut) != 3 ||
-		none.LeftOut[0] != (portable.LeftOut{Item: "codex", Reason: "its auth_mode is neither chatgpt nor apikey; " + signInAgain}) {
+		none.LeftOut[0] != (portable.LeftOut{Item: "~/.codex/auth.json", Reason: `Codex signs in here with "bedrock_iam", which a sign-ins file does not carry; sign in again on the other server`}) {
 		t.Fatalf("a placeholder for a shared account and an unsupported Codex mode = %+v, %v; want no sign-in, Codex and the fixed two left out", none, err)
 	}
 	if err = controlAs(t, e, caraKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 {
@@ -351,26 +365,44 @@ func TestMemberSignInsExportNeedsItsAuditEntry(t *testing.T) {
 	}
 }
 
-// Codex's kind is the login Codex uses, and needs that login's key or
-// token.
-func TestCodexKindFollowsCodex(t *testing.T) {
-	for file, want := range map[string]string{
-		`{"auth_mode":"apikey","OPENAI_API_KEY":"made-up-key","tokens":{}}`:     "API key",
-		`{"OPENAI_API_KEY":"made-up-key","tokens":{}}`:                          "API key",
-		`{"OPENAI_API_KEY":"made-up-key","tokens":{"refresh_token":"made-up"}}`: "API key",
-		`{"auth_mode":"chatgpt","OPENAI_API_KEY":"made-up-key","tokens":{}}`:    "",
-		`{"auth_mode":"chatgpt","tokens":{"refresh_token":"made-up"}}`:          "ChatGPT sign-in",
-		`{"tokens":{"access_token":"made-up"}}`:                                 "ChatGPT sign-in",
-		`{"auth_mode":"apikey","tokens":{"refresh_token":"made-up"}}`:           "",
-		`{"tokens":{}}`: "",
+// A Codex login is the one Codex picks from the whole auth.json, by its
+// own precedence, and only that login's credential is carried; a login of
+// a mode the export does not carry is left out with none of its values.
+func TestCodexSignInFollowsCodex(t *testing.T) {
+	for _, c := range []struct {
+		file, kind string
+		carried    []string
+		leftOut    bool
+	}{
+		{`{"auth_mode":"apikey","OPENAI_API_KEY":"made-up-key","tokens":{"refresh_token":"made-up-token"}}`, "API key", []string{"OPENAI_API_KEY", "auth_mode"}, false},
+		{`{"OPENAI_API_KEY":"made-up-key","tokens":{"refresh_token":"made-up-token"}}`, "API key", []string{"OPENAI_API_KEY"}, false},
+		{`{"auth_mode":null,"OPENAI_API_KEY":"made-up-key"}`, "API key", []string{"OPENAI_API_KEY"}, false},
+		{`{"OPENAI_API_KEY":"","tokens":{"refresh_token":"made-up-token"}}`, "", nil, false},
+		{`{"OPENAI_API_KEY":null,"tokens":{"refresh_token":"made-up-token"}}`, "ChatGPT sign-in", []string{"tokens"}, false},
+		{`{"auth_mode":"chatgpt","OPENAI_API_KEY":"made-up-key","tokens":{"access_token":"made-up-token"},"last_refresh":"2026-12-01T00:00:00Z"}`,
+			"ChatGPT sign-in", []string{"auth_mode", "last_refresh", "tokens"}, false},
+		{`{"auth_mode":"\u0063hatgpt","OPENAI_API_KEY":"made-up-key","tokens":{"refresh_token":"made-up-token"}}`, "ChatGPT sign-in", []string{"tokens"}, false},
+		{`{"auth_mode":"chatgpt","tokens":{}}`, "", nil, false},
+		{`{"personal_access_token":"made-up-pat","OPENAI_API_KEY":"made-up-key"}`, "", nil, true},
+		{`{"personal_access_token":"","tokens":{"refresh_token":"made-up-token"}}`, "", nil, true},
+		{`{"bedrock_api_key":{"made-up":"bedrock"},"OPENAI_API_KEY":"made-up-key"}`, "", nil, true},
+		{`{"bedrock_access_keys":{"made-up":"bedrock"},"tokens":{"refresh_token":"made-up-token"}}`, "", nil, true},
+		{`{"auth_mode":"bedrockApiKey","OPENAI_API_KEY":"made-up-key"}`, "", nil, true},
+		{`{"auth_mode":"made-up-mode","tokens":{"refresh_token":"made-up-token"}}`, "", nil, true},
+		{`{"auth_mode":5,"OPENAI_API_KEY":"made-up-key"}`, "", nil, true},
 	} {
-		fields, _, err := signinfile.Keep([]byte(file), signinfile.Fields[signinfile.CodexFile])
+		fields, kind, moves, _, why := codexSignIn([]byte(c.file))
+		carried := slices.Sorted(maps.Keys(fields))
+		if kind != c.kind || moves != (c.kind == "ChatGPT sign-in") || !slices.Equal(carried, c.carried) || (why != "") != c.leftOut {
+			t.Errorf("%s = %q, %v, carries %q, left out %q; want %q carrying %q, left out %v", c.file, kind, moves, carried, why, c.kind, c.carried, c.leftOut)
+		}
+		raw, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)
 		}
-		unused := map[string]string{"API key": "tokens", "ChatGPT sign-in": "OPENAI_API_KEY"}[want]
-		if got, moves, other := codexKind(fields); got != want || moves != (want == "ChatGPT sign-in") || other != unused {
-			t.Errorf("%s = %q, %v, %q; want %q, unused %q", file, got, moves, other, want, unused)
+		if c.kind == "API key" && strings.Contains(string(raw), "made-up-token") || c.kind == "ChatGPT sign-in" && strings.Contains(string(raw), "made-up-key") ||
+			c.kind == "" && len(fields) != 0 {
+			t.Errorf("%s carries %s, more than the login Codex uses", c.file, raw)
 		}
 	}
 }

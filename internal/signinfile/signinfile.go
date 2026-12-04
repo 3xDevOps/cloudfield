@@ -69,6 +69,63 @@ var stringLists = []string{"claudeAiOauth.scopes"}
 // ErrNotObject is Keep's error for a file that is not a JSON object.
 var ErrNotObject = fmt.Errorf("not a JSON object")
 
+// The Codex logins a sign-ins file carries, as auth_mode names them.
+const (
+	CodexAPIKey  = "apikey"
+	CodexChatGPT = "chatgpt"
+)
+
+// codexSelectors are the fields that choose Codex's login when auth_mode
+// is absent, in the order Codex tries them, with the mode each chooses.
+var codexSelectors = []struct{ field, mode string }{
+	{"personal_access_token", "personalAccessToken"},
+	{"bedrock_api_key", "bedrockApiKey"},
+	{"bedrock_access_keys", "bedrockAccessKeys"},
+	{"OPENAI_API_KEY", CodexAPIKey},
+}
+
+// CodexMode is the login Codex uses from its whole auth.json, resolved as
+// Codex 0.159.3 does (codex-rs/login/src/auth/manager.rs, resolved_mode):
+// auth_mode when it is there and not null, else the mode of the first of
+// codexSelectors there and not null, even when empty, else a ChatGPT
+// sign-in.
+func CodexMode(data []byte) (string, error) {
+	var file map[string]json.RawMessage
+	if json.Unmarshal(data, &file) != nil || file == nil {
+		return "", ErrNotObject
+	}
+	present := func(key string) bool {
+		raw, ok := file[key]
+		return ok && string(bytes.TrimSpace(raw)) != "null"
+	}
+	if present("auth_mode") {
+		var mode string
+		if json.Unmarshal(file["auth_mode"], &mode) != nil {
+			return "", fmt.Errorf("its auth_mode is not a string")
+		}
+		return mode, nil
+	}
+	for _, s := range codexSelectors {
+		if present(s.field) {
+			return s.mode, nil
+		}
+	}
+	return CodexChatGPT, nil
+}
+
+// CodexFields are the fields of Codex's auth.json a sign-ins file carries
+// for mode: the API key, or the ChatGPT tokens, never both.
+func CodexFields(mode string) map[string][]string {
+	allow := map[string][]string{"auth_mode": nil}
+	switch mode {
+	case CodexAPIKey:
+		allow["OPENAI_API_KEY"] = nil
+	case CodexChatGPT:
+		allow["tokens"], allow["last_refresh"] = Fields[CodexFile]["tokens"], nil
+	}
+	return allow
+}
+
 // Keep returns the keys of the JSON object data that allow lists, and
 // names, sorted, each key it dropped: "key" for a top-level one, or one
 // whose value is not of its type, "key.name" for one inside it, and

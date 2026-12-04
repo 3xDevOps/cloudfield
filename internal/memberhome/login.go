@@ -219,6 +219,16 @@ func readStateUpTo(home *os.Root, rel string, limit int64) ([]byte, error) {
 // a mountpoint Aether created, not a login. Only presence is checked: a
 // path that is there may still hold an expired login.
 func (m *Manager) LoginFound(member domain.MemberID, rels []string) (bool, error) {
+	return m.loginFound(member, rels, true)
+}
+
+// LoginPresent is LoginFound that follows no symlink: a login path, or a
+// directory on the way to it, that is a symlink is no login.
+func (m *Manager) LoginPresent(member domain.MemberID, rels []string) (bool, error) {
+	return m.loginFound(member, rels, false)
+}
+
+func (m *Manager) loginFound(member domain.MemberID, rels []string, follow bool) (bool, error) {
 	home, err := m.openExistingHome(member)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -228,6 +238,15 @@ func (m *Manager) LoginFound(member domain.MemberID, rels []string) (bool, error
 	}
 	defer func() { _ = home.Close() }()
 	for _, rel := range rels {
+		if !follow {
+			linked, err := throughSymlink(home, rel)
+			if err != nil {
+				return false, fmt.Errorf("memberhome: login path %s in %q: %w", rel, member, err)
+			}
+			if linked {
+				continue
+			}
+		}
 		info, err := home.Stat(rel)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
@@ -300,6 +319,25 @@ func stampIn(root *os.Root, rels []string) (string, error) {
 		}
 	}
 	return stamp.String(), nil
+}
+
+// throughSymlink reports whether rel, or a directory on the way to it, is
+// a symlink in home; a path that ends early is not.
+func throughSymlink(home *os.Root, rel string) (bool, error) {
+	parts := strings.Split(path.Clean(rel), "/")
+	for i := range parts {
+		info, err := home.Lstat(strings.Join(parts[:i+1], "/"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func dirHasEntry(home *os.Root, rel string) (bool, error) {
