@@ -724,21 +724,28 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 		if err != nil {
 			return fmt.Errorf("gitengine: list the recorded trees of session %s: %w", key, err)
 		}
+		meta, err := e.readRunMeta(key)
+		if err != nil && !errors.Is(err, ErrRunMetadataNotFound) {
+			return fmt.Errorf("gitengine: the fork point of session %s: %w", key, err)
+		}
+		base := ""
+		if err == nil && meta.VM && validObjectID(meta.Base) {
+			base = meta.Base
+			recorded += base + "\n"
+		}
 		listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(recorded), "cat-file", "--batch-check=%(objectname) %(objecttype)")
 		if err != nil {
 			return fmt.Errorf("gitengine: look up the recorded trees of session %s: %w", key, err)
 		}
 		borrowed := make(map[string]string)
 		for line := range strings.SplitSeq(listing, "\n") {
-			if fields := strings.Fields(line); len(fields) == 2 && fields[1] == "tree" {
-				borrowed[fields[0]] = "tree"
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				continue
 			}
-		}
-		meta, err := e.readRunMeta(key)
-		if err == nil && meta.VM && validObjectID(meta.Base) && e.objectType(ctx, repo, meta.Base) == "commit" {
-			borrowed[meta.Base] = "commit"
-		} else if err != nil && !errors.Is(err, ErrRunMetadataNotFound) {
-			return fmt.Errorf("gitengine: the fork point of session %s: %w", key, err)
+			if fields[1] == "tree" || fields[1] == "commit" && fields[0] == base {
+				borrowed[fields[0]] = fields[1]
+			}
 		}
 		e.mu.Lock()
 		_, cached := e.heldPins[key]

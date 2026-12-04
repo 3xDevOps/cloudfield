@@ -318,3 +318,31 @@ func TestAReceivePinsItsBaseOnce(t *testing.T) {
 		t.Fatalf("receives on the same fork point grew the held pin from\n%s\nto\n%s", pinned, again)
 	}
 }
+
+// A git that cannot answer a type lookup, as when the server runs out of
+// file descriptors, must not leave a fork point unpinned before the prune.
+func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
+	r := newBaseReceive(t)
+	if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
+		t.Fatal(err)
+	}
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(t.TempDir(), "git-wrapper")
+	script := "#!/bin/sh\ncase \"$*\" in *'cat-file -t'*) echo 'fatal: Too many open files' >&2; exit 128;; esac\n" +
+		"exec " + shellQuoteMirror(realGit) + " \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.e.cfg.GitPath = wrapper
+	r.prune(t)
+	r.readsX(t, tree)
+}

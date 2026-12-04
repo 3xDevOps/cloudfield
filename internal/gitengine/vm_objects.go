@@ -234,15 +234,24 @@ func (e *Engine) pinBorrowed(ctx context.Context, repo string, run domain.RunID,
 		return err
 	}
 	defer release()
-	borrowed := make(map[string]string)
-	for _, id := range wants {
-		if validObjectID(id) && e.objectType(ctx, repo, id) == "tree" {
-			borrowed[id] = "tree"
+	want := make(map[string]string)
+	var ids strings.Builder
+	for kind, list := range map[string][]string{"tree": wants, "commit": haves} {
+		for _, id := range list {
+			if validObjectID(id) {
+				want[id] = kind
+				ids.WriteString(id + "\n")
+			}
 		}
 	}
-	for _, id := range haves {
-		if validObjectID(id) && e.objectType(ctx, repo, id) == "commit" {
-			borrowed[id] = "commit"
+	listing, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return fmt.Errorf("gitengine: look up what session %s borrows: %w", run, err)
+	}
+	borrowed := make(map[string]string)
+	for line := range strings.SplitSeq(listing, "\n") {
+		if fields := strings.Fields(line); len(fields) == 2 && want[fields[0]] == fields[1] {
+			borrowed[fields[0]] = fields[1]
 		}
 	}
 	return e.pinHeld(ctx, repo, run, borrowed)
