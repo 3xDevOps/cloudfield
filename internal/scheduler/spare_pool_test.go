@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	acp "github.com/coder/acp-go-sdk"
-
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -36,14 +34,15 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	e.opened(t, cold.ID)
 	two := e.launchClaude(t, "lead two", domain.LaunchOptions{})
 	e.opened(t, two.ID)
-	spare := e.spares(t, true)[0]
-	if row, err := e.sched.cfg.Store.GetRun(t.Context(), spare); err != nil || row.BaseBranch != e.ws.BaseBranch || row.ParentRunID != "" {
-		t.Fatalf("the waiting spare is on %q under lead %q, %v; want the workspace's base branch %q and no lead", row.BaseBranch, row.ParentRunID, err, e.ws.BaseBranch)
+	spare := e.subsessionSpares(t)[0]
+	waiting, err := e.sched.cfg.Store.GetRun(t.Context(), spare)
+	if err != nil || waiting.BaseBranch != e.ws.BaseBranch || waiting.ParentRunID != "" {
+		t.Fatalf("the waiting spare is %+v, %v; want it on the workspace's base branch %q under no lead", waiting, err, e.ws.BaseBranch)
 	}
 	agent := e.agentOf(t, rt.all(), spare)
 	atSwitch := -1
 	e.git.mu.Lock()
-	e.git.onSwitch = func() { atSwitch = agent.count(acp.AgentMethodSessionNew) }
+	e.git.onSwitch = func() { atSwitch = agent.conversations() }
 	e.git.mu.Unlock()
 	if got := e.sched.ReserveSpare(two, e.child(two, "", "", movedBaseCommit)); got != spare {
 		t.Fatalf("reserved %q for the second lead's subsession, want the pool's spare %s", got, spare)
@@ -62,8 +61,8 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	e.git.mu.Lock()
 	switched := slices.Clone(e.git.switched)
 	e.git.mu.Unlock()
-	if want := []string{string(spare) + " to " + movedBaseCommit + " on " + two.Branch}; !slices.Equal(switched, want) || atSwitch != 0 || agent.count(acp.AgentMethodSessionNew) != 1 {
-		t.Fatalf("switched %v, with %d conversations open then and %d in all; want %v before the one conversation", switched, atSwitch, agent.count(acp.AgentMethodSessionNew), want)
+	if want := []string{string(spare) + " to " + movedBaseCommit + " on " + two.Branch}; !slices.Equal(switched, want) || atSwitch != 0 || agent.conversations() != 1 {
+		t.Fatalf("switched %v, with %d conversations open then and %d in all; want %v before the one conversation", switched, atSwitch, agent.conversations(), want)
 	}
 	coldIs := strings.NewReplacer(string(cold.ID), "RUN", string(one.ID), "LEAD")
 	claimedIs := strings.NewReplacer(string(spare), "RUN", string(two.ID), "LEAD")
@@ -93,7 +92,7 @@ func TestABurstOfSubsessionsTakesThePoolsSparesThenStartsCold(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.opened(t, first.ID)
-	pool := e.spares(t, true)
+	pool := e.subsessionSpares(t)
 	if len(pool) != spareDepth {
 		t.Fatalf("the member keeps %d spares for subsessions, want %d", len(pool), spareDepth)
 	}
@@ -123,7 +122,7 @@ func TestABurstOfSubsessionsTakesThePoolsSparesThenStartsCold(t *testing.T) {
 	if cold := burst[2]; slices.Contains(pool, cold.ID) || cold.ParentRunID != parent.ID || cold.BaseCommit != movedBaseCommit {
 		t.Fatalf("the third of the burst is %s of %s from %s, want a session of its own of the lead's", cold.ID, cold.ParentRunID, cold.BaseCommit)
 	}
-	if after := e.spares(t, true); len(after) != spareBurstDepth {
+	if after := e.subsessionSpares(t); len(after) != spareBurstDepth {
 		t.Fatalf("the member keeps %d spares for subsessions after a burst, want %d", len(after), spareBurstDepth)
 	}
 }

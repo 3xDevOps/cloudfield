@@ -76,18 +76,18 @@ func TestAClaimThatSwitchedTheCheckoutOpensTheAgentsConversationThere(t *testing
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	agent := e.agentOf(t, rt.all(), spare)
-	before, atSwitch := agent.count(acp.AgentMethodSessionNew), -1
+	before, atSwitch := agent.conversations(), -1
 	e.base.mu.Lock()
 	e.base.result.Commit = movedBaseCommit
 	e.base.mu.Unlock()
 	e.git.mu.Lock()
-	e.git.onSwitch = func() { atSwitch = agent.count(acp.AgentMethodSessionNew) }
+	e.git.onSwitch = func() { atSwitch = agent.conversations() }
 	e.git.mu.Unlock()
 	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != spare {
 		t.Fatalf("the launch made %s, want the spare %s", run.ID, spare)
 	}
 	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
-	if after := agent.count(acp.AgentMethodSessionNew); before != 0 || atSwitch != 0 || after != 1 {
+	if after := agent.conversations(); before != 0 || atSwitch != 0 || after != 1 {
 		t.Fatalf("the spare's agent had opened %d conversation(s) while it waited, %d when the claim switched its checkout and %d in all; want none, none and one", before, atSwitch, after)
 	}
 }
@@ -177,27 +177,26 @@ func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.R
 	}
 	e.opened(t, first.ID)
 	e.waitSpares(t)
-	return parent, e.spares(t, true)[0]
+	return parent, e.subsessionSpares(t)[0]
 }
 
-// spares waits for the member's spares and returns those of their next
-// subsessions, or else of their own next launches, the one taken first in
-// front.
-func (e *testEnv) spares(t *testing.T, subsession bool) []domain.RunID {
+// subsessionSpares waits for the member's spares and returns those of their
+// next subsessions, the one taken first in front.
+func (e *testEnv) subsessionSpares(t *testing.T) []domain.RunID {
 	t.Helper()
 	e.waitSpare(t)
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
 	var runs []domain.RunID
 	for target, slot := range e.sched.members[e.member.ID].slots {
-		if target.subsession == subsession {
+		if target.subsession {
 			for _, sp := range slot.spares {
 				runs = append(runs, sp.run)
 			}
 		}
 	}
 	if len(runs) == 0 {
-		t.Fatalf("no spare of the member's, subsession %t", subsession)
+		t.Fatal("the member has no spare for a subsession")
 	}
 	return runs
 }
