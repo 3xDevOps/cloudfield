@@ -95,7 +95,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	s.mu.Unlock()
 	resuming := time.Now()
 	if paused {
-		if err = s.cfg.Runtime.Resume(ctx, cid); err != nil {
+		if err = s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
 			miss("resume its VM: " + err.Error())
 			return nil, nil
 		}

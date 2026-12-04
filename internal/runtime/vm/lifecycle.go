@@ -577,19 +577,6 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	return nil
 }
 
-func (e *engine) pauseVCPUs(ctx context.Context, key string) error {
-	unlock := e.lock(key)
-	defer unlock()
-	if _, err := e.requireRunning(ctx, key, "pause"); err != nil {
-		return err
-	}
-	// As in save: a pause that lands is not left behind an error.
-	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
-		return fmt.Errorf("vm runtime: pause VM %s: %w", key, err)
-	}
-	return nil
-}
-
 // halt stops the vCPUs of key's VM through Cloud Hypervisor, which tells
 // the guest kernel it was stopped; under a cgroup freeze of minutes the
 // guest logs RCU stalls. The monitor runs on, so the unit's memory, the

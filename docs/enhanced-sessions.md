@@ -194,8 +194,12 @@ by its member, among the largest storage owners.
   missing spare is made. A launch of yours while a spare still starts
   cancels that start, which begins again after the launch.
 - **What it costs while it waits.** Once its agent has started, the server
-  stops the spare's vCPUs with Cloud Hypervisor's pause. A waiting spare
-  uses no CPU and keeps the memory it held. The claim resumes it.
+  stops the spare's vCPUs with Cloud Hypervisor's pause, as it does for a
+  session [asleep in memory](failure-handling.md#sessions-in-vms). A
+  waiting spare uses no CPU and keeps the memory it held. The claim runs it
+  again and sets its clock. A spare is not a sleeping session: it is never
+  saved to disk, `--vm-unload-after` does not apply to it, and it is
+  removed when its 2 hours end or the host needs its memory.
 - **Claim.** Your launch becomes the spare of its kind when the spare is
   the session that launch would start now: the same member, account,
   workspace, agent, permission tier, limits, base branch, profile snapshot

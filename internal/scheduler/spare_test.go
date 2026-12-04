@@ -26,6 +26,7 @@ import (
 // unpublished until PublishCache.
 type spareRuntime struct {
 	*freezeRuntime
+	halts      *haltRuntime
 	cacheMu    sync.Mutex
 	published  []runtime.ID
 	publishErr error
@@ -103,7 +104,7 @@ func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) 
 	t.Helper()
 	var sr *spareRuntime
 	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-		sr = &spareRuntime{freezeRuntime: &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}}
+		sr = &spareRuntime{freezeRuntime: &freezeRuntime{memoryRuntime: mr, savedFrozen: map[runtime.ID]bool{}}, halts: &haltRuntime{memoryRuntime: mr}}
 		return sr
 	}, append([]func(*Config){withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}

@@ -40,12 +40,6 @@ type runHider interface {
 	Show(domain.RunID)
 }
 
-// vcpuPauser is the runtime that stops the vCPUs of a waiting spare's VM,
-// which then holds its memory and uses no CPU. Runtime.Resume starts them.
-type vcpuPauser interface {
-	PauseVCPUs(ctx context.Context, id runtime.ID) error
-}
-
 // spareTarget is a kind of launch a spare stands in for.
 type spareTarget struct {
 	workspace  domain.WorkspaceID
@@ -308,9 +302,11 @@ func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
 	return false
 }
 
-// pauseSpare stops the vCPUs of spare run's VM and reports whether it did.
+// pauseSpare halts spare run's VM as an idle session's is halted, and
+// reports whether it did. The run is not recorded asleep: a spare is
+// claimed or removed, never woken, saved or unloaded.
 func (s *Scheduler) pauseSpare(ctx context.Context, run domain.RunID) bool {
-	vms, ok := s.cfg.Runtime.(vcpuPauser)
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
 	s.mu.Lock()
 	entry := s.runs[run]
 	s.mu.Unlock()
@@ -318,7 +314,7 @@ func (s *Scheduler) pauseSpare(ctx context.Context, run domain.RunID) bool {
 	if !ok || entry == nil {
 		return false
 	}
-	if err := vms.PauseVCPUs(ctx, entry.containerID); err != nil {
+	if err := vms.Halt(ctx, entry.containerID); err != nil {
 		slog.Warn("scheduler: the spare session waits with its vCPUs running", "run", run, "error", err)
 		return false
 	}
@@ -540,7 +536,7 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	}
 	s.mu.Unlock()
 	if paused {
-		if err := s.cfg.Runtime.Resume(ctx, entry.containerID); err != nil {
+		if err := s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, entry.containerID); err != nil {
 			slog.Warn("scheduler: resume a spare session to remove it", "run", run, "error", err)
 		}
 	}
@@ -764,7 +760,7 @@ func (s *Scheduler) removeLeftoverSpares(ctx context.Context) {
 	for _, run := range spares {
 		hider.Hide(run.ID)
 		if entry := s.runs[run.ID]; entry != nil {
-			entry.spare = &spare{member: run.MemberID, run: run.ID, paused: entry.paused}
+			entry.spare = &spare{member: run.MemberID, run: run.ID}
 			// A destroy-pending entry with no container ends without a
 			// destroy, and one already ending has passed the point that
 			// closes the signal: either would leave it open.

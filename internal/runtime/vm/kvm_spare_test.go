@@ -49,7 +49,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	running := cpu()
 	time.Sleep(10 * time.Second)
 	running = cpu() - running
-	if err = h.e.pauseVCPUs(t.Context(), key); err != nil {
+	if err = h.e.halt(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
 	if !h.e.halted(t.Context(), key) {
@@ -74,7 +74,7 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 
 	began := time.Now()
 	stopped := began.Sub(pausedAt)
-	if err = h.e.resume(t.Context(), key); err != nil {
+	if err = h.e.unhalt(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
 	resumed := time.Since(began)
