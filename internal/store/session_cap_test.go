@@ -67,7 +67,7 @@ func TestLiveSessionLimitCountsLiveSessionsAndSubsessions(t *testing.T) {
 		t.Fatalf("MostLiveSessionsOfAMember = %d, %v; want 2", most, err)
 	}
 
-	const want = "Ada has 2 live sessions, the limit; close one or ask an admin"
+	const want = "Ada has 2 live sessions, the limit; close one or ask a super admin"
 	refused := map[string]error{
 		"CreateRun":       db.CreateRun(ctx, capRun(w, ada)),
 		"CreateRunWithID": db.CreateRunWithID(ctx, &domain.Run{ID: "run-child-2", WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued}),
@@ -94,7 +94,7 @@ func TestLiveSessionLimitCountsLiveSessionsAndSubsessions(t *testing.T) {
 	if err := db.SetMaxLiveSessionsPerMember(ctx, "", 1); err != nil {
 		t.Fatal(err)
 	}
-	const over = "Ada has 2 live sessions, more than the limit of 1; close 2 or ask an admin"
+	const over = "Ada has 2 live sessions, more than the limit of 1; close 2 or ask a super admin"
 	if err := db.CheckLiveSessionLimit(ctx, ada.ID); err == nil || err.Error() != over {
 		t.Fatalf("CheckLiveSessionLimit over the limit = %v; want %q", err, over)
 	}

@@ -1656,7 +1656,7 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   insufficient host memory headroom: ...` or `scheduler: host capacity
   unavailable: ...`. So does one whose owner is at their
   [live session limit](environments.md#live-sessions-per-member), with
-  `<member> has 8 live sessions, the limit; close one or ask an admin` in
+  `<member> has 8 live sessions, the limit; close one or ask a super admin` in
   `error`. Its parent's inbox says once that it is waiting. `cloudfield subsessions` prints the refusal after
   `waiting to start:`. Every 30 seconds the server tries the oldest waiting
   subsession that has a free slot; when one starts, the next is tried at

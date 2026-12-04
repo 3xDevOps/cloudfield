@@ -27,7 +27,7 @@ func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const want = "Ada has 1 live session, the limit; close one or ask an admin"
+	const want = "Ada has 1 live session, the limit; close one or ask a super admin"
 	if _, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "one more", "fake", domain.LaunchTUI); err == nil || err.Error() != want {
 		t.Fatalf("Launch at the limit = %v; want %q", err, want)
 	}

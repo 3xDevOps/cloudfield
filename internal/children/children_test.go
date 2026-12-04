@@ -1649,7 +1649,7 @@ func TestSubsessionAtTheLiveSessionLimitWaits(t *testing.T) {
 	h.mail.db = h.db
 	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "one more"})
 	h.settle()
-	const want = "Ada has 1 live session, the limit; close one or ask an admin"
+	const want = "Ada has 1 live session, the limit; close one or ask a super admin"
 	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
 	if err != nil || child.State != domain.ChildQueued || child.Error != want {
 		t.Fatalf("subsession at the limit = %+v, %v; want it queued with %q", child, err, want)
@@ -1749,7 +1749,7 @@ func TestSubsessionWaitingForRoomShowsTheLimitItReached(t *testing.T) {
 	tried := h.runs.tried()
 	h.now = h.now.Add(capacityRetryEvery)
 	h.settle()
-	const want = "Ada has 1 live session, the limit; close one or ask an admin"
+	const want = "Ada has 1 live session, the limit; close one or ask a super admin"
 	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
 	if err != nil || child.State != domain.ChildQueued || child.Error != want {
 		t.Fatalf("subsession whose owner reached the limit = %+v, %v; want it queued with %q", child, err, want)

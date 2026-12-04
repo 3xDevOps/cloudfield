@@ -457,8 +457,8 @@ one that only keeps its sandbox, and a
 [spare session](enhanced-sessions.md#spare-sessions) do not count. It is
 `0`, no limit, on a new server and after an upgrade. Lowering it stops
 nothing that runs: a member over it is refused with
-`<member> has 9 live sessions, more than the limit of 8; close 2 or ask an
-admin`: the number to close leaves them one under the limit.
+`<member> has 9 live sessions, more than the limit of 8; close 2 or ask a
+super admin`: the number to close leaves them one under the limit.
 
 A super admin sets it in **Settings → Server → Live sessions per member**,
 which calls `server.live_session_limit`. The row suggests the most live
@@ -471,7 +471,7 @@ At the limit, a launch, and a relaunch of a closed session, is refused with
 `-32002`:
 
 ```text
-Ada has 8 live sessions, the limit; close one or ask an admin
+Ada has 8 live sessions, the limit; close one or ask a super admin
 ```
 
 A launch that asked to wait for room is refused all the same. A subsession

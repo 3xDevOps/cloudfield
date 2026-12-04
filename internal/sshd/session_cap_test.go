@@ -36,7 +36,7 @@ func TestServerLiveSessionLimit(t *testing.T) {
 
 	// A launch that asked to wait for room is refused all the same.
 	_, perr = callJSON(t, e, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "one more", Harness: "claude", Wait: true})
-	const want = "Ada has 1 live session, the limit; close one or ask an admin"
+	const want = "Ada has 1 live session, the limit; close one or ask a super admin"
 	if perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != want {
 		t.Fatalf("launch at the limit = %v; want CodeInvalidState %q", perr, want)
 	}

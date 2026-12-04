@@ -40,9 +40,9 @@ func (e *LiveSessionLimitError) Error() string {
 		sessions = "session"
 	}
 	if e.Live > e.Limit {
-		return fmt.Sprintf("%s has %d live %s, more than the limit of %d; close %d or ask an admin", e.Member, e.Live, sessions, e.Limit, e.Live-e.Limit+1)
+		return fmt.Sprintf("%s has %d live %s, more than the limit of %d; close %d or ask a super admin", e.Member, e.Live, sessions, e.Limit, e.Live-e.Limit+1)
 	}
-	return fmt.Sprintf("%s has %d live %s, the limit; close one or ask an admin", e.Member, e.Live, sessions)
+	return fmt.Sprintf("%s has %d live %s, the limit; close one or ask a super admin", e.Member, e.Live, sessions)
 }
 
 func (d *DB) MaxLiveSessionsPerMember(ctx context.Context) (int, error) {
