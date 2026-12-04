@@ -53,7 +53,9 @@ and a list of who is behind (section 7.5).
 Ship it in four releases. Each one is whole on its own: usable end to end
 by a person without the Assistant, proven on a private instance, documented,
 with today's notes migrated and export and import working. Nothing ships
-that works only once a later piece lands.
+that works only once a later piece lands. Nightlies are cut from `main`
+about every hour and real servers run them, so each release stays off
+until its last pull request turns it on (section 14).
 
 **Release 1: the team's rules reach every session and stay current.** It
 ships rules and directives (rules with an expiry, such as "hold merges"),
@@ -64,7 +66,7 @@ a **Rules** tab and today's notes, migrated, with every operation they have
 today. The `memory.*` methods stay as aliases, export and import version 1
 are unchanged, and the connector reads rules and proposes them within its
 scopes; a person activates what it proposes.
-Release 1 costs about 10,050 lines in 16 pull requests
+Release 1 costs about 10,050 lines in 17 pull requests
 ([section 14](#14-releases-and-pull-requests)).
 
 After Release 1 the owner can do three things he cannot do now:
@@ -82,7 +84,7 @@ After Release 1 the owner can do three things he cannot do now:
 Release 2 adds standing decisions bound to an exact subject, preferences
 that stay honest (the owner's worry), handoff records, and directive
 enforcement at Cloudfield's action points. It puts the answer to "may I run a fourth
-review round?" in every lead's pack once a person makes it standing; answering a repeated ask from it without asking the person waits for T8 (Release 3). Release 2 costs about 6,000 lines in 9 pull requests, plus P5 (about 150 lines), which records applied refs and overrules on answered questions once the Assistant's plan ships structured questions; Release 2 is whole without it. Release 3 adds agent-written knowledge
+review round?" in every lead's pack once a person makes it standing; answering a repeated ask from it without asking the person waits for T8 (Release 3). Release 2 costs about 6,100 lines in 9 pull requests, plus P5 (about 150 lines), which records applied refs and overrules on answered questions once the Assistant's plan ships structured questions; Release 2 is whole without it. Release 3 adds agent-written knowledge
 and lessons with citations, staleness checks, expiry, trust promotion,
 rollback and the review queue. Release 4 adds teams, organisation-wide
 scope, a second export format, and embeddings only if a measured retrieval
@@ -1540,7 +1542,7 @@ Capture, automatic but explicit:
 
 - A person's answer to an agent's ask. Today a needs-input report shows the question as "Needs you" and the person answers by typing into the session; no structured answer is stored (mission questions were dropped, migrate.go:2401; answer notes have a schema but no writer, [today-store.md §5](knowledge-layer/today-store.md)). New: the Needs-you answer box calls `run.answer`, which delivers the answer as today and stores a run-scoped decision.
 - "Make standing" beside that answer: scope picker → active standing decision, `authority`. A standing decision binds every session in its scope, as a rule does, so making one standing at repository, path or workspace scope needs the same role as activating a rule there (decision 1). Anyone may make a decision standing for their own sessions (member scope). A collaborator who picks workspace scope is refused with the rule and the admin command, as in section 4.
-- Review date: **Make standing** asks for a typed condition or an expiry; without one, `review_at` is 30 days out (decision 11). Past it, the decision leaves new packs (withdrawn by id, section 7.3.2) and stops answering asks, and from Release 2 (K5, U3) it is on the decider's Keep or Remove list (section 8.3) and its Decisions tab row as "due for review", where **Keep** is **Renew** and **Remove** is **Withdraw**. A decision whose condition or expiry replaced the review date goes on the same list by the 30-day rule of section 8.3, and stays delivered until the decider answers. Once T8 ships (Release 3), the next matching ask also goes to the decider as a normal ask, marked "standing decision dc-… is due for review". From T8, the Decisions tab row and the Overview show "answered N asks since <date>, last <date>", so the asks a standing decision absorbs stay visible.
+- Review date: **Make standing** asks for a typed condition or an expiry; without one, `review_at` is 30 days out (decision 11). Past it, the decision leaves new packs (withdrawn by id, section 7.3.2) and stops answering asks, and from Release 2 (K5, U3) it is on the decider's Keep or Remove list (section 8.3) and its Decisions tab row as "due for review", where **Keep** is **Renew** and **Remove** is **Withdraw**. Because it stops being delivered, the decider is also told the day it comes due, not only on the Review tab: a line "standing decision dc-… is due for review and no longer applies" goes into the decider's push digest, through a `knowledge` digest source registered with `UseDigestSource` as the watch source is (`internal/push/digest.go:59`, `internal/server/svc_watch.go:44`), as an `other` item whose action opens Knowledge → Review; at notification level `all` it is pushed at once ([watches.md](../watches.md#notification-levels)). The same line heads the Overview until the decider answers, and the `Withdrawn since` part of every pack in scope, the decider's own sessions included, gives "due for review" as the reason. No member-facing brief exists on `main` today (the only brief is the session brief agents read, `internal/memory/brief.go`); once the Assistant's plan ships its brief, that brief lists the line from `knowledge.list(stale=true)`. A decision whose condition or expiry replaced the review date goes on the same list by the 30-day rule of section 8.3, and stays delivered until the decider answers. Once T8 ships (Release 3), the next matching ask also goes to the decider as a normal ask, marked "standing decision dc-… is due for review". From T8, the Decisions tab row and the Overview show "answered N asks since <date>, last <date>", so the asks a standing decision absorbs stay visible.
 - A delegate under an authority grant: the Assistant, a connector grant or a session. Authority grants are a server primitive specified in the Assistant's plan (section 17; `assistant_rules`, migrate.go:2459-2478, is the precedent for a typed, member-owned rule row). The server checks the grant at write time, within the member's own role, and stores `grant_id@version`; revoking or narrowing the grant pauses the decisions made under it (section 17). Until grants ship, neither a connector nor the Assistant makes a decision standing: a connector's request becomes a proposal a person approves in Review (section 4).
 
 A decision is never a rule by itself. At trust `authority` it is delivered as "Decision: Q → A (by M, date, scope)" in the authority block; a recorded decision is a pointer in the reference block. Turning it into a rule is a rule proposal plus approval. Supersession applies only between decisions at trust `authority`: a new one with the same topic key and the same subject (or both without one), or one the person marks "replaces" by id, made by a person's act (an answer, a click) or by the Assistant under a grant, by a member whose role covers the old decision's scope, with the same or a wider scope. An agent's write never supersedes one, and a run-scoped decision never supersedes a wider one.
@@ -1600,6 +1602,14 @@ The mocks below are dark-mode screenshots at desktop (1440×900) and phone
 (390×844) width. They are built from the dashboard's own components with
 test data. They are pictures, not product code. They live on the branch
 `assets/knowledge-layer-mocks` at commit 07e4c0c, with the throwaway page and the script that rendered them.
+They carry one known error, Sam, a collaborator, shown **Lift hold**
+(lifting supersedes a directive, which needs the role, section 4), and five
+open points from the sixth design review: the Forget explainer and the
+wrapped meta line on Preferences, the missing lower half of the outdated
+Context shot, the undrawn "changed since this was applied" label, and the
+inline placement of **Lift hold**, the citation colours and the two titles
+of one proposed rule. The U pull requests fix each in their own pictures
+and design loop.
 
 ### The Knowledge page
 
@@ -1611,7 +1621,7 @@ which [styles.md](../styles.md#surface-the-common-actions) rules out.
 
 | Tab | Release | What a person does there |
 | --- | --- | --- |
-| Overview | 1 | Sees, in one screen, what needs them: rules proposed, sessions on an outdated rule set, items in review, the count on their Keep or Remove list (from Release 2), stale items (from Release 3), and delivery size and overflow. Each line has its action beside it |
+| Overview | 1 | Sees, in one screen, what needs them: rules proposed, sessions on an outdated rule set, items in review, the count on their Keep or Remove list and a line for each of their standing decisions that came due for review (from Release 2), stale items (from Release 3), and delivery size and overflow. Each line has its action beside it |
 | Rules | 1 | Reads every active rule and directive in full, with its scope, version, approver and how many live sessions acknowledged it. Writes, edits and withdraws rules. Lifts a hold. Approves or rejects proposals. From Release 2, a rule shows its override count and a directive shows what it holds and the actions it refused (section 7.5) |
 | Sessions | 1 | The fleet view: live sessions with rule set version, last acknowledgement, proposals and, from Release 2, overrides, outdated first. **Send update to outdated sessions** above the table. Filters **Mine**, owner and agent; **Show all** lifts the default filter |
 | Knowledge | 1 | Release 1: today's notes, migrated, with every operation they have today (search, add, show, pin, unpin, replace, remove), as visible buttons. Release 3 adds trust, citation status ("file changed since"), expiry and source session and model, with **Confirm** and **Invalidate** |
@@ -1909,8 +1919,11 @@ In Release 1 the context pack replaces the team memory brief on the same
 channels (section 7). The pack keeps the brief's "recent sessions" lines
 (at most 5, last 48 hours) as a runtime part outside the authority block.
 For Release 1 only, each workspace has a switch between the old brief and
-the new pack. The owner can compare them on one workspace before turning the
-pack on everywhere. The old brief keeps today's layout but reads pins and
+the new pack (decision 10). It defaults to the old brief and stays unlisted,
+used only by the private-instance proofs, until U2b, the last pull request
+of Release 1, turns the pack on for every workspace (section 14). From then
+on an admin can move one workspace back to the old brief to compare. The
+old brief keeps today's layout but reads pins and
 note counts from the knowledge store (`pinned_by`), not from the frozen
 `memory` table; its recent-session lines stay as today, read from the runs
 and their reports (`ReadMemoryBrief`, `internal/store/memory.go:878-888`).
@@ -1930,7 +1943,7 @@ needs no database access and no knowledge of how the store works.
 | --- | --- | --- | --- |
 | A rule that no longer fits | From Release 2 its row shows override counts. Five sessions overriding it is visible on the Rules tab and the Sessions tab. The Context section of any session shows it with its approver | **Edit** (new version, pushed to running sessions) or **Withdraw** (pushed as withdrawn). One click, with the next pack naming it | An admin. Anyone may propose a change |
 | A directive left behind ("hold" never lifted) | It expires on its own within 24 hours. The Overview shows every active directive at the top | **Lift hold**, or expiry. Both are pushed as withdrawn | The person who set it, an admin, or the clock |
-| A decision whose reason passed, or whose subject changed | Its typed condition fails (`until`, `repo=`, …), its expiry passes, its review date (30 days by default) passes, or the pull request head it is bound to changes. Its row shows "condition no longer holds" or "due for review", and, from T8, how many asks it answered and when it last did | It stops being delivered and stops answering asks when its condition fails or its review date passes, and the decider's Keep or Remove list names it with **Keep** (renew) and **Remove** (withdraw), as it does a standing decision overruled twice or unused and unconfirmed for 30 days; once T8 ships, the next matching ask also goes to the decider. **Supersede** or **Withdraw** at any time | The decider or an admin; anyone else may stop it in their own sessions (section 8.3). Revoking or narrowing a grant pauses every decision made under it (section 17) |
+| A decision whose reason passed, or whose subject changed | Its typed condition fails (`until`, `repo=`, …), its expiry passes, its review date (30 days by default) passes, or the pull request head it is bound to changes. Its row shows "condition no longer holds" or "due for review", and, from T8, how many asks it answered and when it last did | It stops being delivered and stops answering asks when its condition fails or its review date passes, and the decider's Keep or Remove list names it with **Keep** (renew) and **Remove** (withdraw), as it does a standing decision overruled twice or unused and unconfirmed for 30 days; the day its review date passes, a line also goes into the decider's push digest and heads the Overview (section 8.4); once T8 ships, the next matching ask also goes to the decider. **Supersede** or **Withdraw** at any time | The decider or an admin; anyone else may stop it in their own sessions (section 8.3). Revoking or narrowing a grant pauses every decision made under it (section 17) |
 | A recorded decision an agent wrote, or one migrated or imported | It is a pointer marked "not approved" in the reference block, never in the authority block | **Invalidate**, or a person makes a decision on the same question | Anyone |
 | A preference said once that keeps applying | It cannot become standing without the person (section 8). Wherever it is applied (the Context section, the pack, an answer, reply mail, an Assistant turn, a connector result, a scheduled prompt) it is named in the person's words | **Stop applying this**, **Change** or **Forget** from where it is named, which re-resolves running sessions. Overruled twice, or neither used nor confirmed for 30 days, it goes on the Keep or Remove list and stays delivered, named, until the person answers. It stops on its own only when its typed condition fails, and the list says so | The person. The list fills without them |
 | A run-scoped preference after a handoff | The new owner's Context section lists it as "said by <member> before the handoff" | Withdrawn at the handoff unless the new owner clicks **Keep for this session** | The new owner |
@@ -2001,30 +2014,67 @@ stay migrated with every current operation, and export and import keep
 working. A pull request that needs something from the Assistant's plan says
 so in its row, and the release is whole without it.
 
+**A merged pull request is a shipped one.** Nightlies are cut from `main`
+about every hour and real servers update to them. So until a release is
+switched on, a person on a nightly sees exactly today's product: `memory`
+and the brief work as they do now, and nothing unfinished is reachable (no
+Knowledge page with dead tabs, no `cloudfield knowledge` command whose rules
+are not delivered yet, no Context section with nothing behind it). This
+holds by three rules:
+
+- The per-workspace switch of decision 10 defaults to the old brief.
+- Everything new sits behind that switch or is unlisted: new methods,
+  commands, MCP tools and connector methods are left out of help and tool
+  lists, the Knowledge page and Context section render only where the switch
+  selects the pack, and behaviour that changes what people see today (the
+  pack in instructions, the role card line, the report reminder and refusal,
+  outcome notes leaving search) applies only there. The private-instance
+  proofs set the switch through the unlisted setting.
+- The last pull request of each release switches the release on, after its
+  private-instance proof passes, and its row says so. Releases 2 and 3 work
+  the same way: their new tabs, commands, fields and checks stay unlisted
+  or off until U3 and U4. P5, T8 and T9, which land when the Assistant's
+  plan provides their primitives, each switch themselves on in the same
+  way.
+
+A store migration still runs on every nightly that carries it, whatever the
+switch, so it only adds tables and columns and drops nothing. A server that
+goes back one nightly after a migration does not start: `migrateOnce`
+refuses a database whose schema version is above the binary's number of
+migrations (`internal/store/migrate.go:3042-3044`) with
+`store: database schema version <new> is newer than this binary supports (<old>)`
+(`migrate.go:3011-3012`), and `store.Open` returns that error
+(`internal/store/sqlite.go:67-69`). On a server host, `cloudfield update
+--version <older tag>` already refuses to install such a server
+(`checkServerSchema`, `cmd/aether/update.go:254-256`).
+
 ### Release 1: the team's rules reach every session and stay current
 
 | # | Title | What it changes | Lines | Depends on |
 | --- | --- | --- | --- | --- |
-| K1 | `feat(store): add a versioned knowledge store` | `knowledge_items`, `knowledge_versions`, `knowledge_fts`; the policy table; migration copying `memory` rows with their ids; citations left unresolved where the commit or file is missing; outcome notes kept as items out of default search; session deletion as requirement R3 states; stored reach on every item; member merge acting on knowledge items; store API and tests. First task: settle session deletion and purge against requirement R3 and its test | 1,500 | — |
-| K2 | `feat(server): write, approve and supersede rules and directives` | `knowledge.*` methods for rules, directives and today's notes, with their role checks and today's isolation gate on every write, signal and record from an isolated session; preference items returned only to their own member and the Assistant; directive expiry; session socket, MCP and SSH registration; `cloudfield knowledge` and `cloudfield-internal knowledge`; `memory.*` and `cloudfield memory` aliases keeping every current operation, with pin and unpin on `pinned_by` and Remove and `memory rm` invalidating in place of deleting; starts `docs/knowledge.md`, which [memory.md](../memory.md) points to | 1,350 | K1 |
-| K3 | `feat(server): keep session outcomes out of knowledge search` | Stops writing `outcome` notes (decision 3); migrated outcome notes kept by id, out of default search and packs except a pinned one's title; `knowledge search --sessions` over them and report summaries, as requirement R7 states. First task: settle report search eligibility and the K1-to-K3 cutover against requirement R7 and its test | 350 | K1 |
+| K1 | `feat(store): add a versioned knowledge store` | `knowledge_items`, `knowledge_versions`, `knowledge_fts`; the policy table; migration copying `memory` rows with their ids; citations left unresolved where the commit or file is missing; outcome notes kept as items out of default search; session deletion as requirement R3 states; stored reach on every item; member merge acting on knowledge items; store API and tests. The migration adds tables and drops nothing, and is proven on a copy of a real-sized database before ready (section 15). A server that goes back one nightly after it does not start, with `store: database schema version <new> is newer than this binary supports (<old>)` (`internal/store/migrate.go:3042-3044`); it starts again on the newer nightly, or on a copy of the database from before the migration. First task: settle session deletion and purge against requirement R3 and its test | 1,500 | — |
+| K2 | `feat(server): write, approve and supersede rules and directives` | `knowledge.*` methods for rules, directives and today's notes, with their role checks and today's isolation gate on every write, signal and record from an isolated session; preference items returned only to their own member and the Assistant; directive expiry; session socket, MCP and SSH registration, unlisted until Release 1 is switched on; `cloudfield knowledge` and `cloudfield-internal knowledge`, unlisted likewise, while the two memory MCP tools stay; `memory.*` and `cloudfield memory` aliases keeping every current operation, with pin and unpin on `pinned_by` and Remove and `memory rm` invalidating in place of deleting; starts `docs/knowledge.md`, which [memory.md](../memory.md) points to | 1,350 | K1 |
+| K3 | `feat(server): keep session outcomes out of knowledge search` | Stops writing `outcome` notes (decision 3) on a workspace whose switch selects the pack, which before U2b is only a proof's; migrated outcome notes kept by id, out of default search and packs except a pinned one's title; `knowledge search --sessions` over them and report summaries, as requirement R7 states. First task: settle report search eligibility and the K1-to-K3 cutover against requirement R7 and its test | 350 | K1 |
 | K4 | `feat(server): resolve the context a session gets` | Resolver v1, which writes nothing: scope, changed files from every repository's latest `run.diff`, uncapped, reach, state, expiry, path globs, budgets, overflow index, only `authority` trust in the authority block, migrated notes (recorded decisions), pinned notes and proposals as framed data in the reference block, tag defusing for every pack tag with a block defuser that keeps line breaks and tabs in bodies and `inline` for one-line fields, recent-session lines; `knowledge context --session` | 750 | K1 |
 | X1 | `feat(portable): export and import notes from the knowledge store` | The exporter and importer read and write knowledge items; the version-1 file unchanged in shape; the "you removed this" skip; items version 1 cannot hold left out and listed with the reason; a round-trip test before and after migration | 350 | K1 |
-| C1 | `feat(connector): read and write knowledge within connector scopes` | The `knowledge.*` methods in `connectorMethodScopes` (section 4: `read` and `write`; activation, supersede, invalidate, restore, rollback, standing and withdrawal left out, and a connector's rule, directive or standing decision written as a proposal for Review); ops in `internal/ops` for the connector and the Assistant's tiers; connector id on each version it writes; [connectors.md](../connectors.md) | 350 | K2 |
+| C1 | `feat(connector): read and write knowledge within connector scopes` | The `knowledge.*` methods in `connectorMethodScopes` (section 4: `read` and `write`; activation, supersede, invalidate, restore, rollback, standing and withdrawal left out, and a connector's rule, directive or standing decision written as a proposal for Review); ops in `internal/ops` for the connector and the Assistant's tiers; connector id on each version it writes; left out of the connector's tool list until Release 1 is switched on; [connectors.md](../connectors.md) | 350 | K2, U2a |
 | D1 | `feat(store): record context packs and deliveries` | `knowledge_packs` (one body per delivery, with the whole ordered overflow index), `knowledge_deliveries` with stage state and `full` or `indexed` per item. First task: settle delivery keys, retries and fences against requirement R1 and its test, which runs end to end once D4 lands | 350 | K1 |
-| D2 | `feat(scheduler): carry the context pack in session instructions` | The pack takes the brief's slot in `briefedInstructions`; `context.md`; delivery rows on launch and open, written by the delivering caller; a re-open whose build fails gets no pack; role card line; the per-workspace switch (decision 10), whose old brief reads pins from the knowledge store | 650 | D1, K4 |
-| D3 | `feat(coord): let agents fetch and acknowledge their context` | `coord.context`, `cloudfield-internal context`, `aether_context`; `skill` prints the authority and preferences blocks; the SessionStart fetch recorded as delivered, not acked; hook-status fields; overflow pages. First task: settle overflow paging against requirement R4 and its test | 500 | D2 |
-| D4 | `feat(scheduler): update running sessions when their context changes` | Triggers (activate, supersede, invalidate, expire, restore, and a `run.diff` of any of the run's repositories that changes which path-scoped items match, with an incomplete-diff flag for VM sessions), re-resolve, file rewrite (also when only the reference block changed), version-only notice coalesced only while undelivered, retries and restart repair as D1 settled them for requirement R1, catch-up at start, child propagation | 850 | D3, K2 |
+| D2 | `feat(scheduler): carry the context pack in session instructions` | The pack takes the brief's slot in `briefedInstructions`; `context.md`; delivery rows on launch and open, written by the delivering caller; a re-open whose build fails gets no pack; role card line; all of it only where the per-workspace switch (decision 10) selects the pack: the switch defaults to the old brief, which reads pins from the knowledge store, and is an unlisted setting until U2b | 650 | D1, K4 |
+| D3 | `feat(coord): let agents fetch and acknowledge their context` | `coord.context`, `cloudfield-internal context`, `aether_context`; `skill` prints the authority and preferences blocks; the SessionStart fetch recorded as delivered, not acked; hook-status fields; overflow pages. First task: settle overflow paging against requirement R4 and its test | 500 | D2, U1 |
+| D4 | `feat(scheduler): update running sessions when their context changes` | Triggers (activate, supersede, invalidate, expire, restore, and a `run.diff` of any of the run's repositories that changes which path-scoped items match, with an incomplete-diff flag for VM sessions), re-resolve, file rewrite (also when only the reference block changed), version-only notice coalesced only while undelivered, retries and restart repair as D1 settled them for requirement R1, catch-up at start, child propagation | 850 | D3, K2, U2a |
 | D5 | `fix(scheduler): give the context back after compaction and clear` | Claude SessionStart reprint; Enhanced re-arm on compaction, clear and every non-fresh open; Codex `/compact` steer | 300 | D3 |
-| D6 | `feat(scheduler): discard spares whose context changed` | Authority hash check at claim | 150 | D2 |
+| D6 | `feat(scheduler): discard spares whose context changed` | Authority hash check at claim | 150 | D2, U1 |
 | D7 | `feat(coord): remind sessions that have not read their context` | Report reminder line, one report refusal that one `coord.context` call clears, at the next report for a Background session, "not read after 2 turns"; the route by which a Background session learns of a mid-run change | 200 | D4 |
 | D8 | `feat(server): list sessions on an outdated context and send it again` | Per-session state including "launch text older, compaction not tracked", the outdated query, re-send with a permission check, CLI | 400 | D4 |
-| U1 | `feat(dashboard): show what each session was given` | Context section in Details: version, ack, items, why, source, held back, overflow; e2e spec and design review | 600 | D1, K4 |
-| U2 | `feat(dashboard): replace Memory with a Knowledge page for rules and notes` | Overview (Release 1 tiles), Rules, Sessions (the fleet view), Knowledge (today's notes with every current operation as visible buttons), Review for rule proposals and migrated pins; e2e spec and design review | 1,400 | K2, D8 |
+| U1 | `feat(dashboard): show what each session was given` | Context section in Details, only where the switch selects the pack: version, items, why, source, held back, overflow, and acknowledgements as D3 records them; e2e spec and design review; later delivery pull requests extend its spec | 600 | D2 |
+| U2a | `feat(dashboard): add the Rules tab of the Knowledge page` | The Knowledge page with only its Rules tab, reachable only where the switch selects the pack, Memory staying in the navigation: rules and directives in full, write, edit, withdraw, **Lift hold**, approve and reject proposals, and acknowledgement counts as D3 records them; e2e spec and design review; later delivery pull requests extend its spec | 600 | K2, D2 |
+| U2b | `feat(dashboard): replace Memory with the Knowledge page and switch Release 1 on` | Overview (Release 1 tiles), Sessions (the fleet view), Knowledge (today's notes with every current operation as visible buttons), Review for rule proposals and migrated pins; Knowledge replaces Memory in the navigation; lists the commands, MCP tools and connector methods; switches Release 1 on: the pack becomes every workspace's default and the switch is listed for admins, after Release 1's private-instance proof passes; e2e spec and design review | 800 | every other Release 1 pull request |
 
-**Release 1 total: about 10,050 lines in 16 pull requests.** Order: K1, then
-K2, K3, K4 and X1 in parallel, then C1 and D1 to D8, with U1 and U2
-last. In Release 1 a directive is information: delivered, versioned and
+**Release 1 total: about 10,050 lines in 17 pull requests.** Order: K1;
+then K2, K3, K4 and X1 in parallel; then D1 and D2; once K2 and D2 are
+merged, U1 (the Context section) and U2a (the Rules tab); then C1 and D3
+to D8, each proven through those screens; U2b last, which switches
+Release 1 on. In Release 1 a directive is information: delivered, versioned and
 acknowledged. The server's holds at action points come in Release 2 (E1).
 
 **What the owner can do after Release 1 that he cannot do now:**
@@ -2043,19 +2093,20 @@ acknowledged. The server's holds at action points come in Release 2 (E1).
 
 | # | Title | What it changes | Lines | Depends on |
 | --- | --- | --- | --- | --- |
-| K5 | `feat(server): make decisions standing, bound to their subject` | Decision fields with `subject` and `question_id`; the rule role for standing decisions; supersession only between authority decisions; review dates, with decisions due for review listed for the decider; lapse when a bound head changes and withdrawal while it cannot be checked, both re-resolve triggers for running sessions; the grant ∩ role check for delegates, which uses the server's authority grants once they ship (section 17); until then only people make decisions standing, and the release is whole without grants. First task: settle head observation for bound decisions against requirement R6 and its test | 800 | K2 |
+| K5 | `feat(server): make decisions standing, bound to their subject` | Decision fields with `subject` and `question_id`; the rule role for standing decisions; supersession only between authority decisions; review dates, with decisions due for review listed for the decider and a due-for-review line in the decider's push digest through a `knowledge` digest source (section 8.4); lapse when a bound head changes and withdrawal while it cannot be checked, both re-resolve triggers for running sessions; the grant ∩ role check for delegates, which uses the server's authority grants once they ship (section 17); until then only people make decisions standing, and the release is whole without grants. First task: settle head observation for bound decisions against requirement R6 and its test | 900 | K2 |
 | P4 | `feat(server): store a person's answer as a decision` | `run.answer` from the Needs you answer box; run-scoped decision; **Make standing** with its role check and review date | 450 | K5 |
 | P1 | `feat(server): keep a preference to its session unless made standing` | `member_preferences` columns, including a `version`; `knowledge prefer`; quote check; **Use in my sessions**; the `enabled` flag checked by the resolver for standing and run-scoped rows; refusal of authority preferences; preferences block rendered at read time, never stored in packs, with each line's `pref-` id, version and speaker or "standing"; speaker as the authenticated author of the matched message; run id in the uniqueness check; Assistant and export read standing rows only; handoff withdrawal of run preferences; preference triggers | 800 | D2 |
 | P2 | `feat(server): name every applied preference and list stale ones` | `knowledge_signals` with `knowledge.signal`, each kind only from its reporter (sessions and delegates `applied` only, on preferences and standing decisions; `confirmed` and counted `overruled` only from a person); `last_used_at` and `last_confirmed_at` derived from signals; only a person's **Just this time** click counts an overrule; `knowledge.stop` on standing and run-scoped preferences through `enabled`, and on standing decisions as withdrawal for the decider and admins or a per-person stop for anyone else; the Keep or Remove list (overruled twice, neither used nor confirmed for 30 days, condition false, decision due for review) on `knowledge.list(stale=true)` with **Keep** and **Remove**, an item staying listed until answered; applied refs on every delivery row; the `applied` instruction in the authority block; contradiction chip events. First task: settle signal keys and Keep or Remove membership against requirement R10 and its test | 500 | P1, K5 |
-| P5 | `feat(server): record applied refs and overrules on answered questions` | `applied_refs` on structured questions and on reply mail that answers for a person; a person's move of a question a delegate or a standing decision answered to `overruled` records an overrule on each ref. Needs `overruled` from `answered_by_standing`, agreed with the Assistant's plan and built in its questions store rule (#1805, section 17). **Waits on** the structured questions of the Assistant's plan | 150 | P2, questions |
+| P5 | `feat(server): record applied refs and overrules on answered questions` | `applied_refs` on structured questions and on reply mail that answers for a person; a person's move of a question a delegate or a standing decision answered to `overruled` records an overrule on each ref. Needs `overruled` from `answered_by_standing`, agreed with the Assistant's plan and built in its questions store rule (#1805, section 17). **Waits on** the structured questions of the Assistant's plan. Switches itself on after its private-instance proof passes | 150 | P2, questions |
 | P3 | `feat(cli): launch a session without my preferences` | `--no-preferences` and the dashboard toggle | 150 | P1 |
 | H1 | `feat(server): keep a handoff record that survives its session` | The shared `handoffs` table (section 17) with the source owner, launcher and repositories copied at write, its state on source-session deletion as requirement R8 states, server-filled view, open triggers, claim with its permission check and `--from-handoff`, release, close and expiry, delivery to the claimant as a data block outside the pack budgets, `handoff show`, connector scopes for the handoff methods. First task: settle handoff state on source-session deletion against requirement R8 and its test | 850 | K2, D2 |
 | E1 | `feat(server): refuse actions a directive holds` | `holds` on directives; checks in the launch path before a spare claim and `reserveLaunch`, at subsession start and again at dispatch of a queued child, at `run.pr.merge` and at `run.git.push`; held branches with directive id, version and expiry in every bare repository's config, kept equal to the active `push` holds as requirement R2 states, and the update hook's check ahead of its other cases; refusals naming the directive; the Rules tab note on merges outside Cloudfield (section 7.5). First task: settle push-hold installation, failure cleanup and lifting against requirement R2 and its test | 850 | K2 |
-| U3 | `feat(dashboard): show decisions, preferences and handoffs` | Decisions tab; the Keep or Remove list on Review, counted on the Overview, with **Keep** and **Remove**; **Stop applying this** beside every applied preference and, on sessions the person owns, every applied standing decision in the Context section, withdrawing for the decider and admins and stopping in the person's own sessions for anyone else; "changed since this was applied" on refs; rule override counts and the Sessions tab overrides column; Preferences tab as the one list, with **Settings → Memory** linking to it; suggestions; override chip in the Context section; Handoffs tab; holds and refusals on the Rules tab | 1,300 | K5, P2, H1, E1 |
+| U3 | `feat(dashboard): show decisions, preferences and handoffs` | Decisions tab; the Keep or Remove list on Review, counted on the Overview, with **Keep** and **Remove**; **Stop applying this** beside every applied preference and, on sessions the person owns, every applied standing decision in the Context section, withdrawing for the decider and admins and stopping in the person's own sessions for anyone else; "changed since this was applied" on refs; rule override counts and the Sessions tab overrides column; Preferences tab as the one list, with **Settings → Memory** linking to it; suggestions; override chip in the Context section; Handoffs tab; holds and refusals on the Rules tab; switches Release 2 on after its private-instance proof passes, listing the new tabs, commands, fields and holds | 1,300 | every other Release 2 pull request except P5 |
 | M1 | `refactor(memory): remove the team memory brief` | Deletes the per-workspace switch and the old brief code | 300 | D2 in use on every workspace |
 
-**Release 2 total: about 6,000 lines in 9 pull requests, plus P5 (about
-150 lines) when structured questions exist.** Release 2 is whole without
+**Release 2 total: about 6,100 lines in 9 pull requests, plus P5 (about
+150 lines) when structured questions exist.** U3 is last and switches
+Release 2 on. Release 2 is whole without
 P5: a person overrules a preference with **Just this time**, every applied
 preference and standing decision is named in the pack and on the Context
 section with **Stop applying this**, and a decision reaches the Keep or
@@ -2084,14 +2135,14 @@ switches model, without a GitHub issue as the carrier.
 | T5 | `feat(server): count corroboration only from independent members` | Confirm and dispute signals; the independence rule; agent confirms recorded, never promoting | 300 | T1, P2 |
 | T6 | `feat(server): expire unused agent knowledge` | Use signals from independent runs only; expiry at 30 and 90 days, and 90 days from write for `agent` items | 350 | T5 |
 | T7 | `feat(cli): roll back everything one session wrote` | Rollback and undo rows; `--tree`; admin-only for items others activated or confirmed; undo skips items changed since; run-scoped preferences deleted; trust and preference counts recomputed; replaces `memory rm --run` | 550 | T5 |
-| U4 | `feat(dashboard): review, staleness and trust on the Knowledge page` | Knowledge and Lessons tabs with trust, citation state and expiry; Review queue for disputes; downstream-effect panel | 900 | T2, T6 |
+| U4 | `feat(dashboard): review, staleness and trust on the Knowledge page` | Knowledge and Lessons tabs with trust, citation state and expiry; Review queue for disputes; downstream-effect panel; switches Release 3 on after its private-instance proof passes, listing the new tabs, commands and fields | 900 | every other Release 3 pull request except T8 and T9 |
 | M2 | `refactor(store): drop the team memory table and the memory aliases` | After every note resolves by its id in the knowledge store | 250 | Release 2 |
-| T8 | `feat(server): answer an ask from a standing decision` | Topic and question-hash match on structured questions, limited to the same current subject, an answer among the ask's options, and never an `in_person` ask; the receipt field; the question's `applied_refs` and an `applied` signal on the decision; `--ask-anyway`. **Waits on** the structured questions of the Assistant's plan, and for overrules of its answers on `overruled` from `answered_by_standing` there (section 17). First task: settle the ask match against requirement R9 and its test | 400 | P4, P5, questions |
-| T9 | `feat(server): cite verification records in knowledge` | Citations to verification records; demotion when a record is invalidated. **Waits on** the verification records of the Assistant's plan | 200 | T4, verification records |
+| T8 | `feat(server): answer an ask from a standing decision` | Topic and question-hash match on structured questions, limited to the same current subject, an answer among the ask's options, and never an `in_person` ask; the receipt field; the question's `applied_refs` and an `applied` signal on the decision; `--ask-anyway`. **Waits on** the structured questions of the Assistant's plan, and for overrules of its answers on `overruled` from `answered_by_standing` there (section 17). First task: settle the ask match against requirement R9 and its test. Switches itself on after its private-instance proof passes | 400 | P4, P5, questions |
+| T9 | `feat(server): cite verification records in knowledge` | Citations to verification records; demotion when a record is invalidated. **Waits on** the verification records of the Assistant's plan. Switches itself on after its private-instance proof passes | 200 | T4, verification records |
 
 **Release 3 total: about 4,200 lines in 9 pull requests, plus T8 and T9
-(about 600 lines) when their primitives exist.** Release 3 is whole without
-T8 and T9: asks reach the person as today, and promotion uses merged pull
+(about 600 lines) when their primitives exist.** U4 is last and switches
+Release 3 on. Release 3 is whole without T8 and T9: asks reach the person as today, and promotion uses merged pull
 request heads plus passing check runs (section 8.1).
 
 After Release 3 agents learn from each other's sessions without a person
@@ -2117,12 +2168,12 @@ short design first. Each ships whole, with its own acceptance lines
 
 | Release | Lines | Pull requests |
 | --- | --- | --- |
-| 1 | about 10,050 | 16 |
-| 2 | about 6,000, plus about 150 waiting on the Assistant's plan | 9, plus 1 |
+| 1 | about 10,050 | 17 |
+| 2 | about 6,100, plus about 150 waiting on the Assistant's plan | 9, plus 1 |
 | 3 | about 4,200, plus about 600 waiting on the Assistant's plan | 9, plus 2 |
 | 4 | about 3,100 and up | 3 and up |
 
-Releases 1 to 3 come to about 21,000 lines, the 750 waiting lines
+Releases 1 to 3 come to about 21,100 lines, the 750 waiting lines
 included, about two and a half times the original team memory change. The member-wide live-session cap is not in
 these numbers: it is specified and built in the Assistant's plan
 (section 17).
@@ -2155,8 +2206,10 @@ Each release is done when:
   (`.agents/skills/verify-cloudfield`), with an end-to-end spec or a
   recorded transcript;
 - it works end to end with no Assistant running, migration is proven on a
-  copy of a real-sized database, and export and import are proven by a
-  round trip;
+  copy of a real-sized database before the migrating pull request is marked
+  ready, and export and import are proven by a round trip;
+- until its last pull request switches it on, after that proof, a nightly
+  shows exactly the product before the release (section 14);
 - its guides are updated in the same pull requests;
 - every pull request passed the merge gate in CLAUDE.md: fresh-context
   review rounds until one finds nothing real, and where it changes
@@ -2759,9 +2812,9 @@ changing a pick changes only the part named.
 | 5 | Size of the always-delivered authority block | (a) 8 KiB, with overflow as index lines and a dashboard warning; (b) 3 KiB, as today's whole brief; (c) unlimited | (a) | The team's working rules were 6 KB. Overflow is visible, never silent |
 | 6 | Do a member's private preferences reach their sessions | (a) only with each preference's **Use in my sessions** switch on: off for existing preferences, on for those said in a session; (b) all of them, always; (c) never | (a) | Session content is visible to teammates who can view the session |
 | 7 | Scope of Release 1 | (a) rules and directives (information only), delivered in full at launch and to running sessions, with versions, acknowledgements, the outdated list, the Context section, a Knowledge page with Rules, Sessions and today's notes (migrated, every current operation kept), `memory.*` aliases, export and import version 1 unchanged, and connector access; standing decisions, preferences, handoffs and holds in Release 2; (b) also standing decisions; (c) everything in one release | (a) | It is the smallest release that fixes a real pain (rules not travelling, crossed hold and go) and is whole on its own. Standing decisions need subject binding to be safe, and preferences need the delivery records Release 1 builds |
-| 8 | A server cap on one member's live sessions, subsessions included | (a) yes: a server setting that a super admin can override per member. Proposed default: 16, twice the per-parent default of 8. This is a design choice to be checked against capacity refusals in the first week, not a measured number; (b) no cap, admission gate only | (a) | The admission gate checks memory, not CPU, and the per-parent cap of 8 multiplied across about twenty leads. The cap is a server limit, so it is specified and built in the Assistant's plan (section 17), which has the same pick; this plan has no pull request for it |
+| 8 | A server cap on one member's live sessions, subsessions included | (a) yes, the Assistant plan's pick: off after an upgrade, an admin sets it, and Settings suggests a value, at most 16 (twice the per-parent default of 8); the suggestion never switches itself on; (b) no cap, admission gate only | (a) | The admission gate checks memory, not CPU, and one member runs about twenty leads with subsessions on one server, each lead allowed 8. Off after an upgrade leaves nobody worse off than today. The cap is a server limit, so it is specified and built in the Assistant's plan (section 17); this plan has no pull request for it |
 | 9 | Command names | (a) `cloudfield knowledge`, with `cloudfield memory` as an alias until Release 3; (b) keep `memory` | (a) | Six types are more than memory. The alias keeps scripts working for two releases |
-| 10 | Shadow switch per workspace in Release 1 (old brief or new pack) | (a) yes, deleted in Release 2; (b) no | (a) | Lets the owner compare both on one workspace before turning the pack on for every workspace |
+| 10 | Shadow switch per workspace in Release 1 (old brief or new pack) | (a) yes: it defaults to the old brief and is unlisted until the last pull request of Release 1 (U2b) turns the pack on everywhere; then an admin can move a workspace back to compare; deleted in Release 2 (M1); (b) no | (a) | Nightlies reach real servers within the hour, so every Release 1 pull request before U2b must leave a nightly showing exactly today's product (section 14). The switch keeps it so, and afterwards lets the owner compare both on one workspace |
 | 11 | How long a standing decision with no typed condition or expiry answers asks | (a) 30 days, then it leaves packs and appears on the decider's Keep or Remove list, where **Keep** renews it, and once T8 ships the next matching ask also goes to the decider; (b) 90 days; (c) until withdrawn | (a) | A standing decision absorbs the asks that would remind the person it exists, so it must come back to them. 30 days is a design choice, not a measured number; one click renews. It matches the 30-day rule for preferences and standing decisions (section 8.3): a decision whose typed condition or expiry replaces the review date still goes on the list after 30 days with neither use nor confirmation, though it stays delivered until the decider answers |
 
 ## 19. What this plan leaves out
