@@ -76,7 +76,7 @@ func TestAClaimedSparesAgentHearsWhatAColdLaunchsDoes(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if opened := agent.count(acp.AgentMethodSessionNew); opened != 1 {
+	if opened := agent.conversations(); opened != 1 {
 		t.Fatalf("the claimed spare's agent was told of %d conversations, want one", opened)
 	}
 	if want, got := e.sandboxEnv(t, cold.ID, coldIs), e.sandboxEnv(t, spare, spareIs); !maps.Equal(got, want) {
