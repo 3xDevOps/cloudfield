@@ -859,7 +859,11 @@ A Claude Code login added with `cloudfield agent login claude --as <name>`
 
 Signing a login in again moves its old `anthropic/` beside it, into
 `<login-id>.replaced/`, until no session or kept container is on the login
-([security.md](security.md#several-logins)).
+([security.md](security.md#several-logins)). On a server that runs sessions
+as VMs (`session-runtime vm`), it moves the new sign-in, with these files,
+to `<login-id>.gen-<sign-in-id>/` beside the login, and `<login-id>.current`
+holds the sign-in id that names it; the old directory stays until no session
+or kept VM is on the login.
 
 While the sign-in runs, its scratch copy of Claude Code's configuration is
 kept there and the server records its terminal in a transcript; both are
@@ -898,7 +902,10 @@ on it, and a session on the login can learn whose it is
 ([security.md](security.md#several-logins)). `cloudfield agent logins remove
 <login>` deletes its files and its row, removing a member deletes theirs, and
 merging a member moves theirs to the survivor
-([teams.md](teams.md#link-or-merge-sign-ins)). When a member removal or a
+([teams.md](teams.md#link-or-merge-sign-ins)), except a login signed in
+again on a server that runs sessions as VMs, whose files stay with the
+absorbed member until the survivor removes it; if the survivor is removed
+instead, the next server start deletes them. When a member removal or a
 merge fails to delete or move the files, it still succeeds: the server logs a
 warning, and the next server start deletes or moves them.
 None of these signs the login out at Anthropic.

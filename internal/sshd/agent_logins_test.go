@@ -275,8 +275,6 @@ type fakeLoginSignIns struct {
 	reconcileErr error
 	// addedRefused is what AddedLoginsRefusal answers.
 	addedRefused string
-	// replaceRefused is what LoginReplaceRefusal answers.
-	replaceRefused string
 	// steps records the logins' lock taken and released, and each volume
 	// removed.
 	steps []string
@@ -307,10 +305,6 @@ func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol
 
 func (f *fakeLoginSignIns) AddedLoginsRefusal(context.Context, domain.MemberID, string) string {
 	return f.addedRefused
-}
-
-func (f *fakeLoginSignIns) LoginReplaceRefusal(context.Context, domain.MemberID, string) string {
-	return f.replaceRefused
 }
 
 func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.MemberID) error {
