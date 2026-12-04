@@ -45,7 +45,7 @@ export function SleepCallout({ run }: { run: RunRecord }) {
   const at = <time dateTime={since}>{clockTime(since, now)}</time>
   const kept = ' Its processes, terminals, files and conversation come back where they were; connections to outside the session may not.'
   const about = (inMemory
-    ? 'Cloudfield kept the idle session in memory, where it wakes at once, and will save it to disk if it stays asleep or the server needs the memory.' + kept
+    ? 'Cloudfield kept the idle session in memory, so it wakes at once. If it sleeps much longer or the server needs the memory, Cloudfield saves it to disk.' + kept
     : saved
       ? 'Cloudfield saved the idle session to disk.' + kept
       : 'Cloudfield stopped the idle container. The conversation, files and checkout are kept; running processes are not.')

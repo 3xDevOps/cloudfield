@@ -1141,7 +1141,7 @@ The
 [capacity counters](failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
 no longer write rows with the `op` `paused`; stored ones stay for their 90
 days. Timeline rows of past sleeps that only paused a VM now read
-`Fell asleep: saved to disk with every process`.
+`Asleep: saved to disk with every process`.
 
 `cloudfield server update --when idle` waits until no session is working, no terminal
 is attached and no SSH connection into a session is open; `--cancel` clears that

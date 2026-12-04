@@ -64,7 +64,7 @@ describe('SleepCallout', () => {
     const row = screen.getByRole('button', { name: /Asleep since/ })
     expect(row.textContent).not.toContain('processes stopped')
     fireEvent.click(row)
-    expect(screen.getByText(/Cloudfield kept the idle session in memory.*press Wake to wake it/).hidden).toBe(false)
+    expect(screen.getByText(/Cloudfield kept the idle session in memory, so it wakes at once\. If it sleeps much longer .*press Wake to wake it/).hidden).toBe(false)
     expect(screen.queryByText(/saved the idle session to disk/)).toBeNull()
   })
 
