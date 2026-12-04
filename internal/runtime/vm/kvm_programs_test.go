@@ -175,6 +175,9 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 	}
 
 	install("v2")
+	// The guest trusts a name of the file service for a second.
+	vmRun(t, e, key, `for i in $(seq 50); do [ "$(`+bin+`/agent)" = v2 ] && break; sleep 0.1; done`)
+	runs("home v2")
 	restart()
 	runs("home v2")
 	e.builds.Wait()
