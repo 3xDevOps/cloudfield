@@ -137,9 +137,9 @@ func (s *Server) agentLoginWire(l domain.AgentLogin) protocol.AgentLogin {
 		identity, err = s.cfg.Logins.Identity(l.MemberID, l.Agent, l.ID)
 		if err == nil {
 			problem, err = scheduler.AddedLoginProblem(s.cfg.Logins, domain.Account{Member: l.MemberID, Login: l.ID}, l.Agent)
-			if err != nil {
-				problem = err.Error()
-			}
+		}
+		if err != nil {
+			problem = err.Error()
 		}
 	case !l.ID.Added() && s.cfg.Homes != nil:
 		identity, err = s.cfg.Homes.DefaultIdentity(l.MemberID, l.Agent)

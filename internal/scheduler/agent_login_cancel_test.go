@@ -134,7 +134,8 @@ func TestCancellingAFinishedSignInKeepsItsLogin(t *testing.T) {
 }
 
 // A sign-in whose transcript cannot be removed adds nothing and keeps its
-// directory, through which the next reconcile removes the transcript.
+// directory, through which a later reconcile removes the transcript; a
+// reconcile that fails to remove it too keeps the directory.
 func TestASignInWhoseTranscriptStaysAddsNothing(t *testing.T) {
 	e := newSignInEnv(t)
 	var dir string
@@ -154,6 +155,12 @@ func TestASignInWhoseTranscriptStaysAddsNothing(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(dir); statErr != nil {
 		t.Fatalf("the directory of a sign-in whose transcript stays: %v; want it kept", statErr)
+	}
+	if err := e.sched.ReconcileLogins(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "test: transcript unavailable") {
+		t.Fatalf("reconcile while the transcript stays = %v; want its failure", err)
+	}
+	if _, statErr := os.Lstat(dir); statErr != nil {
+		t.Fatalf("the directory after a reconcile that kept the transcript: %v; want it kept", statErr)
 	}
 	e.pty.mu.Lock()
 	e.pty.removeTranscriptErr = nil

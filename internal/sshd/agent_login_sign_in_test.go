@@ -199,6 +199,34 @@ func TestAgentLoginListShowsALoginItCannotRead(t *testing.T) {
 	if !strings.Contains(out.Logins[1].Problem, "credentials.json is not valid JSON") || strings.Contains(raw, "test-refresh") {
 		t.Fatalf("list = %s; want torn's problem naming its unreadable file and no credential", raw)
 	}
+
+	e.seed(t, e.member.ID, "lgn-bent000000", "bent", "ada@bent.example.test")
+	bent, err := e.logins.Path(e.member.ID, "claude", "lgn-bent000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bent, "identity.json"), []byte(`{"kind":"subscription","email":"ada@bent`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.seed(t, e.member.ID, "lgn-gone000000", "gone", "ada@gone.example.test")
+	gone, err := e.logins.Path(e.member.ID, "claude", "lgn-gone000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	out, raw = e.list(t, e.member.ID)
+	problems := map[string]string{}
+	for _, l := range out.Logins {
+		problems[l.ID] = l.Problem
+	}
+	if !strings.Contains(problems["lgn-bent000000"], "identity.json is not valid JSON") || strings.Contains(raw, "ada@bent") {
+		t.Fatalf("list = %s; want bent's problem naming identity.json and none of its content", raw)
+	}
+	if !strings.Contains(problems["lgn-gone000000"], "lgn-gone000000") || strings.Contains(raw, "test-refresh") {
+		t.Fatalf("list = %s; want gone's problem naming its missing directory and no credential", raw)
+	}
 }
 
 // A login added, renamed and removed is audited by its id once each, the
