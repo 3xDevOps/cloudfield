@@ -226,7 +226,11 @@ func (f *frames) read(ctx context.Context, timeout time.Duration) (edgeproto.Mes
 		}
 		if f.key != nil {
 			if !edgeproto.IsSignedFrame(data) {
-				return nil, badFrame{f.next, errors.New("the edge sent it unsigned")}
+				reason := errors.New("the edge sent it unsigned")
+				if _, derr := edgeproto.DecodeControl(data); derr != nil && !errors.Is(derr, edgeproto.ErrUnknownMessage) {
+					reason = derr
+				}
+				return nil, badFrame{f.next, reason}
 			}
 			if data, err = edgeproto.VerifyFrame(f.key, f.serverID, f.origin, f.nonce, f.protocol, f.next, data); err != nil {
 				return nil, badFrame{f.next, err}

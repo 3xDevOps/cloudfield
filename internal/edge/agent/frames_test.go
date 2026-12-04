@@ -122,6 +122,9 @@ func TestPlainReadyAfterSignedOnesIsRefused(t *testing.T) {
 	signedNotices(plain, plain.priv, nil)
 	plain.afterReady = []edgeproto.Message{edgeproto.Unenroll{}}
 	a := serverWith(t, plain.srv.URL, dir, sshd, hostKey)
+	// A retry would leave a second refused connection queued for the
+	// enrollment after edge trust.
+	a.minBackoff, a.maxBackoff = time.Hour, 2*time.Hour
 	stop, _ := run(t, a)
 	st := waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, unsignedFramesRefusal) })
 	want := "the edge at " + plain.origin + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(signed.pub) + " " + unsignedFramesRefusal
@@ -208,28 +211,31 @@ func TestSignedReadyThatDoesNotVerifyIsRefused(t *testing.T) {
 func TestLaterMessageThatIsNotTheNextSignedOneClosesTheConnection(t *testing.T) {
 	other := newEdgeKey(t)
 	for _, tc := range []struct {
-		name string
-		seq  uint64
-		send func(t *testing.T, ec *edgeControl, unenroll []byte)
+		name   string
+		seq    uint64
+		send   func(t *testing.T, ec *edgeControl, unenroll []byte)
+		reason string
 	}{
-		{"plain", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) { ec.write(unenroll) }},
+		{"plain", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) { ec.write(unenroll) }, "the edge sent it unsigned"},
+		{"not JSON", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) { ec.write(unenroll[:len(unenroll)-1]) },
+			"edgeproto: decode control message: unexpected end of JSON input"},
 		{"altered", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) {
 			ping := []byte(`{"type":"ping"}`)
 			env := string(signedAt(t, *ec.signer, ec.seq, ping))
 			b64 := base64.StdEncoding.EncodeToString
 			ec.write([]byte(strings.Replace(env, b64(ping), b64(unenroll), 1)))
-		}},
+		}, "edgeproto: the frame is not signed by the edge key for this server, address, nonce and protocol"},
 		{"another key", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) {
 			f := *ec.signer
 			f.key = other
 			ec.write(signedAt(t, f, ec.seq, unenroll))
-		}},
+		}, "edgeproto: the frame is not signed by the edge key for this server, address, nonce and protocol"},
 		{"sent again", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) {
 			ec.write(signedAt(t, *ec.signer, ec.seq-1, []byte(`{"type":"ping"}`)))
-		}},
+		}, "edgeproto: signed frame 1, want 2"},
 		{"a skipped number", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) {
 			ec.write(signedAt(t, *ec.signer, ec.seq+1, unenroll))
-		}},
+		}, "edgeproto: signed frame 3, want 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edge := signingEdge(t, newEdgeKey(t))
@@ -251,7 +257,7 @@ func TestLaterMessageThatIsNotTheNextSignedOneClosesTheConnection(t *testing.T) 
 			tc.send(t, ec, unenroll)
 			state := OpenState(dir)
 			st := waitStatus(t, state, func(st Status) bool { return !st.Connected && st.Error != "" })
-			want := "closed the control connection: frame " + strconv.FormatUint(tc.seq, 10) + ": "
+			want := "closed the control connection: frame " + strconv.FormatUint(tc.seq, 10) + ": " + tc.reason
 			if !strings.HasPrefix(st.Error, want) {
 				t.Fatalf("status error = %q, want it to start %q", st.Error, want)
 			}

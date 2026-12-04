@@ -462,7 +462,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 		if strings.TrimSpace(answer) != "yes" {
 			return errors.New("unchanged; the server still refuses connections from this edge without the proof")
 		}
-		if err = state.Trust(key, pinned, since, serr); err != nil {
+		if err = state.Trust(key, pinned, since, frames, serr); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintln(w, "accepted; the server takes connections from this edge without the proof until the next one with it")
@@ -488,7 +488,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	if strings.TrimSpace(answer) != "yes" {
 		return errors.New("not pinned; the edge key is unchanged")
 	}
-	if err = state.Trust(key, pinned, since, serr); err != nil {
+	if err = state.Trust(key, pinned, since, frames, serr); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "pinned %s; the server uses it when it next reconnects\n", offered)
