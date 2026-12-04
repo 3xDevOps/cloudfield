@@ -278,11 +278,11 @@ What follows from an agent that started before the launch:
   ([vm-guest.md](vm-guest.md#kernel-command-line)).
 
 On a bare-metal test host with a scripted agent, a launch that claimed a
-spare returned in 41 to 64 ms, of which resuming the VM took 9 to 11 ms,
-after the spare had waited 0 s, 30 s and 3 minutes. The same launch with no
-spare returned in 659 and 798 ms, and its agent took the first message 0.4
-to 0.6 s after that. Bringing a checkout one commit ahead took 108 and
-114 ms.
+spare returned in 36 to 88 ms, of which running the VM again took 2 to
+8 ms, after the spare had waited 0 s, 30 s and 3 minutes. The same launch
+with no spare returned in 592 to 612 ms, and its agent took the first
+message 0.17 to 0.19 s after that. Bringing a checkout one commit ahead
+took 77 to 99 ms.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
