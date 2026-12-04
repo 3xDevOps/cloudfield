@@ -826,7 +826,9 @@ or rewrite the file from these flags alone by adding --force
 
 ### Server options
 
-Options live in `/etc/aether/server.conf`. Updates never rewrite it, and a
+Options live in `/etc/aether/server.conf`; where
+`/etc/cloudfield/server.conf` exists, `serve`, `config` and the edge
+commands read that one instead. Updates never rewrite it, and a
 rerun of `setup` keeps it unless you pass `--force`, and a rerun of `install`
 that names a different value fails as shown above.
 `cloudfield-server config show` prints each option's value and source, and
@@ -1095,7 +1097,7 @@ optional writes must
 ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)):
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and <n> bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. Nothing was replaced or stopped. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 The disk cleanup that runs when space is low stops at that same line, so it
@@ -1132,7 +1134,7 @@ has yet to write. A copy that no longer fits is not made, and the previous
 server is started again:
 
 ```
-v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/aether.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
+v0.8.7-beta.13 migrates the database, and its copy for a rollback (/var/lib/aether/server-update/cloudfield.db.pre-update) does not fit: Cloudfield data filesystem has <n> free bytes and 0 bytes booked by writes under way; the database copy an update rolls back to needs <n> bytes above the <n> kept free (the <n> reserve, <n> for saving session VM memory, 4294967296 that keeps disk cleanup from starting): <n> bytes short. The room was taken after the first check, and no copy was made. Free at least <n> bytes there, by deleting sessions you no longer need (cloudfield delete <session-id>) or with Free retained sandboxes in the dashboard, then update again
 ```
 
 `sudo cloudfield-server update` prints each step as it runs, with how long it
@@ -1145,7 +1147,7 @@ aether-server v0.8.7-beta.12 -> v0.8.7-beta.13
 https://github.com/3xDevOps/cloudfield/releases/tag/v0.8.7-beta.13
 checking and downloading the release ... done in 4.12s
 stopping aether-server; sessions keep running ... done in 2.31s
-copying the 9.1 GB database to /var/lib/aether/server-update/aether.db.pre-update so a failed start can roll back ... done in 21.43s
+copying the 9.1 GB database to /var/lib/aether/server-update/cloudfield.db.pre-update so a failed start can roll back ... done in 21.43s
 starting aether-server ... done in 120ms
 waiting for aether-server v0.8.7-beta.13 to reconnect its sessions and finish starting; sudo journalctl -u aether-server -f shows each session
 aether-server  v0.8.7-beta.12 -> v0.8.7-beta.13  restarted in 1m12s (pid 1234 -> 5678)
@@ -1247,15 +1249,17 @@ and restart the server yourself.
 
 After a rollback, `sudo journalctl -u aether-server -n 50` shows why. If the
 new binary cannot start far enough to roll back, restore the old one by hand,
-running the two database lines only if
-`/var/lib/aether/server-update/aether.db.pre-update` exists:
+running the two database lines only if the update left a copy of the
+database: `/var/lib/aether/server-update/cloudfield.db.pre-update`, or
+`aether.db.pre-update` from an update that a release before
+`cloudfield.db.pre-update` ran (use that name in the last `mv`):
 
 ```sh
 sudo systemctl stop aether-server
 sudo mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 sudo mv /usr/local/bin/aether.prev /usr/local/bin/aether
 sudo rm -f /var/lib/aether/aether.db-wal /var/lib/aether/aether.db-shm
-sudo mv /var/lib/aether/server-update/aether.db.pre-update /var/lib/aether/aether.db
+sudo mv /var/lib/aether/server-update/cloudfield.db.pre-update /var/lib/aether/aether.db
 sudo systemctl start aether-server
 ```
 
@@ -1809,6 +1813,18 @@ What you leave out is recreated on start, with these effects:
   sessions and sockets of the old host. `home-caches/` and `scratch/` are
   rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
   adding `--gpu` if you installed it that way.
+
+A server refuses to start, naming the paths and what to check, where the
+start would make a new database and host key while the data is elsewhere:
+`data-dir` is `/var/lib/aether` or `/var/lib/cloudfield` and has no
+database while the other one has; `/var/lib/aether` is a link and the
+directory it leads to has no database or no `ssh/host_ed25519_key` (a data
+disk that is not mounted); or the host key is missing while
+`/var/lib/cloudfield.before-restore/ssh/` or
+`/var/lib/cloudfield/.before-restore/ssh/`, set aside before a restore,
+holds one (the error prints the line that copies it back). The database is
+whichever of `cloudfield.db` and `aether.db` is the file, through a link
+or not.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys

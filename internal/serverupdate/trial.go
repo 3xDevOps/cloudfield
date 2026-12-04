@@ -77,8 +77,11 @@ type swapRecord struct {
 }
 
 func recordPath(dir string) string   { return filepath.Join(dir, "swap.json") }
-func snapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
+func snapshotPath(dir string) string { return filepath.Join(dir, "cloudfield.db.pre-update") }
 func prevPath(path string) string    { return path + ".prev" }
+
+// oldSnapshotPath is the snapshot of releases before cloudfield.db.pre-update.
+func oldSnapshotPath(dir string) string { return filepath.Join(dir, "aether.db.pre-update") }
 
 func loadRecord(dir string) (*swapRecord, error) {
 	data, err := os.ReadFile(recordPath(dir))

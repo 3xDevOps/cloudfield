@@ -24,6 +24,8 @@ const (
 	systemdClientEnv   = "CLOUDFIELD_SYSTEMD_CLIENT"
 	systemdPreviousEnv = "CLOUDFIELD_SYSTEMD_PREVIOUS"
 	systemdVersionsEnv = "CLOUDFIELD_SYSTEMD_VERSIONS"
+	systemdTreeEnv     = "CLOUDFIELD_SYSTEMD_TREE"
+	systemdBaseEnv     = "CLOUDFIELD_SYSTEMD_BASE"
 )
 
 type systemdRelease struct {
@@ -56,7 +58,7 @@ var systemdMaskedUnits = []string{
 var systemdHostDockerfile = `ARG BASE
 FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus docker.io git openssh-client sqlite3 procps ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus docker.io git openssh-client sqlite3 procps ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /etc/docker && printf '{"storage-driver":"vfs"}\n' > /etc/docker/daemon.json
 RUN systemctl mask ` + strings.Join(systemdMaskedUnits, " ") + `
 RUN printf '#!/bin/sh -e\nmount -o bind /proc/sys /proc/sys\nmount -o remount,bind,ro /proc/sys\nmount -o bind /proc/sys/net /proc/sys/net\nmount -o remount,bind,rw /proc/sys/net\nexec /sbin/init\n' > /usr/local/sbin/harness-init && chmod 755 /usr/local/sbin/harness-init
@@ -73,7 +75,7 @@ const (
 )
 
 type systemdBinaries struct {
-	server, client, previous string
+	server, client, previous, tree, base string
 }
 
 type systemdHost struct {

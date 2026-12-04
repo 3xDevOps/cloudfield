@@ -17,8 +17,23 @@ import (
 	"strings"
 )
 
-// DefaultConfigPath is the system config file read by `aether-server serve`.
+// DefaultConfigPath is the system config file every release before
+// /etc/cloudfield reads, and the one the unit names.
 const DefaultConfigPath = "/etc/aether/server.conf"
+
+// NewConfigPath is the system config file under Cloudfield's name.
+const NewConfigPath = "/etc/cloudfield/server.conf"
+
+// ConfigFile is the system config file to read: NewConfigPath when it
+// exists, else DefaultConfigPath.
+func ConfigFile() string { return configFile(NewConfigPath, DefaultConfigPath) }
+
+func configFile(newPath, oldPath string) string {
+	if _, err := os.Stat(newPath); err == nil {
+		return newPath
+	}
+	return oldPath
+}
 
 // Parse reads a config body: "key = value" lines, "#" comments, blank lines
 // ignored. Keys are exactly the `serve` flag names without their dashes.

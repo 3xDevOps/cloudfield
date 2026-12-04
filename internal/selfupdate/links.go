@@ -47,7 +47,12 @@ func Link(dir string) error {
 			bin, link = bin+".exe", link+".cmd"
 		}
 		if _, err := os.Stat(filepath.Join(dir, bin)); err != nil {
-			continue
+			// On a host moved to the Cloudfield names the real file has
+			// the second name, and the first is the link.
+			if runtime.GOOS == "windows" || !regularFile(filepath.Join(dir, link)) {
+				continue
+			}
+			bin, link = link, bin
 		}
 		var err error
 		if runtime.GOOS == "windows" {
@@ -107,6 +112,11 @@ func Symlink(dir, target, name string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%s: %w", path, ErrNameTaken)
+}
+
+func regularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func linksTo(path, target string) bool {

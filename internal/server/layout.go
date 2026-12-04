@@ -1,0 +1,92 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// The data directory's two names: Cloudfield's, and the one every release
+// before it creates.
+const (
+	newDataDir = "/var/lib/cloudfield"
+	oldDataDir = DefaultDataDir
+)
+
+// CheckDataDir refuses a start on dataDir that would make a new database
+// or host key while the server's data is elsewhere under the data
+// directory's other name, or behind a /var/lib/aether link that leads to
+// none: every member's client would see a host key change. A data
+// directory under any other path is not checked.
+func CheckDataDir(dataDir string) error { return checkDataDir("/", dataDir) }
+
+// checkDataDir is CheckDataDir with the two names under root.
+func checkDataDir(root, dataDir string) error {
+	oldDir, newDir := filepath.Join(root, oldDataDir), filepath.Join(root, newDataDir)
+	dataDir = filepath.Clean(dataDir)
+	var other string
+	switch dataDir {
+	case oldDir:
+		other = newDir
+	case newDir:
+		other = oldDir
+	default:
+		return nil
+	}
+	db := StorePath(dataDir)
+	_, hasDB := databaseFile(db)
+	if _, err := os.Stat(HostKeyPath(dataDir)); errors.Is(err, os.ErrNotExist) {
+		for _, aside := range []struct{ dir, copyBack string }{
+			{newDir + ".before-restore", copyBackWhole},
+			{filepath.Join(newDir, ".before-restore"), copyBackMount},
+		} {
+			if _, err := os.Stat(HostKeyPath(aside.dir)); err == nil {
+				return fmt.Errorf("refusing to start: %s does not exist, and %s holds the host key set aside before a restore; "+
+					"a start would make a new one. Copy back what the backup lacks: %s", HostKeyPath(dataDir), HostKeyPath(aside.dir), aside.copyBack)
+			}
+		}
+	}
+	if info, err := os.Lstat(oldDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, _ := os.Readlink(oldDir)
+		if !hasDB {
+			return fmt.Errorf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new database and host key. "+
+				"Check that the data disk is mounted: findmnt %s", oldDir, target, db, newDataDir)
+		}
+		if _, err := os.Stat(HostKeyPath(dataDir)); errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("refusing to start: %s is a link to %s, and %s does not exist; a start would make a new host key. "+
+				"Check that the data disk is mounted: findmnt %s", oldDir, target, HostKeyPath(dataDir), newDataDir)
+		}
+		return nil
+	}
+	if hasDB || sameDir(dataDir, other) {
+		return nil
+	}
+	if found, ok := databaseFile(StorePath(other)); ok {
+		return fmt.Errorf("refusing to start: data-dir %s has no database, and %s holds %s (modified %s); "+
+			"a start would make a new database and host key", dataDir, other, found, modified(found))
+	}
+	return nil
+}
+
+// The copy-back lines of the two restore steps, for the data directory set
+// aside whole and for its contents set aside inside a mount point.
+const (
+	copyBackWhole = `sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done'`
+	copyBackMount = `sudo sh -c 'for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ] && [ ! -e /var/lib/cloudfield/$d ]; then cp -a /var/lib/cloudfield/.before-restore/$d /var/lib/cloudfield/; fi; done'`
+)
+
+func sameDir(a, b string) bool {
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
+}
+
+func modified(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "unknown"
+	}
+	return info.ModTime().UTC().Format(time.RFC3339)
+}

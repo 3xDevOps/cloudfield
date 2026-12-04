@@ -3105,6 +3105,13 @@ CREATE INDEX idx_questions_open ON questions(workspace_id, owner_member_id) WHER
 CREATE INDEX idx_questions_due ON questions(deadline) WHERE state = 'open' AND deadline IS NOT NULL;
 CREATE INDEX idx_questions_run ON questions(run_id, state);
 `,
+	`
+-- No table changes. A server from this version reads the host's
+-- cloudfield names (data directory, database, config, unit, slice, omp
+-- user); one from before refuses this database, so it never starts on a
+-- host moved to them.
+SELECT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

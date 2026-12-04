@@ -27,8 +27,25 @@ var OMPBroker = Pinned{
 }
 
 // OMPBrokerUser is the system user omp's auth brokers run as: no login, no
-// home and no group but its own.
-const OMPBrokerUser = "aether-omp"
+// home and no group but its own. NewOMPBrokerUser is its name on a host
+// moved to the Cloudfield names.
+const (
+	OMPBrokerUser    = "aether-omp"
+	NewOMPBrokerUser = "cloudfield-omp"
+)
+
+// OMPBrokerUserName is OMPBrokerUser where the system has no
+// NewOMPBrokerUser, else NewOMPBrokerUser.
+func OMPBrokerUserName() string {
+	return ompBrokerUserName(func(name string) error { _, err := user.Lookup(name); return err })
+}
+
+func ompBrokerUserName(lookup func(string) error) string {
+	if errors.As(lookup(NewOMPBrokerUser), new(user.UnknownUserError)) {
+		return OMPBrokerUser
+	}
+	return NewOMPBrokerUser
+}
 
 // EnsureSystemUser returns name's uid and gid, adding name with useradd as
 // a system user with a group of its own when it is missing.
