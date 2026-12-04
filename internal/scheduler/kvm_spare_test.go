@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -93,4 +94,49 @@ func TestKVMALaunchClaimsAPausedSpare(t *testing.T) {
 		defer cancel()
 		_ = e.cfg.Runtime.Destroy(ctx, runtime.ID(sc.ContainerID))
 	})
+}
+
+// TestKVMARestartRemovesAHaltedSpare leaves a spare halted in a real VM and
+// starts the next server on it. That server takes the spare for no session
+// asleep in memory: it runs the VM again and removes it, and the member's
+// own session, which ran through the restart, answers its next prompt.
+func TestKVMARestartRemovesAHaltedSpare(t *testing.T) {
+	e, first, _ := kvmEnhancedSession(t, func(cfg *Config) {
+		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
+	})
+	spare := e.waitSpare(t)
+	sc, err := e.sched.readSidecar(spare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := runtime.ID(sc.ContainerID)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_ = e.cfg.Runtime.Destroy(ctx, cid)
+	})
+	vms := e.cfg.Runtime.(runtime.HaltRuntime)
+	if !vms.Halted(t.Context(), cid) {
+		t.Fatal("the waiting spare's VM is not halted")
+	}
+	began := time.Now()
+	next := e.restartACP(t)
+	recovered := time.Since(began)
+	if vms.Halted(t.Context(), cid) {
+		t.Fatal("recovery left the spare's VM halted")
+	}
+	if state := next.Sleep(spare); state.AsleepSince != nil {
+		t.Fatalf("recovery took the halted spare for a session asleep: %+v", state)
+	}
+	waitFor(t, "the leftover spare to go", func() bool {
+		spares, listErr := next.cfg.Store.ListSpareRuns(t.Context())
+		_, vmErr := e.cfg.Runtime.Inspect(t.Context(), cid)
+		return listErr == nil && len(spares) == 0 && errors.Is(vmErr, runtime.ErrNotFound)
+	})
+	t.Logf("the next server was ready %s after the restart began and the halted spare was gone after %s",
+		recovered.Round(time.Millisecond), time.Since(began).Round(time.Millisecond))
+	if _, err = next.Inject(t.Context(), first.ID, e.member.ID, domain.AgentPrompt{Text: "after the restart"}, false, nil); err != nil {
+		t.Fatalf("a prompt to the member's session after the restart: %v", err)
+	}
+	waitItems(t, next, first.ID, "a turn after the restart", turnEnded("end_turn", 2))
 }

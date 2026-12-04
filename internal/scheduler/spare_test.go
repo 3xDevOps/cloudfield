@@ -778,8 +778,15 @@ func TestARestartRemovesTheSpareTheLastServerLeft(t *testing.T) {
 	waitItems(t, e.sched, first.ID, "the first task's turn", turnEnded("end_turn", 1))
 	spare := e.waitSpare(t)
 	cid := e.cid(t, spare)
+	if !rt.Halted(t.Context(), cid) {
+		t.Fatal("the waiting spare's VM is not halted")
+	}
 	sub := e.subscribe(t)
 	next := e.restartACP(t)
+	// Before anything is asked of its guest, which answers nothing halted.
+	if rt.Halted(t.Context(), cid) || rt.halts.unhalts.Load() != 1 {
+		t.Fatalf("recovery left the spare's VM halted, after %d unhalts", rt.halts.unhalts.Load())
+	}
 	waitFor(t, "the leftover spare to go", func() bool {
 		spares, err := next.cfg.Store.ListSpareRuns(t.Context())
 		_, vmErr := rt.get(cid)
