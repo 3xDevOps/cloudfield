@@ -117,7 +117,7 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, sharedWith, 
 
 /** Adds a Claude Code login, or signs an added one in again, in a sign-in container of its own. */
 function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) {
-  const { logins, signIn: listedSignIn, shareNew, error: readError, reload } = useAgentLogins(client, true)
+  const { logins, signIn: listedSignIn, shareNew, addedRefused, error: readError, reload } = useAgentLogins(client, true)
   // A sign-in whose result arrived is over, though the list read before it still names it.
   const [over, setOver] = useState<string | null>(null)
   const signIn = listedSignIn?.login_id === over ? null : listedSignIn
@@ -192,7 +192,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             </div>
           </>
         ) : 'refused' in outcome && (
-          <NothingAdded text={outcome.refused} onClose={closeSignIn} onAgain={() => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }} />
+          <NothingAdded text={outcome.refused} onClose={closeSignIn} onAgain={addedRefused ? undefined : () => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }} />
         )}
       </>
     )
@@ -263,6 +263,16 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           {startError}
           <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null })} onCancelled={() => void reload()} />
         </StepBody>
+      ) : addedRefused ? (
+        <>
+          <StepBody>
+            {error !== addedRefused && startError}
+            <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={addedRefused} /></span></Callout>
+          </StepBody>
+          <div className={dialogFooterClass}>
+            <Button variant="secondary" onClick={closeSignIn}>Close</Button>
+          </div>
+        </>
       ) : replacing ? (
         <>
           <StepBody>

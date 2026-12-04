@@ -199,6 +199,36 @@ describe('sign-in dialog: add', () => {
     expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeDefined()
   })
 
+  it('shows the server\'s refusal of added logins instead of the Name step', async () => {
+    const user = userEvent.setup()
+    show({ agentLoginState: vi.fn(async () => state({ added_refused: "session VMs cannot verify an added login's mounts yet" })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe("session VMs cannot verify an added login's mounts yet")
+    expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
+    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).find((button) => button.textContent === 'Close')!)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('offers no Start again once the server refuses added logins', async () => {
+    const user = userEvent.setup()
+    const client = show({
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000009' })),
+      agentLoginResult: vi.fn(async () => {
+        vi.mocked(client.agentLoginState).mockResolvedValue(state({ added_refused: "session VMs cannot verify an added login's mounts yet" }))
+        throw new ApiError(200, "session VMs cannot verify an added login's mounts yet", -32603)
+      }),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Name' }), 'spare')
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    await within(dialog).findByRole('heading', { name: 'Not added: spare' })
+    await waitFor(() => expect(client.agentLoginState).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull())
+    expect(within(dialog).getByRole('alert').textContent).toBe("session VMs cannot verify an added login's mounts yet")
+  })
+
   it('cancels through the server, shows its refusal verbatim, and closes once it is cancelled', async () => {
     const user = userEvent.setup()
     const client = show({

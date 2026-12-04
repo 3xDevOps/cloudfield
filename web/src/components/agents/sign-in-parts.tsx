@@ -139,7 +139,8 @@ export function LoginFacts({ login }: { login: AgentLogin }) {
 }
 
 /** A sign-in that ended without adding anything: the server's words, verbatim. */
-export function NothingAdded({ text, onAgain, onClose }: { text: string; onAgain: () => void; onClose: () => void }) {
+/** A sign-in that added nothing, in the server's words. Start again shows only with `onAgain`, where trying again can succeed. */
+export function NothingAdded({ text, onAgain, onClose }: { text: string; onAgain?: () => void; onClose: () => void }) {
   return (
     <>
       <StepBody>
@@ -149,7 +150,7 @@ export function NothingAdded({ text, onAgain, onClose }: { text: string; onAgain
       </StepBody>
       <div className={dialogFooterClass}>
         <Button variant="secondary" onClick={onClose}>Close</Button>
-        <Button onClick={onAgain}>Start again</Button>
+        {onAgain && <Button onClick={onAgain}>Start again</Button>}
       </div>
     </>
   )

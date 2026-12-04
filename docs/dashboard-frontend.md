@@ -7480,6 +7480,15 @@ or as "Not signed in again: <name>" with the server's words. **Sign in
 again** of a login the list no longer has, as one removed on another
 device, says "Login <name> is no longer in your logins." with **Close**.
 
+When `agent.login.list` carries `added_refused`, the server starts no
+added login of this agent (on a server whose sessions run in VMs, for
+one): **Add login** and each added login's **Sign in again** show
+disabled with that reason verbatim beside them, the dialog opened in add
+or again mode shows it in place of its first step with **Close**, and a
+sign-in that ended refused offers no **Start again**. The default login's
+**Sign in** stays. **Start again** also stays off for a login no longer in
+the list.
+
 A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab
 (`login-<agent>-<6 characters>`) as `<login_command>; exit`, so nothing typed

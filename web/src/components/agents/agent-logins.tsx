@@ -65,7 +65,7 @@ export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: bo
   useEffect(() => { void reload() }, [reload, identity])
   const shown = enabled && read.identity === identity
   const state = shown ? read.state : null
-  return { logins: state?.logins ?? null, signIn: state?.sign_in ?? null, shareNew: state?.share_new ?? true, error: shown ? read.error : null, reload }
+  return { logins: state?.logins ?? null, signIn: state?.sign_in ?? null, shareNew: state?.share_new ?? true, addedRefused: state?.added_refused || null, error: shown ? read.error : null, reload }
 }
 
 export function kindWords(login: AgentLogin): string {
@@ -330,7 +330,7 @@ export function AddedSwitches({ login, sharedWith, client, onChanged }: {
 
 type Control = 'automatic' | 'shared'
 
-function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, onSignIn, renaming }: {
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, onSignIn, signInRefused, renaming }: {
   login: AgentLogin
   /** Why the login cannot sign its agent in, verbatim. */
   problem?: string
@@ -352,6 +352,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onRemove: () => void
   /** Opens its sign-in; absent where no sign-in can run. */
   onSignIn?: () => void
+  /** Why the server refuses to sign this login in, verbatim: Sign in shows disabled beside it. */
+  signInRefused?: string
   renaming?: ReactNode
 }) {
   const now = Date.now()
@@ -409,7 +411,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
           {onSignIn && (problem || login.kind === undefined) && (
             <span className="pt-1">
-              <Button size="sm" variant="secondary" aria-label={`${problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{problem ? 'Sign in again' : 'Sign in'}</Button>
+              <Button size="sm" variant="secondary" disabled={!!signInRefused} aria-label={`${problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{problem ? 'Sign in again' : 'Sign in'}</Button>
+              {signInRefused && <span className="ml-2 font-code text-ui-sm break-words text-muted">{signInRefused}</span>}
             </span>
           )}
         </div>
@@ -435,7 +438,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn }: {
+export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefused }: {
   logins: AgentLogin[]
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
@@ -446,6 +449,8 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   /** Reads the list again, resolving true once a list read since is shown; a pending control waits for it, so it shows what the server keeps. */
   onChanged: () => Promise<boolean>
   onSignIn?: (login: AgentLogin) => void
+  /** agent.login.list's added_refused: an added login's Sign in shows disabled with it. */
+  addedRefused?: string | null
 }) {
   const usage = useLoginUsage(client, logins)
   useClock()
@@ -500,6 +505,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn && (() => onSignIn(login))}
+            signInRefused={login.id === 'default' ? undefined : addedRefused ?? undefined}
             renaming={renaming === login.id
               ? <RenameForm login={login} client={client} onCancel={() => setRenaming(null)} onFailed={() => void onChanged()} onDone={() => { setRenaming(null); void onChanged() }} />
               : undefined}

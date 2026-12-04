@@ -484,6 +484,8 @@ export interface AgentLoginListResult {
   sign_in?: AgentLoginSignIn
   /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
   share_new?: boolean
+  /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
+  added_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 

@@ -245,11 +245,13 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           onSignIn={canSignIn ? (login) => openSignIn(login.id === 'default'
                             ? { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }
                             : { agent: loginAgent, mode: 'again', login: login.id, name: login.name }) : undefined}
+                          addedRefused={logins.addedRefused}
                         />
                       )}
                       {canAddLogin && (
-                        <span className="sm:pl-11">
-                          <Button size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:pl-11">
+                          <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>
+                          {logins.addedRefused && <span className="font-code text-ui-sm break-words text-muted">{logins.addedRefused}</span>}
                         </span>
                       )}
                     </>
