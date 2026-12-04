@@ -77,7 +77,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	if err = os.Mkdir(stateDir(key), 0o700); err != nil {
 		return 125, fmt.Errorf("reserve single-use execution identity: %w", err)
 	}
-	socket := filepath.Join(stateDir(key), "control.sock")
+	socket := ControlSocket(key)
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return 125, err

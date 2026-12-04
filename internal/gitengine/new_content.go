@@ -151,7 +151,7 @@ func knownID(known map[string]treeEntry, file treeEntry) (string, bool) {
 // reads a file whose size did not change to compare its content. A file
 // written in the second the index was written may not show in its stat, so
 // it is listed too.
-func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, checkout, index string, listingLimit int, limitErr error) ([]string, error) {
+func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Root, checkout, index string, listingLimit int, limitErr error) ([]string, error) {
 	listing, over, err := e.gitStaged(ctx, checkout, index, listingLimit, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: list evidence input for session %s: %w", run, err)
@@ -190,7 +190,10 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, checkout, i
 			}
 			break
 		}
-		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), filepath.FromSlash(entry.path)))
+		if parseErr = checkStagedPath(entry.path); parseErr != nil {
+			break
+		}
+		info, statErr := root.Lstat(filepath.FromSlash(entry.path))
 		if statErr != nil || !info.Mode().IsRegular() {
 			continue
 		}

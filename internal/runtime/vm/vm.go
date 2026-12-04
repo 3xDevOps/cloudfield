@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -34,16 +35,17 @@ type Runtime struct {
 }
 
 var (
-	_ runtime.Runtime             = (*Runtime)(nil)
-	_ runtime.ManagedExecRuntime  = (*Runtime)(nil)
-	_ runtime.SudoRuntime         = (*Runtime)(nil)
-	_ runtime.CapacityRuntime     = (*Runtime)(nil)
-	_ runtime.InitPIDRuntime      = (*Runtime)(nil)
-	_ runtime.MemoryEventsRuntime = (*Runtime)(nil)
-	_ runtime.MemoryUseRuntime    = (*Runtime)(nil)
-	_ runtime.BrowserRuntime      = (*Runtime)(nil)
-	_ runtime.SaveRuntime         = (*Runtime)(nil)
-	_ runtime.HaltRuntime         = (*Runtime)(nil)
+	_ runtime.Runtime              = (*Runtime)(nil)
+	_ runtime.ManagedExecRuntime   = (*Runtime)(nil)
+	_ runtime.SudoRuntime          = (*Runtime)(nil)
+	_ runtime.CapacityRuntime      = (*Runtime)(nil)
+	_ runtime.InitPIDRuntime       = (*Runtime)(nil)
+	_ runtime.MemoryEventsRuntime  = (*Runtime)(nil)
+	_ runtime.MemoryUseRuntime     = (*Runtime)(nil)
+	_ runtime.BrowserRuntime       = (*Runtime)(nil)
+	_ runtime.SaveRuntime          = (*Runtime)(nil)
+	_ runtime.StartPriorityRuntime = (*Runtime)(nil)
+	_ runtime.HaltRuntime          = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs
@@ -390,6 +392,13 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 		return r.vms.recoverExec(ctx, key, identity)
 	}
 	return r.Docker.RecoverExec(ctx, identity)
+}
+
+func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
+	if key, ok := vmKey(id); ok {
+		return r.vms.dialSocket(ctx, key, path)
+	}
+	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
 }
 
 func (r *Runtime) SettingUp(id runtime.ID) bool {
