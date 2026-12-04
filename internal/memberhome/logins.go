@@ -565,13 +565,15 @@ const maxIdentityConfigBytes = 8 << 20
 // sign-in file oauth, the first of configs that holds anything (Claude
 // Code's configuration, with the API key and the account it cached), and
 // the Anthropic profile directory profile. A subscription sign-in wins over
-// a Console API key, which wins over a keyless Console sign-in. Two of those
-// pairs follow Anthropic's published order
-// (https://code.claude.com/docs/en/authentication#authentication-precedence):
-// an API key saved at /login is used instead of a profile, and a working
-// subscription login ranks above a user_oauth profile. The page states no
-// order between a subscription and a saved API key; subscription first is
-// Cloudfield's choice. A configuration file it cannot read is an error,
+// a Console API key, which wins over a keyless Console sign-in, by the files
+// alone. Anthropic's published order
+// (https://code.claude.com/docs/en/authentication#authentication-precedence)
+// agrees only conditionally: a saved API key is used instead of a profile
+// when CI is not set, and the active user_oauth profile ranks below a
+// subscription login that still works, while one named in ANTHROPIC_PROFILE
+// ranks above it. The page states no order between a subscription and a
+// saved API key; subscription first is Cloudfield's choice
+// (docs/harnesses.md). A configuration file it cannot read is an error,
 // returned with the subscription sign-in when the file oauth holds one.
 func claudeIdentity(root *os.Root, oauth string, configs []string, profile string) (identity LoginIdentity, err error) {
 	var config map[string]json.RawMessage
