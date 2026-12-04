@@ -24,7 +24,7 @@ const againLoginFile = `{"claudeAiOauth":{"accessToken":"test-access-again","ref
 // signInDir is the login directory of the sign-in whose container spec is.
 func (e *signInEnv) signInDir(t *testing.T, spec runtime.Spec) string {
 	t.Helper()
-	dir, err := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+	dir, err := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 	if err != nil {
 		t.Fatal(err)
 	}

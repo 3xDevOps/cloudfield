@@ -36,8 +36,10 @@ const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
-  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import',
+  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import', 'agent',
 ])
+// Of `cloudfield agent`, only the sign-in subcommands: the others register or remove agents.
+const allowedAgentCommands = new Set(['login', 'logins'])
 // Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
 const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
 
@@ -861,16 +863,53 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   if (failed) process.exit(1)
 }
 
+// runOnTerminal runs argv under script(1), which gives it a pseudo terminal, and types send once the output ends in a "> " prompt.
+async function runOnTerminal(argv: string[], send: string | undefined): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const quote = (a: string) => `'${a.replaceAll("'", `'\\''`)}'`
+  const child = spawn('script', ['-qefc', argv.map(quote).join(' '), '/dev/null'], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let out = ''
+  let pending = send
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += chunk.toString()
+    if (pending !== undefined && out.endsWith('> ')) {
+      child.stdin.write(`${pending}\n`)
+      pending = undefined
+    }
+  })
+  child.stderr.on('data', (chunk: Buffer) => { out += chunk.toString() })
+  const timer = setTimeout(() => child.kill('SIGTERM'), 300_000)
+  const status = await new Promise<number | null>((resolve) => child.on('close', resolve))
+  clearTimeout(timer)
+  return { status, stdout: out.replaceAll('\r', ''), stderr: '' }
+}
+
 async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
   refuseUnlessLive(run, state)
   await refuseUnlessLinked(state)
-  const args = rest[0] === '--' ? rest.slice(1) : rest
+  // --pty runs the command on a terminal; --send <text> also types text and Enter at the first prompt ending in "> ".
+  let pty = false
+  let send: string | undefined
+  let tail = rest
+  for (;;) {
+    if (tail[0] === '--pty') {
+      pty = true
+      tail = tail.slice(1)
+    } else if (tail[0] === '--send' && tail.length > 1) {
+      pty = true
+      send = tail[1]
+      tail = tail.slice(2)
+    } else break
+  }
+  const args = tail[0] === '--' ? tail.slice(1) : tail
   if (args[0] !== 'cloudfield') fail('usage: control-cloudfield cli <run> -- cloudfield <command> [args]; only the client CLI runs here')
   if (!allowedCommands.has(args[1] ?? '')) {
     fail(`refusing \`cloudfield ${args[1] ?? ''}\`: cli runs only the commands the feature map uses (${[...allowedCommands].join(', ')}). `
       + 'To allow another, check it takes no host path or outside address, add it to allowedCommands in cfv.ts and to the feature file that drives it')
+  }
+  if (args[1] === 'agent' && !allowedAgentCommands.has(args[2] ?? '')) {
+    fail(`refusing \`cloudfield agent ${args[2] ?? ''}\`: cli runs only ${[...allowedAgentCommands].join(' and ')}`)
   }
   if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
   if (args[1] === 'export' || args[1] === 'import') {
@@ -892,7 +931,7 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   ]
   // env changes directory after sudo: root may have made the clone's parents unsearchable to you.
   const argv = asRoot(meta, ['env', '-i', '-C', state.repo, ...env, ...args])
-  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
+  const res = pty ? await runOnTerminal(argv, send) : spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
   // A file the CLI wrote as root (mode 600) goes back to you, so copy-file, a drive's upload and cleanup can read it.
   const out = args[1] === 'export' && args.includes('--out') ? args[args.indexOf('--out') + 1] : undefined
   if (out && meta.sudo && existsSync(out) && lstatSync(out).isFile() && lstatSync(out).uid !== uid) {
@@ -904,6 +943,19 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const entry = `$ ${redact(args.join(' '), state.gateway.token)}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
   writeFileSync(path.join(meta.evidence, 'cli-transcript.txt'), entry, { flag: 'a', mode: 0o600 })
   process.exit(res.status ?? 1)
+}
+
+// A stand-in claude makes Claude Code count as installed, so it changes the launch dialog's agent list: only the sign-in recipe asks for it.
+function standIn(runArg: string | undefined, name: string | undefined): void {
+  const { run, meta } = ownRun(runArg)
+  const state = ownState(run)
+  refuseUnlessLive(run, state)
+  if (name !== 'claude') fail('usage: control-cloudfield stand-in <run> claude')
+  const bin = path.join(state.server.data_dir, 'homes', state.member.id, '.local', 'bin')
+  const argv = asRoot(meta, ['install', '-m', '755', path.join(skillDir, 'stand-ins', 'claude'), path.join(bin, 'claude')])
+  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' })
+  if (res.status !== 0) fail(`${argv.join(' ')}: ${res.stderr}`)
+  console.log(`installed the stand-in claude at ${path.join(bin, 'claude')}`)
 }
 
 // Copies one file from a run's files/ to another run's, both launched by you, never replacing one.
@@ -996,6 +1048,17 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
       if (res.status !== 0) left.push(`container ${id}: ${res.stderr.trim()}`)
     }
     if (state) left.push(...removeOwnImages([state.member.id]))
+    // A subpath mount leaves one named volume per base directory, bound to a path in this run's data dir. Only those go, and only
+    // once nothing else is left: a run kept on failure keeps its volumes, though a failed removal can leave some gone; a rerun removes the rest.
+    if (left.length === 0) {
+      for (const volume of listNames(['volume', 'ls', '-q', '--filter', 'label=aether.managed=true'])) {
+        const device = docker(['volume', 'inspect', '--format', '{{index .Options "device"}}', volume]).trim()
+        if (!device.startsWith(`${run}/`)) continue
+        console.log(`removing volume ${volume}: it binds ${device}`)
+        const res = spawnSync('docker', ['volume', 'rm', volume], { encoding: 'utf8', env: dockerEnv() })
+        if (res.status !== 0) left.push(`volume ${volume}: ${res.stderr.trim()}`)
+      }
+    }
   } catch (err) {
     left.push(`Docker could not be asked (${((err as { stderr?: string }).stderr ?? String(err)).trim()}); containers and images of this run may remain`)
   }
@@ -1058,7 +1121,8 @@ switch (command) {
   case 'drive': await drive(args[0], args[1], args.slice(2)); break
   case 'cli': await cli(args[0], args.slice(1)); break
   case 'copy-file': copyFile(args[0], args[1], args[2]); break
+  case 'stand-in': standIn(args[0], args[1]); break
   case 'cleanup': await cleanup(args[0]); break
   default:
-    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | cleanup <run>')
+    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | stand-in <run> claude | cleanup <run>')
 }

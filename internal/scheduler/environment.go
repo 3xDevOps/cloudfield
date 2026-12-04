@@ -179,7 +179,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 	plan := &EnvironmentPlan{
 		Image: image, ImageNotice: imageNotice, Env: env,
 		SetupScript: setupScript,
-		SecretEnv:   slices.Sorted(maps.Keys(secrets)),
+		SecretEnv:   slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets),
 		User:        user, Home: home,
 		Egress: purpose == EnvironmentPurposeRun && (ws.Environment.Egress.On || isolated),
 		Sudo:   purpose == EnvironmentPurposeTerminal || (run != nil && run.Permission == domain.PermissionRoot),
@@ -434,6 +434,15 @@ var cacheEnvironmentKeys = [...]string{"npm_config_cache", "PIP_CACHE_DIR", "UV_
 // defaults: the cache variables and the global-install prefixes.
 var inheritedEnvironmentKeys = append(slices.Clone(cacheEnvironmentKeys[:]), "NPM_CONFIG_PREFIX", "npm_config_prefix", "CARGO_INSTALL_ROOT")
 
+// ServerSets reports whether name is either name of a variable the server
+// sets in a session, which a workspace's variables and secrets do not
+// reach.
+func ServerSets(name string) bool {
+	return slices.ContainsFunc(coordtransport.SessionEnv, func(old string) bool {
+		return slices.Contains(envname.Names(old), name)
+	})
+}
+
 func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets map[string]string) (map[string]string, error) {
 	env := make(map[string]string)
 	for _, key := range profile.EnvPassthrough {
@@ -452,21 +461,21 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 	if err := harness.MergeEnv(env, secrets); err != nil {
 		return nil, fmt.Errorf("scheduler: apply the workspace secrets over %s's permission setting: %w", profile.Name, err)
 	}
+	maps.DeleteFunc(env, func(name, _ string) bool { return ServerSets(name) })
 	maps.Copy(env, profile.Env)
 	return env, nil
 }
 
 // createContainer creates every container the scheduler starts. It empties
-// the CLOUDFIELD_ name of every variable the server sets in a session, so
-// a workspace variable or an image's ENV cannot stand in for one through
-// the new name. It runs after a terminal's fingerprint is taken, so the
+// the CLOUDFIELD_ name of every variable in coordtransport.NewNameReadEnv,
+// so an image's ENV cannot stand in for one through the new name. It runs after a terminal's fingerprint is taken, so the
 // emptied names do not make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
 	spec.Env = maps.Clone(spec.Env)
 	if spec.Env == nil {
 		spec.Env = map[string]string{}
 	}
-	for _, name := range coordtransport.SessionEnv {
+	for _, name := range coordtransport.NewNameReadEnv {
 		spec.Env[envname.New(name)] = ""
 	}
 	return s.cfg.Runtime.Create(ctx, spec)
@@ -591,7 +600,7 @@ func (s *Scheduler) protectConfiguredLegacyCaches(ctx context.Context, memberID 
 
 // Explicit tool settings win; HOME, PATH, XDG and installation paths are not caches.
 func applyCacheEnvironment(env map[string]string) {
-	env["AETHER_CACHE_DIR"] = "/aether-cache"
+	env[coordtransport.CacheDirEnv] = "/aether-cache"
 	for _, setting := range [...]struct{ key, value string }{
 		{"npm_config_cache", "/aether-cache/npm"},
 		{"PIP_CACHE_DIR", "/aether-cache/pip"},

@@ -709,6 +709,20 @@ describe('onboarding wizard', () => {
     expect(screen.queryByText(/Runs push to/)).toBeNull()
   })
 
+  it('names the remote the gateway linked in the push command', async () => {
+    const client = fakeApi({
+      localLinkRepo: vi.fn(async () => ({ repo: '/src/repo', remote: 'cloudfield', url: 'ssh://alice@host:2222/wsp_1' })),
+    })
+    seed()
+    render(<OnboardingRoute params={{}} client={client} />)
+    await toRepoStep()
+    fireEvent.change(await screen.findByLabelText('Repository path'), {
+      target: { value: '/home/alice/code/myproject' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add remote' }))
+    expect((await screen.findByLabelText<HTMLInputElement>('Push command')).value).toBe('git push -u cloudfield main')
+  })
+
   it('offers the folders the gateway already knows as suggestions', async () => {
     const client = fakeApi({
       localLinkStatus: vi.fn(async () => ({

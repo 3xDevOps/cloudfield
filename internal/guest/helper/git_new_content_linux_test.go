@@ -104,11 +104,12 @@ func randomFile(t *testing.T, path string, size int) {
 	}
 }
 
-// TestVMSessionsCountEveryFile pins that a session in a VM is still bounded
-// by the total size of its files: the guest refuses before it sends
-// anything, and no disk keeps a tree or an object of it.
-func TestVMSessionsCountEveryFile(t *testing.T) {
-	t.Run("evidence of a merged main over the evidence limit", func(t *testing.T) {
+// TestVMSessionsCountOnlyNewContent checks that a session in a VM counts
+// only content the workspace repository lacks: a merged main reports, while
+// new content past a limit is refused and no disk keeps a tree or an object
+// of it.
+func TestVMSessionsCountOnlyNewContent(t *testing.T) {
+	t.Run("evidence of a merged main over the evidence limit reports", func(t *testing.T) {
 		p := newGitPair(t, nil)
 		seed := t.TempDir()
 		runGit(t, seed, "clone", "--quiet", p.repo, ".")
@@ -119,18 +120,12 @@ func TestVMSessionsCountEveryFile(t *testing.T) {
 		runGit(t, seed, "commit", "--quiet", "-m", "research data lands on main")
 		runGit(t, seed, "-c", "pack.compression=0", "push", "--quiet", "origin", "HEAD:main")
 		runGit(t, p.checkout, "-c", "pack.compression=0", "fetch", "--quiet", "origin", "main")
-		// The guest's own watch may snapshot the merge, which is under the
-		// snapshot limit; only the capture is under test.
-		p.git.engine.StopDiffWatch(testRun)
 		runGit(t, p.checkout, "merge", "--quiet", "--no-edit", "FETCH_HEAD")
-		before := p.diskState(t, "research-0.bin")
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		_, err := p.host.CaptureEvidence(ctx, testRun, "packet-merge")
-		if want := fmt.Sprintf("retained Git input exceeds %d bytes", gitengine.MaxEvidenceInputBytes); !errors.Is(err, gitengine.ErrEvidenceStorageLimit) || !strings.Contains(err.Error(), want) {
-			t.Fatalf("capture after merging main = %v, want ErrEvidenceStorageLimit saying %q", err, want)
+		if _, err := p.host.CaptureEvidence(ctx, testRun, "packet-merge"); err != nil {
+			t.Fatalf("capture after merging main = %v", err)
 		}
-		p.keptNothing(t, before, "research-0.bin")
 	})
 
 	t.Run("a snapshot over the snapshot limit", func(t *testing.T) {
