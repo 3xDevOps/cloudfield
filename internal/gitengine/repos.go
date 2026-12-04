@@ -122,10 +122,14 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 }
 
 // PublishRunBranch publishes the extra repositories even when the main
-// one's publish fails, such as at its workspace's bound, and handles a
-// missing main checkout as CommitAll does.
+// one's publish is refused at its workspace's bound; any other failure of
+// the main one stops it, as before the bound. It handles a missing main
+// checkout as CommitAll does.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	commit, err := e.publishRunBranch(ctx, run)
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) && !errors.Is(err, errPackTooLarge) {
+		return "", err
+	}
 	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.publishRunBranch(ctx, key)
 		return keyErr
@@ -137,6 +141,22 @@ func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string
 		return commit, extraErr
 	}
 	return commit, err
+}
+
+// PublishKept publishes what the kept checkouts of run, and of its extra
+// repositories, hold that their branches lack, as checkout cleanup does: a
+// branch moves only from the tip checked, never over one a member moved
+// elsewhere or deleted. It fails, saying why, while a checkout holds
+// commits it cannot publish, and does nothing for a checkout that is gone.
+func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
+	one := func(key domain.RunID) error {
+		checkout, err := e.checkoutPath(key)
+		if err != nil {
+			return err
+		}
+		return e.keepUnpublished(ctx, key, checkout)
+	}
+	return errors.Join(one(run), e.eachExtra(run, false, one))
 }
 
 func (e *Engine) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {

@@ -151,10 +151,15 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	// a HEAD whose publish failed before a restart, such as one refused at
 	// the workspace's bound, is published again. A HEAD the branch holds, as
 	// when a member pushed past it, or a branch a member deleted, counts as
-	// published.
+	// published. A branch that cannot be read leaves it unknown, and the
+	// watch's first check publishes, or reads it again.
 	published := head
 	if e.cfg.Relay == nil {
-		if repo, tip, tipErr := e.publishedTip(ctx, run, meta); tipErr == nil && tip != "" && !e.isAncestor(ctx, repo, head, tip) {
+		repo, tip, tipErr := e.publishedTip(ctx, run, meta)
+		switch {
+		case tipErr != nil && !errors.Is(tipErr, ErrRepoNotFound):
+			published = ""
+		case tip != "" && !e.isAncestor(ctx, repo, head, tip):
 			published = tip
 		}
 	}

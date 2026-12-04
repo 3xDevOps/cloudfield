@@ -289,3 +289,79 @@ func TestCleanupPublishesAnAmendOfATipTheSessionPublished(t *testing.T) {
 		t.Fatalf("%s = %s after cleanup, want the amend %s", branch, tip, amend)
 	}
 }
+
+// A publish stops at the main repository's failure, as before the bound,
+// unless the failure is a refusal at the bound: only then are the extra
+// repositories published anyway.
+func TestPublishStopsAtAMainFailureOtherThanTheBound(t *testing.T) {
+	e, _, _ := boundEngine(t)
+	ctx := t.Context()
+	if _, err := e.InitWorkspaceRepo(ctx, "ws2"); err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws2")
+	main, _, err := e.CreateRunCheckout(ctx, "ws1", "run-multi", "main", "multi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, extraBranch, err := e.CreateRunCheckout(ctx, "ws2", domain.RepoKey("run-multi", 1), "main", "multi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraRepo, err := e.repoPath("ws2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := runCheckoutGit(t, extraRepo, "rev-parse", "refs/heads/"+extraBranch)
+	commitRandom(t, extra, "note.bin", 100)
+	if err = os.WriteFile(filepath.Join(main, ".git", "HEAD"), []byte("not a ref\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.PublishRunBranch(ctx, "run-multi"); err == nil {
+		t.Fatal("PublishRunBranch with an unreadable main HEAD = nil, want its error")
+	}
+	if tip := runCheckoutGit(t, extraRepo, "rev-parse", "refs/heads/"+extraBranch); tip != before {
+		t.Fatalf("the extra repository's %s moved to %s past the main repository's failure, want it at %s", extraBranch, tip, before)
+	}
+}
+
+// A watch that starts while its branch cannot be read takes the HEAD as
+// not yet published, and publishes it once the branch reads.
+func TestAWatchThatCannotReadItsBranchPublishesOnceItCan(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	head := commitRandom(t, checkout, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	dir := t.TempDir()
+	fail := filepath.Join(dir, "fail")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" rev-parse --verify --quiet refs/heads/" + branch + " \"*) if [ -f '" + fail + "' ]; then mv '" + fail + "' '" + fail + ".done'; echo 'fatal: cannot read the branch' >&2; exit 128; fi ;; esac\nexec git \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(fail, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.GitPath = wrapper
+	restarted, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = restarted.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(fail + ".done"); statErr != nil {
+		t.Fatalf("the watch never read its branch through the failing read: %v", statErr)
+	}
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
+}
