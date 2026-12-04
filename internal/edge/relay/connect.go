@@ -401,7 +401,7 @@ func (r *Relay) admitLocked(c *relayConn) (*registration, error) {
 		return nil, edgeproto.RefusalNotClaimed
 	}
 	if reg.claimsClosed && c.kind == edgeproto.KindClaim {
-		return nil, edgeproto.RefusalNotConnected
+		return nil, edgeproto.RefusalLeaving
 	}
 	if c.kind == edgeproto.KindHTTP {
 		if err := r.admitHTTPLocked(reg); err != nil {

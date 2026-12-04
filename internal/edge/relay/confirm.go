@@ -108,7 +108,7 @@ func (r *Relay) recordConfirmed(reg *registration, m edgeproto.Claimed) (refusal
 			return nil, err
 		}
 		if !owned {
-			return reportRefused("connection %s is not a claim connection this edge opened in the last %s", m.ConnID, claimReportWindow), nil
+			return reportRefused("no claim grant remains for connection %s; the owner was not recorded", m.ConnID), nil
 		}
 		r.markClaimed(reg)
 		return nil, nil

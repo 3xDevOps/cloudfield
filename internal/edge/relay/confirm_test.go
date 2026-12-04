@@ -212,7 +212,7 @@ func TestConfirmedClaimAfterTheServerLeft(t *testing.T) {
 	b := enroll(t, e, signer)
 	go b.run()
 	send(t, b.ws, confirmed(open.ConnID, acct))
-	wantClaimResult(t, b, open.ConnID, acct, "is not a claim connection this edge opened")
+	wantClaimResult(t, b, open.ConnID, acct, "no claim grant remains")
 	if _, owned := e.dir.owner(a.id); owned || e.claimsRecorded() != 0 {
 		t.Fatalf("a claim reported after the leave was recorded: owned %v", owned)
 	}
@@ -240,7 +240,7 @@ func TestConfirmedClaimAfterTheOwnerRemovedTheServer(t *testing.T) {
 	b := enroll(t, e, signer)
 	go b.run()
 	send(t, b.ws, confirmed(second.ConnID, acct))
-	wantClaimResult(t, b, second.ConnID, acct, "is not a claim connection this edge opened")
+	wantClaimResult(t, b, second.ConnID, acct, "no claim grant remains")
 	if _, owned := e.dir.owner(a.id); owned || e.claimsRecorded() != 1 {
 		t.Fatalf("after the removal: owned %v, recorded %d times", owned, e.claimsRecorded())
 	}
@@ -296,14 +296,14 @@ func TestNoClaimConnectionDuringALeave(t *testing.T) {
 	if left := a.closedWith(t); !strings.Contains(left.Error(), errUnenrolled.Error()) {
 		t.Fatalf("leave closed with %v", left)
 	}
-	if !errors.Is(err, edgeproto.RefusalNotConnected) {
+	if !errors.Is(err, edgeproto.RefusalLeaving) {
 		t.Errorf("claim connection opened during the leave: %v", err)
 	}
 	if err == nil {
 		b := enroll(t, e, signer)
 		go b.run()
 		send(t, b.ws, confirmed(c.id, acct))
-		wantClaimResult(t, b, c.id, acct, "is not a claim connection this edge opened")
+		wantClaimResult(t, b, c.id, acct, "no claim grant remains")
 		if _, owned := e.dir.owner(a.id); owned {
 			t.Fatal("a claim opened during the leave recreated the owner")
 		}
