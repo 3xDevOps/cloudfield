@@ -301,7 +301,7 @@ type coordError struct {
 }
 
 func (e *coordError) Error() string {
-	return fmt.Sprintf("%s [aether error %d]", e.Message, e.Code)
+	return fmt.Sprintf("%s [cloudfield error %d]", e.Message, e.Code)
 }
 
 func unavailable(method string, cause error) *coordError {

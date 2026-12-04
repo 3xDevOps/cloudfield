@@ -6,13 +6,10 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -105,16 +102,7 @@ func primaryClient(client *ssh.Client) (hostpb.PrimaryClient, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	conn := chanconn.New(ch, client.LocalAddr(), client.RemoteAddr())
-	var used atomic.Bool
-	gc, err := grpc.NewClient("passthrough:///primary",
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
-			if used.Swap(true) {
-				return nil, errors.New("hostlink: the control channel is closed")
-			}
-			return conn, nil
-		}))
+	gc, err := chanconn.Client(chanconn.New(ch, client.LocalAddr(), client.RemoteAddr()))
 	if err != nil {
 		_ = ch.Close()
 		return nil, nil, err

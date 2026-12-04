@@ -649,7 +649,7 @@ func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 		t.Fatalf("write harness input: %v", err)
 	}
 	p.waitForOutput(t, "harness-input:from-harness")
-	p.waitForOutput(t, "[aether] harness exited with code 0")
+	p.waitForOutput(t, "[cloudfield] harness exited with code 0")
 	if _, err := p.master.Write([]byte("case $- in *i*) printf 'shell-%s\\n' interactive;; *) printf 'shell-%s\\n' noninteractive;; esac\nexit\n")); err != nil {
 		t.Fatalf("write first shell input: %v", err)
 	}
@@ -681,7 +681,7 @@ func TestTUIWrapperKeepsNormalShellsAndForwardsStop(t *testing.T) {
 	if got := strings.Count(p.output.String(), "shell-hup"); got != 1 {
 		t.Fatalf("login shell HUP observations = %d, output = %q", got, p.output.String())
 	}
-	if got := strings.Count(p.output.String(), "[aether] harness exited with code"); got != 1 {
+	if got := strings.Count(p.output.String(), "[cloudfield] harness exited with code"); got != 1 {
 		t.Fatalf("harness status count = %d, output = %q", got, p.output.String())
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -723,7 +723,7 @@ func TestTUIWrapperForwardsTERMToHarness(t *testing.T) {
 	if got := strings.Count(p.output.String(), "harness-term"); got != 1 {
 		t.Fatalf("harness TERM observations = %d, output = %q", got, p.output.String())
 	}
-	if strings.Contains(p.output.String(), "[aether] harness exited with code") {
+	if strings.Contains(p.output.String(), "[cloudfield] harness exited with code") {
 		t.Fatalf("signal shutdown printed normal harness status: output = %q", p.output.String())
 	}
 	_, _ = p.master.Write([]byte("printf 'after-%s\\n' signal\n"))

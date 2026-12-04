@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -301,31 +303,44 @@ type EdgeInfo struct {
 }
 
 // RegionalInfo answers GET PathRegionalInfo on a regional relay: its
-// release, its own origin, the EdgeKeyFingerprint of the key it checks
+// release, its own origin, the EdgeKeyFingerprint of each key it checks
 // passes against, its clock, whether it is draining, and the bytes it
-// copied, both directions together, since it started.
+// copied, both directions together, since it started. Fingerprints lists
+// one or two keys in the relay's configured order; Fingerprint is the
+// first, the only one relays before Fingerprints report and older readers
+// read.
 type RegionalInfo struct {
 	Release      string    `json:"release"`
 	Origin       string    `json:"origin"`
 	Fingerprint  string    `json:"fingerprint"`
+	Fingerprints []string  `json:"fingerprints,omitempty"`
 	Time         time.Time `json:"time"`
 	Draining     bool      `json:"draining"`
 	RelayedBytes uint64    `json:"relayed_bytes"`
 }
 
 // ErrOtherEdgeKey is the error, wrapped, RegionalInfo.Check returns for a
-// regional relay that holds another edge's key.
+// regional relay that holds none of an edge's key.
 var ErrOtherEdgeKey = errors.New("other edge key")
 
 // Check returns nil when i is the answer of a regional relay that serves
-// origin, written as CanonicalOrigin writes it, checks passes against key
-// and is not draining, and otherwise says which of these is not so.
+// origin, written as CanonicalOrigin writes it, checks passes against key,
+// among others or alone, and is not draining, and otherwise says which of
+// these is not so.
 func (i RegionalInfo) Check(origin string, key ed25519.PublicKey) error {
+	held := i.Fingerprints
+	if len(held) == 0 {
+		held = []string{i.Fingerprint}
+	}
 	switch want := EdgeKeyFingerprint(key); {
 	case i.Draining:
 		return errors.New("draining")
-	case i.Fingerprint != want:
-		return fmt.Errorf("%w: the relay holds %q, this edge's is %s", ErrOtherEdgeKey, i.Fingerprint, want)
+	case !slices.Contains(held, want):
+		quoted := make([]string, len(held))
+		for n, fp := range held {
+			quoted[n] = strconv.Quote(fp)
+		}
+		return fmt.Errorf("%w: the relay holds %s, this edge's is %s", ErrOtherEdgeKey, strings.Join(quoted, " and "), want)
 	case CanonicalOrigin(i.Origin) != origin:
 		return fmt.Errorf("other origin: the relay serves %q", i.Origin)
 	}
