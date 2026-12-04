@@ -3214,6 +3214,25 @@ UPDATE workspaces SET (questions_set_at, questions_set_by) =
 	(SELECT ts, actor_id FROM notes WHERE notes.workspace_id = workspaces.id AND latest = 1);
 UPDATE workspaces SET questions = 1 WHERE questions_set_at IS NULL;
 `,
+	// v139: each branch of an ended session Cloudfield has not published,
+	// one row per repository (store/publish_refusals.go). updated_at is
+	// nanoseconds.
+	`
+CREATE TABLE run_publish_refusals (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key     TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch       TEXT NOT NULL,
+	refused_tip  TEXT NOT NULL,
+	head         TEXT NOT NULL,
+	size         INTEGER NOT NULL CHECK (size >= 0),
+	whole        INTEGER NOT NULL CHECK (whole IN (0, 1)),
+	bound        INTEGER NOT NULL CHECK (bound > 0),
+	outcome      TEXT NOT NULL CHECK (outcome IN ('refused', 'branch-moved', 'branch-deleted')),
+	updated_at   INTEGER NOT NULL,
+	PRIMARY KEY (run_id, repo_key)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
