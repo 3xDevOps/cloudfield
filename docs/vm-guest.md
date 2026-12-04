@@ -535,7 +535,9 @@ mounted. It is package `internal/guest/home`, API
   reached the service. Unstamped
   calls, the reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`,
   `Statfs`) and the lock calls never meet this check, whatever they carry:
-  a late lock call is ordered by `lock_seq` and `lock_gen`.
+  a late lock call is ordered by `lock_seq` and `lock_gen`. The service
+  checks only stamped calls, so the check keeps a guest's own stale calls
+  from changing a file; a caller that sends no stamp is not checked.
 - A stamped call that passed the check holds off a lapse until it returns,
   and a lapse that is due holds off every stamped call that changes a file
   until it is done; those then meet the new generation. So a `Write`
