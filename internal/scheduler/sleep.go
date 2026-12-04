@@ -967,7 +967,8 @@ func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = since
-	entry.wakeErr, entry.wakeErrSince, entry.wakeTries = nil, time.Time{}, 0
+	entry.wakeErr, entry.wakeErrSince = nil, time.Time{}
+	entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
 	entry.asleepSaved = false
 	entry.memorySaved = 0
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
