@@ -311,6 +311,13 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			cacheMount := runtime.Mount{HostPath: cachePath, ContainerPath: "/aether-cache"}
 			if purpose == EnvironmentPurposeRun {
 				cacheMount.Kind = runtime.MountCache
+				if s.sessionVMs() {
+					for key, dir := range profile.VMCacheEnv {
+						if _, set := env[key]; !set {
+							env[key] = path.Join(cacheMount.ContainerPath, dir)
+						}
+					}
+				}
 			}
 			if isolated {
 				var overlayErr error
