@@ -335,7 +335,7 @@ own partial index, `idx_questions_due` (`internal/store/migrate.go`).
 Who may answer follows the run's owner and control (`admitRecipient` in
 `internal/sshd/question_answer.go`), not the question's `owner_member_id`;
 that column decides whose Needs you lists the question. Every transfer of a
-run moves it to the new owner: #1866 does it for a handoff
+run moves it to the new owner for every question of the run, in any state: #1866 does it for a handoff
 (`store.TransferRunWithHandoff`), PR 1.2 for `store.TransferRun`. PR 1.2's
 proof on a private instance shows a second member, with nobody holding
 control: the owner answers; a
