@@ -1138,7 +1138,8 @@ The server also keeps a durable audit history of:
   directly and is not recorded
 - [added logins](agents.md#several-logins): `agent.login.rename` and
   `agent.login.remove`, and `agent.login.added` when a sign-in adds its
-  login, which is after the `agent.login.add` that started it returned; each
+  login or `agent.login.replaced` when it signs one in again, which is after
+  the `agent.login.add` that started it returned; each
   names the login id, never its email, organisation or what was typed
 
 A connector whose refresh token lapsed after 30 days unused is deleted without

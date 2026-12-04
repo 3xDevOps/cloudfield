@@ -574,8 +574,8 @@ removed when the sign-in ends, with the sign-in's container and, unless the
 login was added, its directory. A container that cannot be removed keeps both
 until the server's next start. `agent.login.cancel` ends a running sign-in
 that way, waits for the end, and fails naming what it could not remove. The
-[audit history](connectors.md#audit-history) records a login added, renamed or
-removed by its id.
+[audit history](connectors.md#audit-history) records a login added, signed
+in again, renamed or removed by its id.
 
 What the two switches stop is in [agents.md](agents.md#manage-logins). With
 **Use for shares** off, Cloudfield also hands a session on the login to no one
@@ -610,7 +610,21 @@ What they do not stop:
   it with another account's of the same kind. Cloudfield compares the kind of
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
-  added with; its owner removes it and adds it again`.
+  added with; its owner uses Sign in again on the Agents page, or removes it
+  and adds it again`.
+- **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
+  sign-in of another kind, or of another account than the email and
+  organisation the login recorded. That check guards against a mistake, not
+  an attacker: the recorded account comes from files the sign-in's container
+  wrote, which a `claude` planted in the home can forge (above). A login that
+  recorded no account takes any sign-in of its kind and is turned off for
+  shares. The new files are renamed into the login's directory, never written
+  into the old ones, so a session running on the login keeps the credentials
+  file it mounted, and its refreshes go there, not to the new sign-in; a
+  running session on a Console login finds its Anthropic profile directory
+  emptied. A session started or a kept container reopened afterwards mounts
+  the new files. The [audit history](connectors.md#audit-history) records
+  `agent.login.replaced` with the login's id.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a
   session with content one organisation must not see move onto another's
@@ -621,7 +635,7 @@ What they do not stop:
 - A teammate's session and an Isolated session use another home than yours,
   as for a shared default login, so two sessions can refresh one login's
   token from different homes. Nothing here tests what Claude Code does then;
-  a login that ends up signed out is removed and added again
+  a login that ends up signed out is signed in again
   ([harnesses.md](harnesses.md#claude-code)).
 
 A usage-limit report comes from inside the container and can be forged. When

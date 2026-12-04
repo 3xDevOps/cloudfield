@@ -27,6 +27,9 @@ const (
 	LoginBackups     = "backups"
 	loginLegacyMask  = "legacy-mask"
 	loginIdentity    = "identity.json"
+	// loginReplacedAnthropic is where Replace moves the replaced login's
+	// profile directory, inside the sign-in's directory.
+	loginReplacedAnthropic = "replaced-anthropic"
 )
 
 // The kinds of a Claude Code login.
@@ -261,6 +264,41 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	}
 	if err := root.Rename(src, dst); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
+	}
+	return nil
+}
+
+// Replace renames the settled sign-in in login from over login to: its
+// credentials file, Anthropic profile directory and recorded identity, each
+// into to's directory, never written into a file there. A container that
+// mounted one of to's entries keeps the one it mounted. To's own profile
+// directory, which a rename cannot replace while it holds anything, is
+// moved into from first, for the caller to remove with from.
+func (l *Logins) Replace(member domain.MemberID, agent string, from, to domain.LoginID) error {
+	src, err := l.rel(member, agent, from)
+	if err != nil {
+		return err
+	}
+	dst, err := l.rel(member, agent, to)
+	if err != nil {
+		return err
+	}
+	root, err := openManagedRoot(l.root, false)
+	if err != nil {
+		return fmt.Errorf("memberhome: open logins root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	old, aside := path.Join(dst, LoginAnthropic), path.Join(src, loginReplacedAnthropic)
+	if err := root.Rename(old, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+	}
+	if err := root.Rename(path.Join(src, LoginAnthropic), old); err != nil {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, errors.Join(err, root.Rename(aside, old)))
+	}
+	for _, name := range []string{LoginCredentials, loginIdentity} {
+		if err := root.Rename(path.Join(src, name), path.Join(dst, name)); err != nil {
+			return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+		}
 	}
 	return nil
 }
