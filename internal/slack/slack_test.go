@@ -481,4 +481,11 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	if want := "<https://box.tail.ts.net/?page=workspace&id=" + string(h.ws.ID) + "|Open in Cloudfield>"; l.context != want {
 		t.Fatalf("context = %q, want %q", l.context, want)
 	}
+
+	if err := h.svc.Notice(bg, h.ada.ID, push.Notice{Title: "Your sign-ins were exported", Body: "At 2026-12-03 09:00 UTC"}); err != nil {
+		t.Fatalf("Notice of no workspace: %v", err)
+	}
+	if l = layoutOf(t, h.slack.posts()[2]); l.context != "<https://box.tail.ts.net/|Open in Cloudfield>" {
+		t.Fatalf("context of a notice of no workspace = %q, want the dashboard", l.context)
+	}
 }

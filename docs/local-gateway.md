@@ -1689,9 +1689,19 @@ target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
 member still pending approval, or the gateway's busy 503 below.
 
+`member.signins.export` builds the caller's [sign-ins file](privacy.md#sign-ins),
+encrypted with `passphrase`, of at least 15 characters (`-32602` with
+fewer). It needs the right to launch sessions and refuses a connector, an
+app relaying for the member and the assistant (`-32001`). Before it returns
+a file it notifies the member on their devices and in Slack. When the
+devices cannot be looked up it returns an error and no file; when Slack
+refuses, it returns the file with Slack's error in `slack_error`. It is audited as a security entry
+with the file's SHA-256 as the target; `passphrase` is never recorded.
+
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes"],"agent_files":true,"agent_memory":false,"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.signins.export` | `{"passphrase":"...","dry_run":false}` (`passphrase` required without `dry_run`) | `{"content_base64":"...","size":1640,"sha256":"...","sign_ins":[{"agent":"claude","login":"default","kind":"subscription","account":"max, ada@example.com","moves":true,"dropped":2}],"left_out":[{"item":"copilot","reason":"..."}],"never_included":["..."],"slack_error":"..."}` (`slack_error` only when Slack refused the notice); with `dry_run` no `content_base64`, `size` or `sha256` |
 | `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
@@ -1924,7 +1934,9 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 | `home.upload` | Writes one file of arbitrary bytes up to 64 MiB, creating missing parent directories. An existing file is replaced only with `"overwrite":true` and keeps its mode; a new file is `0644`. |
 | `home.download` | Returns one regular file up to 64 MiB as base64. |
 
-A credential file is listed and never served. `home.read`, `home.download`,
+A credential file is listed and never served; `member.signins.export`
+([privacy.md](privacy.md#sign-ins)) returns named fields of some of them,
+encrypted to the member's passphrase. `home.read`, `home.download`,
 and `home.write` refuse it with `-32001` and a message such as
 `.claude/.credentials.json is a credential file; read it in the Environment terminal`.
 A path is a credential file when any of its components is one of the

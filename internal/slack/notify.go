@@ -151,7 +151,11 @@ func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Not
 	}
 	blocks := []block{section("mrkdwn", "*"+escape(n.Title)+"*\n"+escape(n.Body))}
 	if info.DashboardURL != "" {
-		open := "<" + info.DashboardURL + "/?page=workspace&id=" + url.QueryEscape(string(n.Workspace)) + "|Open in Cloudfield>"
+		page := "/"
+		if n.Workspace != "" {
+			page = "/?page=workspace&id=" + url.QueryEscape(string(n.Workspace))
+		}
+		open := "<" + info.DashboardURL + page + "|Open in Cloudfield>"
 		blocks = append(blocks, block{"type": "context", "elements": []block{{"type": "mrkdwn", "text": open}}})
 	}
 	_, err = s.post(ctx, message{Channel: link.Channel, Text: escape(n.Title + ": " + n.Body), Blocks: blocks})

@@ -131,7 +131,8 @@ You do this once per agent, per person.
    or exits 1 naming Codex's exit status. Running it again starts a new
    sign-in with a new code. Ctrl-C stops only the CLI; the sign-in runs on in
    its tab until it ends or the code expires. The token stays in your home on
-   the server.
+   the server; no call returns it but a
+   [sign-ins export](privacy.md#sign-ins) you make, encrypted.
 
    Every other agent's sign-in needs typed input (a pasted code, a picker, a
    y/N), so without a terminal the command exits 1 at once:

@@ -196,7 +196,8 @@ authorizing member and numeric GitHub account binding with its source
 metadata, not a copy of the token. Cloudfield does not send that token to the
 dashboard, the edge, or other members, or put it in workspace database
 records, on-disk Git configuration, URLs, or command arguments. It is used
-in server memory and the fetch child's temporary environment.
+in server memory and the fetch child's temporary environment. No call returns
+it but a sign-ins export you make, encrypted ([Sign-ins](#sign-ins)).
 
 This is fetch-only source access, **not a read-only token scope**: native gh
 permissions can include broad repository access. Your own agents already
@@ -603,7 +604,8 @@ team-memory notes you typed: `cloudfield-export-<YYYY-MM-DD>.json` in the
 current directory, or the file `--out` names, with mode 0600. It never
 replaces an existing file. It is not a full copy of your data: it holds no
 transcripts, sessions, messages or logins, and no file from your home but
-the agent files you ask for. A full copy
+the agent files you ask for. Your sign-ins go only to a second, encrypted
+file, and only with `--logins` ([Sign-ins](#sign-ins)). A full copy
 is the server administrator's, who owns the data directory.
 
 The file is JSON. It holds each preference's text, whether it is on, and the
@@ -788,6 +790,84 @@ that cannot export cannot import. Each import the server dispatches,
 preview and refused file included, is in the audit history with none of
 its content, and with the file's SHA-256 when the file's bytes decode.
 
+### Sign-ins
+
+`cloudfield export --logins` also writes your sign-ins to a second file,
+`cloudfield-logins-<YYYY-MM-DD>.age` beside the export file, mode 0600,
+encrypted with a passphrase. The export file is the same, byte for byte, as
+without `--logins`. Before it asks for the passphrase, the CLI lists each
+sign-in the file would hold, what it leaves out and why, and the
+consequences below; with `--dry-run` it stops there and writes nothing.
+
+| Sign-in | Read from | In the file | Kind |
+| --- | --- | --- | --- |
+| Claude Code subscription login in your home | `~/.claude/.credentials.json` | `claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt`, `refreshTokenExpiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`, `clientId`; the plan, email and organisation Claude Code cached | Moves |
+| Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, and the plan, email and organisation in its `identity.json` | Moves |
+| Codex | `~/.codex/auth.json` | `auth_mode` (`chatgpt` or `apikey`), `OPENAI_API_KEY`, `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`), `last_refresh` | A ChatGPT sign-in moves; an API key is a copy |
+| GitHub | `~/.config/gh/hosts.yml` | The `github.com` entry's `oauth_token`, `user` and `git_protocol` | Copy |
+| Linear | `<data-dir>/linear/<member-id>.key` | The key | Copy |
+
+Every other field of those files is left out and counted, never copied:
+Claude Code also reads a gateway URL, MCP tokens and plugin secrets from its
+file, and `hosts.yml` can hold other hosts. A file that does not parse is
+left out and listed. An empty login file holds no sign-in and is skipped,
+such as the placeholder a teammate's shared account is mounted over.
+
+Left out, to sign in again on the other server: a Claude Code Console
+sign-in, in the home or as an added login; every other agent's login, since
+no list of its fields exists yet; your assistant's sign-in. Your commit
+signing key is left out too: `cloudfield github connect` makes a new one
+there. Never included: accounts teammates share with you, workspace secrets
+and the server's keys.
+
+A login that moves works on one server at a time. Claude Code and Codex
+replace the refresh token at each refresh, so the same login alive on two
+servers signs one of them out, and Cloudfield cannot say which. The file is
+a handover, not a backup: once a session here refreshes the login, the copy
+in the file no longer works. An API key, a GitHub token and a Linear key
+are copies; ending one at the vendor ends every copy. Cloudfield cannot
+check whose account a subscription login is: the file holds no account, and
+`/login` typed in a teammate's session on your shared account writes their
+login into yours. The account shown is what Claude Code cached.
+
+Press Enter at the passphrase prompt and the CLI makes one, ten random words
+as the `age` tool makes them, and shows it once on the terminal. A
+passphrase you type is asked twice and needs at least 15 characters, a floor
+that does not stop guessing on a stolen file. The CLI reads it only from a
+terminal. It travels to the server in the request, over your own
+authenticated connection; the server encrypts the file in memory, writes
+nothing to the data directory or your home, and does not store, log or
+return the passphrase. The server's operator could still see it.
+
+The file is [age](https://github.com/C2SP/C2SP/blob/main/age.md) v1 with a
+passphrase (scrypt at work factor 18), ASCII-armored, written by
+`filippo.io/age` v1.4.0, so
+`age -d cloudfield-logins-<YYYY-MM-DD>.age` opens it without Cloudfield. It
+decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
+`agent` (`claude`, `codex`, `github` or `linear`), `slot` (`default`, or
+an added login's name), `account` and `fields`. Cloudfield does not import
+it yet.
+
+Only you export your sign-ins, from the `cloudfield` CLI, and only with the
+right to launch sessions; viewers, teammates, admins, the assistant and
+connected apps cannot, and no session tool offers it. A session that finds
+a `cloudfield` CLI login in your home is you to the server: it can export
+with a passphrase it picks and so gain what it cannot read today, your
+Linear key and every added Claude Code login. Keep CLI logins out of the
+homes your sessions mount ([security.md](security.md#always-allow)).
+
+Before the file is returned, the server tells you on every device you turned
+notifications on for, and in Slack when you linked it, regardless of quiet
+hours: "Your sign-ins were exported", the time, and whether the call came
+through a `cloudfield` client, with its release, or the server's dashboard.
+When the server cannot look up your devices in its own store, no file is
+returned. When Slack refuses the notice, the file is still returned and
+`cloudfield export --logins` prints `slack notice failed: <error>` after it.
+With no device turned on and no Slack link, nobody is told, and the audit
+entry is the only record. Each sign-ins export is in the audit history as a security entry with the encrypted file's
+SHA-256 as its target and none of its content; a dry run and a refused
+export are recorded with no target.
+
 ## Agent logins
 
 A Claude Code login added with `cloudfield agent login claude --as <name>`
@@ -813,7 +893,9 @@ and the transcript stay until then. A transcript that cannot be removed
 stays, with a warning in the server's log. The database keeps each login's
 name, place in the order and switches, and which login each session ran on. Whoever can
 read the data directory, such as the server's operator, can read the logins,
-and backups of the data directory hold them.
+and backups of the data directory hold them. No call returns a login's
+content, except a sign-ins export you make, encrypted
+([Sign-ins](#sign-ins)).
 
 The server reads a login's files:
 

@@ -230,7 +230,11 @@ The dashboard's JavaScript dependencies and the server's Go modules run on
 the member's own server, not on the phone: the APK carries none of them.
 They are declared with their versions in
 [`web/package.json`](../web/package.json) and [`go.mod`](../go.mod), each
-under its own licence.
+under its own licence. The word list the CLI makes sign-ins passphrases
+from, [`internal/signinfile/words.go`](../internal/signinfile/words.go), is the
+BIP39 English list as `filippo.io/age` v1.4.0 carries it in
+`cmd/age/wordlist.go`, under age's BSD 3-Clause licence, Copyright 2019 The
+age Authors.
 
 ## Design sources
 

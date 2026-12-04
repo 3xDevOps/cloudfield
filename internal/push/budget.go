@@ -17,8 +17,8 @@ type Budgets interface {
 	Budget(ctx context.Context, workspace domain.WorkspaceID) (cost.Status, error)
 }
 
-// Notice is a member's news of a workspace, such as its budget reaching the
-// warning: Title names the workspace and Body is the line.
+// Notice is a member's news, of a workspace such as its budget reaching the
+// warning, where Title names it, or of none: Body is the line.
 type Notice struct {
 	Workspace   domain.WorkspaceID
 	Title, Body string

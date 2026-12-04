@@ -1,0 +1,167 @@
+// Package signinfile is the encrypted sign-ins file: the named fields of each
+// login file a member may export, the payload that carries them, and its
+// encryption with a passphrase as an age file.
+package signinfile
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"filippo.io/age"
+	"filippo.io/age/armor"
+)
+
+// The agents and services a sign-ins file names.
+const (
+	Claude = "claude"
+	Codex  = "codex"
+	GitHub = "github"
+	Linear = "linear"
+)
+
+// DefaultSlot names the login in the member's home; an added Claude Code
+// login goes by its name.
+const DefaultSlot = "default"
+
+// Format is the version of Payload this package writes.
+const Format = 1
+
+// WorkFactor is the scrypt work factor of every file: 2^18, about 256 MiB.
+const WorkFactor = 18
+
+// MinPassphrase is the fewest characters a passphrase a person types may
+// have.
+const MinPassphrase = 15
+
+// Home-relative login files whose fields Fields lists.
+const (
+	ClaudeFile = ".claude/.credentials.json"
+	CodexFile  = ".codex/auth.json"
+)
+
+// Fields are the keys each login file may carry out of the server, with
+// the keys allowed inside an object value; a scalar key has none. Claude
+// Code also reads a gateway URL, MCP tokens and plugin secrets from its
+// file, and Codex other auth modes from its own.
+var Fields = map[string]map[string][]string{
+	ClaudeFile: {
+		"claudeAiOauth": {"accessToken", "refreshToken", "expiresAt", "refreshTokenExpiresAt", "scopes", "subscriptionType", "rateLimitTier", "clientId"},
+	},
+	CodexFile: {
+		"auth_mode":      nil,
+		"OPENAI_API_KEY": nil,
+		"tokens":         {"id_token", "access_token", "refresh_token", "account_id"},
+		"last_refresh":   nil,
+	},
+}
+
+var codexAuthModes = []string{`"chatgpt"`, `"apikey"`}
+
+// ErrNotObject is Keep's error for a file that is not a JSON object.
+var ErrNotObject = fmt.Errorf("not a JSON object")
+
+// Keep returns the keys of the JSON object data that allow lists, and
+// names, sorted, each key it dropped: "key" for a top-level one, or one
+// whose object value is not an object, "key.name" for one inside it, and
+// "auth_mode <value>" for an auth mode Codex does not have. The value is
+// never in an error.
+func Keep(data []byte, allow map[string][]string) (map[string]json.RawMessage, []string, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil || fields == nil {
+		return nil, nil, ErrNotObject
+	}
+	var dropped []string
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		inner, ok := allow[key]
+		switch {
+		case !ok:
+			dropped = append(dropped, key)
+			delete(fields, key)
+		case key == "auth_mode" && !slices.Contains(codexAuthModes, string(fields[key])):
+			dropped = append(dropped, "auth_mode "+string(fields[key]))
+			delete(fields, key)
+		case inner != nil:
+			var obj map[string]json.RawMessage
+			if json.Unmarshal(fields[key], &obj) != nil || obj == nil {
+				dropped = append(dropped, key)
+				delete(fields, key)
+				continue
+			}
+			for name := range obj {
+				if !slices.Contains(inner, name) {
+					dropped = append(dropped, key+"."+name)
+					delete(obj, name)
+				}
+			}
+			out, err := json.Marshal(obj)
+			if err != nil {
+				return nil, nil, err
+			}
+			fields[key] = out
+		}
+	}
+	slices.Sort(dropped)
+	return fields, dropped, nil
+}
+
+// Account is what the server recorded about a login's account: for Claude
+// Code what it cached at sign-in, for GitHub the user. Whose account it
+// really is the server cannot prove.
+type Account struct {
+	Plan             string `json:"plan,omitempty"`
+	Email            string `json:"email,omitempty"`
+	OrganizationID   string `json:"organization_id,omitempty"`
+	OrganizationName string `json:"organization_name,omitempty"`
+	User             string `json:"user,omitempty"`
+}
+
+// SignIn is one login: its agent or service, its slot, the account
+// recorded for it and its named fields. It never holds a path or a whole
+// file.
+type SignIn struct {
+	Agent   string                     `json:"agent"`
+	Slot    string                     `json:"slot"`
+	Account Account                    `json:"account"`
+	Fields  map[string]json.RawMessage `json:"fields"`
+}
+
+// Payload is what a sign-ins file decrypts to.
+type Payload struct {
+	Format     int       `json:"format"`
+	ExportedAt time.Time `json:"exported_at"`
+	SignIns    []SignIn  `json:"sign_ins"`
+}
+
+// Seal encrypts p to passphrase as an ASCII-armored age file at
+// WorkFactor. Its errors never hold the passphrase.
+func Seal(p Payload, passphrase string) ([]byte, error) {
+	plain, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("signinfile: encode the payload: %w", err)
+	}
+	r, err := age.NewScryptRecipient(passphrase)
+	if err != nil {
+		return nil, fmt.Errorf("signinfile: %w", err)
+	}
+	r.SetWorkFactor(WorkFactor)
+	var out bytes.Buffer
+	a := armor.NewWriter(&out)
+	w, err := age.Encrypt(a, r)
+	if err != nil {
+		return nil, fmt.Errorf("signinfile: encrypt: %w", err)
+	}
+	if _, err = w.Write(plain); err != nil {
+		return nil, fmt.Errorf("signinfile: encrypt: %w", err)
+	}
+	if err = w.Close(); err != nil {
+		return nil, fmt.Errorf("signinfile: encrypt: %w", err)
+	}
+	if err = a.Close(); err != nil {
+		return nil, fmt.Errorf("signinfile: encrypt: %w", err)
+	}
+	return out.Bytes(), nil
+}

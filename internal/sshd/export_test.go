@@ -159,10 +159,10 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	}
 }
 
-// No connector scope reaches the export or the import, so a connector app
-// can never call them whatever it was granted.
+// No connector scope reaches the export, the import or the sign-ins
+// export, so a connector app can never call them whatever it was granted.
 func TestMemberExportHasNoConnectorScope(t *testing.T) {
-	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport} {
+	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport, protocol.MethodMemberSignInsExport} {
 		if scopes, ok := connectorMethodScopes[method]; ok {
 			t.Fatalf("%s has connector scopes %v", method, scopes)
 		}
