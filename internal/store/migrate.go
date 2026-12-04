@@ -3116,6 +3116,12 @@ CREATE INDEX idx_knowledge_items_expires ON knowledge_items(expires_at) WHERE ex
 ALTER TABLE knowledge_purges ADD COLUMN hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
 `,
+	// v134: no table changes. A server from here on reads the cloudfield
+	// data directory, database and config names; one from before refuses
+	// this database, so it never starts on a host that uses them.
+	`
+SELECT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

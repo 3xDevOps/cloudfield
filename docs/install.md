@@ -1821,8 +1821,17 @@ What you leave out is recreated on start, with these effects:
   rebuilt; reinstall dictation with `sudo cloudfield-server dictation install`,
   adding `--gpu` if you installed it that way.
 
-The database is whichever of `cloudfield.db` and `aether.db` is the file,
-through a link or not.
+A server refuses to start, naming the paths and what to check, where the
+start would make a new database and host key while the data is elsewhere:
+`data-dir` is `/var/lib/aether` or `/var/lib/cloudfield` and has no
+database while the other one has; `/var/lib/aether` is a link and the
+directory it leads to has no database or no `ssh/host_ed25519_key` (a data
+disk that is not mounted); or the host key is missing while
+`/var/lib/cloudfield.before-restore/ssh/` or
+`/var/lib/cloudfield/.before-restore/ssh/`, set aside before a restore,
+holds one (the error prints the line that copies it back). The database is
+whichever of `cloudfield.db` and `aether.db` is the file, through a link
+or not.
 
 > [!WARNING]
 > These backups hold every member's agent logins, GitHub tokens, Linear keys

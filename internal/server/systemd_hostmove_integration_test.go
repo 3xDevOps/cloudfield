@@ -34,6 +34,8 @@ var systemdCases = []systemdCase{
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
 	{name: "update-through-alias-released", run: caseUpdateThroughAliasReleased},
 	{name: "tree-reads-cloudfield-db", run: caseTreeReadsCloudfieldDB},
+	{name: "guard-c-link-without-data", run: caseGuardCLinkWithoutData},
+	{name: "downgrade-after-move", run: caseDowngradeAfterMove},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -46,6 +48,7 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 		client:   os.Getenv(systemdClientEnv),
 		previous: os.Getenv(systemdPreviousEnv),
 		tree:     os.Getenv(systemdTreeEnv),
+		base:     os.Getenv(systemdBaseEnv),
 	}
 	if bin.server == "" || bin.client == "" {
 		t.Skipf("set %s and %s to a released aether-server and aether", systemdFromEnv, systemdClientEnv)
@@ -358,6 +361,48 @@ func caseTreeReadsCloudfieldDB(t *testing.T, h *systemdHost, bin systemdBinaries
 	h.fails("test -e /var/lib/cloudfield/aether.db")
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
 		t.Fatalf("host key %s, want %s", got, key)
+	}
+}
+
+// caseGuardCLinkWithoutData: on layout H with the data directory set aside,
+// as with a data disk that is not mounted, the unit's
+// StateDirectory=cloudfield leaves an empty /var/lib/cloudfield behind the
+// /var/lib/aether link. The server built from this tree refuses to start
+// there (guard (c)) and makes no database or host key; the release would
+// make both.
+func caseGuardCLinkWithoutData(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	h.putTree(bin)
+	h.must("mv /var/lib/cloudfield /var/lib/cloudfield.aside")
+	h.startFails("cloudfield-server", 1)
+	h.waitShell(time.Minute, "the refusal in the journal", "journalctl -u cloudfield-server -o cat | grep -F \"refusing to start: /var/lib/aether is a link to cloudfield, and /var/lib/aether/aether.db does not exist; a start would make a new database and host key. Check that the data disk is mounted: findmnt /var/lib/cloudfield\"")
+	h.must("test ! -e /var/lib/cloudfield/aether.db && test ! -e /var/lib/cloudfield/ssh")
+}
+
+// caseDowngradeAfterMove: the server built from this tree, started once on
+// layout H, takes the database to its schema; the release, and a build of
+// the commit this tree is based on (the binary without its readers), put
+// back by hand, each refuse the database and start nothing on it (plan,
+// /var/lib/aether: Downgrade).
+func caseDowngradeAfterMove(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.base == "" {
+		t.Skipf("set %s to an aether-server built from the commit this tree is based on", systemdBaseEnv)
+	}
+	key := h.hostKey("/var/lib/aether")
+	h.putTree(bin)
+	h.must("systemctl start aether-server")
+	h.waitServing("cloudfield-server")
+	h.copyIn(bin.server, "/root/aether-server.release")
+	h.copyIn(bin.base, "/root/aether-server.base")
+	const refusals = "journalctl -u cloudfield-server -o cat | grep -cE 'store: database schema version [0-9]+ is newer than this binary supports'"
+	for _, old := range []string{"release", "base"} {
+		before := h.must(refusals + " || true")
+		h.must("systemctl stop aether-server\ncp /root/aether-server." + old + " /usr/local/bin/cloudfield-server\nsystemctl reset-failed aether-server")
+		h.startFails("cloudfield-server", 1)
+		h.waitShell(time.Minute, "the schema refusal of the "+old+" binary in the journal",
+			fmt.Sprintf("test \"$(%s)\" -gt %s", refusals, before))
+	}
+	if got := h.hostKey("/var/lib/cloudfield"); got != key {
+		t.Fatalf("host key after the downgrades is %s, want %s", got, key)
 	}
 }
 

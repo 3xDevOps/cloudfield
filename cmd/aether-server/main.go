@@ -445,6 +445,9 @@ func serve(args []string) error {
 			return fmt.Errorf("invalid --agent-definitions JSON: %w", err)
 		}
 	}
+	if err := server.CheckDataDir(*o.dataDir); err != nil {
+		return err
+	}
 	// The last update's swap record is read before the store opens: a
 	// start that has to roll back must do so before this binary migrates
 	// the database.
