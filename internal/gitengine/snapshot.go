@@ -103,6 +103,11 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	if err != nil {
 		return fmt.Errorf("%w: cannot inspect free disk", limitErr)
 	}
+	root, err := e.openCheckoutRoot(checkout)
+	if err != nil {
+		return fmt.Errorf("gitengine: open checkout for session %s: %w", run, err)
+	}
+	defer func() { _ = root.Close() }()
 	listingLimit := int(limit) + (1 << 20)
 	var paths []string
 	if held.repo == "" {
@@ -115,14 +120,9 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 			return fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
 		}
 		paths = strings.Split(listing, "\x00")
-	} else if paths, err = e.changedFiles(ctx, run, checkout, index, listingLimit, limitErr); err != nil {
+	} else if paths, err = e.changedFiles(ctx, run, root, checkout, index, listingLimit, limitErr); err != nil {
 		return err
 	}
-	root, err := e.openCheckoutRoot(checkout)
-	if err != nil {
-		return fmt.Errorf("gitengine: open checkout for session %s: %w", run, err)
-	}
-	defer func() { _ = root.Close() }()
 	var total uint64
 	var files []treeEntry
 	seen := make(map[string]struct{})
@@ -137,12 +137,11 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 			continue
 		}
 		seen[path] = struct{}{}
-		rel := filepath.FromSlash(path)
-		if !filepath.IsLocal(rel) || rel == "." || slices.Contains(strings.Split(rel, string(filepath.Separator)), "..") {
-			return fmt.Errorf("gitengine: Git returned an invalid staged path %q", path)
+		if err = checkStagedPath(path); err != nil {
+			return err
 		}
-		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), rel))
-		if errors.Is(statErr, os.ErrNotExist) {
+		info, statErr := root.Lstat(filepath.FromSlash(path))
+		if errors.Is(statErr, os.ErrNotExist) || statErr != nil && underNonDirectory(root, path) {
 			continue
 		}
 		if statErr != nil {
@@ -212,6 +211,16 @@ func regularFile(root *os.Root, path string) (os.FileInfo, error) {
 		return nil, fmt.Errorf("gitengine: negative file size for %q", path)
 	}
 	return info, nil
+}
+
+// checkStagedPath refuses a path Git listed that is not a plain relative path
+// inside the checkout: absolute, ".", or with a ".." component.
+func checkStagedPath(path string) error {
+	rel := filepath.FromSlash(path)
+	if !filepath.IsLocal(rel) || rel == "." || slices.Contains(strings.Split(rel, string(filepath.Separator)), "..") {
+		return fmt.Errorf("gitengine: Git returned an invalid staged path %q", path)
+	}
+	return nil
 }
 
 // underNonDirectory reports whether a parent of path in root is not a

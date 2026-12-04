@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // boundsEngine is a minimal engine over a temp data directory for the
@@ -298,6 +299,28 @@ func writeIndexV2(t *testing.T, dir string, names ...string) {
 	}
 }
 
+// captureBoundsModes runs the capture preflight of run both ways it lists
+// paths: from the checkout's own listing, and from the staging index.
+func captureBoundsModes(t *testing.T, e *Engine, run domain.RunID, checkout string) map[string]error {
+	t.Helper()
+	held, err := e.heldRepo(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := e.scratchIndex(store, checkout, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]error{
+		"listing":       e.checkCaptureBounds(t.Context(), run, checkout, "", heldContent{}, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false),
+		"staging index": e.checkCaptureBounds(t.Context(), run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit, false),
+	}
+}
+
 func TestCaptureRefusesAPathWithParentSegments(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -318,20 +341,61 @@ func TestCaptureRefusesAPathWithParentSegments(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range tc.files {
-				file := filepath.Join(checkout, name)
-				if mkErr := os.MkdirAll(filepath.Dir(file), 0o700); mkErr != nil {
-					t.Fatal(mkErr)
-				}
-				if writeErr := os.WriteFile(file, []byte("x"), 0o600); writeErr != nil {
-					t.Fatal(writeErr)
-				}
+				writeTestFile(t, filepath.Join(checkout, name))
 			}
 			writeIndexV2(t, checkout, tc.path)
-			err = e.checkEvidenceCaptureBounds(t.Context(), "run-staged-path", checkout)
 			want := fmt.Sprintf("gitengine: Git returned an invalid staged path %q", tc.path)
-			if err == nil || err.Error() != want {
-				t.Fatalf("capture bounds = %v, want %s", err, want)
+			for mode, err := range captureBoundsModes(t, e, "run-staged-path", checkout) {
+				if err == nil || err.Error() != want {
+					t.Errorf("%s: capture bounds = %v, want %s", mode, err, want)
+				}
 			}
 		})
+	}
+}
+
+func TestCaptureSkipsAPathUnderALinkedDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		link       string
+		fileExists bool
+	}{{"../outside", false}, {"../outside", true}, {"absolute", false}, {"absolute", true}} {
+		t.Run(fmt.Sprintf("link %s, file exists %v", tc.link, tc.fileExists), func(t *testing.T) {
+			e := newUnitEngine(t)
+			seedEvidenceWorkspace(t, e, "ws-linked-dir")
+			checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-linked-dir", "run-linked-dir", "main", "capture", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(filepath.Dir(checkout), "outside")
+			if err = os.MkdirAll(outside, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.fileExists {
+				writeTestFile(t, filepath.Join(outside, "f"))
+			}
+			target := tc.link
+			if target == "absolute" {
+				target = outside
+			}
+			if err = os.Symlink(target, filepath.Join(checkout, "dir")); err != nil {
+				t.Fatal(err)
+			}
+			writeIndexV2(t, checkout, "dir/f")
+			for mode, err := range captureBoundsModes(t, e, "run-linked-dir", checkout) {
+				if err != nil {
+					t.Errorf("%s: capture bounds = %v, want the path skipped", mode, err)
+				}
+			}
+		})
+	}
+}
+
+func writeTestFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
