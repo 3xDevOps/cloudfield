@@ -84,7 +84,7 @@ func (rec *record) checkoutIdentities() []guest.Checkout {
 func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error) {
 	key := string(run)
 	if v, ok := r.remote.on(key); ok {
-		return nil, v.notHere("reach the git service of")
+		return r.remote.gitClient(ctx, v)
 	}
 	if err := checkKey(key); err != nil {
 		return nil, err

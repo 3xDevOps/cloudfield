@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -28,6 +30,7 @@ type fakeHosts struct {
 	refuse      string
 	listFails   int
 	unreachable bool
+	groupFrozen bool
 }
 
 func newFakeHosts(runs ...string) *fakeHosts {
@@ -90,10 +93,15 @@ func (f *fakeHosts) Call(_ context.Context, host domain.HostID, req *hostpb.Call
 			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "no reservation"}, nil
 		}
 		f.specs = append(f.specs, req.GetSpec())
-		v = &hostpb.VMState{RunId: run, Generation: 3, Image: req.GetSpec().GetImage(), User: req.GetSpec().GetUser(), Env: req.GetSpec().GetEnv()}
+		v = &hostpb.VMState{RunId: run, Generation: 3, Image: req.GetSpec().GetImage(), User: req.GetSpec().GetUser(), Env: req.GetSpec().GetEnv(),
+			WorkingDir: req.GetSpec().GetWorkingDir(), Sudo: req.GetSpec().GetSudo()}
 		f.vms[run] = v
 	case "boot":
 		v.Booted, v.Boots, v.UnitActive = true, v.Boots+1, true
+	case "pause":
+		v.Paused = true
+	case "resume":
+		v.Paused = false
 	case "save":
 		v.Saved, v.Snapshot, v.Exited = true, true, true
 	case "destroy":
@@ -116,17 +124,22 @@ func (f *fakeHosts) List(context.Context, domain.HostID) (*hostpb.ListReply, err
 		f.listFails--
 		return nil, errors.New("machine-1 is unreachable")
 	}
-	reply := &hostpb.ListReply{}
+	reply := &hostpb.ListReply{GroupFrozen: f.groupFrozen}
 	for _, v := range f.vms {
 		reply.Vms = append(reply.Vms, v)
 	}
 	return reply, nil
 }
 
-func (f *fakeHosts) exit(run string, code int32) {
+func (f *fakeHosts) DialGuest(context.Context, string, uint32) (net.Conn, error) {
+	return nil, errors.New("this test has no tunnel")
+}
+
+// exit ends the test's single run, run-a, with code.
+func (f *fakeHosts) exit(code int32) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vms[run].Exited, f.vms[run].ExitCode = true, code
+	f.vms["run-a"].Exited, f.vms["run-a"].ExitCode = true, code
 }
 
 func (f *fakeHosts) sent() []string {
@@ -167,13 +180,13 @@ func TestASessionOnAnotherMachineRunsThere(t *testing.T) {
 	if err != nil || found != id {
 		t.Errorf("find = %q, %v", found, err)
 	}
-	if _, _, _, err = r.Exec(t.Context(), id, []string{"true"}, ""); !errors.Is(err, errNotHere) || !strings.Contains(err.Error(), "machine-1") {
-		t.Errorf("exec = %v", err)
+	if err = r.Halt(t.Context(), id); !errors.Is(err, errNotHere) || !strings.Contains(err.Error(), "machine-1") {
+		t.Errorf("halt = %v", err)
 	}
 	if err = r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}); !errors.Is(err, errNotHere) {
 		t.Errorf("set cache mount = %v", err)
 	}
-	hosts.exit("run-a", 7)
+	hosts.exit(7)
 	st, err := r.Wait(t.Context(), id)
 	if err != nil || st.Code != 7 {
 		t.Errorf("wait = %+v, %v", st, err)
@@ -200,7 +213,7 @@ func TestAWaitOutlastsAnUnreachableMachine(t *testing.T) {
 	if err := r.Start(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	hosts.exit("run-a", 3)
+	hosts.exit(3)
 	hosts.mu.Lock()
 	hosts.listFails = 1
 	hosts.mu.Unlock()
@@ -390,5 +403,138 @@ func TestARefusedAdmitForgetsTheRunAndItsSecrets(t *testing.T) {
 	// FindByCreationKey routes a run to its host on, so it then finds no VM.
 	if _, ok := r.remote.on("run-a"); ok {
 		t.Error("a refused admit left the run routed to its machine")
+	}
+}
+
+// remoteRuntime is a runtime whose VMs on machine-1 answer through the
+// harness's fake helper of each run, standing in for the tunnel.
+func remoteRuntime(t *testing.T, h *harness, hosts *fakeHosts) *Runtime {
+	t.Helper()
+	m := mustRemote(t, hosts)
+	m.newHelper = func(guest.Dialer) (helper, error) { return h.guest("run-a"), nil }
+	h.engine.remoteGuest = m.guest
+	return &Runtime{vms: h.engine, remote: m}
+}
+
+func TestACommandInAVMOnAnotherMachineRunsAsItsSession(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r := remoteRuntime(t, h, hosts)
+	spec := sessionSpec("run-a")
+	spec.User, spec.WorkingDir = "1000:1000", "/workspace"
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _, err := r.Exec(t.Context(), id, []string{"true"}, "")
+	if err != nil || code != 0 {
+		t.Fatalf("exec = %d, %v", code, err)
+	}
+	spawned := h.guest("run-a").spawned()
+	if len(spawned) != 1 || spawned[0].User != "1000:1000" || spawned[0].Dir != "/workspace" || !spawned[0].NoNewPrivileges ||
+		!slices.Contains(spawned[0].Env, "TOKEN=s3cret") {
+		t.Errorf("spawned = %+v", spawned)
+	}
+	if _, err = h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("a command in a VM on another machine made a record here: %v", err)
+	}
+	if _, err = r.Attach(t.Context(), id); err != nil {
+		t.Errorf("attach = %v", err)
+	}
+	g, err := r.Git(t.Context(), "run-a")
+	if err != nil || g == nil {
+		t.Errorf("git = %v, %v", g, err)
+	}
+	if err = r.Pause(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = r.Exec(t.Context(), id, []string{"true"}, ""); err == nil || !strings.Contains(err.Error(), "it is paused") {
+		t.Errorf("exec in a paused VM = %v", err)
+	}
+	hosts.exit(0)
+	if _, err = r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git of an ended VM = %v", err)
+	}
+	if _, err = r.Freeze(id); !errors.Is(err, errNotHere) {
+		t.Errorf("freeze = %v", err)
+	}
+}
+
+// bootedRemoteRun creates and boots run-a on a host with a real session user,
+// so a refusal test isolates the condition it sets, not an empty user.
+func bootedRemoteRun(t *testing.T, h *harness, hosts *fakeHosts) (*Runtime, runtime.ID) {
+	t.Helper()
+	r := remoteRuntime(t, h, hosts)
+	spec := sessionSpec("run-a")
+	spec.User, spec.WorkingDir = "1000:1000", "/workspace"
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	return r, id
+}
+
+func TestARoutedExecRefusesAVMWithNoSourcedUser(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		taint func(*hostpb.VMState)
+	}{
+		{"partial", func(st *hostpb.VMState) { st.Partial = true }},
+		{"empty user", func(st *hostpb.VMState) { st.User = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			hosts := newFakeHosts("run-a")
+			r, id := bootedRemoteRun(t, h, hosts)
+			hosts.mu.Lock()
+			tc.taint(hosts.vms["run-a"])
+			hosts.mu.Unlock()
+			if _, _, _, err := r.Exec(t.Context(), id, []string{"true"}, ""); err == nil {
+				t.Fatal("a routed exec ran against a VM with no sourced user")
+			}
+			if n := len(h.guest("run-a").spawned()); n != 0 {
+				t.Errorf("spawned %d processes; a VM with no sourced user must not spawn one as root", n)
+			}
+		})
+	}
+}
+
+func TestARoutedExecRefusesAFrozenHostGroup(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	hosts.mu.Lock()
+	hosts.groupFrozen = true
+	hosts.mu.Unlock()
+	if _, _, _, err := r.Exec(t.Context(), id, []string{"true"}, ""); err == nil || !strings.Contains(err.Error(), "frozen") {
+		t.Fatalf("exec on a frozen host group = %v; want a frozen refusal", err)
+	}
+	if n := len(h.guest("run-a").spawned()); n != 0 {
+		t.Errorf("spawned %d processes into a frozen group", n)
+	}
+}
+
+func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, _ := bootedRemoteRun(t, h, hosts)
+	// A transient List failure of a live VM must not read as not running, or
+	// Files would serve its old recorded tree as if it were current.
+	hosts.mu.Lock()
+	hosts.listFails = 1
+	hosts.mu.Unlock()
+	if _, err := r.Git(t.Context(), "run-a"); err == nil || errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("git on a transient List failure = %v; want a surfaced error, not ErrVMNotRunning", err)
+	}
+	// Once the VM has definitively ended, git reports it not running.
+	hosts.exit(0)
+	if _, err := r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git of an ended VM = %v; want ErrVMNotRunning", err)
 	}
 }
