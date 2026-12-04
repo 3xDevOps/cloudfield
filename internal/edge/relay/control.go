@@ -24,6 +24,7 @@ var (
 	errUnclaimed        = fmt.Errorf("unclaimed for %s: an unclaimed server is relayed only claim connections, for this long", edgeproto.UnclaimedTTL)
 	errDraining         = errors.New("edge is shutting down")
 	errUnenrolled       = errors.New("server is no longer enrolled at this edge")
+	errClaimRecorded    = errors.New("claim recorded after this connection enrolled; reconnect to learn it")
 	errHandshakeTimeout = fmt.Errorf("enrollment not completed within %s", handshakeTimeout)
 )
 
@@ -548,23 +549,32 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 	case m.Owner != edgeproto.AccountPrincipal(g.account):
 		return reportRefused("the owner is not the account connection %s was opened for", m.ConnID)
 	}
-	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
+	// The server spent its claim code before it reported, so the claim is
+	// recorded even once a newer connection replaced reg and cancelled
+	// reg.ctx.
+	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
 	defer cancel()
 	release, err := r.turn(ctx, reg.id)
 	if err != nil {
 		return reportRefused("wait for the running enrollment, leave or removal: %v", err)
 	}
 	defer release()
-	r.mu.Lock()
-	current := r.servers[reg.id] == reg
-	r.mu.Unlock()
-	if !current {
-		// The newer registration read the claim and told the server.
-		return reportRefused("%v", errReplaced)
-	}
-	return r.recordOwner(reg, func(ctx context.Context) error {
+	err = r.recordOwner(reg, func(context.Context) error {
+		ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
+		defer cancel()
 		return r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account, reg.origin, reg.agentVersion)
 	})
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	cur := r.servers[reg.id]
+	stale := cur != nil && cur != reg && !cur.claimed
+	r.mu.Unlock()
+	if stale {
+		cur.cancel(errClaimRecorded)
+	}
+	return nil
 }
 
 // ownerChanged runs after a transfer or an ownerless report was recorded,

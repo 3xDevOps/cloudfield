@@ -242,6 +242,36 @@ func TestUnenrollWaitsForReady(t *testing.T) {
 	<-done
 }
 
+// TestRemoveEndsWithinItsContext has the owner remove a server the relay
+// published but has not sent Ready to yet, and the removal's context end
+// once the server is removed: the removal returns without waiting for
+// Ready and still ends the registration and its control channel.
+func TestRemoveEndsWithinItsContext(t *testing.T) {
+	e := newEnv(t)
+	a := claimedAgent(t, e)
+	ready := unready(e, a.id)
+	defer close(ready)
+	e.r.mu.Lock()
+	reg := e.r.servers[a.id]
+	e.r.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	e.dir.mu.Lock()
+	e.dir.removedHook = cancel
+	e.dir.mu.Unlock()
+
+	removed := make(chan error, 1)
+	go func() { removed <- e.r.Remove(ctx, a.id, account("owner")) }()
+	if err := removalResult(t, removed); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if cause := context.Cause(reg.ctx); !errors.Is(cause, errUnenrolled) {
+		t.Fatalf("registration after the removal: %v, want %v", cause, errUnenrolled)
+	}
+	if err := a.closedWith(t); !strings.Contains(err.Error(), errUnenrolled.Error()) {
+		t.Fatalf("control channel closed with %v, want %v", err, errUnenrolled)
+	}
+}
+
 // TestOpenWaitsForReady opens a connection on a registration the relay
 // published but has not sent Ready on yet: the open follows Ready, which
 // the server expects first.

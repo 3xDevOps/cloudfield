@@ -54,6 +54,9 @@ type fakeDir struct {
 	// unenrollHook, when set, runs at the start of every Unenroll and
 	// Remove, before the removal.
 	unenrollHook func()
+	// removedHook, when set, runs at the end of every Unenroll and Remove
+	// that removed the server.
+	removedHook func()
 	// claimHook, when set, runs at the start of every RecordClaim.
 	claimHook  func()
 	unenrolled []string
@@ -281,13 +284,18 @@ func (d *fakeDir) remove(ctx context.Context, serverID string, owner *edgeproto.
 		return err
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if owner != nil && d.ownerOf[serverID] != edgeproto.AccountPrincipal(*owner) {
+		d.mu.Unlock()
 		return errors.New("only the owner can remove it")
 	}
 	d.unenrolled = append(d.unenrolled, serverID)
 	delete(d.owners, serverID)
 	delete(d.ownerOf, serverID)
+	removed := d.removedHook
+	d.mu.Unlock()
+	if removed != nil {
+		removed()
+	}
 	return nil
 }
 
