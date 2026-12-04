@@ -2193,9 +2193,9 @@ failure the periodic tries stop:
   the session is deleted`. Such a session cannot be relaunched. **Free
   sandbox…** tries the capture once more and returns its error. A close
   tries it too, except inside the last failed boot's backoff, which a
-  server restart forgets: then it boots nothing and fails with `...
-  Cloudfield boots the VM to commit it again at <time>`, the first time a
-  close boots it. **Delete
+  server restart forgets: then it boots nothing and fails with `... a
+  close after <time> boots the VM to commit it again`; nothing boots it
+  before a person closes or deletes again. **Delete
   run** (`cloudfield delete <session-id>`) makes that try too, and removes
   the VM and what it holds whether the try works or fails. A try the host
   is too short of memory to boot the VM for is not made: the delete fails

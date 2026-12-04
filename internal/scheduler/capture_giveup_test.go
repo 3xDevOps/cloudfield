@@ -96,8 +96,8 @@ func TestARepeatedCloseOfAGivenUpVMWaitsForTheBackoff(t *testing.T) {
 	t.Parallel()
 	e, vr, run := givenUpStoppedVM(t, nil)
 	for range 2 {
-		if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), "boots the VM to commit it again at") {
-			t.Fatalf("close inside the backoff = %v, want when the VM boots again", err)
+		if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), "a close after ") {
+			t.Fatalf("close inside the backoff = %v, want when a close boots the VM again", err)
 		}
 	}
 	if got := vr.boots.Load(); got != 6 {

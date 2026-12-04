@@ -187,7 +187,11 @@ func (s *Scheduler) captureBootPendingLocked(ctx context.Context, r *domain.Run,
 		return nil
 	}
 	if retry, ok := s.captureBoots[r.ID]; ok && !retry.due(finishedAt(r), s.cfg.Now()) {
-		return &captureBootWait{cause: cause, at: retry.next}
+		wait := &captureBootWait{cause: cause, at: retry.next}
+		if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
+			wait.running = "a close after " + retry.next.Format(time.RFC3339) + " boots the VM to commit it again"
+		}
+		return wait
 	}
 	return nil
 }
