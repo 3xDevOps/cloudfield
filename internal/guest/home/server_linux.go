@@ -56,7 +56,7 @@ func Serve(l net.Listener, cfg Config, reserve Reserve) error {
 	defer close(stop)
 	go s.lease(ticks.C, stop, time.Now)
 	k := newKept()
-	return newGRPC(s, k, k.intercept).Serve(l)
+	return newGRPC(s, k, s.gate(k.service), k.intercept).Serve(l)
 }
 
 // newGRPC serves s through k and interceptors, the first outermost.
@@ -96,6 +96,10 @@ type server struct {
 	lockGen             uint64
 	silent              int
 	lastTick, notBefore time.Time
+	// genMu is held for reading by each call the gate lets through while
+	// it runs, and for writing by a lapse, which alone moves lockGen; it is
+	// taken before mu.
+	genMu sync.RWMutex
 }
 
 // share holds its source open from the start, as a bind mount would. A

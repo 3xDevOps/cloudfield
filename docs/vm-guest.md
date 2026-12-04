@@ -520,6 +520,37 @@ mounted. It is package `internal/guest/home`, API
   gone, even through a replayed answer of 0. `LockRenew` changes no lock
   and is never kept, so it pins no operation number; it is a lock call
   for the boot rule above.
+- A guest that holds locks is to stamp its calls with
+  `cloudfield-locks: <service>.<lock_gen>` (`home.LocksKey`): the run of
+  the service and the generation it took its locks under; no guest stamps
+  yet. A stamped call that changes a file, every kept call but the lock
+  calls (`Open`, `Write`, `Setattr`, `Fsync`, `Release`, `Mknod`,
+  `Symlink`, `Link`, `Remove`, `Rename`), runs only when its stamp is the
+  current value exactly. Any other stamp, an older generation, another run
+  of the service as after a restart or a restore, or a value not in that
+  form, gets gRPC `FailedPrecondition` with the current value in the
+  `cloudfield-locks` reply header and the run in `cloudfield-service`. The
+  call does not run, keeps no result and moves no done-below, so its
+  repeat under the current stamp is decided as that of a call that never
+  reached the service. Unstamped
+  calls, the reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`,
+  `Statfs`) and the lock calls never meet this check, whatever they carry:
+  a late lock call is ordered by `lock_seq` and `lock_gen`.
+- A stamped call that passed the check holds off a lapse until it returns,
+  and a lapse that is due holds off every stamped call that changes a file
+  until it is done; those then meet the new generation. So a `Write`
+  checked before a lapse ends before another VM can take the lock, and one
+  sent before a lapse and read after it is refused. Only the calls already
+  running delay a lapse, each by its own host file calls, however many
+  stamped calls follow; the VM's other calls, its lock calls among them,
+  run meanwhile, and a lock call then renews the lease and the lapse does
+  not come.
+- A repeated lock call answered from its kept result after a lapse still
+  carries its first `lock_seq` and `lock_gen`, so a take repeated after a
+  lapse answers 0 though the lock is gone. A guest that believes it holds
+  that lock writes nothing under it: its next stamped change is refused,
+  and its next renewal, within `LockRenewInterval` while it runs, carries
+  the new `lock_gen`.
 - `LockLease` is `hostproto.Grace`, the time within which a host and its
   primary must hear each other for their link to count as up;
   `TestLockLeaseIsTheHostGrace` fails when they differ.
@@ -551,7 +582,7 @@ mounted. It is package `internal/guest/home`, API
   (`haltLive`, `internal/scheduler/sleep_halt.go`, then `engine.halt`):
   Cloud Hypervisor pauses the guest and the monitor runs on, so the locks
   lapse after the lease. The guest runs on at the wake and learns of the
-  lapse from `lock_gen`.
+  lapse from `lock_gen` or from its first stamped change, which is refused.
 - The memory brake freezes the VM's whole systemd unit through its
   `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
   the monitor, and with it the service, is frozen with the guest and

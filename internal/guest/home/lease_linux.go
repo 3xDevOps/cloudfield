@@ -45,24 +45,41 @@ func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}, now func() 
 // lock the VM holds or a call waits for, as one change of the lock state:
 // one lock_seq and a new generation. It reads the time once it holds s.mu:
 // a tick's own value is when it was due, and a time read before the lock
-// misses a stall spent waiting for it.
+// misses a stall spent waiting for it. A lapse first waits for the calls
+// the gate let through, and holds off the later ones, which then meet the
+// new generation.
 func (s *server) tick(now func() time.Time) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	at := now()
 	if !s.lastTick.IsZero() && at.Sub(s.lastTick) > leaseStall {
 		s.notBefore = at.Add(LockRenewInterval)
 	}
 	s.lastTick = at
 	s.silent++
-	held := len(s.locks.records) + len(s.locks.flocks)
-	if s.silent < lapseTicks || at.Before(s.notBefore) || held == 0 && s.waiting.Load() == 0 {
+	due := s.lapseDue(at)
+	s.mu.Unlock()
+	if !due {
 		return
 	}
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.lapseDue(at) {
+		return
+	}
+	held := len(s.locks.records) + len(s.locks.flocks)
 	s.locks.close()
 	s.lockSeq++
 	s.lockGen++
 	slog.Warn("home: released the locks of a guest not heard from", "locks", held, "after", LockLease)
+}
+
+// lapseDue reports whether the lease has run out with a lock held or
+// waited for, at the tick counted at at. s.mu is held.
+func (s *server) lapseDue(at time.Time) bool {
+	held := len(s.locks.records) + len(s.locks.flocks)
+	return s.silent >= lapseTicks && !at.Before(s.notBefore) && (held != 0 || s.waiting.Load() != 0)
 }
 
 // renew starts the silence again and returns the generation of the locks.
