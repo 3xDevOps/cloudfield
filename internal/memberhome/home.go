@@ -276,11 +276,11 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 		if err != nil {
 			return refusePath(rawTo)
 		}
-		if homeLocked(from) {
-			return refuseLocked(from, "rename or move")
-		}
 		if m.homePinned(from) {
 			return refusePinned(from, "rename or move")
+		}
+		if homeLocked(from) {
+			return refuseLocked(from, "rename or move")
 		}
 		if homeHoldsCredentials(from) {
 			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)

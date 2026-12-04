@@ -235,8 +235,10 @@ func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 	}
 	wantHomeError(t, c.Call(protocol.MethodHomeWrite, protocol.HomeWriteParams{Path: ".claude/.config.json", Content: "{}"}, nil),
 		protocol.CodeDenied, ".claude/.config.json is a login running sessions mount; Files cannot edit it without detaching them")
-	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".claude/.config.json", To: "config.json"}, nil),
-		protocol.CodeDenied, ".claude/.config.json is a login running sessions mount; Files cannot rename or move it without detaching them")
+	for _, rel := range []string{".claude/.config.json", ".codex/auth.json"} {
+		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: rel, To: "moved.json"}, nil),
+			protocol.CodeDenied, rel+" is a login running sessions mount; Files cannot rename or move it without detaching them")
+	}
 	var read protocol.ConfigFileReadResult
 	if err := c.Call(protocol.MethodHomeRead, protocol.HomePathParams{Path: ".claude/.config.json"}, &read); err != nil || read.Writable {
 		t.Fatalf("home.read .claude/.config.json = %+v, %v; want read-only", read, err)
