@@ -66,3 +66,97 @@ func TestCommitAllReachesExtrasWhenMainCheckoutIsGone(t *testing.T) {
 		t.Fatalf("PublishRunBranch = %v, want ErrCheckoutNotFound", err)
 	}
 }
+
+// fetchSetup gives workspace ws1 a branch feature one commit past main, and
+// a session checkout to fetch it into. It returns the checkout and the
+// branch's commit.
+func fetchSetup(t *testing.T, e *Engine) (checkout, commit string) {
+	t.Helper()
+	seedEvidenceWorkspace(t, e, "ws1")
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run-into", "main", "into", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return checkout, pushCommit(t, repo, "feature", "feature.txt")
+}
+
+// pushCommit commits name onto main of a clone of repo and pushes it as
+// branch, returning the commit.
+func pushCommit(t *testing.T, repo, branch, name string) string {
+	t.Helper()
+	work := t.TempDir()
+	gitFileTest(t, work, "clone", "-q", "--branch", "main", repo, ".")
+	if err := os.WriteFile(filepath.Join(work, name), []byte(name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, work, "add", name)
+	gitFileTest(t, work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", name)
+	gitFileTest(t, work, "push", "-q", "--force", repo, "HEAD:refs/heads/"+branch)
+	return runCheckoutGit(t, work, "rev-parse", "HEAD")
+}
+
+func TestFetchRunBranchIgnoresTheCheckoutHooks(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout, want := fetchSetup(t, e)
+	marker := filepath.Join(t.TempDir(), "ran")
+	script := []byte("#!/bin/sh\nprintf ran >> " + marker + "\n")
+	hook := filepath.Join(checkout, ".git", "hooks", "reference-transaction")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	monitor := filepath.Join(t.TempDir(), "monitor")
+	if err := os.WriteFile(monitor, script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "config", "core.fsmonitor", monitor)
+
+	got, err := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", "refs/remotes/children/run-other")
+	if err != nil {
+		t.Fatalf("FetchRunBranch: %v", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Errorf("marker written, stat = %v", statErr)
+	}
+	if got != want {
+		t.Fatalf("FetchRunBranch = %s, want %s", got, want)
+	}
+	if ref := runCheckoutGit(t, checkout, "-c", "core.hooksPath=/dev/null", "rev-parse", "refs/remotes/children/run-other"); ref != want {
+		t.Fatalf("checkout ref = %s, want %s", ref, want)
+	}
+}
+
+func TestFetchRunBranchIgnoresTheCheckoutURLRewrites(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout, want := fetchSetup(t, e)
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other.git")
+	gitFileTest(t, filepath.Dir(other), "clone", "-q", "--bare", repo, other)
+	decoy := pushCommit(t, other, "feature", "decoy.txt")
+	runCheckoutGit(t, checkout, "config", "url."+other+".insteadOf", repo)
+
+	got, err := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", "refs/remotes/children/run-other")
+	if err != nil {
+		t.Fatalf("FetchRunBranch: %v", err)
+	}
+	if got != want {
+		t.Fatalf("FetchRunBranch = %s, want %s", got, want)
+	}
+	if ref := runCheckoutGit(t, checkout, "rev-parse", "refs/remotes/children/run-other"); ref != want {
+		t.Fatalf("checkout ref = %s, want %s", ref, want)
+	}
+	cmd := exec.Command("git", "-C", checkout, "cat-file", "-e", decoy)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if cmd.Run() == nil {
+		t.Fatalf("the checkout holds decoy commit %s", decoy)
+	}
+}
