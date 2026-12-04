@@ -1995,8 +1995,25 @@ per-request import limits remain authoritative after JSON decoding. The SSH cont
 The HTTP gateway admits at most two imports at once, before reading their
 bodies, and retains admission through backend processing and the response.
 Excess requests receive HTTP 503 (`configuration import capacity is busy;
-retry later`) without being read. An import body must make progress within
-30 seconds and finish within 15 minutes; expired reads return HTTP 408.
+retry later`) without being read; a refusal here reaches no server and is
+not audited. An import body must make progress within 30 seconds and
+finish within 15 minutes; expired reads return HTTP 408. While a
+connection carries an admitted import, each write the server makes to its
+socket must complete within 30 seconds: the reply, a result or an error (a
+failed body read included), the `100 Continue`, a TLS key update
+acknowledgement, and over HTTP/2 the frames of the connection's other
+requests, including a write already pending when the import is admitted. A
+write past that fails and the connection closes, over HTTP/2 with its
+other requests. The reply is written in 16 KiB pieces, about one
+TLS record each, so on every protocol a reader must take about 16 KiB every
+30 seconds; a reply that fits in the socket buffers frees the slot as soon
+as it is buffered. Over HTTP/2 each piece must be written within 30
+seconds, waiting for the client's flow-control credit included, or its
+stream is reset. No reply piece starts after 15 minutes; a reply cut there
+ends short of its `Content-Length`. The body and the reply each have their
+own 15 minutes and neither limits the server's processing of the import,
+so an import has no end-to-end time limit. With no import in flight, the
+connection's writes have no deadline.
 These are transfer protections, not limits on a directory.
 SSH frames exceeding 64 KiB require a separate server admission: two globally
 and one per member, retained through the response. Small control requests
