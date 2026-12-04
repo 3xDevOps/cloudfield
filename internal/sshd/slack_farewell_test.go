@@ -3,12 +3,15 @@ package sshd
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/linear/api"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -69,6 +72,28 @@ func TestMemberRemoveSendsTheSlackLinksLastMessageFirst(t *testing.T) {
 	if _, gerr := e.store.GetMember(context.Background(), target.ID); gerr == nil {
 		t.Error("member still exists, want removed")
 	}
+}
+
+// A refused last message is reported with every other cleanup failure of
+// the removal, each named.
+func TestMemberRemoveReportsEachFailure(t *testing.T) {
+	t.Parallel()
+	slack := &farewells{err: errors.New("slack refused in this test")}
+	dir := t.TempDir()
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.Slack = slack
+		c.Services.Linear = &api.Service{Keys: api.NewKeys(dir)}
+	})
+	slack.db = e.db
+	asSuperAdmin(t, e)
+	_, target := addMember(t, e, "Target", domain.RoleCollaborator, false)
+	putLink(t, e.db, target.ID, "U1")
+	if err := os.MkdirAll(filepath.Join(dir, string(target.ID)+".key", "stuck"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := controlClient(t, e).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(target.ID)}, nil)
+	wantRefusal(t, err, "the last message to your Slack link failed: slack refused in this test")
+	wantRefusal(t, err, "its Linear key is not")
 }
 
 // When both merged members have a Slack link, the absorbed member's gets

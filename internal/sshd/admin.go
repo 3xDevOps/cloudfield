@@ -358,17 +358,15 @@ func (s *Server) memberRemove(ctx context.Context, member domain.MemberID, param
 	s.closeMemberConns(id)
 	s.notifyDirectory()
 	s.publishDroppedDevices(ctx, member, ids, devs)
-	if err := s.endLostAutoAllow(ctx, protocol.MethodMemberRemove); err != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", errors.Join(err, keyErr, linearErr, slackErr)))
-	}
+	errs := []error{s.endLostAutoAllow(ctx, protocol.MethodMemberRemove), slackErr}
 	if keyErr != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but its signing key is not: %w", keyErr))
+		errs = append(errs, fmt.Errorf("its signing key is not: %w", keyErr))
 	}
 	if linearErr != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but its Linear key is not: %w", linearErr))
+		errs = append(errs, fmt.Errorf("its Linear key is not: %w", linearErr))
 	}
-	if slackErr != nil {
-		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", slackErr))
+	if err := errors.Join(errs...); err != nil {
+		return nil, rpcError(fmt.Errorf("member.remove: the member is removed, but %w", err))
 	}
 	return struct{}{}, nil
 }

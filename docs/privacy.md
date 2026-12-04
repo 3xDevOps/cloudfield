@@ -849,10 +849,12 @@ terminal and shows a made one only on one: with stdin or stderr redirected,
 `--logins` refuses at the prompt, and a failed write of the passphrase stops
 the export before anything is written. `--dry-run`, and the list printed
 before the prompt, work with output redirected. `--out` cannot be the
-sign-ins file's own name, compared without case. When a session changes a
-login or its account between the list and the passphrase (a refreshed
-token does not count), the server refuses with
-`your sign-ins changed since the list; run the export again`.
+sign-ins file's own name, compared without case. When, between the list
+and the passphrase, a sign-in's kind, the fields it carries or the account
+details the list shows change (a refreshed token does not count), the
+server refuses with `your sign-ins changed since the list; run the export
+again`. A login swapped for another whose details are the same is not
+caught.
 It travels to the server in the request, over your own
 authenticated connection; the server encrypts the file in memory, writes
 nothing to the data directory or your home, and does not store, log or
