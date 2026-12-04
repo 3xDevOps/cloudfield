@@ -224,6 +224,8 @@ func signInEnded(out io.Writer, agent, id string, login *protocol.AgentLogin, er
 		lines = append(lines, "Use for shares is on: teammates you share your account with can be served by it"+charged+"; turn it off with: cloudfield agent logins share "+name+" off")
 	case login.PerUse:
 		lines = append(lines, "Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share "+name+" on")
+	default:
+		lines = append(lines, "Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share "+name+" on")
 	}
 	_, err = fmt.Fprintln(out, strings.Join(lines, "\n"))
 	return err

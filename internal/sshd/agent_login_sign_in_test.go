@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"golang.org/x/crypto/ssh"
 )
 
 // signInSeam is a sign-in seam whose sign-in is reserved and running; it
@@ -24,6 +27,7 @@ type signInSeam struct {
 	added     func(domain.AgentLogin)
 	running   *protocol.AgentLoginSignIn
 	reached   []string
+	shared    []bool
 	cancelErr error
 	// settle, when set, adds the running sign-in's login during
 	// RunningLoginSignIn: before or after it reads the running sign-in.
@@ -31,8 +35,9 @@ type signInSeam struct {
 	settleBeforeRead bool
 }
 
-func (f *signInSeam) BeginLoginSignIn(_ context.Context, _ domain.MemberID, _, name string, added func(domain.AgentLogin)) (domain.LoginID, error) {
+func (f *signInSeam) BeginLoginSignIn(_ context.Context, _ domain.MemberID, _, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	f.reached = append(f.reached, protocol.MethodAgentLoginAdd)
+	f.shared = append(f.shared, shared)
 	f.added = added
 	f.running = &protocol.AgentLoginSignIn{LoginID: "lgn-signin0000", Name: name, EndsAt: time.Unix(1700000000, 0).UTC()}
 	return "lgn-signin0000", nil
@@ -226,6 +231,71 @@ func TestAgentLoginListShowsALoginItCannotRead(t *testing.T) {
 	}
 	if !strings.Contains(problems["lgn-gone000000"], "lgn-gone000000") || strings.Contains(raw, "test-refresh") {
 		t.Fatalf("list = %s; want gone's problem naming its missing directory and no credential", raw)
+	}
+}
+
+// The member's share choice for a new login starts on, is remembered from
+// the last add that carried one, and is what an add without one uses. It is
+// the member's own: another member's adds neither read nor change it, and
+// the assistant cannot set it.
+func TestTheShareChoiceIsRememberedForTheMembersNextAdd(t *testing.T) {
+	e := newLoginEnv(t)
+	seam := &signInSeam{}
+	e.srv.cfg.LoginSignIns = seam
+	ctx := context.Background()
+	bo := &domain.Member{DisplayName: "Bo", PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey())), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(ctx, bo); err != nil {
+		t.Fatal(err)
+	}
+	shareNew := func(member domain.MemberID) bool {
+		t.Helper()
+		out, raw := e.list(t, member)
+		if !strings.Contains(raw, `"share_new":`) {
+			t.Fatalf("agent.login.list = %s; want share_new", raw)
+		}
+		return out.ShareNew
+	}
+	add := func(member domain.MemberID, params string) {
+		t.Helper()
+		if _, perr := e.srv.dispatch(ctx, member, protocol.MethodAgentLoginAdd, json.RawMessage(params)); perr != nil {
+			t.Fatalf("agent.login.add %s: %v", params, perr)
+		}
+	}
+
+	raw, perr := e.call(t, e.member.ID, protocol.MethodServerInfo, struct{}{})
+	var info protocol.ServerInfoResult
+	if perr != nil || json.Unmarshal(raw, &info) != nil || !slices.Contains(info.Features, protocol.FeatureLoginsShareChoice) {
+		t.Fatalf("server.info = %s, %v; want feature %s", raw, perr, protocol.FeatureLoginsShareChoice)
+	}
+	if !shareNew(e.member.ID) {
+		t.Fatal("share_new before any choice = false; want true")
+	}
+	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodAgentLoginAdd, json.RawMessage(`{"agent":"claude","name":"work","shared":false}`)); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("assistant agent.login.add with shared = %v; want refused", perr)
+	}
+	if !shareNew(e.member.ID) {
+		t.Fatal("share_new after the assistant's refused add = false; want true")
+	}
+
+	add(e.member.ID, `{"agent":"claude","name":"work","shared":false}`)
+	if shareNew(e.member.ID) {
+		t.Fatal("share_new after an add chose off = true; want false")
+	}
+	add(e.member.ID, `{"agent":"claude","name":"next"}`)
+	if !shareNew(bo.ID) {
+		t.Fatal("Bo's share_new after Ada chose off = false; want true")
+	}
+	add(bo.ID, `{"agent":"claude","name":"bo"}`)
+	add(bo.ID, `{"agent":"claude","name":"bo2","shared":true}`)
+	if shareNew(e.member.ID) {
+		t.Fatal("Ada's share_new after Bo chose on = true; want false")
+	}
+	add(e.member.ID, `{"agent":"claude","name":"last","shared":true}`)
+	if !shareNew(e.member.ID) {
+		t.Fatal("share_new after an add chose on = false; want true")
+	}
+	if got, want := fmt.Sprint(seam.shared), "[false false true true true]"; got != want {
+		t.Fatalf("the sign-ins began shared %s; want %s: Ada off, Ada's remembered off, Bo's default on, Bo on, Ada on", got, want)
 	}
 }
 
