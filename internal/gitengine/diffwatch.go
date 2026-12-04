@@ -147,20 +147,13 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 			lastBase = ""
 		}
 	}
-	// What the branch holds, not the checkout's HEAD, is what was published:
-	// a HEAD whose publish failed before a restart, such as one refused at
-	// the workspace's bound, is published again. A HEAD the branch holds, as
-	// when a member pushed past it, or a branch a member deleted, counts as
-	// published. A branch that cannot be read leaves it unknown, and the
-	// watch's first check publishes, or reads it again.
+	// A branch that cannot be read leaves what was published unknown: the
+	// watch's first check reads it again before it publishes.
 	published := head
 	if e.cfg.Relay == nil {
-		repo, tip, tipErr := e.publishedTip(ctx, run, meta)
-		switch {
-		case tipErr != nil && !errors.Is(tipErr, ErrRepoNotFound):
+		var tipErr error
+		if published, tipErr = e.branchPublished(ctx, run, meta, head); tipErr != nil {
 			published = ""
-		case tip != "" && !e.isAncestor(ctx, repo, head, tip):
-			published = tip
 		}
 	}
 	refDir := filepath.Dir(filepath.Join(checkout, ".git", "refs", "heads", meta.Branch))
@@ -944,6 +937,19 @@ func (w *diffWatch) checkHead(ctx context.Context) bool {
 	}
 	if head == w.lastHead {
 		return true
+	}
+	if w.lastHead == "" && w.e.cfg.Relay == nil {
+		meta, metaErr := w.e.readRunMeta(w.run)
+		if metaErr == nil {
+			w.lastHead, metaErr = w.e.branchPublished(ctx, w.run, meta, head)
+		}
+		if metaErr != nil {
+			w.warnPublish(metaErr)
+			return false
+		}
+		if head == w.lastHead {
+			return true
+		}
 	}
 	if relay := w.e.cfg.Relay; relay != nil {
 		err = relay.BranchMoved(ctx, w.run, head)

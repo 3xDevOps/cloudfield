@@ -471,6 +471,23 @@ func (e *Engine) publishedBySession(ctx context.Context, store, tip string) bool
 	return false
 }
 
+// branchPublished is what run's branch holds of head, the checkout's HEAD:
+// head when the branch holds it, as when a member pushed past it, or when
+// the branch or the repository is gone; else the branch's tip, and head's
+// publish failed, such as one refused at the workspace's bound.
+func (e *Engine) branchPublished(ctx context.Context, run domain.RunID, meta runMeta, head string) (string, error) {
+	repo, tip, err := e.publishedTip(ctx, run, meta)
+	switch {
+	case errors.Is(err, ErrRepoNotFound):
+		return head, nil
+	case err != nil:
+		return "", err
+	case tip != "" && !e.isAncestor(ctx, repo, head, tip):
+		return tip, nil
+	}
+	return head, nil
+}
+
 // publishedTip is run's workspace repository and its branch's tip there, ""
 // when the branch is gone.
 func (e *Engine) publishedTip(ctx context.Context, run domain.RunID, meta runMeta) (repo, tip string, err error) {
