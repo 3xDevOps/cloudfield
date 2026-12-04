@@ -104,7 +104,7 @@ func KnowledgeItemFromPreference(p store.Preference) KnowledgeItem {
 // KnowledgeListParams lists a workspace's items of Type, any when empty,
 // in State (active, proposed, superseded, invalidated or expired; active
 // when empty), newest first. Type preference lists the caller's own
-// preferences, on a member's own connection only.
+// preferences, in state active or stopped, on a member's own connection only.
 type KnowledgeListParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	Type        string `json:"type,omitempty"`

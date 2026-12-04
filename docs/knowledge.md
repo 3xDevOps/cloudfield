@@ -6,8 +6,9 @@ do, written once in full and kept as versions, beside today's team memory
 notes. The plan is [plans/2026-12-04-knowledge-layer.md](plans/2026-12-04-knowledge-layer.md).
 
 **Not switched on yet.** The methods below exist on the server, but no
-command, skill text, MCP tool or dashboard page reaches them yet, and no
-capability list names them. No session is given a rule yet:
+command, skill text, MCP tool or dashboard page reaches them yet, no
+capability list names them, and the dashboard gateways' `/api/v1/` refuses
+them. No session is given a rule yet:
 the brief a session starts with is still team memory's. Until the release
 that delivers rules is switched on, use them only to try the store on a
 private instance.
@@ -49,20 +50,26 @@ methods read notes but refuse to change one.
 | Reject a proposal | Whoever may make it active, or its author |
 
 A rule written by a person who may make it active is active at once;
-anyone else's is a proposal. `propose` always writes a proposal. A
-session's proposal is seen by that session only, and by members. A session
-cannot activate, edit, withdraw or restore anything, and an isolated
-session cannot write at all. No connector can call these methods.
+anyone else's is a proposal. `propose` always writes a proposal, and never
+changes an active rule. A rule no person approved, in any state, is seen by
+the session that proposed it and by members, never by another session. A
+session cannot activate, edit, withdraw or restore anything, and an
+isolated session cannot write at all. No connector can call these methods.
+A rule for a session needs a writer who reaches every workspace that
+session mounts, and reaches only readers who do.
 
 A refusal, error code -32001, names the rule:
 
 ```
-knowledge.activate: permission denied: a collaborator may propose a workspace rule; a workspace admin makes it active (cloudfield knowledge activate kn-7vdys4dfm4)
+knowledge.activate: permission denied: a collaborator may propose a workspace rule; a workspace admin makes it active (knowledge.activate kn-7vdys4dfm4 at the version reviewed, docs/knowledge.md)
 ```
 
-Text holding a secret gitleaks finds, a NUL byte, or a `<team-memory` or
-`<cloudfield-context`, `-preferences`, `-reference` or `-handoff` tag is
-refused. A session writes at most 20 notes and items in all.
+A text, `scope_ref` or withdrawal `reason` holding a secret gitleaks
+finds, a NUL byte, or a `<team-memory` or `<cloudfield-context`,
+`-preferences`, `-reference` or `-handoff` tag is refused. A session writes
+at most 20 notes and items in all. A rule whose text, directive flag and
+scope equal an active rule's, or a proposal the same person wrote from the
+same session, is refused with error code -32003 naming that rule.
 
 ## Methods
 
@@ -72,7 +79,7 @@ serves `knowledge.list`, `knowledge.search`, `knowledge.show`,
 
 | Method | Parameters | What it does |
 | --- | --- | --- |
-| `knowledge.list` | `type`, `state`, `limit` | List items, newest first. `type: "preference"` lists the caller's own private preferences, to them only |
+| `knowledge.list` | `type`, `state`, `limit` | List items, newest first. `type: "preference"` lists the caller's own private preferences, to them only, `state` `active` (the default) or `stopped` |
 | `knowledge.search` | `words`, `type`, `sessions`, `limit` | List active items matching any word, best first; `sessions: true` searches session outcomes only |
 | `knowledge.show` | `id` | An item and every version of it |
 | `knowledge.write` | `type: "rule"`, `text`, `scope`, `scope_ref`, `directive`, `expires_at` | Write a rule or directive; with `id` and `expected_version`, write the next version of that rule |

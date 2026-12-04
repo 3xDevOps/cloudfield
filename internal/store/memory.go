@@ -672,15 +672,15 @@ func (d *DB) UnpinMemory(ctx context.Context, workspace domain.WorkspaceID, id s
 	return m, nil
 }
 
-// DeleteMemory deletes one note. vet, when set, may refuse it as the
-// transaction reads it.
-func (d *DB) DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*Memory) error) error {
+// DeleteMemory deletes one note for member by. vet, when set, may refuse it
+// as the transaction reads it.
+func (d *DB) DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, vet func(*Memory) error) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: delete memory %s: begin: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ids, err := vetThenDeleteMemory(ctx, tx, vet, `workspace_id = ? AND id = ?`, workspace, id)
+	ids, err := vetThenDeleteMemory(ctx, tx, by, vet, `workspace_id = ? AND id = ?`, workspace, id)
 	if err != nil {
 		return fmt.Errorf("store: delete memory %s: %w", id, err)
 	}
@@ -694,15 +694,15 @@ func (d *DB) DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id 
 }
 
 // DeleteMemoryByRun deletes every note attributed to run, pinned or not,
-// and returns their IDs in order. vet, when set, may refuse any of them,
-// which deletes none.
-func (d *DB) DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, vet func(*Memory) error) ([]string, error) {
+// for member by and returns their IDs in order. vet, when set, may refuse
+// any of them, which deletes none.
+func (d *DB) DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, by domain.MemberID, vet func(*Memory) error) ([]string, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: delete memory of session %s: begin: %w", run, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ids, err := vetThenDeleteMemory(ctx, tx, vet, `workspace_id = ? AND run_id = ? AND run_id <> ''`, workspace, run)
+	ids, err := vetThenDeleteMemory(ctx, tx, by, vet, `workspace_id = ? AND run_id = ? AND run_id <> ''`, workspace, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: delete memory of session %s: %w", run, err)
 	}
@@ -715,8 +715,8 @@ func (d *DB) DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID
 // vetThenDeleteMemory removes the notes where selects once vet, when set,
 // passes every one of them. A note they replaced that vet refuses stays
 // replaced instead of coming back. Each removed note leaves a tombstone
-// with its stored reach and text hash, never its text.
-func vetThenDeleteMemory(ctx context.Context, tx *sql.Tx, vet func(*Memory) error, where string, args ...any) ([]string, error) {
+// with its stored reach, text hash and remover by, never its text.
+func vetThenDeleteMemory(ctx context.Context, tx *sql.Tx, by domain.MemberID, vet func(*Memory) error, where string, args ...any) ([]string, error) {
 	selected := `SELECT id FROM memory WHERE ` + where
 	if vet != nil {
 		doomed, err := readMemoryWhere(ctx, tx, `m.id IN (`+selected+`)`, args...)
@@ -745,9 +745,9 @@ func vetThenDeleteMemory(ctx context.Context, tx *sql.Tx, vet func(*Memory) erro
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reason, run_id, purged_at, reach, hash)
-		SELECT m.id, m.workspace_id, 'removed', m.run_id, ?, i.reach, m.hash FROM memory m LEFT JOIN knowledge_items i ON i.id = m.id
-		WHERE m.id IN (`+selected+`)`, append([]any{now}, args...)...); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reason, run_id, purged_at, reach, hash, removed_by)
+		SELECT m.id, m.workspace_id, 'removed', m.run_id, ?, i.reach, m.hash, ? FROM memory m LEFT JOIN knowledge_items i ON i.id = m.id
+		WHERE m.id IN (`+selected+`)`, append([]any{now, by}, args...)...); err != nil {
 		return nil, fmt.Errorf("record the removed notes: %w", err)
 	}
 	return deleteMemory(ctx, tx, where, args...)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ type KnowledgeStore interface {
 	ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, from int, v store.KnowledgeVersion, approvedBy domain.MemberID) (*store.KnowledgeItem, error)
 	ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, version int, by domain.MemberID) (*store.KnowledgeItem, error)
 	SupersedeKnowledge(ctx context.Context, workspace domain.WorkspaceID, old string, next *store.KnowledgeItem, by domain.MemberID) (*store.KnowledgeItem, error)
-	InvalidateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, reason string) (*store.KnowledgeItem, error)
+	InvalidateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, state store.KnowledgeState, owner, by domain.MemberID, reason string) (*store.KnowledgeItem, error)
 	RestoreKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID) (*store.KnowledgeItem, error)
 	ListPreferences(ctx context.Context, member domain.MemberID) ([]store.Preference, error)
 }
@@ -43,7 +44,7 @@ func (s *Service) KnowledgeList(ctx context.Context, member domain.MemberID, p p
 func (s *Service) knowledgeList(ctx context.Context, member domain.MemberID, run domain.RunID, p protocol.KnowledgeListParams) (protocol.KnowledgeListResult, error) {
 	const method = protocol.MethodKnowledgeList
 	if p.Type == protocol.KnowledgeTypePreference {
-		return s.ownPreferences(ctx, member, run, p.WorkspaceID)
+		return s.ownPreferences(ctx, member, run, p)
 	}
 	q := store.KnowledgeQuery{Workspace: domain.WorkspaceID(p.WorkspaceID), Type: store.KnowledgeType(p.Type), Run: run, Limit: p.Limit}
 	if p.State != "" {
@@ -112,13 +113,27 @@ func (s *Service) knowledgeQuery(ctx context.Context, method string, member doma
 	return out, nil
 }
 
-// ownPreferences is member's preferences that apply in workspace, read on
-// the member's own connection; a session never reads them.
-func (s *Service) ownPreferences(ctx context.Context, member domain.MemberID, run domain.RunID, workspace string) (protocol.KnowledgeListResult, error) {
-	const method = protocol.MethodKnowledgeList
+// ownPreferences is member's preferences in p.State, active when empty,
+// that apply in p's workspace, at most p.Limit of them, read on the
+// member's own connection; a session never reads them.
+func (s *Service) ownPreferences(ctx context.Context, member domain.MemberID, run domain.RunID, p protocol.KnowledgeListParams) (protocol.KnowledgeListResult, error) {
+	const method, most = protocol.MethodKnowledgeList, protocol.MemorySearchMaxLimit
 	if run != "" {
 		return protocol.KnowledgeListResult{}, &protocol.Error{Code: protocol.CodeDenied,
 			Message: method + ": a member's preferences are private; a session cannot list them"}
+	}
+	state, limit := p.State, p.Limit
+	switch {
+	case state == "":
+		state = "active"
+	case state != "active" && state != "stopped":
+		return protocol.KnowledgeListResult{}, invalid(method, fmt.Sprintf("a preference's state is active or stopped; got %q", p.State))
+	}
+	if limit == 0 {
+		limit = most
+	}
+	if limit < 0 || limit > most {
+		return protocol.KnowledgeListResult{}, invalid(method, fmt.Sprintf("limit must be between 1 and %d; got %d", most, limit))
 	}
 	prefs, err := s.cfg.Store.ListPreferences(ctx, member)
 	if err != nil {
@@ -126,8 +141,9 @@ func (s *Service) ownPreferences(ctx context.Context, member domain.MemberID, ru
 	}
 	out := protocol.KnowledgeListResult{Items: []protocol.KnowledgeItem{}}
 	for _, pref := range prefs {
-		if pref.WorkspaceID == "" || pref.WorkspaceID == workspace {
-			out.Items = append(out.Items, protocol.KnowledgeItemFromPreference(pref))
+		item := protocol.KnowledgeItemFromPreference(pref)
+		if (pref.WorkspaceID == "" || pref.WorkspaceID == p.WorkspaceID) && item.State == state && len(out.Items) < limit {
+			out.Items = append(out.Items, item)
 		}
 	}
 	return out, nil
@@ -151,8 +167,8 @@ func (s *Service) knowledgeShow(ctx context.Context, member domain.MemberID, run
 	return out, nil
 }
 
-// readItem reads an item member reaches. A session reads a proposal only
-// when it wrote it; any other reads as missing.
+// readItem reads an item member reaches. A session reads a rule no person
+// approved only when it proposed it; any other reads as missing.
 func (s *Service) readItem(ctx context.Context, method string, member domain.MemberID, run domain.RunID, workspace, id string) (*store.KnowledgeItem, []*store.KnowledgeVersion, error) {
 	if workspace == "" || id == "" {
 		return nil, nil, invalid(method, "workspace and item ID are required")
@@ -165,7 +181,8 @@ func (s *Service) readItem(ctx context.Context, method string, member domain.Mem
 	if err != nil {
 		return nil, nil, fail(method, err)
 	}
-	if run != "" && item.State == store.KnowledgeProposed && versions[0].RunID != run {
+	if run != "" && item.Type == store.KnowledgeRule && versions[0].RunID != run &&
+		!slices.ContainsFunc(versions, func(v *store.KnowledgeVersion) bool { return v.ApprovedBy != "" }) {
 		return nil, nil, fail(method, fmt.Errorf("%w: knowledge item %s", store.ErrNotFound, id))
 	}
 	return item, versions, nil
@@ -228,7 +245,7 @@ func (s *Service) knowledgeWrite(ctx context.Context, method string, member doma
 		}
 		if written >= protocol.MemoryMaxAgentNotesPerRun {
 			return protocol.KnowledgeItemResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-				"%s: session %s already wrote %d notes and items, the most one session may write; ask a member to write more (cloudfield knowledge write)",
+				"%s: session %s already wrote %d notes and items, the most one session may write; ask a member to write more (knowledge.write, docs/knowledge.md)",
 				method, run.ID, written)}
 		}
 		v.Source, v.RunID, v.Harness, v.Model = store.MemoryFromAgent, run.ID, run.Harness, run.Model
@@ -256,18 +273,25 @@ func vetText(method, text string) (string, error) {
 		return "", invalid(method, "text is required")
 	case len(text) > store.KnowledgeMaxRuleBodyBytes:
 		return "", invalid(method, fmt.Sprintf("text is %d bytes; a rule holds at most %d", len(text), store.KnowledgeMaxRuleBodyBytes))
-	case strings.ContainsRune(text, 0):
-		return "", invalid(method, "text contains a NUL byte; an item cannot hold one")
+	}
+	return text, vetStored(method, "text", text)
+}
+
+// vetStored refuses free text an item keeps, its field named field, when
+// it holds a NUL byte, a secret or a pack tag.
+func vetStored(method, field, text string) error {
+	if strings.ContainsRune(text, 0) {
+		return invalid(method, field+" contains a NUL byte; an item cannot hold one")
 	}
 	if hits := secretscan.Scan("", []byte(text)); len(hits) > 0 {
-		return "", &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"%s: rejected, gitleaks rule %s at %s; remove the secret and retry", method, hits[0].Kind, hits[0].Location)}
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: rejected, gitleaks rule %s at %s of %s; remove the secret and retry", method, hits[0].Kind, hits[0].Location, field)}
 	}
 	if tag := packTag.FindString(text); tag != "" {
-		return "", &protocol.Error{Code: protocol.CodeDenied,
-			Message: fmt.Sprintf("%s: rejected, an item cannot contain %s; remove it and retry", method, tag)}
+		return &protocol.Error{Code: protocol.CodeDenied,
+			Message: fmt.Sprintf("%s: rejected, %s cannot contain %s; remove it and retry", method, field, tag)}
 	}
-	return text, nil
+	return nil
 }
 
 // checkExpiry refuses a directive without an expiry within 24 hours, and an
@@ -287,6 +311,9 @@ func checkExpiry(method string, directive bool, expires *time.Time) error {
 // the workspace, a repository, paths, itself or its owner; a member names
 // any session of the workspace they reach, or any member.
 func (s *Service) checkScope(ctx context.Context, method string, actor *domain.Member, run *domain.Run, item *store.KnowledgeItem) error {
+	if err := vetStored(method, "scope_ref", item.ScopeRef); err != nil {
+		return err
+	}
 	switch item.ScopeKind {
 	case store.KnowledgeScopeMember:
 		switch {
@@ -307,7 +334,7 @@ func (s *Service) checkScope(ctx context.Context, method string, actor *domain.M
 			return invalid(method, "a run-scope rule names its session")
 		default:
 			r, err := s.cfg.Store.GetRun(ctx, domain.RunID(item.ScopeRef))
-			if err == nil && r.WorkspaceID != item.WorkspaceID {
+			if err == nil && (r.WorkspaceID != item.WorkspaceID || !reachesRun(actor, r)) {
 				err = store.ErrNotFound
 			}
 			if err != nil {
@@ -334,6 +361,21 @@ func (s *Service) checkScope(ctx context.Context, method string, actor *domain.M
 	return nil
 }
 
+// reachesRun is whether actor reaches every workspace run mounts, as acting
+// on the run requires.
+func reachesRun(actor *domain.Member, run *domain.Run) bool {
+	reach := permissions.ActorOf(actor)
+	if !reach.Reaches(run.WorkspaceID) {
+		return false
+	}
+	for _, repo := range run.Extras {
+		if !reach.Reaches(repo.WorkspaceID) {
+			return false
+		}
+	}
+	return true
+}
+
 // reviseRule stores v as rule p.ID's next version: from a person who may
 // make it active, approved by them; for a proposal also from its author.
 func (s *Service) reviseRule(ctx context.Context, method string, actor *domain.Member, run *domain.Run, workspace domain.WorkspaceID, p protocol.KnowledgeWriteParams, v store.KnowledgeVersion) (protocol.KnowledgeItemResult, error) {
@@ -356,6 +398,9 @@ func (s *Service) reviseRule(ctx context.Context, method string, actor *domain.M
 	var approver domain.MemberID
 	may := s.mayActivate(ctx, method, actor, item)
 	switch {
+	case item.State == store.KnowledgeActive && method == protocol.MethodKnowledgePropose:
+		return protocol.KnowledgeItemResult{}, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: %s is active, and a proposal never changes an active rule; propose a new rule, or edit it with knowledge.write", method, item.ID)}
 	case item.State == store.KnowledgeActive && may != nil:
 		return protocol.KnowledgeItemResult{}, may
 	case item.State == store.KnowledgeActive:
@@ -377,7 +422,7 @@ func (s *Service) mayActivate(ctx context.Context, method string, actor *domain.
 	if adminIn(actor, item.WorkspaceID) {
 		return nil
 	}
-	cmd := "cloudfield knowledge activate " + item.ID
+	cmd := "knowledge.activate " + item.ID + " at the version reviewed, docs/knowledge.md"
 	switch item.ScopeKind {
 	case store.KnowledgeScopeMember:
 		if item.ScopeRef == string(actor.ID) {
@@ -476,7 +521,11 @@ func (s *Service) KnowledgeInvalidate(ctx context.Context, member domain.MemberI
 	if err != nil {
 		return protocol.KnowledgeItemResult{}, err
 	}
-	if item, err = s.cfg.Store.InvalidateKnowledge(ctx, item.WorkspaceID, item.ID, member, strings.TrimSpace(p.Reason)); err != nil {
+	reason := strings.TrimSpace(p.Reason)
+	if err = vetStored(method, "reason", reason); err != nil {
+		return protocol.KnowledgeItemResult{}, err
+	}
+	if item, err = s.cfg.Store.InvalidateKnowledge(ctx, item.WorkspaceID, item.ID, item.State, item.OwnerID, member, reason); err != nil {
 		return protocol.KnowledgeItemResult{}, fail(method, err)
 	}
 	return protocol.KnowledgeItemResult{Item: protocol.KnowledgeItemFromStore(item)}, nil

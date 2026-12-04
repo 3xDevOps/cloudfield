@@ -3106,14 +3106,15 @@ CREATE INDEX idx_questions_due ON questions(deadline) WHERE state = 'open' AND d
 CREATE INDEX idx_questions_run ON questions(run_id, state);
 `,
 	// v133: who last moved an item out of active or proposed, and why, and
-	// the expiries the sweep reads. A purge tombstone keeps the item's
-	// stored reach and the hash of its normalized text, never the text, so
-	// an import can tell a note the member removed.
+	// the expiries the sweep has yet to mark. A purge tombstone keeps the
+	// item's stored reach, the hash of its normalized text, never the text,
+	// and the member who removed it, so an import can tell a removed note.
 	`
 ALTER TABLE knowledge_items ADD COLUMN state_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE knowledge_items ADD COLUMN state_reason TEXT NOT NULL DEFAULT '';
-CREATE INDEX idx_knowledge_items_expires ON knowledge_items(expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX idx_knowledge_items_expires ON knowledge_items(expires_at) WHERE expires_at IS NOT NULL AND state IN ('active', 'proposed');
 ALTER TABLE knowledge_purges ADD COLUMN hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE knowledge_purges ADD COLUMN removed_by TEXT NOT NULL DEFAULT '';
 `,
 }
 

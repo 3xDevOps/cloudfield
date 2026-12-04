@@ -351,7 +351,7 @@ func TestKnowledgeMirrorsMemory(t *testing.T) {
 		t.Errorf("session search = %v; want the outcome at its latest version only", ids)
 	}
 
-	if err := db.DeleteMemory(ctx, w.ID, mine.ID, nil); err != nil {
+	if err := db.DeleteMemory(ctx, w.ID, mine.ID, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := db.GetKnowledge(ctx, w.ID, mine.ID, nil); !errors.Is(err, ErrNotFound) {
@@ -546,6 +546,10 @@ func TestKnowledgeHidesReplacementOutOfReach(t *testing.T) {
 		}
 		if got.SupersededBy != c.want {
 			t.Errorf("replaced note read by a member reaching %v names %q; want %q", c.reach, got.SupersededBy, c.want)
+		}
+		listed, err := db.SearchKnowledge(ctx, KnowledgeQuery{Workspace: "w1", Workspaces: c.reach, States: []KnowledgeState{KnowledgeSuperseded}, Limit: 10})
+		if err != nil || len(listed) != 1 || listed[0].SupersededBy != c.want {
+			t.Errorf("replaced notes listed by a member reaching %v = %+v, %v; want the note naming %q", c.reach, listed, err, c.want)
 		}
 	}
 }

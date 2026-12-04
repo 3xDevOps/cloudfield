@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // A rule goes proposed, active, superseded by a go; the go is withdrawn and
@@ -43,8 +45,24 @@ func TestKnowledgeRuleLifecycle(t *testing.T) {
 	if got := listed(KnowledgeQuery{States: proposed}); !slices.Equal(got, []string{hold.ID}) {
 		t.Errorf("a member lists proposals %v; want r1's", got)
 	}
+	if _, err := db.InvalidateKnowledge(ctx, "w1", hold.ID, KnowledgeProposed, "m-ada", "m-ada", ""); err != nil {
+		t.Fatal(err)
+	}
+	invalidated := []KnowledgeState{KnowledgeInvalidated}
+	if got := listed(KnowledgeQuery{States: invalidated, Run: "r2"}); len(got) != 0 {
+		t.Errorf("session r2 lists rejected proposals %v; want none, as no person approved r1's", got)
+	}
+	if got := listed(KnowledgeQuery{States: invalidated, Run: "r1"}); !slices.Equal(got, []string{hold.ID}) {
+		t.Errorf("session r1 lists rejected proposals %v; want its own", got)
+	}
+	if _, err := db.RestoreKnowledge(ctx, "w1", hold.ID, "m-root"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.ActivateKnowledge(ctx, "w1", hold.ID, 1, "m-root"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := db.InvalidateKnowledge(ctx, "w1", hold.ID, KnowledgeProposed, "m-ada", "m-ada", "mine"); !errors.Is(err, ErrConflict) {
+		t.Errorf("rejecting a proposal an admin approved since = %v; want a conflict", err)
 	}
 	next := &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
 		Current: KnowledgeVersion{Body: "Merges to main may resume", Source: MemoryFromMember, AuthorID: "m-root"}}
@@ -61,11 +79,14 @@ func TestKnowledgeRuleLifecycle(t *testing.T) {
 	if got := listed(KnowledgeQuery{}); !slices.Equal(got, []string{next.ID}) {
 		t.Errorf("active items = %v; want only the go", got)
 	}
+	if got := listed(KnowledgeQuery{States: []KnowledgeState{KnowledgeSuperseded}, Run: "r2"}); !slices.Equal(got, []string{hold.ID}) {
+		t.Errorf("session r2 lists superseded rules %v; want the hold a person approved", got)
+	}
 	if _, err = db.SupersedeKnowledge(ctx, "w1", hold.ID, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
 		Current: KnowledgeVersion{Body: "Again", Source: MemoryFromMember}}, "m-root"); !errors.Is(err, ErrConflict) {
 		t.Errorf("superseding a superseded rule = %v; want a conflict", err)
 	}
-	withdrawn, err := db.InvalidateKnowledge(ctx, "w1", next.ID, "m-root", "release frozen")
+	withdrawn, err := db.InvalidateKnowledge(ctx, "w1", next.ID, KnowledgeActive, next.OwnerID, "m-root", "release frozen")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,13 +135,18 @@ func TestKnowledgeDirectiveExpires(t *testing.T) {
 	if n, err := db.ExpireKnowledge(ctx, time.Now()); err != nil || n != 1 {
 		t.Errorf("ExpireKnowledge = %d, %v; want the directive marked", n, err)
 	}
+	var index string
+	if err := db.db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'idx_knowledge_items_expires'`).Scan(&index); err != nil ||
+		!strings.HasSuffix(index, "WHERE "+knowledgeExpiring) {
+		t.Errorf("expiry index = %q, %v; want it to hold only what the sweep has yet to mark", index, err)
+	}
 	if _, err := db.RestoreKnowledge(ctx, "w1", directive.ID, "m-root"); !errors.Is(err, ErrConflict) {
 		t.Errorf("restoring a directive past its expiry = %v; want a conflict", err)
 	}
 }
 
 // Removing a note erases its text from both stores, as today, and leaves a
-// tombstone with its reach and the hash of its normalized text.
+// tombstone with its reach, the hash of its normalized text and its remover.
 func TestRemovedNoteLeavesTextFreeTombstone(t *testing.T) {
 	db := seedKnowledgeV130(t, "")
 	ctx := context.Background()
@@ -129,15 +155,15 @@ func TestRemovedNoteLeavesTextFreeTombstone(t *testing.T) {
 	if _, err := db.InsertMemory(ctx, note, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DeleteMemory(ctx, "w1", note.ID, nil); err != nil {
+	if err := db.DeleteMemory(ctx, "w1", note.ID, "m-root", nil); err != nil {
 		t.Fatal(err)
 	}
-	var reason, reach, hash, run string
-	if err := db.db.QueryRow(`SELECT reason, reach, hash, run_id FROM knowledge_purges WHERE item_id = ?`, note.ID).Scan(&reason, &reach, &hash, &run); err != nil {
+	var reason, reach, hash, run, by string
+	if err := db.db.QueryRow(`SELECT reason, reach, hash, run_id, removed_by FROM knowledge_purges WHERE item_id = ?`, note.ID).Scan(&reason, &reach, &hash, &run, &by); err != nil {
 		t.Fatal(err)
 	}
-	if reason != "removed" || !strings.Contains(reach, `"w2"`) || hash != MemoryHash("removed   PLATYPUSFERN") || run != "r2" {
-		t.Errorf("tombstone = %q %s %q %q; want removed, r2's reach, the normalized hash, r2", reason, reach, hash, run)
+	if reason != "removed" || !strings.Contains(reach, `"w2"`) || hash != MemoryHash("removed   PLATYPUSFERN") || run != "r2" || by != "m-root" {
+		t.Errorf("tombstone = %q %s %q %q by %q; want removed, r2's reach, the normalized hash, r2, by m-root", reason, reach, hash, run, by)
 	}
 	for _, index := range []string{"knowledge_fts", "memory_fts"} {
 		if got := columnIDs(t, db, `SELECT rowid FROM `+index+` WHERE `+index+` MATCH 'platypusfern'`); len(got) != 0 {
@@ -157,7 +183,7 @@ func TestKnowledgeNoteCopies(t *testing.T) {
 		INSERT INTO memory (id, workspace_id, kind, scope, source, source_ref, title, body, author_member_id, run_id, hash, created_at, updated_at)
 		VALUES ('note-a', 'w1', 'gotcha', 'workspace', 'member', '', 'A person wrote it', 'A person wrote it', 'm-ada', '', 'h1', 1, 1);`)
 	ctx := context.Background()
-	if _, err := db.InvalidateKnowledge(ctx, "w1", "note-a", "m-root", ""); !errors.Is(err, ErrConflict) {
+	if _, err := db.InvalidateKnowledge(ctx, "w1", "note-a", KnowledgeActive, "m-ada", "m-root", ""); !errors.Is(err, ErrConflict) {
 		t.Errorf("withdrawing a note's copy = %v; want a conflict naming cloudfield memory", err)
 	}
 	if _, err := db.db.Exec(`UPDATE memory SET body = 'A person rewrote it' WHERE id = 'note-a'`); err != nil {
@@ -169,5 +195,43 @@ func TestKnowledgeNoteCopies(t *testing.T) {
 	}
 	if got.Version != 2 || got.Trust != KnowledgeTrustAgent {
 		t.Errorf("note rewritten from source member = v%d %s; want v2, still at trust agent", got.Version, got.Trust)
+	}
+}
+
+// A retried rule write in the same scope is refused while the first stands,
+// matched against active rules and the same session's proposals only; a
+// run-scope rule reaches only who reaches its session.
+func TestKnowledgeEqualRuleRefused(t *testing.T) {
+	db := seedKnowledgeV130(t, "")
+	ctx := context.Background()
+	soon := time.Now().Add(time.Hour)
+	hold := func() *KnowledgeItem {
+		return &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, Directive: true, ExpiresAt: &soon, ScopeKind: KnowledgeScopeWorkspace,
+			Current: KnowledgeVersion{Body: "Hold merges to main", Source: MemoryFromMember, AuthorID: "m-root"}}
+	}
+	first := mustCreateKnowledge(t, db, hold())
+	if _, err := db.ActivateKnowledge(ctx, "w1", first.ID, 1, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	retry := hold()
+	retry.Current.Body = "  hold MERGES to   main "
+	if err := db.CreateKnowledge(ctx, retry); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), first.ID) {
+		t.Errorf("an equal hold while the first is active = %v; want a conflict naming %s", err, first.ID)
+	}
+	proposal := func(run domain.RunID) *KnowledgeItem {
+		return &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+			Current: KnowledgeVersion{Body: "Run bun test before pushing", Source: MemoryFromAgent, AuthorID: "m-ada", RunID: run}}
+	}
+	mustCreateKnowledge(t, db, proposal("r1"))
+	if err := db.CreateKnowledge(ctx, proposal("r1")); !errors.Is(err, ErrConflict) {
+		t.Errorf("session r1 proposing its proposal again = %v; want a conflict", err)
+	}
+	if err := db.CreateKnowledge(ctx, proposal("r3")); err != nil {
+		t.Errorf("session r3 proposing what r1 proposed = %v; want a proposal of its own, as r1's is private", err)
+	}
+	scoped := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeRun, ScopeRef: "r2",
+		Current: KnowledgeVersion{Body: "Leave lib alone", Source: MemoryFromMember, AuthorID: "m-root"}})
+	if _, _, err := db.GetKnowledge(ctx, "w1", scoped.ID, []domain.WorkspaceID{"w1"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a rule for session r2, which mounts w2, read with only w1 = %v; want not found", err)
 	}
 }

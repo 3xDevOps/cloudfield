@@ -52,11 +52,15 @@ func (d *DB) changeKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 }
 
 // InvalidateKnowledge withdraws an active item, or rejects a proposal, for
-// reason, recording by. It keeps every version.
-func (d *DB) InvalidateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, reason string) (*KnowledgeItem, error) {
+// reason, recording by. It keeps every version. It refuses unless the item
+// is still in state and answered for by owner, as the caller read it.
+func (d *DB) InvalidateKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, state KnowledgeState, owner, by domain.MemberID, reason string) (*KnowledgeItem, error) {
 	return d.changeKnowledge(ctx, workspace, id, func(tx *sql.Tx, item *KnowledgeItem) error {
-		if item.State != KnowledgeActive && item.State != KnowledgeProposed {
+		switch {
+		case item.State != KnowledgeActive && item.State != KnowledgeProposed:
 			return fmt.Errorf("%w: %s %s is %s; only an active or proposed item can be withdrawn", ErrConflict, item.Type, id, item.State)
+		case item.State != state || item.OwnerID != owner:
+			return fmt.Errorf("%w: %s %s changed since it was read: it is %s, answered for by %s; read it again", ErrConflict, item.Type, id, item.State, item.OwnerID)
 		}
 		return setKnowledgeState(ctx, tx, id, KnowledgeInvalidated, by, reason, "")
 	})
@@ -124,6 +128,10 @@ func (d *DB) SupersedeKnowledge(ctx context.Context, workspace domain.WorkspaceI
 	})
 }
 
+// knowledgeExpiring is the WHERE of migration v132's partial expiry index,
+// which SQLite uses only for a query that repeats it.
+const knowledgeExpiring = `expires_at IS NOT NULL AND state IN ('active', 'proposed')`
+
 // ExpireKnowledge marks every active or proposed item whose expiry has
 // passed by now as expired and returns how many it marked.
 func (d *DB) ExpireKnowledge(ctx context.Context, now time.Time) (int64, error) {
@@ -132,7 +140,7 @@ func (d *DB) ExpireKnowledge(ctx context.Context, now time.Time) (int64, error) 
 		return 0, fmt.Errorf("store: expire knowledge: %w", err)
 	}
 	res, err := d.db.ExecContext(ctx, `UPDATE knowledge_items SET state = 'expired', state_by = '', state_reason = 'expired', updated_at = ?1
-		WHERE expires_at <= ?1 AND state IN ('active', 'proposed')`, at)
+		WHERE `+knowledgeExpiring+` AND expires_at <= ?1`, at)
 	if err != nil {
 		return 0, fmt.Errorf("store: expire knowledge: %w", err)
 	}

@@ -141,6 +141,13 @@ const knowledgeFrom = ` FROM knowledge_items i JOIN knowledge_versions v ON v.it
 const knowledgeReached = `(i.reach IS NOT NULL AND NOT EXISTS (
 	SELECT 1 FROM json_each(i.reach) WHERE value NOT IN (SELECT value FROM json_each(?))))`
 
+// knowledgeSessionSees holds for an item session ? may read: a rule only
+// once a person approved a version of it, unless that session proposed it,
+// whatever state it is in now.
+const knowledgeSessionSees = `(i.type <> 'rule'
+	OR EXISTS (SELECT 1 FROM knowledge_versions a WHERE a.item_id = i.id AND a.approved_by <> '')
+	OR EXISTS (SELECT 1 FROM knowledge_versions p WHERE p.item_id = i.id AND p.version = 1 AND p.run_id = ?))`
+
 // knowledgeRunReach is the reach of session ?1 now: [] for none, NULL for
 // a session that does not exist.
 const knowledgeRunReach = `SELECT CASE WHEN ?1 = '' THEN '[]' WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = ?1) THEN (
@@ -193,6 +200,27 @@ func scanKnowledge(row interface{ Scan(...any) error }) (*KnowledgeItem, error) 
 	return &item, nil
 }
 
+// hideUnreachedSuccessor clears item's link to the item that replaced it
+// when that one lies outside workspaces.
+func hideUnreachedSuccessor(ctx context.Context, q memoryQuerier, item *KnowledgeItem, workspaces []domain.WorkspaceID) error {
+	if item.SupersededBy == "" {
+		return nil
+	}
+	reach, err := reachArgs(workspaces)
+	if err != nil {
+		return err
+	}
+	var seen bool
+	if err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_items i WHERE i.id = ? AND `+knowledgeReached+`)`,
+		item.SupersededBy, reach[0]).Scan(&seen); err != nil {
+		return err
+	}
+	if !seen {
+		item.SupersededBy = ""
+	}
+	return nil
+}
+
 func readKnowledge(ctx context.Context, q memoryQuerier, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*KnowledgeItem, error) {
 	where, args := `i.workspace_id = ? AND i.id = ?`, []any{workspace, id}
 	if workspaces != nil {
@@ -203,14 +231,9 @@ func readKnowledge(ctx context.Context, q memoryQuerier, workspace domain.Worksp
 		where, args = where+` AND `+knowledgeReached, append(args, reach[0])
 	}
 	item, err := scanKnowledge(q.QueryRowContext(ctx, `SELECT `+knowledgeCols+knowledgeFrom+` WHERE `+where, args...))
-	if err == nil && workspaces != nil && item.SupersededBy != "" {
-		var seen bool
-		if err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_items i WHERE i.id = ? AND `+knowledgeReached+`)`,
-			item.SupersededBy, args[len(args)-1]).Scan(&seen); err != nil {
+	if err == nil && workspaces != nil {
+		if err = hideUnreachedSuccessor(ctx, q, item, workspaces); err != nil {
 			return nil, fmt.Errorf("store: read knowledge item %s: %w", id, err)
-		}
-		if !seen {
-			item.SupersededBy = ""
 		}
 	}
 	if err == nil {
@@ -324,6 +347,35 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 	return nil
 }
 
+// refuseEqualRule refuses a rule whose normalized text, directive flag and
+// scope equal an active rule's in its workspace, or a proposal the same
+// author wrote from the same session, so a retried write does not leave a
+// second hold behind. Another author's proposal, and a rule reaching past
+// reach, the new rule's, are never matched, so the conflict names only
+// what every reader of the new rule may read.
+func refuseEqualRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, reach *string) error {
+	if item.Type != KnowledgeRule {
+		return nil
+	}
+	var id, state string
+	err := tx.QueryRowContext(ctx, `SELECT i.id, i.state FROM knowledge_items i
+		JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+		WHERE i.workspace_id = ? AND i.type = 'rule' AND i.directive = ? AND i.scope_kind = ? AND i.scope_ref = ? AND v.hash = ?
+			AND (i.expires_at IS NULL OR i.expires_at > ?) AND `+knowledgeReached+`
+			AND (i.state = 'active' OR (i.state = 'proposed' AND EXISTS (SELECT 1 FROM knowledge_versions p
+				WHERE p.item_id = i.id AND p.version = 1 AND p.author_member_id = ? AND p.run_id = ?)))
+		LIMIT 1`,
+		item.WorkspaceID, item.Directive, item.ScopeKind, item.ScopeRef, MemoryHash(item.Current.Body), time.Now().UnixNano(), reach,
+		item.Current.AuthorID, item.Current.RunID).Scan(&id, &state)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("store: create knowledge: look for an equal rule: %w", err)
+	}
+	return fmt.Errorf("%w: an equal rule is already %s in this scope: %s", ErrConflict, state, id)
+}
+
 func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error {
 	policy, err := checkKnowledge(item)
 	if err != nil {
@@ -347,8 +399,15 @@ func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error
 	} else if item.Current.Source == MemoryFromMember {
 		trust = KnowledgeTrustConfirmed
 	}
-	reach, err := runReach(ctx, tx, item.Current.RunID)
+	reachOf := item.Current.RunID
+	if item.ScopeKind == KnowledgeScopeRun {
+		reachOf = domain.RunID(item.ScopeRef)
+	}
+	reach, err := runReach(ctx, tx, reachOf)
 	if err != nil {
+		return err
+	}
+	if err = refuseEqualRule(ctx, tx, item, reach); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_items (id, type, directive, workspace_id, scope_kind, scope_ref, state, trust,
@@ -605,7 +664,8 @@ func (d *DB) RecordKnowledgeCites(ctx context.Context, id string, version int, b
 // words the newest come first. Session outcomes copied from memory are
 // left out unless Sessions asks for them alone. A non-nil Workspaces
 // leaves out items whose stored reach lies outside it. A set Run is the
-// session that reads: of the proposals, it gets only those it wrote.
+// session that reads: of the rules no person approved, it gets only those it
+// proposed.
 type KnowledgeQuery struct {
 	Workspace  domain.WorkspaceID
 	Workspaces []domain.WorkspaceID
@@ -638,7 +698,7 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 		AND CASE WHEN i.state IN ('active', 'proposed') AND i.expires_at <= ? THEN 'expired' ELSE i.state END IN (SELECT value FROM json_each(?))`
 	args := []any{q.Workspace, time.Now().UnixNano(), string(encoded)}
 	if q.Run != "" {
-		where += ` AND (i.state <> 'proposed' OR EXISTS (SELECT 1 FROM knowledge_versions p WHERE p.item_id = i.id AND p.version = 1 AND p.run_id = ?))`
+		where += ` AND ` + knowledgeSessionSees
 		args = append(args, q.Run)
 	}
 	if q.Type != "" {
@@ -670,7 +730,16 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 	if err != nil {
 		return nil, fmt.Errorf("store: search knowledge: %w", err)
 	}
-	return collect(rows, scanKnowledge)
+	items, err := collect(rows, scanKnowledge)
+	if err != nil || q.Workspaces == nil {
+		return items, err
+	}
+	for _, item := range items {
+		if err = hideUnreachedSuccessor(ctx, d.db, item, q.Workspaces); err != nil {
+			return nil, fmt.Errorf("store: search knowledge: %w", err)
+		}
+	}
+	return items, nil
 }
 
 // purgeRunKnowledge erases what deleting session run erases, requirement

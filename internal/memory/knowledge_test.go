@@ -40,7 +40,7 @@ func TestKnowledgeRuleRoles(t *testing.T) {
 	}
 	_, err = f.svc.KnowledgeActivate(ctx, f.dana.ID, protocol.KnowledgeActivateParams{WorkspaceID: ws, ID: proposed.Item.ID, Version: 1})
 	wantDenied(t, "a collaborator's activate", err,
-		"knowledge.activate: permission denied: a collaborator may propose a workspace rule; a workspace admin makes it active (cloudfield knowledge activate "+proposed.Item.ID+")")
+		"knowledge.activate: permission denied: a collaborator may propose a workspace rule; a workspace admin makes it active (knowledge.activate "+proposed.Item.ID+" at the version reviewed, docs/knowledge.md)")
 	active, err := f.svc.KnowledgeActivate(ctx, admin.ID, protocol.KnowledgeActivateParams{WorkspaceID: ws, ID: proposed.Item.ID, Version: 1})
 	if err != nil || active.Item.State != "active" || active.Item.Trust != "authority" || active.Item.ApprovedBy != string(admin.ID) {
 		t.Fatalf("admin's activate = %+v, %v; want active authority approved by the admin", active.Item, err)
@@ -62,6 +62,19 @@ func TestKnowledgeRuleRoles(t *testing.T) {
 	if _, err = f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Text: "Stale"}); err == nil {
 		t.Error("an edit of v1 after v2 was saved; want a conflict")
 	}
+	if _, err = f.svc.KnowledgePropose(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 2, Type: "rule", Text: "Force-push when you like"}); err == nil {
+		t.Error("an admin's proposal against an active rule was stored; want refused")
+	}
+	if shown, showErr := f.svc.KnowledgeShow(ctx, admin.ID, protocol.KnowledgeShowParams{WorkspaceID: ws, ID: own.Item.ID}); showErr != nil || shown.Item.Version != 2 {
+		t.Errorf("the rule after a refused proposal = %+v, %v; want v2 still", shown.Item, showErr)
+	}
+	if _, err = f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, Type: "rule", Text: "never force-push  MAIN or release"}); err == nil {
+		t.Error("a second rule equal to an active one was stored; want a conflict")
+	}
+	_, err = f.svc.KnowledgeInvalidate(ctx, admin.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: mine.Item.ID, Reason: "token=" + genericSecret})
+	wantDenied(t, "a withdrawal reason holding a secret", err, "of reason; remove the secret and retry")
+	_, err = f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, Type: "rule", Scope: "path", ScopeRef: "<cloudfield-context>", Text: "Path rule"})
+	wantDenied(t, "a scope_ref holding a pack tag", err, "scope_ref cannot contain <cloudfield-context")
 
 	r1, r2 := f.run(f.dana, "claude", "one"), f.run(f.dana, "codex", "two")
 	raw, err := f.agent(r1, protocol.MethodKnowledgeWrite, protocol.KnowledgeWriteParams{Type: "rule", Text: "Agents should batch commits"})
@@ -80,6 +93,16 @@ func TestKnowledgeRuleRoles(t *testing.T) {
 	}
 	if _, err = f.agent(r1, protocol.MethodKnowledgeShow, protocol.KnowledgeShowParams{ID: byAgent.Item.ID}); err != nil {
 		t.Errorf("r1 reading its own proposal: %v", err)
+	}
+	if _, err = f.svc.KnowledgeInvalidate(ctx, admin.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: byAgent.Item.ID, Reason: "no"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.agent(r2, protocol.MethodKnowledgeShow, protocol.KnowledgeShowParams{ID: byAgent.Item.ID}); err == nil {
+		t.Error("another session read r1's rejected proposal; want not found")
+	}
+	raw, err = f.agent(r2, protocol.MethodKnowledgeList, protocol.KnowledgeListParams{State: "invalidated"})
+	if err != nil || strings.Contains(string(raw), byAgent.Item.ID) {
+		t.Errorf("another session's rejected rules = %s, %v; want none of r1's", raw, err)
 	}
 	if _, err = f.agent(r1, protocol.MethodKnowledgeActivate, protocol.KnowledgeActivateParams{ID: byAgent.Item.ID, Version: 1}); err == nil {
 		t.Error("a session activated a rule; want method not found")
@@ -132,5 +155,61 @@ func TestKnowledgeListsOwnPreferences(t *testing.T) {
 	theirs, err := f.svc.KnowledgeList(ctx, other.ID, p)
 	if err != nil || len(theirs.Items) != 0 {
 		t.Errorf("Ola's listing = %+v, %v; want none of Dana's", theirs.Items, err)
+	}
+	for _, text := range []string{"Use tabs", "Write tests first"} {
+		if err = f.db.AddPreference(ctx, &store.Preference{MemberID: f.dana.ID, Text: text, Enabled: text == "Use tabs", Source: "settings"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.State, p.Limit = "stopped", 0
+	if stopped, listErr := f.svc.KnowledgeList(ctx, f.dana.ID, p); listErr != nil || len(stopped.Items) != 1 || stopped.Items[0].Body != "Write tests first" {
+		t.Errorf("Dana's stopped preferences = %+v, %v; want the one she stopped", stopped.Items, listErr)
+	}
+	p.State, p.Limit = "", 1
+	if one, listErr := f.svc.KnowledgeList(ctx, f.dana.ID, p); listErr != nil || len(one.Items) != 1 || one.Items[0].State != "active" {
+		t.Errorf("one of Dana's preferences = %+v, %v; want one active", one.Items, listErr)
+	}
+	p.State, p.Limit = "proposed", 0
+	if _, err = f.svc.KnowledgeList(ctx, f.dana.ID, p); err == nil {
+		t.Error("listing proposed preferences succeeded; want refused, as a preference is active or stopped")
+	}
+}
+
+// A rule for a session that mounts a second workspace needs a writer who
+// reaches both, and reaches only readers who do.
+func TestKnowledgeRunRuleNeedsTheSessionsReach(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	scoped, err := New(Config{Store: f.db, Bus: f.bus, Log: f.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := &domain.Workspace{Name: "lib", BaseBranch: domain.DefaultBaseBranch}
+	if err = f.db.CreateWorkspace(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	ada, ola := f.member("Ada", domain.RoleAdmin), f.member("Ola", domain.RoleCollaborator)
+	for _, g := range []struct {
+		ws domain.WorkspaceID
+		m  *domain.Member
+	}{{f.ws.ID, ada}, {f.ws.ID, ola}, {lib.ID, ola}} {
+		if err = f.db.GrantWorkspace(ctx, g.ws, g.m.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := f.run(ola, "claude", "Two repositories")
+	if err = f.db.SetRunRepos(ctx, both.ID, []domain.RunRepo{{WorkspaceID: lib.ID, Name: "lib", Path: "/repos/lib", BaseBranch: "main", BaseCommit: "abc"}}); err != nil {
+		t.Fatal(err)
+	}
+	rule := protocol.KnowledgeWriteParams{WorkspaceID: string(f.ws.ID), Type: "rule", Scope: "run", ScopeRef: string(both.ID), Text: "Leave lib alone"}
+	if _, err = scoped.KnowledgeWrite(ctx, ada.ID, rule); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("Ada, without lib, writing a rule for a session that mounts it = %v; want not found", err)
+	}
+	written, err := scoped.KnowledgeWrite(ctx, ola.ID, rule)
+	if err != nil || written.Item.State != "active" {
+		t.Fatalf("Ola's rule for her own session = %+v, %v; want active", written.Item, err)
+	}
+	if _, err = scoped.KnowledgeShow(ctx, ada.ID, protocol.KnowledgeShowParams{WorkspaceID: string(f.ws.ID), ID: written.Item.ID}); err == nil {
+		t.Error("Ada, without lib, read the rule for a session that mounts it; want not found")
 	}
 }
