@@ -347,9 +347,9 @@ func (s *Scheduler) writeImageRecord(tags []string, data string, missing bool) {
 	}
 }
 
-// recordBrowserImage records the default browser tag when this server starts
-// using a browser companion, so a server that never runs one never removes
-// the tag another server's companions use.
+// recordBrowserImage records the default browser tag when this server creates
+// a companion in Docker, so a server that never does never removes the tag
+// another server's companions use.
 func (s *Scheduler) recordBrowserImage(ctx context.Context) {
 	repos, browser := s.sweptImageRepos()
 	if !browser {

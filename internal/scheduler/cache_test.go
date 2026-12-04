@@ -899,49 +899,6 @@ func TestSweepUntagsUnusedTagsOfThisServersVMStoreOnlyThere(t *testing.T) {
 	}
 }
 
-// Another server on the same Docker daemon may run the same release's
-// browser; a server records the browser tag only once it uses a companion.
-func TestBrowserImageIsRecordedOnlyOnceThisServerUsesIt(t *testing.T) {
-	e := newTestEnv(t, nil)
-	repo := "registry.example/aether-browser"
-	current, next := repo+":v0.2.0", repo+":v0.3.0"
-	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = current, current
-	e.rt.images = map[string]string{current: "image", next: "image"}
-	e.sched.sweepCaches(t.Context(), false)
-	if got := readImageRecord(t, e); strings.Contains(got, current) {
-		t.Fatalf("record = %q before any browser companion, want no browser tag", got)
-	}
-	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = next, next
-	e.sched.sweepCaches(t.Context(), false)
-	if !e.rt.hasImage(current) {
-		t.Fatal("a server that never used a browser companion removed the browser image")
-	}
-	if err := e.sched.reserveBrowser(t.Context(), "run-1"); err != nil {
-		t.Fatal(err)
-	}
-	if got := readImageRecord(t, e); !strings.Contains(got, next+"\n") {
-		t.Fatalf("record = %q after a browser companion, want %s", got, next)
-	}
-}
-
-// Recovery holds a surviving companion's CPU without reserving it again; a
-// reset after an upgrade then creates a companion from the new release.
-func TestBrowserImageIsRecordedForARecoveredCompanionsReset(t *testing.T) {
-	e := newTestEnv(t, nil)
-	image := "registry.example/aether-browser:v0.3.0"
-	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = image, image
-	d := e.sched.developmentState()
-	d.mu.Lock()
-	d.reserved["run-1"] = true
-	d.mu.Unlock()
-	if err := e.sched.reserveBrowser(t.Context(), "run-1"); err != nil {
-		t.Fatal(err)
-	}
-	if got := readImageRecord(t, e); !strings.Contains(got, image+"\n") {
-		t.Fatalf("record = %q after a recovered companion's reset, want %s", got, image)
-	}
-}
-
 func TestSweepKeepsCustomAndLocalBrowserImages(t *testing.T) {
 	e := newTestEnv(t, nil)
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = "custom.example/browser:v1", "aether/browser:test"

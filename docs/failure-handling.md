@@ -512,12 +512,15 @@ Image cleanup, at server start, hourly and in these passes, untags from Docker
 only the standard and browser image tags listed in
 `<data-dir>/scheduler/default-images`, one per line, once nothing of this
 server uses them, and drops them from the list. With `session-runtime vm`, it
-also untags every default standard and browser tag nothing of this server uses
-from the server's own image store under `<data-dir>/vm/images`, which no other
-server uses; the list does not govern that store. A server lists its build's default
-`ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it, and on a release
-build its default `ghcr.io/3xdevops/aether-browser:<tag>` once one of its
-sessions uses a browser companion. A server started with another
+also untags from the server's own image store under `<data-dir>/vm/images`,
+which no other server uses, every default standard tag nothing of this server
+uses, and every such default browser tag when the browser image is the release
+default; the list does not govern that store. A server lists its build's
+default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it, and on a
+release build its default `ghcr.io/3xdevops/aether-browser:<tag>` once it
+creates a browser companion in Docker. A companion in a session VM, which runs
+from the browser disk the VM started with, adds no tag, and neither does
+resuming a paused companion. A server started with another
 `--standard-image` or `--browser-image` lists no tag of that default, so a test
 server started with `--standard-image busybox:1.36` leaves a real server's
 images alone.

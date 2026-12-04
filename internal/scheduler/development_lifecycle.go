@@ -19,21 +19,17 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func (s *Scheduler) reserveBrowser(ctx context.Context, id domain.RunID) error {
+func (s *Scheduler) reserveBrowser(id domain.RunID) error {
 	d := s.developmentState()
 	d.mu.Lock()
-	held, reserved := d.reserved[id], len(d.reserved)
-	full := !held && reserved >= runtime.NumCPU()
-	if !held && !full {
-		d.reserved[id] = true
+	defer d.mu.Unlock()
+	if d.reserved[id] {
+		return nil
 	}
-	d.mu.Unlock()
-	if full {
-		return fmt.Errorf("%w: each browser requires one CPU; %d already reserved", ErrBrowserCPUCapacity, reserved)
+	if len(d.reserved) >= runtime.NumCPU() {
+		return fmt.Errorf("%w: each browser requires one CPU; %d already reserved", ErrBrowserCPUCapacity, len(d.reserved))
 	}
-	// Recovery holds a surviving companion's CPU without coming here, and its
-	// reset creates a companion of this release.
-	s.recordBrowserImage(ctx)
+	d.reserved[id] = true
 	return nil
 }
 func (s *Scheduler) developmentClosedPath(id domain.RunID) string {
@@ -154,7 +150,7 @@ func (s *Scheduler) resumeDevelopmentBrowser(ctx context.Context, id domain.RunI
 		}
 		return reconcileErr
 	}
-	if err := s.reserveBrowser(ctx, id); err != nil {
+	if err := s.reserveBrowser(id); err != nil {
 		return err
 	}
 	run := browser.Run{ID: string(id), ContainerID: cid}
