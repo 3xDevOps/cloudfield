@@ -190,7 +190,7 @@ func TestASignInWhoseCleanupRanOutOfTimeKeepsItsDirectory(t *testing.T) {
 		return newSignInAttachment(), nil
 	}
 	e.rt.mu.Unlock()
-	if _, err := e.sched.StartLoginSignIn(t.Context(), e.member.ID, id, 80, 24); err != nil {
+	if _, err = e.sched.StartLoginSignIn(t.Context(), e.member.ID, id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
 	dir, err := e.logins.Path(e.member.ID, "claude", id)

@@ -192,7 +192,7 @@ func TestAgentLoginListShowsALoginItCannotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(`{"claudeAiOauth":{"refreshToken":"test-refresh-torn"`), 0o600); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(`{"claudeAiOauth":{"refreshToken":"test-refresh-torn"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, raw := e.list(t, e.member.ID)
@@ -205,7 +205,7 @@ func TestAgentLoginListShowsALoginItCannotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bent, "identity.json"), []byte(`{"kind":"subscription","email":"ada@bent`), 0o600); err != nil {
+	if err = os.WriteFile(filepath.Join(bent, "identity.json"), []byte(`{"kind":"subscription","email":"ada@bent`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	e.seed(t, e.member.ID, "lgn-gone000000", "gone", "ada@gone.example.test")
