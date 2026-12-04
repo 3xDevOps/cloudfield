@@ -99,7 +99,7 @@ func mountPoints(path string) (map[string]bool, error) {
 	points := map[string]bool{}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
+		fields := strings.Split(scanner.Text(), " ")
 		if len(fields) < 5 {
 			return nil, fmt.Errorf("%s: malformed line %q", path, scanner.Text())
 		}
