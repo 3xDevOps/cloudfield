@@ -33,18 +33,31 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 	// Moving the absorbed member's member-scope rules to the survivor must
 	// not leave the survivor two equal active rules, one of which would
 	// stay active after the other is withdrawn.
-	var kept, moved string
-	switch err := tx.QueryRowContext(ctx, `SELECT b.id, a.id FROM knowledge_items a
-		JOIN knowledge_versions av ON av.item_id = a.id AND av.version = a.version
-		JOIN knowledge_items b ON b.workspace_id = a.workspace_id AND b.type = 'rule' AND b.scope_kind = 'member' AND b.scope_ref = ?2
-			AND b.directive = a.directive AND b.state = 'active' AND (b.expires_at IS NULL OR b.expires_at > ?3)
-		JOIN knowledge_versions bv ON bv.item_id = b.id AND bv.version = b.version AND bv.hash = av.hash
-		WHERE a.type = 'rule' AND a.scope_kind = 'member' AND a.scope_ref = ?1 AND a.state = 'active' AND (a.expires_at IS NULL OR a.expires_at > ?3)
-		LIMIT 1`, abs, sur, at).Scan(&kept, &moved); {
-	case err == nil:
-		return fmt.Errorf("%w: store: merge: rules %s and %s say the same for each member; withdraw one, then merge", ErrConflict, kept, moved)
-	case !errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("store: merge: look for equal member rules: %w", err)
+	rows, kerr := tx.QueryContext(ctx, `SELECT `+knowledgeCols+knowledgeFrom+`
+		WHERE i.type = 'rule' AND i.scope_kind = 'member' AND i.scope_ref = ? AND i.state = 'active'`, abs)
+	if kerr != nil {
+		return fmt.Errorf("store: merge: read the absorbed member's rules: %w", kerr)
+	}
+	var rules []*KnowledgeItem
+	for rows.Next() {
+		item, serr := scanKnowledge(rows)
+		if serr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("store: merge: read the absorbed member's rules: %w", serr)
+		}
+		rules = append(rules, item)
+	}
+	if kerr = errors.Join(rows.Err(), rows.Close()); kerr != nil {
+		return fmt.Errorf("store: merge: read the absorbed member's rules: %w", kerr)
+	}
+	for _, item := range rules {
+		if item.State != KnowledgeActive {
+			continue
+		}
+		item.ScopeRef = string(sur)
+		if kerr = refuseEqualActiveRule(ctx, tx, item); kerr != nil {
+			return fmt.Errorf("store: merge: rule %s: %w; withdraw one, then merge", item.ID, kerr)
+		}
 	}
 	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 		SELECT r.id, 'off', CASE WHEN covered THEN ?1 ELSE '' END, ?2, CASE WHEN covered THEN 'steer-lost' ELSE 'handoff' END, ''

@@ -46,7 +46,7 @@ methods read notes but refuse to change one.
 | Make a workspace, repository or path rule active, edit, supersede or restore it | A workspace admin |
 | The same for a `member` rule | That member, or a workspace admin |
 | The same for a `run` rule | The session's owner, or a workspace admin |
-| Withdraw a rule | Whoever may make it active, or the person who answers for it |
+| Withdraw an active rule | Whoever may make it active now; approving or writing it earlier is not enough |
 | Reject a proposal | Whoever may make it active, or its author |
 
 A rule written by a person who may make it active is active at once;

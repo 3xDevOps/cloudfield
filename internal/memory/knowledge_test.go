@@ -175,6 +175,44 @@ func TestKnowledgeListsOwnPreferences(t *testing.T) {
 	}
 }
 
+// Withdrawing an active rule needs the role that makes it active, which an
+// approver loses with the workspace; an author may still reject their own
+// proposal.
+func TestKnowledgeWithdrawNeedsTheRoleNow(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	scoped, err := New(Config{Store: f.db, Bus: f.bus, Log: f.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada, bo := f.member("Ada", domain.RoleAdmin), f.member("Bo", domain.RoleAdmin)
+	if _, err = f.db.SetWorkspaceOwner(ctx, f.ws.ID, ada.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.GrantWorkspace(ctx, f.ws.ID, f.dana.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	ws := string(f.ws.ID)
+	rule, err := scoped.KnowledgeWrite(ctx, ada.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, Type: "rule", Text: "Run make lint before every push"})
+	if err != nil || rule.Item.State != "active" {
+		t.Fatalf("the owner's rule = %+v, %v; want active", rule.Item, err)
+	}
+	if _, err = f.db.SetWorkspaceOwner(ctx, f.ws.ID, bo.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err = scoped.KnowledgeInvalidate(ctx, ada.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: rule.Item.ID, Reason: "mine"})
+	wantDenied(t, "the former owner's withdrawal", err, "a workspace admin makes it active")
+
+	proposed, err := scoped.KnowledgeWrite(ctx, f.dana.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, Type: "rule", Text: "Squash before merge"})
+	if err != nil || proposed.Item.State != "proposed" {
+		t.Fatalf("a collaborator's rule = %+v, %v; want proposed", proposed.Item, err)
+	}
+	rejected, err := scoped.KnowledgeInvalidate(ctx, f.dana.ID, protocol.KnowledgeInvalidateParams{WorkspaceID: ws, ID: proposed.Item.ID, Reason: "changed my mind"})
+	if err != nil || rejected.Item.State != "invalidated" {
+		t.Errorf("the author's rejection of their proposal = %+v, %v; want invalidated", rejected, err)
+	}
+}
+
 // A rule for a session that mounts a second workspace needs a writer who
 // reaches both, and reaches only readers who do.
 func TestKnowledgeRunRuleNeedsTheSessionsReach(t *testing.T) {

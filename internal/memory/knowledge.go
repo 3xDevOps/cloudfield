@@ -513,7 +513,7 @@ func (s *Service) KnowledgeSupersede(ctx context.Context, member domain.MemberID
 func (s *Service) KnowledgeInvalidate(ctx context.Context, member domain.MemberID, p protocol.KnowledgeInvalidateParams) (protocol.KnowledgeItemResult, error) {
 	const method = protocol.MethodKnowledgeInvalidate
 	item, err := s.changeRule(ctx, method, member, p.WorkspaceID, p.ID, func(actor *domain.Member, item *store.KnowledgeItem) error {
-		if item.OwnerID == actor.ID {
+		if item.State == store.KnowledgeProposed && item.OwnerID == actor.ID {
 			return nil
 		}
 		return s.mayActivate(ctx, method, actor, item)
