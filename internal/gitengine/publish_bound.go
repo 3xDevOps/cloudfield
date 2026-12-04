@@ -45,18 +45,19 @@ func (p *packOverBound) Error() string {
 func (p *packOverBound) Unwrap() error { return errPackTooLarge }
 
 // countingReader counts what is read through it, for a reader on another
-// goroutine, and calls read, when set, after each read that brought bytes.
+// goroutine, and calls read, when set, after each read that brought bytes
+// or reached the end, telling which.
 type countingReader struct {
 	r    io.Reader
 	n    atomic.Int64
-	read func()
+	read func(eof bool)
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n.Add(int64(n))
-	if n > 0 && c.read != nil {
-		c.read()
+	if c.read != nil && (n > 0 || errors.Is(err, io.EOF)) {
+		c.read(errors.Is(err, io.EOF))
 	}
 	return n, err
 }
@@ -304,7 +305,15 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	indexCmd := exec.CommandContext(packCtx, e.cfg.GitPath, append(indexArgs, fsck...)...)
 	indexCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+incoming)
 	indexCmd.WaitDelay = packWaitDelay
-	counted := &countingReader{r: stream, read: func() { idle.Reset(e.publishIdle) }}
+	// Once the whole pack has arrived, index-pack's delta resolution may take
+	// as long as it needs.
+	counted := &countingReader{r: stream, read: func(eof bool) {
+		if eof {
+			idle.Stop()
+		} else {
+			idle.Reset(e.publishIdle)
+		}
+	}}
 	indexCmd.Stdin = counted
 	indexCmd.Stderr = &indexStderr
 	if err = packCmd.Start(); err != nil {
@@ -426,7 +435,10 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		}
 	case head == tip || e.isAncestor(ctx, repo, head, tip):
 	case e.isAncestor(ctx, store, tip, head):
-		_, err = e.publishRunBranch(ctx, run)
+		// The branch moves only from the tip checked here, and the publish is
+		// not cut at the removal's deadline: it ends itself once its pack
+		// stops arriving.
+		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head)
 	default:
 		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	}

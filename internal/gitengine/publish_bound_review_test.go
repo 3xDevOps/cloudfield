@@ -169,3 +169,89 @@ func TestAPublishChecksObjectsAsTheWorkspaceFetches(t *testing.T) {
 		t.Fatalf("PublishRunBranch with badDate ignored = %q, %v; want %s", got, err, bad)
 	}
 }
+
+// Checkout cleanup moves the branch only from the tip it checked: a member's
+// push that lands after the check, and does not hold the session's HEAD,
+// stays, and so does the checkout.
+func TestCleanupPublishesOnlyFromTheTipItChecked(t *testing.T) {
+	dir := t.TempDir()
+	push, pushed := filepath.Join(dir, "push"), filepath.Join(dir, "pushed")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" merge-base \"*) if [ -f '" + push + "' ] && [ ! -f '" + pushed + "' ]; then touch '" + pushed + "'; sh '" + push + "'; fi ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "race", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "small.bin", 100)
+	ref := "refs/heads/" + branch
+	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	if err = os.WriteFile(push, []byte("env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C '"+repo+"' update-ref "+ref+" "+member+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil {
+		t.Fatal("RemoveRunCheckout = nil, want the checkout kept beside the member's push")
+	}
+	if _, statErr := os.Stat(pushed); statErr != nil {
+		t.Fatalf("the member's push never ran: %v", statErr)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
+		t.Fatalf("%s = %s after cleanup, want the member's push %s", branch, tip, member)
+	}
+	if _, err = os.Stat(checkout); err != nil {
+		t.Fatalf("checkout removed beside a diverged branch: %v", err)
+	}
+}
+
+// Once the whole pack has arrived, a publish waits for index-pack however
+// long it takes: only a pack that stops arriving ends it.
+func TestAPublishWaitsForIndexingAfterThePackArrived(t *testing.T) {
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) git \"$@\"; rc=$?; sleep 1; exit $rc ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ := boundEngineWith(t, wrapper)
+	e.publishIdle = 300 * time.Millisecond
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "slow index", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "small.bin", 100)
+	if got, err := e.PublishRunBranch(ctx, "run1"); err != nil || got != head {
+		t.Fatalf("PublishRunBranch with a slow index-pack = %q, %v; want %s", got, err, head)
+	}
+}
+
+// Checkout cleanup's publish is not cut at the removal's deadline: a pack
+// still on its way when the deadline passes is published.
+func TestCleanupsPublishOutlivesTheRemovalDeadline(t *testing.T) {
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) sleep 1 ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	checkout, branch, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "slow pack", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "small.bin", 100)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	// The removal after the publish runs under the deadline, which has passed.
+	removeErr := e.RemoveRunCheckout(ctx, "run1")
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s after cleanup under a deadline shorter than its publish (%v), want %s", branch, tip, removeErr, head)
+	}
+	if err = e.RemoveRunCheckout(t.Context(), "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout once published: %v", err)
+	}
+}

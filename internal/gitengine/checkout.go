@@ -734,15 +734,29 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-
-	staged, ref, err := publishRefs(run, meta)
+	_, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return "", err
 	}
 	before, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	return e.publishCheckout(ctx, run, meta, checkout, repo, before, "")
+}
+
+// publishCheckout publishes the HEAD of run's checkout on the server's disk
+// into repo, moving the branch only if it is still at before. A want other
+// than "" is the HEAD the caller checked, and the publish fails if the
+// checkout has moved from it since.
+func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta runMeta, checkout, repo, before, want string) (string, error) {
+	staged, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return "", err
+	}
 	head, scratch, err := e.checkoutHeadSource(ctx, run, checkout, staged)
 	if err != nil {
 		return "", err
+	}
+	if want != "" && head != want {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its HEAD moved from %s to %s", run, want, head)
 	}
 	if head == before {
 		e.forgetRefusal(run)
