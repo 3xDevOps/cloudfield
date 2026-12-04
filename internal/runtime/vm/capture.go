@@ -41,7 +41,7 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	r.vms.setFlag(r.vms.capture, key, true)
 	defer r.vms.setFlag(r.vms.capture, key, false)
 	if rec.Saved {
-		err := r.vms.restore(ctx, key)
+		err = r.vms.restore(ctx, key)
 		// A sleep saves a session running; it must not work on past its end.
 		if err == nil && !rec.Frozen && len(rec.CheckoutDisks) > 0 {
 			err = r.vms.pause(ctx, key)

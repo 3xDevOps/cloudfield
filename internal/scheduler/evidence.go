@@ -943,8 +943,8 @@ func (s *Scheduler) persistEvidencePendingErr(run domain.RunID, identity, cause 
 func (s *Scheduler) persistEvidencePending(run domain.RunID, identity string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistEvidencePendingErr(run, identity, captureCause(err, s.cleanupErrorLocked(run))); err != nil {
-		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", err)
+	if persistErr := s.persistEvidencePendingErr(run, identity, captureCause(err, s.cleanupErrorLocked(run))); persistErr != nil {
+		slog.Warn("scheduler: persist evidence-pending sidecar", "run", run, "error", persistErr)
 	}
 	s.publishRetentionLocked(run)
 }

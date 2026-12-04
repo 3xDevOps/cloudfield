@@ -509,10 +509,10 @@ func (s *Scheduler) destroyDevelopmentContainer(ctx context.Context, id domain.R
 		return err
 	}
 	defer release()
-	if err := s.closeDevelopmentAdmission(id, cid); err != nil {
+	if err = s.closeDevelopmentAdmission(id, cid); err != nil {
 		return err
 	}
-	if err := s.pauseDevelopmentBrowser(ctx, id, cid); err != nil {
+	if err = s.pauseDevelopmentBrowser(ctx, id, cid); err != nil {
 		return err
 	}
 	err = s.cfg.Runtime.Destroy(ctx, cid)

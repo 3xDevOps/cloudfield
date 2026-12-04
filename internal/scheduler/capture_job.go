@@ -184,8 +184,8 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 	// The VM is removed with the session; one left running only waits for
 	// that.
 	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
-		defer cancel()
+		stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+		defer stopCancel()
 		if stopErr := s.cfg.Runtime.Stop(stopCtx, cid, s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
 			slog.Warn("scheduler: stop the VM booted to commit its work", "run", r.ID, "error", stopErr)
 		}

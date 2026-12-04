@@ -891,7 +891,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	s.mu.Unlock()
 	if entry == nil {
 		// The hold is let go before an owner adopted here is locked.
-		ctx, release, err := s.holdRun(ctx, run)
+		heldCtx, release, err := s.holdRun(ctx, run)
 		if err != nil {
 			return err
 		}
@@ -900,7 +900,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		// unsupervised. Before closing such a row, reconcile its durable
 		// sidecar so a live harness cannot keep mutating the checkout after
 		// the terminal status is published.
-		r, err := s.cfg.Store.GetRun(ctx, run)
+		r, err := s.cfg.Store.GetRun(heldCtx, run)
 		if err != nil {
 			return err
 		}
@@ -913,7 +913,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		if serr == nil && sc.EvidencePending && sc.ContainerID == "" {
 			identity := sc.EvidenceIdentity
-			if resolveErr := s.resolveEvidencePending(ctx, run, r.Status, identity); resolveErr != nil {
+			if resolveErr := s.resolveEvidencePending(heldCtx, run, r.Status, identity); resolveErr != nil {
 				logEvidenceFailure(run, resolveErr)
 				return resolveErr
 			}
@@ -944,9 +944,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 				return nil
 			}
 			s.mu.Lock()
-			err = s.reportedOnlyRefusalLocked(ctx, run, spec)
+			err = s.reportedOnlyRefusalLocked(heldCtx, run, spec)
 			if err == nil {
-				err = s.transitionOutcomeLocked(ctx, run, r.WorkspaceID, r.Status, outcome, "closed", actor, spec.cause())
+				err = s.transitionOutcomeLocked(heldCtx, run, r.WorkspaceID, r.Status, outcome, "closed", actor, spec.cause())
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -959,7 +959,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			if identity == "" {
 				identity = "none"
 			}
-			if captureErr := s.captureFinishEvidence(ctx, run, outcome, identity); captureErr != nil {
+			if captureErr := s.captureFinishEvidence(heldCtx, run, outcome, identity); captureErr != nil {
 				logEvidenceFailure(run, captureErr)
 				s.persistEvidencePending(run, identity, captureErr)
 				return captureErr
