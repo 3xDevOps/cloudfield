@@ -75,6 +75,9 @@ type registration struct {
 	// guarded by Relay.mu.
 	confirming  bool
 	nextConfirm *edgeproto.Claimed
+	// claimsClosed is set when the server leaves or its owner removes it:
+	// it takes no more claim connections. Guarded by Relay.mu.
+	claimsClosed bool
 }
 
 // send writes m once Ready is sent, or fails when g ends first.

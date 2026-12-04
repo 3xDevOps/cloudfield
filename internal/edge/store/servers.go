@@ -44,6 +44,20 @@ func (s *Store) Server(ctx context.Context, id string) (Server, error) {
 	return srv, nil
 }
 
+// OwnedBy reports whether owner owns server id. It reads the owner and
+// the account in one statement: a deleted account's row id can be reused
+// by the next sign-in.
+func (s *Store) OwnedBy(ctx context.Context, id string, owner edgeproto.Principal) (bool, error) {
+	var owned bool
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers s
+		JOIN accounts a ON a.id = s.owner_account_id
+		WHERE s.id = ? AND s.owner_type = ? AND a.provider = ? AND a.subject = ?)`,
+		id, owner.Type, owner.Provider, owner.Subject).Scan(&owned); err != nil {
+		return false, fmt.Errorf("edgestore: server owner: %w", err)
+	}
+	return owned, nil
+}
+
 // Enrollment is where and when a server last enrolled, and the build it
 // reported. A zero Enrollment records nothing.
 type Enrollment struct {

@@ -2,6 +2,7 @@ package relay
 
 import (
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -265,4 +266,46 @@ func TestConfirmedClaimWaitsBesideTheReader(t *testing.T) {
 	wantOpen(t, a)
 	release()
 	wantClaimResult(t, a, open.ConnID, acct, "")
+}
+
+// TestNoClaimConnectionDuringALeave opens a claim connection while the
+// leave of a claimed server holds its turn, after it dropped the server's
+// grants: the open is refused, and a report of it after the server
+// enrolls again recreates no owner.
+func TestNoClaimConnectionDuringALeave(t *testing.T) {
+	e := newEnv(t)
+	signer := newSigner(t)
+	a := enroll(t, e, signer)
+	a.attach = true
+	go a.run()
+	acct := account("7")
+	first := claimOpen(t, e, a, acct)
+	send(t, a.ws, confirmed(first.ConnID, acct))
+	wantClaimResult(t, a, first.ConnID, acct, "")
+	removing, commit := holdRemoval(e)
+
+	send(t, a.ws, edgeproto.Unenroll{})
+	wantClosed(t, removing, "the leave's removal")
+	dev, _ := e.addDevice(t, acct, "dev-late")
+	c, _, err := e.r.register(edgeproto.KindClaim, a.id, acct, dev, netip.AddrPort{}, false)
+	if err == nil {
+		c.cancel(errors.New("test done"))
+		e.r.drop(c)
+	}
+	close(commit)
+	if left := a.closedWith(t); !strings.Contains(left.Error(), errUnenrolled.Error()) {
+		t.Fatalf("leave closed with %v", left)
+	}
+	if !errors.Is(err, edgeproto.RefusalNotConnected) {
+		t.Errorf("claim connection opened during the leave: %v", err)
+	}
+	if err == nil {
+		b := enroll(t, e, signer)
+		go b.run()
+		send(t, b.ws, confirmed(c.id, acct))
+		wantClaimResult(t, b, c.id, acct, "is not a claim connection this edge opened")
+		if _, owned := e.dir.owner(a.id); owned {
+			t.Fatal("a claim opened during the leave recreated the owner")
+		}
+	}
 }

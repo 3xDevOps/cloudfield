@@ -134,8 +134,12 @@ func (r *Relay) dropClaim(connID string) {
 }
 
 // dropClaimsLocked forgets the claim connections serverID may still
-// report, as it leaves the edge or its owner removes it: a report that
-// arrives later finds no grant, and no row to answer it from.
+// report, as it leaves the edge or its owner removes it, and closes its
+// registration to new ones until it ends: a report that arrives later
+// finds no grant, and no row to answer it from.
 func (r *Relay) dropClaimsLocked(serverID string) {
+	if reg := r.servers[serverID]; reg != nil {
+		reg.claimsClosed = true
+	}
 	maps.DeleteFunc(r.claims, func(_ string, g claimGrant) bool { return g.serverID == serverID })
 }

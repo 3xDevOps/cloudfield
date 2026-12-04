@@ -89,14 +89,7 @@ func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, 
 }
 
 func (d relayDirectory) ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error) {
-	srv, err := d.s.store.Server(ctx, serverID)
-	if errors.Is(err, edgestore.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return srv.Owner != nil && edgeproto.AccountPrincipal(srv.Owner.Account) == owner, nil
+	return d.s.store.OwnedBy(ctx, serverID, owner)
 }
 
 func (d relayDirectory) ConnectorUsed(ctx context.Context, serverID, origin string) error {

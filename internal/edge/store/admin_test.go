@@ -171,6 +171,29 @@ func TestRecordClaimRepeated(t *testing.T) {
 	}
 }
 
+func TestOwnedBy(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		server string
+		owner  edgeproto.Account
+		want   bool
+	}{
+		{serverA, owner(), true},
+		{serverA, other, false},
+		{serverB, owner(), false},
+	} {
+		if got, err := s.OwnedBy(ctx, c.server, edgeproto.AccountPrincipal(c.owner)); err != nil || got != c.want {
+			t.Errorf("OwnedBy(%s, %s) = %v, %v; want %v", c.server, c.owner.Subject, got, err, c.want)
+		}
+	}
+}
+
 func TestAccountIDIsAssignedOnce(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
