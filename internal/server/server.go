@@ -813,11 +813,16 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(err, s.Close())
 	}
-	for _, ws := range workspaces {
+	ids := make([]domain.WorkspaceID, len(workspaces))
+	for i, ws := range workspaces {
 		if _, err := s.git.InitWorkspaceRepo(ctx, ws.ID); err != nil {
 			return errors.Join(fmt.Errorf("server: init repo for workspace %s: %w", ws.ID, err), s.Close())
 		}
+		ids[i] = ws.ID
 	}
+	// Before the services, the scheduler, SSH and the dashboard start,
+	// which clone and write the repositories.
+	s.git.CompactWorkspaceRepos(ctx, ids)
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}

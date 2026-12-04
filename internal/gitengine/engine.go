@@ -175,6 +175,9 @@ type Engine struct {
 	pruneCtx           context.Context
 	cancelPrunes       context.CancelFunc
 	prunesRunning      sync.WaitGroup
+	// compactBatchBytes and compactBudget bound CompactWorkspaceRepos.
+	compactBatchBytes int64
+	compactBudget     time.Duration
 	// preparing counts the background preparations of checkout disks. Close
 	// waits for them to stop; a build already started outlives them.
 	preparing sync.WaitGroup
@@ -232,6 +235,8 @@ func New(cfg Config) (*Engine, error) {
 		heldPins:           make(map[domain.RunID]map[string]bool),
 		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
+		compactBatchBytes:  compactBatchBytes,
+		compactBudget:      compactBudget,
 		pruneCtx:           pruneCtx,
 		cancelPrunes:       cancelPrunes,
 		prepareNext:        make(map[domain.WorkspaceID]string),
@@ -575,7 +580,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // concurrent clone --local of that repository fails to link a file it
 // removes. git 2.43's receive-pack runs gc --auto itself unless
 // receive.autoGC is false. These come last so Config.GitConfig and the
-// caller's settings cannot turn them back on.
+// caller's settings cannot turn them back on; CompactWorkspaceRepos packs
+// loose objects at server start instead.
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),

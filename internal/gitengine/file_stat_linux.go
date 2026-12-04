@@ -15,3 +15,11 @@ func statOf(info fs.FileInfo) fileStat {
 	}
 	return stat
 }
+
+// linkCount is how many names info's file has.
+func linkCount(info fs.FileInfo) uint64 {
+	if sys, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint64(sys.Nlink) //nolint:unconvert // Nlink is narrower on some architectures.
+	}
+	return 0
+}
