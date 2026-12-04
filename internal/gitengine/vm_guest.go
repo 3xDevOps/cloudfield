@@ -92,10 +92,7 @@ func (e *Engine) StageCheckout(ctx context.Context, key domain.RunID, evidence b
 	lock.Lock()
 	defer lock.Unlock()
 	if evidence {
-		if err = e.checkEvidenceCaptureBounds(ctx, key, checkout); err != nil {
-			return "", "", err
-		}
-		tree, err = e.writeSnapshotTreeLocked(ctx, key, checkout)
+		tree, err = e.stageSnapshotTreeLocked(ctx, key, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 	} else {
 		tree, err = e.stageCommitLocked(ctx, key, checkout)
 	}

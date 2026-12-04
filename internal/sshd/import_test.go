@@ -20,8 +20,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func portableEnv(t *testing.T) *testEnv {
+func portableEnv(t *testing.T, mods ...func(*Config)) *testEnv {
 	return newScopedTestEnv(t, func(c *Config) {
+		for _, mod := range mods {
+			mod(c)
+		}
 		db, _ := testDBOK(c.Store)
 		log, err := events.OpenSQLiteLog(filepath.Join(t.TempDir(), "memory.db"))
 		if err != nil {

@@ -175,6 +175,9 @@ type Fixture struct {
 	// RefuseNext, shared by every agent given the fixture, makes them
 	// refuse that many prompts with authRequired, then accept.
 	RefuseNext *atomic.Int32 `json:"-"`
+	// Timing, when set, gets a timing line at every session/new, as
+	// Claude Code's adapter writes them to its stderr.
+	Timing io.Writer `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -347,6 +350,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = a.fix.SessionID(), p.Cwd, frames
 		a.mu.Unlock()
+		if a.fix.Timing != nil {
+			_, _ = fmt.Fprintf(a.fix.Timing, "[session/create] sessionId=%s phase=register durationMs=0 totalMs=0\n", a.fix.SessionID())
+		}
 		return a.fix.SessionNew, nil
 	case acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
 		a.mu.Lock()

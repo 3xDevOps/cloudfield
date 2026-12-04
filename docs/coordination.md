@@ -49,8 +49,8 @@ card, brief, skill, hook context, MCP instructions and the mail and overlap
 prompts, including their closing line that asks for a report. Text the
 CLI or MCP bridge prints inside the container checks for an executable file
 at `/usr/local/bin/cloudfield-internal`. Text the server sends checks the
-container's mounts, or the mounts it is about to create. In micro VM sessions
-the server's text keeps `aether-internal`. Usage text shows the name the
+mounts of the container or micro VM, or the mounts it is about to create; a
+micro VM's come from its stored record. Usage text shows the name the
 command was run by. Hook and plugin files, the reminder sent when a turn ends
 without a report (it starts `Report your state with aether_report or
 aether-internal report`), the team memory brief and messages the server
