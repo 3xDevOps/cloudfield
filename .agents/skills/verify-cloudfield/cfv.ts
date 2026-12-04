@@ -30,8 +30,8 @@ const uid = process.getuid?.() ?? 0
 const evidenceRoot = `/tmp/cloudfield-verify-evidence-${uid}`
 const claimsDir = '/tmp/aether-e2e-ports'
 const defaultSocket = 'unix:///var/run/docker.sock'
-// The server's image sweep untags these repositories; the browser one only on a release-tagged build.
-const sweptRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
+// Images of these repositories on the daemon mean another server uses it. The sweep itself untags only the default standard tags its own record lists, and no browser tag.
+const serverRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
 const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
@@ -324,9 +324,9 @@ async function otherServers(): Promise<string[]> {
       found.push(`container ${name.replace(/^\//, '')} carries aether.managed=true and mounts nothing under ${testRunPrefixes.map((p) => p + '*').join(' or ')}`)
     }
   }
-  for (const repo of sweptRepos) {
+  for (const repo of serverRepos) {
     for (const image of listNames(['images', repo, '--format', '{{.Repository}}:{{.Tag}}'])) {
-      found.push(`image ${image} is present; the private server's image sweep would untag it unless a container uses it`)
+      found.push(`image ${image} is present, a sign that another Cloudfield server uses this daemon`)
     }
   }
   if (listNames(['network', 'ls', '--format', '{{.Name}}']).includes('aether-egress')) {

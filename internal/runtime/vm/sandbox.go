@@ -139,11 +139,10 @@ func hostHasID(ctx context.Context, id int) (bool, error) {
 }
 
 // heldUnitIDs maps the unit id of each VM but except to its key. Unlike
-// keys, it fails on a record it cannot read. A directory without a record,
-// as a destroy leaves one before removing it once its unit has no process,
-// is skipped. A record without an id, as a server older than unit ids
-// rewrites one, holds the id its last launch file names, which its unit
-// may still run as.
+// keys, it fails on a record it cannot read. A VM whose record holds no id,
+// as a release older than unit ids rewrites one, whose directory has no
+// record, or whose record was refused, holds the id its launch.json names:
+// its unit may still run as it, and cannot change that file.
 func (e *engine) heldUnitIDs(except string) (map[int]string, error) {
 	entries, err := os.ReadDir(e.root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -155,14 +154,14 @@ func (e *engine) heldUnitIDs(except string) (map[int]string, error) {
 		if !entry.IsDir() || checkKey(key) != nil || key == except {
 			continue
 		}
+		id := 0
 		other, err := e.load(key)
-		if errors.Is(err, runtime.ErrNotFound) {
-			continue
-		}
-		if err != nil {
+		switch {
+		case err == nil:
+			id = other.UnitID
+		case !errors.Is(err, runtime.ErrNotFound) && !errors.Is(err, errRecordRefused):
 			return nil, fmt.Errorf("vm runtime: read the unit ids of the other VMs: %w", err)
 		}
-		id := other.UnitID
 		if id == 0 {
 			l, err := readLaunch(e.dir(key))
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -170,7 +169,9 @@ func (e *engine) heldUnitIDs(except string) (map[int]string, error) {
 			}
 			id = l.UnitID
 		}
-		used[id] = key
+		if id != 0 {
+			used[id] = key
+		}
 	}
 	return used, nil
 }
@@ -266,7 +267,7 @@ func recordReveal(booted, record map[string]bool) map[string]bool {
 // agent programs' disks and every base a qcow2 disk is built over - which
 // other VMs share. Only regular files with the names the server gives them
 // count: program-<n>.img (programSerial) in the VM's directory, and
-// <disk>.<base id>.base (vmimage's rootPin) beside each of the record's
+// <disk>.<base id>.base (vmimage.RootPin) beside each of the record's
 // disks.
 func backingPins(dir string, rec *record) []string {
 	pins := []string{filepath.Join(dir, helperImage)}

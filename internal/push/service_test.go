@@ -34,6 +34,8 @@ type fakeRuns struct {
 	beforeInputs atomic.Pointer[func()]
 	// afterInputs runs once, at the next PendingInputs, after it read.
 	afterInputs atomic.Pointer[func()]
+	// afterState runs once, at the next InputState, after it read.
+	afterState atomic.Pointer[func()]
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
@@ -49,7 +51,13 @@ func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	return inputs
 }
 
-func (f *fakeRuns) Paused(domain.RunID) bool { return f.paused.Load() }
+func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	inputs, held := f.PendingInputs(run), f.paused.Load()
+	if hook := f.afterState.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return inputs, held
+}
 
 func (f *fakeRuns) set(run domain.RunID, inputs ...domain.RunInputRequest) {
 	f.mu.Lock()
