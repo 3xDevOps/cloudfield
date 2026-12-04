@@ -263,6 +263,27 @@ func TestNeedsInputQuestionIsSupersededByTheNextReport(t *testing.T) {
 	}
 }
 
+// A needs-input report that files an in-person question files its own
+// question in person too, so a connector cannot answer either.
+func TestNeedsInputWithAnInPersonQuestionIsInPerson(t *testing.T) {
+	h := newHarness(t, 1, withQuestions(nil))
+	h.questionsOn(true)
+	ctx := context.Background()
+	run := h.run(0)
+	plain := report(t, h, run, protocol.CoordOutcomeNeedsInput, "Which region do I deploy to?", "n1")
+	result, rpcErr := h.svc.CoordReport(ctx, run, protocol.CoordReportParams{Outcome: protocol.CoordOutcomeNeedsInput,
+		Summary: "May I rotate the deploy key?", IdempotencyKey: "n2",
+		Questions: []protocol.CoordQuestion{{Text: "Rotate it now?", CoordQuestionChoice: protocol.CoordQuestionChoice{InPerson: true}}}})
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	for id, want := range map[string]bool{plain.QuestionIDs[0]: false, result.QuestionIDs[0]: true} {
+		if q, err := h.db.QuestionByID(ctx, id); err != nil || q.Source != store.QuestionFromNeedsInput || q.InPerson != want {
+			t.Fatalf("needs-input question = %+v, %v; want in_person %v", q, err, want)
+		}
+	}
+}
+
 // With the workspace's questions setting off, the default, a session sees
 // today's product: coord.status offers no ask to owner and coord.ask to
 // owner is refused naming the setting; a report's questions are dropped

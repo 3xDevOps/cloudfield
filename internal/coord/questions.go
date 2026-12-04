@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -136,7 +137,8 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 	}
 	keep := ""
 	if p.Outcome == protocol.CoordOutcomeNeedsInput {
-		q, err := s.askNeedsInput(ctx, run, "needs-input:"+p.IdempotencyKey, summary)
+		inPerson := slices.ContainsFunc(p.Questions, func(q protocol.CoordQuestion) bool { return q.InPerson })
+		q, err := s.askNeedsInput(ctx, run, "needs-input:"+p.IdempotencyKey, summary, inPerson)
 		if err != nil {
 			return internalError(method, err)
 		}
@@ -184,10 +186,11 @@ func validateReportQuestions(questions []protocol.CoordQuestion) string {
 }
 
 // askNeedsInput files a needs-input report's question: blocking, with no
-// default, answered as the run's next prompt.
-func (s *Service) askNeedsInput(ctx context.Context, run domain.RunID, key, summary string) (*store.Question, error) {
+// default, answered as the run's next prompt; in person when any question
+// filed with the report is, so a connector cannot answer it either.
+func (s *Service) askNeedsInput(ctx context.Context, run domain.RunID, key, summary string, inPerson bool) (*store.Question, error) {
 	q := &store.Question{RunID: run, Source: store.QuestionFromNeedsInput, IdempotencyKey: key, Text: summary,
-		Urgency: protocol.QuestionUrgencyBlocking}
+		Urgency: protocol.QuestionUrgencyBlocking, InPerson: inPerson}
 	_, err := s.cfg.Questions.CreateQuestion(ctx, q, 0)
 	return q, err
 }

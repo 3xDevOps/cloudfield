@@ -166,6 +166,23 @@ func TestConnectorQuestionAnswerScopes(t *testing.T) {
 	}
 }
 
+// A needs-input question filed in person, as a report with an in-person
+// question files it, refuses a write connector, which may answer other
+// needs-input questions.
+func TestInPersonNeedsInputRefusesConnectors(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "May I rotate the deploy key?", Urgency: protocol.QuestionUrgencyBlocking, InPerson: true}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	write := e.srv.ConnectorLocal(ConnectorGrant{Member: e.member.ID}, "con-test", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite})
+	if _, perr := answerQuestion(t, write, protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "yes, rotate it"}); perr == nil ||
+		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "is for a person in the Cloudfield app or CLI") {
+		t.Fatalf("write connector on the needs-input question = %v, want an in-person refusal", perr)
+	}
+}
+
 // A question is its recipient's to answer and dismiss: the member in
 // control of the session while one is, else its owner. A collaborator who
 // may steer the session is neither, until they take control.

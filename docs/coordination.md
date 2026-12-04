@@ -1432,7 +1432,8 @@ nothing is filed or routed from summary text.
 
 A `needs-input` report also files its summary as a `blocking` question with no
 default and no deadline, first in `question_ids`. Its answer is the session's
-next prompt, as before. The session's next report of any outcome marks it
+next prompt, as before. It is `in_person` when any of the report's
+`questions` is, so a connector cannot answer it either. The session's next report of any outcome marks it
 `superseded`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
