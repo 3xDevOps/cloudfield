@@ -370,3 +370,53 @@ func TestAWatchKeepsAMembersPushWhenARefusedHeadIsReset(t *testing.T) {
 		t.Fatalf("%s = %s after the reset, want the member's push %s", branch, tip, member)
 	}
 }
+
+// Cleanup of a stopped VM keeps the checkout when the branch it checked is
+// deleted before the publish of what the VM staged: the publish moves the
+// branch only from the tip cleanup checked.
+func TestAStoppedVMsCleanupKeepsTheCheckoutOfABranchDeletedMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed, reads := filepath.Join(dir, "armed"), filepath.Join(dir, "reads")
+	wrapper := filepath.Join(dir, "git")
+	if err = os.WriteFile(wrapper, []byte("#!/bin/sh\nexec '"+realGit+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "deleted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	script := "#!/bin/sh\nif [ -f '" + armed + "' ]; then case \" $* \" in *\" -C " + repo + " \"*\" rev-parse --verify --quiet " + ref + " \"*) echo >> '" + reads + "'; if [ \"$(wc -l < '" + reads + "')\" -eq 2 ]; then '" + realGit + "' -C '" + repo + "' update-ref -d " + ref + "; fi ;; esac; fi\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = e.writeRunMeta("run1", meta); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = os.WriteFile(armed, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.PublishKeptBranch(ctx, "run1"); err == nil {
+		t.Fatal("PublishKeptBranch after the branch was deleted = nil, want the checkout kept")
+	}
+	if got, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", ref).Output(); len(got) != 0 {
+		t.Fatalf("cleanup brought back the deleted %s at %s", branch, got)
+	}
+}
