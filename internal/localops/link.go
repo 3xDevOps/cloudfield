@@ -23,44 +23,44 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
-// LinkRepo points repo's `aether` git remote at the workspace and saves
-// the updated link config. The repo path is made absolute and must be a
-// git repository; workspaceID must be a resolved workspace ID (the remote
-// URL carries IDs only). It returns the updated config, the remote URL,
-// and git's output, which holds the warning GitRemote gives when an
-// existing core.sshCommand keeps git from using aether edge-ssh.
-func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, string, string, error) {
+// LinkRepo points repo's git remote for cfg's server at the workspace and
+// saves the updated link config. The repo path is made absolute and must
+// be a git repository; workspaceID must be a resolved workspace ID (the
+// remote URL carries IDs only). It returns the updated config, the remote
+// it set, and git's output, which holds the warning GitRemote gives when
+// an existing core.sshCommand keeps git from using edge-ssh.
+func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, string, error) {
 	if repo == "" {
-		return cfg, "", "", errors.New("localops: repo path is required")
+		return cfg, Remote{}, "", errors.New("localops: repo path is required")
 	}
 	abs, err := filepath.Abs(repo)
 	if err != nil {
-		return cfg, "", "", fmt.Errorf("localops: resolve repo path: %w", err)
+		return cfg, Remote{}, "", fmt.Errorf("localops: resolve repo path: %w", err)
 	}
 	if out, gerr := exec.Command("git", "-C", abs, "rev-parse", "--git-dir").CombinedOutput(); gerr != nil {
-		return cfg, "", "", fmt.Errorf("localops: %s is not a git repository: %s", abs, strings.TrimSpace(string(out)))
+		return cfg, Remote{}, "", fmt.Errorf("localops: %s is not a git repository: %s", abs, strings.TrimSpace(string(out)))
 	}
 	saved := cfg
 	profile := -1
 	if cfg.Active != "" {
 		saved, err = cli.Load()
 		if err != nil {
-			return cfg, "", "", fmt.Errorf("localops: load named server %q: %w", cfg.Active, err)
+			return cfg, Remote{}, "", fmt.Errorf("localops: load named server %q: %w", cfg.Active, err)
 		}
 		profile = slices.IndexFunc(saved.Links, func(link cli.NamedLink) bool { return link.Name == cfg.Active })
 		if profile < 0 {
-			return cfg, "", "", fmt.Errorf("localops: named server %q no longer exists; restart cloudfield gui", cfg.Active)
+			return cfg, Remote{}, "", fmt.Errorf("localops: named server %q no longer exists; restart cloudfield gui", cfg.Active)
 		}
 		current, _ := saved.Named(cfg.Active)
 		if current.Addr != cfg.Addr || current.User != cfg.User || current.Key != cfg.Key ||
 			current.KnownHosts != cfg.KnownHosts || current.EdgeURL != cfg.EdgeURL || current.ServerID != cfg.ServerID {
-			return cfg, "", "", fmt.Errorf("localops: named server %q changed; restart cloudfield gui before linking a repository", cfg.Active)
+			return cfg, Remote{}, "", fmt.Errorf("localops: named server %q changed; restart cloudfield gui before linking a repository", cfg.Active)
 		}
 	}
-	url := cli.GitURL(cfg.User, cfg.GitHost(), workspaceID)
+	remote := Remote{URL: cli.GitURL(cfg.User, cfg.GitHost(), workspaceID)}
 	var buf bytes.Buffer
-	if err := GitRemote(abs, url, &buf, &buf); err != nil {
-		return cfg, "", "", fmt.Errorf("localops: set git remote: %w: %s", err, strings.TrimSpace(buf.String()))
+	if remote.Name, err = GitRemote(cfg, abs, remote.URL, &buf, &buf); err != nil {
+		return cfg, Remote{}, "", fmt.Errorf("localops: set git remote: %w: %s", err, strings.TrimSpace(buf.String()))
 	}
 	cfg = KeepLegacyRepo(cfg)
 	cfg.Repo = abs
@@ -78,21 +78,21 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, string, str
 		saved = cfg
 	}
 	if err := cli.Save(saved); err != nil {
-		return cfg, "", "", err
+		return cfg, Remote{}, "", err
 	}
-	return cfg, url, buf.String(), nil
+	return cfg, remote, buf.String(), nil
 }
 
 // LinkedRepos lists the clones cfg links. A config written before Repos
 // existed names its one clone in Repo, and that clone belongs to the
-// workspace its aether remote names. The error is that clone's alone: the
-// recorded entries come back with it.
+// workspace its remote for cfg's server names. The error is that clone's
+// alone: the recorded entries come back with it.
 func LinkedRepos(cfg cli.Config) ([]cli.LinkedRepo, error) {
 	repos := cfg.Repos
 	if cfg.Repo == "" || slices.ContainsFunc(repos, func(r cli.LinkedRepo) bool { return r.Path == cfg.Repo }) {
 		return repos, nil
 	}
-	workspaceID, err := RemoteWorkspace(cfg.Repo)
+	workspaceID, err := RemoteWorkspace(cfg, cfg.Repo)
 	if err != nil {
 		return repos, fmt.Errorf("localops: linked repo %s: %w", cfg.Repo, err)
 	}
@@ -119,14 +119,14 @@ func RepoFor(cfg cli.Config, workspaceID string) (string, error) {
 	return "", err
 }
 
-func RemoteWorkspace(repo string) (string, error) {
-	raw, err := AetherRemoteURL(repo)
-	if err != nil || raw == "" {
+func RemoteWorkspace(cfg cli.Config, repo string) (string, error) {
+	remote, err := CheckoutRemote(cfg, repo)
+	if err != nil || remote.Name == "" {
 		return "", err
 	}
-	u, err := url.Parse(raw)
+	u, err := url.Parse(remote.URL)
 	if err != nil {
-		return "", fmt.Errorf("localops: aether remote of %s: %w", repo, err)
+		return "", fmt.Errorf("localops: %s remote of %s: %w", remote.Name, repo, err)
 	}
 	return strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"), nil
 }
@@ -166,24 +166,29 @@ func OriginURL(repo string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// GitRemote adds the `aether` remote to repo pointing at url, or updates
-// it when it already exists. Git's own output goes to stdout/stderr so
-// the CLI can stream it and the gateway can capture it. For a url on an
-// edge link's logical host it also points core.sshCommand at aether
-// edge-ssh, so git typed by hand reaches the server too.
-func GitRemote(repo, url string, stdout, stderr io.Writer) error {
-	names, err := remotes(repo)
+// GitRemote points repo's remote for cfg's server at url: the one
+// CheckoutRemote picks, or a new `aether` remote when there is none. It
+// returns the remote's name. Git's own output goes to stdout/stderr so the
+// CLI can stream it and the gateway can capture it.
+func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (string, error) {
+	remote, err := CheckoutRemote(cfg, repo)
 	if err != nil {
-		return err
+		return "", err
 	}
-	args := []string{"-C", repo, "remote", "add", "aether", url}
-	if slices.Contains(names, "aether") {
-		args = []string{"-C", repo, "remote", "set-url", "aether", url}
+	if remote.Name == "" {
+		return "aether", setRemote(repo, "add", "aether", url, stdout, stderr)
 	}
-	cmd := exec.Command("git", args...)
+	return remote.Name, setRemote(repo, "set-url", remote.Name, url, stdout, stderr)
+}
+
+// setRemote runs `git remote <verb> <name> <url>`. For a url on an edge
+// link's logical host it also points core.sshCommand at edge-ssh, so git
+// typed by hand reaches the server too.
+func setRemote(repo, verb, name, url string, stdout, stderr io.Writer) error {
+	cmd := exec.Command("git", "-C", repo, "remote", verb, name, url)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		return err
 	}
 	env, err := cli.GitSSHEnv(url)
@@ -194,26 +199,26 @@ func GitRemote(repo, url string, stdout, stderr io.Writer) error {
 }
 
 // MoveRemote moves only remotes that still name prev's git host, so a clone
-// linked to another server stays. It returns the last new URL, or "" when no
-// remote moved.
-func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (string, error) {
+// linked to another server stays. It returns the last remote moved, the
+// zero Remote when none did.
+func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) {
 	repos, err := LinkedRepos(cfg)
-	last := ""
+	var last Remote
 	for _, r := range repos {
-		url, rerr := AetherRemoteURL(r.Path)
+		remote, rerr := CheckoutRemote(prev, r.Path)
 		if rerr != nil {
-			err = errors.Join(err, fmt.Errorf("localops: read the aether remote of %s: %w", r.Path, rerr))
+			err = errors.Join(err, fmt.Errorf("localops: read the git remotes of %s: %w", r.Path, rerr))
 			continue
 		}
-		moved, ok := cfg.MovedGitURL(prev, url)
+		moved, ok := cfg.MovedGitURL(prev, remote.URL)
 		if !ok {
 			continue
 		}
-		if rerr = GitRemote(r.Path, moved, stdout, stderr); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("localops: move the aether remote of %s: %w", r.Path, rerr))
+		if rerr = setRemote(r.Path, "set-url", remote.Name, moved, stdout, stderr); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("localops: move the %s remote of %s: %w", remote.Name, r.Path, rerr))
 			continue
 		}
-		last = moved
+		last = Remote{Name: remote.Name, URL: moved}
 	}
 	return last, err
 }

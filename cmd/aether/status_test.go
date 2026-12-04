@@ -85,7 +85,7 @@ func TestStatusNextStepSeedsAnUnpushedBase(t *testing.T) {
 		if tc.member.Role == "member" {
 			ws = []protocol.Workspace{{ID: "ws-1", Name: "app", BaseBranch: "main", Role: "collaborator"}}
 		}
-		got := nextStep(tc.member, ws, ready, nil, map[string]string{"ws-1": tc.clone})
+		got := nextStep(tc.member, ws, ready, nil, map[string]seedClone{"ws-1": {path: tc.clone, remote: "aether"}})
 		if got != tc.want {
 			t.Errorf("%s: next = %q, want %q", tc.name, got, tc.want)
 		}

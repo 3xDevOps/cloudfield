@@ -200,7 +200,7 @@ func gatherStatus() (statusReport, error) {
 		}
 		r.Mirrors[ws.ID] = m
 	}
-	unseeded := map[string]string{}
+	unseeded := map[string]seedClone{}
 	for _, ws := range r.Workspaces {
 		if r.Mirrors[ws.ID].Enabled {
 			continue
@@ -209,8 +209,13 @@ func gatherStatus() (statusReport, error) {
 		switch {
 		case err == nil:
 		case strings.Contains(err.Error(), "workspace has no repository yet"):
-			clone, _ := localops.RepoFor(cfg, ws.ID)
-			unseeded[ws.ID] = clone
+			seed := seedClone{remote: "aether"}
+			if seed.path, _ = localops.RepoFor(cfg, ws.ID); seed.path != "" {
+				if remote, _ := localops.CheckoutRemote(cfg, seed.path); remote.Name != "" {
+					seed.remote = remote.Name
+				}
+			}
+			unseeded[ws.ID] = seed
 		default:
 			return r, fmt.Errorf("%s for workspace %s: %w", protocol.MethodFilesTree, ws.ID, err)
 		}
@@ -222,7 +227,7 @@ func gatherStatus() (statusReport, error) {
 // An agent that declares no login path counts as logged in: nothing says
 // it is not. Only a device login runs without a terminal, so any other
 // login is named as the human's step.
-func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []protocol.AgentInfo, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]string) string {
+func nextStep(m protocol.Member, workspaces []protocol.Workspace, agents []protocol.AgentInfo, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]seedClone) string {
 	if len(workspaces) == 0 {
 		if !domain.Role(m.Role).Admin() {
 			return "an admin runs: cloudfield workspace import <path|url>"
@@ -254,13 +259,17 @@ func signInStep(agent protocol.AgentInfo) string {
 	return "cloudfield agent login " + agent.Name
 }
 
+// seedClone is the linked clone of a workspace with no base yet, and the
+// remote that pushes it there.
+type seedClone struct{ path, remote string }
+
 // A mirrored workspace cannot launch a run until a human adopts a fetched
 // commit as its accepted base. A local one cannot until its base branch
-// has a commit; unseeded maps such a workspace to its linked clone, or "".
+// has a commit; unseeded maps such a workspace to its linked clone, if any.
 // A step is the caller's own only where their role in that workspace is
 // admin. A server older than workspace access reports no workspace role,
 // so there the caller's server role applies.
-func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]string) string {
+func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors map[string]protocol.WorkspaceMirrorResult, unseeded map[string]seedClone) string {
 	for _, ws := range workspaces {
 		admin := cmp.Or(ws.Role, self.Role) == string(domain.RoleAdmin)
 		who := "an admin runs: "
@@ -270,8 +279,8 @@ func mirrorStep(self protocol.Member, workspaces []protocol.Workspace, mirrors m
 		m := mirrors[ws.ID]
 		clone, isUnseeded := unseeded[ws.ID]
 		switch {
-		case isUnseeded && clone != "":
-			return fmt.Sprintf("git -C %s push aether %s", shellquote.Quote(clone), shellquote.Quote(ws.BaseBranch))
+		case isUnseeded && clone.path != "":
+			return fmt.Sprintf("git -C %s push %s %s", shellquote.Quote(clone.path), clone.remote, shellquote.Quote(ws.BaseBranch))
 		case isUnseeded:
 			return who + "cloudfield workspace import <path>"
 		case !m.Enabled || m.AcceptedCommit != "":

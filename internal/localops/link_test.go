@@ -42,12 +42,13 @@ func TestLinkRepoSetsRemoteAndSavesConfig(t *testing.T) {
 	git(t, repo, "init")
 
 	cfg := cli.Config{Addr: "host:2222", User: "alice"}
-	updated, url, _, err := LinkRepo(cfg, repo, "ws_1")
+	updated, remote, _, err := LinkRepo(cfg, repo, "ws_1")
 	if err != nil {
 		t.Fatalf("LinkRepo: %v", err)
 	}
-	if want := "ssh://alice@host:2222/ws_1.git"; url != want {
-		t.Fatalf("url = %q, want %q", url, want)
+	url := remote.URL
+	if want := (Remote{"aether", "ssh://alice@host:2222/ws_1.git"}); remote != want {
+		t.Fatalf("remote = %+v, want %+v", remote, want)
 	}
 	if updated.Repo == "" {
 		t.Fatal("updated config has no repo")
@@ -68,12 +69,12 @@ func TestLinkRepoSetsRemoteAndSavesConfig(t *testing.T) {
 	// Linking again updates the existing remote instead of failing on
 	// a duplicate add.
 	cfg2 := cli.Config{Addr: "other:2222", User: "alice"}
-	_, url2, _, err := LinkRepo(cfg2, repo, "ws_2")
+	_, remote2, _, err := LinkRepo(cfg2, repo, "ws_2")
 	if err != nil {
 		t.Fatalf("second LinkRepo: %v", err)
 	}
-	if got := git(t, repo, "remote", "get-url", "aether"); got != url2 {
-		t.Fatalf("remote url after relink = %q, want %q", got, url2)
+	if got := git(t, repo, "remote", "get-url", "aether"); got != remote2.URL {
+		t.Fatalf("remote url after relink = %q, want %q", got, remote2.URL)
 	}
 }
 
@@ -263,17 +264,90 @@ func TestGitRemoteAddsThenUpdates(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")
 
-	if err := GitRemote(repo, "ssh://a@h:1/x.git", io.Discard, io.Discard); err != nil {
+	if _, err := GitRemote(cli.Config{}, repo, "ssh://a@h:1/x.git", io.Discard, io.Discard); err != nil {
 		t.Fatalf("GitRemote add: %v", err)
 	}
 	if got := git(t, repo, "remote", "get-url", "aether"); got != "ssh://a@h:1/x.git" {
 		t.Fatalf("remote after add = %q", got)
 	}
-	if err := GitRemote(repo, "ssh://b@h:2/y.git", io.Discard, io.Discard); err != nil {
+	if _, err := GitRemote(cli.Config{}, repo, "ssh://b@h:2/y.git", io.Discard, io.Discard); err != nil {
 		t.Fatalf("GitRemote set-url: %v", err)
 	}
 	if got := git(t, repo, "remote", "get-url", "aether"); got != "ssh://b@h:2/y.git" {
 		t.Fatalf("remote after set-url = %q", got)
+	}
+}
+
+// Linking writes no new name: it updates a cloudfield remote already on the
+// server's host, and otherwise adds aether beside a cloudfield remote that
+// points elsewhere.
+func TestGitRemoteUpdatesTheRemoteForThisServer(t *testing.T) {
+	requireGit(t)
+	cfg := cli.Config{Addr: "host:2222", User: "aether"}
+	url := cli.GitURL("aether", "host:2222", "ws_2")
+
+	renamed := t.TempDir()
+	git(t, renamed, "init")
+	git(t, renamed, "remote", "add", "cloudfield", "ssh://cloudfield@host:2222/ws_1.git")
+	if name, err := GitRemote(cfg, renamed, url, io.Discard, io.Discard); err != nil || name != "cloudfield" {
+		t.Fatalf("GitRemote = %q, %v; want cloudfield", name, err)
+	}
+	if got := git(t, renamed, "remote"); got != "cloudfield" {
+		t.Fatalf("remotes = %q, want cloudfield alone", got)
+	}
+	if got := git(t, renamed, "remote", "get-url", "cloudfield"); got != url {
+		t.Fatalf("cloudfield = %q, want %q", got, url)
+	}
+
+	contributor := t.TempDir()
+	git(t, contributor, "init")
+	git(t, contributor, "remote", "add", "cloudfield", "git@github.com:acme/cloudfield.git")
+	if name, err := GitRemote(cfg, contributor, url, io.Discard, io.Discard); err != nil || name != "aether" {
+		t.Fatalf("GitRemote = %q, %v; want aether", name, err)
+	}
+	if got := git(t, contributor, "remote", "get-url", "cloudfield"); got != "git@github.com:acme/cloudfield.git" {
+		t.Fatalf("the contributor's cloudfield remote moved to %q", got)
+	}
+	if got := git(t, contributor, "remote", "get-url", "aether"); got != url {
+		t.Fatalf("aether = %q, want %q", got, url)
+	}
+}
+
+// A config that names its clone only in Repo finds that clone's workspace
+// through a cloudfield remote too.
+func TestRepoForReadsAnOldConfigsCloneThroughCloudfield(t *testing.T) {
+	requireGit(t)
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "remote", "add", "cloudfield", "ssh://cloudfield@host:2222/ws_old.git")
+	cfg := cli.Config{Addr: "host:2222", Repo: repo}
+	if got, err := RepoFor(cfg, "ws_old"); err != nil || got != repo {
+		t.Fatalf("RepoFor(ws_old) = %q, %v; want %q", got, err, repo)
+	}
+}
+
+// Moving a link onto an edge moves the remote that pointed at the old
+// address under its own name, and the user in its URL is not compared.
+func TestMoveRemoteMovesACloudfieldRemote(t *testing.T) {
+	requireGit(t)
+	testhome.Isolate(t)
+	prev := cli.Config{Addr: "old.example:2222", User: "aether"}
+	cfg := cli.Config{User: "aether", ServerID: testServerID}
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "remote", "add", "cloudfield", cli.GitURL("cloudfield", prev.GitHost(), "ws_1"))
+	cfg.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: repo}}
+
+	moved, err := MoveRemote(prev, cfg, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Remote{"cloudfield", cli.GitURL("aether", cfg.GitHost(), "ws_1")}
+	if moved != want {
+		t.Fatalf("MoveRemote = %+v, want %+v", moved, want)
+	}
+	if got := git(t, repo, "remote", "get-url", "cloudfield"); got != want.URL {
+		t.Fatalf("cloudfield = %q, want %q", got, want.URL)
 	}
 }
 
@@ -310,7 +384,7 @@ func TestMoveRemoteMovesEveryLinkedClone(t *testing.T) {
 	clone := func(url string) string {
 		repo := t.TempDir()
 		git(t, repo, "init")
-		if err := GitRemote(repo, url, io.Discard, io.Discard); err != nil {
+		if _, err := GitRemote(cli.Config{}, repo, url, io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		return repo
