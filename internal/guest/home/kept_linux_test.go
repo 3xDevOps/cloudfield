@@ -33,8 +33,12 @@ type keptCall struct {
 	runs  int
 }
 
-// lockRelease sends its request to LockRelease rather than Lock.
-type lockRelease struct{ *guestpb.HomeLockRequest }
+// lockRelease and getlk send their request to LockRelease and Getlk
+// rather than Lock.
+type (
+	lockRelease struct{ *guestpb.HomeLockRequest }
+	getlk       struct{ *guestpb.HomeLockRequest }
+)
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
 	ctx := c.t.Context()
@@ -56,6 +60,9 @@ func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, 
 	case lockRelease:
 		req = r.HomeLockRequest
 		method, handler = "LockRelease", func(ctx context.Context, _ any) (any, error) { return c.s.LockRelease(ctx, r.HomeLockRequest) }
+	case getlk:
+		req = r.HomeLockRequest
+		method, handler = "Getlk", func(ctx context.Context, _ any) (any, error) { return c.s.Getlk(ctx, r.HomeLockRequest) }
 	default:
 		c.t.Fatalf("no handler for %T", req)
 	}

@@ -340,9 +340,21 @@ mounted. It is package `internal/guest/home`, API
   `flock` and `fcntl` locks as host locks, which conflict across VMs and
   with containers, but no guest calls them yet, so the next point holds.
   A lock call on a handle the service does not hold, as after the service
-  restarted, answers `EBADFD` and changes nothing. The service does not
-  yet end the locks of a guest that boots again while it runs, which is
-  one reason no guest calls them.
+  restarted, answers `EBADFD` and changes nothing. One run of the service serves lock calls to one boot of the guest: the
+  boot whose lock call, stamped with an operation id, arrives first. It
+  answers `ENOLCK` to a lock call stamped by any other boot or not
+  stamped, before the call changes anything; other calls run for every
+  boot. A guest that boots again gets no locks from that run of the
+  service. The server ends a VM whose guest restarted on its own, which
+  ends the service and frees the old boot's locks, but only while it
+  waits on the VM's main process: it reads Cloud Hypervisor's event log
+  each second then, and not while the VM boots or the server is stopped.
+  A program in the VM that sends the first lock call with a made-up boot
+  id denies locks to its VM's helper for that run of the service, as it
+  can already by using up the VM's 1,024 lock descriptors; the home stays
+  mounted and other VMs are not affected.
+  The kept results of the lock boot's lock calls are kept apart, so
+  another boot's call does not let a repeat of a lock call run twice.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
