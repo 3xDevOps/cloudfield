@@ -4,6 +4,7 @@ package vm
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -426,4 +428,68 @@ func ownPIDs(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return v >= privatePIDsSince
+}
+
+// TestKVMBootsTakeTheRecordKeptOutsideTheVMsDirectory checks that after the
+// first boot a cold boot and a wake take the VM's mounts from the record
+// kept in recordsDir, not from the copy in the VM's directory, which its
+// unit can write.
+func TestKVMBootsTakeTheRecordKeptOutsideTheVMsDirectory(t *testing.T) {
+	e := kvmEngine(t)
+	key := "run-vmrecord"
+	kvmSession(t, e, key)
+	if out, code := vmRun(t, e, key, "echo up"); code != 0 {
+		t.Fatalf("exec: %d %s", code, out)
+	}
+	extra := t.TempDir()
+	if err := os.WriteFile(filepath.Join(extra, "marker"), []byte("present"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changeCopy := func() {
+		t.Helper()
+		rec, err := e.load(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Mounts = append(rec.Mounts, runtime.Mount{HostPath: extra, ContainerPath: "/mnt/extra"})
+		data, err := json.Marshal(rec)
+		if err == nil {
+			err = os.WriteFile(e.path(key, recordFile), data, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(after string) {
+		t.Helper()
+		if out, code := vmRun(t, e, key, "cat /mnt/extra/marker"); code == 0 {
+			t.Errorf("after %s the guest reads %q from a mount only the copy in the VM's directory names", after, out)
+		}
+		l, err := readLaunch(e.dir(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := l.Reveal[extra]; ok {
+			t.Errorf("after %s the unit binds %s, which only the copy in the VM's directory names", after, extra)
+		}
+	}
+
+	changeCopy()
+	if err := e.stop(t.Context(), key, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.start(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	check("a cold boot")
+
+	changeCopy()
+	if err := e.save(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	changeCopy()
+	if err := e.restore(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	check("a wake")
 }
