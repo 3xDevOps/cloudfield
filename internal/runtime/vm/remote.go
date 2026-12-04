@@ -61,6 +61,8 @@ type remoteVM struct {
 // remoteWaitPoll is how often Wait asks a host for its VMs.
 const remoteWaitPoll = 2 * time.Second
 
+// TODO(E3b): look a run missing from vms up by Hosts.Machine, so a run
+// placed on a host after the runtime started is found without its create.
 func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	runs, err := hosts.Runs(ctx)
 	if err != nil {
