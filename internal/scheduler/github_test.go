@@ -177,7 +177,7 @@ func TestConnectGitHubRegistersTheSigningKey(t *testing.T) {
 		{"gh", "--version"},
 		{"gh", "auth", "status", "--hostname", "github.com", "--json", "hosts"},
 		{"gh", "auth", "setup-git", "--hostname", "github.com"},
-		{"gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", "aether " + string(e.member.ID)},
+		{"gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", "cloudfield " + string(e.member.ID)},
 		{"gh", "ssh-key", "list"},
 	}
 	calls := e.rt.execRuns()

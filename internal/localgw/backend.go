@@ -494,6 +494,8 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed answers that the preview changed.
+	protocol.MethodMemberImport: true,
 
 	protocol.MethodAgentLoginAdd:       true,
 	protocol.MethodAgentLoginRename:    true,

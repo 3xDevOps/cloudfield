@@ -11,9 +11,7 @@
 
 [Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Docs](docs/) · [Contributing](CONTRIBUTING.md)
 
-<!-- Goes live once docs/media/demo.gif exists. Shot list and recording recipe: docs/media/README.md.
-![Cloudfield demo](docs/media/demo.gif)
--->
+![Cloudfield demo: launch a session from the Board, watch the agent read and edit a file, allow it to run npm test, read the result](https://raw.githubusercontent.com/3xDevOps/cloudfield/313d7c52c62cce17f5a4878886fd7449c82a5506/demo.gif)
 
 </div>
 
@@ -49,8 +47,8 @@ curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/in
 
 To install the client app on **Windows**, run the Windows installer instead. 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\aether-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\aether-install.ps1"
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cloudfield-install.ps1"
 ```
 > See the [Windows install guide](docs/install.md#windows-install-script) for supported releases and script-policy requirements.
 

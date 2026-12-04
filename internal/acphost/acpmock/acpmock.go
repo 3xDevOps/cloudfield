@@ -92,6 +92,12 @@ const (
 	// PromptDemoEdit plays PromptDemo and also writes its edit to
 	// src/billing.js under the session's cwd.
 	PromptDemoEdit = "demo edit"
+	// PromptDemoAsk reads src/billing.js and its test, writes the edit to
+	// src/billing.js, then asks permission to run npm test; a rejected or
+	// cancelled request leaves the edit in place. A prompt
+	// that starts with it matches, so it works as a session's launch task,
+	// which reaches the agent wrapped in session instructions.
+	PromptDemoAsk = "Round invoice totals to cents and keep the tests passing."
 	// PromptSubagents plays a turn in which the main agent launches
 	// subagents the way Claude's adapter reports them: nested, concurrent,
 	// and with later updates that omit the parent link.
@@ -460,8 +466,9 @@ func (a *Agent) setOption(id string, value any) []map[string]any {
 	return a.options
 }
 
-// askPermission asks permission for a tool call and replies with the outcome.
-func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
+// requestPermission asks permission to run the command title as tool call
+// toolID and returns the answer: an option id, or "cancelled".
+func (a *Agent) requestPermission(ctx context.Context, toolID, title string) (string, *acp.RequestError) {
 	a.mu.Lock()
 	session := a.session
 	a.mu.Unlock()
@@ -472,7 +479,7 @@ func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
 		} `json:"outcome"`
 	}](a.conn, ctx, acp.ClientMethodSessionRequestPermission, map[string]any{
 		"sessionId": session,
-		"toolCall":  map[string]any{"toolCallId": "mock-tool", "title": "rm -rf build", "kind": "execute", "status": "pending"},
+		"toolCall":  map[string]any{"toolCallId": toolID, "title": title, "kind": "execute", "status": "pending"},
 		"options": []any{
 			map[string]any{"optionId": "allow-always", "name": "Always Allow", "kind": "allow_always"},
 			map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
@@ -480,11 +487,19 @@ func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
 		},
 	})
 	if err != nil {
-		return acp.NewInternalError(map[string]any{"error": err.Error()})
+		return "", acp.NewInternalError(map[string]any{"error": err.Error()})
 	}
-	answer := res.Outcome.OptionID
 	if res.Outcome.Outcome == "cancelled" {
-		answer = "cancelled"
+		return "cancelled", nil
+	}
+	return res.Outcome.OptionID, nil
+}
+
+// askPermission asks permission to run rm -rf build and replies with the outcome.
+func (a *Agent) askPermission(ctx context.Context) *acp.RequestError {
+	answer, rerr := a.requestPermission(ctx, "mock-tool", "rm -rf build")
+	if rerr != nil {
+		return rerr
 	}
 	a.text(ctx, "permission: "+answer)
 	return nil
@@ -498,6 +513,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	defer cancelTurn()
 	if a.fix.RefusePrompts || (a.fix.RefuseNext != nil && a.fix.RefuseNext.Add(-1) >= 0) {
 		return nil, acp.NewAuthRequired(nil)
+	}
+	if strings.HasPrefix(text, PromptDemoAsk) {
+		return a.demo(ctx, cancelled, true, true), nil
 	}
 	switch text {
 	case PromptAskPermission, PromptAskPermissionTwice:
@@ -533,7 +551,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		a.text(ctx, "form: "+res.Action+" "+string(content))
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptDemo, PromptDemoEdit:
-		return a.demo(ctx, cancelled, text == PromptDemoEdit), nil
+		return a.demo(ctx, cancelled, text == PromptDemoEdit, false), nil
 	case PromptSubagents:
 		a.subagents(ctx)
 		return map[string]any{"stopReason": "end_turn"}, nil
@@ -685,10 +703,16 @@ const demoAnswer = "The totals now round to cents before they are returned.\n\n"
 	"```js\nexport function total(a, b) {\n  return Math.round((a + b) * 100) / 100\n}\n```\n\n" +
 	"Run `npm test` again after you change the rounding rule."
 
+// demoAskAnswer replaces demoAnswer in the turn that edits first and asks
+// before running the tests, so the tests it reports ran on the edited code.
+const demoAskAnswer = "The totals now round to cents before they are returned.\n\n" +
+	"- `total` rounds with `Math.round` on the cent value\n" +
+	"- `npm test` passes\n\n" +
+	"```js\nexport function total(a, b) {\n  return Math.round((a + b) * 100) / 100\n}\n```"
+
 const demoNewBilling = "export function total(a, b) {\n  return Math.round((a + b) * 100) / 100\n}\n"
 
-func demoPlan(done int) json.RawMessage {
-	steps := []string{"Read the billing module", "Run the tests", "Round totals to cents"}
+func demoPlan(done int, steps []string) json.RawMessage {
 	entries := make([]map[string]any, len(steps))
 	for i, step := range steps {
 		status := "pending"
@@ -715,47 +739,102 @@ func demoTool(id, kind, title, status string, extra map[string]any) json.RawMess
 	return b
 }
 
-func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write bool) any {
-	thought, _ := json.Marshal(map[string]any{
-		"sessionUpdate": "agent_thought_chunk",
-		"messageId":     "msg_demo",
-		"content":       map[string]any{"type": "text", "text": "The billing total should round to cents; read the module and its tests first."},
-	})
+func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write, ask bool) any {
+	thoughtChunk := func(id, text string) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{
+			"sessionUpdate": "agent_thought_chunk",
+			"messageId":     id,
+			"content":       map[string]any{"type": "text", "text": text},
+		})
+		return b
+	}
+	thought := thoughtChunk("msg_demo", "The billing total should round to cents; read the module and its tests first.")
 	read := func(id, path string) []json.RawMessage {
 		loc := map[string]any{"locations": []any{map[string]any{"path": path}}}
 		return []json.RawMessage{demoTool(id, "read", "Read "+path, "in_progress", loc), demoTool(id, "read", "Read "+path, "completed", loc)}
 	}
-	steps := [][]json.RawMessage{
-		{thought},
-		{demoPlan(0)},
-		read("demo-read-1", "src/billing.js"),
-		read("demo-read-2", "src/logging.js"),
-		{demoPlan(1), demoTool("demo-test", "execute", "npm test", "in_progress", nil)},
-		{demoTool("demo-test", "execute", "npm test", "completed", map[string]any{"_meta": map[string]any{
-			"terminal_output": map[string]any{"data": "> project@1.0.0 test\n> node --test\n\nok 1 - total adds two amounts\nok 2 - total keeps cents\n# pass 2\n"},
-			"terminal_exit":   map[string]any{"exit_code": 0},
-		}})},
-		{demoPlan(2), demoTool("demo-edit", "edit", "Edit src/billing.js", "in_progress", map[string]any{"locations": []any{map[string]any{"path": "src/billing.js"}}})},
-		{demoTool("demo-edit", "edit", "Edit src/billing.js", "completed", map[string]any{"content": []any{map[string]any{
-			"type": "diff", "path": "src/billing.js",
-			"oldText": "export function total(a, b) {\n  return a + b\n}\n",
-			"newText": demoNewBilling,
-		}}})},
-		{demoPlan(3)},
+	planOrder, secondRead, answer := []string{"Read the billing module", "Run the tests", "Round totals to cents"}, "src/logging.js", demoAnswer
+	if ask {
+		planOrder, secondRead, answer = []string{"Read the billing module", "Round totals to cents", "Run the tests"}, "test/billing.test.js", demoAskAnswer
 	}
-	editStep := len(steps) - 2
-	for i, step := range steps {
+	plan := func(done int) json.RawMessage { return demoPlan(done, planOrder) }
+	testStart := demoTool("demo-test", "execute", "npm test", "in_progress", nil)
+	testDone := demoTool("demo-test", "execute", "npm test", "completed", map[string]any{"_meta": map[string]any{
+		"terminal_output": map[string]any{"data": "> project@1.0.0 test\n> node --test\n\nok 1 - total adds two amounts\nok 2 - total keeps cents\n# pass 2\n"},
+		"terminal_exit":   map[string]any{"exit_code": 0},
+	}})
+	editStart := demoTool("demo-edit", "edit", "Edit src/billing.js", "in_progress", map[string]any{"locations": []any{map[string]any{"path": "src/billing.js"}}})
+	editDone := demoTool("demo-edit", "edit", "Edit src/billing.js", "completed", map[string]any{"content": []any{map[string]any{
+		"type": "diff", "path": "src/billing.js",
+		"oldText": "export function total(a, b) {\n  return a + b\n}\n",
+		"newText": demoNewBilling,
+	}}})
+	// pause is the wait before the step; ask sends the permission request for
+	// npm test before the step's updates; write puts src/billing.js on disk.
+	type step struct {
+		updates    []json.RawMessage
+		pause      time.Duration
+		ask, write bool
+	}
+	steps := []step{
+		{updates: []json.RawMessage{thought}},
+		{updates: []json.RawMessage{plan(0)}},
+		{updates: read("demo-read-1", "src/billing.js")},
+		{updates: read("demo-read-2", secondRead)},
+	}
+	if ask {
+		// The dashboard header names the latest tool call until something newer
+		// arrives, so a closing thought moves it off "Running npm test" before the
+		// answer. The pauses keep each state on screen long enough to see.
+		steps = append(steps,
+			step{updates: []json.RawMessage{plan(1), editStart}, pause: 1500 * time.Millisecond},
+			step{updates: []json.RawMessage{editDone}, pause: time.Second, write: true},
+			step{updates: []json.RawMessage{plan(2)}},
+			step{updates: []json.RawMessage{testStart}, ask: true},
+			step{updates: []json.RawMessage{testDone, plan(3)}, pause: 1500 * time.Millisecond},
+			step{updates: []json.RawMessage{thoughtChunk("msg_demo_done", "The tests pass; summarising the change.")}},
+		)
+	} else {
+		steps = append(steps,
+			step{updates: []json.RawMessage{plan(1), testStart}},
+			step{updates: []json.RawMessage{testDone}},
+			step{updates: []json.RawMessage{plan(2), editStart}},
+			step{updates: []json.RawMessage{editDone}, write: write},
+			step{updates: []json.RawMessage{plan(3)}},
+		)
+	}
+	wait := func(d time.Duration) bool {
 		select {
 		case <-cancelled:
-			return map[string]any{"stopReason": "cancelled"}
+			return false
 		case <-ctx.Done():
-			return map[string]any{"stopReason": "cancelled"}
-		case <-time.After(400 * time.Millisecond):
+			return false
+		case <-time.After(d):
+			return true
 		}
-		for _, u := range step {
+	}
+	for _, st := range steps {
+		if st.pause == 0 {
+			st.pause = 400 * time.Millisecond
+		}
+		if !wait(st.pause) {
+			return map[string]any{"stopReason": "cancelled"}
+		}
+		if st.ask {
+			reply, rerr := a.requestPermission(ctx, "demo-test", "npm test")
+			if rerr != nil || reply == "cancelled" {
+				return map[string]any{"stopReason": "cancelled"}
+			}
+			if !strings.HasPrefix(reply, "allow") {
+				a.update(ctx, demoTool("demo-test", "execute", "npm test", "failed", nil))
+				a.text(ctx, "The edit is in, but the tests were not run.")
+				return map[string]any{"stopReason": "end_turn"}
+			}
+		}
+		for _, u := range st.updates {
 			a.update(ctx, u)
 		}
-		if write && i == editStep {
+		if st.write {
 			a.mu.Lock()
 			cwd := a.cwd
 			a.mu.Unlock()
@@ -771,7 +850,10 @@ func (a *Agent) demo(ctx context.Context, cancelled <-chan struct{}, write bool)
 			}
 		}
 	}
-	for _, word := range strings.SplitAfter(demoAnswer, " ") {
+	if ask && !wait(time.Second) {
+		return map[string]any{"stopReason": "cancelled"}
+	}
+	for _, word := range strings.SplitAfter(answer, " ") {
 		a.text(ctx, word)
 		time.Sleep(15 * time.Millisecond)
 	}

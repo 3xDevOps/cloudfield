@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,17 +31,24 @@ type env struct {
 	url string
 }
 
-func newEnv(t *testing.T) *env {
+// newEnv starts a relay that holds first, then the env's key.
+func newEnv(t *testing.T, first ...ed25519.PublicKey) *env {
+	t.Helper()
+	key := newKey(t)
+	r := New(Config{Origin: testOrigin, EdgeKeys: append(first, key.Public().(ed25519.PublicKey))})
+	r.attachDeadline = 5 * time.Second
+	srv := httptest.NewServer(r.Handler())
+	t.Cleanup(srv.Close)
+	return &env{r: r, key: key, url: srv.URL}
+}
+
+func newKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := New(Config{Origin: testOrigin, EdgeKey: key.Public().(ed25519.PublicKey)})
-	r.attachDeadline = 5 * time.Second
-	srv := httptest.NewServer(r.Handler())
-	t.Cleanup(srv.Close)
-	return &env{r: r, key: key, url: srv.URL}
+	return key
 }
 
 func (e *env) pass(t *testing.T, key ed25519.PrivateKey, relay, conn, side string) string {
@@ -207,10 +215,7 @@ func TestOneSocketPerSide(t *testing.T) {
 func TestPassRefused(t *testing.T) {
 	e := newEnv(t)
 	conn := edgeproto.NewConnID()
-	_, otherKey, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherKey := newKey(t)
 	for _, tt := range []struct {
 		name, pass, want string
 	}{
@@ -225,6 +230,50 @@ func TestPassRefused(t *testing.T) {
 	}
 	if got := e.r.Metrics().Refusals["pass refused"]; got != 4 {
 		t.Fatalf("refusals counted %d, want 4", got)
+	}
+}
+
+// TestTwoKeys runs a relay that holds keys a and b, as during a change of
+// the edge's key: it pairs a side passed under a with one passed under b,
+// refuses a pass of a third key and one of a for another relay, and lists
+// both keys in its info, a first.
+func TestTwoKeys(t *testing.T) {
+	a, c := newKey(t), newKey(t)
+	e := newEnv(t, a.Public().(ed25519.PublicKey))
+	conn := edgeproto.NewConnID()
+	for _, tt := range []struct {
+		name, pass, want string
+	}{
+		{"a third key", e.pass(t, c, testOrigin, conn, edgeproto.SideServer), "pass refused: regional pass: " + edgeproto.ErrGrantSignature.Error()},
+		{"the first key, another relay", e.pass(t, a, "https://relay2.example", conn, edgeproto.SideServer),
+			"pass refused: " + edgeproto.ErrPassScope.Error() + ": it names the relay https://relay2.example, this is " + testOrigin},
+		{"the second key, another connection", e.pass(t, e.key, testOrigin, edgeproto.NewConnID(), edgeproto.SideServer), "pass refused: " + edgeproto.ErrPassScope.Error()},
+	} {
+		_, resp, err := e.dialWith(t, conn, tt.pass)
+		refused(t, tt.name, resp, err, http.StatusForbidden, tt.want)
+	}
+	server, _, err := e.dialWith(t, conn, e.pass(t, a, testOrigin, conn, edgeproto.SideServer))
+	if err != nil {
+		t.Fatalf("server side passed under the first key: %v", err)
+	}
+	client, _, err := e.dial(t, conn, edgeproto.SideClient)
+	if err != nil {
+		t.Fatalf("client side passed under the second key: %v", err)
+	}
+	exchange(t, netConn(client), netConn(server))
+
+	resp, err := http.Get(e.url + edgeproto.PathRegionalInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // test
+	var info edgeproto.RegionalInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	fa, fb := edgeproto.EdgeKeyFingerprint(a.Public().(ed25519.PublicKey)), edgeproto.EdgeKeyFingerprint(e.key.Public().(ed25519.PublicKey))
+	if info.Fingerprint != fa || !slices.Equal(info.Fingerprints, []string{fa, fb}) {
+		t.Fatalf("info lists %q and %q, want %s first, then %s", info.Fingerprint, info.Fingerprints, fa, fb)
 	}
 }
 
@@ -270,7 +319,8 @@ func TestInfo(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		t.Fatal(err)
 	}
-	if info.Origin != testOrigin || info.Fingerprint != edgeproto.EdgeKeyFingerprint(e.key.Public().(ed25519.PublicKey)) ||
+	fp := edgeproto.EdgeKeyFingerprint(e.key.Public().(ed25519.PublicKey))
+	if info.Origin != testOrigin || info.Fingerprint != fp || !slices.Equal(info.Fingerprints, []string{fp}) ||
 		info.Release == "" || info.Draining || info.RelayedBytes != 4242 || time.Since(info.Time).Abs() > time.Minute ||
 		resp.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("info %+v, Cache-Control %q", info, resp.Header.Get("Cache-Control"))
@@ -365,7 +415,7 @@ func TestAddressCap(t *testing.T) {
 // TestCopyBackpressure stops reading a side whose peer does not read
 // instead of buffering.
 func TestCopyBackpressure(t *testing.T) {
-	r := New(Config{Origin: testOrigin})
+	r := New(Config{Origin: testOrigin, EdgeKeys: []ed25519.PublicKey{newKey(t).Public().(ed25519.PublicKey)}})
 	src, srcPeer := net.Pipe()
 	dst, dstPeer := net.Pipe()
 	piped := make(chan struct{})

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -25,6 +24,11 @@ const (
 	// memorySaveRetry is how long a save that failed keeps its VM out of
 	// the guard's reach, the VMs' default sleep delay.
 	memorySaveRetry = 5 * time.Minute
+	// saveRefusedRetry is how long the sleep sweep leaves a VM whose save
+	// bookSave refused, or its sleep delay when that is shorter. Nothing
+	// was detached or written, and the room can be back when a write under
+	// way ends.
+	saveRefusedRetry = time.Minute
 	// memorySaveHold is the longest one VM's save holds up the guard's
 	// saves of the others. A frozen VM's save took about a second on a
 	// 29 GiB host.
@@ -170,7 +174,7 @@ func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
 	}
 	s.vmMemoryMu.Lock()
 	defer s.vmMemoryMu.Unlock()
-	candidates, writing := s.memoryCandidates(ctx)
+	candidates := s.memoryCandidates(ctx)
 	var idle uint64
 	for _, c := range candidates {
 		if c.idle {
@@ -185,7 +189,7 @@ func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
 		if available, floor, err := s.hostMemory(); err != nil || available >= 2*floor+need || !c.idle || ctx.Err() != nil {
 			break
 		}
-		if !s.saveFits(c, writing) {
+		if !s.saveFits(c) {
 			continue
 		}
 		done, held := s.heldSave(c, false)
@@ -222,8 +226,8 @@ func (s *Scheduler) heldSave(c memoryCandidate, working bool) (saved, held bool)
 	return false, true
 }
 
-// markSaving counts a save of entry's VM in memoryCandidates' writing until
-// the returned func runs.
+// markSaving keeps entry's VM, which is being saved, out of
+// memoryCandidates until the returned func runs.
 func (s *Scheduler) markSaving(entry *supervised) func() {
 	s.mu.Lock()
 	entry.memorySaving++
@@ -263,11 +267,9 @@ func (c memoryCandidate) rank() int {
 // them: closed ones and those of runs recorded asleep, the longest asleep
 // first, then open ones whose agent is idle, the longest idle first, then
 // the rest, the one holding the most memory first. A run that must stay
-// awake whatever the host is short of, a Background one, and one whose save
-// failed within memorySaveRetry are left out, as is one being saved:
-// writing is the memory of those, which their saves have yet to write to
-// disk.
-func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate, writing uint64) {
+// awake whatever the host is short of, a Background one, one being saved
+// and one whose save failed within memorySaveRetry are left out.
+func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate) {
 	type open struct {
 		e        *supervised
 		cid      runtime.ID
@@ -281,9 +283,6 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 	for _, e := range s.runs {
 		enhanced := e.acp && e.launchMode == domain.LaunchACP
 		_, saving := s.saver(e.containerID)
-		if saving && !e.retained && (e.sleeping || e.memorySaving > 0) {
-			writing += memory[e.containerID]
-		}
 		if !saving || e.sleeping || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry {
 			continue
 		}
@@ -315,22 +314,21 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 		}
 		return cmp.Or(cmp.Compare(a.rank(), b.rank()), a.since.Compare(b.since))
 	})
-	return out, writing
+	return out
 }
 
 // saveForMemory saves one awake session VM, the first memoryCandidates
-// gives whose memory fits on the data filesystem above its reserve; with
+// gives whose memory saveFits admits; with
 // working, one whose agent works too. A guest still busy on its CPU, or a
 // working agent, is marked to wake again once memory is back. It reports
 // whether it saved one or left its save going on alone, which ends the
 // check: memory is measured again before another save.
 func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
-	candidates, writing := s.memoryCandidates(ctx)
-	for _, c := range candidates {
+	for _, c := range s.memoryCandidates(ctx) {
 		if !working && !c.idle {
 			break
 		}
-		if !s.saveFits(c, writing) {
+		if !s.saveFits(c) {
 			continue
 		}
 		if saved, held := s.heldSave(c, working); saved || held {
@@ -340,44 +338,36 @@ func (s *Scheduler) saveForMemory(ctx context.Context, working bool) bool {
 	return false
 }
 
-// saveFits reports whether c's saved memory fits on the data filesystem,
-// which holds the VMs' disks, above the level below which disk reclaim
-// deletes the saved memory of other sleeping sessions, once the saves still
-// writing have written theirs. A VM whose memory is unknown does not: its
-// save could write anything. A closed one always does, as it is stopped and
-// writes nothing.
-func (s *Scheduler) saveFits(c memoryCandidate, writing uint64) bool {
+// saveFits reports whether the ledger admits c's saved memory on the data
+// filesystem, which holds the VMs' disks: above its reserve, in the room
+// kept for memory saves, less what the writes under way have booked. The
+// save books it again as it starts. A VM whose memory is unknown does not
+// fit: its save could write anything. A closed one always does, as it is
+// stopped and writes nothing.
+func (s *Scheduler) saveFits(c memoryCandidate) bool {
 	if c.closed {
 		return true
 	}
 	if c.memory == 0 {
 		return false
 	}
-	if s.cfg.MinFreeBytes < 0 {
-		return true
-	}
-	data, err := s.dataFilesystem()
+	release, err := s.bookSave(c.memory)
 	if err != nil {
-		slog.Warn("scheduler: memory guard: measure the data filesystem", "error", err)
+		slog.Warn("scheduler: memory guard: skip a session VM", "run", c.e.runID, "memory", c.memory, "error", err)
 		return false
 	}
-	if data.FreeBytes < disk.Reserve(data.TotalBytes, s.cfg.MinFreeBytes)+disk.ReclaimHeadroom+writing+c.memory {
-		slog.Warn("scheduler: memory guard: no room on disk to save a session VM", "run", c.e.runID, "memory", c.memory, "writing", writing, "free", data.FreeBytes)
-		return false
-	}
+	release()
 	return true
 }
 
 // recoveredSaveFits is saveFits for the VM of entry, a run recorded asleep
-// that still runs. A save that fits counts in memoryCandidates' writing
-// until the returned func runs, so the saves recovery makes at once each
-// leave room for the others.
+// that still runs. The returned func ends the mark markSaving set.
 func (s *Scheduler) recoveredSaveFits(ctx context.Context, entry *supervised) (func(), bool) {
 	s.vmMemoryMu.Lock()
 	defer s.vmMemoryMu.Unlock()
-	candidates, writing := s.memoryCandidates(ctx)
+	candidates := s.memoryCandidates(ctx)
 	i := slices.IndexFunc(candidates, func(c memoryCandidate) bool { return c.e == entry })
-	if i < 0 || !s.saveFits(candidates[i], writing) {
+	if i < 0 || !s.saveFits(candidates[i]) {
 		return nil, false
 	}
 	return s.markSaving(entry), true

@@ -47,12 +47,26 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "io.aether.android"
         // 26 is where adaptive launcher icons and the modern WebView start.
         minSdk = 26
         targetSdk = 36
         versionCode = aetherVersionCode
         versionName = aetherVersionName
+    }
+
+    // One source, two apps. Android keys an app by its id, so the id the app
+    // had before the rename is a separate install that stays a full app until
+    // the releases drop its file.
+    flavorDimensions += "id"
+    productFlavors {
+        create("cloudfield") {
+            dimension = "id"
+            applicationId = "ai.cloudfield.android"
+        }
+        create("aether") {
+            dimension = "id"
+            applicationId = "io.aether.android"
+        }
     }
 
     signingConfigs {
