@@ -1013,7 +1013,8 @@ a shell, file transfer and port forwarding inside a session's sandbox.
 > for the rest.
 
 The desktop app opens only exact editor links to a session, such as
-`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`.
+`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`. It accepts the
+host suffix `.cloudfield` in place of `.aether` and nothing else.
 
 ### SSH port forwarding
 
