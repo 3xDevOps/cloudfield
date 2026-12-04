@@ -389,6 +389,101 @@
   "who": "sonnet"
  },
  {
+  "id": "CFD-1",
+  "row": "new command cfd beside cloudfield and aether",
+  "group": "client",
+  "release": "after the R1 client rows; not tied to a stable release",
+  "title": "feat(cli): answer to cfd beside cloudfield and aether",
+  "does": "Part (a). newNames gains aether -> cfd (cfd.cmd on Windows); CommandName tries cfd, then cloudfield, then aether, each only where the name beside the binary is ours and is the one PATH finds; update_command's type gains 'cfd update'. install.sh adds aether:cfd to its pair list, prints cfd first in command_name and names a /usr/local/bin/cfd in its shadow warning; install.ps1 writes cfd.cmd with cloudfield.cmd's text. docs/install.md names cfd in Old names and the removal lines. SH-1's Link branch (a regular file at the second name taken for the real binary) applies to the cloudfield pairs only, never cfd. SelfPath is not changed. The installer half is live for every fresh install the moment this merges.",
+  "files": [
+   "internal/selfupdate/links.go",
+   "internal/selfupdate/name.go",
+   "web/src/lib/types.ts",
+   "scripts/install.sh",
+   "scripts/install.ps1",
+   "docs/install.md"
+  ],
+  "depends_on": [],
+  "blocked_by": "nothing; whichever of CFD-1 and SH-1 (#2006) merges second keeps SH-1's Link branch off cfd",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "internal/selfupdate links_test.go (cfd made, ours kept, someone else's left, cfd.cmd text, SH-1's branch never taken for cfd) and name_test.go (three-name order, a foreign cfd, a cfd earlier on PATH); cmd/aether/secondname_test.go (first start makes cfd, the hint in a read-only directory); scripts/install-test.sh (make test-scripts); scripts/install-test.ps1 (workflow windows-install).",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "CFD-1T",
+  "row": "new command cfd beside cloudfield and aether",
+  "group": "client",
+  "release": "after the R1 client rows; not tied to a stable release",
+  "title": "test(cli): update an installed nightly client to cfd and back",
+  "does": "Part (a), its client upgrade test; rides in CFD-1 if the two stay under about 400 lines. The last nightly's aether-linux-amd64 is put at aether on a scratch PATH and run once (it makes cloudfield); aether is replaced by this build by rename as the updater does; after one command cfd, cloudfield and aether are one file and print this build's version; a read-only directory gets no cfd and one hint; update --version <that nightly> leaves all three on the nightly. A go test -tags integration test on Linux that skips unless a variable names the downloaded binary. The nightly's own update to a cfd build cannot use a fake release (release keys, GitHub base URL) and runs once by hand after the first nightly carrying CFD-1.",
+  "files": [
+   "cmd/aether",
+   "scripts/update-smoke.ps1"
+  ],
+  "depends_on": [
+   "CFD-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "",
+  "tests": "Needs network to download the nightly and for the downgrade's signed release from GitHub; no Docker. Windows: scripts/update-smoke.ps1, which starts from the newest published release, gains the cfd.cmd check.",
+  "size": "M",
+  "who": "opus"
+ },
+ {
+  "id": "CFD-2",
+  "row": "new command cfd beside cloudfield and aether",
+  "group": "client",
+  "release": "after the R1 client rows; not tied to a stable release",
+  "title": "feat(cli): name cfd in help, usage and errors",
+  "does": "Part (b), four pull requests. cli.SelfCommand is computed once per process. b1 (about 150 lines): usage, example and help lines get their cloudfield prefix from it at print time, as do the error prefix and the version line; when it returns cfd, help adds one line saying cloudfield and aether still work. b2 to b4 (about 350 lines each): error text by command group (workspace, member and agent; run, answer and link; the rest). Today 680 lines in 92 files name the command and about 1,080 test lines pin them; one function keeps each piece small. Hints for aether:// links or replayed text keep aether; server-side text keeps cloudfield.",
+  "files": [
+   "internal/cli/link.go",
+   "cmd/aether"
+  ],
+  "depends_on": [
+   "CFD-1"
+  ],
+  "blocked_by": "nothing",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "none; the hints kept as aether at scripts/public-audit.sh:149-233 stay aether",
+  "tests": "cmd/aether tests that pin text go through the function; help in each of the three layouts prints the name the function returns.",
+  "size": "L",
+  "who": "sonnet"
+ },
+ {
+  "id": "CFD-3",
+  "row": "new command cfd beside cloudfield and aether",
+  "group": "client",
+  "release": "after the R1 client rows (main); not tied to a stable release",
+  "title": "docs: show cfd as the command",
+  "does": "Part (c), two pull requests. c1: about 1,200 lines in 35 files under docs/ and 113 lines in 14 other Markdown files, mechanical, with one sentence saying an install that has not updated since types cloudfield. c2: 62 lines in 34 files under web/src, the name taken from the gateway's update_command where cloudfield gui serves the page, cloudfield where the server serves it.",
+  "files": [
+   "docs",
+   "README.md",
+   "web/src"
+  ],
+  "depends_on": [
+   "CFD-1"
+  ],
+  "blocked_by": "CFD-1 in a nightly, and a fresh install made with the documented install command ends with a working cfd",
+  "owner": "unassigned",
+  "gate": false,
+  "switch_gate": false,
+  "audit_exception": "none; the hints kept as aether at scripts/public-audit.sh:149-233 stay aether",
+  "tests": "make public-audit; the dashboard's unit test of the name source.",
+  "size": "L",
+  "who": "sonnet"
+ },
+ {
   "id": "INT-1",
   "row": "aether-internal in agent text, hook output and ps",
   "group": "sessions",
