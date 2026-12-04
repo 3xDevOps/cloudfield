@@ -630,6 +630,82 @@ and a refused export are recorded too, with no target.
 Once written, the file is outside Cloudfield: forgetting a preference or
 removing a note later does not reach it. Delete it yourself.
 
+`cloudfield import FILE` adds a file's preferences and notes as yours. It
+first prints every item and what would happen to it, then asks before it
+writes; `--yes` imports without asking (required without a terminal) and
+`--dry-run` stops after the preview. `--only` narrows it as on export.
+`--leave-out NAME` (repeatable) leaves out every item the file has in
+workspace `NAME`, spelled exactly as in the file, whatever it would match
+on this server; a name no imported item has is refused. The
+write is checked against the preview: if what the server would do changed
+in between, such as a note removed or a workspace renamed, it is refused,
+nothing is written, and the command asks you to run it again. Past that
+check each item is written on its own, so a duplicate or lost access that
+arrives during the write leaves that item skipped or left out after others
+were added; the result lists each item as added, skipped or left out.
+Each item is one line. Each text, cited file and workspace name, from the
+file or the one it would go to, is shown in double quotes, so no text can
+pass for another part of the line: a preference reads `"Use tabs" in
+"api"`, a note `would add to "backend"` then `convention: "Use bun" files
+"web/package.json" "web/bun.lock"`, with `(scope member)` after the kind
+when it is `member`. A kind `cloudfield memory add` takes and `(scope
+member)` come from fixed sets and are shown bare; any other kind is
+quoted. When `--workspace OLD=<id>` picked the workspace by id, the id
+follows its name, `would add to "dup" (<id>)` or `"Use tabs" in "dup"
+(<id>)`, since two workspaces may share a name. A note shows the text it
+would store, without leading or trailing whitespace; a preference shows
+its stored form. Inside the quotes each text has exactly one written
+form, so two different texts never print the same: a backslash is
+written `\\`, a quote `\"`, and every character other than a visible one
+or the ASCII space is written as an escape such as `\u000a`. Escaped
+characters include control characters, spaces other than ASCII's such as
+`\u00a0`, format characters such as the bidi override `\u202e`, variation
+selectors (`\ufe0f`, even after an emoji), other default-ignorables,
+U+2028, U+2029 and U+2800. Letters drawn alike still look alike: a letter
+with a combining accent beside the precomposed letter, or another
+script's lookalike letter. Why an item is skipped or left out is the
+server's text, not quoted; each value from the file in it is in Go's
+quoted form, such as `"a\\b"`, and its invisible characters are escaped
+as above.
+
+- A preference is saved as yours, on or off as in the file; one you
+  already keep for the same workspace is skipped.
+- A note is added as a note you typed, now, with a new id and its scope,
+  and never pinned: one you had pinned for yourself is listed with the
+  `cloudfield memory pin --workspace <id> --me` command that pins it
+  again. Everyone in its
+  workspace can read it. A note whose text is already in the workspace,
+  ignoring case and spacing, is skipped. Adding one needs the right to push
+  there, as `cloudfield memory add` does.
+- A workspace is matched by name among the workspaces you reach.
+  `--workspace OLD=NEW` (repeatable) puts what the file has in `OLD` into
+  `NEW`, a name or, when two workspaces you reach share a name, an id from
+  `cloudfield workspace list`. An item with no single match is left out;
+  the reason reads the same whether or not such a workspace exists. A
+  preference for all workspaces needs no match.
+- Every text is scanned with gitleaks again, with the workspace name,
+  kind and scope the reply would show, and a preference's text once more
+  with invisible characters removed, before any other check; an item it
+  flags is left out and
+  named by its place in the file (`note 2`), never its text. The limits
+  of `preference add` and `memory add` hold (200 preferences of 500
+  characters; a note of 1024 bytes), and each item over one is left out
+  with the store's own reason.
+- A file over 4 MiB, not valid UTF-8 or escaping half of a UTF-16
+  surrogate pair, of another format or version, with
+  more items than an export of that size can hold (53,773 preferences or
+  27,413 notes), or with a key a preference or note does not have, such
+  as an id, is refused whole and nothing is written; the message never
+  quotes the file. A section this server does not know is listed as
+  left alone, by its name in quotes, or as `a section whose name the
+  secret scanner flags`, unquoted and without the name. Import never deletes, replaces or pins anything and never
+  runs anything from the file.
+
+Only you can import, into your own preferences and notes; the same callers
+that cannot export cannot import. Each import the server dispatches,
+preview and refused file included, is in the audit history with none of
+its content, and with the file's SHA-256 when the file's bytes decode.
+
 ## Agent logins
 
 A Claude Code login added with `cloudfield agent login claude --as <name>`
@@ -641,6 +717,10 @@ A Claude Code login added with `cloudfield agent login claude --as <name>`
 | `credentials.json` | A subscription login's sign-in, with its tokens; empty for a Console login |
 | `anthropic/` | A Console login's Anthropic profile, with its token |
 | `identity.json` | The kind, plan, email and organisation Claude Code recorded at sign-in, as the sign-in's container left them: Cloudfield drops a field over 256 bytes or with a control character, and checks nothing else |
+
+Signing a login in again moves its old `anthropic/` beside it, into
+`<login-id>.replaced/`, until no session or kept container is on the login
+([security.md](security.md#several-logins)).
 
 While the sign-in runs, its scratch copy of Claude Code's configuration is
 kept there and the server records its terminal in a transcript; both are

@@ -236,7 +236,8 @@ carry up to 64 MiB, and `workspace.import`, whose first fetch of a large reposit
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
-seconds.
+seconds. `agent.login.cancel` waits up to 6 minutes for the sign-in to end,
+so it gets those plus 60 seconds.
 Only that call's channel closes: a slow server
 handler is not a dead connection, so the connection, its streams and its
 other calls stay up. The keepalive below drops a dead one. A `run.launch`
@@ -1479,7 +1480,15 @@ whose launch failed before creating a session launches again; so does one
 after the server stopped in the instant between creating the session and
 recording it. When recording the session fails, the launch answers the store
 error naming the session it started: a retry with that key would launch
-again, so look the session up instead.
+again, so look the session up instead. A [member merge](teams.md#link-or-merge-sign-ins)
+gives the survivor the absorbed member's keys: the survivor's retry with
+the same params replays the absorbed member's session, and other params
+are `-32003`. Under a key both members used, the survivor's own launch
+keeps it. A launch still between reserving its key and recording its
+session when the merge lands fails: it is refused because the member was
+merged, or it answers the recording error above. Either way the
+reservation moves with no session, and the survivor's retry launches
+again.
 
 `run.pr.status` and `run.pr.feedback` default an omitted `expected` to the
 checkout's branch and head, and an omitted `target` to the pull request the
@@ -1626,7 +1635,7 @@ empty fields omitted.
 | `memory.search` | `{"workspace_id":"...","words":"lease reattach","kind":"gotcha","source":"agent"\|"member"\|"report"\|"answer","file":"web/bun.lock","all":false,"replaced":false,"pinned":false,"limit":10}` (all but `workspace_id` optional; without `words` the newest come first; `source` keeps notes from that source; `all` includes replaced notes and `replaced` keeps only them; `pinned` keeps pinned notes; `limit` is 1 to 100, default 10) | `{"items":[MemoryItem]}`, best first |
 | `memory.show` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem,"chain":[MemoryItem]}`; `chain` holds the notes it replaced and was replaced by, in replacement order ([memory.md](memory.md#what-a-note-holds)) |
 | `memory.brief` | `{"workspace_id":"...","member_id":"..."}` (`member_id` optional, default the caller) | `{"text":"<team-memory workspace=..."}`: the brief a new session of that member gets now, `""` when there is nothing to brief |
-| `memory.add` | `{"workspace_id":"...","kind":"decision"\|"convention"\|"gotcha"\|"preference","text":"...","files":["..."],"supersedes":"note-...","scope":"workspace"\|"member","pin":false}` (only `workspace_id`, `kind` and `text` required) | `{"item":MemoryItem,"duplicate":false,"similar":[MemoryItem]}`; with `duplicate` the item is the live note that already holds the text; up to 3 `similar` live notes |
+| `memory.add` | `{"workspace_id":"...","kind":"decision"\|"convention"\|"gotcha"\|"preference","text":"...","files":["..."],"supersedes":"note-...","scope":"workspace"\|"member","pin":false}` (only `workspace_id`, `kind` and `text` required) | `{"item":MemoryItem,"duplicate":false,"similar":[MemoryItem],"warnings":["..."]}`; with `duplicate` the item is the live note that already holds the text; up to 3 `similar` live notes; `warnings`, omitted when empty, names what failed after the note was stored |
 | `memory.pin` | `{"workspace_id":"...","id":"note-...","scope":"workspace"\|"member"}` (`scope` optional, default the note's own) | `{"item":MemoryItem}` |
 | `memory.unpin` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem}` |
 | `memory.rm` | `{"workspace_id":"...","id":"note-..."}` or `{"workspace_id":"...","run_id":"run-..."}` | `{"ids":["note-..."]}`, the notes deleted, sorted |
@@ -1662,19 +1671,42 @@ caller already keeps for the same `workspace_id`, or for none, fails with
 `-32003` `already remembered as preference <id>`. None of these writes
 anything.
 
-### Export method
+### Export and import methods
 
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
-in memory and returns it. Any member may call it for their own data; a
-connector is refused (`-32001`). Every call is audited with the file's
-SHA-256 as the target.
+in memory and returns it; `member.import` adds a file's preferences and
+notes as the caller's own. Any member may call them for their own data; a
+connector is refused (`-32001`). Every call the server dispatches to the
+method is audited; for an import whose `content_base64` decodes, the
+target is the file's SHA-256, also when the import refused it. A call
+refused before dispatch is not audited: the version gate (`-32005`), a
+member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added item carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
-An unknown section, or a file over 4 MiB, fails with `-32602`; the second
-names the largest section to leave out with `--only`.
+An unknown section, or a file over 4 MiB, fails with `-32602`; on export
+the message names the largest section to leave out with `--only`. Import
+also fails with `-32602`, writing nothing, for a file that is not format
+`cloudfield-export` version 1, is not valid UTF-8, holds more items than
+an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
+section it reads, a key that section does not have, a key twice, or a key
+not in lowercase as `cloudfield export` writes it; its message never
+quotes the file. The size, UTF-8 and surrogate checks cover the whole
+file; the item count and key checks cover only the sections it reads. A
+`leave_out` entry that is empty,
+repeated, also a key of `workspaces`, or not the workspace of any item in
+the sections imported fails with `-32602`, naming the entry by position.
+The plan covers the `leave_out` list, so a write sending another list
+fails with `-32003`. A write without a `plan` fails with
+`-32602`, and one whose `plan` differs from what the server would now do
+fails with `-32003`, writing nothing; past that check each item is written
+on its own and reported with its outcome. The gateway admits a
+`member.import` body of up to 6.3 MiB, room for a 4 MiB file in base64,
+and counts it against the two import slots `config.import` uses, with the
+same body and response time limits (see the HTTP proxy limits below).
 
 ### Session branch and pull request methods
 
@@ -1992,11 +2024,30 @@ The generic HTTP proxy caps ordinary `/api/v1` JSON bodies at 1 MiB,
 and `config.import`, `home.upload`, `files.upload` and `terminal.file` at 96 MiB. The 64 MiB file and
 per-request import limits remain authoritative after JSON decoding. The SSH control-channel line cap is
 96 MiB, allowing base64 import requests without unbounded framing.
-The HTTP gateway admits at most two imports at once, before reading their
+The HTTP gateway admits at most two imports (`config.import` and
+`member.import` together) at once, before reading their
 bodies, and retains admission through backend processing and the response.
-Excess requests receive HTTP 503 (`configuration import capacity is busy;
-retry later`) without being read. An import body must make progress within
-30 seconds and finish within 15 minutes; expired reads return HTTP 408.
+Excess requests receive HTTP 503 without being read: `configuration import
+capacity is busy; retry later` for `config.import`, `member import capacity
+is busy; retry later` for `member.import`. A refusal here reaches no server
+and is not audited. An import body must make progress within 30 seconds and
+finish within 15 minutes; expired reads return HTTP 408. While a
+connection carries an admitted import, each write the server makes to its
+socket must complete within 30 seconds: the reply, a result or an error (a
+failed body read included), the `100 Continue`, a TLS key update
+acknowledgement, and over HTTP/2 the frames of the connection's other
+requests, including a write already pending when the import is admitted. A
+write past that fails and the connection closes, over HTTP/2 with its
+other requests. The reply is written in 16 KiB pieces, about one
+TLS record each, so on every protocol a reader must take about 16 KiB every
+30 seconds; a reply that fits in the socket buffers frees the slot as soon
+as it is buffered. Over HTTP/2 each piece must be written within 30
+seconds, waiting for the client's flow-control credit included, or its
+stream is reset. No reply piece starts after 15 minutes; a reply cut there
+ends short of its `Content-Length`. The body and the reply each have their
+own 15 minutes and neither limits the server's processing of the import,
+so an import has no end-to-end time limit. With no import in flight, the
+connection's writes have no deadline.
 These are transfer protections, not limits on a directory.
 SSH frames exceeding 64 KiB require a separate server admission: two globally
 and one per member, retained through the response. Small control requests
@@ -2551,8 +2602,9 @@ the server snapshot from loading.
   must carry. Onboarding and workspace repository settings always send the
   selected ID, as do `repo.push` and `repo.fast-forward`; they never rely on
   single-workspace inference. Without it, the API still resolves like
-  `cloudfield link --repo`: a single workspace resolves implicitly; none or several
-  answers `-32002` (invalid state). Use `--workspace <name-or-id>` from the CLI.
+  `cloudfield link <server-address-or-id> --repo <path>`: a single workspace
+  resolves implicitly; none or several answers `-32002` (invalid state). Use
+  `--workspace <name-or-id>` from the CLI.
 - The gateway keeps one current repository per server profile. Linking another
   workspace replaces that current clone, not a hidden per-workspace mapping.
   The UI checks `link.status` before mutations; the gateway verifies that the

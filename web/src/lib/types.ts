@@ -463,6 +463,8 @@ export interface AgentLogin {
   /** Whether the owner's account shares reach this login. */
   shared: boolean
   position: number
+  /** An added login's signed-out reason, the words a launch on it is refused with. */
+  problem?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 

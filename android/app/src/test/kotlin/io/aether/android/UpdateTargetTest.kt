@@ -45,6 +45,19 @@ class UpdateTargetTest {
     }
 
     @Test
+    fun eachAppDownloadsOnlyItsOwnReleaseFile() {
+        val base = "https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/"
+        assertEquals(
+            listOf(UpdateTarget(base + "cloudfield-android.apk")),
+            updateTargets(InstallSource.RELEASE, "ai.cloudfield.android", "v0.10.0"),
+        )
+        assertEquals(
+            listOf(UpdateTarget(base + "aether-android.apk")),
+            updateTargets(InstallSource.RELEASE, "io.aether.android", "v0.10.0"),
+        )
+    }
+
+    @Test
     fun aReleaseInstallDownloadsThatReleasesApk() {
         assertEquals(
             listOf(UpdateTarget("https://github.com/3xDevOps/cloudfield/releases/download/v0.7.0-alpha.11/aether-android.apk")),

@@ -63,6 +63,7 @@ func (h *harness) newEngine(dir string) *engine {
 		return h.guest(filepath.Base(filepath.Dir(vsock))), nil
 	})
 	e.run = func(context.Context, string, ...string) error { return nil }
+	e.hostHasID = func(context.Context, int) (bool, error) { return false, nil }
 	e.cgroupRoot, e.procRoot, e.reportPoll, e.hostCPUs = h.units.cgroups, h.units.proc, time.Millisecond, 4
 	e.listenDNS = func() (*dnsRelay, error) {
 		r, err := listenDNS(netip.MustParseAddr("127.0.0.1"), netip.MustParsePrefix("127.0.0.0/8"), func() []netip.AddrPort { return nil })
@@ -115,6 +116,7 @@ type fakeImages struct {
 	saves      []fakeSave
 	saveErr    error
 	programs   map[string]bool
+	kernelErr  error
 }
 
 type fakeDataDisk struct {
@@ -132,7 +134,11 @@ type fakeSave struct {
 	copied string
 }
 
-func (f *fakeImages) Kernel() (string, error) { return "/k/vmlinux", nil }
+func (f *fakeImages) Kernel() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return "/k/vmlinux", f.kernelErr
+}
 
 func (f *fakeImages) HelperDisk(_ context.Context, _, path string) (vmimage.Disk, error) {
 	return vmimage.Disk{Path: path, Format: "raw"}, os.WriteFile(path, nil, 0o600)
@@ -307,7 +313,10 @@ type fakeUnits struct {
 	// restoreCopies has it copy the memory as a restore that fell back does.
 	cgroups, proc string
 	restoreCopies bool
-	pids          int
+	// lingers leaves a stopped unit's cgroup, as a process that outlived
+	// the stop would.
+	lingers bool
+	pids    int
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -423,8 +432,13 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 		vmm.close()
 	}
 	delete(u.active, name)
+	if u.lingers {
+		return nil
+	}
 	return os.RemoveAll(u.cgroup(name))
 }
+
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
 
 // SetProperty writes a MemoryMax to the unit's memory.max, as systemd does.
 func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {

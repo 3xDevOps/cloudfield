@@ -31,7 +31,7 @@ func (f *Freezer) opsDir() string { return filepath.Join(f.hostDir(), "ops") }
 // restore...), one that holds a VM's lock and needs its monitor to answer,
 // until end is called. bound is the operation's own timer: a group freeze
 // waits for the operation to end or for bound to pass, whichever is first.
-// Both the lock and the operation's file are seen by the timer's
+// Both the lock and the operation's file are seen by the freeze service's
 // freeze-group, another process, and the kernel drops their locks when the
 // agent dies.
 func (f *Freezer) Operation(kind string, bound time.Duration) (end func(), err error) {

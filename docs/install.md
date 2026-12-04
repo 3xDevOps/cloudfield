@@ -45,7 +45,7 @@ flowchart LR
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
 | `aether-internal` | `cloudfield-internal` | Inside a session. Containers created before the rename have only `/usr/local/bin/aether-internal`, and micro VM sessions are told the old name. |
-| `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. Variables in `/etc/aether/aether-server.env` and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
+| `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
 
 The old names keep working, with no end date.
 
@@ -447,13 +447,28 @@ published `checksums.txt`, the signed manifest (`aether-release.json` and
 still uploading or has failed, it takes the one before and says why.
 `--version <tag>` installs exactly that tag, prereleases included, or stops.
 With OpenSSL 3 on `PATH` the script verifies the signature; without it (macOS
-ships LibreSSL) it warns and checks SHA-256 and size only. Any failure stops
+ships LibreSSL) it warns and checks SHA-256 and size only. Beta and stable
+releases are signed with the release key, nightlies with the nightly key
+([Verify a release by hand](#verify-a-release-by-hand) shows both). The script
+trusts the nightly key only for the `-nightly.N` tag you name with
+`--version` or `CLOUDFIELD_VERSION`, and only when the signed manifest's
+`channel` is `nightly`. With OpenSSL 3, then, a nightly can be a first install
+only by naming its tag; without it, no signature is checked and the script
+installs whichever release it resolved. The server it installs then follows the channel any new server chooses;
+to keep taking nightlies, switch it to `nightly` ([Release
+channel](#release-channel)). Any failure stops
 the install before an installed binary is replaced, so rerunning is safe.
 
 ## Windows install script
 
-In Windows PowerShell 5.1 or PowerShell 7, download the installer, review it,
-then run it:
+In PowerShell, run the installer:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+```
+
+`irm` downloads the script and `iex` runs it, in a PowerShell process of its
+own. To read the script first or pass it parameters, save it and run the file:
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
@@ -480,15 +495,17 @@ the same arguments, unless something already holds that name. `next:` keeps
 the `aether` names: PowerShell passes an argument without spaces to a `.cmd`
 unquoted, so `cmd.exe` would split an `aether://` link at its `&`.
 
-It takes `-Version <tag>`, `-BinDir <dir>` and `-Role client|none` (`none`
-installs only the CLI), or `CLOUDFIELD_VERSION`, `CLOUDFIELD_BIN_DIR`, `CLOUDFIELD_ROLE`,
-`CLOUDFIELD_REPO` and an `https` `CLOUDFIELD_BASE_URL`. The desktop app needs
+Run as a file, it takes `-Version <tag>`, `-BinDir <dir>` and `-Role client|none`
+(`none` installs only the CLI). Either way it reads `CLOUDFIELD_VERSION`,
+`CLOUDFIELD_BIN_DIR`, `CLOUDFIELD_ROLE`, `CLOUDFIELD_REPO` and an `https`
+`CLOUDFIELD_BASE_URL`, so `$env:CLOUDFIELD_ROLE = 'none'` before the one-line
+command installs only the CLI. The desktop app needs
 `v0.5.1-alpha.4` or newer, so an older `-Version` needs `-Role none`.
 PowerShell cannot check the manifest's signature, so the script checks SHA-256
 and size only.
 
 To reinstall or upgrade, close Cloudfield and rerun the script with the same
-`-BinDir`. If Cloudfield still runs, the script prints the `Stop-Process -Id
+`-BinDir` or `CLOUDFIELD_BIN_DIR`. If Cloudfield still runs, the script prints the `Stop-Process -Id
 <pids>` (and `schtasks /End /TN aether-daemon`) to run, and changes nothing.
 If only the desktop step fails, it prints the `gui build` command to rerun.
 
@@ -770,7 +787,7 @@ after the key and value of `config set`.
 | `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
 | `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). They go sooner, the soonest to expire first, once the filesystem holding them is 85% full ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). A relaunched session's clock restarts at its next close. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before Cloudfield saves it to disk ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
-| `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. |
+| `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
@@ -933,7 +950,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | `<config dir>/edge-tokens.json` | The device token for each edge you signed in to with `cloudfield login`, and when a [regional relay](edge.md#regional-relays) that edge named last failed. Do not share or commit it. `cloudfield logout` revokes the token at the edge and deletes it here. |
 | `~/.ssh/id_ed25519` | Your SSH key, which `cloudfield link <host:port>` creates only when you have none. |
 | `~/.ssh/known_hosts` | Where `cloudfield link` pins the server's host key. |
-| `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts` | Written by `cloudfield ssh-config` ([terminal.md](terminal.md)): the `<session>.aether` host block and its host key. |
+| `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts`, `~/.ssh/cloudfield_known_hosts` | Written by `cloudfield ssh-config` and `cloudfield ssh` ([terminal.md](terminal.md)): the `<session>.aether` and `<session>.cloudfield` host block, and the host key, under the name `aether` in `aether_known_hosts` and under `cloudfield` in `cloudfield_known_hosts`. |
 | `CLOUDFIELD_CONFIG_DIR` | Replaces the platform config directory above. |
 | `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks. |
 | `CLOUDFIELD_BIN` | Path of the `aether` binary the desktop app starts and `cloudfield gui build` requires. |
@@ -1079,10 +1096,10 @@ its release's Cloud Hypervisor and kernel in place, downloading the kernel only
 when the one there came from another release. That covers an update from a
 client or the dashboard, and a rollback. If it cannot during an update's first
 start, the update rolls back with the old Cloud Hypervisor still in place; on
-any other start the server logs the error and keeps serving. `AETHER_NO_UPDATE_CHECK=1` turns that check off.
+any other start the server logs the error and keeps serving. `CLOUDFIELD_NO_UPDATE_CHECK=1` turns that check off.
 The same start checks that the data directory is on XFS with reflink
 ([Hosts for VM sessions](#hosts-for-vm-sessions)), which
-`AETHER_NO_UPDATE_CHECK` does not turn off: an update on any other
+`CLOUDFIELD_NO_UPDATE_CHECK` does not turn off: an update on any other
 filesystem rolls back with the check's error, so
 [move the data directory](#moving-the-data-directory-to-xfs) first.
 
@@ -1408,7 +1425,7 @@ channel, `channel_wait`, `declined`, `decline_note` and `schedule_error` are
 in `server.update_status` ([local-gateway.md](local-gateway.md)), which the
 dashboard's Settings reads; `--status` does not print them.
 
-Turn it off with `AETHER_NO_UPDATE_CHECK=1` (any non-empty value) in
+Turn it off with `CLOUDFIELD_NO_UPDATE_CHECK=1` (any non-empty value) in
 `/etc/aether/aether-server.env`, then restart the server. That stops the
 release check on every setting: the server finds no release, so it prompts
 for none and schedules none, and one it scheduled earlier does not apply.
@@ -1558,7 +1575,8 @@ The manifest also signs image digests ([edge.md](edge.md#verifying-an-image)).
 #### Verify a release by hand
 
 You need OpenSSL 3 and `jq`. In a directory holding the downloaded asset and
-the same release's `aether-release.json` and `aether-release.json.sig`:
+the same release's `aether-release.json` and `aether-release.json.sig`, for a
+beta or stable release:
 
 ```sh
 cat > aether-release.pub <<'EOF'
@@ -1573,8 +1591,28 @@ jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
 sha256sum aether-linux-amd64
 ```
 
+For a nightly, write the nightly key, `Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=`,
+into `aether-release.pub` instead, and check that the signed manifest is the
+nightly you chose (`jq -e` exits non-zero if it is not):
+
+```sh
+cat > aether-release.pub <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAYh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=
+-----END PUBLIC KEY-----
+EOF
+base64 -d aether-release.json.sig > aether-release.sig.bin
+openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
+  -in aether-release.json -sigfile aether-release.sig.bin
+jq -e --arg tag v0.11.0-nightly.5 \
+  '.channel == "nightly" and .version == $tag' aether-release.json
+jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
+sha256sum aether-linux-amd64
+```
+
 `openssl` must print `Signature Verified Successfully`, and the two digests
-must match. On macOS use `shasum -a 256` in place of `sha256sum`.
+must match. On macOS use `shasum -a 256` in place of `sha256sum`. Both keys
+are the ones built into `internal/selfupdate/keys.go`.
 
 ## What lives in the data directory
 

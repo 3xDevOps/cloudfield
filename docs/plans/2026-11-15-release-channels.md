@@ -560,36 +560,41 @@ it only with that run's attestation and a passing `release-check`.
 
 `nightly.yml` runs:
 
-- on a schedule every 30 minutes, and
+- on a schedule every 30 minutes,
+- on `workflow_run` when a `push` run of `CI` on this repository's `main`
+  passes (the schedule fires only a few times a day), and
 - on `workflow_dispatch` ("build now", admin only, which skips the
-  30-minute wait after the newest nightly and the hour's wait before a
+  50-minute wait after the newest nightly and the hour's wait before a
   failed one is retried).
 
 Each run:
 
-1. Takes `main`'s head and walks back to the newest commit whose push CI
+1. Stops if a `promote.yml` run has not ended: it holds `channels`
+   through its approvals, and a nightly queued behind it would hold the
+   `nightly` group too.
+2. Takes `main`'s head and walks back to the newest commit whose push CI
    passes `scripts/release-ci-check.sh`.
-2. Stops if that commit is already the newest nightly's.
-3. Stops, unless dispatched, if the newest nightly was published less
-   than 30 minutes ago.
-4. Builds and publishes it.
+3. Stops if that commit is already the newest nightly's.
+4. Stops, unless dispatched, if the newest nightly was published less
+   than 50 minutes ago.
+5. Builds and publishes it.
 
 It runs in one concurrency group with `cancel-in-progress: false`, so one
 build runs at a time and a build is never cancelled halfway. GitHub keeps
 one pending run and cancels the older one, so a "build now" waiting
-behind a running build can be replaced by a scheduled run. Step 3
+behind a running build can be replaced by a scheduled run. Step 4
 therefore also skips the wait when the Actions API lists a
 `workflow_dispatch` run of `nightly.yml` created after the newest
 nightly was published.
 
-A build publishes about 10 minutes after its run starts, so with runs
-every 30 minutes a nightly starts about every hour while new green commits
-arrive, and a late scheduled run can put two about 45 minutes apart. At
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so two
+start at least about an hour apart while new green commits arrive. At
 most about 24 nightlies a day, and fewer on quiet days. One build ran 31
 jobs on GitHub-hosted runners for 47.7 runner-minutes, 67 with each job
 rounded up to a whole minute (run 47016408105 on 2026-12-03), so 24 come
 to about 19 to 27 runner-hours. Once its push CI is green, a merge is in a
-nightly within about 1.5 hours when the scheduled runs come on time and
+nightly within about 1 hour 40 minutes when the scheduled runs come on time and
 the build succeeds; "build now" skips the wait, not the build.
 
 ### Tagging

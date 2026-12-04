@@ -1,12 +1,16 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -702,5 +706,163 @@ func TestPublishRunBranchFlagsRewrittenHistoryAsForced(t *testing.T) {
 	third := publish()
 	if third.Previous != second.Commit || !third.Forced {
 		t.Fatalf("amended payload = %+v, want previous %s and forced", third, second.Commit)
+	}
+}
+
+// looseObjectPack is a pack of n distinct blobs that unpack-objects turns
+// into n loose objects no ref reaches, which gc --prune=now deletes.
+func looseObjectPack(t *testing.T, e *Engine, n int) []byte {
+	t.Helper()
+	scratch := t.TempDir()
+	if _, err := e.git(t.Context(), "", "init", "--bare", "-q", scratch); err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	for i := range n {
+		data := fmt.Sprintf("loose object %d\n", i)
+		fmt.Fprintf(&stream, "blob\ndata %d\n%s\n", len(data), data)
+	}
+	if _, err := e.gitInput(t.Context(), scratch, e.gitEnv(), stream.Bytes(), "fast-import", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(scratch, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("fast-import packs = %v, %v", packs, err)
+	}
+	pack, err := os.ReadFile(packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack
+}
+
+func TestLaunchClonesSurviveAnEvidencePrune(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := e.git(ctx, repo, "rev-parse", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := looseObjectPack(t, e, 1000)
+	var clones atomic.Int64
+	for round := range 5 {
+		if _, unpackErr := e.gitInput(ctx, repo, e.gitEnv(), pack, "unpack-objects", "-q"); unpackErr != nil {
+			t.Fatal(unpackErr)
+		}
+		pruned := make(chan struct{})
+		var pruneErr error
+		go func() {
+			pruneErr = e.pruneEvidence(ctx, "ws1")
+			close(pruned)
+		}()
+		var launches sync.WaitGroup
+		for worker := range 4 {
+			launches.Go(func() {
+				for {
+					select {
+					case <-pruned:
+						return
+					default:
+					}
+					n := clones.Add(1)
+					var err error
+					if worker%2 == 0 {
+						_, _, err = e.CreateRunCheckout(ctx, "ws1", domain.RunID(fmt.Sprintf("run-%d", n)), "main", "launch", "")
+					} else {
+						err = e.fillPreparedCheckout(ctx, "ws1", repo, base, filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+					}
+					if err != nil {
+						t.Errorf("round %d, clone %d during an evidence prune: %v", round, n, err)
+						return
+					}
+				}
+			})
+		}
+		launches.Wait()
+		<-pruned
+		if pruneErr != nil {
+			t.Fatal(pruneErr)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+	t.Logf("%d clones ran during the prunes", clones.Load())
+}
+
+func TestEvidencePruneWaitsForClonesHoldingNoEngineLock(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	clone := e.repoLock("ws1")
+	clone.RLock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(t.Context(), "ws1") }()
+	deadline := time.Now().Add(10 * time.Second)
+	for clone.TryRLock() {
+		clone.RUnlock()
+		if time.Now().After(deadline) {
+			clone.RUnlock()
+			t.Fatal("the prune never waited for the clone")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for name, mu := range map[string]*sync.Mutex{"fileWriteMu": &e.fileWriteMu, "repoMaintenanceMu": &e.repoMaintenanceMu} {
+		if !mu.TryLock() {
+			t.Errorf("a prune waiting for a clone holds %s, which every workspace needs", name)
+			continue
+		}
+		mu.Unlock()
+	}
+	clone.RUnlock()
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEvidencePruneWaitingForEngineLocksHoldsNoClone(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	// Another workspace's slow mirror fetch holds fileWriteMu.
+	e.fileWriteMu.Lock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(t.Context(), "ws1") }()
+	clone := e.repoLock("ws1")
+	for range 200 {
+		if !clone.TryRLock() {
+			break
+		}
+		clone.RUnlock()
+		time.Sleep(time.Millisecond)
+	}
+	launched := make(chan error, 1)
+	go func() {
+		_, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		launched <- err
+	}()
+	select {
+	case err := <-launched:
+		if err != nil {
+			t.Errorf("launch while the prune waits for fileWriteMu: %v", err)
+		}
+		launched = nil
+	case <-time.After(10 * time.Second):
+		t.Error("a launch waited for another workspace's hold of fileWriteMu behind a pending prune")
+	}
+	select {
+	case err := <-pruned:
+		t.Fatalf("the prune finished while fileWriteMu was held: %v", err)
+	default:
+	}
+	e.fileWriteMu.Unlock()
+	if launched != nil {
+		<-launched
+	}
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
 	}
 }

@@ -2,6 +2,7 @@
 // the palette, says so before a code and then shows the server's own error,
 // as aether mcp prints it.
 
+import { openConnectorsDialogsAfterLoad } from './connectors-load'
 import { expect, test } from './fixtures'
 
 test('Settings shows why this server cannot connect ChatGPT or Claude', async ({ page, aether }) => {
@@ -77,14 +78,19 @@ test('Settings moves a Claude Code connector with the terminal steps', async ({ 
   await page.goto(`${alice.url}&page=settings&id=connectors`)
   const section = page.locator('#connectors')
   const dialog = page.getByRole('alertdialog')
-  // The section remounts once the signed-in identity is known, dropping a dialog or a move started before.
-  await expect(async () => {
-    await section.getByRole('button', { name: 'Move Claude Code (127.0.0.1:53111) to the universal URL' }).click()
-    await expect(dialog).toContainText(`Add Cloudfield again in Claude Code with ${universal} and sign in.`, { timeout: 1000 })
-    await dialog.getByRole('button', { name: 'Move' }).click({ timeout: 1000 })
-    await expect(section.getByText('Waiting for Claude Code to connect…')).toBeVisible({ timeout: 2000 })
-  }).toPass()
+  await section.getByRole('button', { name: 'Move Claude Code (127.0.0.1:53111) to the universal URL' }).click()
+  await expect(dialog).toContainText(`Add Cloudfield again in Claude Code with ${universal} and sign in.`)
+  await dialog.getByRole('button', { name: 'Move' }).click()
+  await expect(section.getByText('Waiting for Claude Code to connect…')).toBeVisible()
   const panel = section.getByRole('tabpanel', { name: 'Claude' })
   await expect(panel.getByText(`claude mcp add --transport http cloudfield-con-7k2m9q4xbd ${universal}`)).toBeVisible()
   await expect(panel.getByText(/Add custom connector/)).toHaveCount(0)
+})
+
+test('Settings waits for the signed-in identity, then Reconnect and Move dialogs stay open', async ({ page, aether }) => {
+  await openConnectorsDialogsAfterLoad(page, aether)
+})
+
+test('Settings keeps waiting while a saved state of another member is on screen', async ({ page, aether }) => {
+  await openConnectorsDialogsAfterLoad(page, aether, { saved: true })
 })
