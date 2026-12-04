@@ -125,8 +125,17 @@ func TestOpenNamingARelayAttachesThere(t *testing.T) {
 		t.Fatal("the server attached at the edge too")
 	default:
 	}
-	if m := r.Metrics(); m.Splices != 1 || m.BytesRelayed == 0 {
-		t.Fatalf("relay metrics %+v", m)
+	for deadline := time.Now().Add(waitFor); ; time.Sleep(10 * time.Millisecond) {
+		m := r.Metrics()
+		if m.Splices != 1 {
+			t.Fatalf("relay metrics %+v", m)
+		}
+		if m.BytesRelayed > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("relay metrics %+v after %s", m, waitFor)
+		}
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
 	closedConns(t, ec, connID)
