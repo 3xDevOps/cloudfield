@@ -344,8 +344,9 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))
     $verifyScript = Join-Path $root 'verify-desktop.cjs'
     @'
 const { chromium } = require(process.argv[2])
+const endpoint = process.argv[3]
 ;(async () => {
-  const browser = await chromium.connectOverCDP(process.argv[3])
+  const browser = await chromium.connectOverCDP(endpoint, { timeout: 30000 })
   try {
     const context = browser.contexts()[0]
     const page = context.pages()[0] || await context.waitForEvent('page')
@@ -358,7 +359,19 @@ const { chromium } = require(process.argv[2])
   } finally {
     await browser.close()
   }
-})().catch(error => { console.error(error); process.exitCode = 1 })
+})()
+  .catch(async (error) => {
+    console.error(error)
+    const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
+      .then((response) => response.json())
+      .then(
+        (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title, url: t.url.replace(/\?.*/, '') }))),
+        (error) => `${error.name}: ${error.message}`,
+      )
+    console.error(`CDP targets from /json/list: ${targets}`)
+    process.exitCode = 1
+  })
+  .finally(() => process.exit())
 '@ | Set-Content -LiteralPath $verifyScript -Encoding UTF8
     & $node $verifyScript $Playwright $endpoint (Join-Path $env:RUNNER_TEMP 'windows-desktop.png')
     if ($LASTEXITCODE -ne 0) { throw 'The installed desktop did not render onboarding.' }
