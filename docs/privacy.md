@@ -724,8 +724,8 @@ different recipe already there: that row reads left out, and when the one
 there is text, `cloudfield import FILE --overwrite` replaces it. If what
 the file holds changed between the dry run shown and **Download** (its
 size, sections, counts, the recipe's size or what is left out), export saves
-nothing and shows what it holds now. An edit that changes none of these,
-such as a recipe edited to the same size, is saved as it is at **Download**.
+nothing and shows what it holds now. An edit that changes none of these
+is saved as it is at **Download**.
 
 `cloudfield import FILE` adds a file's preferences and notes as yours, and writes its recipe. It
 first prints every item and what would happen to it, then asks before it

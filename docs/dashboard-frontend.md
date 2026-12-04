@@ -8276,9 +8276,9 @@ line saying this server does not carry the recipe and to untick it, and
 unticks nothing itself. The dialog also shows what was left
 out and why, what is never included and the secret scan; **Download** sends
 the request of the dry run shown, without `dry_run`. If its answer
-differs from the dry run shown in sections, counts, the recipe's size or
-`left_out`, it saves nothing, shows the new answer and says the export
-changed since it was shown; otherwise it checks the file's SHA-256 in the browser and saves
+differs from the dry run shown in size, sections, counts, the recipe's size
+or `left_out`, it saves nothing, shows the new answer and says the export
+changed since it was shown, or that it now holds nothing to export; otherwise it checks the file's SHA-256 in the browser and saves
 `cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
 mismatch; closing the dialog first discards the download. With nothing to
 export it reads **Nothing to export yet**.
