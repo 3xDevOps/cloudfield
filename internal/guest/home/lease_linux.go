@@ -47,16 +47,12 @@ func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}, now func() 
 // a tick's own value is when it was due, and a time read before the lock
 // misses a stall spent waiting for it. A lapse first waits for the calls
 // the gate let through, and holds off the later ones, which then meet the
-// new generation.
+// new generation; it reads the time again after that wait, which a freeze
+// of the monitor can stretch.
 func (s *server) tick(now func() time.Time) {
 	s.mu.Lock()
-	at := now()
-	if !s.lastTick.IsZero() && at.Sub(s.lastTick) > leaseStall {
-		s.notBefore = at.Add(LockRenewInterval)
-	}
-	s.lastTick = at
 	s.silent++
-	due := s.lapseDue(at)
+	due := s.lapseDue(now)
 	s.mu.Unlock()
 	if !due {
 		return
@@ -65,7 +61,7 @@ func (s *server) tick(now func() time.Time) {
 	defer s.genMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.lapseDue(at) {
+	if !s.lapseDue(now) {
 		return
 	}
 	held := len(s.locks.records) + len(s.locks.flocks)
@@ -75,9 +71,15 @@ func (s *server) tick(now func() time.Time) {
 	slog.Warn("home: released the locks of a guest not heard from", "locks", held, "after", LockLease)
 }
 
-// lapseDue reports whether the lease has run out with a lock held or
-// waited for, at the tick counted at at. s.mu is held.
-func (s *server) lapseDue(at time.Time) bool {
+// lapseDue reads the time, takes a gap over leaseStall since it last did
+// for a stall of the service, and reports whether the lease has run out
+// with a lock held or waited for. s.mu is held.
+func (s *server) lapseDue(now func() time.Time) bool {
+	at := now()
+	if !s.lastTick.IsZero() && at.Sub(s.lastTick) > leaseStall {
+		s.notBefore = at.Add(LockRenewInterval)
+	}
+	s.lastTick = at
 	held := len(s.locks.records) + len(s.locks.flocks)
 	return s.silent >= lapseTicks && !at.Before(s.notBefore) && (held != 0 || s.waiting.Load() != 0)
 }

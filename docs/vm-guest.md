@@ -544,13 +544,17 @@ mounted. It is package `internal/guest/home`, API
   running delay a lapse, each by its own host file calls, however many
   stamped calls follow; the VM's other calls, its lock calls among them,
   run meanwhile, and a lock call then renews the lease and the lapse does
-  not come.
+  not come. A stamped call whose caller gave up while it waited, its
+  deadline passed or its connection gone, does not run: it answers the
+  gRPC status of its ended context.
 - A repeated lock call answered from its kept result after a lapse still
   carries its first `lock_seq` and `lock_gen`, so a take repeated after a
   lapse answers 0 though the lock is gone. A guest that believes it holds
   that lock writes nothing under it: its next stamped change is refused,
-  and its next renewal, within `LockRenewInterval` while it runs, carries
-  the new `lock_gen`.
+  and the answer to its next renewal carries the new `lock_gen`.
+  `LockRenewInterval` is how often the guest sends a renewal, not a bound
+  on when the answer arrives: a renewal waits for a free stream like any
+  call.
 - `LockLease` is `hostproto.Grace`, the time within which a host and its
   primary must hear each other for their link to count as up;
   `TestLockLeaseIsTheHostGrace` fails when they differ.
@@ -558,10 +562,13 @@ mounted. It is package `internal/guest/home`, API
   stopped process could not take, so a stall of the service counts as at
   most one tick. The service does not count its own stall as its guest's
   silence either. It reads the monotonic clock at each tick once it
-  holds its lock. When more than 3 seconds pass between two ticks it
-  counts, it was stopped or held up, and its guest's calls could not
-  reach it, so no lapse comes until `LockRenewInterval` after that tick,
-  at least, whatever the count says. That covers a monitor stopped by
+  holds its lock, and again when a lapse has waited for the calls in
+  flight. When more than 3 seconds pass between two readings, it was
+  stopped or held up, and its guest's calls could not reach it, so no
+  lapse comes until `LockRenewInterval` after the later reading, at
+  least, whatever the count says. A call in flight that holds a due
+  lapse up for more than 3 seconds counts as such a stall too, and moves
+  the lapse later. That covers a monitor stopped by
   `SIGSTOP` or frozen in its cgroup, as the memory brake does, and one
   held up that long by load or a slow call: the monotonic clock runs on
   through all of them. On a host that suspends, the monotonic clock

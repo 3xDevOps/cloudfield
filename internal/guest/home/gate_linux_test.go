@@ -1,6 +1,7 @@
 package home
 
 import (
+	"context"
 	"io/fs"
 	"maps"
 	"os"
@@ -223,10 +224,14 @@ func untilBlocked(t *testing.T, fn string, write bool) {
 	}
 }
 
-// writeInFlight starts a Write stamped with generation 1 and returns once
-// its handler is entered, with a func that lets it go on and returns its
-// error. Later calls of c enter their handlers at once.
 func (c *leaseCase) writeInFlight(data string) func() error {
+	return c.inFlight(&guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: c.f.h, Data: []byte(data)})
+}
+
+// inFlight starts req stamped with generation 1 and returns once its
+// handler is entered, with a func that lets it go on and returns its
+// error. Later calls of c enter their handlers at once.
+func (c *leaseCase) inFlight(req any) func() error {
 	entered, goOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var first atomic.Bool
 	c.enter = func() {
@@ -238,7 +243,7 @@ func (c *leaseCase) writeInFlight(data string) func() error {
 	c.locks = c.stamp(1)
 	c.n++
 	go func(n uint64) {
-		_, err := c.do(lockBoot, n, n, 1, &guestpb.HomeWriteRequest{Path: "0/a.txt", Handle: c.f.h, Data: []byte(data)})
+		_, err := c.do(lockBoot, n, n, 1, req)
 		done <- err
 	}(c.n)
 	<-entered
@@ -247,9 +252,20 @@ func (c *leaseCase) writeInFlight(data string) func() error {
 
 // lapseWaiting counts the tick that lapses the lease and returns once it
 // waits for the calls in flight; the channel closes when the tick returns.
-func (c *leaseCase) lapseWaiting() <-chan struct{} {
+// The tick reads the clock as a tick a leaseTick after the last, or, with
+// times, reads each of them in turn and then the last again.
+func (c *leaseCase) lapseWaiting(times ...time.Time) <-chan struct{} {
+	if len(times) == 0 {
+		times = []time.Time{lastTick(c.s).Add(leaseTick)}
+	}
+	next := 0
+	now := func() time.Time {
+		at := times[min(next, len(times)-1)]
+		next++
+		return at
+	}
 	lapsed := make(chan struct{})
-	go func() { leaseTicks(c.s, 1); close(lapsed) }()
+	go func() { runLease(c.s, 1, now); close(lapsed) }()
 	untilBlocked(c.t, "(*server).tick", true)
 	return lapsed
 }
@@ -379,5 +395,66 @@ func TestRefusalNamesTheCurrentStamp(t *testing.T) {
 	}
 	if r, err := api.Write(metadata.AppendToOutgoingContext(t.Context(), LocksKey, service+".2"), write); err != nil || r.GetWritten() != 1 {
 		t.Errorf("the write under the current stamp = %v, %v; want 1 byte written", r, err)
+	}
+}
+
+// A stamped call whose caller gave up while it waited behind a lapse does
+// not run. Here a renewal reaches the service while the lapse waits for a
+// slow Fsync, so the lapse does not come and the Rename's stamp stays
+// current, but the Rename's context ended first.
+func TestCallGivenUpBehindALapseDoesNotRun(t *testing.T) {
+	c := newLeaseCase(t)
+	c.hold()
+	leaseTicks(c.s, lapseTicks-1)
+	finish := c.inFlight(fsync{&guestpb.HomeHandleRequest{Path: "0/a.txt", Handle: c.f.h}})
+	lapsed := c.lapseWaiting()
+	ctx, cancel := context.WithCancel(t.Context())
+	c.n++
+	renamed := make(chan error, 1)
+	go func(n uint64) {
+		_, err := c.doIn(ctx, 0, lockBoot, n, n, 1, &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/b.txt"})
+		renamed <- err
+	}(c.n)
+	untilBlocked(t, "(*server).gate", false)
+	if errno, gen, _ := c.call(&guestpb.HomeLockRenewRequest{}); errno != 0 || gen != 1 {
+		t.Fatalf("the renewal = %v under generation %d, want 0 under 1", errno, gen)
+	}
+	cancel()
+	if err := finish(); err != nil {
+		t.Fatalf("the fsync = %v", err)
+	}
+	<-lapsed
+	if err := <-renamed; status.Code(err) != codes.Canceled {
+		t.Errorf("the rename given up behind the lapse = %v, want Canceled", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.s.shares[0].Source, "a.txt")); err != nil || c.lockGen() != 1 {
+		t.Errorf("after the rename: a.txt %v, generation %d; want a.txt under 1", err, c.lockGen())
+	}
+}
+
+// A monitor frozen while the lapse waits for a call in flight has stalled:
+// the lapse does not come at the thaw, and the guest has
+// LockRenewInterval from then to renew.
+func TestFreezeWhileTheLapseWaitsLeavesTheGuestARenewal(t *testing.T) {
+	c := newLeaseCase(t)
+	c.hold()
+	leaseTicks(c.s, lapseTicks-1)
+	finish := c.writeInFlight("first")
+	due := lastTick(c.s).Add(leaseTick)
+	lapsed := c.lapseWaiting(due, due.Add(time.Minute))
+	if err := finish(); err != nil {
+		t.Fatalf("the write = %v", err)
+	}
+	<-lapsed
+	if rng, fl := c.othersTake(); rng || fl || c.lockGen() != 1 {
+		t.Fatalf("at the thaw the other VM took the range %v, the flock %v, under generation %d; want neither, under 1", rng, fl, c.lockGen())
+	}
+	leaseTicks(c.s, int(LockRenewInterval/leaseTick)-1)
+	if rng, fl := c.othersTake(); rng || fl {
+		t.Fatalf("within %v of the thaw the other VM took the range %v, the flock %v; want neither", LockRenewInterval, rng, fl)
+	}
+	leaseTicks(c.s, 1)
+	if rng, fl := c.othersTake(); !rng || !fl {
+		t.Errorf("%v after the thaw the other VM took the range %v, the flock %v; want both", LockRenewInterval, rng, fl)
 	}
 }

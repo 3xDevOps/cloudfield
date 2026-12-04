@@ -28,6 +28,10 @@ func (s *server) gate(service string) grpc.UnaryServerInterceptor {
 		}
 		s.genMu.RLock()
 		defer s.genMu.RUnlock()
+		// A call queued behind a lapse may have been given up meanwhile.
+		if err := ctx.Err(); err != nil {
+			return nil, status.FromContextError(err).Err()
+		}
 		current := service + "." + strconv.FormatUint(s.lockGen, 10)
 		if len(stamp) != 1 || stamp[0] != current {
 			_ = grpc.SetHeader(ctx, metadata.Pairs(ServiceKey, service, LocksKey, current))
