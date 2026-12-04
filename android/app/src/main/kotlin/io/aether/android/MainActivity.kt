@@ -278,6 +278,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        moved?.start()
         val page = reclaimedPage ?: return
         reclaimedPage = null
         loaded?.let { web.loadUrl(recoveryUrl(it, page)) }
@@ -286,7 +287,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updates?.resume(gatewayUrl, mode == ConnectionMode.EDGE)
-        moved?.resume()
         push.resume()
         if (mode == ConnectionMode.EDGE && gateway?.isActive != true &&
             gatewayError.visibility != View.VISIBLE
@@ -384,7 +384,7 @@ class MainActivity : ComponentActivity() {
             }
             notice.requestLayout()
             val movedParams = movedNotice.layoutParams as ViewGroup.MarginLayoutParams
-            movedParams.bottomMargin = noticeMargin + if (pageHandlesSafeAreas) maxOf(bars.bottom, ime) else 0
+            movedParams.bottomMargin = noticeMargin + if (pageHandlesSafeAreas) maxOf(bars.bottom - ime, 0) else 0
             if (pageHandlesSafeAreas) {
                 val rtl = movedNotice.layoutDirection == View.LAYOUT_DIRECTION_RTL
                 movedParams.marginStart = noticeMargin + if (rtl) bars.right else bars.left

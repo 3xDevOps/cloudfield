@@ -659,7 +659,9 @@ Android treats them as two apps, so the old one cannot update into the new one.
 The old app, built from the same source, shows a **Cloudfield moved to a new
 app** banner at the bottom with **Download the new app**, which opens
 `cloudfield-android.apk` from the release the old app is running. Install it
-and sign in again; the new app is a new device. Once it is installed the banner
+and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
+which may need approval; in **Tailscale** mode type the server's MagicDNS name
+again. Once it is installed the banner
 offers **Remove this app**, which opens the old app's App info. The old app
 keeps checking for updates against its own `aether-android.apk`.
 

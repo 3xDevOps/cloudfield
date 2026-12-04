@@ -37,11 +37,14 @@ fun moveFor(packageName: String, newInstalled: Boolean): Move =
 
 /**
  * The new app's APK on the release this build came from, which carries
- * cloudfield-android.apk beside aether-android.apk. Null for a [tag] that is
- * not a release tag.
+ * cloudfield-android.apk beside aether-android.apk. The build drops the tag's
+ * leading v from [versionName] (Makefile ANDROID_VERSION_NAME). Null for a
+ * build that is not a release.
  */
-fun newAppTarget(tag: String): UpdateTarget? =
-    if (isReleaseTag(tag)) UpdateTarget("$DOWNLOADS$tag/cloudfield-android.apk") else null
+fun newAppTarget(versionName: String): UpdateTarget? {
+    val tag = "v$versionName"
+    return if (isReleaseTag(tag)) UpdateTarget("$DOWNLOADS$tag/cloudfield-android.apk") else null
+}
 
 /**
  * The banner in the io.aether.android build that says Cloudfield moved to
@@ -51,7 +54,7 @@ fun newAppTarget(tag: String): UpdateTarget? =
 class MovedNotice(private val activity: Activity, private val banner: View) {
     private val main = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
-    private var tag = ""
+    private var versionName = ""
     private var dismissed = false
     private var destroyed = false
 
@@ -66,7 +69,7 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
             banner.visibility = View.GONE
         }
         download.setOnClickListener {
-            openUpdate(activity, listOfNotNull(newAppTarget(tag)), error)
+            openUpdate(activity, listOfNotNull(newAppTarget(versionName)), error)
         }
         remove.setOnClickListener {
             val intent =
@@ -81,8 +84,12 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
         }
     }
 
-    /** Reads the package manager off the main thread, as the new app may have been installed meanwhile. */
-    fun resume() {
+    /**
+     * Each time the app comes to the foreground: a dismissal lasts one visit,
+     * and the new app can only have been installed while this one was away.
+     */
+    fun start() {
+        dismissed = false
         if (activity.packageName != OLD_PACKAGE) return
         val context = activity.applicationContext
         executor.submit {
@@ -107,9 +114,9 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
     }
 
     private fun render(version: String, newInstalled: Boolean) {
-        tag = version
+        versionName = version
         val move = moveFor(activity.packageName, newInstalled)
-        if (move == Move.NONE || dismissed || (move == Move.DOWNLOAD && newAppTarget(tag) == null)) {
+        if (move == Move.NONE || dismissed || (move == Move.DOWNLOAD && newAppTarget(versionName) == null)) {
             banner.visibility = View.GONE
             return
         }

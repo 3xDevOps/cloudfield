@@ -21,16 +21,18 @@ class MovedTest {
 
     @Test
     fun theNewAppIsDownloadedFromTheReleaseOfThisBuild() {
-        assertEquals(
-            UpdateTarget("https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/cloudfield-android.apk"),
-            newAppTarget("v0.11.0"),
-        )
+        for (versionName in listOf("0.11.0", "0.11.0-nightly.7", "0.11.0-beta.2")) {
+            assertEquals(
+                UpdateTarget("https://github.com/3xDevOps/cloudfield/releases/download/v$versionName/cloudfield-android.apk"),
+                newAppTarget(versionName),
+            )
+        }
     }
 
     @Test
     fun aBuildThatIsNotAReleaseHasNoDownload() {
-        for (tag in listOf("", "dev", "v0.11.0/../../evil", "v0.11.0?x=1")) {
-            assertNull(tag, newAppTarget(tag))
+        for (versionName in listOf("", "dev", "0.11.0/../../evil", "0.11.0?x=1")) {
+            assertNull(versionName, newAppTarget(versionName))
         }
     }
 
@@ -43,6 +45,6 @@ class MovedTest {
             listOf(UpdateTarget("https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/aether-android.apk")),
             updateTargets(InstallSource.RELEASE, "io.aether.android", "v0.11.0"),
         )
-        assertNotEquals(updateTargets(InstallSource.RELEASE, "io.aether.android", "v0.11.0"), listOf(newAppTarget("v0.11.0")))
+        assertNotEquals(updateTargets(InstallSource.RELEASE, "io.aether.android", "v0.11.0"), listOf(newAppTarget("0.11.0")))
     }
 }
