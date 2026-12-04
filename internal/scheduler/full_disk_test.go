@@ -711,7 +711,7 @@ func (h *fullDiskHost) sleepsSettled(since time.Time) bool {
 		if e.status.Terminal() || e.paused {
 			continue
 		}
-		if e.asleepSince.IsZero() && e.saveFailedAt.Before(since) {
+		if e.asleepSince.IsZero() && e.saveFailedAt.Before(since) && e.saveRefusedAt.Before(since) {
 			return false
 		}
 	}

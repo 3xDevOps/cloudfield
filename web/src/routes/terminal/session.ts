@@ -553,6 +553,15 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     }
   }, [clearControlSession, runID, setTerminal, terminal])
 
+  // A reload would otherwise leave the old page's lease held for the server's reconnect window.
+  useEffect(() => {
+    const release = () => {
+      const attachment = attachmentRef.current
+      if (attachment?.controlMetadata?.().has_control) attachment.setControl(false)
+    }
+    window.addEventListener('pagehide', release)
+    return () => window.removeEventListener('pagehide', release)
+  }, [])
 
   useEffect(() => {
     const previous = previousStatusRef.current

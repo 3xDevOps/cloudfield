@@ -161,6 +161,8 @@ func (f *fakeImages) LookupBase(ref string) (vmimage.Base, error) {
 	return vmimage.Base{}, fmt.Errorf("image %s: %w", ref, runtime.ErrNotFound)
 }
 
+func (f *fakeImages) BookSave(vmimage.Disk, vmimage.Base) (func(), error) { return func() {}, nil }
+
 func (f *fakeImages) SaveBase(_ context.Context, disk vmimage.Disk, base vmimage.Base, ref string, labels map[string]string) (vmimage.Base, error) {
 	data, err := os.ReadFile(disk.Path)
 	if err != nil {
@@ -493,15 +495,16 @@ type fakeVMM struct {
 	restored   bool
 	srv        *http.Server
 	listener   net.Listener
-	// snapshotFails refuses every snapshot. A snapshot sends on
-	// snapshotHold, when set, as it starts, and finishes once it receives
-	// from it.
+	// snapshotFails refuses every snapshot. A snapshot with snapshotHold
+	// set writes a partial memory file, sends on snapshotHold, and finishes
+	// once it receives from it, unless the monitor was stopped meanwhile.
 	snapshotFails  bool
 	snapshotHold   chan struct{}
 	refuseResumes  int
 	rebootOnResume bool
 	resumeWrites   string
 	events         string
+	killed         atomic.Bool
 }
 
 func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
@@ -561,15 +564,19 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 				http.Error(w, "no space left on device", http.StatusInternalServerError)
 				return
 			}
-			if v.snapshotHold != nil {
-				v.snapshotHold <- struct{}{}
-				<-v.snapshotHold
-			}
 			var req struct {
 				Destination string `json:"destination_url"`
 			}
 			_ = json.Unmarshal(body, &req)
 			dir := strings.TrimPrefix(req.Destination, "file://")
+			if v.snapshotHold != nil {
+				_ = os.WriteFile(filepath.Join(dir, memoryFile), []byte("half"), 0o600)
+				v.snapshotHold <- struct{}{}
+				<-v.snapshotHold
+				if v.killed.Load() {
+					return
+				}
+			}
 			ranges := fmt.Sprintf(`{"memory_ranges":{"data":[{"gpa":0,"length":%d}]},"boot_ram":%d}`, fakeRAM, fakeRAM)
 			_ = os.WriteFile(filepath.Join(dir, "state.json"), fmt.Appendf(nil, `{"snapshots":{"memory-manager":{"snapshots":{},"snapshot_data":{"state":%q}}}}`, ranges), 0o600)
 			_ = os.WriteFile(filepath.Join(dir, memoryFile), bytes.Repeat([]byte{0xa5}, fakeRAM), 0o600)
@@ -598,6 +605,7 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 // Close alone leaves the listener to Serve when Serve has not tracked it yet,
 // and Serve's late close would unlink the socket of the unit's next monitor.
 func (v *fakeVMM) close() {
+	v.killed.Store(true)
 	_ = v.srv.Close()
 	_ = v.listener.Close()
 }

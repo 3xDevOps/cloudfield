@@ -167,7 +167,7 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory add --kind K [--pin] [--me] [--file P]... [--supersedes ID] TEXT` | Add a note; `--pin` pins it, `--me` limits it to your briefs |
 | `cloudfield memory pin [--me] ID` / `unpin ID` | Add a note to briefs or take it out; it stays searchable |
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
-| `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` (admin only) shows member M's, which holds their member pins |
+| `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` shows member M's, which holds their member pins; another member's needs the workspace's owner or a super admin |
 | `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations. Its **Add note**
@@ -194,7 +194,7 @@ The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 | Agents replace only unpinned agent notes | `memory.add: note-n329aazhqn is pinned by Dana; ask a member to replace it (cloudfield memory add --supersedes note-n329aazhqn)` |
 | Only a member note's owner or an admin changes it | `memory.rm: permission denied: note-z7c6ep47d5 is a member note of Alice; only they or an admin may remove it` (also `pin`, `unpin`, `replace`) |
 | Only a workspace note's author or an admin pins it with `--me` | `memory.pin: permission denied: note-hwwtypyr97 is a workspace note by Alice; only they or an admin may pin it for themselves` |
-| Another member's brief is admin only | `memory.brief: another member's brief: permission denied: workspace administration requires the admin role` |
+| Another member's brief is for the workspace's owner or a super admin | `memory.brief: another member's brief: permission denied: workspace administration requires the workspace's owner or a super admin` |
 | A replaced note cannot be pinned | `memory.pin: store: conflict: memory note note-en269je442 is replaced; pin the note that replaced it` |
 | Search returns 1 to 100 notes | `memory.search: limit must be between 1 and 100; got 101` |
 | Unknown note | `memory.rm: store: not found: memory note note-0000000000` |

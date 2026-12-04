@@ -641,6 +641,41 @@ describe('useRunTerminalSession', () => {
     mounted.unmount()
   })
 
+  it('gives back only a lease it holds when the page is hidden', () => {
+    const controlFrames = (socket: StubSocket) =>
+      socket.frames().filter((frame) => (frame as { type?: string }).type === 'control')
+    const mirror = mount()
+    const watching = StubSocket.last()
+    act(() => {
+      watching.onopen?.()
+      watching.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, control_generation: 4, has_control: false }) })
+    })
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    })
+    expect(controlFrames(watching)).toEqual([])
+    mirror.unmount()
+
+    const owner = mount({}, initialTerminal, { currentAutomaticWrite: true })
+    const socket = StubSocket.last()
+    act(() => {
+      socket.onopen?.()
+      socket.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, control_generation: 5, has_control: true }) })
+    })
+    expect(owner.result.current.state.write).toBe(true)
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    })
+    expect(controlFrames(socket)).toEqual([{ type: 'control', request_id: 1, write: false, control_generation: 5 }])
+    // A page restored from the back-forward cache reads the release's answer, not the grant it had.
+    act(() => {
+      socket.onmessage?.({ data: JSON.stringify({ type: 'control', request_id: 1, ok: true, has_control: false, control_generation: 5 }) })
+    })
+    expect(owner.result.current.state.write).toBe(false)
+    expect(owner.result.current.controlMetadata?.has_control).toBe(false)
+    owner.unmount()
+  })
+
   it('resets displayed state before xterm becomes available', () => {
     const stale = {
       connection: 'offline' as const,
