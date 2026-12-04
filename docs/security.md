@@ -601,8 +601,8 @@ What they do not stop:
   `<data-dir>/logins/<member-id>/claude/<login-id>.replaced/` and removed
   once no session or kept container is on the login: at the server's next
   start, when the login is signed in again or removed, or when another
-  sign-in adds a login. A session started or a kept container reopened
-  afterwards mounts the new files. The
+  sign-in adds a login. A session started afterwards mounts the new files;
+  a closed session reopened while still paused resumes with the old ones. The
   [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
 - A move resumes the conversation on the next login, so the agent can send
