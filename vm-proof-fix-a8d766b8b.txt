@@ -1,0 +1,275 @@
+# PR #1977 proof on a session-VM host (<vm>, Ubuntu 24.04, /dev/kvm)
+# OLD 602bbb2a59784700a170683ba4148e73b16345d9 (parent of #1721's merge b867cd8a8); NEW fix a8d766b8ba3f240f6b5b316d0e98d7c8a4e89a77
+# Script: /tmp/lead/vmprep/proof1977.sh, run as: sudo bash proof1977.sh <old-tree> <fix-tree> fix
+
+# PR #1977 proof (fix) on a session-VM host
+== preflight
+old tree: /home/proof/p1977/old
+new tree: /home/proof/p1977/fix
+host: Linux 7.0.0-1020-azure x86_64
+== build
+$ go build -o /var/lib/cloudfield-proof/run.4GsJ3Y/bin-old/ ./cmd/aether-server ./cmd/aether
+[exit 0 after 2 s]
+$ go build -o /var/lib/cloudfield-proof/run.4GsJ3Y/bin-new/ ./cmd/aether-server ./cmd/aether
+[exit 0 after 16 s]
+$ go build -o /var/lib/cloudfield-proof/run.4GsJ3Y/acp-mock ./internal/acphost/acpmock/agent
+[exit 0 after 0 s]
+$ sha256sum /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8  /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+[exit 0 after 0 s]
+== data directory on XFS with reflink
+$ truncate -s 64G /var/lib/cloudfield-proof/run.4GsJ3Y/data.xfs
+[exit 0 after 0 s]
+$ mkfs.xfs -q -m reflink=1 /var/lib/cloudfield-proof/run.4GsJ3Y/data.xfs
+[exit 0 after 2 s]
+$ losetup --find --show --direct-io=on /var/lib/cloudfield-proof/run.4GsJ3Y/data.xfs -> /dev/loop1
+$ mount -o discard /dev/loop1 /var/lib/cloudfield-proof/run.4GsJ3Y/mnt
+[exit 0 after 4 s]
+== old server
+$ /var/lib/cloudfield-proof/run.4GsJ3Y/bin-old/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.4GsJ3Y/server-options --data-dir /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield is on XFS with reflink ... done in 380ms
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+[exit 0 after 1 s]
+$ /var/lib/cloudfield-proof/run.4GsJ3Y/bin-old/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.4GsJ3Y/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} --run-sleep-after 1m --vm-unload-after 0 --poll-interval 5s \&
+started server old: pid 120500, log /var/lib/cloudfield-proof/run.4GsJ3Y/server-old.log, listening after 8 s
+$ /var/lib/cloudfield-proof/run.4GsJ3Y/bin-old/cloudfield version
+aether dev (unknown)
+[exit 0 after 0 s]
+== member alice, workspace proof, branch feature
+$ ssh-keygen -q -t ed25519 -N '' -C alice-test -f /var/lib/cloudfield-proof/run.4GsJ3Y/alice/home/.ssh/id_ed25519
+[exit 0 after 0 s]
+$ cloudfield link 127.0.0.1:22222 --name alice
+cloudfield: trusting new host 127.0.0.1:22222 (SHA256:KSxcl0smThFSHvvgnXbdPuz7G1GShKKL3H+b0axGsEk) - added to /var/lib/cloudfield-proof/run.4GsJ3Y/alice/home/.ssh/known_hosts
+linked to 127.0.0.1:22222 as admin (super_admin)
+[exit 0 after 0 s]
+$ cloudfield workspace add proof --base main
+workspace ws-64nkvycka7 proof
+$ cloudfield link 127.0.0.1:22222 --workspace proof --repo /var/lib/cloudfield-proof/run.4GsJ3Y/repo
+linked to 127.0.0.1:22222 as admin (super_admin)
+git remote aether -> ssh://aether@127.0.0.1:22222/ws-64nkvycka7.git
+[exit 0 after 1 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/repo push aether main
+To ssh://127.0.0.1:22222/ws-64nkvycka7.git
+ * [new branch]      main -> main
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/repo checkout -q -b feature
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/repo add src/feature.go
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/repo -c user.name=alice -c user.email=alice@example.invalid commit -q -m feature
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/repo push aether feature
+To ssh://127.0.0.1:22222/ws-64nkvycka7.git
+ * [new branch]      feature -> feature
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/repo checkout -q main
+[exit 0 after 0 s]
+feature's tree T = cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git cat-file -t cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+tree
+[exit 0 after 0 s]
+== acp-mock and stub codex in alice's member home
+$ ls -ln /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/homes/mem-w1a4ahskc7/.local/bin
+total 16912
+-rwxr-xr-x 1 1000 1000 17311895 Dec  4 21:58 acp-mock
+-rwxr-xr-x 1 1000 1000       71 Dec  4 21:58 codex
+[exit 0 after 0 s]
+== session 1 (old server): its checkout reaches feature's tree, uncommitted
+$ cloudfield session run\ mkdir\ -p\ /workspace/src\ \&\&\ echo\ package\ feature\ \>\ /workspace/src/feature.go\ \&\&\ echo\ work-\$\(\(6\*7\)\) --agent codex --mode enhanced
+session run-bz92ry41xa running
+recorded unit aether-vm-run-bz92ry41xa.service
+'work-42' in cloudfield logs run-bz92ry41xa after 2 s
+== wait for session 1 to fall asleep, saved to disk
+asleep after 85 s
+$ cloudfield sessions run-bz92ry41xa
+run        run-bz92ry41xa
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-04T22:00:15.343312065Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-64nkvycka7)
+branch     cloudfield/run-run-mkdir-p-workspace-src-echo-p-bz92ry41xa
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+== session 1's snapshot store /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap for-each-ref
+49daf18c5e1c77e2def09ae29f82cfd1c9623ee1 tree	refs/aether/base
+49daf18c5e1c77e2def09ae29f82cfd1c9623ee1 tree	refs/aether/history/49daf18c5e1c77e2def09ae29f82cfd1c9623ee1
+cf8a89f251ccfe6d64a08d6836a2c66b008d6648 tree	refs/aether/history/cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+cf8a89f251ccfe6d64a08d6836a2c66b008d6648 tree	refs/aether/latest
+49daf18c5e1c77e2def09ae29f82cfd1c9623ee1 tree	refs/aether/previous
+cf8a89f251ccfe6d64a08d6836a2c66b008d6648 tree	refs/aether/published
+49daf18c5e1c77e2def09ae29f82cfd1c9623ee1 tree	refs/aether/upstream
+[exit 0 after 0 s]
+recorded tree refs/aether/latest = cf8a89f251ccfe6d64a08d6836a2c66b008d6648; T = cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+$ cat /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap/objects/info/alternates
+/var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git/objects
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap ls-tree -r cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+100644 blob 9ff990bb8221608aaa434006f480706a9a3969a9	README.md
+100644 blob ae3ad6bf78700e81ecd254e357d75b989f933940	src/feature.go
+[exit 0 after 0 s]
+-- a copy of the store without its alternates file (does the store hold T itself?)
+$ cp -a /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap /var/lib/cloudfield-proof/run.4GsJ3Y/store-noalt
+[exit 0 after 0 s]
+$ mv /var/lib/cloudfield-proof/run.4GsJ3Y/store-noalt/objects/info/alternates /var/lib/cloudfield-proof/run.4GsJ3Y/store-noalt/objects/info/alternates.off
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/store-noalt cat-file -t cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+fatal: git cat-file: could not get object info
+[exit 128 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/store-noalt count-objects -v
+count: 0
+size: 0
+in-pack: 0
+packs: 0
+size-pack: 0
+prune-packable: 0
+garbage: 0
+size-garbage: 0
+[exit 0 after 0 s]
+== workspace repository before the upgrade
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git for-each-ref --format=%\(refname\)\ %\(objectname\)
+refs/heads/cloudfield/run-run-mkdir-p-workspace-src-echo-p-bz92ry41xa 2813e1295cf1979d35f1d1804fc61930ce8a260c
+refs/heads/feature 57ed90dbf3c2bdc7bb7c12075340e4367e2dd01e
+refs/heads/main 2813e1295cf1979d35f1d1804fc61930ce8a260c
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git rev-parse --verify --quiet refs/aether/held/run-bz92ry41xa
+[exit 1 after 0 s]
+$ ls -ld /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/vm/run-bz92ry41xa
+drwx------ 2 root root  130 Dec  4 21:59 /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa
+drwx------ 3 root root 4096 Dec  4 22:00 /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/vm/run-bz92ry41xa
+[exit 0 after 0 s]
+== upgrade: stop the old server, start fix on the same data directory
+$ kill -TERM 120500
+[exit 0 after 0 s]
+stopped server old (pid 120500)
+== fix server
+$ /var/lib/cloudfield-proof/run.4GsJ3Y/bin-new/cloudfield-server vm install --config /var/lib/cloudfield-proof/run.4GsJ3Y/server-options --data-dir /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64
+checking /dev/kvm ... done in 0s
+checking that /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield is on XFS with reflink ... done in 0s
+needrestart leaves session VMs running after a package upgrade: /etc/needrestart/conf.d/cloudfield.conf
+kept the guest kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64: vm-kernel names it, so it is yours to update
+Cloud Hypervisor v55.0 is installed at /usr/local/bin/cloud-hypervisor
+oh-my-pi 18.20.3 is installed at /usr/local/libexec/aether/omp
+[exit 0 after 0 s]
+$ /var/lib/cloudfield-proof/run.4GsJ3Y/bin-new/cloudfield-server serve --data-dir /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield --addr 127.0.0.1:22222 --config /var/lib/cloudfield-proof/run.4GsJ3Y/server-options --session-runtime vm --vm-kernel /var/lib/cloudfield-proof/cache/aether-vmlinux-x86_64 --agent-update=false --agent-definitions \{\"codex\":\{\"TUIArgs\":\[\"codex\"\,\"\{task\}\"\]\,\"HeadlessArgs\":\[\"codex\"\,\"exec\"\,\"\{task\}\"\]\,\"ACPArgs\":\[\"acp-mock\"\,\"codex\"\]\}\} --run-sleep-after 1m --vm-unload-after 0 --poll-interval 5s \&
+started server fix: pid 122911, log /var/lib/cloudfield-proof/run.4GsJ3Y/server-fix.log, listening after 1 s
+$ /var/lib/cloudfield-proof/run.4GsJ3Y/bin-new/cloudfield version
+cloudfield dev (unknown)
+[exit 0 after 0 s]
+$ cloudfield sessions run-bz92ry41xa
+run        run-bz92ry41xa
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-04T22:00:15.343312065Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-64nkvycka7)
+branch     cloudfield/run-run-mkdir-p-workspace-src-echo-p-bz92ry41xa
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git for-each-ref --format=%\(refname\)\ %\(objectname\) refs/aether/held/
+refs/aether/held/run-bz92ry41xa 79ce44b3dad67eed0399211c7b3b60d3eb8cd068
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git rev-parse --verify --quiet refs/aether/held/run-bz92ry41xa
+79ce44b3dad67eed0399211c7b3b60d3eb8cd068
+[exit 0 after 0 s]
+== a member force-pushes feature to unrelated history
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/other push --force ssh://aether@127.0.0.1:22222/ws-64nkvycka7.git HEAD:refs/heads/feature
+To ssh://127.0.0.1:22222/ws-64nkvycka7.git
+ + 57ed90d...1989b08 HEAD -> feature (forced update)
+[exit 0 after 1 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git rev-parse refs/heads/feature\^\{tree\}
+74b52cb9e284acb7121e88c0af631cd9ea8ddaf4
+[exit 0 after 0 s]
+-- stand-in for gc.reflogExpireUnreachable (30 days) passing: expire every reflog now
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git reflog expire --expire=now --expire-unreachable=now --all
+[exit 0 after 0 s]
+-- does any ref of the workspace repository still reach T?
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git rev-list --objects --all \|\ grep\ -c\ cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+3
+== session 2: launch, close and delete it, which removes its evidence
+$ cloudfield session run\ echo\ two-\$\(\(6\*7\)\) --agent codex --mode enhanced
+session run-avdvn128j3 running
+recorded unit aether-vm-run-avdvn128j3.service
+'two-42' in cloudfield logs run-avdvn128j3 after 2 s
+recorded unit aether-vm-run-72wadx75ba.service
+$ cloudfield close run-avdvn128j3 --outcome abandoned
+session run-avdvn128j3 abandoned
+[exit 0 after 1 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git for-each-ref --format=%\(refname\) refs/aether/evidence/
+refs/aether/evidence/evidence-7ea1daa080d7cb46c68f9e7b54ef6cb628bfc6af4171038e392648543ec30a61
+[exit 0 after 0 s]
+$ cloudfield delete run-avdvn128j3
+deleted run-avdvn128j3: its checkout, transcript, captures, and session records are gone; a published session branch stays in the workspace repo
+[exit 0 after 0 s]
+-- wait for the evidence prune: marker /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git/aether-evidence-prune appears, then goes when gc --prune=now succeeds
+marker present at +0 s
+marker gone at +30 s: the prune finished
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git for-each-ref --format=%\(refname\) refs/aether/evidence/
+[exit 0 after 0 s]
+== result
+$ cloudfield sessions run-bz92ry41xa
+run        run-bz92ry41xa
+status     Waiting
+reason     turn ended without a report
+asleep     since 2026-12-04T22:00:15.343312065Z; it is saved to disk with every process until a message, a typed terminal, cloudfield ssh or cloudfield resume wakes it
+workspace  proof (ws-64nkvycka7)
+branch     cloudfield/run-run-mkdir-p-workspace-src-echo-p-bz92ry41xa
+state      needs-attention
+agent      codex
+mode       enhanced
+[exit 0 after 0 s]
+$ ls -ld /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/vm/run-bz92ry41xa
+drwx------ 2 root root  130 Dec  4 21:59 /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa
+drwx------ 3 root root 4096 Dec  4 22:00 /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/vm/run-bz92ry41xa
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap rev-parse refs/aether/latest
+cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap ls-tree -r cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+100644 blob 9ff990bb8221608aaa434006f480706a9a3969a9	README.md
+100644 blob ae3ad6bf78700e81ecd254e357d75b989f933940	src/feature.go
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/checkouts/run-bz92ry41xa.diffsnap cat-file -p cf8a89f251ccfe6d64a08d6836a2c66b008d6648:src/feature.go
+package feature
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git cat-file -t cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+tree
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git for-each-ref --format=%\(refname\)\ %\(objectname\) refs/aether/held/
+refs/aether/held/run-bz92ry41xa 79ce44b3dad67eed0399211c7b3b60d3eb8cd068
+[exit 0 after 0 s]
+$ git -C /var/lib/cloudfield-proof/run.4GsJ3Y/mnt/cloudfield/repos/ws-64nkvycka7.git ls-tree 79ce44b3dad67eed0399211c7b3b60d3eb8cd068
+040000 tree 49daf18c5e1c77e2def09ae29f82cfd1c9623ee1	49daf18c5e1c77e2def09ae29f82cfd1c9623ee1
+040000 tree cf8a89f251ccfe6d64a08d6836a2c66b008d6648	cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+[exit 0 after 0 s]
+-- server log lines on the pin pass, the evidence prune, gc or cf8a89f251ccfe6d64a08d6836a2c66b008d6648
+$ grep -nE 'held|[Pp]in recorded|recorded snapshot|evidence prune|prune evidence|cf8a89f251ccfe6d64a08d6836a2c66b008d6648' /var/lib/cloudfield-proof/run.4GsJ3Y/server-fix.log
+[0 lines]
+$ grep -nE 'held|[Pp]in recorded|recorded snapshot|evidence prune|prune evidence|cf8a89f251ccfe6d64a08d6836a2c66b008d6648' /var/lib/cloudfield-proof/run.4GsJ3Y/server-old.log
+[0 lines]
+transcript: /var/lib/cloudfield-proof/run.4GsJ3Y/transcript.txt
+== teardown
+$ kill -TERM 122911
+[exit 0 after 0 s]
+stopped server fix (pid 122911)
+$ systemctl stop aether-vm-run-bz92ry41xa.service
+Failed to stop aether-vm-run-bz92ry41xa.service: Unit aether-vm-run-bz92ry41xa.service not loaded.
+[exit 5 after 0 s]
+$ systemctl stop aether-vm-run-avdvn128j3.service
+Failed to stop aether-vm-run-avdvn128j3.service: Unit aether-vm-run-avdvn128j3.service not loaded.
+[exit 5 after 1 s]
+$ systemctl stop aether-vm-run-72wadx75ba.service
+[exit 0 after 0 s]
+units stopped by recorded name: aether-vm-run-bz92ry41xa.service aether-vm-run-avdvn128j3.service aether-vm-run-72wadx75ba.service 
+$ umount /var/lib/cloudfield-proof/run.4GsJ3Y/mnt
+[exit 0 after 0 s]
+$ losetup -d /dev/loop1
+[exit 0 after 0 s]
+data directory removed; kept: /var/lib/cloudfield-proof/run.4GsJ3Y/transcript.txt /var/lib/cloudfield-proof/run.4GsJ3Y/server-*.log
