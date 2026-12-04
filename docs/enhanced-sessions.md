@@ -296,11 +296,11 @@ spare returned in 36 to 88 ms, of which running the VM again took 2 to
 with no spare returned in 592 to 612 ms, and its agent took the first
 message 0.17 to 0.19 s after that. A claim with a task and a model returned
 in 31 to 48 ms, whether the agent answered the task at once or sent nothing
-for 3 s. Switching a checkout of 50 files took 145 ms to a commit one ahead
-and 155 to 275 ms to a commit on a diverged history that 16 files differ
-in. Switching one of 20,000 files to a commit that 10,005 differ in took
-0.75 s, and 1.15 s when a `.gitattributes` differs too, which writes every
-file again.
+for 3 s. Switching a checkout of 50 files took 94 to 145 ms to a commit one
+ahead and 117 to 275 ms to a commit on a diverged history that 16 files
+differ in. Switching one of 20,000 files to a commit that 10,005 differ in
+took 0.57 to 0.75 s, and 1.15 s when a `.gitattributes` differs too, which
+writes every file again.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
