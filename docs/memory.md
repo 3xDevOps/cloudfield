@@ -169,6 +169,7 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
 | `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` shows member M's, which holds their member pins; another member's needs the workspace's owner or a super admin |
 | `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
+| `cloudfield import FILE [--only notes] [--workspace OLD=NEW]... [--leave-out NAME]... [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace is skipped, and `--leave-out` keeps out every note the file has in that workspace ([privacy.md](privacy.md#portable-export)) |
 
 The dashboard's **Memory** page has the same operations. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens

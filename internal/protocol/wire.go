@@ -431,6 +431,11 @@ const FeatureLogins = "logins"
 // use with Use for shares off. An older server adds every login shared.
 const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
 
+// FeatureLoginsShareChoice marks a server whose agent.login.add takes
+// shared and whose agent.login.list returns share_new. An older server
+// ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
+const FeatureLoginsShareChoice = "logins-share-choice"
+
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.

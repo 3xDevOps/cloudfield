@@ -295,9 +295,30 @@ func (e *engine) end(ctx context.Context, key string) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
+	// The lock may be held by a boot stuck in its guest, which only the
+	// kill ends. That call may start the unit again while the first kill
+	// waits, so it is the kill under the lock that answers.
+	_ = e.cut(ctx, key)
 	unlock := e.lock(key)
 	defer unlock()
 	e.forgetHelper(key)
+	if err := e.cut(ctx, key); err != nil {
+		return err
+	}
+	rec, err := e.load(key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return nil
+	}
+	if err != nil || rec.Exited || !rec.Booted {
+		return err
+	}
+	rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, killedExitCode, time.Now(), false
+	return errors.Join(e.releasePrograms(rec), e.store(rec))
+}
+
+// cut kills every process of key's unit and waits until systemd has seen
+// the unit go.
+func (e *engine) cut(ctx context.Context, key string) error {
 	cgroup := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
 	if err := writeCgroup(filepath.Join(cgroup, "cgroup.kill"), "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: end VM %s: %w", key, err)
@@ -310,7 +331,7 @@ func (e *engine) end(ctx context.Context, key string) error {
 		up, err := e.running(waitCtx, key)
 		if err == nil && !up {
 			if _, err = os.Stat(cgroup); errors.Is(err, fs.ErrNotExist) {
-				break
+				return nil
 			}
 			if err == nil {
 				err = fmt.Errorf("its unit %s is still deactivating", unitName(key))
@@ -325,15 +346,6 @@ func (e *engine) end(ctx context.Context, key string) error {
 		case <-time.After(powerOffPoll):
 		}
 	}
-	rec, err := e.load(key)
-	if errors.Is(err, runtime.ErrNotFound) {
-		return nil
-	}
-	if err != nil || rec.Exited || !rec.Booted {
-		return err
-	}
-	rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, killedExitCode, time.Now(), false
-	return errors.Join(e.releasePrograms(rec), e.store(rec))
 }
 
 // wait blocks until Main of the current boot exits, the VM is saved, or a

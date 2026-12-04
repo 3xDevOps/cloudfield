@@ -1,0 +1,27 @@
+package tools
+
+import (
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+)
+
+// The assistant cannot list, add or cancel its member's agent logins nor
+// read a sign-in's result: the tool socket serves none of them and never
+// passes one on.
+func TestAssistantCannotSignAnAgentIn(t *testing.T) {
+	sock, fc := start(t, nil)
+	for _, method := range []string{protocol.MethodAgentLoginList, protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginCancel} {
+		if tier, ok := tiers[method]; ok {
+			t.Errorf("%s is served to the assistant as %s", method, tier)
+		}
+		err := coordtransport.Call(t.Context(), sock, method, protocol.AgentLoginParams{Agent: "claude"}, nil)
+		if rpcCode(t, err) != protocol.CodeMethodNotFound {
+			t.Errorf("%s on the tool socket: %v", method, err)
+		}
+	}
+	if got := fc.called(); len(got) != 0 {
+		t.Fatalf("caller reached: %v", got)
+	}
+}

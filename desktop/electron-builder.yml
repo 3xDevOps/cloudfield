@@ -25,6 +25,7 @@ files:
   - main.js
   - cli-binding.js
   - deep-link.js
+  - editor-link.js
   - notify.js
   - sidecar-exit.js
   - user-data.js

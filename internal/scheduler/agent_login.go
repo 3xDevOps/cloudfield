@@ -350,7 +350,7 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 	}
 	if login.account.Login.Added() {
 		login.name = s.addedLoginName(ctx, login.account, login.agent)
-		if login.fileProblem, err = s.addedLoginProblem(login.account, login.agent); err != nil {
+		if login.fileProblem, err = AddedLoginProblem(s.cfg.Logins, login.account, login.agent); err != nil {
 			return runLogin{}
 		}
 		if login.stamp, err = s.cfg.Logins.Stamp(login.account.Member, login.agent, login.account.Login); err != nil {

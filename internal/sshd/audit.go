@@ -3,6 +3,8 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -37,6 +39,9 @@ const (
 	MethodConnectorCreate  = "connector.create"
 	MethodConnectorReused  = "connector.reused"
 	MethodConnectorRemoved = store.AuditConnectorRemoved
+	// MethodAgentLoginAdded is a sign-in adding the login it names, after
+	// the agent.login.add that started it returned.
+	MethodAgentLoginAdded = "agent.login.added"
 )
 
 const (
@@ -65,11 +70,15 @@ var auditedMethods = map[string]bool{
 	protocol.MethodRunAutoAllowSet:       true,
 	protocol.MethodPermissionPromptsSet:  true,
 	protocol.MethodMemberExport:          true,
+	protocol.MethodMemberImport:          true,
 
 	protocol.MethodHostSet:          true,
 	protocol.MethodHostRemove:       true,
 	protocol.MethodHostWorkspaceSet: true,
 	protocol.MethodHostMemberSet:    true,
+
+	protocol.MethodAgentLoginRename: true,
+	protocol.MethodAgentLoginRemove: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -135,17 +144,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 			return
 		}
 	}
-	var via, connector, client string
-	switch id, ok := ctx.Value(connIdentityKey{}).(connIdentity); {
-	case ok && id.connector != "":
-		via, connector, client = ViaConnector, id.connector, id.connectorClient
-	case ok:
-		via = ViaCLI
-	case fromAssistant(ctx):
-		via = ViaAssistant
-	default:
-		via = ViaDashboard
-	}
+	via, connector, client := auditVia(ctx)
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
 	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
@@ -161,6 +160,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		ProposalID  string `json:"proposal_id"`
 		State       string `json:"state"`
 		HostID      string `json:"host_id"`
+		LoginID     string `json:"login_id"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -179,7 +179,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		} `json:"link"`
 	}
 	_ = json.Unmarshal(result, &res)
-	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID)
+	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
@@ -210,6 +210,15 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = ids.State
 	case protocol.MethodMemberExport:
 		target = res.SHA256
+	case protocol.MethodMemberImport:
+		// The file arrived even when the import refused it.
+		var in struct {
+			Content []byte `json:"content_base64"`
+		}
+		if json.Unmarshal(params, &in) == nil {
+			sum := sha256.Sum256(in.Content)
+			target = hex.EncodeToString(sum[:])
+		}
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
 	}
@@ -231,6 +240,20 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		e.Code = perr.Code
 	}
 	s.recordAudit(ctx, e)
+}
+
+// auditVia is how the call behind ctx arrived, and the connector and its
+// client when one made it.
+func auditVia(ctx context.Context) (via, connector, client string) {
+	switch id, ok := ctx.Value(connIdentityKey{}).(connIdentity); {
+	case ok && id.connector != "":
+		return ViaConnector, id.connector, id.connectorClient
+	case ok:
+		return ViaCLI, "", ""
+	case fromAssistant(ctx):
+		return ViaAssistant, "", ""
+	}
+	return ViaDashboard, "", ""
 }
 
 // RecordConnectorEvent records method, such as MethodConnectorCreate,

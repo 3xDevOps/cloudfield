@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,6 +129,82 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 	}
 	if len(backend.calls) != 1 {
 		t.Fatalf("calls = %+v, want only the 120 s clip", backend.calls)
+	}
+}
+
+// An import request carrying a 4 MiB export file in base64 reaches the
+// server; a larger body does not.
+func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
+	var calls atomic.Int32
+	backend := &importTestBackend{call: func(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+		calls.Add(1)
+		return nil, nil
+	}}
+	server := importTestServer(t, backend, time.Second, time.Minute)
+	largest := `{"content_base64":"` + strings.Repeat("A", 4*((4<<20)+2)/3) + `","workspaces":{"api":"backend"},"dry_run":true}`
+	if status := importTestPost(t, server, protocol.MethodMemberImport, largest); status != http.StatusOK {
+		t.Fatalf("4 MiB file = %d", status)
+	}
+	over := `{"content_base64":"` + strings.Repeat("A", maxMemberImportRequestBody) + `"}`
+	if status := importTestPost(t, server, protocol.MethodMemberImport, over); status != http.StatusBadRequest {
+		t.Fatalf("body over the import cap = %d, want 400", status)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("calls = %d, want only the 4 MiB file", n)
+	}
+}
+
+// member.import shares config.import's two admission slots, held through
+// the backend call: the server dashboard reaches the server in-process,
+// past the SSH large-frame slots.
+func TestMemberImportSharesTheImportAdmission(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{}, 2)
+	defer close(release)
+	var admitted atomic.Int32
+	backend := &importTestBackend{call: func(ctx context.Context, method string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
+		if method != protocol.MethodMemberImport {
+			return nil, nil
+		}
+		if admitted.Add(1) > 2 {
+			return nil, nil
+		}
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil, nil
+	}}
+	server := importTestServer(t, backend, time.Second, time.Minute)
+	done := make(chan int, 2)
+	for range 2 {
+		go func() {
+			res, err := server.Client().Post(server.URL+"/api/v1/"+protocol.MethodMemberImport, "application/json", strings.NewReader("{}"))
+			if err != nil {
+				done <- 0
+				return
+			}
+			_ = res.Body.Close()
+			done <- res.StatusCode
+		}()
+		<-entered
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberImport, "{}"); status != http.StatusServiceUnavailable {
+		t.Fatalf("third concurrent member.import = %d, want 503", status)
+	}
+	if status := importTestPost(t, server, protocol.MethodConfigImport, "{}"); status != http.StatusServiceUnavailable {
+		t.Fatalf("config.import while two member imports run = %d, want 503", status)
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	for range 2 {
+		if status := <-done; status != http.StatusOK {
+			t.Fatalf("admitted member.import = %d", status)
+		}
+	}
+	if status := importTestPost(t, server, protocol.MethodMemberImport, "{}"); status != http.StatusOK {
+		t.Fatalf("member.import after the others finished = %d", status)
 	}
 }
 
@@ -410,15 +487,19 @@ func TestConfigImportRefusalDoesNotMarkBackendFailuresUnstarted(t *testing.T) {
 }
 
 // Only the limit under test can answer before the client's two-second
-// read deadline: the other one is set far past it.
+// read deadline: the other one is set far past it. member.import shares
+// config.import's slots, so its stalled bodies must expire the same way.
 func TestConfigImportBodyDeadlines(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		idle  time.Duration
-		total time.Duration
+		name   string
+		method string
+		idle   time.Duration
+		total  time.Duration
 	}{
-		{name: "idle", idle: 80 * time.Millisecond, total: time.Minute},
-		{name: "whole body", idle: time.Minute, total: 500 * time.Millisecond},
+		{name: "idle", method: protocol.MethodConfigImport, idle: 80 * time.Millisecond, total: time.Minute},
+		{name: "whole body", method: protocol.MethodConfigImport, idle: time.Minute, total: 500 * time.Millisecond},
+		{name: "member idle", method: protocol.MethodMemberImport, idle: 80 * time.Millisecond, total: time.Minute},
+		{name: "member whole body", method: protocol.MethodMemberImport, idle: time.Minute, total: 500 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := importTestServer(t, &importTestBackend{}, tc.idle, tc.total)
@@ -426,7 +507,7 @@ func TestConfigImportBodyDeadlines(t *testing.T) {
 			for i := range readers {
 				var conn net.Conn
 				conn, readers[i] = importTestConn(t, server)
-				if _, err := fmt.Fprint(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nExpect: 100-continue\r\n\r\n"); err != nil {
+				if _, err := fmt.Fprintf(conn, "POST /api/v1/%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\nExpect: 100-continue\r\n\r\n", tc.method); err != nil {
 					t.Fatal(err)
 				}
 				importTestResponse(t, readers[i], http.StatusContinue)
@@ -516,11 +597,19 @@ func postImport(t *testing.T, client *http.Client, url string) int {
 	return res.StatusCode
 }
 
+// importStallCases are the admitted methods, each with a large result and
+// a large error reply.
+var importStallCases = [][2]string{
+	{protocol.MethodConfigImport, `{"large":"result"}`}, {protocol.MethodConfigImport, `{"large":"error"}`},
+	{protocol.MethodMemberImport, `{"large":"result"}`}, {protocol.MethodMemberImport, `{"large":"error"}`},
+}
+
 // An admitted import whose client stops reading a large reply, a result or
 // an error, frees its slot once a socket write stalls past the idle limit.
 func TestImportResultWriteDeadline(t *testing.T) {
-	for _, body := range []string{`{"large":"result"}`, `{"large":"error"}`} {
-		t.Run(body, func(t *testing.T) {
+	for _, c := range importStallCases {
+		method, body := c[0], c[1]
+		t.Run(method+" "+body, func(t *testing.T) {
 			backend, entered, release := stallBackend(t)
 			server := importTestServer(t, backend, 2*time.Second, time.Minute)
 			start := func() {
@@ -530,7 +619,7 @@ func TestImportResultWriteDeadline(t *testing.T) {
 					if err := conn.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := fmt.Fprintf(conn, "POST /api/v1/config.import HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+					if _, err := fmt.Fprintf(conn, "POST /api/v1/%s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", method, len(body), body); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -541,13 +630,13 @@ func TestImportResultWriteDeadline(t *testing.T) {
 }
 
 // importTestH2 opens a raw HTTP/2 connection to server that grants each
-// stream window bytes of flow-control credit, sends body as an import on
+// stream window bytes of flow-control credit, sends body to method on
 // each of streams streams, and then never reads.
-func importTestH2(t *testing.T, server *httptest.Server, window uint32, streams int, body string) {
+func importTestH2(t *testing.T, server *httptest.Server, window uint32, streams int, method, body string) {
 	t.Helper()
 	framer := importTestH2Conn(t, server, window)
 	for i := range streams {
-		importTestH2Request(t, server, framer, uint32(2*i+1), "config.import", body)
+		importTestH2Request(t, server, framer, uint32(2*i+1), method, body)
 	}
 }
 
@@ -628,16 +717,17 @@ func importTestH2Read(t *testing.T, framer *http2.Framer, id uint32) int {
 // a stream's write deadline cannot unblock; the socket write deadline
 // does, for two imports on two connections or on one.
 func TestImportResultWriteDeadlineOverHTTP2(t *testing.T) {
-	for _, body := range []string{`{"large":"result"}`, `{"large":"error"}`} {
+	for _, c := range importStallCases {
+		method, body := c[0], c[1]
 		for _, conns := range []int{2, 1} {
-			t.Run(fmt.Sprintf("%s on %d connections", body, conns), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s %s on %d connections", method, body, conns), func(t *testing.T) {
 				backend, entered, release := stallBackend(t)
 				server := importTestUnstarted(t, backend, 2*time.Second, time.Minute)
 				server.EnableHTTP2 = true
 				server.StartTLS()
 				start := func() {
 					for range conns {
-						importTestH2(t, server, 1<<30, 2/conns, body)
+						importTestH2(t, server, 1<<30, 2/conns, method, body)
 					}
 				}
 				stallImports(t, server.Client(), server.URL, entered, release, start)
@@ -655,7 +745,7 @@ func TestImportReplyWaitingForCreditOverHTTP2(t *testing.T) {
 	server.StartTLS()
 	start := func() {
 		for range 2 {
-			importTestH2(t, server, 0, 1, `{"large":"result"}`)
+			importTestH2(t, server, 0, 1, protocol.MethodConfigImport, `{"large":"result"}`)
 		}
 	}
 	stallImports(t, server.Client(), server.URL, entered, release, start)
