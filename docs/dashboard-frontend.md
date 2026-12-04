@@ -4305,9 +4305,11 @@ the description, the subagent type, the tool and nested counts, and the
 elapsed time. A running card shows its latest activity, a settled one the
 first line of its report, without Markdown marks. The state comes from the
 launch call: `completed` is done, `failed` failed, a call still open when its
-turn ended and silent since, or whose child session reported its turn
-cancelled (`tool_call.subagent.stopped`), is stopped, and a call whose snapshot is not
-loaded is unknown. Elapsed time counts from the call's opening snapshot, so a
+turn ended and silent since is stopped, one whose child session reported its
+own turn cancelled (`tool_call.subagent.stopped`) is interrupted, and a call
+whose snapshot is not loaded is unknown. A call naming a child session
+(`tool_call.subagent.session`) follows that child's own running or
+interrupted state over its turn's end, and stays one card across turns. Elapsed time counts from the call's opening snapshot, so a
 card whose replay starts after it shows none until history reaches it. A
 Workflow call, or an Agent call with `run_in_background`, completes as soon
 as its work starts. When the call carries `tool_call.task`
@@ -4332,9 +4334,11 @@ replays only the newest 200 items, and leaving a session trims it, either of
 which can drop a launch that still runs. A launch id seen again after
 its call settled names a new subagent, keyed `<id>@<seq>`. While the main
 agent only waits on its subagents, the live steps header reads "Waiting on 2
-subagents", counting no interrupted child. A card reads "Interrupted" for a
-child whose turn ended cancelled (`tool_call.subagent.stopped`) and "Stopped
-when its turn ended" for a call its turn's end left open. A fallback launch shows a card with no nested items;
+subagents", counting no interrupted child. An interrupted child reads
+"Interrupted" on its card, in its inspector header with the time to its
+interruption, and in the step and bar summaries, which count it apart from
+stopped ones ("1 stopped, 1 interrupted"); a call its turn's end left open
+reads "Stopped when its turn ended". A fallback launch shows a card with no nested items;
 an agent with neither child sessions nor a launch call renders as before.
 
 A card opens the subagent inspector (`routes/run/subagent-inspector.tsx`)

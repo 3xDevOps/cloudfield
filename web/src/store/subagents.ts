@@ -2,11 +2,12 @@ import type { BackgroundTask, SessionItem, SessionToolCall, WorkflowAgent } from
 import { isLaunch, toolLabel, toolStatus, type Rehome, type SessionRow, type Turn } from '@/store/session-rows'
 
 /** A background task's own status wins; otherwise done and failed come from
- * the launching call's status; stopped is a call still in progress whose
- * subagent reports its turn cancelled, or when its turn ended; launched is a Workflow or background Agent call that returned
+ * the launching call's status; interrupted is a call still in progress whose
+ * subagent reports its own turn cancelled; stopped is one still in progress
+ * when its turn ended; launched is a Workflow or background Agent call that returned
  * once its work started; unknown is a subagent whose launching call is not
  * loaded. */
-export type AgentState = 'running' | 'done' | 'failed' | 'stopped' | 'launched' | 'unknown'
+export type AgentState = 'running' | 'done' | 'failed' | 'stopped' | 'interrupted' | 'launched' | 'unknown'
 
 export interface Subagent {
   id: string
@@ -326,7 +327,7 @@ export function agentState(agent: Subagent): AgentState {
     return (agent.activeSeq ?? -1) > (agent.settledSeq ?? Infinity) ? 'running' : 'launched'
   }
   // A child session reports its own state: no parent turn end overrides it.
-  if (agent.call.subagent?.stopped) return 'stopped'
+  if (agent.call.subagent?.stopped) return 'interrupted'
   if (agent.call.subagent?.session && status === 'in_progress') return 'running'
   return agent.turnEndedSeq !== undefined && (agent.activeSeq ?? -1) < agent.turnEndedSeq ? 'stopped' : 'running'
 }
@@ -435,7 +436,7 @@ export function agentLoaded(agent: Subagent, oldestSeq: number): boolean {
   return agent.opened === true && agent.launchSeq! >= oldestSeq && first > agent.launchSeq!
 }
 
-const barRank: Partial<Record<AgentState, number>> = { running: 0, failed: 1, stopped: 2 }
+const barRank: Partial<Record<AgentState, number>> = { running: 0, failed: 1, stopped: 2, interrupted: 2 }
 
 /** Every subagent and workflow the main agent launched, or whose launch is
  * not loaded, one `<w|a>:<state>:<id>` line each: running ones oldest first,

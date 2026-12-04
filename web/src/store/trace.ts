@@ -227,6 +227,7 @@ const agentStatus: Record<ReturnType<typeof agentState>, SpanStatus> = {
   launched: 'done',
   failed: 'failed',
   stopped: 'stopped',
+  interrupted: 'stopped',
   unknown: 'done',
 }
 

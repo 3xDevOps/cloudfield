@@ -27,6 +27,7 @@ const tones: Record<AgentState, { tone: Tone; pulse?: boolean; word: string }> =
   done: { tone: 'done', word: 'Done' },
   failed: { tone: 'failed', word: 'Failed' },
   stopped: { tone: 'paused', word: 'Stopped' },
+  interrupted: { tone: 'paused', word: 'Interrupted' },
   launched: { tone: 'neutral', word: 'Launched' },
   unknown: { tone: 'neutral', word: 'Not loaded' },
 }
@@ -79,7 +80,7 @@ export function AgentElapsed({ agent, state }: { agent: Subagent; state: AgentSt
   if (!agent.startedAt) return null
   if (state === 'running') return <RunningElapsed startedAt={agent.startedAt} />
   if (state === 'launched' || state === 'unknown') return null
-  const end = agent.settledAt ?? (state === 'stopped' ? (agent.stoppedAt ?? agent.turnEndedAt) : undefined)
+  const end = agent.settledAt ?? (state === 'interrupted' ? agent.stoppedAt : state === 'stopped' ? agent.turnEndedAt : undefined)
   return <>{end ? duration(Date.parse(end) - Date.parse(agent.startedAt)) : null}</>
 }
 
@@ -126,7 +127,9 @@ function Progress({ runID, agent, state }: { runID: string; agent: Subagent; sta
     case 'failed':
       return <span className="text-state-failed">{line ?? report ?? 'Failed'}</span>
     case 'stopped':
-      return <>{line ?? (agent.call?.task ? 'Stopped' : agent.call?.subagent?.stopped ? 'Interrupted' : 'Stopped when its turn ended')}</>
+      return <>{line ?? (agent.call?.task ? 'Stopped' : 'Stopped when its turn ended')}</>
+    case 'interrupted':
+      return <>Interrupted</>
     case 'launched':
       return <>Launched in the background</>
     case 'unknown': {
@@ -188,7 +191,7 @@ export function summary(kinds: string[]): string {
   const workflows = kinds.filter((kind) => kind.startsWith('w:')).length
   const agents = kinds.length - workflows
   const counted = [agents && plural(agents, 'subagent'), workflows && plural(workflows, 'workflow')].filter(Boolean).join(' and ')
-  const parts = (['running', 'failed', 'stopped'] as const)
+  const parts = (['running', 'failed', 'stopped', 'interrupted'] as const)
     .map((state) => [states.filter((s) => s === state).length, state] as const)
     .filter(([count]) => count > 0)
     .map(([count, state]) => `${count} ${state}`)

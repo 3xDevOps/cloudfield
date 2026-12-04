@@ -6,6 +6,7 @@ import type { SessionHistory, SessionItem, WorkflowProgress } from '@/lib/sessio
 import { CenterView } from '@/components/shell/center-view'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
+import { summary } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
@@ -183,8 +184,13 @@ describe('subagents in the session view', () => {
       launch(1, 'a2', 'Check tests', 'in_progress', { subagent: { description: 'Check tests', type: 'Explore', stopped: true } }),
     ])
     const log = await screen.findByRole('log', { name: 'Chat' })
-    const interrupted = await within(log).findByRole('button', { name: 'Check tests, Explore, Stopped' })
+    const interrupted = await within(log).findByRole('button', { name: 'Check tests, Explore, Interrupted' })
     expect(within(interrupted).getByText('Interrupted')).toBeDefined()
+    expect(within(log).getByRole('button', { name: /^2 subagents · 1 running, 1 interrupted$/ })).toBeDefined()
+    await userEvent.click(interrupted)
+    const inspector = await screen.findByRole('dialog', { name: 'Subagent' })
+    expect(within(inspector).getAllByText('Interrupted').length).toBeGreaterThan(0)
+    expect(within(inspector).queryByText('Stopped', { exact: true })).toBeNull()
     expect(within(log).getAllByText('Waiting on 1 subagent').length).toBeGreaterThan(0)
 
     cleanup()
@@ -674,5 +680,11 @@ describe('a workflow', () => {
     expect(inspector.getByRole('button', { name: 'Bisect login, Failed' })).toBeDefined()
     expect(inspector.getByText('await agent("x")')).toBeDefined()
     expect(inspector.queryByText('Loading the prompt…')).toBeNull()
+  })
+})
+
+describe('a subagents summary', () => {
+  it('counts stopped and interrupted subagents apart', () => {
+    expect(summary(['a:running:a1', 'a:stopped:a2', 'a:interrupted:a3', 'a:interrupted:a4'])).toBe('4 subagents · 1 running, 1 stopped, 2 interrupted')
   })
 })

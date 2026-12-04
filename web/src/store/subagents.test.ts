@@ -76,7 +76,7 @@ describe('indexing subagents', () => {
     expect(run([launch(1, 'a', 'failed')])).toEqual(['failed'])
     expect(run([launch(1, 'a'), item('turn_end', 1)])).toEqual(['stopped'])
     const stopped = { subagent: { description: 'Job a', stopped: true } }
-    expect(run([launch(1, 'a'), launch(1, 'a', 'in_progress', stopped)])).toEqual(['stopped'])
+    expect(run([launch(1, 'a'), launch(1, 'a', 'in_progress', stopped)])).toEqual(['interrupted'])
     expect(run([launch(1, 'a', 'in_progress', stopped), launch(1, 'a')])).toEqual(['running'])
     expect(run([launch(1, 'w', 'completed', { tool_name: 'Workflow', subagent: undefined })])).toEqual(['launched'])
     expect(run([read(1, 'ghost', 'r1')])).toEqual(['unknown'])
@@ -99,7 +99,7 @@ describe('indexing subagents', () => {
     const interrupted = child(1, 'in_progress', true)
     const ended = item('turn_end', 1)
     const stopped = index([item('turn_start', 1), running, interrupted, ended]).index.agents['subagent:c']!
-    expect(agentState(stopped)).toBe('stopped')
+    expect(agentState(stopped)).toBe('interrupted')
     expect(stopped.stoppedAt).toBe(interrupted.time)
     const woken = index([item('turn_start', 1), running, interrupted, ended, item('turn_start', 2), child(2, 'in_progress')]).index.agents['subagent:c']!
     expect(agentState(woken)).toBe('running')
