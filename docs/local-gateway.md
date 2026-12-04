@@ -2733,8 +2733,8 @@ the server snapshot from loading.
 - `repo.push` refuses with `-32002` (invalid state), naming the next step,
   when the repository has no commits, has no local branch named `<base>`
   (the message names the branch that is checked out instead), has no
-  `aether` remote yet, or has an `aether` remote pointing at a different
-  workspace than the one asked for - the branch would come from one
+  `aether` or `cloudfield` remote for this server, or has an `aether`
+  remote pointing at a different workspace than the one asked for - the branch would come from one
   workspace and the objects would land in another. A failed `ls-remote`,
   fetch or push answers `-32603` carrying git's own output: an unreachable
   server or a key git could not use fails the compare before any push, and
