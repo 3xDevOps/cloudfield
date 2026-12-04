@@ -283,6 +283,7 @@ func TestCarriedEndsAGraceThatFired(t *testing.T) {
 	a.sessionEnded()
 	a.mu.Lock()
 	fired := a.grace
+	fired.Stop()
 	a.mu.Unlock()
 
 	if err := a.carried(nil, edgeproto.Carried{Conns: []edgeproto.CarriedConn{{ConnID: connID}}}); err != nil {
