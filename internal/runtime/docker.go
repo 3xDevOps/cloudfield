@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	defaultNamePrefix = "aether-run-"
+	defaultNamePrefix = "cloudfield-run-"
 
 	labelManaged       = "aether.managed"
 	labelSetupScript   = "aether.setup-script"
@@ -93,7 +93,7 @@ var _ Runtime = (*Docker)(nil)
 
 type DockerOption func(*Docker)
 
-// WithNamePrefix defaults to "aether-run-".
+// WithNamePrefix defaults to "cloudfield-run-".
 func WithNamePrefix(prefix string) DockerOption {
 	return func(d *Docker) { d.namePrefix = prefix }
 }

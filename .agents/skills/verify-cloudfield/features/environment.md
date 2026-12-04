@@ -42,5 +42,5 @@ Preconditions:
 - `cloudfield terminal exec` joins its arguments with spaces into one command line, as `ssh` does, so `terminal exec sh -c 'uname -a'` runs `sh -c uname -a` and prints only `Linux`.
 - `g` then `e` does nothing until the dashboard has its capabilities (the `g` sequences bind only to pages the gateway serves, `web/src/components/shell/nav-shortcuts.ts`): wait for the `Environment` button before pressing them.
 - No end-to-end spec clicks `Save environment`; the handles above come from `web/src/routes/environment/terminal-dock.tsx` and were driven on this skill's instance, as were the CLI commands.
-- `cleanup` removes the `aether/member-<member-id>` images and the `aether-run-aether-terminal-<member-id>` container.
+- `cleanup` removes the `aether/member-<member-id>` images and the `cloudfield-run-terminal-<member-id>` container (or `aether-run-aether-terminal-<member-id>` from an older server).
 - Phone: every bullet above was driven at `--viewport phone` with taps, typing included (`page.keyboard.type` after tapping `.xterm-screen`). `g` then `e` is unreachable there (README, "Driving conventions").
