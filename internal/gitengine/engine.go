@@ -133,8 +133,10 @@ type Engine struct {
 	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
-	// repository, which links or copies each object file it lists, holds it
-	// shared; the evidence gc, which deletes object files, holds it alone.
+	// repository, which links or copies each object file it lists, and a
+	// session's publish, whose objects no ref reaches until it moves the
+	// branch (publishPack), hold it shared; the evidence gc, which deletes
+	// object files, holds it alone.
 	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
 	// mu, and nothing holding it waits for those: the gc only tries it under
 	// the engine locks (pruneEvidence). mu guards the map.

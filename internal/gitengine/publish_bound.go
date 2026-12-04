@@ -386,6 +386,20 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	return nil
 }
 
+// publishPack copies head's objects from source into ws's repository and
+// moves ref there from before to head, returning the branch's tip. It holds
+// the workspace's lock shared throughout: the evidence gc, which holds it
+// alone, prunes the quarantine and every object no ref reaches yet.
+func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, guest bool) (string, error) {
+	lock := e.repoLock(ws)
+	lock.RLock()
+	defer lock.RUnlock()
+	if err := e.receiveSessionPack(ctx, run, repo, source, head, bound, guest); err != nil {
+		return "", err
+	}
+	return e.moveRunRef(ctx, run, repo, ref, head, before)
+}
+
 // moveRunRef points ref at head, whose objects receiveSessionPack brought
 // in, if ref still names before: a publish moves the branch only to the
 // commit it checked, never to whatever a concurrent publish staged since.

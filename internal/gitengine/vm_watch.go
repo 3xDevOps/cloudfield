@@ -462,12 +462,9 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	if err = e.checkVMReceiveSpace(repo); err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
-	if err = e.receiveSessionPack(ctx, run, repo, store, head, bound, true); err != nil {
-		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
-	}
-	after, err := e.moveRunRef(ctx, run, repo, ref, head, before)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, before, bound, true)
 	if err != nil {
-		return err
+		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
 	e.forgetRefusal(run)
 	if after != before {

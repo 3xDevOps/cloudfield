@@ -498,12 +498,9 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-	if err = e.receiveSessionPack(ctx, run, repo, scratch, head, bound, false); err != nil {
-		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
-	}
-	after, err := e.moveRunRef(ctx, run, repo, ref, head, before)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound, false)
 	if err != nil {
-		return "", err
+		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
 	}
 	e.forgetRefusal(run)
 	if after != before {

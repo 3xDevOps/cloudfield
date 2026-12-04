@@ -220,6 +220,58 @@ func TestRestartedWatchPublishesARefusedHead(t *testing.T) {
 	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
 }
 
+// The evidence gc, which prunes every object no ref reaches, waits for a
+// publish that has written its objects but not yet moved the branch.
+func TestEvidenceGCWaitsForAPublishInFlight(t *testing.T) {
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "gc race", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "data.bin", 1000)
+	published := make(chan error, 1)
+	go func() {
+		_, publishErr := e.PublishRunBranch(ctx, "run1")
+		published <- publishErr
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, statErr := os.Stat(started); statErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the publish never reached its index-pack")
+		}
+	}
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(ctx, "ws1") }()
+	select {
+	case pruneErr := <-pruned:
+		t.Errorf("the evidence gc ran while a publish was in flight: %v", pruneErr)
+	case <-time.After(time.Second):
+	}
+	if err = os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-published; err != nil {
+		t.Fatalf("PublishRunBranch: %v", err)
+	}
+	if err = <-pruned; err != nil {
+		t.Fatalf("pruneEvidence: %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+	runCheckoutGit(t, repo, "fsck", "--connectivity-only", "--no-dangling")
+}
+
 // A watch started after a restart leaves alone a branch a member pushed
 // past the session's published HEAD.
 func TestRestartedWatchKeepsAMembersPushPastTheHead(t *testing.T) {
