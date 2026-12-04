@@ -115,3 +115,14 @@ func TestALinkThatCannotUnblockTheVMsNeverReachesTheFreeze(t *testing.T) {
 		t.Errorf("up = %v; blocked %v", err, blocker.is())
 	}
 }
+
+func TestAHostKeepsRoomToSaveItsVMsMemory(t *testing.T) {
+	_, measure, memory, err := hostMachine(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := measure()
+	if memory == 0 || len(m.Filesystems) == 0 || m.Filesystems[0].SaveBandBytes == 0 {
+		t.Fatalf("memory %d, machine %+v; want a save band sized by the host's RAM", memory, m)
+	}
+}

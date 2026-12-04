@@ -42,7 +42,10 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: find this binary for session VMs: %w", err)
 	}
-	ledger := disk.NewLedger(func() (disk.Usage, error) { return disk.Filesystem(dir) }, 0, 0)
+	ledger, measure, memory, err := hostMachine(dir)
+	if err != nil {
+		return opts, closeCalls, err
+	}
 	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), server.DefaultVMKernel, nil, ledger)
 	if err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: open the VM image store: %w", err)
@@ -73,13 +76,24 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if _, err = proxy.Prepare(ctx); err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: start the egress proxy: %w", err)
 	}
-	measure := func() scheduler.MachineStatus { return scheduler.MeasureMachine(0, dir, 0, 0) }
 	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now())
 	if err != nil {
 		return opts, closeCalls, err
 	}
 	guard := &linkGuard{Guard: f, pushed: pushed, blocker: engine, after: linkBlockAfter, down: true}
-	return hostlink.ServeOptions{Guard: guard, Calls: svc}, svc.Close, nil
+	return hostlink.ServeOptions{Guard: guard, Calls: svc, SaveMemory: memory}, svc.Close, nil
+}
+
+// hostMachine is the host's disk budget and the machine its admission
+// measures: as on a server with session VMs, the data filesystem keeps a
+// band the size of the host's RAM free for saving the VMs' memory.
+func hostMachine(dir string) (*disk.Ledger, func() scheduler.MachineStatus, uint64, error) {
+	memory, err := server.SaveMemory(server.SessionRuntimeVM)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	ledger := disk.NewLedger(func() (disk.Usage, error) { return disk.Filesystem(dir) }, 0, memory)
+	return ledger, func() scheduler.MachineStatus { return scheduler.MeasureMachine(0, dir, 0, memory) }, memory, nil
 }
 
 // primaryAddrs resolves the primary this host joined.
