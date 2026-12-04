@@ -50,6 +50,7 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 	if out, err := dockerOut("info", "--format", "{{.ServerVersion}}"); err != nil {
 		t.Fatalf("%s and %s are set, but Docker does not answer: %v\n%s", systemdFromEnv, systemdClientEnv, err, out)
 	}
+	requireHostKernelUnchanged(t)
 	removeExpiredSystemdHosts(t)
 	for _, rel := range systemdReleasesToRun(t) {
 		t.Run(rel.base, func(t *testing.T) {

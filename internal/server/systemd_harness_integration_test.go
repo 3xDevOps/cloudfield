@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -166,6 +167,51 @@ func (h *systemdHost) requireIsolated() {
 	if !strings.Contains(out, "Read-only file system") {
 		h.t.Fatalf("a write to kernel.kptr_restrict failed with %q, want Read-only file system", out)
 	}
+}
+
+var hostKernelSettings = []string{
+	"kernel.yama.ptrace_scope", "kernel.kptr_restrict", "kernel.printk", "kernel.sysrq",
+	"kernel.dmesg_restrict", "kernel.core_pattern", "kernel.randomize_va_space",
+	"vm.max_map_count", "vm.swappiness", "vm.overcommit_memory",
+	"fs.protected_symlinks", "fs.protected_hardlinks", "fs.protected_fifos", "fs.protected_regular",
+	"fs.suid_dumpable", "fs.inotify.max_user_watches", "fs.inotify.max_user_instances",
+	"net.ipv4.ip_forward", // per network namespace: the inner Docker sets the container's, not the machine's
+}
+
+// readHostKernelSettings reads hostKernelSettings from the machine running
+// the test; a key this kernel lacks reads as "absent".
+func readHostKernelSettings(t *testing.T) map[string]string {
+	t.Helper()
+	out := make(map[string]string, len(hostKernelSettings))
+	for _, k := range hostKernelSettings {
+		b, err := os.ReadFile("/proc/sys/" + strings.ReplaceAll(k, ".", "/"))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			out[k] = "absent"
+		case err != nil:
+			t.Fatalf("read %s: %v", k, err)
+		default:
+			out[k] = strings.TrimSpace(string(b))
+		}
+	}
+	return out
+}
+
+// requireHostKernelUnchanged logs the machine's kernel settings now and
+// fails the test, when it ends, for each one that has changed.
+func requireHostKernelUnchanged(t *testing.T) {
+	t.Helper()
+	before := readHostKernelSettings(t)
+	t.Logf("machine kernel settings before the run: %v", before)
+	t.Log("kernel audit state is not a /proc/sys file, so it is not compared")
+	t.Cleanup(func() {
+		after := readHostKernelSettings(t)
+		for _, k := range hostKernelSettings {
+			if was, now := before[k], after[k]; now != was {
+				t.Errorf("the run changed the machine's %s: before %q, after %q", k, was, now)
+			}
+		}
+	})
 }
 
 // removeExpiredSystemdHosts removes the harness containers whose run's

@@ -481,7 +481,10 @@ the container may make the kernel load the netfilter modules it needs, as
 Docker on the machine does): the images mask the units that would
 (`systemdMaskedUnits` in the harness), `/proc/sys` is read-only in each
 container except its own `net` keys, and every case fails first if a
-masked unit runs or a `kernel.kptr_restrict` write is not refused.
+masked unit runs or a `kernel.kptr_restrict` write is not refused. The
+test itself also reads a fixed list of the machine's kernel settings
+(`hostKernelSettings`) from `/proc/sys` before the first container and
+after the last, logs the first values, and fails on any difference.
 Download the release, its client and the release before, check them, and
 run it:
 
