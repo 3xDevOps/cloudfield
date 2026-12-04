@@ -1384,8 +1384,8 @@ time the new server takes to reconnect its sessions. During it:
 
 On the nightly channel a scheduled release is published at most about
 every hour, and the server finds each within about 5 minutes, so this
-setting restarts it up to about once an hour, and more when a release is
-rolled back.
+setting restarts it up to about once an hour, and more when a nightly is
+built by hand or a release is rolled back.
 
 `server.update_status` marks a pending update the server scheduled
 `by_server` with the `rule` it applies under, `idle` or `available`; `last`

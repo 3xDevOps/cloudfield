@@ -89,7 +89,7 @@ test('a super admin sets automatic updates on the real server, and is asked befo
   await pills.getByRole('radio', { name: 'As soon as released' }).click()
   const ask = page.getByRole('dialog', { name: 'Update as soon as a release is out?' })
   await expect(ask).toContainText('SSH connections into sessions are cut, and what ran in them is gone; cloudfield sync stops.')
-  await expect(ask).toContainText('The nightly channel publishes at most about once an hour. A server on nightly looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a release is rolled back.')
+  await expect(ask).toContainText('The nightly channel publishes at most about once an hour. A server on nightly looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a nightly is built by hand or a release is rolled back.')
   await ask.getByRole('button', { name: 'Cancel' }).click()
   await expect(pills.getByRole('radio', { name: 'When idle' })).toBeChecked()
   await expect(pills.getByRole('radio', { name: 'As soon as released' })).toBeFocused()

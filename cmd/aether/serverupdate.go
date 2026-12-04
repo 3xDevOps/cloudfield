@@ -63,7 +63,7 @@ var autoUpdateMeaning = map[string]string{
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
 		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour, " +
-		"so on nightly the server restarts up to about once an hour, more when a release is rolled back",
+		"so on nightly the server restarts up to about once an hour, more when a nightly is built by hand or a release is rolled back",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status

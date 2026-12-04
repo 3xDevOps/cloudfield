@@ -59,7 +59,7 @@ function applySaved(saved: ServerAutoUpdateSet) {
   })
 }
 
-export const nightlyRate = 'The nightly channel publishes at most about once an hour. A server on nightly looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a release is rolled back.'
+export const nightlyRate = 'The nightly channel publishes at most about once an hour. A server on nightly looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a nightly is built by hand or a release is rolled back.'
 
 /** Off, When idle and As soon as released, saved on click; "available" asks first. */
 export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdateStatus; client?: Api }) {
@@ -158,7 +158,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
             {duringUpdate.map((line) => (
               <li key={line}>{line}</li>
             ))}
-            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes at most about once an hour. The server looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a release is rolled back. Each restart cuts attached terminals and refuses launches for a moment.' : nightlyRate}</li>
+            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes at most about once an hour. The server looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a nightly is built by hand or a release is rolled back. Each restart cuts attached terminals and refuses launches for a moment.' : nightlyRate}</li>
           </ul>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>

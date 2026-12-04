@@ -46,7 +46,7 @@ describe('automatic updates setting', () => {
       'must update before it connects again',
       'A message sent in the instant of the stop can end Turn interrupted: send it again.',
       'A session that reaches its usage limit in that window is not moved to another account: it stops at the limit, and nothing moves it afterwards by itself.',
-      'This server follows nightly, which publishes at most about once an hour. The server looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a release is rolled back. Each restart cuts attached terminals and refuses launches for a moment.',
+      'This server follows nightly, which publishes at most about once an hour. The server looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a nightly is built by hand or a release is rolled back. Each restart cuts attached terminals and refuses launches for a moment.',
     ]) {
       expect(dialog.textContent).toContain(line)
     }
@@ -82,7 +82,7 @@ describe('automatic updates setting', () => {
     expect(screen.getByText('As soon as released')).toBeDefined()
     fireEvent.click(screen.getByText('What an update interrupts'))
     expect(screen.getByText(/SSH connections into sessions are cut, and what ran in them is gone/)).toBeDefined()
-    expect(screen.getByText('The nightly channel publishes at most about once an hour. A server on nightly looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a release is rolled back.')).toBeDefined()
+    expect(screen.getByText('The nightly channel publishes at most about once an hour. A server on nightly looks for a release every 5 minutes, so it restarts up to about once an hour, and more when a nightly is built by hand or a release is rolled back.')).toBeDefined()
   })
 
   it('shows a saved setting from the answer, and a failed status read after it as that', async () => {

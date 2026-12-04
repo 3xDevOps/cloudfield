@@ -8995,8 +8995,8 @@ from a nightly is not older than that nightly.
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
   on nightly, *at most about once an hour* published, and the server, looking
-  every 5 minutes, *restarts up to about once an hour*, more when a release is
-  rolled back; on nightly the dialog adds that *each restart cuts attached
+  every 5 minutes, *restarts up to about once an hour*, more when a nightly is
+  built by hand or a release is rolled back; on nightly the dialog adds that *each restart cuts attached
   terminals and refuses launches for a moment*. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
