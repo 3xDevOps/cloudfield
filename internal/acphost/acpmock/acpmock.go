@@ -96,6 +96,11 @@ const (
 	// subagents the way Claude's adapter reports them: nested, concurrent,
 	// and with later updates that omit the parent link.
 	PromptSubagents = "subagents"
+	// PromptCodexSubagent plays a turn in which the main agent delegates
+	// one task the way codex-acp 2.13.0 reports it to a client that
+	// declares subagents: a subagent_update on the parent, then the task as
+	// a session_message in the child's own session.
+	PromptCodexSubagent = "codex subagent"
 	// PromptSpawn starts `sleep 600` as a child of the agent, as a shell
 	// tool leaves a command running, and replies "spawned <pid>".
 	PromptSpawn = "spawn a sleeper"
@@ -537,6 +542,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	case PromptSubagents:
 		a.subagents(ctx)
 		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptCodexSubagent:
+		a.codexSubagent(ctx)
+		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptBackground, PromptBackgroundPair:
 		a.launch(ctx, BackgroundTaskID, "local_workflow")
 		time.AfterFunc(BackgroundDelay, func() { a.finish(BackgroundTaskID) })
@@ -791,6 +799,27 @@ func claudeUpdate(u map[string]any, parent, toolName string) json.RawMessage {
 	}
 	b, _ := json.Marshal(u)
 	return b
+}
+
+func (a *Agent) codexSubagent(ctx context.Context) {
+	a.mu.Lock()
+	root := a.session
+	a.mu.Unlock()
+	child := root + ":subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
+	send := func(session string, u map[string]any) {
+		_ = a.conn.SendNotification(ctx, acp.ClientMethodSessionUpdate, map[string]any{"sessionId": session, "update": u})
+	}
+	chunk := func(text string) map[string]any {
+		return map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}
+	}
+	send(root, chunk("Delegating the audit."))
+	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer"})
+	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
+	send(child, map[string]any{"sessionUpdate": "session_message", "messageId": "item-task", "recipientSessionId": child, "senderSessionId": root,
+		"content": []any{map[string]any{"type": "text", "text": "Map the billing module"}}})
+	send(child, chunk("Reading the billing module."))
+	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
+	send(root, chunk("The audit is done."))
 }
 
 func (a *Agent) subagents(ctx context.Context) {
