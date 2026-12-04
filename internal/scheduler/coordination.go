@@ -318,21 +318,20 @@ func (s *Scheduler) releaseTerminalCoordination(member domain.MemberID) {
 	s.collectStagedBridges()
 }
 
-// createdCLI is the command name for text read in a container this server
-// creates, which cliMounts gives both names. A VM session's mounts are
-// only its spec, not what its guest bound, so its text keeps the old name.
+// createdCLI is the command name for text read in a container or session
+// VM this server creates, which cliMounts gives both names. A VM's guest
+// fails its boot when it cannot bind one of its mounts, so a running VM
+// has every path of its spec.
 func (s *Scheduler) createdCLI() string {
-	if s.sessionVMs() {
-		return coordhooks.OldCLI
-	}
 	return coordhooks.NewCLI
 }
 
 // containerCLI is the command name for text the server sends into the
-// existing container cid: the new name only where its mounts include the
-// new path, as they do in containers created since it was added.
+// existing container or session VM cid: the new name only where its mounts,
+// a VM's from its stored record, include the new path, as they do in those
+// created since it was added.
 func (s *Scheduler) containerCLI(ctx context.Context, cid runtime.ID) string {
-	if cid == "" || s.sessionVMs() {
+	if cid == "" {
 		return coordhooks.OldCLI
 	}
 	info, err := s.cfg.Runtime.Inspect(ctx, cid)
