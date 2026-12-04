@@ -50,7 +50,7 @@ func (r *spareRuntime) PublishCache(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *spareRuntime) SetCachePath(_ context.Context, _ runtime.ID, _ string) error {
+func (r *spareRuntime) SetCacheMount(_ context.Context, _ runtime.ID, _ runtime.Mount) error {
 	return nil
 }
 

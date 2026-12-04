@@ -270,7 +270,7 @@ func TestAMigratedVMTakesItsCachePoolFromItsMemberOnResume(t *testing.T) {
 	// The member re-supplies the mount; a boot rebuilds and a grown stop
 	// promotes in the member's pool.
 	const memberPool = "/data/cache/member/runs"
-	if err = h.engine.setCachePath("run-a", memberPool); err != nil {
+	if err = h.engine.setCacheMount("run-a", cacheRunMount(memberPool)); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.engine.start(t.Context(), "run-a"); err != nil {

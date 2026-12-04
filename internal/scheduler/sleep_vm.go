@@ -350,25 +350,41 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	return s.reopenDevelopment(ctx, entry.runID)
 }
 
-// resupplyCacheMount gives a resuming session VM the run-pool cache mount the
-// scheduler derives from the session's own member, so the VM takes its cache
-// pool from the member. The host path is the same one launch resolves, derived
-// here without touching the filesystem; the runtime adds the mount when the
-// record has none, as a migrated record does, and overwrites the host path of
-// one already present. It is best effort: when it cannot derive a pool the VM
-// is left mount-less and performs no cache operation, and a failure logs and
-// does not fail the wake. It holds the member's cache lock while setting the
-// mount, as the launch path does.
-func (s *Scheduler) resupplyCacheMount(ctx context.Context, member domain.MemberID, cid runtime.ID) {
+// resupplyCacheMount gives a resuming session VM the run cache mount the
+// scheduler builds for it from the session's own member, the same mount launch
+// builds: the host path is the member's run pool, and an isolated run keeps its
+// cache overlay so a stop does not promote its cache to the pool. The runtime
+// adds the mount when the record has none, as a migrated record does, and
+// overwrites one already present. It is best effort: when it cannot derive a
+// pool the VM is left mount-less and performs no cache operation, and a failure
+// logs and does not fail the wake. It holds the member's cache lock while
+// setting the mount, as the launch path does.
+func (s *Scheduler) resupplyCacheMount(ctx context.Context, run *domain.Run, cid runtime.ID) {
 	cr, ok := s.cfg.Runtime.(runtime.CacheRuntime)
-	if !ok || s.cfg.Homes == nil || member == "" || cid == "" {
+	if !ok || s.cfg.Homes == nil || run == nil || cid == "" {
+		return
+	}
+	member := run.HomeMember()
+	if member == "" {
 		return
 	}
 	unlock := s.cfg.Homes.LockCaches(member)
 	defer unlock()
-	path := filepath.Join(s.cfg.Homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data")
-	if err := cr.SetCachePath(ctx, cid, path); err != nil {
-		slog.Warn("scheduler: set a waking session's cache pool from its member", "run", cid, "member", member, "error", err)
+	mount := runtime.Mount{
+		HostPath:      filepath.Join(s.cfg.Homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data"),
+		ContainerPath: "/aether-cache",
+		Kind:          runtime.MountCache,
+	}
+	if run.Permission == domain.PermissionIsolated {
+		overlay, err := s.ensureOverlay(run.ID, "cache")
+		if err != nil {
+			slog.Warn("scheduler: build a waking isolated session's cache overlay", "run", run.ID, "error", err)
+			return
+		}
+		mount.Overlay = overlay
+	}
+	if err := cr.SetCacheMount(ctx, cid, mount); err != nil {
+		slog.Warn("scheduler: set a waking session's cache pool from its member", "run", run.ID, "member", member, "error", err)
 	}
 }
 
@@ -382,7 +398,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	s.mu.Lock()
 	cid, closed := entry.containerID, entry.retained
 	s.mu.Unlock()
-	s.resupplyCacheMount(ctx, entry.memberID, cid)
+	if run, runErr := s.cfg.Store.GetRun(ctx, entry.runID); runErr == nil {
+		s.resupplyCacheMount(ctx, run, cid)
+	} else {
+		slog.Warn("scheduler: load the waking session to set its cache pool", "run", entry.runID, "error", runErr)
+	}
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
 		// A closed session was saved paused, and comes back paused.

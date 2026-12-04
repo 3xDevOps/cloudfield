@@ -57,23 +57,23 @@ func (r *saveRuntime) Saves(runtime.ID) bool { return true }
 
 func (r *saveRuntime) PublishCache(context.Context, runtime.ID) error { return nil }
 
-func (r *saveRuntime) SetCachePath(_ context.Context, id runtime.ID, hostPath string) error {
+func (r *saveRuntime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
 	r.saveMu.Lock()
 	defer r.saveMu.Unlock()
-	r.cachePaths = append(r.cachePaths, cachePathCall{id, hostPath})
+	r.cachePaths = append(r.cachePaths, cachePathCall{id, m})
 	return nil
 }
 
-// cacheSetFor is the host path a resume last set on id's cache mount, if any.
-func (r *saveRuntime) cacheSetFor(id runtime.ID) (string, bool) {
+// cacheSetFor is the cache mount a resume last set on id, if any.
+func (r *saveRuntime) cacheSetFor(id runtime.ID) (runtime.Mount, bool) {
 	r.saveMu.Lock()
 	defer r.saveMu.Unlock()
 	for i := len(r.cachePaths) - 1; i >= 0; i-- {
 		if r.cachePaths[i].id == id {
-			return r.cachePaths[i].hostPath, true
+			return r.cachePaths[i].mount, true
 		}
 	}
-	return "", false
+	return runtime.Mount{}, false
 }
 
 func (r *saveRuntime) SetCommand(_ context.Context, id runtime.ID, command []string) error {
@@ -294,8 +294,8 @@ func TestAResumeSetsTheCachePoolFromTheMember(t *testing.T) {
 		t.Fatalf("the prompt did not restore the session: %d restores", sr.restores)
 	}
 	want := filepath.Join(e.cfg.Homes.CacheRoot(), string(run.HomeMember()), "runs", "data")
-	if got, ok := sr.cacheSetFor(cid); !ok || got != want {
-		t.Fatalf("the resume set cache path %q (set %v), want the member pool %q", got, ok, want)
+	if got, ok := sr.cacheSetFor(cid); !ok || got.HostPath != want || got.Overlay != "" {
+		t.Fatalf("the resume set cache mount %+v (set %v), want the member pool %q with no overlay", got, ok, want)
 	}
 }
 

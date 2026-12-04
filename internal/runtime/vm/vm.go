@@ -531,19 +531,19 @@ func (e *engine) publishCache(key string) error {
 	return e.store(rec)
 }
 
-func (r *Runtime) SetCachePath(_ context.Context, id runtime.ID, hostPath string) error {
+func (r *Runtime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM has a cache mount; Docker containers cannot")
 	}
-	return r.vms.setCachePath(key, hostPath)
+	return r.vms.setCacheMount(key, m)
 }
 
-// setCachePath sets the host path of the record's cache mount, which names the
-// pool a cold boot builds a disk over and a stop promotes one to. It adds a run
-// cache mount when the record has none, as a migrated record does, and
-// overwrites the host path of one already present.
-func (e *engine) setCachePath(key, hostPath string) error {
+// setCacheMount sets the record's cache mount, which names the pool a cold boot
+// builds a disk over and a stop promotes one to, and whose overlay keeps an
+// isolated session's cache out of the pool. It adds the mount when the record
+// has none, as a migrated record does, and overwrites one already present.
+func (e *engine) setCacheMount(key string, m runtime.Mount) error {
 	unlock := e.lock(key)
 	defer unlock()
 	rec, err := e.load(key)
@@ -552,14 +552,14 @@ func (e *engine) setCachePath(key, hostPath string) error {
 	}
 	for i := range rec.Mounts {
 		if rec.Mounts[i].Kind == runtime.MountCache {
-			if rec.Mounts[i].HostPath == hostPath {
+			if rec.Mounts[i] == m {
 				return nil
 			}
-			rec.Mounts[i].HostPath = hostPath
+			rec.Mounts[i] = m
 			return e.store(rec)
 		}
 	}
-	rec.Mounts = append(rec.Mounts, runtime.Mount{HostPath: hostPath, ContainerPath: "/aether-cache", Kind: runtime.MountCache})
+	rec.Mounts = append(rec.Mounts, m)
 	return e.store(rec)
 }
 
