@@ -212,7 +212,7 @@ func UpgradeRequired(info protocol.ServerInfoResult) *protocol.Error {
 	if !selfupdate.Ahead(floor, selfupdate.Running()) {
 		return nil
 	}
-	return protocol.UpgradeRequired(version.Version, info.ServerVersion, info.MinClientVersion)
+	return protocol.UpgradeRequired(version.Version, info.ServerVersion, info.MinClientVersion, protocol.UpdateCommand)
 }
 
 // serverInfoTimeout bounds the server.info call that ends a link. Past

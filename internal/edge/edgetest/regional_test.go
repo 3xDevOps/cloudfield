@@ -37,11 +37,13 @@ type regionalRelay struct {
 	conns []net.Conn
 }
 
-func (h *harness) newRegional() *regionalRelay {
+// newRegional starts a regional relay that holds first, then the edge's
+// key.
+func (h *harness) newRegional(first ...ed25519.PublicKey) *regionalRelay {
 	h.t.Helper()
 	g := &regionalRelay{srv: httptest.NewUnstartedServer(nil)}
 	g.origin = "http://" + g.srv.Listener.Addr().String()
-	g.relay = regional.New(regional.Config{Origin: g.origin, EdgeKey: h.edgeKey().Public().(ed25519.PublicKey)})
+	g.relay = regional.New(regional.Config{Origin: g.origin, EdgeKeys: append(first, h.edgeKey().Public().(ed25519.PublicKey))})
 	relayed := g.relay.Handler()
 	g.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == edgeproto.PathRegionalInfo {
@@ -129,12 +131,13 @@ func waitChosen(t *testing.T, h *harness, want map[string]int) {
 // listRegionals lists n new regional relays at h's edge, which it
 // restarts, and waits until the edge's probe found them up. From then on
 // the path to the edge is 300ms long for whoever measures it, so a server
-// chooses a relay that answers faster.
-func (h *harness) listRegionals(n int) []*regionalRelay {
+// chooses a relay that answers faster. Each relay holds first, then the
+// edge's key.
+func (h *harness) listRegionals(n int, first ...ed25519.PublicKey) []*regionalRelay {
 	h.t.Helper()
 	var relays []*regionalRelay
 	for range n {
-		g := h.newRegional()
+		g := h.newRegional(first...)
 		relays = append(relays, g)
 		h.regionals = append(h.regionals, g.origin)
 	}

@@ -84,9 +84,18 @@ func (d *Docker) StorageUsage(ctx context.Context, dataDir string) disk.DockerUs
 // carries a creation key, keyed by that key. The daemon walks each layer to
 // answer, so callers measure off the request path. The error is safe to show.
 func (d *Docker) ContainerSizes(ctx context.Context) (map[string]uint64, error) {
-	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{
+	opts := client.ContainerListOptions{
 		All: true, Size: true, Filters: make(client.Filters).Add("label", labelCreationKey),
-	})
+	}
+	list, err := d.cli.ContainerList(ctx, opts)
+	for read := 1; read < dockerUsageReads && err != nil && dockerVanishedSnapshot.MatchString(err.Error()); read++ {
+		select {
+		case <-ctx.Done():
+			read = dockerUsageReads
+		case <-time.After(dockerUsageRereadPause):
+			list, err = d.cli.ContainerList(ctx, opts)
+		}
+	}
 	if err != nil {
 		return nil, errors.New(dockerStorageError("container sizes", err))
 	}

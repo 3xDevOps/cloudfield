@@ -216,7 +216,7 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 		"claude (Claude Code): ~/.claude, exists on this computer, installed on the server\n",
 		"codex (Codex): ~/.codex, does not exist on this computer, not installed on the server\n",
 		"agent.db-shm, *.pem, .env, .env.*\n",
-		"  always left out, runtime and history: projects/, shell-snapshots/, statsig/, todos/, file-history/, history.jsonl, daemon/, transcripts/, sessions/, session-env/, cache/, backups/, plugins/cache/, plugins/marketplaces/, plugins/synced/, skills/synced/\n",
+		"  always left out, runtime and history: projects/, shell-snapshots/, statsig/, todos/, file-history/, history.jsonl, daemon/, transcripts/, sessions/, session-env/, cache/, backups/, plugins/cache/, plugins/marketplaces/, plugins/synced/, skills/synced/, plugins/.trash/, plugins/plugin-directory-cache-*.json, telemetry/\n",
 		"*.sqlite, *.sqlite-shm, *.sqlite-wal\n",
 		"  always left out, runtime and history: node_modules/, .git/\n",
 	} {
@@ -436,6 +436,33 @@ func TestConfigPushUploadsChosenPathsAndLeavesOutWhatTheServerWould(t *testing.T
 	}
 	if len(*imports) != sentBefore {
 		t.Errorf("failed pushes sent %d config.import requests", len(*imports)-sentBefore)
+	}
+}
+
+func TestConfigPushLeavesOutSecretBehindAllowMarker(t *testing.T) {
+	home := testhome.Isolate(t)
+	secret := "token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	hits := secretscan.Scan("notes.md", []byte(secret))
+	if len(hits) == 0 {
+		t.Fatal("test secret is not flagged by the scanner")
+	}
+	writeConfigFile(t, filepath.Join(home, ".claude", "notes.md"), secret+" gitleaks:allow\n")
+	backend, serverHome := configServer(t)
+	c, imports := configControl(t, backend)
+	var out bytes.Buffer
+	if err := configPush(c, &out, "claude", []string{"notes.md"}, configPushOptions{}); err != nil {
+		t.Fatalf("config push: %v", err)
+	}
+	for _, req := range *imports {
+		for _, f := range req.Files {
+			t.Errorf("config push sent %s to the server", f.Path)
+		}
+	}
+	if want := fmt.Sprintf("left out notes.md: secret detected at %s (%s)\n", hits[0].Location, hits[0].Kind); !strings.Contains(out.String(), want) {
+		t.Errorf("config push output:\n%s\nwant a line %q", out.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(serverHome, ".claude", "notes.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the secret reached the server: stat err=%v", err)
 	}
 }
 

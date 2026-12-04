@@ -354,11 +354,13 @@ from a published release:
   100 lines and no turn end, the agent goes on. It fails if the container
   ID or start time changes, the session is seen `interrupted` or `failed`
   after the update, its log holds a notice, or the turn does not hold
-  lines 1 to 200 in order and then exactly one `end_turn`. The release's
+  lines 1 to 200 in order and then exactly one `end_turn`. Then it closes
+  the session as merged and fails unless its branch tip is committed by
+  `Cloudfield <cloudfield@localhost>`. The release's
   own update path, the systemd stop and the staged trial and commit, is
   not exercised. It skips unless `AETHER_UPGRADE_FROM` names the older
   binary, which must be downloaded first (command below). Run so far only
-  from `v0.9.0-nightly.21`, here on plain Docker with `runc`; the
+  from `v0.9.0-nightly.21` and `v0.10.0`, here on plain Docker with `runc`; the
   session-VM runtime and Sysbox are not covered.
 
 Every test here starts `aether-server` with `--config` naming an empty file,

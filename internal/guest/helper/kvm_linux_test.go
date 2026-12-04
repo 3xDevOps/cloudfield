@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
@@ -113,7 +114,7 @@ func TestKVMHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store, err := vmimage.Open(filepath.Join(dir, "images"), kernel, nil, -1)
+	store, err := vmimage.Open(filepath.Join(dir, "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

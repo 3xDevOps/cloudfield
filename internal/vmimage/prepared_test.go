@@ -8,13 +8,15 @@ import (
 	"testing"
 )
 
+func noNeed(context.Context) (uint64, error) { return 0, nil }
+
 func TestPreparedDiskLeavesItsJournalUnallocated(t *testing.T) {
 	needTools(t, "mkfs.ext4", "qemu-img")
 	s := openStore(t, nil)
 	fill := func(_ context.Context, dir string) error {
 		return os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644)
 	}
-	if err := s.NewCheckoutDisk(t.Context(), "k", 128<<30, fill, filepath.Join(t.TempDir(), "disk.qcow2")); err != nil {
+	if err := s.NewCheckoutDisk(t.Context(), "k", 128<<30, noNeed, fill, filepath.Join(t.TempDir(), "disk.qcow2")); err != nil {
 		t.Fatal(err)
 	}
 	var st syscall.Stat_t
@@ -38,7 +40,7 @@ func TestKeptPreparedDiskOutlivesTheSweepUntilAnotherTakesItsSlot(t *testing.T) 
 	}
 	keep := func(key string) {
 		t.Helper()
-		if err := s.KeepCheckoutDisk(t.Context(), "ws", "1000-1000", key, 64<<20, fill); err != nil {
+		if err := s.KeepCheckoutDisk(t.Context(), "ws", "1000-1000", key, 64<<20, noNeed, fill); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Sweep(); err != nil {

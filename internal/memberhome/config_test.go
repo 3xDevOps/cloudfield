@@ -94,6 +94,26 @@ func TestConfigImportExcludesSecretsRuntimeAndCredentials(t *testing.T) {
 	}
 }
 
+func TestConfigImportExcludesSecretBehindAllowMarker(t *testing.T) {
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow\n"
+	result, err := manager.ConfigImport(context.Background(), "member-a", "claude", ".claude", []ConfigFile{
+		{Path: "notes.md", Content: []byte(content), Mode: 0o644},
+	}, false, nil)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if result.Files != 0 || len(result.Excluded) != 1 || result.Excluded[0].Path != "notes.md" || result.Excluded[0].Reason != "secret" {
+		t.Fatalf("result = %+v, want notes.md excluded as a secret", result)
+	}
+	if _, err := manager.ConfigRead(context.Background(), "member-a", "claude", ".claude", "notes.md", nil); err == nil {
+		t.Fatal("the secret reached the member's home")
+	}
+}
+
 func TestConfigImportPreservesExistingModes(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "homes")
 	manager, err := New(root, t.TempDir(), nil)
