@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -201,5 +203,78 @@ func TestACloseAnswersWhileTheFinishWaitsForTheCacheLock(t *testing.T) {
 	waitFor(t, "the VM destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
 	if err := e.closeAnswered(t, run.ID); err != nil {
 		t.Fatalf("close: %v", err)
+	}
+}
+
+// logHook is a slog handler that calls hook with each record's message.
+type logHook func(message string)
+
+func (h logHook) Enabled(context.Context, slog.Level) bool { return true }
+func (h logHook) Handle(_ context.Context, r slog.Record) error {
+	h(r.Message)
+	return nil
+}
+func (h logHook) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h logHook) WithGroup(string) slog.Handler      { return h }
+
+// A close that waits for a killed session's finish while its capture boot
+// fails gets a capture failure, not success: the finish records the
+// failure before letting go.
+func TestACloseBehindAFailingFinishCaptureGetsTheFailure(t *testing.T) {
+	closeDone := make(chan struct{})
+	// Holds the finish between its capture's failure and its record of it
+	// until the close answers, or 2 s when the close waits for the record.
+	holdFinish := sync.OnceFunc(func() {
+		select {
+		case <-closeDone:
+		case <-time.After(2 * time.Second):
+		}
+	})
+	previous := slog.Default()
+	slog.SetDefault(slog.New(logHook(func(message string) {
+		if message == "scheduler: retain run after evidence capture failure" {
+			holdFinish()
+		}
+	})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	e, vr, _, run := sleepingVMThatCannotWake(t, time.Minute)
+	booting, fail := make(chan struct{}), make(chan struct{})
+	booted := sync.OnceFunc(func() { close(booting) })
+	vr.mu.Lock()
+	vr.bootHook = func(context.Context) error {
+		booted()
+		<-fail
+		return errors.New("boot: no memory")
+	}
+	vr.mu.Unlock()
+	if err := e.end(t, run, "kill"); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	waitFor(t, "the finish's capture boot", func() bool {
+		select {
+		case <-booting:
+			return true
+		default:
+			return false
+		}
+	})
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	closed := make(chan error, 1)
+	go func() {
+		closed <- e.end(t, run, "close")
+		close(closeDone)
+	}()
+	waitFor(t, "the close waiting for the session", func() bool {
+		if entry.lifecycleMu.TryLock() {
+			entry.lifecycleMu.Unlock()
+			return false
+		}
+		return true
+	})
+	close(fail)
+	if err := answered(t, "close", func() error { return <-closed }); err == nil || !strings.Contains(err.Error(), "capture evidence") {
+		t.Fatalf("close behind a failing finish capture = %v, want the capture's failure", err)
 	}
 }

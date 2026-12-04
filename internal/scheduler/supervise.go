@@ -274,15 +274,17 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		s.retainAfterEvidenceFailure(entry, holdErr)
 		return
 	}
-	// Let go once captured: the destroy and cache lock below can wait on
-	// another start's VM boot, and a close or relabel waits for the hold.
+	// Let go once the capture's outcome is recorded, and not later: the
+	// destroy and cache lock below can wait on another start's VM boot,
+	// and a close or relabel waits for the hold.
 	captureErr := s.captureFinishEvidence(held, entry.runID, to, identity)
-	release()
 	if captureErr != nil {
 		logEvidenceFailure(entry.runID, captureErr)
 		s.retainAfterEvidenceFailure(entry, captureErr)
+		release()
 		return
 	}
+	release()
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: record development container exit", "run", entry.runID, "error", err)
 		s.retainAfterEvidenceFailure(entry, nil)
