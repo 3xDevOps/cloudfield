@@ -14,11 +14,19 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
-// checkInterval is how often the server looks for a release on its own.
+// checkInterval is how often the server runs a full release check on its
+// own.
 const checkInterval = 6 * time.Hour
+
+// lookEvery is how often, between full checks and only while automatic
+// updates are on for a chosen channel, the server fetches that channel's
+// signed pointer; a pointer above the last accepted mark starts a full
+// check.
+const lookEvery = 5 * time.Minute
 
 // checkRetry is the first wait after a failed check; it doubles per
 // consecutive failure up to checkInterval.
@@ -122,10 +130,7 @@ func (s *Service) Start(ctx context.Context) error {
 			cancel()
 		}
 		for {
-			s.checkMu.Lock()
-			wait := s.check.NextAt.Sub(s.cfg.Now())
-			s.checkMu.Unlock()
-			timer := time.NewTimer(max(wait, 0))
+			timer := time.NewTimer(max(s.wakeAt(ctx).Sub(s.cfg.Now()), 0))
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -144,10 +149,91 @@ func (s *Service) Start(ctx context.Context) error {
 				continue
 			case <-timer.C:
 			}
-			s.checkAndSchedule(ctx)
+			s.step(ctx)
 		}
 	}()
 	return nil
+}
+
+// wakeAt is when the check loop next wakes: the next full check, or the
+// next look when one applies and comes first.
+func (s *Service) wakeAt(ctx context.Context) time.Time {
+	next := s.current().NextAt
+	if _, ok := s.looks(ctx); ok && s.nextLook.Before(next) {
+		return s.nextLook
+	}
+	return next
+}
+
+// step runs what is due: the full check once NextAt has come, otherwise a
+// look, which runs the full check only when the pointer moved.
+func (s *Service) step(ctx context.Context) {
+	now := s.cfg.Now()
+	if !s.current().NextAt.After(now) {
+		s.checkAndSchedule(ctx)
+		s.nextLook = now.Add(jitter(lookEvery))
+		return
+	}
+	channel, ok := s.looks(ctx)
+	if !ok || s.nextLook.After(now) {
+		return
+	}
+	s.nextLook = now.Add(jitter(lookEvery))
+	moved, ok := s.moved(ctx, channel)
+	switch {
+	case !ok:
+	case moved:
+		s.checkAndSchedule(ctx)
+	default:
+		// A release the last check accepted may not have been taken then:
+		// another was pending, or the last update's outcome was not yet
+		// recorded. A failing schedule keeps to its backoff instead.
+		s.checkMu.Lock()
+		st, failing := s.check, s.scheduleFails > 0
+		s.checkMu.Unlock()
+		if !failing && s.takes(ctx, st, st.latest()) {
+			scheduleCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+			s.schedule(scheduleCtx)
+			cancel()
+		}
+	}
+}
+
+// looks reports the channel to look at between full checks: only on the
+// pointer feed, with the channel chosen, automatic updates on, and the
+// last check not failing, so a failing check keeps to its backoff.
+func (s *Service) looks(ctx context.Context) (string, bool) {
+	if s.cfg.Releases != nil || s.current().Failures > 0 {
+		return "", false
+	}
+	channel, chosen, err := s.storedChannel(ctx)
+	if err != nil || !chosen {
+		return "", false
+	}
+	state, err := s.cfg.Store.GetServerUpdate(ctx)
+	if err != nil || (state.AutoUpdate != store.AutoUpdateIdle && state.AutoUpdate != store.AutoUpdateAvailable) {
+		return "", false
+	}
+	return channel, true
+}
+
+// moved reports whether channel's verified pointer names another release
+// than the last check recorded, or one above its mark, which a tagless
+// server.update raises without recording the release; ok is false when
+// the pointer failed to fetch or verify, and the next look or check asks
+// again.
+func (s *Service) moved(ctx context.Context, channel string) (moved, ok bool) {
+	lookCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	p, err := selfupdate.FetchPointer(lookCtx, s.cfg.Checker.BaseURL(), channel)
+	if err != nil {
+		slog.Debug("serverupdate: look at the channel pointer", "channel", channel, "error", err)
+		return false, false
+	}
+	st := s.current()
+	seen, marked := st.Pointers[channel]
+	recorded := selfupdate.Mark{Build: st.LatestBuild, Hotfix: st.LatestHotfix}
+	return st.Channel != channel || !marked || p.Mark() != seen || p.Mark() != recorded, true
 }
 
 // Close stops the background check.
