@@ -76,7 +76,7 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
-	case "serve", "release-check":
+	case "serve", "relay", "release-check":
 		commandName = "aether-edge"
 	}
 	cmd, ok := commands[os.Args[1]]

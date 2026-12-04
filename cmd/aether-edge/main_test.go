@@ -51,6 +51,22 @@ func TestServeKeepsTheOldPrefix(t *testing.T) {
 	}
 }
 
+// TestRelayKeepsTheOldPrefix: a regional relay logs aether-edge: serving, and
+// docs/edge.md shows its refusals under the same prefix.
+func TestRelayKeepsTheOldPrefix(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "cloudfield-edge")
+	if err := os.Symlink(os.Args[0], link); err != nil {
+		t.Fatal(err)
+	}
+	empty := t.TempDir()
+	refused := edgeCommand(empty, nil, "relay")
+	refused.Path, refused.Args[0] = link, link
+	out, err := refused.CombinedOutput()
+	if err == nil || !strings.HasPrefix(string(out), "aether-edge: --regional-origin ") {
+		t.Errorf("cloudfield-edge relay with no settings: %v, want a refusal starting aether-edge: --regional-origin\n%s", err, out)
+	}
+}
+
 // TestCommandNamesItself runs the binary under both of its names, as the
 // edge image does, and wants each to say its own in its output.
 func TestCommandNamesItself(t *testing.T) {
