@@ -1023,6 +1023,11 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			s.mu.Unlock()
 			return retainedTransitionError()
 		}
+		// A sandbox closed without its work keeps saying so.
+		if prev, err := s.cfg.Store.GetRun(ctx, run); err == nil {
+			_, note := withoutUncapturedNote(prev.Reason)
+			closeReason = withCleanupNote(closeReason, note)
+		}
 		err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
 		s.mu.Unlock()
 		return err

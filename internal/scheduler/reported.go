@@ -53,6 +53,18 @@ func withoutCleanupNote(reason string) (string, string) {
 	return reason, ""
 }
 
+// withoutUncapturedNote strips the note keepUncaptured appended, with any
+// note after it, returning that note.
+func withoutUncapturedNote(reason string) (string, string) {
+	if strings.HasPrefix(reason, domain.WorkNotCapturedPrefix) {
+		return "", reason
+	}
+	if i := strings.Index(reason, "; "+domain.WorkNotCapturedPrefix); i >= 0 {
+		return reason[:i], reason[i+len("; "):]
+	}
+	return reason, ""
+}
+
 func withCleanupNote(reason, note string) string {
 	if note == "" {
 		return reason
@@ -105,6 +117,7 @@ func reportedClose(outcome domain.RunStatus) closeSpec {
 // retainedReason reports whether a terminal row promises a retained,
 // relaunchable container.
 func retainedReason(status domain.RunStatus, reason string) bool {
+	reason, _ = withoutUncapturedNote(reason)
 	reason, _ = withoutCleanupNote(reason)
 	switch status {
 	case domain.RunMerged, domain.RunAbandoned:

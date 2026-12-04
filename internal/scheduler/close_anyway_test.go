@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -35,7 +36,7 @@ func closeAVMThatCannotBoot(t *testing.T) (*testEnv, *checkoutVMs, *schedulerEvi
 	vr.restoreErr = errors.New("restore: monitor exited")
 	vr.saveMu.Unlock()
 	vr.mu.Lock()
-	vr.bootErr = errors.New(bootFailure)
+	vr.bootErr = errors.New("vm runtime: helper of VM " + string(run.ID) + " did not answer: guest: info: " + bootFailure + consoleTail)
 	vr.mu.Unlock()
 	if err := e.end(t, run.ID, "close"); err == nil || !strings.Contains(err.Error(), bootFailure) {
 		t.Fatalf("close of a VM that cannot boot = %v, want the boot's error", err)
@@ -173,5 +174,86 @@ func TestDiskReclaimKeepsAVMClosedWithoutItsWork(t *testing.T) {
 	e.sched.reclaimDisk(t.Context(), "")
 	if e.rt.byName(string(run)) == nil {
 		t.Fatal("disk reclaim removed the VM of a session closed without its work")
+	}
+}
+
+// consoleTail is what waitHelper appends to a boot error: the last lines of
+// the VM's monitor and console logs.
+var consoleTail = "\nconsole.log:\n" + strings.Repeat("[    0.712345] Speculative Return Stack Overflow: IBPB-extending microcode not applied!\n", 15)
+
+// A server restart keeps the VM of a session closed without its work.
+func TestARestartKeepsAVMClosedWithoutItsWork(t *testing.T) {
+	t.Parallel()
+	e, vr, capture, run, advance, _ := closeAVMThatCannotBoot(t)
+	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("acknowledged close: %v", err)
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	restarted, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	restarted.UseEvidence(capture)
+	startScheduler(t, restarted)
+	<-restarted.RecoveryReady()
+	advance(cleanupRetryMax)
+	restarted.sweepRetained(t.Context())
+	restarted.mu.Lock()
+	entry := restarted.runs[run]
+	pending := entry != nil && entry.destroyPending
+	restarted.mu.Unlock()
+	if e.rt.byName(string(run)) == nil || pending {
+		t.Fatalf("after a restart the VM of a session closed without its work is there %t, its destroy pending %t, after %d boots; want it kept",
+			e.rt.byName(string(run)) != nil, pending, vr.boots.Load())
+	}
+}
+
+// Closing it again as another outcome keeps the boot's error on the reason.
+func TestARelabelKeepsTheWorkNotCapturedNote(t *testing.T) {
+	t.Parallel()
+	e, _, _, run, _, _ := closeAVMThatCannotBoot(t)
+	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+		t.Fatalf("acknowledged close: %v", err)
+	}
+	if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("close as merged: %v", err)
+	}
+	got, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.RunMerged || !strings.Contains(got.Reason, domain.WorkNotCapturedPrefix) {
+		t.Fatalf("session %s, reason %q; want merged with the work-not-captured note", got.Status, got.Reason)
+	}
+}
+
+// A close cancelled during the boot records no boot failure, so a later
+// acknowledged close cannot go without the work on its first failed boot.
+func TestACancelledBootIsNoBootFailure(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, nil)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	vr.saveMu.Lock()
+	vr.restoreErr = errors.New("restore: monitor exited")
+	vr.saveMu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	vr.mu.Lock()
+	vr.bootHook = func() error {
+		cancel()
+		return ctx.Err()
+	}
+	vr.mu.Unlock()
+	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned); err == nil {
+		t.Fatal("a close cancelled during its boot went ahead")
+	}
+	if got := e.cleanupError(t, run.ID); strings.HasPrefix(got, domain.WorkNotCapturedPrefix) {
+		t.Fatalf("cleanup error %q records a cancelled boot as a failed one", got)
 	}
 }

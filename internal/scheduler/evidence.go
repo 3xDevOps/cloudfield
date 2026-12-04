@@ -161,6 +161,13 @@ type captureBootFailure struct{ error }
 
 func (f *captureBootFailure) Unwrap() error { return f.error }
 
+// firstLine is the error without the VM's log tails a runtime appends on
+// later lines, which the server log keeps.
+func (f *captureBootFailure) firstLine() string {
+	line, _, _ := strings.Cut(f.Error(), "\n")
+	return line
+}
+
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
 // has no periodic boot to wait for: each try at it is a member's, and
@@ -236,7 +243,11 @@ func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRun
 			}
 		}()
 		if bootErr := booter.BootForCapture(ctx, cid); bootErr != nil {
-			return &captureBootFailure{fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)}
+			bootErr = fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
+			if ctx.Err() != nil {
+				return bootErr
+			}
+			return &captureBootFailure{bootErr}
 		}
 		if _, commitErr := s.commitAll(ctx, r.ID, msg+taskLine(r.Task)); commitErr != nil {
 			return fmt.Errorf("scheduler: commit the stopped VM's work: %w", commitErr)
@@ -870,7 +881,7 @@ func captureCause(err error, was string) string {
 	var boot *captureBootFailure
 	switch {
 	case errors.As(err, &boot):
-		return publicRunStatusReason(domain.WorkNotCapturedPrefix + boot.Error())
+		return publicRunStatusReason(domain.WorkNotCapturedPrefix + boot.firstLine())
 	case strings.HasPrefix(was, domain.WorkNotCapturedPrefix) &&
 		(errors.As(err, new(*captureBootWait)) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown)):
 		return was
@@ -895,7 +906,7 @@ func (s *Scheduler) keepUncaptured(ctx context.Context, entry *supervised, err e
 		return fmt.Errorf("%w; read the session to record its work as not captured: %w", err, gerr)
 	}
 	if !strings.Contains(r.Reason, domain.WorkNotCapturedPrefix) {
-		reason := withCleanupNote(r.Reason, domain.WorkNotCapturedPrefix+boot.Error())
+		reason := withCleanupNote(r.Reason, domain.WorkNotCapturedPrefix+boot.firstLine())
 		if rerr := s.relabelLocked(ctx, entry.runID, r.WorkspaceID, r.Status, reason, ""); rerr != nil {
 			return fmt.Errorf("%w; record the work as not captured: %w", err, rerr)
 		}
