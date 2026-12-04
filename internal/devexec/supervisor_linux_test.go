@@ -548,7 +548,7 @@ func TestSupervisorStopHangsUpInteractiveLoginShell(t *testing.T) {
 	}
 }
 
-func stopSupervisedScript(t *testing.T, script string, args ...string) time.Duration {
+func stopSupervisedScript(t *testing.T, script string, args ...string) time.Time {
 	t.Helper()
 	p := startSupervisor(t, append([]string{"/bin/bash", "-c", script}, args...)...)
 	if _, err := Control(t.Context(), p.key, p.request); err != nil {
@@ -562,21 +562,33 @@ func stopSupervisedScript(t *testing.T, script string, args ...string) time.Dura
 		t.Fatal(err)
 	}
 	p.exited(t, 129)
-	return time.Since(started)
+	return started
 }
 
 func TestSupervisorStopRepeatsTheHangUpTheShellMissed(t *testing.T) {
-	elapsed := stopSupervisedScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`)
+	elapsed := time.Since(stopSupervisedScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`))
 	if bound := firstHangUpRepeat + ReapTimeout; elapsed > bound {
 		t.Fatalf("stop took %s, want the first repeated hang-up and the reap within %s", elapsed, bound)
 	}
 }
 
-func TestSupervisorStopLetsTheShellFinishItsExitTrap(t *testing.T) {
-	done := filepath.Join(t.TempDir(), "done")
-	stopSupervisedScript(t, `trap 'sleep 1; echo done >"$0"' EXIT; trap '' TERM; echo armed; while :; do sleep 0.05; done`, done)
-	if _, err := os.Stat(done); err != nil {
-		t.Fatalf("the exit trap did not finish: %v", err)
+func TestSupervisorStopWaitsBeforeTheFirstRepeat(t *testing.T) {
+	times := filepath.Join(t.TempDir(), "times")
+	started := stopSupervisedScript(t, `trap 'echo $EPOCHREALTIME >>"$0"; n=$((n+1)); if [ $n -ge 2 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo armed; while :; do sleep 0.05; done`, times)
+	raw, err := os.ReadFile(times)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(raw))
+	if len(lines) < 2 {
+		t.Fatalf("hang-ups recorded: %q", lines)
+	}
+	second, err := strconv.ParseFloat(lines[1], 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < firstHangUpRepeat {
+		t.Fatalf("second hang-up %s after the stop, want no earlier than %s", got, firstHangUpRepeat)
 	}
 }
 

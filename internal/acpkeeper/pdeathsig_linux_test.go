@@ -86,8 +86,9 @@ func TestEndedKeeperThreadsDoNotKillTheChild(t *testing.T) {
 }
 
 // hangUpKeptScript runs script under bash in a terminal keeper, with its pid
-// file as $0 and args after, then hangs the keeper up and waits for bash to go.
-func hangUpKeptScript(t *testing.T, script string, args ...string) time.Duration {
+// file as $0 and args after, then hangs the keeper up, waits for bash to go
+// and returns when it sent the hang-up.
+func hangUpKeptScript(t *testing.T, script string, args ...string) time.Time {
 	t.Helper()
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
@@ -126,23 +127,35 @@ func hangUpKeptScript(t *testing.T, script string, args ...string) time.Duration
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return time.Since(started)
+	return started
 }
 
 func TestTermKeeperRepeatsTheHangUpTheShellMissed(t *testing.T) {
 	t.Parallel()
-	elapsed := hangUpKeptScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`)
+	elapsed := time.Since(hangUpKeptScript(t, `trap 'trap - HUP' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`))
 	if bound := firstHangUpRepeat + 5*time.Second; elapsed > bound {
 		t.Fatalf("the shell ran %s after the hang-up, want the first repeated hang-up within %s", elapsed, bound)
 	}
 }
 
-func TestTermKeeperLetsTheShellFinishItsExitTrap(t *testing.T) {
+func TestTermKeeperWaitsBeforeTheFirstRepeat(t *testing.T) {
 	t.Parallel()
-	done := filepath.Join(t.TempDir(), "done")
-	hangUpKeptScript(t, `trap 'sleep 1; echo done >"$1"' EXIT; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`, done)
-	if _, err := os.Stat(done); err != nil {
-		t.Fatalf("the exit trap did not finish: %v", err)
+	times := filepath.Join(t.TempDir(), "times")
+	started := hangUpKeptScript(t, `trap 'echo $EPOCHREALTIME >>"$1"; n=$((n+1)); if [ $n -ge 2 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`, times)
+	raw, err := os.ReadFile(times)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(raw))
+	if len(lines) < 2 {
+		t.Fatalf("hang-ups recorded: %q", lines)
+	}
+	second, err := strconv.ParseFloat(lines[1], 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < firstHangUpRepeat {
+		t.Fatalf("second hang-up %s after the hang-up, want no earlier than %s", got, firstHangUpRepeat)
 	}
 }
 
