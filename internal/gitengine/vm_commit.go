@@ -36,8 +36,28 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", err
 	}
-	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
 		return "", err
+	}
+	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	if err != nil {
+		return "", err
+	}
+	limit := min(bound, maxVMHistoryBytes)
+	// The tree of a HEAD the store already holds, such as one the VM
+	// published, is a have, so the VM sends only what the staged tree adds to
+	// it: for a tree it sends, pack-objects leaves out what a have tree
+	// reaches, not what a have commit's tree does.
+	haves := []string{meta.Base, e.lastSnapshotTree(run)}
+	if out, _, treeErr := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "--quiet", head+"^{tree}"); treeErr == nil {
+		haves = append(haves, strings.TrimSpace(out))
+	}
+	if err = e.fetchVMObjects(ctx, run, meta, store, []string{tree, head}, haves, limit); err != nil {
+		if limit < bound && errors.Is(err, errPackTooLarge) {
+			return "", fmt.Errorf("gitengine: session %s: %w: its changes are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, limit, err)
+		}
+		return "", e.refuseCommit(ctx, run, meta, repo, head, bound, err)
 	}
 	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
 		return "", fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
