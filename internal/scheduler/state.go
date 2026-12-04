@@ -411,19 +411,24 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		}
 		if to.Terminal() {
 			e.agentReport = agentstatus.Report{}
-			if len(e.pendingInputs) != 0 || len(e.sudo) != 0 || e.inputPublishPending {
-				// The terminal row is the durable invalidation: the sidecar
-				// drops the set. Memory keeps it for a relaunch that thaws the
-				// same frozen agent, which can still answer it.
-				e.inputPublishPending = false
-				s.publish(ctx, events.Event{
-					WorkspaceID: workspace,
-					RunID:       run,
-					ActorID:     actor,
-					Payload:     events.RunInputPayload{PendingInputs: []domain.RunInputRequest{}},
-				})
-			}
 		}
+	}
+	// The terminal row is the durable invalidation: the sidecar drops the
+	// set. Memory keeps it for a relaunch that thaws the same frozen agent,
+	// which can still answer it. Every end publishes the empty set, because
+	// after a restart this process cannot know what the last one showed.
+	if to.Terminal() && (!from.Terminal() || e != nil && (len(e.pendingInputs) != 0 || len(e.sudo) != 0 || e.inputPublishPending)) {
+		if e != nil {
+			e.inputPublishPending = false
+		}
+		publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		s.publish(publishCtx, events.Event{
+			WorkspaceID: workspace,
+			RunID:       run,
+			ActorID:     actor,
+			Payload:     events.RunInputPayload{PendingInputs: []domain.RunInputRequest{}},
+		})
+		cancel()
 	}
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,

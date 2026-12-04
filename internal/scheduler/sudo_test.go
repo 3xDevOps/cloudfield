@@ -23,6 +23,15 @@ type sudoRuntime struct {
 	setup atomic.Bool
 	mu    sync.Mutex
 	execs []runtime.AttachedExec
+	// pauseHook runs at the start of every Pause.
+	pauseHook func()
+}
+
+func (r *sudoRuntime) Pause(ctx context.Context, id runtime.ID) error {
+	if r.pauseHook != nil {
+		r.pauseHook()
+	}
+	return r.fakeRuntime.Pause(ctx, id)
 }
 
 func (r *sudoRuntime) SettingUp(runtime.ID) bool { return r.setup.Load() }
@@ -45,13 +54,22 @@ func (r *sudoRuntime) ran() []runtime.AttachedExec {
 
 func newSudoEnv(t *testing.T) (*testEnv, *sudoRuntime, *domain.Run) {
 	t.Helper()
+	e, rt := newSudoRuntimeEnv(t, nil)
+	run, _ := e.launchFake(t, "install jq")
+	return e, rt, run
+}
+
+func newSudoRuntimeEnv(t *testing.T, mutate func(*Config)) (*testEnv, *sudoRuntime) {
+	t.Helper()
 	var rt *sudoRuntime
 	e := newTestEnv(t, func(cfg *Config) {
 		rt = &sudoRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
 		cfg.Runtime = rt
+		if mutate != nil {
+			mutate(cfg)
+		}
 	})
-	run, _ := e.launchFake(t, "install jq")
-	return e, rt, run
+	return e, rt
 }
 
 type sudoOutcome struct {
@@ -243,7 +261,7 @@ func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
 	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeDenied ||
-		perr.Message != "session "+string(run.ID)+" is closed; relaunch it to answer its sudo request" {
+		perr.Message != "session "+string(run.ID)+" is closed, so its sudo request cannot be answered" {
 		t.Fatalf("decision on the closed session = %v, want it refused", err)
 	}
 	if len(rt.ran()) != 0 {
@@ -257,5 +275,198 @@ func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
 	}
 	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
 		t.Fatalf("Sudo after the relaunch = %+v, execs %+v", got, rt.ran())
+	}
+}
+
+// A decision sent while the close pauses the agent would take the request
+// the Relaunch shows.
+func TestASudoDecisionDuringTheCloseIsRefused(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoEnv(t)
+	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	pausing, release := make(chan struct{}), make(chan struct{})
+	rt.pauseHook = func() {
+		close(pausing)
+		<-release
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged) }()
+	<-pausing
+	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	close(release)
+	if got := refusal(t, err); got != "session "+string(run.ID)+" is closing, so its sudo request cannot be answered" {
+		t.Fatalf("decision during the close = %q", got)
+	}
+	if err = <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
+		t.Fatalf("Sudo after the relaunch = %+v, execs %+v", got, rt.ran())
+	}
+}
+
+func TestASudoDecisionDuringADeleteIsRefused(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoEnv(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	request, done := startSudo(t, e, ctx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	stopping, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	rt.stopHook = func() {
+		once.Do(func() { close(stopping) })
+		<-release
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.sched.DeleteRun(t.Context(), run.ID, e.member.ID) }()
+	<-stopping
+	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	close(release)
+	if got := refusal(t, err); got != "session "+string(run.ID)+" is being stopped, so its sudo request cannot be answered" {
+		t.Fatalf("decision during the delete = %q", got)
+	}
+	if err = <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.ran()) != 0 {
+		t.Fatalf("execs = %+v, want none in the deleted session", rt.ran())
+	}
+}
+
+// A headless session cannot be relaunched, so the refusal must not offer it.
+func TestAHeadlessCloseRefusesWithoutOfferingARelaunch(t *testing.T) {
+	t.Parallel()
+	e, rt := newSudoRuntimeEnv(t, nil)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "install jq", "fake", domain.LaunchHeadless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	request, done := startSudo(t, e, ctx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	stopping, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	rt.stopHook = func() {
+		once.Do(func() { close(stopping) })
+		<-release
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged) }()
+	<-stopping
+	err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	close(release)
+	if got := refusal(t, err); got != "session "+string(run.ID)+" is closed, so its sudo request cannot be answered" {
+		t.Fatalf("decision during the headless close = %q", got)
+	}
+	if err = <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("Relaunch of the headless session succeeded")
+	}
+}
+
+// After a restart the sudo request is gone from memory, but the last
+// run.input still shows it.
+func TestClosingARecoveredSessionClearsItsSudoRequestFromRunInput(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoEnv(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	_, done := startSudo(t, e, ctx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pty := newFakePTY()
+	pty.logDir = e.pty.logDir
+	next := e.newScheduler(t, rt, pty)
+	startScheduler(t, next)
+	select {
+	case <-next.RecoveryReady():
+	case <-time.After(waitTimeout):
+		t.Fatal("recovery did not finish")
+	}
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+	if err = next.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-sub.Events():
+		if p, ok := ev.Payload.(events.RunInputPayload); !ok || len(p.PendingInputs) != 0 {
+			t.Fatalf("the close published %+v, want no request", ev.Payload)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the close published no run.input")
+	}
+}
+
+// cancelOnClearBus ends the close's caller just before the empty run.input,
+// after the terminal row, and fails a publish on an ended context as the
+// event log's write does.
+type cancelOnClearBus struct {
+	events.Bus
+	cancel atomic.Pointer[context.CancelFunc]
+}
+
+func (b *cancelOnClearBus) Publish(ctx context.Context, ev events.Event) (events.Event, error) {
+	if p, ok := ev.Payload.(events.RunInputPayload); ok && len(p.PendingInputs) == 0 {
+		if cancel := b.cancel.Load(); cancel != nil {
+			(*cancel)()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return events.Event{}, err
+	}
+	return b.Bus.Publish(ctx, ev)
+}
+
+func TestACloseWhoseCallerLeavesStillClearsRunInput(t *testing.T) {
+	t.Parallel()
+	bus := &cancelOnClearBus{}
+	e, _ := newSudoRuntimeEnv(t, func(cfg *Config) {
+		bus.Bus = cfg.Bus
+		cfg.Bus = bus
+	})
+	run, _ := e.launchFake(t, "install jq")
+	sudoCtx, cancelSudo := context.WithCancel(t.Context())
+	_, done := startSudo(t, e, sudoCtx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancelSudo()
+		<-done
+	}()
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	bus.cancel.Store(&cancel)
+	_ = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged)
+	select {
+	case ev := <-sub.Events():
+		if p, ok := ev.Payload.(events.RunInputPayload); !ok || len(p.PendingInputs) != 0 {
+			t.Fatalf("the close published %+v, want no request", ev.Payload)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the close published no run.input")
 	}
 }
