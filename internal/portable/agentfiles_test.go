@@ -91,6 +91,8 @@ func TestAgentFileFrontmatter(t *testing.T) {
 		{"skills/deploy/SKILL.md", "---\nname: deploy\nhooks: {}\nallowed-tools: Bash\n---\n", "its frontmatter declares hooks, allowed-tools"},
 		{"skills/deploy/reference.md", "---\nhooks: {}\n---\n", ""},
 		{"skills/deploy/skill.md", "---\nhooks: {}\n---\n", "its frontmatter declares hooks"},
+		{"commands/\u023a" + strings.Repeat("a", 250) + ".md", "---\nhooks: {}\n---\n", "its frontmatter declares hooks"},
+		{"skills/deploy/\u017fkill.md", "---\nhooks: {}\n---\n", "its frontmatter declares hooks"},
 		{"commands/blank.md", "\n---\nReview the diff.\n", ""},
 		{"agents/blankfirst.md", "\n---\nhooks: {}\n---\n", ""},
 		{"agents/starter.md", "---\nname: starter\ninitialPrompt: /review\n---\n", "its frontmatter declares initialPrompt"},
