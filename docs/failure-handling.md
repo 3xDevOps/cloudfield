@@ -2240,8 +2240,10 @@ locks, and it is stopped after 60 seconds (`SIGTERM`, then `SIGKILL` 5 seconds
 later), so a file save, mirror refresh, evidence capture or removal, session
 cleanup or workspace deletion in any workspace waits at most about 65 seconds
 for one; packing 50,000 loose objects took 2 to 4 seconds on a loaded 8-CPU
-host. A launch in the compacting workspace waits for it before cloning. A
-compaction that is stopped or fails logs
+host. A compaction that finds a session cleanup under way holds the file-save
+lock while it waits for that cleanup, as the evidence prune does, so a long
+cleanup can make that wait longer. A launch in the compacting workspace waits
+for it before cloning. A compaction that is stopped or fails logs
 `gitengine: compaction failed; the next write into the repository retries it`.
 A member's push into an idle workspace while it is being compacted can fail
 with `unable to migrate objects to permanent storage`; pushing again works.

@@ -238,8 +238,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	gcLog, failGC, slowGC := filepath.Join(bin, "gc.log"), filepath.Join(bin, "fail"), filepath.Join(bin, "slow")
 	prepared := filepath.Join(bin, "prepared")
 	// The slow gc holds packed-refs.lock in a real git, as gc's pack-refs
-	// does, and its sleep holds stderr like a repack child would. The
-	// evidence capture's compaction runs gc --auto, which passes through.
+	// does, and its sleep holds stderr like a repack child would.
 	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = --prune=now ]; then\n" +
 		"\t\techo gc >> '" + gcLog + "'\n" +
 		"\t\t[ -e '" + failGC + "' ] && exit 1\n" +

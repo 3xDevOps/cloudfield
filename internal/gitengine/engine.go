@@ -580,8 +580,9 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // concurrent clone --local of that repository fails to link a file it
 // removes. git 2.43's receive-pack runs gc --auto itself unless
 // receive.autoGC is false. These come last so Config.GitConfig and the
-// caller's settings cannot turn them back on; compactRepo runs gc --auto
-// instead, under the workspace's lock.
+// caller's settings cannot turn them back on; compactRepo packs the
+// loose objects instead, on an idle repository under the evidence prune's
+// locks.
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),
