@@ -354,15 +354,22 @@ it keeps only the login in your home; update the server with cloudfield
 server update`, which a super admin runs.
 
 A new login starts with **Automatic** on, at once: Cloudfield may start or
-move your sessions onto it. A subscription login also starts with **Use for
-shares** on, with no interval in which it is yours alone: the sessions of
-teammates you share your account with can run on it
-([teams.md](teams.md#shares-and-several-logins)); to keep it out of reach,
-run the two commands the sign-in prints last as soon as it ends. A Console
-login starts with **Use for shares** off, because a teammate's session on it
-would be charged per use to your Console organisation; `cloudfield agent
-logins share <name> on` turns it on, and Cloudfield does not tell you when a
-teammate's session lands there. A server that does not list the
+move your sessions onto it. **Use for shares** decides whether the sessions
+of teammates you share your account with can run on it
+([teams.md](teams.md#shares-and-several-logins)). You choose it when you add
+the login: `agent.login.add` takes `shared`, true or false, and the server
+writes the login with that setting, with no interval in which it is shared
+against your choice. The server remembers the choice for your next add and
+returns it from `agent.login.list` as `share_new`, true until you first
+choose. An add without `shared`, such as `cloudfield agent login claude --as
+<name>`, follows the remembered choice, and the sign-in's last line says
+which it did. A server that does not list the `logins-share-choice` feature
+ignores `shared` and adds a subscription login on for shares. A Console
+login starts with **Use for shares** off whatever you chose, because a
+teammate's session on it would be charged per use to your Console
+organisation; your remembered choice stays as you made it. `cloudfield
+agent logins share <name> on` turns it on, and Cloudfield does not tell you
+when a teammate's session lands there. A server that does not list the
 `logins-per-use-unshared` feature adds it shared, and the sign-in's last line
 says which it did. A Console login added before this rule keeps
 the setting it has, on unless you turned it off: `cloudfield agent logins`
@@ -396,6 +403,12 @@ sessions are charged per use to it` before the `;` and whose last line reads:
 
 ```text
 Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share console on
+```
+
+When your remembered choice is off, a subscription login's last line reads:
+
+```text
+Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share work on
 ```
 
 A name has 1 to 32 lowercase letters, digits and `-`, starts with a letter or
@@ -438,6 +451,40 @@ gives the `--attach` command again. The server keeps a running sign-in and its
 outcome in memory: after a server restart, run `cloudfield agent logins` and,
 if the login is not listed, add it again.
 
+### Sign a login in again
+
+A launch on a signed-out added login is refused with the reason
+([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
+returns as the login's `problem`. **Sign in again** on the
+**Agents** page runs the same sign-in as **Add login** (`agent.login.add`
+with `replace` set to the login's id) and, when it succeeds, keeps the
+login's id, name, place in your order and both switches as they are when it
+ends, so a rename or switch you change meanwhile stays. The CLI has no such
+command: `cloudfield agent logins remove <name>`, then `cloudfield agent
+login claude --as <name>` adds it again as a new login, last in its place,
+with new switches, and is refused while a session holds it.
+
+The sign-in must be of the login's kind and, when the login recorded an email
+and organisation, of that account; otherwise nothing changes and it fails
+with `this sign-in is a console login and your login "work" was added as a
+subscription login, so it was not signed in again; add it as a new login`, or
+`this sign-in is <email> in organisation <name>, not <email> in organisation
+<name>, the account your login "work" holds, so it was not signed in again;
+add it as a new login`. A login that recorded no email or organisation takes
+any sign-in of its kind and is turned off for shares, as `cloudfield agent
+logins share <name> off` does; check the account `cloudfield agent logins`
+shows before turning it on. The check for an account you already have skips
+the login being signed in again.
+
+Cancelled, failed or timed out, it leaves the login's files as they were. A
+login removed while it ran is not added back: `login work was removed while
+you signed in; nothing was added`. A session running on the login, yours or
+a teammate's, keeps the old sign-in's files and runs on until it ends. A
+session started afterwards gets the new sign-in. A closed session reopened
+while it is still paused resumes with the old files; one restarted after it
+went to sleep mounts the new ones. Start a new session to be sure of the new
+sign-in.
+
 ### Manage logins
 
 `cloudfield agent logins` prints one row per login:
@@ -479,8 +526,8 @@ cloudfield agent logins remove personal         # asks first; --yes without a te
   Cloudfield does not sign the login out at Anthropic. Adding it again gives
   a new id, and the place and switches a new login gets.
 
-Automatic is on when the login is added, and Use for shares is too unless
-the login is billed per use:
+Automatic is on when the login is added, and Use for shares is as you chose
+([Add a login](#add-a-login)):
 
 | Off | Does | Does not |
 | --- | --- | --- |

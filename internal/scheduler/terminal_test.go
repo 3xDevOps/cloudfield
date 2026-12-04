@@ -508,8 +508,7 @@ func TestRecoverTerminalWithoutRowFindFailureFailsClosed(t *testing.T) {
 	}
 
 	findErr := errors.New("test: daemon creation-key lookup unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &failingTerminalFindRuntime{Runtime: e.rt, findErr: findErr}
+	s2 := e.newScheduler(t, &failingTerminalFindRuntime{Runtime: e.rt, findErr: findErr}, newFakePTY())
 	if err := s2.recoverTerminals(t.Context()); err == nil || !errors.Is(err, findErr) {
 		t.Fatalf("recoverTerminals error = %v, want creation-key lookup failure", err)
 	}
@@ -766,9 +765,11 @@ func TestEnsureTerminalTabLimit(t *testing.T) {
 
 func TestSuperviseTerminalRetriesTransportErrorUntilExit(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	rt := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = rt
+	var rt *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		rt = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = rt
+	})
 	terminal, err := e.sched.EnsureTerminal(t.Context(), e.member.ID)
 	if err != nil {
 		t.Fatalf("EnsureTerminal: %v", err)
@@ -827,9 +828,12 @@ func TestExitedTerminalCleanupRetainsStateForRetry(t *testing.T) {
 	// The retry's adoption probe goes through a scripted Wait that a helper
 	// goroutine answers. A probe deadline it can miss under load reads the
 	// stopped container as running.
-	e := newTestEnv(t, func(cfg *Config) { cfg.ExitProbeTimeout = waitTimeout })
-	waitRuntime := newScriptedWaitRuntime(e.rt)
-	e.sched.cfg.Runtime = waitRuntime
+	var waitRuntime *scriptedWaitRuntime
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.ExitProbeTimeout = waitTimeout
+		waitRuntime = newScriptedWaitRuntime(cfg.Runtime.(*fakeRuntime))
+		cfg.Runtime = waitRuntime
+	})
 	failingStore := &failingPutTerminalStore{
 		Store:     e.db,
 		deleteErr: errors.New("test: terminal row delete unavailable"),

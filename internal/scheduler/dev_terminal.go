@@ -602,7 +602,16 @@ func (s *Scheduler) RecoverDevelopmentTerminals(ctx context.Context, run domain.
 	lock := s.lockForShell(run)
 	lock.Lock()
 	defer lock.Unlock()
-	_, err := s.loadRunTerminalsLocked(ctx, run)
+	set, err := s.loadRunTerminalsLocked(ctx, run)
+	taken := 0
+	if set != nil {
+		for _, terminal := range set.Terminals {
+			if terminal.Exec != nil {
+				taken++
+			}
+		}
+	}
+	runtime.Part(ctx, "terminals", "terminals", taken)
 	return err
 }
 

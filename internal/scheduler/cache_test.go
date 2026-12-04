@@ -52,8 +52,7 @@ func requireCacheExists(t *testing.T, path string, want bool) {
 }
 
 func TestCachePressureSeparatesRunAndPermanentTerminalPools(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)} })
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +134,7 @@ func TestCacheTerminalCreateGapDoesNotBlockSweepOrLoseData(t *testing.T) {
 }
 
 func TestProtectedCacheTrimsOldestGoBuildEntriesToMemberCap(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)} })
 	run, _ := e.launchFake(t, "go builder")
 	member := run.HomeMember()
 	if _, err := e.sched.EnsureTerminal(t.Context(), member); err != nil {
@@ -369,8 +367,9 @@ func (r slowWaitRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitS
 }
 
 func TestSlowRuntimeDoesNotKeepAStoppedTerminalsCache(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = slowWaitRuntime{&cacheImageRuntime{fakeRuntime: e.rt}}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Runtime = slowWaitRuntime{&cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}}
+	})
 	if _, err := e.sched.EnsureTerminal(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -394,9 +393,11 @@ func TestLegacyCacheExplicitChoicesSurviveInactiveSweep(t *testing.T) {
 	for _, source := range []string{"image", "idle workspace edit", "idle workspace secret", "profile plan"} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
-			rt := &cacheImageRuntime{fakeRuntime: e.rt, user: "1000:1000"}
-			e.sched.cfg.Runtime = rt
+			var rt *cacheImageRuntime
+			e := newTestEnv(t, func(cfg *Config) {
+				rt = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), user: "1000:1000"}
+				cfg.Runtime = rt
+			})
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -461,16 +462,18 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 	for _, failure := range []string{"store", "image", "unsupported inspection"} {
 		t.Run(failure, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
-			rt := &cacheImageRuntime{fakeRuntime: e.rt}
-			e.sched.cfg.Runtime = rt
+			var rt *cacheImageRuntime
+			e := newTestEnv(t, func(cfg *Config) {
+				if failure != "unsupported inspection" {
+					rt = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
+					cfg.Runtime = rt
+				}
+			})
 			switch failure {
 			case "store":
 				e.sched.cfg.Store = cacheConfigReadFailure{e.db}
 			case "image":
 				rt.err = errors.New("image unavailable")
-			case "unsupported inspection":
-				e.sched.cfg.Runtime = e.rt
 			}
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
@@ -492,8 +495,14 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 			if readErr != nil || !strings.Contains(failed.CleanupError, unrelated) {
 				t.Fatalf("configuration failure erased another cleanup error: %+v, %v", failed, readErr)
 			}
+			if rt == nil {
+				if err = e.sched.Close(); err != nil {
+					t.Fatal(err)
+				}
+				rt = &cacheImageRuntime{fakeRuntime: e.rt}
+				e.sched = e.newScheduler(t, rt, newFakePTY())
+			}
 			e.sched.cfg.Store = e.db
-			e.sched.cfg.Runtime = rt
 			rt.err = nil
 			e.sched.sweepCaches(t.Context(), true)
 			requireCacheExists(t, legacy, false)
@@ -510,12 +519,13 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 }
 
 func TestCacheDefaultsPreserveImageSettingsWithExplicitPlanPrecedence(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt, env: map[string]string{
-		"npm_config_cache": "/image/npm", "PIP_CACHE_DIR": "", "GOCACHE": "/image/go",
-		"YARN_CACHE_FOLDER": "/image/yarn",
-		"SECRET_TOKEN":      "never-copy", "HOME": "/image/home",
-	}}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), env: map[string]string{
+			"npm_config_cache": "/image/npm", "PIP_CACHE_DIR": "", "GOCACHE": "/image/go",
+			"YARN_CACHE_FOLDER": "/image/yarn",
+			"SECRET_TOKEN":      "never-copy", "HOME": "/image/home",
+		}}
+	})
 	e.ws.Environment.Variables["GOCACHE"] = "/workspace/go"
 	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), nil, e.ws, e.member,
 		harness.Profile{Env: map[string]string{"UV_CACHE_DIR": "/profile/uv"}}, EnvironmentPurposeRun)
@@ -677,8 +687,9 @@ func TestLegacyCacheExplicitPathBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newTestEnv(t, nil)
-			e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt, env: map[string]string{"UV_CACHE_DIR": tc.value}}
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), env: map[string]string{"UV_CACHE_DIR": tc.value}}
+			})
 			home, err := e.sched.cfg.Homes.Path(e.member.ID)
 			if err != nil {
 				t.Fatal(err)

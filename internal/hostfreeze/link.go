@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
+	"os"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -16,14 +19,19 @@ const (
 	OpState  = "state"
 )
 
-// keepTrying is how long the timer's freeze-group retries a freeze it
-// could not confirm, the VMs fenced meanwhile.
+// keepTrying is how long the freeze service's freeze-group retries a
+// freeze it could not confirm, the VMs fenced meanwhile.
 const keepTrying = 10 * time.Minute
 
-// TimerFreeze is the freeze the timer runs when the agent stopped pushing
-// it back: the agent is dead or the link is down.
-func (f *Freezer) TimerFreeze(ctx context.Context) error {
-	return f.Freeze(ctx, "timer", true, keepTrying)
+// feedInterval is how often FeedWhileFrozen reads the group, well inside the
+// unit's 30 s watchdog.
+const feedInterval = 2 * time.Second
+
+// StoppedFreeze is the freeze the freeze service runs once the agent
+// stopped: it exited, or systemd killed it because nothing fed its
+// watchdog, as when the link is down.
+func (f *Freezer) StoppedFreeze(ctx context.Context) error {
+	return f.Freeze(ctx, "stopped", true, keepTrying)
 }
 
 // SleepFreeze is the freeze the sleep hook runs before the machine
@@ -36,7 +44,8 @@ func (f *Freezer) SleepFreeze(ctx context.Context) error {
 // Start freezes the group as `host serve` starts: only the primary's thaw
 // on a link lets the VMs run. A freeze it cannot confirm leaves the VMs
 // fenced, which is enough to link. No operation of this agent runs yet,
-// so it does not wait for the lock: only a timer's freeze can hold it.
+// so it does not wait for the lock: only the freeze service's freeze can
+// hold it.
 func (f *Freezer) Start(ctx context.Context) error {
 	err := f.Freeze(ctx, "agent-start", false, 0)
 	if err != nil && f.fenced(ctx) {
@@ -45,12 +54,12 @@ func (f *Freezer) Start(ctx context.Context) error {
 	return err
 }
 
-// Up arms the freeze timer as a link comes up. An error ends the link.
+// Up feeds the watchdog as a link comes up. An error ends the link.
 func (f *Freezer) Up() error {
 	f.mu.Lock()
 	f.linked, f.thawed = false, false
 	f.mu.Unlock()
-	if err := f.arm(); err != nil {
+	if err := f.feed(); err != nil {
 		return err
 	}
 	f.mu.Lock()
@@ -71,13 +80,13 @@ func (f *Freezer) Link() uint64 {
 	return f.link
 }
 
-// Answered pushes the freeze timer back after an answered heartbeat. A
-// failed push froze the group, and its error ends the link: no heartbeat
-// goes out until a push works again. A group frozen or fenced after the
-// primary's thaw on this link (the sleep hook ran) ends the link too, so
-// the primary's next link-up thaws it.
+// Answered feeds the watchdog after an answered heartbeat. A failed feed
+// froze the group, and its error ends the link: no heartbeat goes out
+// until a feed works again. A group frozen or fenced after the primary's
+// thaw on this link (the sleep hook ran) ends the link too, so the
+// primary's next link-up thaws it.
 func (f *Freezer) Answered() error {
-	if err := f.arm(); err != nil {
+	if err := f.feed(); err != nil {
 		f.Down()
 		return err
 	}
@@ -103,23 +112,59 @@ func (f *Freezer) Down() {
 	f.mu.Unlock()
 }
 
-func (f *Freezer) arm() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err := f.command(ctx, "", "systemctl", "restart", serversetup.HostFreezeTimer)
+// FeedWhileFrozen feeds the watchdog while the group reads frozen or does
+// not exist and no engine operation runs, until ctx ends: with no VM
+// running there is nothing to stop, so a host whose link is down is not
+// killed over and over. An operation may be creating the group's first VM,
+// so it is fed only by answered heartbeats then, as a running group is.
+func (f *Freezer) FeedWhileFrozen(ctx context.Context) {
+	for sleep(ctx, f.feedEvery) {
+		if _, err := os.Stat(f.group); !errors.Is(err, fs.ErrNotExist) && !f.frozen() {
+			continue
+		}
+		unlock, ok := f.tryExclusive()
+		if !ok {
+			continue
+		}
+		unlock()
+		if err := f.notify("WATCHDOG=1"); err != nil {
+			f.log(map[string]any{"event": "watchdog-failed", "error": err.Error()})
+		}
+	}
+}
+
+func (f *Freezer) feed() error {
+	err := f.notify("WATCHDOG=1")
 	if err == nil {
 		return nil
 	}
-	f.log(map[string]any{"event": "timer-failed", "error": err.Error()})
+	f.log(map[string]any{"event": "watchdog-failed", "error": err.Error()})
 	// The freeze waits for operations with no deadline of the link's, so
 	// it runs on its own; the error ends the link now.
 	if f.faulting.CompareAndSwap(false, true) {
 		go func() {
 			defer f.faulting.Store(false)
-			_ = f.Freeze(context.Background(), "timer-fault", true, 0)
+			_ = f.Freeze(context.Background(), "watchdog-fault", true, 0)
 		}()
 	}
-	return fmt.Errorf("push the freeze timer back: %w", err)
+	return fmt.Errorf("feed %s.service's watchdog: %w", serversetup.HostServiceName, err)
+}
+
+// sdNotify sends state to systemd on the socket it gave this process.
+func sdNotify(state string) error {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	if addr == "" {
+		return errors.New("NOTIFY_SOCKET is not set: systemd did not start this process with a watchdog")
+	}
+	if addr[0] == '@' {
+		addr = "\x00" + addr[1:]
+	}
+	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: addr, Net: "unixgram"})
+	if err != nil {
+		return err
+	}
+	_, err = conn.Write([]byte(state))
+	return errors.Join(err, conn.Close())
 }
 
 // Group runs the primary's freeze, thaw or state of the group, sent on
