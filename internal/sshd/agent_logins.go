@@ -54,9 +54,10 @@ type LoginSignIns interface {
 	// ReconcileLogins moves the login directories a merge gave another
 	// member to them and removes those with no row.
 	ReconcileLogins(ctx context.Context, member domain.MemberID) error
-	// LoginInUse lists the sessions on a login, moving to it, or queued to
-	// start on it, each with the member who owns it; spares are not listed.
-	LoginInUse(ctx context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error)
+	// LoginInUse lists agent's sessions on a login, moving to it, or queued
+	// to start on it, each with the member who owns it; spares are not
+	// listed.
+	LoginInUse(ctx context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error)
 	// RevokeLogin moves teammates' running sessions off a login its owner
 	// turned off for shares.
 	RevokeLogin(login domain.Account)
@@ -284,7 +285,7 @@ func (s *Server) agentLoginCheck(ctx context.Context, member domain.MemberID, ra
 		return nil, perr
 	}
 	s.authorizationMu.Lock()
-	inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member})
+	inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member}, p.Agent)
 	s.authorizationMu.Unlock()
 	if err != nil {
 		return nil, rpcError(err)
@@ -392,7 +393,7 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 		return nil, perr
 	}
 	if signIns := s.cfg.LoginSignIns; signIns != nil {
-		inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member, Login: login.ID})
+		inUse, err := signIns.LoginInUse(ctx, domain.Account{Member: member, Login: login.ID}, p.Agent)
 		if err != nil {
 			return nil, rpcError(err)
 		}

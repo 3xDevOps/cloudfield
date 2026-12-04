@@ -275,8 +275,10 @@ type fakeLoginSignIns struct {
 	reconcileErr error
 	// addedRefused is what AddedLoginsRefusal answers.
 	addedRefused string
-	// asked records the logins LoginInUse was asked about.
-	asked []domain.Account
+	// asked records the logins LoginInUse was asked about, and agents the
+	// agent each was for.
+	asked  []domain.Account
+	agents []string
 	// steps records the logins' lock taken and released, and each volume
 	// removed.
 	steps []string
@@ -293,8 +295,9 @@ func (f *fakeLoginSignIns) LockLogins(member domain.MemberID) func() {
 	return func() { f.steps = append(f.steps, "unlock") }
 }
 
-func (f *fakeLoginSignIns) LoginInUse(_ context.Context, account domain.Account) (map[domain.RunID]domain.MemberID, error) {
+func (f *fakeLoginSignIns) LoginInUse(_ context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error) {
 	f.asked = append(f.asked, account)
+	f.agents = append(f.agents, agent)
 	return f.inUse, nil
 }
 
@@ -349,8 +352,8 @@ func TestCheckingTheDefaultLoginNamesTheSessionsOnIt(t *testing.T) {
 	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
 		t.Fatalf("check with sessions on the default login: %v; want %q", perr, want)
 	}
-	if len(seam.asked) != 1 || seam.asked[0] != (domain.Account{Member: e.member.ID}) {
-		t.Fatalf("LoginInUse was asked about %v; want only %s's default login", seam.asked, e.member.ID)
+	if len(seam.asked) != 1 || seam.asked[0] != (domain.Account{Member: e.member.ID}) || seam.agents[0] != "claude" {
+		t.Fatalf("LoginInUse was asked about %v for %v; want only %s's default login for claude", seam.asked, seam.agents, e.member.ID)
 	}
 	seam.inUse = map[domain.RunID]domain.MemberID{"run-teammate000": bo.ID}
 	if _, perr = e.call(t, e.member.ID, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"}); perr == nil || strings.Contains(perr.Message, "run-teammate000") || !strings.HasPrefix(perr.Message, "your default login is in use by 1 of your teammates' sessions") {

@@ -398,8 +398,8 @@ a Claude subscription to an Anthropic Console account. The CLI is
 
 The sign-in rewrites the login files in your home that every session on the
 default login reads. So before anything runs, the dialog and the CLI ask the
-server with `agent.login.check`, which refuses while sessions use the default
-login, in the words a login removal uses: your own sessions by id, your
+server with `agent.login.check`, which refuses while Claude Code sessions use
+the default login, in the words a login removal uses: your own sessions by id, your
 teammates' counted. The dialog shows the refusal with **Retry**; the CLI
 stops with it:
 
@@ -408,7 +408,8 @@ cloudfield: rpc error -32003: your default login is in use by your sessions run-
 ```
 
 A spare session, made ahead of a launch and hidden from everyone, does not
-count. The check runs before the sign-in, and again on **Start again**; a
+count, nor does another agent's session on your account: it reads other
+files. The check runs before the sign-in, and again on **Start again**; a
 session started while the sign-in runs is not refused. The CLI checks only a default login that is
 signed in with no problem, and the dialog only from **Switch account**: the
 other entries (**Sign in again** on a signed-out login, a session's Chat, the

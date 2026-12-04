@@ -21,9 +21,9 @@ const (
 	MethodAgentLoginCancel = "agent.login.cancel"
 	// MethodAgentLoginCheck asks whether the caller may sign their default
 	// login in again now, before a client types its sign-in into their
-	// Environment terminal. While sessions use the default login it refuses
-	// with CodeConflict, naming the caller's own sessions and counting
-	// their teammates'. It takes AgentLoginParams without a login id.
+	// Environment terminal. While sessions of that agent use the default
+	// login it refuses with CodeConflict, naming the caller's own sessions
+	// and counting their teammates'. It takes AgentLoginParams without a login id.
 	MethodAgentLoginCheck     = "agent.login.check"
 	MethodAgentLoginRename    = "agent.login.rename"
 	MethodAgentLoginRemove    = "agent.login.remove"

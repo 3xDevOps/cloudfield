@@ -127,7 +127,7 @@ func (s *Scheduler) dropKept(ctx context.Context, member domain.MemberID, agent 
 	if err != nil || (!kept && !superseded) {
 		return err
 	}
-	inUse, err := s.LoginInUse(ctx, domain.Account{Member: member, Login: id})
+	inUse, err := s.LoginInUse(ctx, domain.Account{Member: member, Login: id}, agent)
 	if err != nil || len(inUse) > 0 {
 		return err
 	}
