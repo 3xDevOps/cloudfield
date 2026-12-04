@@ -1904,8 +1904,8 @@ What applies to both steps:
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
   for a running one, with one exception: a session asleep on disk whose
-  checkouts held nothing uncommitted when it was saved ends as it lies,
-  and its VM is not restored.
+  checkouts the save recorded as holding nothing uncommitted ends as it
+  lies, and its VM is not restored.
 - To know that, a save the idle sweep makes compares, for each checkout,
   the last diff snapshot, which it takes as it lets go of the diff watch,
   with the commit the session branch is published at. Only when they are
