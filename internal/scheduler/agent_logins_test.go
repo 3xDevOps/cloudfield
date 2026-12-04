@@ -366,16 +366,22 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 	}
 }
 
-// A server that runs sessions as VMs says no added login can start one,
-// and refuses a sign-in, new or again, with those words before it reserves
-// one or makes a login's directory; Docker sessions say nothing.
-func TestSessionVMsRefuseASignInBeforeReservingIt(t *testing.T) {
+// A server that runs sessions as VMs adds logins as Docker does, but says
+// Sign in again cannot run, and refuses it with those words before it
+// reserves a sign-in or makes a login's directory; Docker says nothing.
+func TestSessionVMsRefuseSignInAgainBeforeReservingIt(t *testing.T) {
 	e := newSignInEnv(t)
 	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
 		t.Fatalf("refusal on Docker sessions = %q; want none", refusal)
 	}
+	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
+		t.Fatalf("Sign in again refusal on Docker sessions = %q; want none", refusal)
+	}
 	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
 		t.Fatalf("refusal of an added Codex login = %q; want %q", refusal, ErrNoAddedLogins)
+	}
+	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
+		t.Fatalf("Sign in again refusal of a Codex login = %q; want the added logins' %q", refusal, ErrNoAddedLogins)
 	}
 	work := e.addWork(t, false)
 	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
@@ -383,14 +389,14 @@ func TestSessionVMsRefuseASignInBeforeReservingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
-	want := "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one"
-	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
-		t.Fatalf("refusal on session VMs = %q; want %q", refusal, want)
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
+		t.Fatalf("refusal of added logins on session VMs = %q; want none", refusal)
 	}
-	if _, err = e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "team", true, nil); !errors.Is(err, ErrVMAddedLogins) || err.Error() != want {
-		t.Fatalf("a sign-in on session VMs: %v; want %q", err, want)
+	want := "sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again"
+	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
+		t.Fatalf("Sign in again refusal on session VMs = %q; want %q", refusal, want)
 	}
-	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, nil); !errors.Is(err, ErrVMAddedLogins) {
+	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, nil); !errors.Is(err, ErrReplaceOnVMs) || err.Error() != "scheduler: "+want {
 		t.Fatalf("a sign-in again on session VMs: %v; want %q", err, want)
 	}
 	if running := e.sched.RunningLoginSignIn(e.member.ID, "claude"); running != nil {

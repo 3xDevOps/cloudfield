@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -899,5 +900,25 @@ func TestCreateNamesContainersCloudfieldRun(t *testing.T) {
 	defer api.mu.Unlock()
 	if want := []string{"cloudfield-run-terminal-m"}; !slices.Equal(api.names, want) {
 		t.Errorf("container names = %v, want %v", api.names, want)
+	}
+}
+
+func TestSignalSendsTheSignalNumberToTheContainer(t *testing.T) {
+	var got string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.Path[strings.Index(r.URL.Path, "/containers/"):] + "?" + r.URL.RawQuery
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+	cli, err := client.New(client.WithHost("tcp://"+api.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	if err := (&Docker{cli: cli}).Signal(t.Context(), "c1", syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if want := "POST /containers/c1/kill?signal=10"; got != want {
+		t.Fatalf("request %q, want %q", got, want)
 	}
 }

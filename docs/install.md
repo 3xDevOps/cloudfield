@@ -691,6 +691,18 @@ nothing starts until you send it. Back walks the dashboard's history, returns
 to its home from a page a share or notification opened, and leaves the app
 only from home.
 
+The app is moving from package `io.aether.android` to `ai.cloudfield.android`.
+Android treats them as two apps, so the old one cannot update into the new one.
+The old app, built from the same source, shows a **Cloudfield moved to a new
+app** banner at the bottom, hidden while the keyboard is open, with
+**Download the new app**, which opens
+`cloudfield-android.apk` from the release the old app is running. Install it
+and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
+which may need approval; in **Tailscale** mode type the server's MagicDNS name
+again. Once it is installed the banner
+offers **Remove this app**, which opens the old app's App info. The old app
+keeps checking for updates against its own `aether-android.apk`.
+
 To get notifications on the phone, install a UnifiedPush distributor such as
 ntfy, then turn on **Notify this device when a session needs me** in the
 dashboard's Settings ([networking.md](networking.md#in-the-android-app)).
@@ -1552,9 +1564,11 @@ pointer mark is in `update.json` beside `config.json`.
 ### What an update does not change
 
 - `/etc/aether/`, and a browser image pinned with `browser-image`. Without a
-  pin, a server with `session-runtime vm` removes from its own image store the
-  `aether-browser` tags of earlier releases that it no longer uses; tags in
-  Docker stay until you run `docker rmi <tag>`.
+  pin, a server removes the `aether-browser` tags of earlier releases that it
+  no longer uses: from Docker those it created a browser companion from
+  since its upgrade to a version that lists browser tags, and
+  with `session-runtime vm` also those in its own image store
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
   `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
