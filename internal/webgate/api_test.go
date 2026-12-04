@@ -1249,14 +1249,33 @@ func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	server := importTestServer(t, backend, time.Second, time.Minute)
+	server := importTestUnstarted(t, backend, time.Second, time.Minute)
+	// net/http moves a connection to idle or closed only after its handler,
+	// and so the slot release, has returned.
+	done := make(chan struct{}, 16)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateIdle || state == http.StateClosed {
+			done <- struct{}{}
+		}
+	}
+	server.Start()
+	served := func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the server did not finish the request")
+		}
+	}
 	for range 3 {
 		if status := importTestPost(t, server, "config.import", "{"); status != http.StatusBadRequest {
 			t.Fatalf("malformed import = %d", status)
 		}
+		served()
 		if status := importTestPost(t, server, "config.import", `{"fail":true}`); status != http.StatusForbidden {
 			t.Fatalf("backend-denied import = %d", status)
 		}
+		served()
 	}
 	for range 2 {
 		conn, reader := importTestConn(t, server)
@@ -1265,17 +1284,10 @@ func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
 		}
 		importTestResponse(t, reader, http.StatusContinue)
 		_ = conn.Close()
+		served()
 	}
-	until := time.Now().Add(3 * time.Second)
-	for {
-		status := importTestPost(t, server, "config.import", "{}")
-		if status == http.StatusOK {
-			break
-		}
-		if status != http.StatusServiceUnavailable || time.Now().After(until) {
-			t.Fatalf("import after disconnect = %d", status)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if status := importTestPost(t, server, "config.import", "{}"); status != http.StatusOK {
+		t.Fatalf("import after disconnect = %d", status)
 	}
 }
 
