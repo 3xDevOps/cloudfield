@@ -198,6 +198,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		plan.Mounts = append(plan.Mounts, homeMount)
+		var install []runtime.Mount
 		if isolated && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
 			logins, loginErr := ownLoginFiles(s.cfg.Homes, member.ID, profile, homePath, home)
 			if loginErr != nil {
@@ -245,7 +246,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 					env[ac.Env] = path.Join(home, ac.Dir)
 				}
 			}
-			install, err := s.installMounts(member.ID, run.AccountMemberID, profile, home)
+			install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
 			if err != nil {
 				return nil, err
 			}
@@ -274,7 +275,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, stateErr
 			}
 			plan.Mounts = append(plan.Mounts, state...)
-			plan.Programs = vmPrograms(homePath, home, profile, run.ACP)
+			plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
 		}
 		if s.ompFront != nil && purpose != EnvironmentPurposeLogin {
 			broker, brokerErr := s.ompBrokerMount(member.ID, run, profile, home, env)
