@@ -247,7 +247,10 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 }
 
 func startHostService(w io.Writer, dataDir string) error {
-	if err := serversetup.InstallHostUnit(serversetup.HostUnitPath, dataDir); err != nil {
+	if err := stopRetiredFreezeTimer(context.Background()); err != nil {
+		return err
+	}
+	if _, err := serversetup.InstallHostUnits(dataDir); err != nil {
 		return err
 	}
 	// restart, not enable --now: a running host serve read the old link.json.

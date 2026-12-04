@@ -1,7 +1,9 @@
 package serversetup
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,50 +16,49 @@ const HostServiceName = "aether-host"
 // HostUnitPath is where the host's unit belongs.
 const HostUnitPath = "/etc/systemd/system/" + HostServiceName + ".service"
 
-// HostFreezeTimer elapses when `host serve` stopped pushing it back at
-// each heartbeat answer, and starts HostFreezeService, which freezes the
-// host's session VMs.
-const (
-	HostFreezeTimer   = "aether-host-freeze.timer"
-	HostFreezeService = "aether-host-freeze.service"
-)
+// HostFreezeService freezes the host's session VMs. The host's unit starts
+// it whenever `host serve` stops, and systemd stops `host serve` when its
+// watchdog was not fed for 30 s.
+const HostFreezeService = "aether-host-freeze.service"
+
+// RetiredHostFreezeTimer is the freeze timer of earlier releases: a
+// daemon-reload or daemon-reexec restarts its 30 s count, so a host loses
+// it as `host serve` starts.
+const RetiredHostFreezeTimer = "aether-host-freeze.timer"
 
 // hostSleepHook freezes the host's session VMs before the machine sleeps:
-// the timer counts monotonic time, which a suspend stops.
+// the watchdog counts monotonic time, which a suspend stops.
 const hostSleepHook = "/usr/lib/systemd/system-sleep/aether-host"
 
 // HostUnit returns the host's unit for dataDir. A host runs no container,
-// so the unit does not require Docker.
+// so the unit does not require Docker. The watchdog keeps its count across
+// a daemon-reload and a daemon-reexec. SIGKILL ends the process at once:
+// the freeze runs only once it has ended, and a process that does not end
+// on systemd's default SIGABRT holds it until the stop timeout.
+// ExecStopPost freezes after a clean stop too; its systemctl fails while
+// systemd re-executes, which fails the unit, and OnFailure, which needs no
+// connection to systemd, freezes then.
 func HostUnit(dataDir string) string {
 	return `[Unit]
 Description=Cloudfield host: this machine's link to its Cloudfield server
 Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/machines.md
 Wants=network-online.target
 After=network-online.target
+OnFailure=` + HostFreezeService + `
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/aether-server host serve --data-dir ` + dataDir + `
 Restart=always
 RestartSec=5s
+WatchdogSec=30s
+WatchdogSignal=SIGKILL
+ExecStopPost=/usr/bin/systemctl start --no-block ` + HostFreezeService + `
 
 [Install]
 WantedBy=multi-user.target
 `
 }
-
-// The timer is restarted at every heartbeat answer, every 2 s: systemd's
-// default start limit, 5 starts in 10 s, would fail it and nothing would
-// freeze.
-const hostFreezeTimer = `[Unit]
-Description=Cloudfield host: freeze the session VMs when host serve stops answering
-Documentation=https://github.com/3xDevOps/cloudfield/blob/main/docs/machines.md
-StartLimitIntervalSec=0
-
-[Timer]
-OnActiveSec=30s
-AccuracySec=50ms
-`
 
 func hostFreezeService(dataDir string) string {
 	return `[Unit]
@@ -79,27 +80,17 @@ exec /usr/local/bin/aether-server host freeze-group --data-dir '` + dataDir + `'
 `
 }
 
-// InstallHostUnit writes the host's unit for dataDir at path, with the
-// freeze units beside it and the sleep hook. dataDir must be absolute and
-// hold nothing systemd would read as more than a path.
-func InstallHostUnit(path, dataDir string) error {
-	if err := checkHostDataDir(dataDir); err != nil {
-		return err
-	}
-	if _, err := installFreezeUnits(filepath.Dir(path), hostSleepHook, dataDir); err != nil {
-		return err
-	}
-	return writeUnitFile(path, HostUnit(dataDir), 0o644)
-}
-
-// InstallHostFreezeUnits writes the freeze timer, its service and the
-// sleep hook where they differ, as `host serve` starts: a host joined
-// before they existed has none. It says whether it changed a file.
-func InstallHostFreezeUnits(dataDir string) (bool, error) {
+// InstallHostUnits writes the host's unit for dataDir, the freeze service
+// and the sleep hook where they differ, and removes the retired freeze
+// timer's file, as `host join` and `host serve` start: a host joined by an
+// earlier release has older units. It says whether it changed a file.
+// dataDir must be absolute and hold nothing systemd would read as more
+// than a path.
+func InstallHostUnits(dataDir string) (bool, error) {
 	if err := checkHostDataDir(dataDir); err != nil {
 		return false, err
 	}
-	return installFreezeUnits(filepath.Dir(HostUnitPath), hostSleepHook, dataDir)
+	return installHostUnits(filepath.Dir(HostUnitPath), hostSleepHook, dataDir)
 }
 
 func checkHostDataDir(dataDir string) error {
@@ -109,13 +100,13 @@ func checkHostDataDir(dataDir string) error {
 	return nil
 }
 
-func installFreezeUnits(unitDir, hook, dataDir string) (bool, error) {
+func installHostUnits(unitDir, hook, dataDir string) (bool, error) {
 	changed := false
 	for _, f := range []struct {
 		path, body string
 		mode       os.FileMode
 	}{
-		{filepath.Join(unitDir, HostFreezeTimer), hostFreezeTimer, 0o644},
+		{filepath.Join(unitDir, HostServiceName+".service"), HostUnit(dataDir), 0o644},
 		{filepath.Join(unitDir, HostFreezeService), hostFreezeService(dataDir), 0o644},
 		{hook, hostSleepHookScript(dataDir), 0o755},
 	} {
@@ -126,6 +117,12 @@ func installFreezeUnits(unitDir, hook, dataDir string) (bool, error) {
 			return changed, err
 		}
 		changed = true
+	}
+	switch err := os.Remove(filepath.Join(unitDir, RetiredHostFreezeTimer)); {
+	case err == nil:
+		changed = true
+	case !errors.Is(err, fs.ErrNotExist):
+		return changed, fmt.Errorf("serversetup: %w", err)
 	}
 	return changed, nil
 }

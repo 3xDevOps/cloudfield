@@ -16,14 +16,34 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// fakeHost stands in for systemctl and nft: it records each command and
-// keeps the fence as nft would.
+// fakeHost stands in for nft and systemd's notify socket: it records each
+// command and watchdog feed and keeps the fence as nft would.
 type fakeHost struct {
-	mu                 sync.Mutex
-	calls              []string
-	fenced             bool
-	timerErr, fenceErr error
-	deleteErr          error
+	mu                  sync.Mutex
+	calls               []string
+	fenced              bool
+	feeds               int
+	notifyErr, fenceErr error
+	deleteErr           error
+}
+
+func (h *fakeHost) notify(state string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if state != "WATCHDOG=1" {
+		return errors.New("not a watchdog feed: " + state)
+	}
+	if h.notifyErr != nil {
+		return h.notifyErr
+	}
+	h.feeds++
+	return nil
+}
+
+func (h *fakeHost) fed() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.feeds
 }
 
 func (h *fakeHost) command(_ context.Context, stdin string, name string, args ...string) error {
@@ -31,8 +51,8 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 	defer h.mu.Unlock()
 	call := strings.Join(append([]string{name}, args...), " ")
 	h.calls = append(h.calls, call)
-	switch {
-	case call == "nft -f -":
+	switch call {
+	case "nft -f -":
 		if h.fenceErr != nil {
 			return h.fenceErr
 		}
@@ -40,11 +60,11 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 			return errors.New("not the fence")
 		}
 		h.fenced = true
-	case call == "nft list table inet "+fenceTable:
+	case "nft list table inet " + fenceTable:
 		if !h.fenced {
 			return errors.New("no such table")
 		}
-	case call == "nft delete table inet "+fenceTable:
+	case "nft delete table inet " + fenceTable:
 		if h.deleteErr != nil {
 			return h.deleteErr
 		}
@@ -52,8 +72,6 @@ func (h *fakeHost) command(_ context.Context, stdin string, name string, args ..
 			return errors.New("nft delete table inet " + fenceTable + ": exit status 1: Error: Could not process rule: No such file or directory")
 		}
 		h.fenced = false
-	case strings.HasPrefix(call, "systemctl restart "):
-		return h.timerErr
 	}
 	return nil
 }
@@ -96,7 +114,7 @@ func newTestFreezer(t *testing.T) (*Freezer, *fakeHost, string) {
 		t.Fatal(err)
 	}
 	h := &fakeHost{}
-	f.command, f.confirm = h.command, 100*time.Millisecond
+	f.command, f.notify, f.confirm = h.command, h.notify, 100*time.Millisecond
 	if err := os.MkdirAll(group, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +200,7 @@ func TestFreezerRefusesAServer(t *testing.T) {
 func TestFreezeConfirmedByTheGroupsEvents(t *testing.T) {
 	f, h, group := newTestFreezer(t)
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
-	if err := f.Freeze(t.Context(), "timer", true, 0); err != nil {
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
@@ -191,7 +209,7 @@ func TestFreezeConfirmedByTheGroupsEvents(t *testing.T) {
 	if h.fenced {
 		t.Fatal("a confirmed freeze fenced the VMs")
 	}
-	if got := events(t, f); !slices.Equal(got, []string{"frozen:timer"}) {
+	if got := events(t, f); !slices.Equal(got, []string{"frozen:stopped"}) {
 		t.Fatalf("freeze log %v", got)
 	}
 }
@@ -207,7 +225,7 @@ func TestFreezeConfirmedByEveryVMUnit(t *testing.T) {
 		}
 		writeFile(t, filepath.Join(group, unit, "cgroup.events"), "populated 1\nfrozen 1\n")
 	}
-	if err := f.Freeze(t.Context(), "timer", true, 0); err != nil {
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if h.fenced {
@@ -218,13 +236,13 @@ func TestFreezeConfirmedByEveryVMUnit(t *testing.T) {
 	if st := f.State(t.Context()); st.Frozen {
 		t.Fatal("frozen with one VM running")
 	}
-	if err := f.Freeze(t.Context(), "timer", true, 0); err == nil {
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err == nil {
 		t.Fatal("confirmed a freeze one VM did not take")
 	}
 	if !h.fenced {
 		t.Fatal("an unconfirmed freeze did not fence the VMs")
 	}
-	if got := events(t, f); !slices.Equal(got, []string{"frozen:timer", "unconfirmed:timer", "fenced:timer"}) {
+	if got := events(t, f); !slices.Equal(got, []string{"frozen:stopped", "unconfirmed:stopped", "fenced:stopped"}) {
 		t.Fatalf("freeze log %v", got)
 	}
 }
@@ -252,7 +270,7 @@ func TestFreezeDuringAnOperationFencesThenWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- f.Freeze(context.Background(), "timer", true, 0) }()
+	go func() { done <- f.Freeze(context.Background(), "stopped", true, 0) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for !f.fenced(t.Context()) {
 		if time.Now().After(deadline) {
@@ -271,7 +289,7 @@ func TestFreezeDuringAnOperationFencesThenWaits(t *testing.T) {
 	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
 		t.Fatalf("not frozen after the operation: %q", got)
 	}
-	if got := events(t, f); !slices.Equal(got, []string{"operation-running:timer", "fenced:timer", "frozen:timer"}) {
+	if got := events(t, f); !slices.Equal(got, []string{"operation-running:stopped", "fenced:stopped", "frozen:stopped"}) {
 		t.Fatalf("freeze log %v", got)
 	}
 	if h.count("nft -f -") != 1 {
@@ -307,7 +325,7 @@ func TestFreezeDuringTheFirstCreateFreezesTheNewSlice(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- f.Freeze(context.Background(), "timer", true, 0) }()
+	go func() { done <- f.Freeze(context.Background(), "stopped", true, 0) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for !f.fenced(t.Context()) {
 		if time.Now().After(deadline) {
@@ -327,8 +345,9 @@ func TestFreezeDuringTheFirstCreateFreezesTheNewSlice(t *testing.T) {
 	}
 }
 
-// The primary's thaw while the timer's freeze waits for an operation ends
-// the wait: the primary is back, and a late freeze would stop its VMs.
+// The primary's thaw while the freeze service's freeze waits for an
+// operation ends the wait: the primary is back, and a late freeze would
+// stop its VMs.
 func TestAThawSupersedesAWaitingFreeze(t *testing.T) {
 	f, _, group := newTestFreezer(t)
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
@@ -338,7 +357,7 @@ func TestAThawSupersedesAWaitingFreeze(t *testing.T) {
 	}
 	defer end()
 	done := make(chan error, 1)
-	go func() { done <- f.Freeze(context.Background(), "timer", true, time.Minute) }()
+	go func() { done <- f.Freeze(context.Background(), "stopped", true, time.Minute) }()
 	for !f.fenced(t.Context()) {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -357,13 +376,13 @@ func TestAThawSupersedesAWaitingFreeze(t *testing.T) {
 		t.Fatalf("froze after the primary's thaw: %q", got)
 	}
 	got := events(t, f)
-	if len(got) != 4 || !slices.Equal(got[:2], []string{"operation-running:timer", "fenced:timer"}) || !slices.Contains(got, "superseded:timer") || !slices.Contains(got, "thawed:primary") {
+	if len(got) != 4 || !slices.Equal(got[:2], []string{"operation-running:stopped", "fenced:stopped"}) || !slices.Contains(got, "superseded:stopped") || !slices.Contains(got, "thawed:primary") {
 		t.Fatalf("freeze log %v", got)
 	}
 }
 
-// A timer's freeze that cannot be confirmed retries without the lock, so
-// the engine's operations go on; and a restarted agent's start freeze does
+// The freeze service's freeze that cannot be confirmed retries without
+// the lock, so the engine's operations go on; and a restarted agent's start freeze does
 // not wait for a lock another freeze holds.
 func TestRetriesAndStartDoNotWaitOnTheLock(t *testing.T) {
 	f, _, group := newTestFreezer(t)
@@ -373,7 +392,7 @@ func TestRetriesAndStartDoNotWaitOnTheLock(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(vm, "cgroup.events"), "populated 1\nfrozen 0\n")
 	retrying := make(chan error, 1)
-	go func() { retrying <- f.Freeze(context.Background(), "timer", true, 2*time.Second) }()
+	go func() { retrying <- f.Freeze(context.Background(), "stopped", true, 2*time.Second) }()
 	for !f.fenced(t.Context()) {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -434,8 +453,8 @@ func TestOnlyTheLinkedPrimaryThaws(t *testing.T) {
 	if err := f.Up(); err != nil {
 		t.Fatal(err)
 	}
-	if h.count("systemctl restart aether-host-freeze.timer") != 1 {
-		t.Fatalf("link up did not arm the timer: %v", h.calls)
+	if h.fed() != 1 {
+		t.Fatalf("link up fed the watchdog %d times, want 1", h.fed())
 	}
 	h.fenced = true
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 0\n")
@@ -474,32 +493,71 @@ func TestOnlyTheLinkedPrimaryThaws(t *testing.T) {
 	}
 }
 
-// A failed push of the timer is a fault: it freezes the group and its
-// error ends the link.
-func TestAFailedTimerPushFreezes(t *testing.T) {
+// With no answer, the watchdog is fed only while no VM can run: the group
+// reads frozen or does not exist.
+func TestFeedWhileFrozenFeedsOnlyAStoppedGroup(t *testing.T) {
+	f, h, group := newTestFreezer(t)
+	f.feedEvery = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.FeedWhileFrozen(ctx) }()
+	defer func() { cancel(); <-done }()
+	// Twice: one feed may have read the group before it changed.
+	fedAgain := func() bool {
+		before := h.fed()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if h.fed() > before+1 {
+				return true
+			}
+		}
+		return false
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := h.fed(); n != 0 {
+		t.Fatalf("fed %d times with the group running", n)
+	}
+	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
+	if !fedAgain() {
+		t.Fatal("not fed with the group frozen")
+	}
+	if err := os.RemoveAll(group); err != nil {
+		t.Fatal(err)
+	}
+	if !fedAgain() {
+		t.Fatal("not fed with no group")
+	}
+}
+
+// A failed watchdog feed is a fault: it freezes the group and its error
+// ends the link.
+func TestAFailedWatchdogFeedFreezes(t *testing.T) {
 	f, h, group := newTestFreezer(t)
 	writeFile(t, filepath.Join(group, "cgroup.events"), "populated 1\nfrozen 1\n")
 	if err := f.Up(); err != nil {
 		t.Fatal(err)
 	}
-	h.timerErr = errors.New("Job for aether-host-freeze.timer failed")
-	if err := f.Answered(); err == nil || !strings.Contains(err.Error(), "push the freeze timer back") {
-		t.Fatalf("answer with a failed push: %v", err)
+	h.mu.Lock()
+	h.notifyErr = errors.New("dial unixgram /run/systemd/notify: connect: connection refused")
+	h.mu.Unlock()
+	if err := f.Answered(); err == nil || !strings.Contains(err.Error(), "feed aether-host.service's watchdog: dial unixgram") {
+		t.Fatalf("answer with a failed feed: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for readFile(t, filepath.Join(group, "cgroup.freeze")) != "1" {
 		if time.Now().After(deadline) {
-			t.Fatal("a failed push did not freeze")
+			t.Fatal("a failed feed did not freeze")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err := f.Group(t.Context(), f.Link(), OpThaw); err == nil {
-		t.Fatal("thawed after a failed push")
+		t.Fatal("thawed after a failed feed")
 	}
 	if err := f.Up(); err == nil {
-		t.Fatal("linked while the timer cannot be pushed")
+		t.Fatal("linked while the watchdog cannot be fed")
 	}
-	h.timerErr = nil
+	h.mu.Lock()
+	h.notifyErr = nil
+	h.mu.Unlock()
 	if err := f.Up(); err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +579,7 @@ func TestFreezeNeedsNoFilesOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, f.hostDir(), "a file where the host directory was")
-	if err := f.TimerFreeze(t.Context()); err != nil {
+	if err := f.StoppedFreeze(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(group, "cgroup.freeze")); got != "1" {
@@ -539,7 +597,7 @@ func TestFreezeAfterAFailedFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- f.Freeze(context.Background(), "timer", true, 0) }()
+	go func() { done <- f.Freeze(context.Background(), "stopped", true, 0) }()
 	time.Sleep(200 * time.Millisecond)
 	end()
 	if err = <-done; err != nil {
