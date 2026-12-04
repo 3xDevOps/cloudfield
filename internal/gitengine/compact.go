@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,34 +20,36 @@ import (
 const (
 	// compactLoose is how many loose objects make a repository worth
 	// compacting, git's gc.auto default. One pack takes at most
-	// compactBatch of them, as in git maintenance's loose-objects task, and
-	// at most compactBatchBytes of loose files, so that a pack of large
-	// objects still fits compactRepoLimit and every start makes progress.
+	// compactBatch of them and compactBatchBytes of their files, so that it
+	// fits compactBudget: on an 8-CPU host at load 1.8 to 5, 10,000 small
+	// objects took 3.5 s to pack and index, and 32 MiB of random data 2.4
+	// to 2.6 s; 20,000 small objects took 11.4 s.
 	compactLoose      = 6700
-	compactBatch      = 50000
-	compactBatchBytes = 64 << 20
-	// compactRepoLimit and compactBudget bound a server start: one
-	// repository's compaction and all of them. On a loaded 8-CPU host a
-	// batch of 50,000 small objects took 5.0 to 5.4 s and one of 64 MiB of
-	// random data 3.8 to 6.3 s; 256 MiB took 31 s.
-	compactRepoLimit = 30 * time.Second
-	compactBudget    = 2 * time.Minute
-	// compactScratch prefixes the directories in ReposDir that a
-	// compaction builds its packs in.
+	compactBatch      = 10000
+	compactBatchBytes = 32 << 20
+	// compactBudget bounds what compaction adds to a server start, and
+	// compactInterval how often a start compacts at all.
+	compactBudget   = 10 * time.Second
+	compactInterval = 24 * time.Hour
+	// compactStamp, in ReposDir, holds the time of the last compaction;
+	// compactScratch prefixes the directories there that a compaction
+	// builds its packs in.
+	compactStamp   = ".compacted"
 	compactScratch = ".compact-"
 )
 
-// CompactWorkspaceRepos packs the loose objects that writes left in the
+// CompactWorkspaceRepos packs loose objects that writes left in the
 // repositories of workspaces, as gitEnv turns off the gc a fetch or push
 // would start. The server calls it at start, before anything that clones
 // or writes a workspace repository runs, so it takes no lock.
 //
-// A repository with compactLoose or more loose objects gets packs of up to
-// compactBatch of them and compactBatchBytes of their files, reachable or
-// not, until fewer than compactLoose are left; that tail waits for the
-// next start. Each repository gets at
-// most compactRepoLimit and all of them compactBudget. What does not fit is
-// logged and left for the next start. It deletes no object.
+// It runs at most once per compactInterval, by the stamp it writes after a
+// run; a missing, unreadable or future stamp means it runs. Each repository
+// with compactLoose or more loose objects gets one pack, most loose objects
+// first, as their clones gain the most. The run stops at
+// compactBudget, leaving no partial pack. What does not fit, and every
+// repository's remaining loose objects, wait for a later day's start. It
+// deletes no object.
 func (e *Engine) CompactWorkspaceRepos(ctx context.Context, workspaces []domain.WorkspaceID) {
 	if scratches, err := filepath.Glob(filepath.Join(e.cfg.ReposDir, compactScratch+"*")); err == nil {
 		for _, scratch := range scratches {
@@ -55,48 +58,58 @@ func (e *Engine) CompactWorkspaceRepos(ctx context.Context, workspaces []domain.
 			}
 		}
 	}
-	budget, cancel := context.WithTimeout(ctx, e.compactBudget)
-	defer cancel()
-	for i, ws := range workspaces {
-		if budget.Err() != nil {
-			slog.Warn("gitengine: the start's compaction time is spent; the next start compacts the rest",
-				"budget", e.compactBudget, "skipped", len(workspaces)-i)
+	stamp := filepath.Join(e.cfg.ReposDir, compactStamp)
+	if data, err := os.ReadFile(stamp); err == nil {
+		last, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
+		if since := time.Since(last); parseErr == nil && since >= 0 && since < compactInterval {
 			return
 		}
-		repoCtx, cancelRepo := context.WithTimeout(budget, e.compactRepoLimit)
-		packed, err := e.compactRepo(repoCtx, ws)
-		cancelRepo()
+	}
+	budget, cancel := context.WithTimeout(ctx, e.compactBudget)
+	defer cancel()
+	type batch struct {
+		ws    domain.WorkspaceID
+		repo  string
+		ids   []string
+		loose int
+	}
+	var batches []batch
+	for _, ws := range workspaces {
+		repo, err := e.existingRepoPath(ws)
 		if err != nil {
-			slog.Warn("gitengine: compaction of a workspace repository stopped; the next start retries it",
-				"workspace", string(ws), "packed", packed, "error", err)
+			slog.Warn("gitengine: compaction of a workspace repository skipped", "workspace", string(ws), "error", err)
+			continue
+		}
+		ids, loose, err := looseObjectIDs(budget, repo, compactBatch, e.compactBatchBytes)
+		if err != nil {
+			slog.Warn("gitengine: compaction of a workspace repository skipped", "workspace", string(ws), "error", err)
+			continue
+		}
+		if loose >= compactLoose {
+			batches = append(batches, batch{ws: ws, repo: repo, ids: ids, loose: loose})
 		}
 	}
-}
-
-// compactRepo packs ws's loose objects in batches while at least
-// compactLoose are left, and returns how many it packed.
-func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) (int, error) {
-	repo, err := e.existingRepoPath(ws)
-	if err != nil {
-		return 0, err
+	slices.SortStableFunc(batches, func(a, b batch) int { return b.loose - a.loose })
+	for i, b := range batches {
+		if budget.Err() != nil {
+			slog.Warn("gitengine: the start's compaction time is spent; a later day's start compacts the rest",
+				"budget", e.compactBudget, "skipped", len(batches)-i)
+			break
+		}
+		if err := e.packLoose(budget, b.repo, b.ids); err != nil {
+			slog.Warn("gitengine: compaction of a workspace repository stopped; a later day's start retries it",
+				"workspace", string(b.ws), "error", err)
+		}
 	}
-	packed := 0
-	for {
-		ids, loose, listErr := looseObjectIDs(ctx, repo, compactBatch, e.compactBatchBytes)
-		if listErr != nil || loose < compactLoose {
-			return packed, listErr
-		}
-		if err = e.packLoose(ctx, repo, ids); err != nil {
-			return packed, err
-		}
-		packed += len(ids)
+	if err := os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		slog.Warn("gitengine: record the compaction; the next start compacts again", "error", err)
 	}
 }
 
 // packLoose packs ids into one pack without deltas, which is fast, and
-// deletes their loose copies. The pack and its index are built in a
-// scratch directory and moved in only when complete, so a run that stops
-// leaves nothing in the repository.
+// deletes their loose copies, but no directory. The pack and its index
+// are built in a scratch directory and moved in only when complete, so a
+// run that stops leaves nothing in the repository.
 func (e *Engine) packLoose(ctx context.Context, repo string, ids []string) error {
 	scratch, err := os.MkdirTemp(e.cfg.ReposDir, compactScratch)
 	if err != nil {
@@ -135,8 +148,10 @@ func (e *Engine) packLoose(ctx context.Context, repo string, ids []string) error
 			return fmt.Errorf("gitengine: compact workspace repository: %w", renameErr)
 		}
 	}
-	if _, err = e.git(ctx, repo, "prune-packed", "--quiet"); err != nil {
-		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+	for _, id := range ids {
+		if removeErr := os.Remove(filepath.Join(repo, "objects", id[:2], id[2:])); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: compact workspace repository: %w", removeErr)
+		}
 	}
 	return nil
 }

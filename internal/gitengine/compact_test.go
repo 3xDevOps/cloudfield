@@ -158,18 +158,16 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// A server start waits for the compaction of each repository at most
-// compactRepoLimit and for all of them compactBudget. A stopped compaction
-// leaves no partial pack behind, and the next start finds no scratch.
-func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
+// wrappedGitEngine is an engine whose git runs script for pack-objects,
+// with "$real" set to the real git, and the real git otherwise.
+func wrappedGitEngine(t *testing.T, script string) (*Engine, string) {
+	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	// pack-objects writes its whole pack and then outlives every limit.
-	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = pack-objects ]; then\n" +
-		"\t\t'" + realGit + "' \"$@\" || exit\n\t\texec sleep 60\n\tfi\ndone\nexec '" + realGit + "' \"$@\"\n"
+	wrapper := "#!/bin/sh\nreal='" + realGit + "'\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = pack-objects ]; then\n" + script + "\n\tfi\ndone\nexec \"$real\" \"$@\"\n"
 	gitPath := filepath.Join(bin, "git")
 	if err = os.WriteFile(gitPath, []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
@@ -180,11 +178,20 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.Close() })
-	const limit, budget = time.Second, 1500 * time.Millisecond
-	e.compactRepoLimit, e.compactBudget = limit, budget
+	return e, bin
+}
+
+// A start waits for compaction at most compactBudget. A stopped
+// compaction leaves no partial pack behind and the next start finds no
+// scratch; the run still counts for the day.
+func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
+	// pack-objects writes its whole pack and then outlives the budget.
+	e, _ := wrappedGitEngine(t, "\t\t\"$real\" \"$@\" || exit\n\t\texec sleep 60")
+	const budget = 1500 * time.Millisecond
+	e.compactBudget = budget
 	var workspaces []domain.WorkspaceID
 	loose := map[domain.WorkspaceID]int{}
-	for i := range 5 {
+	for i := range 3 {
 		ws := domain.WorkspaceID(fmt.Sprintf("ws%d", i))
 		seedEvidenceWorkspace(t, e, ws)
 		repo, repoErr := e.repoPath(ws)
@@ -194,8 +201,8 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 		writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
 		workspaces, loose[ws] = append(workspaces, ws), looseObjects(t, e, repo)
 	}
-	stale := filepath.Join(data, "repos", compactScratch+"stale")
-	if err = os.MkdirAll(stale, 0o700); err != nil {
+	stale := filepath.Join(e.cfg.ReposDir, compactScratch+"stale")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -204,9 +211,12 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 	if took := time.Since(began); took > budget+time.Second {
 		t.Fatalf("the start's compaction took %v, want at most its %v budget and a second to stop", took, budget)
 	}
-	scratches, err := filepath.Glob(filepath.Join(data, "repos", compactScratch+"*"))
+	scratches, err := filepath.Glob(filepath.Join(e.cfg.ReposDir, compactScratch+"*"))
 	if err != nil || len(scratches) != 0 {
 		t.Fatalf("scratch directories after the compaction: %v (%v), want none", scratches, err)
+	}
+	if !exists(filepath.Join(e.cfg.ReposDir, compactStamp)) {
+		t.Error("a compaction stopped by its budget wrote no stamp, so the next start would run it again")
 	}
 	for _, ws := range workspaces {
 		repo, repoErr := e.repoPath(ws)
@@ -226,21 +236,85 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 	}
 }
 
-// A batch takes at most compactBatchBytes of loose files, so a repository
-// of large loose objects is packed in several packs that each fit the
-// time a start gives it, instead of one that never does.
-func TestStartupCompactionSplitsBatchesBySize(t *testing.T) {
+// A start compacts at most once per compactInterval, by the stamp the
+// last run wrote; a stale, unreadable or future stamp does not stop it.
+func TestStartupCompactionRunsOncePerDay(t *testing.T) {
 	e := newUnitEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 4*compactLoose)
-	_, loose, err := looseObjectIDs(t.Context(), repo, compactBatch, 1<<62)
+	stamp := filepath.Join(e.cfg.ReposDir, compactStamp)
+	// compacted reports whether a start packed any of the loose objects it
+	// found, after adding compactLoose of them.
+	round := 0
+	compacted := func() bool {
+		t.Helper()
+		round++
+		writeLooseCommit(t, e, repo, fmt.Sprintf("refs/heads/round-%d", round), fmt.Sprintf("round %d", round), compactLoose)
+		before := looseObjects(t, e, repo)
+		e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+		return looseObjects(t, e, repo) < before
+	}
+	if !compacted() {
+		t.Fatal("the first start did not compact")
+	}
+	if !exists(stamp) {
+		t.Fatal("the first start wrote no stamp")
+	}
+	if compacted() {
+		t.Fatal("a second start within a day compacted")
+	}
+	for _, content := range []string{
+		time.Now().Add(-compactInterval - time.Minute).UTC().Format(time.RFC3339),
+		"not a time",
+		time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	} {
+		if err = os.WriteFile(stamp, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !compacted() {
+			t.Fatalf("a start with the stamp %q did not compact", content)
+		}
+	}
+}
+
+// With time for one pack, the repository with the most loose objects
+// gets it.
+func TestStartupCompactionPacksTheLoosestRepositoryFirst(t *testing.T) {
+	e, bin := wrappedGitEngine(t, "\t\techo \"$2\" >> \"$(dirname \"$0\")/packed\"")
+	order := filepath.Join(bin, "packed")
+	counts := map[domain.WorkspaceID]int{"few": compactLoose, "many": 2 * compactLoose}
+	for ws, n := range counts {
+		seedEvidenceWorkspace(t, e, ws)
+		repo, repoErr := e.repoPath(ws)
+		if repoErr != nil {
+			t.Fatal(repoErr)
+		}
+		writeLooseCommit(t, e, repo, "refs/heads/loose", string(ws), n)
+	}
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"few", "many"})
+	got, err := os.ReadFile(order)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if lines := strings.Fields(string(got)); len(lines) != 2 || !strings.HasSuffix(lines[0], "many.git") {
+		t.Fatalf("pack-objects ran in %v, want many.git first", lines)
+	}
+}
+
+// A batch takes at most compactBatchBytes of loose files, so a pack of
+// large loose objects still fits a start's budget; an object larger than
+// a whole batch stays loose instead of stopping every start.
+func TestStartupCompactionCapsABatchBySize(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 2*compactLoose)
 	var size int64
 	err = filepath.WalkDir(filepath.Join(repo, "objects"), func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() || len(filepath.Base(filepath.Dir(path))) != 2 {
@@ -253,16 +327,7 @@ func TestStartupCompactionSplitsBatchesBySize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	packs := func() int {
-		matches, globErr := filepath.Glob(filepath.Join(repo, "objects", "pack", "*.pack"))
-		if globErr != nil {
-			t.Fatal(globErr)
-		}
-		return len(matches)
-	}
-	// An object larger than a whole batch stays loose instead of stopping
-	// every start.
-	content := make([]byte, size/8+1000)
+	content := make([]byte, size/4+1000)
 	if _, err = rand.Read(content); err != nil {
 		t.Fatal(err)
 	}
@@ -270,16 +335,14 @@ func TestStartupCompactionSplitsBatchesBySize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := packs()
-	e.compactBatchBytes = size / 8
+	before := looseObjects(t, e, repo)
+	e.compactBatchBytes = size / 4
 	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	after := looseObjects(t, e, repo)
+	if after >= before || after < before/2 {
+		t.Fatalf("loose objects %d before the compaction and %d after, want about a quarter of them packed", before, after)
+	}
 	if !exists(filepath.Join(repo, "objects", huge[:2], huge[2:])) {
 		t.Error("an object larger than a batch was packed")
-	}
-	if n := looseObjects(t, e, repo); n >= compactLoose {
-		t.Fatalf("%d loose objects of %d left after the compaction", n, loose)
-	}
-	if made := packs() - before; made < 4 {
-		t.Fatalf("the compaction of %d bytes of loose files under a %d-byte batch made %d packs, want at least 4", size, size/8, made)
 	}
 }
