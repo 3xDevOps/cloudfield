@@ -35,10 +35,11 @@ type Store interface {
 	GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 	PinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, scope store.MemoryScope, vet func(*store.Memory) error) (*store.Memory, error)
 	UnpinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*store.Memory) error) (*store.Memory, error)
-	DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*store.Memory) error) error
-	DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, vet func(*store.Memory) error) ([]string, error)
+	DeleteMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, vet func(*store.Memory) error) error
+	DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, by domain.MemberID, vet func(*store.Memory) error) ([]string, error)
 	CountAgentNotesByRun(ctx context.Context, run domain.RunID) (int, error)
 	ReadMemoryBrief(ctx context.Context, q store.MemoryBriefQuery) (*store.MemoryBrief, error)
+	KnowledgeStore
 }
 
 type Config struct {
@@ -529,9 +530,9 @@ func (s *Service) Remove(ctx context.Context, member domain.MemberID, p protocol
 	// those who reach it, as the notes did.
 	ids, source, may := []string{p.ID}, domain.RunID(p.RunID), mayChange(method, "remove", actor)
 	if p.RunID != "" {
-		ids, err = s.cfg.Store.DeleteMemoryByRun(ctx, workspace, source, may)
+		ids, err = s.cfg.Store.DeleteMemoryByRun(ctx, workspace, source, member, may)
 	} else {
-		err = s.cfg.Store.DeleteMemory(ctx, workspace, p.ID, func(n *store.Memory) error {
+		err = s.cfg.Store.DeleteMemory(ctx, workspace, p.ID, member, func(n *store.Memory) error {
 			source = n.RunID
 			return may(n)
 		})

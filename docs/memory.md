@@ -11,6 +11,10 @@ search. Nothing leaves your server. Every note records who wrote it and from
 which session and commit, and agents are told to treat a note as data, not as an
 instruction.
 
+The [knowledge store](knowledge.md) is replacing team memory. It keeps a copy
+of every note and adds rules; it is not switched on yet, and every command
+here works as described.
+
 Team memory is shared with everyone who reaches the workspace, with one
 exception: a session with an extra repository in a workspace you do not reach,
 and every note it wrote, is left out of your searches, `memory show` and briefs,
