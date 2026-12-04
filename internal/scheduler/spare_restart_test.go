@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -121,5 +122,29 @@ func TestARestartRemovesASpareItMayNotKeep(t *testing.T) {
 			}
 			e.nothingPublished(t, spare)
 		})
+	}
+}
+
+// The first restart onto a server that keeps spares finds spares with no
+// record for it. It removes each and logs why.
+func TestARestartLogsWhyItRemovesASpare(t *testing.T) {
+	logs := captureLog(t)
+	e, _ := newSpareEnv(t)
+	spareOnGrace(t, e)
+	spare := e.spare()
+	e.sched = e.restartAfter(t, func() {
+		sc, err := e.sched.readSidecar(spare)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc.Spare = nil
+		if err = e.sched.writeSidecar(sc); err != nil {
+			t.Fatal(err)
+		}
+	})
+	e.waitNoSpares(t)
+	lines := logs.of("scheduler: recovery: removed a spare session the last server left", spare)
+	if len(lines) != 1 || !strings.Contains(lines[0], "kept no record of it") {
+		t.Fatalf("the next server logged %q about removing the spare, want one line with the reason", lines)
 	}
 }

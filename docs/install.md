@@ -88,8 +88,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   Enhanced sessions
   [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
   a launch, at most 24 at once, and makes one only while twice that memory
-  reserve plus 1 GiB stays available. A waiting spare uses no CPU. What a
-  spare holds once its agent has started is not measured. A started session VM with no agent held 139 to 140 MiB in the VM
+  reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
+  server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
+  each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
   tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian

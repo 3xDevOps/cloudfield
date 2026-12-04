@@ -15,7 +15,7 @@ shown beside the status says why it is there.
 | When | What you see | What Cloudfield does | What you do |
 | --- | --- | --- | --- |
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
-| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Runs each spare's VM again, which the last server left paused in memory, and takes the spare up as it does a session, never as one asleep in memory. Then removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of it is committed or published: a spare is never kept across a restart. Members get new ones after their next launch. | Nothing. |
+| The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it for its member's next launch of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). Runs the VM of every other spare again, or of one that fails a check, and removes it with its VM and checkout, and with the branch of a claim the stop cut short. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
 | The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Commits the partial work as `wip: <task>`, publishes the session branch and keeps the checkout. | Pull the branch (`cloudfield pull <session-id>`) or start a new session. An interrupted session cannot be reopened. |
 | A server update is interrupted, or the new version cannot boot | `cloudfield server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cloudfield gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
@@ -1698,9 +1698,9 @@ when you measure what members waited for. A spare whose removal fails logs `sche
 trying again run=<run id> error=...` and is removed again on every poll
 (`--poll-interval`) until it is gone.
 
-A server that starts logs one line for each waiting spare the last server
-left ([Spare sessions](enhanced-sessions.md#spare-sessions)), with how long
-ago it was made or why it is removed:
+A server that starts logs one line for each spare the last server left
+whose VM it finds ([Spare sessions](enhanced-sessions.md#spare-sessions)),
+with how long ago it was made or why it is removed:
 
 ```
 INFO scheduler: recovery: kept a spare session the last server left member=<member id> run=<run id> age=<duration>

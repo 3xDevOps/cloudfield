@@ -58,28 +58,44 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 // waiting: halted with its agent started, reserved for no subsession, by a
 // server whose guest protocol this one speaks. It is then supervised as it
 // stands, with nothing asked of its guest: recoverSpares keeps or removes
-// it, and takeUpSpare attaches to its agent for whichever comes.
+// it, and takeUpSpare attaches to its agent for whichever comes. Of any
+// other spare it logs why recoverSpares removes it.
 func (s *Scheduler) leaveSpareHalted(ctx context.Context, r *domain.Run, sc sidecar, cid runtime.ID) bool {
+	if !r.Spare {
+		return false
+	}
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
 	_, hides := s.cfg.Bus.(runHider)
-	if !r.Spare || !halts || !hides || sc.Spare == nil || sc.Spare.Guest != guest.Protocol || sc.AgentSessionID == "" ||
-		sc.KillRequested || r.ParentRunID != "" || !vms.Halted(ctx, cid) {
-		return false
+	var reason string
+	switch {
+	case !halts || !hides:
+		reason = "this server keeps no spare sessions"
+	case sc.Spare == nil:
+		reason = "the server that made it kept no record of it for the next"
+	case sc.Spare.Guest != guest.Protocol:
+		reason = fmt.Sprintf("its VM was started for guest protocol %d, and this server speaks %d", sc.Spare.Guest, guest.Protocol)
+	case r.ParentRunID != "":
+		reason = "it was reserved for a subsession"
+	case sc.KillRequested:
+		reason = "it was being removed"
+	case sc.AgentSessionID == "" || !vms.Halted(ctx, cid):
+		reason = "it was still starting or being claimed"
+	default:
+		entry := s.adoptLiveSidecar(r, sc)
+		s.mu.Lock()
+		waits := entry != nil && entry.spare != nil
+		if waits {
+			entry.spare.ready, entry.spare.paused, entry.spare.detached = true, true, true
+		}
+		s.mu.Unlock()
+		if waits {
+			s.startSupervision(entry)
+			return true
+		}
+		reason = "its session is taken up already"
 	}
-	entry := s.adoptLiveSidecar(r, sc)
-	if entry == nil {
-		return false
-	}
-	s.mu.Lock()
-	waits := entry.spare != nil
-	if waits {
-		entry.spare.ready, entry.spare.paused, entry.spare.detached = true, true, true
-	}
-	s.mu.Unlock()
-	if waits {
-		s.startSupervision(entry)
-	}
-	return waits
+	slog.Info("scheduler: recovery: removed a spare session the last server left", "member", r.MemberID, "run", r.ID, "reason", reason)
+	return false
 }
 
 // recoverSpares keeps for their members the spares the last server left
