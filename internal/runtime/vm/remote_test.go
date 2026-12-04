@@ -17,14 +17,15 @@ import (
 // fakeHosts is one host, "machine-1", that answers calls as its service
 // would, keeping its VMs' state.
 type fakeHosts struct {
-	mu        sync.Mutex
-	on        map[string]bool
-	lookups   int
-	calls     []string
-	specs     []*hostpb.HostSpec
-	vms       map[string]*hostpb.VMState
-	interrupt string
-	listFails int
+	mu          sync.Mutex
+	on          map[string]bool
+	lookups     int
+	calls       []string
+	specs       []*hostpb.HostSpec
+	vms         map[string]*hostpb.VMState
+	interrupt   string
+	listFails   int
+	unreachable bool
 }
 
 func newFakeHosts(runs ...string) *fakeHosts {
@@ -45,10 +46,32 @@ func (f *fakeHosts) Machine(_ context.Context, run string) (domain.HostID, int64
 	return "", 0, nil
 }
 
+func (f *fakeHosts) Runs(context.Context) ([]HostRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var runs []HostRun
+	for run := range f.vms {
+		runs = append(runs, HostRun{Run: run, Host: "machine-1", Generation: 3})
+	}
+	return runs, nil
+}
+
+func mustRemote(t *testing.T, hosts Hosts) *remote {
+	t.Helper()
+	m, err := newRemote(t.Context(), hosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func (f *fakeHosts) Call(_ context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, req.GetOp())
+	if f.unreachable {
+		return nil, errors.New("machine-1 is unreachable")
+	}
 	if host != "machine-1" || req.GetGeneration() != 3 {
 		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "wrong machine or generation"}, nil
 	}
@@ -110,7 +133,7 @@ func (f *fakeHosts) sent() []string {
 func TestASessionOnAnotherMachineRunsThere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r := &Runtime{vms: h.engine, remote: newRemote(hosts)}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
 	spec := sessionSpec("run-a")
 	spec.Env["TOKEN"] = "s3cret"
 	id, err := r.Create(t.Context(), spec)
@@ -162,7 +185,7 @@ func TestASessionOnAnotherMachineRunsThere(t *testing.T) {
 func TestAWaitOutlastsAnUnreachableMachine(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r := &Runtime{vms: h.engine, remote: newRemote(hosts)}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
 	id, _ := r.Create(t.Context(), sessionSpec("run-a"))
 	if err := r.Start(t.Context(), id); err != nil {
 		t.Fatal(err)
@@ -181,7 +204,7 @@ func TestAWaitOutlastsAnUnreachableMachine(t *testing.T) {
 func TestAnInterruptedCallCarriesOnAsTheHostListsIt(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r := &Runtime{vms: h.engine, remote: newRemote(hosts)}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
 	hosts.interrupt = "create"
 	id, err := r.Create(t.Context(), sessionSpec("run-a"))
 	if err != nil {
@@ -205,7 +228,7 @@ func TestAnInterruptedCallCarriesOnAsTheHostListsIt(t *testing.T) {
 func TestASessionOnThisServerTakesNoNewBranch(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts()
-	r := &Runtime{vms: h.engine, remote: newRemote(hosts)}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
 	id, err := r.Create(t.Context(), sessionSpec("run-a"))
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +247,7 @@ func TestASessionOnThisServerTakesNoNewBranch(t *testing.T) {
 func TestASessionAHostCannotTakeIsRefusedBeforeAnyCall(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r := &Runtime{vms: h.engine, remote: newRemote(hosts)}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
 	spec := sessionSpec("run-a")
 	spec.Mounts = []runtime.Mount{{HostPath: "/srv/x", ContainerPath: "/x"}}
 	if _, err := r.Create(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "mounts does not run on another machine") {
@@ -235,5 +258,60 @@ func TestASessionAHostCannotTakeIsRefusedBeforeAnyCall(t *testing.T) {
 	}
 	if _, ok := r.remote.on("run-a"); ok {
 		t.Error("a refused create is routed to its machine")
+	}
+}
+
+func TestARestartedServerStillReachesTheVMsOnItsHosts(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	id, err := r.Create(t.Context(), sessionSpec("run-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	if found, err := restarted.FindByCreationKey(t.Context(), "run-a"); err != nil || found != id {
+		t.Fatalf("find after a restart = %q, %v", found, err)
+	}
+	if info, err := restarted.Inspect(t.Context(), id); err != nil || info.Image != "aether/standard:1" {
+		t.Errorf("inspect after a restart = %+v, %v", info, err)
+	}
+	if err = restarted.Destroy(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if got := hosts.sent(); got[len(got)-1] != "destroy" {
+		t.Errorf("calls = %v; want the destroy sent to the machine", got)
+	}
+}
+
+func TestACreateWithNoAnswerStaysOnItsMachine(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	hosts.unreachable = true
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err == nil {
+		t.Fatal("a create with no answer succeeded")
+	}
+	if _, ok := r.remote.on("run-a"); !ok {
+		t.Error("a create with no answer let go of the machine that may have made the VM")
+	}
+}
+
+func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	id, _ := r.Create(t.Context(), sessionSpec("run-a"))
+	if err := r.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	hosts.mu.Lock()
+	delete(hosts.vms, "run-a")
+	hosts.mu.Unlock()
+	if _, err := r.Wait(t.Context(), id); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("wait = %v", err)
+	}
+	if _, err := r.Inspect(t.Context(), id); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("inspect = %v", err)
 	}
 }

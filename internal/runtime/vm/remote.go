@@ -17,17 +17,26 @@ import (
 
 // Hosts is the primary's reach to the machines that run session VMs for
 // it. Machine is where a run's VM lives (an empty host is this server) and
-// at which generation; Call sends one numbered call, which the primary
-// records first; List is what a host's VMs are now.
+// at which generation; Runs is every run whose VM lives on a host, read
+// once when the runtime starts; Call sends one numbered call, which the
+// primary records first; List is what a host's VMs are now.
 type Hosts interface {
 	Machine(ctx context.Context, run string) (domain.HostID, int64, error)
+	Runs(ctx context.Context) ([]HostRun, error)
 	Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error)
 	List(ctx context.Context, host domain.HostID) (*hostpb.ListReply, error)
 }
 
+// HostRun is a run whose VM lives on a host, at a generation.
+type HostRun struct {
+	Run        string
+	Host       domain.HostID
+	Generation int64
+}
+
 // remote runs the session VMs that live on hosts. It knows a run as on a
-// host from its create, or from Adopt after a restart; every other call of
-// a run it does not know goes to this server's engine. A VM's state is the
+// host from Hosts.Runs when it starts and from each create since; every
+// other call of a run it does not know goes to this server's engine. A VM's state is the
 // host's last answer, kept in memory only: a directory under vm/ would
 // read as a VM of this server.
 type remote struct {
@@ -48,8 +57,16 @@ type remoteVM struct {
 // remoteWaitPoll is how often Wait asks a host for its VMs.
 const remoteWaitPoll = 2 * time.Second
 
-func newRemote(hosts Hosts) *remote {
-	return &remote{hosts: hosts, vms: map[string]*remoteVM{}}
+func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
+	runs, err := hosts.Runs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("vm runtime: read the sessions that run on other machines: %w", err)
+	}
+	m := &remote{hosts: hosts, vms: map[string]*remoteVM{}}
+	for _, r := range runs {
+		m.vms[r.Run] = &remoteVM{run: r.Run, host: r.Host, generation: r.Generation}
+	}
+	return m, nil
 }
 
 // on is run's VM when it lives on a host. With no run on a host it is one
@@ -113,10 +130,9 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	m.mu.Lock()
 	m.vms[run] = v
 	m.mu.Unlock()
-	if err = m.call(ctx, v, "create"); err != nil {
-		m.forget(run)
-	}
-	return err
+	// Routed even when the create fails: the host may have made the VM
+	// before an answer that never came, and only a destroy there ends it.
+	return m.call(ctx, v, "create")
 }
 
 // call sends op for v and, when the host says it came back interrupted or
@@ -201,15 +217,20 @@ func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, erro
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", v.host, err)
 	}
+	var found *hostpb.VMState
 	for _, st := range list.GetVms() {
 		if st.GetRunId() == v.run && st.GetGeneration() == v.generation {
-			m.mu.Lock()
-			v.state = st
-			m.mu.Unlock()
-			return st, nil
+			found = st
 		}
 	}
-	return nil, nil
+	m.mu.Lock()
+	v.state = found
+	m.mu.Unlock()
+	return found, nil
+}
+
+func (v *remoteVM) gone() error {
+	return fmt.Errorf("vm runtime: machine %s lists no VM %s at generation %d: %w", v.host, v.run, v.generation, runtime.ErrNotFound)
 }
 
 // wait blocks until Main of v's current boot exits, the VM is saved or a
@@ -233,7 +254,9 @@ func (m *remote) wait(ctx context.Context, v *remoteVM) (runtime.ExitStatus, err
 		case <-time.After(remoteWaitPoll):
 		}
 		// A host out of reach is waited for: the link may come back.
-		_, _ = m.listed(ctx, v)
+		if st, err := m.listed(ctx, v); err == nil && st == nil {
+			return runtime.ExitStatus{}, v.gone()
+		}
 	}
 }
 
@@ -247,7 +270,7 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 		return runtime.ContainerInfo{}, listErr
 	}
 	if st == nil {
-		return runtime.ContainerInfo{}, fmt.Errorf("vm runtime: machine %s lists no VM %s at generation %d: %w", v.host, v.run, v.generation, runtime.ErrNotFound)
+		return runtime.ContainerInfo{}, v.gone()
 	}
 	return runtime.ContainerInfo{
 		Image: st.GetImage(), User: st.GetUser(), Env: st.GetEnv(), MountTargets: st.GetMountTargets(),

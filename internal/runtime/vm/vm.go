@@ -88,13 +88,16 @@ func New(cfg Config) (*Runtime, error) {
 	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: Docker, the image store, the monitor command, the helper binary and the host check are required")
 	}
-	e := newEngine(cfg, SystemdUnits{}, dialHelper)
-	go e.settle(context.Background())
-	e.warmBrowser()
-	rt := &Runtime{Docker: cfg.Docker, vms: e}
+	rt := &Runtime{Docker: cfg.Docker}
 	if cfg.Hosts != nil {
-		rt.remote = newRemote(cfg.Hosts)
+		var err error
+		if rt.remote, err = newRemote(context.Background(), cfg.Hosts); err != nil {
+			return nil, err
+		}
 	}
+	rt.vms = newEngine(cfg, SystemdUnits{}, dialHelper)
+	go rt.vms.settle(context.Background())
+	rt.vms.warmBrowser()
 	return rt, nil
 }
 
