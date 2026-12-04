@@ -45,7 +45,7 @@ flowchart LR
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
 | `aether-internal` | `cloudfield-internal` | Inside a session. Containers created before the rename have only `/usr/local/bin/aether-internal`, and micro VM sessions are told the old name. |
-| `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. Variables in `/etc/aether/aether-server.env` and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
+| `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
 
 The old names keep working, with no end date.
 
@@ -770,7 +770,7 @@ after the key and value of `config set`.
 | `checkout-ttl` | `72h` | How long a finished session's checkout is kept after the session ends. It also stays while the session's container is kept. Negative keeps it forever. |
 | `run-container-ttl` | `720h`; `168h` for a container that stays frozen in memory | The longest a closed session's container or VM disks are kept so the session can be relaunched ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). They go sooner, the soonest to expire first, once the filesystem holding them is 85% full ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). A relaunched session's clock restarts at its next close. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before Cloudfield saves it to disk ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
-| `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. |
+| `browser-image` | `ghcr.io/3xdevops/aether-browser:<release>` | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
@@ -1079,10 +1079,10 @@ its release's Cloud Hypervisor and kernel in place, downloading the kernel only
 when the one there came from another release. That covers an update from a
 client or the dashboard, and a rollback. If it cannot during an update's first
 start, the update rolls back with the old Cloud Hypervisor still in place; on
-any other start the server logs the error and keeps serving. `AETHER_NO_UPDATE_CHECK=1` turns that check off.
+any other start the server logs the error and keeps serving. `CLOUDFIELD_NO_UPDATE_CHECK=1` turns that check off.
 The same start checks that the data directory is on XFS with reflink
 ([Hosts for VM sessions](#hosts-for-vm-sessions)), which
-`AETHER_NO_UPDATE_CHECK` does not turn off: an update on any other
+`CLOUDFIELD_NO_UPDATE_CHECK` does not turn off: an update on any other
 filesystem rolls back with the check's error, so
 [move the data directory](#moving-the-data-directory-to-xfs) first.
 
@@ -1408,7 +1408,7 @@ channel, `channel_wait`, `declined`, `decline_note` and `schedule_error` are
 in `server.update_status` ([local-gateway.md](local-gateway.md)), which the
 dashboard's Settings reads; `--status` does not print them.
 
-Turn it off with `AETHER_NO_UPDATE_CHECK=1` (any non-empty value) in
+Turn it off with `CLOUDFIELD_NO_UPDATE_CHECK=1` (any non-empty value) in
 `/etc/aether/aether-server.env`, then restart the server. That stops the
 release check on every setting: the server finds no release, so it prompts
 for none and schedules none, and one it scheduled earlier does not apply.
