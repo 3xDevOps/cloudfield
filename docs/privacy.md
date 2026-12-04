@@ -972,7 +972,8 @@ notices no longer arrive there
 ([slack.md](slack.md#link-your-slack-account)). `cloudfield audit`, your own
 audit history, is where you can always look. Each sign-ins
 export is in the audit history as a security entry with the encrypted file's
-SHA-256 as its target and none of its content; a dry run and a refused
+SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
+the release the client gives, and none of its content; a dry run and a refused
 export are recorded with no target.
 
 ## Agent logins

@@ -1715,8 +1715,8 @@ sign-ins no longer match the `inventory` it sends is refused (`-32003`).
 While
 the server encrypts another sign-ins file, the call waits for it. It
 writes its security entry in the audit history before it returns the file,
-with the file's SHA-256 as the target, and returns no file when that write
-fails. `passphrase` is never recorded.
+with the file's SHA-256 as the target and, from the CLI, the client's
+release tag as `client`, and returns no file when that write fails. `passphrase` is never recorded.
 
 | Method | Params | Result |
 | --- | --- | --- |

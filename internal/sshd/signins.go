@@ -109,6 +109,9 @@ func (s *Server) auditSignInsExport(ctx context.Context, member domain.MemberID,
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
 	defer cancel()
 	via, connector, client := auditVia(ctx)
+	if via == ViaCLI {
+		client = clientRelease(ctx)
+	}
 	return as.AddAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, ConnectorID: connector, Client: client,
 		Method: protocol.MethodMemberSignInsExport, Target: digest, Security: true})
 }
@@ -436,16 +439,23 @@ func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID
 }
 
 // callerText is how the call behind ctx came, as a person reads it: the
-// dashboard, or a cloudfield client and the release it gives, when that
-// is a release tag of at most 40 bytes: the client says its own.
+// dashboard, or a cloudfield client and the release it gives.
 func (s *Server) callerText(ctx context.Context) string {
 	via, _, _ := auditVia(ctx)
 	if via != ViaCLI {
 		return "the dashboard this server hosts"
 	}
-	from := "a cloudfield client"
-	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && len(id.client.Version) <= 40 && selfupdate.ValidTag(id.client.Version) {
-		from += " at release " + id.client.Version
+	if release := clientRelease(ctx); release != "" {
+		return "a cloudfield client at release " + release
 	}
-	return from
+	return "a cloudfield client"
+}
+
+// clientRelease is the release a cloudfield client gives for itself, when
+// that is a release tag of at most 40 bytes, and "" otherwise.
+func clientRelease(ctx context.Context) string {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && len(id.client.Version) <= 40 && selfupdate.ValidTag(id.client.Version) {
+		return id.client.Version
+	}
+	return ""
 }

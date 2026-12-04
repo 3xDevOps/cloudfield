@@ -482,7 +482,8 @@ func TestCodexSignInFollowsCodex(t *testing.T) {
 
 // The notice of an export names the client's release only when it is a
 // release version of at most 40 bytes, since the client says it; the
-// notice, with its advice, stays within one push message.
+// notice, with its advice, stays within one push message, and its audit
+// entry records the same release.
 func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
 	t.Parallel()
 	notices := &informPush{}
@@ -509,6 +510,16 @@ func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
 		}
 		if !shown && strings.Contains(body, " at release") {
 			t.Errorf("version %q: notice %q names a release", version, body)
+		}
+		if err := e.srv.auditSignInsExport(ctx, "mem-test", "digest"); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: "mem-test", Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]string{true: version, false: ""}[shown]; len(entries) != 1 || entries[0].Via != ViaCLI || entries[0].Client != want {
+			t.Errorf("version %q: audit entry %+v, want via cli and client %q", version, entries, want)
 		}
 	}
 }
