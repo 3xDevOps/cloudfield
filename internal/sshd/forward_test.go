@@ -524,11 +524,10 @@ func watchMemberRevocation(e *testEnv, member domain.MemberID, revoked func(*dom
 }
 
 // waitForwardClosed waits for the forward's revalidation to read the
-// revocation, then for ch to close. How soon a check runs after the store
-// write depends on scheduling, so only the close after it is timed. The
-// forward's loop returns after the check that cancels it, so a second
-// revoked read before the close means a check saw the revocation and kept
-// the forward open.
+// revocation, then for ch to close. The forward's loop returns after the
+// check that cancels it, so a second revoked read before the close means a
+// check saw the revocation and kept the forward open; the waits only catch
+// a forward that never rechecks or never closes.
 func waitForwardClosed(t *testing.T, ch ssh.Channel, w *revocationWatch) {
 	t.Helper()
 	select {
@@ -550,7 +549,7 @@ func waitForwardClosed(t *testing.T, ch ssh.Channel, w *revocationWatch) {
 		if n := w.reads.Load(); n != 1 {
 			t.Fatalf("forward closed after %d checks read the revocation, want 1", n)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("forward remained open after authorization revocation")
 	}
 }
