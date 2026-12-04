@@ -166,6 +166,28 @@ func TestRecipientContainersPinTheirOwnLogin(t *testing.T) {
 	e.assertLoginMounts(t, e.terminal(t), "terminal", e.pins()...)
 }
 
+// A login file the CLI rewrites in place is pinned in the run and the
+// environment terminal while it exists, and is not created when it does not.
+func TestLoginWrittenInPlaceIsPinnedWhilePresent(t *testing.T) {
+	t.Parallel()
+	const piLogin = ".pi/agent/auth.json"
+	e := newSharerEnv(t)
+	if got := subpathMounts(e.terminal(t)); slices.Contains(got, e.pin(piLogin)) {
+		t.Fatalf("terminal mounts = %+v, want no pin of a missing %s", got, piLogin)
+	}
+	if _, err := os.Lstat(filepath.Join(e.adaHome, piLogin)); !os.IsNotExist(err) {
+		t.Fatalf("%s after the terminal started: %v, want it still missing", piLogin, err)
+	}
+
+	present := newSharerEnv(t)
+	writeHomeFiles(t, present.adaHome, piLogin)
+	for name, spec := range map[string]runtime.Spec{"terminal": present.terminal(t), "run": present.ownRun(t)} {
+		if got := subpathMounts(spec); !slices.Contains(got, present.pin(piLogin)) {
+			t.Fatalf("%s mounts = %+v, want %+v", name, got, present.pin(piLogin))
+		}
+	}
+}
+
 // preSubpathEngine is an engine older than Docker 26.0, which cannot mount
 // a path beneath a member home.
 type preSubpathEngine struct{ *fakeRuntime }

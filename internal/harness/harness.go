@@ -332,6 +332,11 @@ type Profile struct {
 	// mounted in place in the owner's own containers too; the rename then
 	// fails with EBUSY and the CLI falls back to rewriting the shared inode.
 	PinnedLogins []string
+	// PinnedWhilePresent are login files the CLI rewrites in place, mounted
+	// in place like PinnedLogins while they exist, so nothing outside the
+	// container can replace them by rename either. A missing one is not
+	// created.
+	PinnedWhilePresent []string
 	// VMState is where the CLI keeps SQLite databases in WAL mode that its
 	// sessions share. Sessions in separate VMs cannot share one, so in a
 	// session VM each directory is the session's own.
@@ -563,13 +568,15 @@ var profiles = map[string]Profile{
 		EffortLevels:    []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"},
 		EnvPassthrough:  []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"},
 		CredentialPaths: []string{".pi/agent/auth.json"},
-		LocalRoot:       ".pi",
-		DenyNames:       []string{"auth.json", "oauth.json"},
-		InstructionArgs: []string{"--append-system-prompt", InstructionsPlaceholder},
-		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true},
-		StatusArgs:      []string{"-e", CoordPlaceholder + "/" + agentstatus.PiExtensionName},
-		StatusFiles:     map[string][]byte{agentstatus.PiExtensionName: agentstatus.PiExtension},
-		NPMPackage:      "@earendil-works/pi-coding-agent",
+		// pi writes auth.json in place with writeFileSync.
+		PinnedWhilePresent: []string{".pi/agent/auth.json"},
+		LocalRoot:          ".pi",
+		DenyNames:          []string{"auth.json", "oauth.json"},
+		InstructionArgs:    []string{"--append-system-prompt", InstructionsPlaceholder},
+		Capabilities:       Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true},
+		StatusArgs:         []string{"-e", CoordPlaceholder + "/" + agentstatus.PiExtensionName},
+		StatusFiles:        map[string][]byte{agentstatus.PiExtensionName: agentstatus.PiExtension},
+		NPMPackage:         "@earendil-works/pi-coding-agent",
 		// The vendor's install instruction adds --ignore-scripts.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" --ignore-scripts @earendil-works/pi-coding-agent; else echo \"npm is not in this environment's PATH, and pi installs through npm\" >&2; false; fi",
 		LoginCommand:  "pi",

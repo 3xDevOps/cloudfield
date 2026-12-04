@@ -706,6 +706,8 @@ lists exactly what is shared.
   picks one. A session that cannot move fails with `account share revoked:
   <owner> revoked access to their account; no other account can run <agent>`, or
   another reason [security.md](security.md#account-sharing) lists.
+  Revoking does not sign the login out: a session on the share could read it,
+  and a copy taken then works until the agent's vendor ends that sign-in.
 - An agent you defined with `cloudfield agent add` runs only on your own account. A
   shared account shows it disabled as **Your account only**.
 - An owner with no login shows **Needs `<owner>`'s login**. A CLI launch fails with `Grace
@@ -721,7 +723,8 @@ lists exactly what is shared.
   holds an Anthropic Console sign-in, which stays in Grace's own sessions;
   sharing needs a subscription login at ~/.claude/.credentials.json`.
 - Every member's containers mount their own Claude Code and Gemini login files
-  in place, so a token refresh rewrites the file instead of replacing it. A
+  in place, and their pi login file while they have one, so a token refresh
+  rewrites the file instead of replacing it. A
   server on Docker Engine older than 26.0 mounts none, and cannot share either.
   Recipients see the owner's refreshed login, and a session on a shared account
   keeps the owner's login mounted. A container started before v0.7.7-beta.1

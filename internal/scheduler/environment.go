@@ -1048,11 +1048,11 @@ func (s *Scheduler) pinnedLogins(ctx context.Context, member domain.MemberID, ho
 	}
 	var pins []runtime.Mount
 	for _, profile := range harness.Profiles() {
-		rels := profile.PinnedLogins
+		rels := append(slices.Clip(profile.PinnedLogins), profile.PinnedWhilePresent...)
 		var legacy string
 		if ac := profile.AccountConfig; ac != nil && !isolated {
 			legacy = ac.Legacy
-			rels = append(slices.Clip(rels), path.Join(ac.Dir, path.Base(ac.File)), legacy)
+			rels = append(rels, path.Join(ac.Dir, path.Base(ac.File)), legacy)
 		}
 		for _, rel := range rels {
 			target := path.Join(home, rel)
@@ -1062,7 +1062,7 @@ func (s *Scheduler) pinnedLogins(ctx context.Context, member domain.MemberID, ho
 			dir, pathErr := s.cfg.Homes.LoginPathIsDir(member, rel)
 			// A Legacy file Aether created would be read in place of the
 			// CLI's config, so only one already there is pinned.
-			if errors.Is(pathErr, fs.ErrNotExist) && rel != legacy {
+			if errors.Is(pathErr, fs.ErrNotExist) && rel != legacy && !slices.Contains(profile.PinnedWhilePresent, rel) {
 				pathErr = s.cfg.Homes.PrepareLoginMountpoint(member, rel, false)
 			}
 			if pathErr != nil || dir {
