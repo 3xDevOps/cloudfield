@@ -480,6 +480,11 @@ mounted. It is package `internal/guest/home`, API
   In a VM with checkout disks, the helper freezes only the session's
   processes and the guest keeps running, so the locks lapse only if the
   guest stops its renewals while the session is frozen.
+- Idle sleep can halt an idle session's VM in memory instead of saving it
+  (`haltLive`, `internal/scheduler/sleep_halt.go`, then `engine.halt`):
+  Cloud Hypervisor pauses the guest and the monitor runs on, so the locks
+  lapse after the lease. The guest runs on at the wake and learns of the
+  lapse from `lock_gen`.
 - The memory brake freezes the VM's whole systemd unit through its
   `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
   the monitor, and with it the service, is frozen with the guest and
@@ -495,7 +500,9 @@ mounted. It is package `internal/guest/home`, API
   locks at once, and a waiter in another VM takes them. The save of a
   frozen VM thaws it, pauses its guest and writes the snapshot with the
   service running, so a snapshot that takes longer than what is left of
-  the lease lapses the locks before the monitor ends. A save that fails
+  the lease lapses the locks before the monitor ends. After that thaw the
+  lapse is at least `LockRenewInterval` away for a guest that renewed on
+  time. A save that fails
   before it commits the snapshot resumes the guest (`resumeAfter`)
   without the lapsed locks, and the guest learns so from `lock_gen`; a
   guest Cloud Hypervisor had paused before the freeze stays paused and
