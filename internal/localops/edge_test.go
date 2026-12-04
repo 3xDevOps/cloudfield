@@ -71,8 +71,8 @@ func TestGitRemoteReplacesAnEarlierAetherSSHCommand(t *testing.T) {
 	for _, earlier := range []string{
 		"/home/linuxbrew/.linuxbrew/Cellar/aether/1.4.0/bin/aether edge-ssh",
 		"'/opt/old builds/aether' edge-ssh",
-		"/home/you/.local/bin/cloudfield edge-ssh",
-		"'/opt/old builds/cloudfield.exe' edge-ssh",
+		shellquote.Quote(filepath.Join(t.TempDir(), "bin", "cloudfield")) + " edge-ssh",
+		shellquote.Quote(filepath.Join(t.TempDir(), "old builds", "cloudfield.exe")) + " edge-ssh",
 	} {
 		repo := t.TempDir()
 		git(t, repo, "init")
@@ -89,6 +89,8 @@ func TestGitRemoteReplacesAnEarlierAetherSSHCommand(t *testing.T) {
 		"/usr/bin/aether edge-ssh; ssh",
 		"/usr/bin/aetherx edge-ssh",
 		"/usr/bin/cloudfieldx edge-ssh",
+		"cloudfield edge-ssh",
+		"./tools/cloudfield edge-ssh",
 		"'/usr/bin/aether' edge-ssh",
 	} {
 		repo := t.TempDir()

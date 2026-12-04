@@ -447,7 +447,8 @@ falls back to the edge. The direct path admits approved devices only, so under
 
 `cloudfield link` points the repository's `aether` remote at
 `<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
-edge-ssh`, by the binary's path, so `git push aether` goes through the edge. A
+edge-ssh`, so `git push aether` goes through the edge. It names the binary by
+the same path as `cloudfield ssh-config` ([terminal.md](terminal.md)). A
 value an earlier `aether` or `cloudfield` binary wrote is replaced. If the
 repository already sets a different `core.sshCommand`, it prints the line to
 add instead.
