@@ -377,6 +377,11 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	if err := e.receiveSessionPack(ctx, run, repo, source, head, bound); err != nil {
 		return "", err
 	}
+	// Recorded before the move, so a crash between the two cannot leave the
+	// branch at a tip the session's store does not name as its own.
+	if _, err := e.git(ctx, source, "update-ref", publishingTipRef, head); err != nil {
+		return "", fmt.Errorf("gitengine: record the tip session %s publishes: %w", run, err)
+	}
 	return e.moveRunRef(ctx, run, repo, ref, head, before)
 }
 
@@ -455,10 +460,15 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 }
 
 // publishedBySession reports whether tip is the last tip a publish of the
-// session moved its branch to, as its store records.
+// session moved its branch to, or the tip its last publish set out to move
+// it to, as its store records.
 func (e *Engine) publishedBySession(ctx context.Context, store, tip string) bool {
-	recorded, err := e.refTip(ctx, store, publishedTipRef)
-	return err == nil && recorded == tip
+	for _, ref := range []string{publishedTipRef, publishingTipRef} {
+		if recorded, err := e.refTip(ctx, store, ref); err == nil && recorded == tip {
+			return true
+		}
+	}
+	return false
 }
 
 // publishedTip is run's workspace repository and its branch's tip there, ""

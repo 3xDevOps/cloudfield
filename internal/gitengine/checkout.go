@@ -791,6 +791,10 @@ func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta run
 // retention of that history must not read or pack the commit it names.
 const publishedTipRef = "refs/cloudfield/published-tip"
 
+// publishingTipRef, beside it, names the tip the session's last publish set
+// out to move its branch to.
+const publishingTipRef = "refs/cloudfield/publishing-tip"
+
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches. Snapshot objects are detached from the checkout's
 // alternate object database before removal. Idempotent on missing paths.
