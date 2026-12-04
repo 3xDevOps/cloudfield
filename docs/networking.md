@@ -359,7 +359,7 @@ and a finished or failed session waits for a digest every 30 minutes. Pushes
 within 2 minutes of another join it as one quiet summary, and
 [quiet hours](watches.md#notification-preferences) hold every push for a digest
 sent when they end. A session's [question to its owner](coordination.md#where-a-person-sees-a-question)
-is pushed as a need unless it is `fyi` or the session's questions keep
+is pushed, to whoever may answer it, as a need unless it is `fyi` or the session's questions keep
 taking their default, which go to the digest. An [assistant card](watches.md#assistant-cards) is pushed with
 **Review…**, which opens the card where you approve it, and **Decline**,
 where the device shows them. Sessions the

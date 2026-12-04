@@ -1481,27 +1481,49 @@ With the setting on, `attention.list` lists each open question as an item of
 kind `ask` of its own, keyed by its question id under `question`, beside the
 session's own row: a permission request on the same session hides none of its
 questions. A needs-input question replaces the session's needs-input row, so
-it is listed once. The session's owner and the member in control of it list
-its questions; another teammate with Steer lists none and is refused by
-`question.answer`. A handoff moves open questions to the new owner, who lists
-and answers them; the old owner can do neither. The list reads them in two
-queries per workspace and none per item: the owner's open questions on
-`idx_questions_open`, then the open and defaulted questions of the live
-sessions the member owns or controls on `idx_questions_run`.
+it is listed once, and only while the session still waits on input: answered
+in the session itself, it drops off the list. A question is listed only to
+the member who may answer it, as `question.answer` admits them: the member in
+control of the session while one is, else its owner, with Steer on it.
+Anyone else, the owner included while a teammate controls the session, lists
+none and is refused by `question.answer`. A handoff moves open questions to
+the new owner, who lists and answers them; the old owner can do neither. The
+list reads them in at most four queries per workspace and none per item: the
+owner's open questions on `idx_questions_open`, the open questions of the
+live sessions the member controls and does not own on `idx_questions_run`,
+the owner's defaulted questions on `idx_questions_defaulted`, and the
+sessions not listed as current.
 
 **Needs you** shows each one with the question, the session's pick and its
 reason, the default and when it is taken, the urgency, one button per option
-(the pick first), **Answer in words** and **Open session**. An `in_person`
-question says `Only you can answer: no connector or assistant may.` While
-another member controls the session, the owner's card says the question is
-theirs and offers no answer. A question of a session that ended offers
-**Dismiss**, and its options only while an answer still reaches a live parent
-session. `attention.list` also returns `defaulted`: questions of live sessions
-that took their default in the last 24 hours. Needs you lists those that
-defaulted since this device last opened it under **Went ahead on their
-default**, with the default taken and **Send a different answer**, which
-sends a late answer. A `run.question` event, carrying the question id and
-state and never its text, tells dashboards to read the list again.
+reading `Answer: <label>` (the pick first), **Answer in words** and **Open
+session**. An `in_person` question says `Only you can answer: no connector or
+assistant may.` A refusal from the server stays on the page after its
+question leaves the list, as an answer whose delivery is uncertain does.
+
+A question of a session that ended takes an answer only while it reaches the
+session's live parent as mail: the session was an attached subsession and the
+question is not a needs-input one. Otherwise `question.answer` refuses it
+(`session <id> ended and no session it reports to is live, so nothing would
+read an answer to question <id>; launch a follow-up session with your answer,
+or dismiss the question`), and the card offers **Dismiss** and, per option and
+in words, **Follow up**, which opens the launch dialog with the question and
+the chosen answer as the new session's task.
+
+`attention.list` also returns `defaulted`: the questions of the caller's
+sessions, live or ended, that took their default after `defaulted_since`
+(RFC 3339), or in the last 24 hours without it. **Needs you** sends the time
+of the newest default it last showed on this device and lists those after it
+under **Went ahead on their default**, with the default taken; a live
+session's also offers **Send a different answer**, which sends a late answer.
+That time moves only once a read that succeeded was shown, and it is the
+server's time. A `run.question` event, carrying the question id and state and
+never its text, tells dashboards to read the list again; a needs-input
+question's answer is announced once its delivery settled.
+
+The board's **Answer** on a session with a question, the session's header and
+a tapped question push open Needs you at the question
+(`/?page=needs-you&id=<question-id>`).
 
 `cloudfield sessions <session-id>` prints a question's pick, default and
 deadline and the commands that answer it:
@@ -1512,15 +1534,20 @@ cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
 ```
 
 An argument that is one of the question's option ids answers with that
-option; anything else, or `-` to read stdin, answers in words. Connectors
-answer with `aether_answer`: `answer_id` is the question id, with `option_id`
-or `answer`, and the scopes above apply. The Assistant's `aether_answer`
-refuses a session's question before calling the server.
+option; anything else, or `-` to read stdin, answers in words. The same
+command sends a late answer to a question that took its default while its
+session is live. Connectors answer with `aether_answer`: `answer_id` is the
+question id, with `option_id` or `answer`, and the scopes above apply.
+`aether_get_session` keeps the session's own most urgent need under
+`needs_you` and lists its questions apart under `questions`. The Assistant's
+`aether_answer` refuses a session's question before calling the server.
 
-A `blocking` or `soon` question is pushed to the session's owner as a need
-is, `Asks you: <question>`, after the agent's own permission requests and
-questions and before the session's status; an `fyi` question goes to the
-[digest](networking.md#notifications). Once two of a session's questions took
+A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
+oldest first) is pushed to the member who may answer it as a need is, `Asks
+you: <question>`, and opens Needs you at it. It never stands in for the
+session's own requests or status: it is pushed only while the session needs
+nothing else, or has only a finished result to review. An `fyi` question goes
+to the [digest](networking.md#notifications). Once two of a session's questions took
 their default within an hour, its later questions go to the digest too, so a
 session that keeps asking while nobody answers cannot keep waking a phone. A
 needs-input question is pushed as the needs-input report always was. With the
