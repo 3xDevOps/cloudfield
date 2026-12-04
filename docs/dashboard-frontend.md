@@ -4332,7 +4332,9 @@ replays only the newest 200 items, and leaving a session trims it, either of
 which can drop a launch that still runs. A launch id seen again after
 its call settled names a new subagent, keyed `<id>@<seq>`. While the main
 agent only waits on its subagents, the live steps header reads "Waiting on 2
-subagents". A fallback launch shows a card with no nested items;
+subagents", counting no interrupted child. A card reads "Interrupted" for a
+child whose turn ended cancelled (`tool_call.subagent.stopped`) and "Stopped
+when its turn ended" for a call its turn's end left open. A fallback launch shows a card with no nested items;
 an agent with neither child sessions nor a launch call renders as before.
 
 A card opens the subagent inspector (`routes/run/subagent-inspector.tsx`)

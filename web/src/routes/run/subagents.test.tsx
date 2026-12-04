@@ -175,6 +175,27 @@ describe('subagents in the session view', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Subagent' })).toBeNull())
   })
 
+  it('reads a subagent interrupted while its parent works as interrupted, one left open by its turn end as stopped then', async () => {
+    open()
+    acpSocket().open({}, [
+      item('turn_start', 1),
+      launch(1, 'a1', 'Find usages', 'in_progress'),
+      launch(1, 'a2', 'Check tests', 'in_progress', { subagent: { description: 'Check tests', type: 'Explore', stopped: true } }),
+    ])
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    const interrupted = await within(log).findByRole('button', { name: 'Check tests, Explore, Stopped' })
+    expect(within(interrupted).getByText('Interrupted')).toBeDefined()
+    expect(within(log).getAllByText('Waiting on 1 subagent').length).toBeGreaterThan(0)
+
+    cleanup()
+    open()
+    acpSocket().open({}, transcript())
+    const endedLog = await screen.findByRole('log', { name: 'Chat' })
+    await openSteps(endedLog, /^Delegated 2 tasks/)
+    const ended = await within(endedLog).findByRole('button', { name: 'Check tests, Explore, Stopped' })
+    expect(within(ended).getByText('Stopped when its turn ended')).toBeDefined()
+  })
+
   it('opens an agent from the address and walks up the breadcrumbs from a nested one', async () => {
     open('n1')
     acpSocket().open({}, [

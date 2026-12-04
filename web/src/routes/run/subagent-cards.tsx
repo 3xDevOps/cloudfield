@@ -126,7 +126,7 @@ function Progress({ runID, agent, state }: { runID: string; agent: Subagent; sta
     case 'failed':
       return <span className="text-state-failed">{line ?? report ?? 'Failed'}</span>
     case 'stopped':
-      return <>{line ?? (agent.call?.task ? 'Stopped' : 'Stopped when its turn ended')}</>
+      return <>{line ?? (agent.call?.task ? 'Stopped' : agent.call?.subagent?.stopped ? 'Interrupted' : 'Stopped when its turn ended')}</>
     case 'launched':
       return <>Launched in the background</>
     case 'unknown': {
