@@ -306,8 +306,8 @@ type fakeUnits struct {
 	rebootOnResume bool
 	resumeWrites   string
 	// cgroups is the cgroup root, which holds a memory.current, a
-	// memory.stat, a cgroup.freeze, a memory.max and a cgroup.procs for
-	// each running unit. proc is /proc, with the stat and maps of each
+	// memory.stat, a cgroup.freeze, a memory.max, a cpu.weight and a
+	// cgroup.procs for each running unit. proc is /proc, with the stat and maps of each
 	// unit's Cloud Hypervisor: a booted one maps shared memory, a restored
 	// one the memory file of the state it restored, privately, unless
 	// restoreCopies has it copy the memory as a restore that fell back does.
@@ -356,6 +356,15 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 		return err
 	}
 	if err = os.WriteFile(filepath.Join(u.cgroup(name), "memory.max"), nil, 0o644); err != nil {
+		return err
+	}
+	weight := "100"
+	for _, p := range properties {
+		if w, ok := strings.CutPrefix(p, "CPUWeight="); ok {
+			weight = w
+		}
+	}
+	if err = os.WriteFile(filepath.Join(u.cgroup(name), "cpu.weight"), []byte(weight+"\n"), 0o644); err != nil {
 		return err
 	}
 	u.mu.Lock()
@@ -440,8 +449,12 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 
 func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
 
-// SetProperty writes a MemoryMax to the unit's memory.max, as systemd does.
+// SetProperty writes a MemoryMax to the unit's memory.max and a CPUWeight
+// to its cpu.weight, as systemd does.
 func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {
+	if weight, ok := strings.CutPrefix(property, "CPUWeight="); ok {
+		return os.WriteFile(filepath.Join(u.cgroup(name), "cpu.weight"), []byte(weight+"\n"), 0o644)
+	}
 	value, ok := strings.CutPrefix(property, "MemoryMax=")
 	if !ok {
 		return fmt.Errorf("fake units: set-property %s", property)

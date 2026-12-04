@@ -114,6 +114,10 @@ type engine struct {
 	relays  map[string]*relay
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
+	// startPriority ends the raised CPU weight of each VM this server
+	// started and has not lowered yet.
+	startPriority      map[string]*time.Timer
+	startPriorityLimit time.Duration
 
 	unitIDMu  sync.Mutex
 	hostHasID func(ctx context.Context, id int) (bool, error)
@@ -133,6 +137,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
+		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
 		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
@@ -677,6 +682,9 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if rec.Lifetime > 0 {
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
+	if rec.session() {
+		properties = append(properties, fmt.Sprintf("CPUWeight=%d", startCPUWeight))
+	}
 	if err := e.stopUnit(ctx, rec.Key); err != nil {
 		return err
 	}
@@ -702,10 +710,10 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err := os.Remove(e.path(rec.Key, eventsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: remove the last monitor's events of VM %s: %w", rec.Key, err)
 	}
-	if err := e.units.Start(ctx, unitName(rec.Key), argv, properties); err != nil {
-		return err
+	if rec.session() {
+		e.limitStartPriority(rec.Key)
 	}
-	return nil
+	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
 }
 
 // stopUnit waits until no process of key's last unit is left: a unit still

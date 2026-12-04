@@ -239,3 +239,11 @@ func counterDelta(from, to uint64) uint64 {
 	}
 	return to - from
 }
+
+// endStartPriority is called once cid's session has its agent, after a
+// launch or a wake.
+func (s *Scheduler) endStartPriority(cid runtime.ID) {
+	if vms, ok := s.cfg.Runtime.(runtime.StartPriorityRuntime); ok {
+		vms.EndStartPriority(cid)
+	}
+}

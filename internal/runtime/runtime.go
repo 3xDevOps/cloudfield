@@ -128,6 +128,15 @@ type FreezeRuntime interface {
 	Thaw(ID) error
 }
 
+// StartPriorityRuntime optionally runs a session's container ahead of the
+// others for the host's CPUs from the moment a Start or Restore runs it, so
+// the session is not slow to start on a busy host. EndStartPriority says
+// whoever waited for the session has it; the runtime ends the priority by
+// itself for a start nobody reports, and for one a server that stopped left.
+type StartPriorityRuntime interface {
+	EndStartPriority(ID)
+}
+
 // CacheRuntime optionally starts a container whose cache disk is never
 // published to its member's pool of caches (Spec.CacheUnpublished), which
 // PublishCache lifts for a container some member now owns.
