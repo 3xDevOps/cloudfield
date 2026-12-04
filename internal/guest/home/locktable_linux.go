@@ -321,7 +321,8 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 // what is believed takes again what c may have unlocked or downgraded, and
 // downgrades what it may have upgraded; a range c may have taken stays on
 // the service until it ends that record. A new run holds nothing and was
-// reported.
+// reported. It is for calls whose error the program receives: Lock calls. A
+// given-up LockRelease or Release is not ended with it.
 func (t *lockTable) failed(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
