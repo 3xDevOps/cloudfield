@@ -193,6 +193,7 @@ describe('ConnectionError', () => {
 
       expect(screen.getByRole('heading', { name: 'Your server failed while admitting this computer' })).toBeDefined()
       expect(screen.queryByText(/refused this computer's device key/)).toBeNull()
+      expect(screen.getByText(/ask an admin of the server to run the log command/)).toBeDefined()
       expect(screen.getByText(banner)).toBeDefined()
       expect(screen.getByRole('button', { name: 'Retry connection' })).toBeDefined()
     })

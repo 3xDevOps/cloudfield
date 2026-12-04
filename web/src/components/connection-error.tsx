@@ -218,11 +218,11 @@ function copyFor({ kind, dead, edge, serverID, approvalCode, retired }: Connecti
 
   if (kind === 'admit-failed') {
     return {
-      icon: ServerOff,
-      eyebrow: 'Admission failed',
+      icon: CircleAlert,
+      eyebrow: 'Server error',
       title: 'Your server failed while admitting this computer',
       description:
-        "The server hit an error of its own before it finished admitting this computer, so nothing was refused. Retry. If it fails again, an admin finds the reason in the server log; the details below carry the command.",
+        'The server hit an error of its own before it finished admitting this computer, so nothing was refused. Retry. If it fails again, ask an admin of the server to run the log command under Technical details; if you run the server, run it yourself.',
       action: 'Retry connection',
     }
   }

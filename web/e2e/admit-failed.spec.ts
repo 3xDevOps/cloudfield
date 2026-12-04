@@ -15,7 +15,7 @@ test('a failed admission reads as a server error to retry, not a refused key', a
       json: {
         error: {
           code: -32004,
-          message: `server.info: server unreachable: ${banner}`,
+          message: `server unreachable: ${banner}`,
           data: { refusal: { kind: 'admit-failed', refusal: banner } },
         },
       },
@@ -28,6 +28,7 @@ test('a failed admission reads as a server error to retry, not a refused key', a
   await expect(heading).toBeVisible()
   const alert = page.getByRole('alert').filter({ has: heading })
   await expect(alert).toContainText('nothing was refused')
+  await expect(alert).toContainText('ask an admin of the server to run the log command under Technical details')
   await expect(alert).not.toContainText("refused this computer's device key")
   await expect(alert.getByRole('button', { name: 'Retry connection' })).toBeVisible()
 })
