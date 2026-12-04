@@ -802,14 +802,3 @@ func TestAgentListCarriesASignedOutLogin(t *testing.T) {
 		t.Errorf("rpcError(%v) = %+v, want an invalid state with the whole message", refused, got)
 	}
 }
-
-// Sign in again refused on a server that runs sessions as VMs is an invalid
-// state carrying the whole reason, which the dashboard shows beside the
-// disabled control.
-func TestSignInAgainOnSessionVMsIsAnInvalidState(t *testing.T) {
-	t.Parallel()
-	refused := fmt.Errorf("scheduler: %w", scheduler.ErrReplaceOnVMs)
-	if got := rpcError(refused); got.Code != protocol.CodeInvalidState || got.Message != refused.Error() {
-		t.Errorf("rpcError(%v) = %+v, want an invalid state with the whole message", refused, got)
-	}
-}

@@ -44,6 +44,7 @@ const (
 	Home_Lock_FullMethodName        = "/aether.guest.v1.Home/Lock"
 	Home_Getlk_FullMethodName       = "/aether.guest.v1.Home/Getlk"
 	Home_LockRelease_FullMethodName = "/aether.guest.v1.Home/LockRelease"
+	Home_LockRenew_FullMethodName   = "/aether.guest.v1.Home/LockRenew"
 )
 
 // HomeClient is the client API for Home service.
@@ -71,6 +72,18 @@ type HomeClient interface {
 	// LockRelease drops every byte-range lock of owner on the handle's file,
 	// as a close does.
 	LockRelease(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
+	// LockRenew tells the service the guest is alive. The service ends every
+	// lock of a VM it has heard no lock call from for home.LockLease, 30
+	// ticks it handles one a second: normally 29 to 30 seconds, later by the
+	// delay of a tick handled late by less than 3 seconds. A lock call
+	// counts only when it reaches its handler: not a repeat answered from a
+	// kept result or with EINPROGRESS, nor one refused before, so the guest
+	// never takes such an answer for a renewal. A guest that holds or waits
+	// for a lock sends a lock call at least every 10 seconds
+	// (home.LockRenewInterval), LockRenew when it has none other. After a
+	// stall of the service itself, it is left at least that long to send
+	// one. LockRenew answers lock_seq and lock_gen and is never kept.
+	LockRenew(ctx context.Context, in *HomeLockRenewRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 }
 
 type homeClient struct {
@@ -271,6 +284,16 @@ func (c *homeClient) LockRelease(ctx context.Context, in *HomeLockRequest, opts 
 	return out, nil
 }
 
+func (c *homeClient) LockRenew(ctx context.Context, in *HomeLockRenewRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeErrnoReply)
+	err := c.cc.Invoke(ctx, Home_LockRenew_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HomeServer is the server API for Home service.
 // All implementations must embed UnimplementedHomeServer
 // for forward compatibility.
@@ -296,6 +319,18 @@ type HomeServer interface {
 	// LockRelease drops every byte-range lock of owner on the handle's file,
 	// as a close does.
 	LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
+	// LockRenew tells the service the guest is alive. The service ends every
+	// lock of a VM it has heard no lock call from for home.LockLease, 30
+	// ticks it handles one a second: normally 29 to 30 seconds, later by the
+	// delay of a tick handled late by less than 3 seconds. A lock call
+	// counts only when it reaches its handler: not a repeat answered from a
+	// kept result or with EINPROGRESS, nor one refused before, so the guest
+	// never takes such an answer for a renewal. A guest that holds or waits
+	// for a lock sends a lock call at least every 10 seconds
+	// (home.LockRenewInterval), LockRenew when it has none other. After a
+	// stall of the service itself, it is left at least that long to send
+	// one. LockRenew answers lock_seq and lock_gen and is never kept.
+	LockRenew(context.Context, *HomeLockRenewRequest) (*HomeErrnoReply, error)
 	mustEmbedUnimplementedHomeServer()
 }
 
@@ -362,6 +397,9 @@ func (UnimplementedHomeServer) Getlk(context.Context, *HomeLockRequest) (*HomeLo
 }
 func (UnimplementedHomeServer) LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method LockRelease not implemented")
+}
+func (UnimplementedHomeServer) LockRenew(context.Context, *HomeLockRenewRequest) (*HomeErrnoReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method LockRenew not implemented")
 }
 func (UnimplementedHomeServer) mustEmbedUnimplementedHomeServer() {}
 func (UnimplementedHomeServer) testEmbeddedByValue()              {}
@@ -726,6 +764,24 @@ func _Home_LockRelease_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Home_LockRenew_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeLockRenewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HomeServer).LockRenew(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Home_LockRenew_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HomeServer).LockRenew(ctx, req.(*HomeLockRenewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Home_ServiceDesc is the grpc.ServiceDesc for Home service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -808,6 +864,10 @@ var Home_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LockRelease",
 			Handler:    _Home_LockRelease_Handler,
+		},
+		{
+			MethodName: "LockRenew",
+			Handler:    _Home_LockRenew_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -124,7 +124,7 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
 
 /** Adds a Claude Code login, or signs an added one in again, in a sign-in container of its own. */
 function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) {
-  const { logins, signIn: listedSignIn, shareNew, addedRefused, replaceRefused, error: readError, reload } = useAgentLogins(client, true)
+  const { logins, signIn: listedSignIn, shareNew, addedRefused, error: readError, reload } = useAgentLogins(client, true)
   // A sign-in whose result arrived is over, though the list read before it still names it.
   const [over, setOver] = useState<string | null>(null)
   const signIn = listedSignIn?.login_id === over ? null : listedSignIn
@@ -221,7 +221,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           <NothingAdded
             text={outcome.refused}
             onClose={closeSignIn}
-            onAgain={afterEnd === 'read' && !addedRefused && (!replaces || (!replaceRefused && logins?.some((login) => login.id === replaces)))
+            onAgain={afterEnd === 'read' && !addedRefused && (!replaces || logins?.some((login) => login.id === replaces))
               ? () => {
                 setError(null)
                 if (!replaces && phase.console !== undefined) setAddKind(phase.console ? 'console' : 'subscription')
@@ -285,22 +285,6 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         <StepBody>
           {error !== addedRefused && startError}
           <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={addedRefused} /></span></Callout>
-        </StepBody>
-        <div className={dialogFooterClass}>
-          <Button variant="secondary" onClick={closeSignIn}>Close</Button>
-        </div>
-      </>
-    )
-  }
-  if (replaces && replaceRefused && !readError && !signIn) {
-    return (
-      <>
-        <DialogHeader>
-          <DialogTitle>Sign in again cannot run on this server</DialogTitle>
-        </DialogHeader>
-        <StepBody>
-          {error !== replaceRefused && startError}
-          <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={replaceRefused} /></span></Callout>
         </StepBody>
         <div className={dialogFooterClass}>
           <Button variant="secondary" onClick={closeSignIn}>Close</Button>

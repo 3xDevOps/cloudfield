@@ -770,13 +770,19 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
+	driver := s.entryDriver(entry)
+	if driver == AgentDriver(s.acp) {
+		s.acp.startKeeperAhead(ctx, entry, cid)
+	}
 	s.mu.Lock()
 	if login := (domain.Account{Member: entry.loginMember, Login: entry.loginID}); entry.loginMember != "" && !slices.Contains(entry.verifiedLogins, login) {
 		entry.verifiedLogins = append(entry.verifiedLogins, login)
 	}
-	sc := entry.sidecar()
+	// Written under the lock, as the keeper started above records itself:
+	// a copy taken before that and written after it would drop the record.
+	werr := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
-	if werr := s.writeSidecar(sc); werr != nil {
+	if werr != nil {
 		return nil, s.failContainer(ctx, entry, cid, "write sidecar", werr)
 	}
 	unlockCaches()
@@ -784,7 +790,6 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err != nil {
 		return nil, s.failContainer(ctx, entry, cid, "attach", err)
 	}
-	driver := s.entryDriver(entry)
 	if perr := driver.Start(ctx, entry, att); perr != nil {
 		_ = att.Close()
 		return nil, s.failContainer(ctx, entry, cid, "start terminal", perr)
@@ -802,6 +807,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 // destroy-pending one.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
 	derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
+	s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
 	s.spareVMEnded(entry.runID)
 	if derr != nil && !errors.Is(derr, runtime.ErrNotFound) {
 		s.mu.Lock()

@@ -4,7 +4,7 @@ name: CI ready
 # request: when it is marked ready, or opened ready. A push starts no run
 # here, so drafts do not pay for these jobs and the author still sees a
 # failure before the pull request joins the merge queue. No check here is
-# required: the merge queue runs the full suite either way.
+# required: the merge queue runs these jobs either way.
 on:
   pull_request:
     types: [opened, ready_for_review]

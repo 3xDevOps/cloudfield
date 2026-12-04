@@ -450,18 +450,3 @@ func TestAgentLoginListSaysWhenAddedLoginsCannotRun(t *testing.T) {
 		t.Fatalf("agent.login.add \"Team\" where added logins run = %v; want the name refused", perr)
 	}
 }
-
-// agent.login.list says why Sign in again cannot run, before it is asked,
-// on a server that refuses it, and says nothing elsewhere.
-func TestAgentLoginListSaysWhenSignInAgainCannotRun(t *testing.T) {
-	e := newLoginEnv(t)
-	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
-	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "replace_refused") {
-		t.Fatalf("agent.login.list where Sign in again runs = %s; want no replace_refused", raw)
-	}
-	reason := scheduler.ErrReplaceOnVMs.Error()
-	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{replaceRefused: reason}
-	if out, raw := e.list(t, e.member.ID); out.ReplaceRefused != reason || out.AddedRefused != "" {
-		t.Fatalf("agent.login.list on a session-VM server = %s; want replace_refused %q alone", raw, reason)
-	}
-}

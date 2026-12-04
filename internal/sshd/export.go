@@ -30,6 +30,9 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 	if err != nil {
 		return protocol.MemberExportResult{}, &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": " + err.Error()}
 	}
+	if len(p.Only) == 0 && !p.Recipe {
+		delete(include, portable.SectionRecipe)
+	}
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return protocol.MemberExportResult{}, err
@@ -39,6 +42,13 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			return protocol.MemberExportResult{}, deniedErr
 		}
 		include[portable.SectionFiles] = true
+	}
+	var noRecipe string
+	if refusal := s.homeRefusal(actor); include[portable.SectionRecipe] && refusal != nil {
+		delete(include, portable.SectionRecipe)
+		if len(p.Only) > 0 {
+			noRecipe = refusal.Message
+		}
 	}
 	reached, err := s.reachableWorkspaces(ctx, actor)
 	if err != nil {
@@ -90,6 +100,14 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 			return protocol.MemberExportResult{}, filesErr
 		}
 	}
+	if noRecipe != "" {
+		f.Leave(recipeLabel, noRecipe)
+	}
+	if include[portable.SectionRecipe] {
+		if recipeErr := s.exportRecipe(member, f); recipeErr != nil {
+			return protocol.MemberExportResult{}, recipeErr
+		}
+	}
 	if p.AgentMemory {
 		f.NeverIncluded = portable.NeverIncludedWithAgentMemory
 	}
@@ -100,7 +118,7 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 	if err != nil {
 		return protocol.MemberExportResult{}, err
 	}
-	out := protocol.MemberExportResult{Size: len(b), Preferences: len(f.Preferences), Notes: len(f.Notes),
+	out := protocol.MemberExportResult{Size: len(b), Sections: []string{}, Preferences: len(f.Preferences), Notes: len(f.Notes),
 		Scan: f.Scan, LeftOut: f.LeftOut, NeverIncluded: f.NeverIncluded}
 	for _, section := range portable.Sections {
 		if include[section] {
@@ -118,6 +136,9 @@ func (s *Server) memberExport(ctx context.Context, prefs PreferenceService, memb
 	for _, a := range f.Files {
 		slot, _ := portable.SlotOf(a.Agent, a.Path)
 		out.Files = append(out.Files, protocol.MemberExportFile{Label: portable.Label(a.Agent, a.Path), Size: len(a.Content()), Memory: slot.Memory})
+	}
+	if f.Recipe != nil {
+		out.Recipe = &protocol.MemberExportFile{Label: recipeLabel, Size: len(f.Recipe.Content())}
 	}
 	if !p.DryRun {
 		sum := sha256.Sum256(b)

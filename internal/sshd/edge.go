@@ -156,7 +156,11 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 			invitation, secret, _, _ := edgeproto.ParseJoinUser(conn.User())
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
-			return s.admitEdge(authCtx, grant, key, invitation, secret)
+			perms, err := s.admitEdge(authCtx, grant, key, invitation, secret)
+			if err != nil {
+				return nil, admitRefusal(err, grant.Account)
+			}
+			return perms, nil
 		},
 	}
 	cfg.AddHostKey(s.hostKey)
@@ -223,6 +227,18 @@ func claimRefusal(err error) error {
 		return refusal(fmt.Errorf("sshd: claim refused: %w", err), edgeproto.RefusedBy(refused))
 	}
 	return refusal(fmt.Errorf("sshd: claim: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: err.Error()})
+}
+
+// admitRefusal shows the client an error admitEdge reached no refusal
+// for, such as a store error after an invitation was accepted, as
+// RefusedAdmitFailed. The banner carries no part of err; the log does.
+func admitRefusal(err error, account edgeproto.Account) error {
+	var banner *ssh.BannerError
+	if errors.As(err, &banner) {
+		return err
+	}
+	slog.Warn("sshd: edge admission failed", "provider", account.Provider, "subject", account.Subject, "error", err)
+	return refusal(fmt.Errorf("sshd: edge admission: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedAdmitFailed, Refusal: edgeproto.RefusalAdmitFailed})
 }
 
 func edgeConnIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {
@@ -426,7 +442,19 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 	// approves the device first, under either policy, after the person
 	// joining was told whose member they would act as.
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount || inv.Member != "" {
-		return nil, s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		err = s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		// Since joinedInvitation read it, the invitation closed or the
+		// account became a member.
+		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); !errors.Is(lookupErr, store.ErrNotFound) {
+			return m, lookupErr
+		}
+		if _, joinErr := s.joinedInvitation(ctx, ids, account, invitation, secret); joinErr != nil {
+			return nil, joinErr
+		}
+		return nil, err
 	}
 	m, err := s.acceptInvitation(ctx, ids, inv, account)
 	if errors.Is(err, store.ErrNotFound) {
@@ -477,6 +505,8 @@ func (s *Server) invitationDevice(ctx context.Context, ids store.IdentityStore, 
 	switch {
 	case errors.Is(err, store.ErrLimit):
 		return tooManyWaiting(err, account)
+	case errors.Is(err, store.ErrKeyHeld):
+		return errKeyOfAnotherAccount
 	case errors.Is(err, store.ErrConflict):
 		dev, err = ids.GetDeviceByCredential(ctx, keyLine)
 	case err == nil:
@@ -584,6 +614,8 @@ func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member
 		switch {
 		case errors.Is(err, store.ErrLimit):
 			return nil, tooManyWaiting(err, account)
+		case errors.Is(err, store.ErrKeyHeld):
+			return nil, errKeyOfAnotherAccount
 		case errors.Is(err, store.ErrConflict):
 			// A concurrent first contact of the same device registered it.
 			dev, err = ids.GetDeviceByCredential(ctx, keyLine)

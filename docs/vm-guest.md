@@ -36,17 +36,27 @@ In order, as PID 1:
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
-6. Makes the swap file `/run/aether-guest/data/swap` on the data disk, at
-   the size `aether.memory` gives, writes its swap header and turns it on
-   with discard, so freed swap goes back to the host. Any failure, such as
-   a kernel built without swap or a full data disk, is logged on the
-   console, not reported as `boot_error`, and the VM runs without swap.
-7. Creates the session cgroup `/sys/fs/cgroup/session` (below).
-8. Listens on every forwarded socket.
-9. Turns on DAMON_RECLAIM ([Memory the guest returns](#memory-the-guest-returns)).
-10. Serves the API on vsock port 1024. It accepts connections from the host
-    only (vsock CID 2): a process in the VM that reached it through vsock
-    loopback could start processes as root.
+6. Creates the session cgroup `/sys/fs/cgroup/session` (below).
+7. Listens on every forwarded socket.
+8. Serves the API on vsock port 1024. It accepts connections from the host
+   only (vsock CID 2): a process in the VM that reached it through vsock
+   loopback could start processes as root.
+9. While it already serves: makes the swap file
+   `/run/aether-guest/data/swap` on the data disk, at the size
+   `aether.memory` gives, writes its swap header and turns it on with
+   discard, so freed swap goes back to the host. Any failure, such as a
+   kernel built without swap or a full data disk, is logged on the console,
+   not reported, and the VM runs without swap.
+10. Then turns on DAMON_RECLAIM
+    ([Memory the guest returns](#memory-the-guest-returns)).
+
+Steps 9 and 10 run beside what the server does in the guest before the
+session starts (the session user's account, the checkout's git setup), none
+of which needs swap. `Boot` waits for them, so no process of the session
+starts without its swap
+([Sessions and processes](#sessions-and-processes)). The helper times each
+step and `Boot` returns the list, which the server logs
+([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
 
 While it waits for a booting or restored VM, the server retries a failed
 connection to that port every 10 ms. At other times its client reconnects with
@@ -54,7 +64,8 @@ a backoff that grows from 50 ms to 1 s.
 
 A step that fails is logged on the serial console and reported by the API's
 `Info` as `boot_error`; the helper still serves, so the server can show the
-error. When it cannot serve at all, it powers the VM off.
+error. A failure of step 10 fails `Boot` with `FailedPrecondition` instead.
+When the helper cannot serve at all, it powers the VM off.
 
 Descriptors 1 and 2 of PID 1 stay the console for the life of the VM. A
 Go write to descriptor 1 or 2 that finds a broken pipe raises `SIGPIPE` to
@@ -246,7 +257,7 @@ back in 25 seconds (`TestKVMColdMemoryReturnsToTheHost`). Clean file pages
 are dropped. A dirty one leaves on a later pass, once the kernel's flusher
 has written it.
 With swap, cold anonymous, tmpfs and shared memory pages, such as
-`/dev/shm`, are tried too and go to the swap file (step 6 of
+`/dev/shm`, are tried too and go to the swap file (step 9 of
 [Boot](#boot)). DAMON rarely reaches idle program memory in a guest that is
 mostly free, though: a program's 64 MiB, left idle in an otherwise idle
 2 GiB VM, stayed in memory for 5 minutes in 5 of 5 VMs, with under 300 KiB
@@ -369,7 +380,7 @@ mounted. It is package `internal/guest/home`, API
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
-  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk` (always) | |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk`, `LockRenew` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
@@ -384,7 +395,8 @@ mounted. It is package `internal/guest/home`, API
   have run it: `mount` would fail with `EINTR` and a repeated `rename` with
   `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
   process killed while the service stalls exits only then.
-- The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
+- The service has lock calls (`Lock`, `Getlk`, `LockRelease`,
+  `LockRenew`) that hold
   `flock` and `fcntl` locks as host locks, which conflict across VMs and
   with containers, but no guest calls them yet, so the point on `flock`
   and `fcntl` below holds.
@@ -407,10 +419,11 @@ mounted. It is package `internal/guest/home`, API
   results in each table.
 - A guest that boots again gets `ENOLCK` for its lock calls if the boot
   before it claimed the service, and claims it if that boot sent no lock
-  call. The old boot's locks last until the VM ends, unless a call ends
-  them first: an `Open` that gives a handle id another file, or a
-  `Release` of it, ends that file's locks at once, from any boot, and
-  another VM can then take them.
+  call. The old boot's locks last until the VM ends or their lease
+  lapses, unless a call ends them first: an `Open` that gives a handle id
+  another file, or a `Release` of it, ends that file's locks at once, from
+  any boot, and another VM can then take them. A lapse does not free the
+  claim: the new boot gets `ENOLCK` until the VM ends.
 - The server ends a VM whose guest restarted on its own, which ends the
   service and frees every lock it holds. It reads Cloud Hypervisor's event
   log each second while it waits on the VM's main process; and during a
@@ -422,6 +435,102 @@ mounted. It is package `internal/guest/home`, API
   not checked: its record says it exited, so no wait reads the log, and
   the server powers it off within 10 minutes of the end, also across a
   server restart. While the server is stopped nothing reads the log.
+- The locks are leased. The service counts, once a second of its own
+  running, the time since the lock boot's last lock call: a `Lock`,
+  `Getlk`, `LockRelease` or `LockRenew` that reaches its handler,
+  whatever the answer. A repeat answered from a kept result or with
+  `EINPROGRESS`, a call refused before its handler, as another boot's
+  lock call is, and every other call renew nothing. A guest that holds or
+  waits for a lock sends a lock call at least every 10 seconds
+  (`home.LockRenewInterval`), `LockRenew` when it has none other. The
+  lease, `home.LockLease`, is 30 ticks the service handles, one a second:
+  normally 29 to 30 seconds after the last renewal, as the first tick
+  can come at any point in the first second. A tick handled late by less
+  than the 3-second stall threshold below moves the lapse later by that
+  delay. When it runs out while the VM holds a lock or one of its calls
+  waits, the lease lapses: the service ends every lock of the VM, ranges,
+  flocks and those on a read-only share's stand-in, and each wait answers `EAGAIN`
+  at its next try, having taken nothing. Handles stay open, and a later
+  lock call on one runs as usual. The monitor log gets one line,
+  `home: released the locks of a guest not heard from`. A lapse with
+  nothing held and nothing waiting changes nothing.
+- A lapse takes one `lock_seq` and starts the next generation of the
+  VM's locks. Every answer that carries `lock_seq`, and every `Getlk`
+  answer that looked at the locks, carries `lock_gen`, the generation it
+  was decided under, from 1 in each run of the service. Answers numbered
+  below a lapse carry the old generation and answers above it the new,
+  so answers with one `lock_seq` never differ in `lock_gen`. A lock the
+  guest learned of under an older generation than the newest it heard is
+  gone, even through a replayed answer of 0. `LockRenew` changes no lock
+  and is never kept, so it pins no operation number; it is a lock call
+  for the boot rule above.
+- `LockLease` is `hostproto.Grace`, the time within which a host and its
+  primary must hear each other for their link to count as up;
+  `TestLockLeaseIsTheHostGrace` fails when they differ.
+- The service counts ticks, not the clock: a ticker drops the ticks a
+  stopped process could not take, so a stall of the service counts as at
+  most one tick. The service does not count its own stall as its guest's
+  silence either. It reads the monotonic clock at each tick once it
+  holds its lock. When more than 3 seconds pass between two ticks it
+  counts, it was stopped or held up, and its guest's calls could not
+  reach it, so no lapse comes until `LockRenewInterval` after that tick,
+  at least, whatever the count says. That covers a monitor stopped by
+  `SIGSTOP` or frozen in its cgroup, as the memory brake does, and one
+  held up that long by load or a slow call: the monotonic clock runs on
+  through all of them. On a host that suspends, the monotonic clock
+  stops with every process, so the service, its ticks and its guest all
+  stop and count on from where they were, as if no time had passed.
+- The lease thus counts the service's running time without a word from
+  the guest, and every stall of the service over 3 seconds starts a new
+  `LockRenewInterval`. A VM frozen again and again, as the memory brake
+  can do while memory stays short, keeps its locks as long as that goes
+  on.
+- A session Pause stops the guest in one of two ways (`engine.pause`).
+  A VM without checkout disks is paused by Cloud Hypervisor: the guest
+  sends nothing, the monitor runs, and the locks lapse after the lease.
+  In a VM with checkout disks, the helper freezes only the session's
+  processes and the guest keeps running, so the locks lapse only if the
+  guest stops its renewals while the session is frozen.
+- Idle sleep can halt an idle session's VM in memory instead of saving it
+  (`haltLive`, `internal/scheduler/sleep_halt.go`, then `engine.halt`):
+  Cloud Hypervisor pauses the guest and the monitor runs on, so the locks
+  lapse after the lease. The guest runs on at the wake and learns of the
+  lapse from `lock_gen`.
+- The memory brake freezes the VM's whole systemd unit through its
+  `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
+  the monitor, and with it the service, is frozen with the guest and
+  nothing lapses. A frozen VM keeps its locks, with no time limit, until
+  it is thawed, saved or closed; a saved VM holds none. `brakeVMMemory`
+  (`internal/scheduler/vm_freeze.go`) freezes the VMs while available
+  memory is below the floor, checked every 500 ms, and `settleFrozen`
+  thaws one VM a check, the longest frozen first, once the floor is free.
+  The guard (`checkVMMemory` and `saveForMemory`,
+  `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
+  a save holds up the next for at most 30 seconds (`memorySaveHold`). A
+  completed save has ended the monitor (`engine.save`), which frees the
+  locks at once, and a waiter in another VM takes them. The save of a
+  frozen VM thaws it, pauses its guest and writes the snapshot with the
+  service running, so a snapshot that takes longer than what is left of
+  the lease lapses the locks before the monitor ends. After that thaw the
+  lapse is at least `LockRenewInterval` away for a guest that renewed on
+  time. A save that fails
+  before it commits the snapshot resumes the guest (`resumeAfter`)
+  without the lapsed locks, and the guest learns so from `lock_gen`; a
+  guest Cloud Hypervisor had paused before the freeze stays paused and
+  learns it only when it next runs. `engine.save` records the VM as
+  saved and exited before it shuts the monitor down. A server restart
+  between the two, or a shutdown whose fallback unit stop fails too,
+  leaves the monitor serving with
+  its guest paused: its locks stay held until the lease lapses or the
+  monitor ends, as the restore of that saved VM ends it. At each check `memoryCandidates` leaves out,
+  among others, a run held awake (a Background one among them), a VM
+  being saved, one whose save failed within the last 5 minutes
+  (`memorySaveRetry`), a launch that is neither a TUI nor an Enhanced
+  one, and an Enhanced session with pending items, and `saveFits` one
+  whose memory does not fit on the data disk. A VM left out now can be
+  chosen at a later check. So a frozen VM keeps its locks with no time
+  limit for as long as it stays frozen and no check chooses it for a
+  save, or until its session is closed.
 - A program in the VM that sends the first lock call with a made-up boot
   id denies locks to its VM's helper for that run of the service, as it
   can already by using up the VM's 1,024 lock descriptors; the home stays
@@ -464,7 +573,8 @@ mounted. It is package `internal/guest/home`, API
   attempt, ordered by `lock_seq` like any call.
 - Operation numbers are not the order in which the service changed the
   locks: a wait can take after a later `LockRelease` answered. So every
-  answer of `Lock`, `LockRelease` and `Release` carries `lock_seq`, which
+  answer of `Lock`, `LockRelease`, `LockRenew` and `Release` carries
+  `lock_seq`, which
   counts up in the order the service decided the answers, and the guest
   applies lock answers to its own table in `lock_seq` order, never in
   operation order. The numbers skip, since a `Getlk` and each try of a
@@ -653,8 +763,9 @@ kills out of the session's.
 
 ## Sessions and processes
 
-`Boot` starts the session the way Docker starts a container, each step only
-after the one before succeeded:
+`Boot` first waits for the swap file and DAMON_RECLAIM ([Boot](#boot),
+steps 9 and 10). It then starts the session the way Docker starts a
+container, each step only after the one before succeeded:
 
 1. Checks every `home` mount except an `overlay`: its target must be a mount
    point in `/proc/self/mountinfo`, at the path its symlinks lead to, and
@@ -688,8 +799,9 @@ after the one before succeeded:
    end of its log when dockerd has exited, and the main process never starts.
 4. The main process, under the ID `main`.
 
-A later `Boot` call, also from a restarted server, returns the first call's
-result. The server sends the setup script until a boot that ran it started
+`Boot` returns the helper's own steps as PID 1 with how long each took
+(`boot_steps`). A later `Boot` call, also from a restarted server, returns
+the first call's result. The server sends the setup script until a boot that ran it started
 the main process; later cold starts boot the root disk it set up, as a
 container keeps its writable layer. A root disk the script never finished
 on starts over from the image.

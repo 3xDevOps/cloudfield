@@ -1123,11 +1123,24 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
-| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. |
+| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cloudfield close` and the connector's close tools show the
 warnings and ask first ([failure-handling.md](failure-handling.md#before-a-close)).
+`run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`) and
+an optional `"acknowledged"`: the `boot_error` of the session's own
+`cleanup_pending` warning, which a person saw and closes anyway. The
+dashboard and `cloudfield close` (`--force` or a `y` answer) send it only
+for a close made while that warning shows, never after a check that failed;
+the connector's close tools never send it, and the Assistant's calls are
+refused with it. When it equals the session's stored boot error at the
+close, the close gives the capture up without booting the VM and succeeds;
+the VM and its disk stay until a later try captures the work or the session
+is deleted
+([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+Any other value, or any value for a session whose sandbox removal is
+pending, closes as a close without it, which fails while the boot fails.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
@@ -1413,6 +1426,8 @@ These serve a client with no dashboard and no stream, such as the
 | --- | --- | --- |
 | `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
+| `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
+| `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
@@ -1468,6 +1483,14 @@ A sudo request is answered whoever holds control. `allow-once` needs the
 session's owner or an admin, `-32001` otherwise; `deny-once` needs only Steer.
 One already decided, withdrawn or timed out is `-32000`, so the gateway does
 not replay `run.input.respond`.
+
+`question.answer` and `question.dismiss` admit only the question's recipient:
+the member in control of the session while one is (`control_held` for anyone
+else), else its current owner. A `needs-input` question's answer is then
+posted as `run.inject` posts a prompt.
+An answer that lost to another answer, the default, supersession or dismissal
+is `-32003`, so the gateway replays neither `question.answer` nor
+`question.dismiss`.
 
 `run.launch` and `template.launch` take an optional `idempotency_key`
 (at most 256 bytes). A retry by the same member with the same key and
@@ -1599,8 +1622,8 @@ The dashboard also calls these methods through the same route:
 | `assistant.history` | `{"before_seq":0,"limit":1000}` | like `run.acp.history`. A `notice` item may carry an `action` record, below |
 | `assistant.item` | `{"seq":12}` | like `run.acp.item` |
 | `workspace.origin` | `WorkspaceOriginParams` (`{"workspace_id":"...","origin":"https://github.com/acme/app.git"}`; `origin` empty clears it) | `WorkspaceOriginResult` - the workspace with its new `origin`, the upstream every new session checkout's `origin` remote points at |
-| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value` |
-| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
+| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value`. A variable under either name of one Cloudfield sets inside sessions carries `note`: `"Cloudfield sets this name itself; it is not passed into sessions"` |
+| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB. A `set` entry under such a name is refused with `-32602` and `<NAME>: ` before the note; `unset` removes one | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
 | `workspace.mirror.status` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | Read-only for admitted members. `WorkspaceMirrorResult` reports whether mirroring is enabled, source, branch, status, observed and accepted commits, check times, public key, and safe warning/error fields; no private key or server path |
 | `workspace.mirror.configure` | `WorkspaceMirrorConfigureParams` (`{"workspace_id":"...","source_url":"https://github.com/acme/app.git","branch":"main","auth":"public"\|"deploy-key"\|"github","known_hosts":"...","github_account_id":42}`; last two fields optional and mode-specific) | `WorkspaceMirrorResult`; deploy-key configuration includes only the public key and safe installation warning; GitHub mode binds the authenticated admin and verified numeric account |
 | `workspace.mirror.refresh` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `WorkspaceMirrorResult` after fetching the configured source branch |
@@ -1681,8 +1704,22 @@ in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
 connector is refused (`-32001`). `agent_files` and `agent_memory` read or
 write [agent files](privacy.md#portable-export) in the caller's own home
-and need the right to launch sessions (`-32001` without it). A file item's
-`replaces_sha256` is the content an `overwrite` replaces, part of the plan.
+and need the right to launch sessions (`-32001` without it). The `recipe`
+section, the caller's `~/.aether/environment.sh`, needs the same right; a
+caller without it gets no `recipe` in `sections`, and one who named it in
+`only` gets it in `left_out` with the reason. The result's `recipe` is
+absent when the file holds none. An export with no `only` holds the
+recipe only when it sends `"recipe":true`, saying the client shows it;
+`only` can name it either way. On an import that sends `"recipe":true`,
+saying the client shows recipes, the recipe is the item
+`recipe`, with `path`, `size` and `sha256` as a file item's; the write
+writes it only when `recipe_sha256` names that `sha256`, so a client that
+never showed the recipe cannot install one. Without `"recipe":true` the
+recipe is listed in `left_alone`, unread whatever it holds, and has no
+item. A recipe is read without
+creating a home that does not exist yet. A file or
+recipe item's `replaces_sha256` is the content an `overwrite` replaces,
+part of the plan.
 Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
@@ -1691,8 +1728,8 @@ member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `member.export` | `{"only":["preferences","notes"],"agent_files":true,"agent_memory":false,"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
-| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
+| `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
 the message names the largest section to leave out with `--only`. Import
@@ -1702,8 +1739,10 @@ an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
 not in lowercase as `cloudfield export` writes it, or a file entry off the
 allow list, repeated, or not matching its `sha256`; its message never
-quotes the file. The size, UTF-8 and surrogate checks cover the whole
-file; the item count and key checks cover only the sections it reads. A
+quotes the file. Every top-level key must be unique: a file that repeats
+one, read or not, is refused whole. The size, UTF-8 and surrogate checks
+also cover the whole file; the item count and key checks inside a
+section cover only the sections it reads. A
 `leave_out` entry that is empty,
 repeated, also a key of `workspaces`, or not the workspace of any item in
 the sections imported fails with `-32602`, naming the entry by position.

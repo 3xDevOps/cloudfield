@@ -332,8 +332,18 @@ type HomeErrnoReply struct {
 	// the service looked at the locks (an invalid request, a handle it does
 	// not hold or whose file is no regular one, EINPROGRESS, an interceptor's
 	// refusal), which changed nothing. A new run of the service, under a new
-	// service id, counts from 1 again and holds no locks.
-	LockSeq       uint64 `protobuf:"varint,2,opt,name=lock_seq,json=lockSeq,proto3" json:"lock_seq,omitempty"`
+	// service id, counts from 1 again and holds no locks. A lapse of the
+	// lease takes a number of its own.
+	LockSeq uint64 `protobuf:"varint,2,opt,name=lock_seq,json=lockSeq,proto3" json:"lock_seq,omitempty"`
+	// lock_gen is set with lock_seq, and by Getlk: the generation of the
+	// VM's locks the answer was decided under. It counts from 1 in each run
+	// of the service and goes up at each lapse of the lease, which ends every
+	// lock of the VM and every wait. Every answer numbered below the lapse's
+	// lock_seq carries the old generation, every answer above it the new, so
+	// a lock an answer under an older generation than the newest the guest
+	// heard reports, even a replayed 0, is no longer held. 0 goes with
+	// lock_seq 0.
+	LockGen       uint64 `protobuf:"varint,3,opt,name=lock_gen,json=lockGen,proto3" json:"lock_gen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -378,6 +388,13 @@ func (x *HomeErrnoReply) GetErrno() int32 {
 func (x *HomeErrnoReply) GetLockSeq() uint64 {
 	if x != nil {
 		return x.LockSeq
+	}
+	return 0
+}
+
+func (x *HomeErrnoReply) GetLockGen() uint64 {
+	if x != nil {
+		return x.LockGen
 	}
 	return 0
 }
@@ -1443,6 +1460,8 @@ type HomeLockRequest struct {
 	// the open file took during the wait while the holder is still there. A
 	// try that finds the wait's handle released or naming another file ends
 	// it with EBADFD; a release or rebind after the last try answers EAGAIN.
+	// A try after a lapse of the lease ends the wait with EAGAIN under the
+	// new lock_gen, nothing taken.
 	Wait          bool `protobuf:"varint,8,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1540,12 +1559,14 @@ func (x *HomeLockRequest) GetWait() bool {
 // none matches. It does not prove which lock the kernel reported: another
 // VM or a host process can hold an identical read lock.
 type HomeLockReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Errno         int32                  `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"`
-	Type          uint32                 `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"`
-	Start         uint64                 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
-	End           uint64                 `protobuf:"varint,4,opt,name=end,proto3" json:"end,omitempty"`
-	Pid           uint32                 `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Errno int32                  `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"`
+	Type  uint32                 `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"`
+	Start uint64                 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
+	End   uint64                 `protobuf:"varint,4,opt,name=end,proto3" json:"end,omitempty"`
+	Pid   uint32                 `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
+	// lock_gen is as in HomeErrnoReply.
+	LockGen       uint64 `protobuf:"varint,6,opt,name=lock_gen,json=lockGen,proto3" json:"lock_gen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1615,6 +1636,49 @@ func (x *HomeLockReply) GetPid() uint32 {
 	return 0
 }
 
+func (x *HomeLockReply) GetLockGen() uint64 {
+	if x != nil {
+		return x.LockGen
+	}
+	return 0
+}
+
+type HomeLockRenewRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HomeLockRenewRequest) Reset() {
+	*x = HomeLockRenewRequest{}
+	mi := &file_home_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HomeLockRenewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HomeLockRenewRequest) ProtoMessage() {}
+
+func (x *HomeLockRenewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_home_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HomeLockRenewRequest.ProtoReflect.Descriptor instead.
+func (*HomeLockRenewRequest) Descriptor() ([]byte, []int) {
+	return file_home_proto_rawDescGZIP(), []int{23}
+}
+
 var File_home_proto protoreflect.FileDescriptor
 
 const file_home_proto_rawDesc = "" +
@@ -1643,10 +1707,11 @@ const file_home_proto_rawDesc = "" +
 	"\x06handle\x18\x02 \x01(\v2\x1b.aether.guest.v1.HomeHandleR\x06handle\"U\n" +
 	"\x0eHomeEntryReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12-\n" +
-	"\x04attr\x18\x02 \x01(\v2\x19.aether.guest.v1.HomeAttrR\x04attr\"A\n" +
+	"\x04attr\x18\x02 \x01(\v2\x19.aether.guest.v1.HomeAttrR\x04attr\"\\\n" +
 	"\x0eHomeErrnoReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x19\n" +
-	"\block_seq\x18\x02 \x01(\x04R\alockSeq\"\xb5\x02\n" +
+	"\block_seq\x18\x02 \x01(\x04R\alockSeq\x12\x19\n" +
+	"\block_gen\x18\x03 \x01(\x04R\alockGen\"\xb5\x02\n" +
 	"\x12HomeSetattrRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
 	"\x06handle\x18\x02 \x01(\v2\x1b.aether.guest.v1.HomeHandleR\x06handle\x12\x17\n" +
@@ -1729,13 +1794,15 @@ const file_home_proto_rawDesc = "" +
 	"\x05start\x18\x05 \x01(\x04R\x05start\x12\x10\n" +
 	"\x03end\x18\x06 \x01(\x04R\x03end\x12\x10\n" +
 	"\x03pid\x18\a \x01(\rR\x03pid\x12\x12\n" +
-	"\x04wait\x18\b \x01(\bR\x04wait\"s\n" +
+	"\x04wait\x18\b \x01(\bR\x04wait\"\x8e\x01\n" +
 	"\rHomeLockReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\rR\x04type\x12\x14\n" +
 	"\x05start\x18\x03 \x01(\x04R\x05start\x12\x10\n" +
 	"\x03end\x18\x04 \x01(\x04R\x03end\x12\x10\n" +
-	"\x03pid\x18\x05 \x01(\rR\x03pid2\xd1\v\n" +
+	"\x03pid\x18\x05 \x01(\rR\x03pid\x12\x19\n" +
+	"\block_gen\x18\x06 \x01(\x04R\alockGen\"\x16\n" +
+	"\x14HomeLockRenewRequest2\xa6\f\n" +
 	"\x04Home\x12K\n" +
 	"\x06Lookup\x12 .aether.guest.v1.HomeNodeRequest\x1a\x1f.aether.guest.v1.HomeEntryReply\x12L\n" +
 	"\aGetattr\x12 .aether.guest.v1.HomeNodeRequest\x1a\x1f.aether.guest.v1.HomeEntryReply\x12O\n" +
@@ -1755,7 +1822,8 @@ const file_home_proto_rawDesc = "" +
 	"\x06Statfs\x12 .aether.guest.v1.HomeNodeRequest\x1a .aether.guest.v1.HomeStatfsReply\x12I\n" +
 	"\x04Lock\x12 .aether.guest.v1.HomeLockRequest\x1a\x1f.aether.guest.v1.HomeErrnoReply\x12I\n" +
 	"\x05Getlk\x12 .aether.guest.v1.HomeLockRequest\x1a\x1e.aether.guest.v1.HomeLockReply\x12P\n" +
-	"\vLockRelease\x12 .aether.guest.v1.HomeLockRequest\x1a\x1f.aether.guest.v1.HomeErrnoReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
+	"\vLockRelease\x12 .aether.guest.v1.HomeLockRequest\x1a\x1f.aether.guest.v1.HomeErrnoReply\x12S\n" +
+	"\tLockRenew\x12%.aether.guest.v1.HomeLockRenewRequest\x1a\x1f.aether.guest.v1.HomeErrnoReplyB7Z5github.com/3xDevOps/cloudfield/internal/guest/guestpbb\x06proto3"
 
 var (
 	file_home_proto_rawDescOnce sync.Once
@@ -1769,31 +1837,32 @@ func file_home_proto_rawDescGZIP() []byte {
 	return file_home_proto_rawDescData
 }
 
-var file_home_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_home_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_home_proto_goTypes = []any{
-	(*HomeHandle)(nil),         // 0: aether.guest.v1.HomeHandle
-	(*HomeAttr)(nil),           // 1: aether.guest.v1.HomeAttr
-	(*HomeNodeRequest)(nil),    // 2: aether.guest.v1.HomeNodeRequest
-	(*HomeEntryReply)(nil),     // 3: aether.guest.v1.HomeEntryReply
-	(*HomeErrnoReply)(nil),     // 4: aether.guest.v1.HomeErrnoReply
-	(*HomeSetattrRequest)(nil), // 5: aether.guest.v1.HomeSetattrRequest
-	(*HomeReadlinkReply)(nil),  // 6: aether.guest.v1.HomeReadlinkReply
-	(*HomeDirEntry)(nil),       // 7: aether.guest.v1.HomeDirEntry
-	(*HomeReaddirReply)(nil),   // 8: aether.guest.v1.HomeReaddirReply
-	(*HomeMknodRequest)(nil),   // 9: aether.guest.v1.HomeMknodRequest
-	(*HomeSymlinkRequest)(nil), // 10: aether.guest.v1.HomeSymlinkRequest
-	(*HomeLinkRequest)(nil),    // 11: aether.guest.v1.HomeLinkRequest
-	(*HomeRemoveRequest)(nil),  // 12: aether.guest.v1.HomeRemoveRequest
-	(*HomeRenameRequest)(nil),  // 13: aether.guest.v1.HomeRenameRequest
-	(*HomeOpenRequest)(nil),    // 14: aether.guest.v1.HomeOpenRequest
-	(*HomeReadRequest)(nil),    // 15: aether.guest.v1.HomeReadRequest
-	(*HomeReadReply)(nil),      // 16: aether.guest.v1.HomeReadReply
-	(*HomeWriteRequest)(nil),   // 17: aether.guest.v1.HomeWriteRequest
-	(*HomeWriteReply)(nil),     // 18: aether.guest.v1.HomeWriteReply
-	(*HomeHandleRequest)(nil),  // 19: aether.guest.v1.HomeHandleRequest
-	(*HomeStatfsReply)(nil),    // 20: aether.guest.v1.HomeStatfsReply
-	(*HomeLockRequest)(nil),    // 21: aether.guest.v1.HomeLockRequest
-	(*HomeLockReply)(nil),      // 22: aether.guest.v1.HomeLockReply
+	(*HomeHandle)(nil),           // 0: aether.guest.v1.HomeHandle
+	(*HomeAttr)(nil),             // 1: aether.guest.v1.HomeAttr
+	(*HomeNodeRequest)(nil),      // 2: aether.guest.v1.HomeNodeRequest
+	(*HomeEntryReply)(nil),       // 3: aether.guest.v1.HomeEntryReply
+	(*HomeErrnoReply)(nil),       // 4: aether.guest.v1.HomeErrnoReply
+	(*HomeSetattrRequest)(nil),   // 5: aether.guest.v1.HomeSetattrRequest
+	(*HomeReadlinkReply)(nil),    // 6: aether.guest.v1.HomeReadlinkReply
+	(*HomeDirEntry)(nil),         // 7: aether.guest.v1.HomeDirEntry
+	(*HomeReaddirReply)(nil),     // 8: aether.guest.v1.HomeReaddirReply
+	(*HomeMknodRequest)(nil),     // 9: aether.guest.v1.HomeMknodRequest
+	(*HomeSymlinkRequest)(nil),   // 10: aether.guest.v1.HomeSymlinkRequest
+	(*HomeLinkRequest)(nil),      // 11: aether.guest.v1.HomeLinkRequest
+	(*HomeRemoveRequest)(nil),    // 12: aether.guest.v1.HomeRemoveRequest
+	(*HomeRenameRequest)(nil),    // 13: aether.guest.v1.HomeRenameRequest
+	(*HomeOpenRequest)(nil),      // 14: aether.guest.v1.HomeOpenRequest
+	(*HomeReadRequest)(nil),      // 15: aether.guest.v1.HomeReadRequest
+	(*HomeReadReply)(nil),        // 16: aether.guest.v1.HomeReadReply
+	(*HomeWriteRequest)(nil),     // 17: aether.guest.v1.HomeWriteRequest
+	(*HomeWriteReply)(nil),       // 18: aether.guest.v1.HomeWriteReply
+	(*HomeHandleRequest)(nil),    // 19: aether.guest.v1.HomeHandleRequest
+	(*HomeStatfsReply)(nil),      // 20: aether.guest.v1.HomeStatfsReply
+	(*HomeLockRequest)(nil),      // 21: aether.guest.v1.HomeLockRequest
+	(*HomeLockReply)(nil),        // 22: aether.guest.v1.HomeLockReply
+	(*HomeLockRenewRequest)(nil), // 23: aether.guest.v1.HomeLockRenewRequest
 }
 var file_home_proto_depIdxs = []int32{
 	0,  // 0: aether.guest.v1.HomeNodeRequest.handle:type_name -> aether.guest.v1.HomeHandle
@@ -1824,27 +1893,29 @@ var file_home_proto_depIdxs = []int32{
 	21, // 25: aether.guest.v1.Home.Lock:input_type -> aether.guest.v1.HomeLockRequest
 	21, // 26: aether.guest.v1.Home.Getlk:input_type -> aether.guest.v1.HomeLockRequest
 	21, // 27: aether.guest.v1.Home.LockRelease:input_type -> aether.guest.v1.HomeLockRequest
-	3,  // 28: aether.guest.v1.Home.Lookup:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 29: aether.guest.v1.Home.Getattr:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 30: aether.guest.v1.Home.Setattr:output_type -> aether.guest.v1.HomeEntryReply
-	6,  // 31: aether.guest.v1.Home.Readlink:output_type -> aether.guest.v1.HomeReadlinkReply
-	8,  // 32: aether.guest.v1.Home.Readdir:output_type -> aether.guest.v1.HomeReaddirReply
-	3,  // 33: aether.guest.v1.Home.Mknod:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 34: aether.guest.v1.Home.Symlink:output_type -> aether.guest.v1.HomeEntryReply
-	3,  // 35: aether.guest.v1.Home.Link:output_type -> aether.guest.v1.HomeEntryReply
-	4,  // 36: aether.guest.v1.Home.Remove:output_type -> aether.guest.v1.HomeErrnoReply
-	4,  // 37: aether.guest.v1.Home.Rename:output_type -> aether.guest.v1.HomeErrnoReply
-	3,  // 38: aether.guest.v1.Home.Open:output_type -> aether.guest.v1.HomeEntryReply
-	16, // 39: aether.guest.v1.Home.Read:output_type -> aether.guest.v1.HomeReadReply
-	18, // 40: aether.guest.v1.Home.Write:output_type -> aether.guest.v1.HomeWriteReply
-	4,  // 41: aether.guest.v1.Home.Fsync:output_type -> aether.guest.v1.HomeErrnoReply
-	4,  // 42: aether.guest.v1.Home.Release:output_type -> aether.guest.v1.HomeErrnoReply
-	20, // 43: aether.guest.v1.Home.Statfs:output_type -> aether.guest.v1.HomeStatfsReply
-	4,  // 44: aether.guest.v1.Home.Lock:output_type -> aether.guest.v1.HomeErrnoReply
-	22, // 45: aether.guest.v1.Home.Getlk:output_type -> aether.guest.v1.HomeLockReply
-	4,  // 46: aether.guest.v1.Home.LockRelease:output_type -> aether.guest.v1.HomeErrnoReply
-	28, // [28:47] is the sub-list for method output_type
-	9,  // [9:28] is the sub-list for method input_type
+	23, // 28: aether.guest.v1.Home.LockRenew:input_type -> aether.guest.v1.HomeLockRenewRequest
+	3,  // 29: aether.guest.v1.Home.Lookup:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 30: aether.guest.v1.Home.Getattr:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 31: aether.guest.v1.Home.Setattr:output_type -> aether.guest.v1.HomeEntryReply
+	6,  // 32: aether.guest.v1.Home.Readlink:output_type -> aether.guest.v1.HomeReadlinkReply
+	8,  // 33: aether.guest.v1.Home.Readdir:output_type -> aether.guest.v1.HomeReaddirReply
+	3,  // 34: aether.guest.v1.Home.Mknod:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 35: aether.guest.v1.Home.Symlink:output_type -> aether.guest.v1.HomeEntryReply
+	3,  // 36: aether.guest.v1.Home.Link:output_type -> aether.guest.v1.HomeEntryReply
+	4,  // 37: aether.guest.v1.Home.Remove:output_type -> aether.guest.v1.HomeErrnoReply
+	4,  // 38: aether.guest.v1.Home.Rename:output_type -> aether.guest.v1.HomeErrnoReply
+	3,  // 39: aether.guest.v1.Home.Open:output_type -> aether.guest.v1.HomeEntryReply
+	16, // 40: aether.guest.v1.Home.Read:output_type -> aether.guest.v1.HomeReadReply
+	18, // 41: aether.guest.v1.Home.Write:output_type -> aether.guest.v1.HomeWriteReply
+	4,  // 42: aether.guest.v1.Home.Fsync:output_type -> aether.guest.v1.HomeErrnoReply
+	4,  // 43: aether.guest.v1.Home.Release:output_type -> aether.guest.v1.HomeErrnoReply
+	20, // 44: aether.guest.v1.Home.Statfs:output_type -> aether.guest.v1.HomeStatfsReply
+	4,  // 45: aether.guest.v1.Home.Lock:output_type -> aether.guest.v1.HomeErrnoReply
+	22, // 46: aether.guest.v1.Home.Getlk:output_type -> aether.guest.v1.HomeLockReply
+	4,  // 47: aether.guest.v1.Home.LockRelease:output_type -> aether.guest.v1.HomeErrnoReply
+	4,  // 48: aether.guest.v1.Home.LockRenew:output_type -> aether.guest.v1.HomeErrnoReply
+	29, // [29:49] is the sub-list for method output_type
+	9,  // [9:29] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
 	9,  // [9:9] is the sub-list for extension extendee
 	0,  // [0:9] is the sub-list for field type_name
@@ -1862,7 +1933,7 @@ func file_home_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_home_proto_rawDesc), len(file_home_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

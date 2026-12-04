@@ -70,7 +70,7 @@ func Run(ctx context.Context, cfg Config) error {
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: version.String()}, opts)
 	if cfg.Assistant {
 		registerAssistantTools(srv, cfg.Socket)
-	} else if err := registerTools(srv, cfg.Socket, g, cli); err != nil {
+	} else if err := registerTools(ctx, srv, cfg.Socket, g, cli); err != nil {
 		return err
 	} else {
 		registerChildTools(ctx, srv, cfg.Socket)

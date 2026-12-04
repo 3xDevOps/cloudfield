@@ -243,7 +243,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		slog.Warn("scheduler: record exit status", "run", entry.runID, "error", err)
 		// Without a durable terminal row, destruction would orphan the
 		// recoverable checkout and transcript.
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupStateError)
 		entry.lifecycleMu.Unlock()
 		return
@@ -270,18 +270,18 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	s.acp.ended(entry.runID)
 	if captureErr := s.captureFinishEvidence(ctx, entry.runID, to, identity); captureErr != nil {
 		logEvidenceFailure(entry.runID, captureErr)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, captureErr)
 		return
 	}
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: record development container exit", "run", entry.runID, "error", err)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupStateError)
 		return
 	}
 	if err := s.StopDevelopmentRun(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: stop development resources", "run", entry.runID, "error", err)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupRuntimeError)
 		return
 	}
@@ -378,18 +378,28 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 			s.finalize(entry, entry.exitCode)
 			continue
 		}
-		if settle && !due {
-			entry.lifecycleMu.Lock()
+		if !settle && !due {
+			continue
+		}
+		entry.lifecycleMu.Lock()
+		// A close a person acknowledged can give the capture up while this
+		// sweep waits for the lock.
+		s.mu.Lock()
+		waiting := s.captureWaitingLocked(entry)
+		s.mu.Unlock()
+		switch {
+		case waiting:
+		case due:
+			if err := s.expireRetainedLocked(ctx, entry, ""); err != nil {
+				slog.Warn("scheduler: retained expiry", "run", entry.runID, "error", err)
+				s.waitAfterDestroyFailure(ctx, entry)
+			}
+		default:
 			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				slog.Warn("scheduler: settle retained run", "run", entry.runID, "error", err)
 			}
-			entry.lifecycleMu.Unlock()
 		}
-		if due {
-			if err := s.expireRetained(ctx, entry); err != nil {
-				slog.Warn("scheduler: retained expiry", "run", entry.runID, "error", err)
-			}
-		}
+		entry.lifecycleMu.Unlock()
 	}
 }
 
@@ -479,16 +489,21 @@ func (s *Scheduler) expireRetained(ctx context.Context, entry *supervised) error
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
 	err := s.expireRetainedLocked(ctx, entry, "")
-	if err == nil {
-		return nil
+	if err != nil {
+		s.waitAfterDestroyFailure(ctx, entry)
 	}
+	return err
+}
+
+// waitAfterDestroyFailure waits on entry's container again after an expiry
+// whose destroy failed. Caller holds entry.lifecycleMu.
+func (s *Scheduler) waitAfterDestroyFailure(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
 	retry := s.runs[entry.runID] == entry && entry.retained && entry.destroyPending
 	s.mu.Unlock()
 	if retry {
 		s.startRetainedWaitAfterDestroyFailure(ctx, entry)
 	}
-	return err
 }
 
 // expireRetainedLocked is called with entry.lifecycleMu held. actor is the
@@ -529,7 +544,7 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 			identity = evidenceCommitIdentity(run.LastCommit, "", -1)
 		}
 		if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
-			s.retainAfterEvidenceFailure(entry)
+			s.retainAfterEvidenceFailure(entry, err)
 			return err
 		}
 		// The capture may have noted on the reason what it could not keep,

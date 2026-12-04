@@ -202,6 +202,15 @@ type Config struct {
 	// Disabled blocks conflict coordination, peer/mailbox operations,
 	// actions and lifecycle reporting, but not identity or development transport.
 	Disabled bool
+	// Questions keeps the questions sessions ask their owners; nil refuses
+	// coord.ask to owner and files no report questions.
+	Questions store.QuestionStore
+	// MailWakes reports whether mail starts a turn in run's idle agent (the
+	// scheduler); coord.ask to owner is refused where it does not. Nil
+	// says every run's does.
+	MailWakes func(domain.RunID) bool
+	// QuestionSweep overrides questionSweepInterval, for tests.
+	QuestionSweep time.Duration
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
 	// WakeSweep overrides wakeSweepInterval, for tests.
@@ -297,6 +306,9 @@ func New(cfg Config) (*Service, error) {
 	if cfg.WakeSweep <= 0 {
 		cfg.WakeSweep = wakeSweepInterval
 	}
+	if cfg.QuestionSweep <= 0 {
+		cfg.QuestionSweep = questionSweepInterval
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
 		cfg:               cfg,
@@ -354,6 +366,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	s.sub = sub
 	s.wg.Add(3)
+	if s.cfg.Questions != nil {
+		s.wg.Add(1)
+	}
 	s.mu.Unlock()
 
 	go func() {
@@ -368,6 +383,12 @@ func (s *Service) Start(ctx context.Context) error {
 		defer s.wg.Done()
 		s.sweepEnhancedWakes()
 	}()
+	if s.cfg.Questions != nil {
+		go func() {
+			defer s.wg.Done()
+			s.sweepQuestions()
+		}()
+	}
 	return nil
 }
 

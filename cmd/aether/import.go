@@ -22,7 +22,7 @@ const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <
 func init() {
 	register(command{
 		name:    "import",
-		short:   "add the preferences and notes of an export file as yours, after a preview",
+		short:   "add the preferences and notes of an export file as yours and write its environment recipe, after a preview",
 		usage:   importUsage,
 		example: "cloudfield import cloudfield-export-2026-12-03.json --workspace api=backend",
 		guides:  map[string]string{"import": "docs/privacy.md#portable-export"},
@@ -40,7 +40,7 @@ func runImport(args []string) error {
 	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
 	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
 	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
-	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost")
+	overwrite := fs.Bool("overwrite", false, "replace an agent file or environment recipe that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	// The file may stand anywhere among the flags, so that adding --yes
@@ -67,7 +67,7 @@ func runImport(args []string) error {
 		return err
 	}
 	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces, LeaveOut: leaveOut,
-		AgentFiles: *agentFiles, AgentMemory: *agentMemory, Overwrite: *overwrite}
+		AgentFiles: *agentFiles, AgentMemory: *agentMemory, Overwrite: *overwrite, Recipe: true}
 	return withControl(func(c *protocol.Client) error {
 		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
 	})
@@ -135,6 +135,11 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 		}
 	}
 	p.DryRun, p.Plan = false, preview.Plan
+	for _, it := range preview.Items {
+		if it.Item == portable.SectionRecipe && it.Outcome == protocol.ImportAdd {
+			p.RecipeSHA256 = it.SHA256
+		}
+	}
 	var res protocol.MemberImportResult
 	if err := c.Call(protocol.MethodMemberImport, p, &res); err != nil {
 		return err
@@ -168,7 +173,10 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 			where += " (" + it.WorkspaceID + ")"
 		}
 		note := strings.HasPrefix(it.Item, "note ")
+		recipe := it.Item == portable.SectionRecipe && it.Path != ""
 		switch {
+		case recipe:
+			text = fmt.Sprintf("~/%s (%d bytes)", protocol.EnvRecipePath, it.Size)
 		case it.Path != "":
 			text = fmt.Sprintf("%s (%d bytes)", quoted("~/"+it.Path), it.Size)
 			if it.Memory {
@@ -197,10 +205,15 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 		if it.Outcome == protocol.ImportAdd {
 			adds++
 			notes = notes || note
+			written := map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replaces != ""}]
 			switch {
+			case recipe && preview:
+				status, text = written, text+"; not run"
+			case recipe:
+				status, text = written, "~/"+protocol.EnvRecipePath+"; read it, then run it in cloudfield terminal and cloudfield env save"
 			case it.Path != "":
 				files, memory = true, memory || it.Memory
-				status = map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replaces != ""}]
+				status = written
 			case note && it.PinnedForMe && preview:
 				status, text = status+" to "+where, text+" (was pinned for you)"
 			case note && it.PinnedForMe:

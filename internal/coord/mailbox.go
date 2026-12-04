@@ -132,6 +132,16 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	for _, capability := range coordinationCapabilities {
 		capabilities = appendCapability(capabilities, capability)
 	}
+	on, err := s.questionsOn(ctx, self)
+	if err != nil {
+		return protocol.CoordStatusResult{}, internalError(method, err)
+	}
+	if on {
+		capabilities = appendCapability(capabilities, protocol.CapabilityReportQuestions)
+		if s.mailWakes(self) {
+			capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
+		}
+	}
 	return protocol.CoordStatusResult{
 		WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
 		WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
@@ -312,6 +322,16 @@ func (s *Service) Ask(ctx context.Context, from domain.RunID, p protocol.CoordAs
 		return protocol.CoordAskResult{}, runClosing(method)
 	}
 	defer s.leaveRun(from)
+	switch p.To {
+	case protocol.CoordAskOwner:
+		return s.askOwner(ctx, from, p)
+	case "":
+	default:
+		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf("to must be %q or left out", protocol.CoordAskOwner))
+	}
+	if !p.Empty() {
+		return protocol.CoordAskResult{}, invalidParams(method, "options, pick, reason, default, deadline_minutes, urgency and in_person are only for to owner")
+	}
 	to := domain.RunID(p.ToRunID)
 	if err := validateMessageParams(method, from, to, p.Body, p.IdempotencyKey); err != nil {
 		return protocol.CoordAskResult{}, err
@@ -610,6 +630,21 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	if problem != "" {
 		return protocol.CoordReportResult{}, invalidParams(method, problem)
 	}
+	if len(p.Questions) > 0 {
+		self, rpcErr := s.resolveRun(ctx, method, run)
+		if rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+		on, err := s.questionsOn(ctx, self)
+		if err != nil {
+			return protocol.CoordReportResult{}, internalError(method, err)
+		}
+		if !on {
+			p.Questions = nil
+		} else if problem := validateReportQuestions(p.Questions); problem != "" {
+			return protocol.CoordReportResult{}, invalidParams(method, problem)
+		}
+	}
 	if p.Outcome == protocol.CoordOutcomeNeedsInput || p.Outcome == protocol.CoordOutcomeWaiting || p.Outcome == protocol.CoordOutcomeAnswered {
 		s.forgetMailRefusal(run)
 		return s.reportState(ctx, run, p, summary, specs)
@@ -701,7 +736,11 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
 			return protocol.CoordReportResult{}, internalError(method, err)
 		}
-		return coordReportResult(report), nil
+		result := coordReportResult(report)
+		if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+		return result, nil
 	}
 
 	var packet protocol.EvidencePacket
@@ -766,7 +805,11 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 			slog.Warn("coord: report publication deferred", "report_id", report.ID, "error", rpcErr)
 		}
 	}
-	return coordReportResult(report), nil
+	result := coordReportResult(report)
+	if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
+		return protocol.CoordReportResult{}, rpcErr
+	}
+	return result, nil
 }
 
 // publishOutcomeNote records the outcome note a finalized report wrote or

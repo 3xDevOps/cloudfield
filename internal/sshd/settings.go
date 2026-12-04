@@ -46,6 +46,11 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: id}); cerr != nil {
 		return nil, checkError(protocol.MethodWorkspaceSettings, cerr)
 	}
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(params, &keys)
+	if _, steer := keys["steer_others"]; !steer && p.Questions != nil {
+		return s.workspaceQuestions(ctx, member, id, *p.Questions)
+	}
 
 	var workspaceRuns []*domain.Run
 	if s.cfg.Control != nil {
@@ -88,6 +93,11 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
+	if p.Questions != nil {
+		if _, perr := s.workspaceQuestions(ctx, member, id, *p.Questions); perr != nil {
+			return nil, perr
+		}
+	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, rpcError(err)
@@ -103,6 +113,28 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 			Kind:    events.TimelineNote,
 			Message: "workspace settings: steer_others set to " + setting,
 		},
+	})
+	return protocol.WorkspaceSettingsResult{Workspace: protocol.WorkspaceFromDomain(ws)}, nil
+}
+
+// workspaceQuestions turns a workspace's questions on or off and notes it
+// in the workspace timeline.
+func (s *Server) workspaceQuestions(ctx context.Context, member domain.MemberID, id domain.WorkspaceID, on bool) (any, *protocol.Error) {
+	if err := s.cfg.Store.SetWorkspaceQuestions(ctx, id, on); err != nil {
+		return nil, rpcError(err)
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	_, _ = s.cfg.Bus.Publish(ctx, events.Event{
+		WorkspaceID: ws.ID,
+		ActorID:     member,
+		Payload:     events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace settings: questions set to " + state},
 	})
 	return protocol.WorkspaceSettingsResult{Workspace: protocol.WorkspaceFromDomain(ws)}, nil
 }

@@ -67,8 +67,18 @@ func TestFileShape(t *testing.T) {
 	if strings.Contains(string(b), genericSecret) {
 		t.Fatal("the secret is in the file")
 	}
-	if _, err := Select([]string{"recipe"}); err == nil {
+	if _, err = Select([]string{"settings"}); err == nil {
 		t.Fatal("Select accepted an unknown section")
+	}
+	if include, err = Select(nil); err != nil || !include[SectionRecipe] {
+		t.Fatalf("Select(nil) = %v, %v; want the recipe among the default sections", include, err)
+	}
+	for content, want := range map[string]string{"export TOKEN=" + genericSecret + "\n": "secret detected at ", "\x00ELF": "binary file"} {
+		f := New(time.Now(), "v0.11.0", include)
+		f.SetRecipe("recipe", []byte(content))
+		if f.Recipe != nil || len(f.LeftOut) != 1 || !strings.HasPrefix(f.LeftOut[0].Reason, want) {
+			t.Errorf("SetRecipe(%q) = %+v, left out %+v; want it left out for %q", content, f.Recipe, f.LeftOut, want)
+		}
 	}
 }
 

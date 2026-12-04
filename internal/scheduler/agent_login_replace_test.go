@@ -473,3 +473,150 @@ func TestSignInAgainKeepsTheOldProfileWhileTheLoginIsInUse(t *testing.T) {
 		t.Fatalf("the login after = %s, %v; want it signed in again", data, err)
 	}
 }
+
+// On a server that runs sessions as VMs, which read a login by path, Sign
+// in again gives the login the sign-in's directory and leaves the one a
+// session on it mounted as it was, so that session cannot write its old
+// sign-in over the new one; the old directory goes at the first reconcile
+// once no session is on the login.
+func TestSignInAgainOnSessionVMsGivesTheLoginANewDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
+	old, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err = e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	id, again, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))
+	if err != nil || again.ID != work.ID {
+		t.Fatalf("sign in again on session VMs = %+v, %v; want work signed in again", again, err)
+	}
+	now, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil || now == old {
+		t.Fatalf("the login's directory after = %s, %v; want a new one", now, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
+		t.Fatalf("the login after = %s, %v; want it signed in again", data, err)
+	}
+	oldNow := func() string {
+		t.Helper()
+		data, readErr := os.ReadFile(filepath.Join(old, memberhome.LoginCredentials))
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			t.Fatal(readErr)
+		}
+		return string(data)
+	}
+	if oldNow() != addedLoginFile {
+		t.Fatal("the directory the session mounted changed while it runs")
+	}
+	e.wantGone(t, id)
+	if stored, err := e.logins.List(e.member.ID); err != nil || len(stored) != 1 || stored[0].ID != work.ID {
+		t.Fatalf("login directories = %+v, %v; want work alone", stored, err)
+	}
+	if err := e.sched.ReconcileLogins(ctx, e.member.ID); err != nil || oldNow() != addedLoginFile {
+		t.Fatalf("after a reconcile while the session runs: %v; want the old directory kept", err)
+	}
+	// A sign-in again holds the member's logins lock while Renew names the
+	// new directory, so a reconcile waits for it before telling old from new.
+	// Taken before the session ends, the lock also holds back the reconcile
+	// the sign-in's end may still be running.
+	unlock := e.sched.LockLogins(e.member.ID)
+	ended := time.Now()
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, &ended); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.sched.ReconcileLogins(ctx, e.member.ID) }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("a reconcile finished while a sign-in held the logins lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if oldNow() != addedLoginFile {
+		t.Fatal("a reconcile removed the old directory while a sign-in held the logins lock")
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(old); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the old directory once no session is on the login: %v; want it gone", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
+		t.Fatalf("the login after the reconcile = %s, %v", data, err)
+	}
+
+}
+
+// A login signed in again on a server with session VMs gets a new directory
+// at every later sign-in again on containers too: a VM that outlived the
+// server's switch to containers may still serve the current one.
+func TestSignInAgainOnContainersKeepsARenewedLoginsDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	const vmSignIn domain.LoginID = "lgn-vmsign00000"
+	dir, err := e.logins.Add(e.member.ID, "claude", vmSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(againLoginFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := os.ReadFile(filepath.Join(base, "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "identity.json"), identity, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.logins.Renew(e.member.ID, "claude", vmSignIn, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	served, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	outlived := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err = e.db.CreateRun(ctx, outlived); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false)); err != nil {
+		t.Fatalf("sign in again on containers: %v", err)
+	}
+	if latest, pathErr := e.logins.Path(e.member.ID, "claude", work.ID); pathErr != nil || latest == served {
+		t.Fatalf("the login's directory after a sign-in again on containers = %s, %v; want a new one", latest, pathErr)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(served, memberhome.LoginCredentials)); readErr != nil || string(data) != againLoginFile {
+		t.Fatalf("the directory a VM may still serve holds %s, %v after a sign-in again on containers; want it as it was", data, readErr)
+	}
+}

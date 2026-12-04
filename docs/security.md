@@ -694,8 +694,7 @@ What they do not stop:
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
   added with; its owner uses Sign in again on the Agents page, or removes it
-  and adds it again` (on a server that runs sessions as VMs, `its owner
-  removes it and adds it again`).
+  and adds it again`.
 - **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
   sign-in of another kind, or of another account than the email and
   organisation the login recorded. That check guards against a mistake, not
@@ -710,9 +709,31 @@ What they do not stop:
   once no session or kept container is on the login: at the server's next
   start, when the login is signed in again or removed, or when another
   sign-in adds a login. A session started afterwards mounts the new files;
-  a closed session reopened while still paused resumes with the old ones. The
+  a closed session reopened while still paused resumes with the old ones.
+  A session VM's file service resolves the login's files by path, so on a
+  server that runs sessions as VMs the sign-in is moved whole to
+  `<login-id>.gen-<sign-in-id>/` beside the login, and
+  `<login-id>.current` names it; running, sleeping and kept VMs keep
+  serving the directory they booted with, which is removed at the same
+  points once no session or kept VM is on the login. Once a login has
+  `<login-id>.current`, every later sign-in again moves the new one in the
+  same way, whatever runtime the server runs then, so a VM that outlived a
+  switch to containers keeps its files. The
   [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
+- A member merge moves the absorbed member's logins to the surviving member,
+  at the merge or at the next start, except a login signed in again on a
+  server that runs sessions as VMs: that one stays whole with the absorbed
+  member, the server logs the refused move (`memberhome: move login <id>: it
+  was signed in again on a server that runs sessions as VMs, and a member
+  merge does not move such a login yet (#1945); it stays whole with its old
+  owner`) at the merge and at every start, and the survivor's launches on it
+  fail with `memberhome: open login <id>: rootfs: inspect directory "<id>":
+  statat <id>: no such file or directory` until a move that keeps it whole at
+  every step lands ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)).
+  The survivor removes that login with `cloudfield agent logins remove
+  <name>`, which deletes the files left with the absorbed member, and adds it
+  again.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a
   session with content one organisation must not see move onto another's

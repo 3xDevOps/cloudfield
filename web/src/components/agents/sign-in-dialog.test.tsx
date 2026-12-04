@@ -367,19 +367,6 @@ describe('sign-in dialog: reading the logins', () => {
     expect(within(dialog).getByText('agent.login.add: no login lgn-work0000001')).toBeDefined()
   })
 
-  it('shows the server\'s refusal of Sign in again instead of starting one', async () => {
-    const user = userEvent.setup()
-    const client = show({ agentLoginState: vi.fn(async () => state({ replace_refused: 'sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again' })) })
-    act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id, name: 'work' }))
-    const dialog = await screen.findByRole('dialog')
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again')
-    expect(within(dialog).getByRole('heading', { name: 'Sign in again cannot run on this server' })).toBeDefined()
-    expect(within(dialog).queryByRole('button', { name: /Start/ })).toBeNull()
-    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).find((button) => button.textContent === 'Close')!)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(client.agentLoginAdd).not.toHaveBeenCalled()
-  })
-
   it('says a login removed elsewhere is gone, instead of reading forever', async () => {
     const user = userEvent.setup()
     show({ agentLoginState: vi.fn(async () => state({ logins: [fallback] })) })

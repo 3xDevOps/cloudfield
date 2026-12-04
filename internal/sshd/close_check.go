@@ -145,7 +145,13 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		if snap.CleanupError != "" {
 			detail = "Cleanup failed: " + snap.CleanupError
 		}
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: detail})
+		w := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: detail}
+		if s.cfg.Runs != nil {
+			if retention, err := s.cfg.Runs.Retention(run); err == nil {
+				w.BootError = retention.BootError
+			}
+		}
+		out = append(out, w)
 	}
 	return out, merged, nil
 }

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -61,11 +62,46 @@ func StepAt(ctx context.Context, name string, at time.Time) {
 	s.last = at
 }
 
+// Within records name as d of a step already recorded, after the steps so
+// far. It ends no step: the next one still covers everything since the last.
+func Within(ctx context.Context, name string, d time.Duration) {
+	s, _ := ctx.Value(stepsKey{}).(*steps)
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attrs = append(s.attrs, name+"_ms", milliseconds(d))
+}
+
 // WithParts returns a context that times the parts of the steps that end
 // after it, on its own: a goroutine that runs beside the steps of the
 // context it was given records its parts on none of that context's lines.
 func WithParts(ctx context.Context) context.Context {
 	return context.WithValue(ctx, partsKey{}, &parts{last: time.Now()})
+}
+
+// WithPartsBeside returns a context that times the parts of work running
+// beside ctx's steps: each part covers everything since the part before it,
+// whatever step ends meanwhile. JoinParts puts them on the line they belong
+// on.
+func WithPartsBeside(ctx context.Context) context.Context {
+	return WithParts(context.WithValue(ctx, stepsKey{}, (*steps)(nil)))
+}
+
+// JoinParts appends the parts timed in beside to ctx's own.
+func JoinParts(ctx, beside context.Context) {
+	p, _ := ctx.Value(partsKey{}).(*parts)
+	b, _ := beside.Value(partsKey{}).(*parts)
+	if p == nil || b == nil {
+		return
+	}
+	b.mu.Lock()
+	attrs := slices.Clone(b.attrs)
+	b.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.attrs = append(p.attrs, attrs...)
 }
 
 // Part records name as everything done since the later of the last step's

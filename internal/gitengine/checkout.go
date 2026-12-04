@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -350,7 +349,17 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if e.IsVMCheckout(run) {
 		return e.vmCommit(ctx, run, message, author, signingKey)
 	}
-	if rmErr := os.Remove(filepath.Join(checkout, ".git", "info", "attributes")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+	ckIndex, ckObjects, err := e.checkoutGitFiles(checkout)
+	if err != nil {
+		return "", err
+	}
+	gitRoot, _, err := e.openCheckoutGit(checkout)
+	if err != nil {
+		return "", err
+	}
+	rmErr := gitRoot.Remove("info/attributes")
+	_ = gitRoot.Close()
+	if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: drop checkout attributes override: %w", rmErr)
 	}
 	store, err := e.snapshotStorePath(run)
@@ -359,8 +368,7 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	// The commit is read from the checkout's own object database, so the
 	// blobs staging hashes are written there, not to the scratch store.
-	if _, _, addErr := e.gitWorktreeObjects(ctx, checkout, store, filepath.Join(checkout, ".git", "index"),
-		filepath.Join(checkout, ".git", "objects"), 0, "add", "-A"); addErr != nil {
+	if _, _, addErr := e.gitWorktreeObjects(ctx, checkout, store, ckIndex, ckObjects, 0, "add", "-A"); addErr != nil {
 		return "", addErr
 	}
 	// The empty tree exists implicitly in every repository, whatever its

@@ -77,6 +77,7 @@ type flockHeld struct {
 }
 
 func (s *server) Lock(ctx context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeErrnoReply, error) {
+	gen := s.renew()
 	if req.GetType() > unix.F_UNLCK || !req.GetFlock() && !validSpan(req) || req.GetWait() && req.GetType() == unix.F_UNLCK {
 		return &guestpb.HomeErrnoReply{Errno: int32(unix.EINVAL)}, nil
 	}
@@ -86,11 +87,12 @@ func (s *server) Lock(ctx context.Context, req *guestpb.HomeLockRequest) (*guest
 		defer cancel()
 	}
 	var first *openFile
-	var seq uint64
+	var seq, answerGen uint64
 	try := func() syscall.Errno {
 		var errno syscall.Errno
-		errno, seq = s.locked(req, &first, func(f *openFile, node uint64) syscall.Errno {
-			if req.GetWait() && superseded(ctx) {
+		errno, seq, answerGen = s.locked(req, &first, func(f *openFile, node uint64) syscall.Errno {
+			// A waiter outlives no lapse: its guest has been silent since.
+			if req.GetWait() && (superseded(ctx) || s.lockGen != gen) {
 				cancel()
 			}
 			switch h := s.locks.flocks[f]; {
@@ -113,7 +115,7 @@ func (s *server) Lock(ctx context.Context, req *guestpb.HomeLockRequest) (*guest
 	if req.GetWait() && errno == unix.EAGAIN && ctx.Err() == nil {
 		errno = s.wait(ctx, try)
 	}
-	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq}, nil
+	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq, LockGen: answerGen}, nil
 }
 
 // wait tries again, with a backoff, until try takes the lock or fails
@@ -148,19 +150,21 @@ func (s *server) wait(ctx context.Context, try func() syscall.Errno) syscall.Err
 }
 
 func (s *server) LockRelease(_ context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeErrnoReply, error) {
-	errno, seq := s.locked(req, nil, func(f *openFile, node uint64) syscall.Errno {
+	s.renew()
+	errno, seq, gen := s.locked(req, nil, func(f *openFile, node uint64) syscall.Errno {
 		s.locks.end(recordKey{node, req.GetOwner(), f.share.ReadOnly})
 		return 0
 	})
-	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq}, nil
+	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq, LockGen: gen}, nil
 }
 
 func (s *server) Getlk(_ context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeLockReply, error) {
+	s.renew()
 	if req.GetFlock() || req.GetType() > unix.F_WRLCK || !validSpan(req) {
 		return &guestpb.HomeLockReply{Errno: int32(unix.EINVAL)}, nil
 	}
 	reply := &guestpb.HomeLockReply{}
-	errno, _ := s.locked(req, nil, func(f *openFile, node uint64) syscall.Errno {
+	errno, _, gen := s.locked(req, nil, func(f *openFile, node uint64) syscall.Errno {
 		l := &s.locks
 		key := recordKey{node, req.GetOwner(), f.share.ReadOnly}
 		lk := flockT(req.GetStart(), req.GetEnd(), int16(req.GetType()))
@@ -178,7 +182,7 @@ func (s *server) Getlk(_ context.Context, req *guestpb.HomeLockRequest) (*guestp
 		}
 		return 0
 	})
-	reply.Errno = int32(errno)
+	reply.Errno, reply.LockGen = int32(errno), gen
 	return reply, nil
 }
 
@@ -210,18 +214,19 @@ func validSpan(req *guestpb.HomeLockRequest) bool {
 // neither fcntl nor flock returns: the guest opens the file again and sets
 // its locks again, and no call here opens one. With pin, the handle must
 // name the open file *pin names, set by the first call. It also returns
-// the call's place in the order of the VM's lock calls, 0 when the handle
-// failed these checks before fn looked at the locks.
-func (s *server) locked(req *guestpb.HomeLockRequest, pin **openFile, fn func(*openFile, uint64) syscall.Errno) (syscall.Errno, uint64) {
+// the call's place in the order of the VM's lock calls and the generation
+// of the locks it saw, both 0 when the handle failed these checks before fn
+// looked at the locks.
+func (s *server) locked(req *guestpb.HomeLockRequest, pin **openFile, fn func(*openFile, uint64) syscall.Errno) (syscall.Errno, uint64, uint64) {
 	if req.GetHandle() == nil {
-		return unix.EBADFD, 0
+		return unix.EBADFD, 0, 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.handles[req.GetHandle().GetId()]
 	switch {
 	case f == nil, pin != nil && *pin != nil && *pin != f:
-		return unix.EBADFD, 0
+		return unix.EBADFD, 0, 0
 	case pin != nil:
 		*pin = f
 	}
@@ -235,10 +240,10 @@ func (s *server) locked(req *guestpb.HomeLockRequest, pin **openFile, fn func(*o
 		errno = unix.EINVAL
 	}
 	if errno != 0 {
-		return errno, 0
+		return errno, 0, 0
 	}
 	s.lockSeq++
-	return fn(f, nodeID(&st)), s.lockSeq
+	return fn(f, nodeID(&st)), s.lockSeq, s.lockGen
 }
 
 func flockT(start, end uint64, typ int16) unix.Flock_t {

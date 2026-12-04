@@ -35,6 +35,34 @@ func TestStepsLogOneLineInOrder(t *testing.T) {
 	}
 }
 
+// A field within a step ends no step, and a part timed beside the steps
+// runs from where its own context began, whatever step ended since, until
+// JoinParts puts it on a line.
+func TestFieldsWithinAStepAndPartsBesideTheSteps(t *testing.T) {
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	ctx := WithSteps(context.Background())
+	parted := WithParts(ctx)
+	beside := WithPartsBeside(ctx)
+	time.Sleep(100 * time.Millisecond)
+	Step(ctx, "first")
+	Within(ctx, "inner", 40*time.Millisecond)
+	Step(beside, "untimed")
+	Part(beside, "apart")
+	time.Sleep(100 * time.Millisecond)
+	Part(parted, "own")
+	JoinParts(parted, beside)
+	Step(ctx, "second")
+	LogSteps(parted, "agent start")
+	want := regexp.MustCompile(`msg="agent start" total_ms=\S+ first_ms=1\d\d\S* inner_ms=40 second_ms=1\d\d\S* own_ms=1\d\d\S* apart_ms=1\d\d\S*\n$`)
+	if !want.Match(out.Bytes()) {
+		t.Errorf("logged %q, want it to match %s", out.String(), want)
+	}
+}
+
 // A part runs from the later of the last step and the part before it, and
 // the step it is part of keeps its own time. A context the parts were not
 // timed on logs none of them.

@@ -355,6 +355,7 @@ func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index
 		"-c", "core.quotePath=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.fsmonitor=false",
+		"-c", "core.splitIndex=false",
 		"-c", "diff.external=",
 	}
 	if len(args) > 0 && args[0] == "diff" {
@@ -419,9 +420,15 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	index := filepath.Join(checkout, ".git", "index")
-	out, over, err := e.gitWorktree(ctx, checkout, store, index, limit, args...)
-	return out, over, err
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return "", false, err
+	}
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,

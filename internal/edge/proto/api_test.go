@@ -43,6 +43,7 @@ func TestRefusalStatus(t *testing.T) {
 		{RefusalNotMember, "not a member of this server", http.StatusForbidden},
 		{RefusalUnknownServer, "unknown server", http.StatusNotFound},
 		{RefusalNotConnected, "server is not connected to the edge", http.StatusServiceUnavailable},
+		{RefusalLeaving, "server is leaving the edge and accepts no new claims", http.StatusServiceUnavailable},
 		{RefusalNotAttached, "server did not attach", http.StatusGatewayTimeout},
 		{RefusalTokenRequired, "device token required", http.StatusUnauthorized},
 		{RefusalTooMany, "too many attempts", http.StatusTooManyRequests},

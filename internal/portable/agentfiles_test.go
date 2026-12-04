@@ -35,7 +35,7 @@ func TestAgentFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := Read(b)
+	got, _, err := Read(b, true)
 	if err != nil || len(got.Files) != 2 || len(got.LeftOut) != 2 || got.LeftOut[0].Reason != "binary file" {
 		t.Fatalf("Read = %+v, %v", got, err)
 	}
@@ -64,7 +64,7 @@ func TestAgentFiles(t *testing.T) {
 		t.Errorf("files flagged by their path = %+v, left out %+v", flagged.Files, flagged.LeftOut)
 	}
 	repeated := strings.Replace(string(b), `"files": [`, `"files": [{"agent":"claude","path":"commands/x.md","sha256":"`+NewAgentFile("claude", "commands/x.md", nil).SHA256+`","lines":[""]},`, 1)
-	if _, _, err := Read([]byte(repeated)); err == nil || !strings.Contains(err.Error(), "repeats an earlier one") {
+	if _, _, err := Read([]byte(repeated), true); err == nil || !strings.Contains(err.Error(), "repeats an earlier one") {
 		t.Fatalf("Read of a repeated entry = %v", err)
 	}
 }

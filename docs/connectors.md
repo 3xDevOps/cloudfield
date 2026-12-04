@@ -373,7 +373,10 @@ member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`,
 `run.mode.switch` (it discards a turn in progress), `run.handoff`,
 `run.pr.create` and `run.pr.merge` need `control`.
 `run.input.respond` needs `control` to decide a permission request and `write`
-to answer a question. `run.launch` with `permission_prompts: allow` needs
+to answer a question. `question.answer` needs `write` for a session's
+`needs-input` question and `control` for any other `blocking` one, and is
+refused for a question marked `in_person`
+([Ask the owner](coordination.md#ask-the-owner-and-keep-working)). `run.launch` with `permission_prompts: allow` needs
 `control` ([Always allow](local-gateway.md#always-allow)). `run.review` with `complete` needs `control` for a live
 session unless its agent reported success and the session awaits review, since
 completing any other live session ends it. Every other method, such as
@@ -1143,6 +1146,9 @@ The server also keeps a durable audit history of:
   login or `agent.login.replaced` when it signs one in again, which is after
   the `agent.login.add` that started it returned; each
   names the login id, never its email, organisation or what was typed
+- [questions](coordination.md#ask-the-owner-and-keep-working):
+  `question.answer` and `question.dismiss`, however they were made; each
+  names the question id, never the answer
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.

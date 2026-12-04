@@ -54,7 +54,7 @@ func TestBriefFitsEveryLaunch(t *testing.T) {
 		for _, background := range []bool{false, true} {
 			for _, wake := range []bool{false, true} {
 				for _, cli := range []string{OldCLI, NewCLI} {
-					g := Guide{Role: role, Background: background, Wake: wake && !background, CLI: cli}
+					g := Guide{Role: role, Background: background, Wake: wake && !background, Questions: wake, CLI: cli}
 					brief := Brief(g)
 					rule := "Report once a turn with aether_report"
 					if background {
@@ -69,6 +69,22 @@ func TestBriefFitsEveryLaunch(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// A run's guide names asking the owner only where its workspace has
+// questions on and mail wakes it; otherwise the text is the golden's.
+func TestAskOwnerRuleNeedsQuestionsAndWake(t *testing.T) {
+	for _, g := range []Guide{
+		{RunID: "run-self", Role: RoleInteractive, Wake: true},
+		{RunID: "run-self", Role: RoleInteractive, Questions: true},
+		{RunID: "run-self", Role: RoleInteractive, Wake: true, Questions: true},
+	} {
+		card, report := RoleCard(g), ReportGuide(g)
+		on := g.Wake && g.Questions
+		if strings.Contains(card, AskOwnerRule) != on || strings.Contains(report, "ask --owner") != on {
+			t.Errorf("Guide%+v: card names the rule = %t, report guide = %t; want %t", g, strings.Contains(card, AskOwnerRule), strings.Contains(report, "ask --owner"), on)
 		}
 	}
 }

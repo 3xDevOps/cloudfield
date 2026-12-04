@@ -611,8 +611,14 @@ you signed in; nothing was added`. A session running on the login, yours or
 a teammate's, keeps the old sign-in's files and runs on until it ends. A
 session started afterwards gets the new sign-in. A closed session reopened
 while it is still paused resumes with the old files; one restarted after it
-went to sleep mounts the new ones. Start a new session to be sure of the new
-sign-in.
+went to sleep mounts the new ones. On a server that runs sessions as VMs
+(`session-runtime vm`), the new sign-in goes to a new directory, so a
+session that went to sleep, a container kept from before the server
+switched to VMs included, wakes with the old files too; the old directory is
+removed once no session or kept VM is on the login. A login signed in
+again that way gets a new directory at every later sign-in again too, also
+after the server switches back to containers. Start a new session to be
+sure of the new sign-in.
 
 ### Manage logins
 
@@ -829,7 +835,6 @@ usable again at 2026-11-27T18:00:00Z`
 | A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
 | An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
 | An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
-| **Sign in again** on a server that runs sessions as VMs (`session-runtime vm`) | `scheduler: sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again`, before a sign-in is reserved or a container built. `agent.login.list` carries the same words, without `scheduler: `, as `replace_refused`, which is empty wherever Sign in again can run. | A session VM reads its login by path, so one running on the login would write into the new sign-in. |
 
 Anthropic's pages show how to stay [signed in to several accounts, each in
 its own configuration directory](https://code.claude.com/docs/en/authentication),
