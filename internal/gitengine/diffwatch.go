@@ -964,8 +964,12 @@ func (w *diffWatch) checkHead(ctx context.Context) bool {
 	if err != nil {
 		w.warnPublish(err)
 		// The server may have staged the refused HEAD, so a return to the
-		// HEAD published before is reported too.
-		w.lastHead = ""
+		// HEAD published before is reported too. On the server's disk nothing
+		// is staged, and a return to that HEAD publishes nothing: a member
+		// may have pushed past it since.
+		if w.e.cfg.Relay != nil {
+			w.lastHead = ""
+		}
 		return false
 	}
 	w.lastHead = head

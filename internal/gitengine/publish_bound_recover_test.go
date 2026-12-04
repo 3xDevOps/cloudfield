@@ -343,3 +343,30 @@ func TestOnePublishAtATimePerSession(t *testing.T) {
 		t.Fatal("two publishes of one session indexed a pack at the same time")
 	}
 }
+
+// A diff watch whose publish was refused does not publish a reset back to
+// the HEAD it published over a member's push past that HEAD made since.
+func TestAWatchKeepsAMembersPushWhenARefusedHeadIsReset(t *testing.T) {
+	e, told, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "reset", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	ref := "refs/heads/" + branch
+	first := commitRandom(t, checkout, "small.bin", 100)
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", ref) == first })
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	waitFor(t, func() bool { return told.tries() > 0 })
+	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, member)
+	runCheckoutGit(t, checkout, "reset", "--quiet", "--hard", first)
+	e.StopDiffWatch("run1")
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
+		t.Fatalf("%s = %s after the reset, want the member's push %s", branch, tip, member)
+	}
+}
