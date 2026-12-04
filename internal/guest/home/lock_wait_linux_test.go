@@ -78,8 +78,9 @@ func lockAsync(t *testing.T, s *server, req *guestpb.HomeLockRequest) <-chan sys
 	return done
 }
 
-// A waiting Lock takes the lock once its holder lets go: another VM or a
-// host process with a classic fcntl lock.
+// A waiting Lock takes the lock once its holder lets go: another VM, a host
+// process with a classic fcntl lock or a flock, or, on a read-only share,
+// another open file of the same VM.
 func TestWaitTakesTheLockWhenTheHolderLetsGo(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -93,6 +94,13 @@ func TestWaitTakesTheLockWhenTheHolderLetsGo(t *testing.T) {
 			}
 			return func() { _ = lock(t, vm2, f.whole(9, unix.F_UNLCK)) }
 		}, lockFile{handle(1, unix.O_RDWR)}.span(1, unix.F_WRLCK, 0, 0)},
+		{"another VM's flock", func(t *testing.T, _, vm2 *server, _ string) func() {
+			f := openToLock(t, vm2, 1, "0/a.txt", unix.O_RDWR)
+			if errno := lock(t, vm2, f.flock(unix.F_WRLCK)); errno != 0 {
+				t.Fatal(errno)
+			}
+			return func() { _ = lock(t, vm2, f.flock(unix.F_UNLCK)) }
+		}, lockFile{handle(1, unix.O_RDWR)}.flock(unix.F_RDLCK)},
 		{"a host process's fcntl lock", func(t *testing.T, _, _ *server, p string) func() {
 			ok, release := hostLock(t, "fcntl", p)
 			if !ok {
@@ -100,18 +108,36 @@ func TestWaitTakesTheLockWhenTheHolderLetsGo(t *testing.T) {
 			}
 			return release
 		}, lockFile{handle(1, unix.O_RDWR)}.span(1, unix.F_RDLCK, 3, 9)},
+		{"a host process's flock", func(t *testing.T, _, _ *server, p string) func() {
+			ok, release := hostLock(t, "flock", p)
+			if !ok {
+				t.Fatal("the host process did not lock")
+			}
+			return release
+		}, lockFile{handle(1, unix.O_RDWR)}.flock(unix.F_WRLCK)},
+		{"this VM's other open file on a read-only share", func(t *testing.T, s, _ *server, _ string) func() {
+			f := openToLock(t, s, 2, "1/a.txt", unix.O_RDONLY)
+			if errno := lock(t, s, f.flock(unix.F_WRLCK)); errno != 0 {
+				t.Fatal(errno)
+			}
+			return func() { _ = lock(t, s, f.flock(unix.F_UNLCK)) }
+		}, lockFile{handle(1, unix.O_RDONLY)}.flock(unix.F_WRLCK)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, p := lockDir(t)
 			s, vm2 := lockVM(t, dir), lockVM(t, dir)
 			s.waitSlice = time.Minute
-			openToLock(t, s, 1, "0/a.txt", unix.O_RDWR)
+			path := "0/a.txt"
+			if tc.want.GetHandle().GetFlags() == unix.O_RDONLY {
+				path = "1/a.txt"
+			}
+			openToLock(t, s, 1, path, int(tc.want.GetHandle().GetFlags()))
 			release := tc.hold(t, s, vm2, p)
 			done := lockAsync(t, s, waiting(tc.want))
 			untilWaiting(t, s, 1, done)
 			release()
-			if errno := <-done; errno != 0 || len(s.locks.records) == 0 {
-				t.Errorf("the waiter = %v with %d records, want the lock", errno, len(s.locks.records))
+			if errno := <-done; errno != 0 || len(s.locks.records)+len(s.locks.flocks) == 0 {
+				t.Errorf("the waiter = %v with %d records and %d flocks, want the lock", errno, len(s.locks.records), len(s.locks.flocks))
 			}
 		})
 	}
@@ -121,30 +147,38 @@ func TestWaitTakesTheLockWhenTheHolderLetsGo(t *testing.T) {
 // is over, and leaves no descriptor, range or link of the waiter, so the
 // next locker gets the lock as soon as the holder lets go.
 func TestWaitSliceEndsWithNothingTaken(t *testing.T) {
-	dir, p := lockDir(t)
-	s := lockVM(t, dir)
-	s.waitSlice = 300 * time.Millisecond
-	f := openToLock(t, s, 1, "0/a.txt", unix.O_RDWR)
-	ok, release := hostLock(t, "fcntl", p)
-	if !ok {
-		t.Fatal("the host process did not lock")
-	}
-	closes := watchCloseWrite(t, p)
-	// The bound stands for "the slice ends", far past any runner's delay.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	start := time.Now()
-	errno := lockIn(ctx, t, s, waiting(f.whole(1, unix.F_WRLCK)))
-	took := time.Since(start)
-	cancel()
-	if n := closes(); n != 0 {
-		t.Errorf("the waiter's tries raised IN_CLOSE_WRITE on the file (%d events after merging), want none", n)
-	}
-	release()
-	if l := &s.locks; errno != unix.EAGAIN || took < s.waitSlice || took > 15*time.Second || l.fds+l.ranges+l.links != 0 {
-		t.Errorf("the slice = %v after %v, %d descriptors, %d ranges, %d links; want EAGAIN after 300ms and well before 30s, nothing held", errno, took, l.fds, l.ranges, l.links)
-	}
-	if ok, _ := hostLock(t, "fcntl", p); !ok {
-		t.Error("after the slice, a host process could not take the lock")
+	for _, flock := range []bool{false, true} {
+		t.Run("flock "+strconv.FormatBool(flock), func(t *testing.T) {
+			dir, p := lockDir(t)
+			s := lockVM(t, dir)
+			s.waitSlice = 300 * time.Millisecond
+			f := openToLock(t, s, 1, "0/a.txt", unix.O_RDWR)
+			kind, req := "fcntl", f.whole(1, unix.F_WRLCK)
+			if flock {
+				kind, req = "flock", f.flock(unix.F_WRLCK)
+			}
+			ok, release := hostLock(t, kind, p)
+			if !ok {
+				t.Fatal("the host process did not lock")
+			}
+			closes := watchCloseWrite(t, p)
+			// The bound stands for "the slice ends", far past any runner's delay.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			start := time.Now()
+			errno := lockIn(ctx, t, s, waiting(req))
+			took := time.Since(start)
+			cancel()
+			if n := closes(); n != 0 {
+				t.Errorf("the waiter's tries raised IN_CLOSE_WRITE on the file (%d events after merging), want none", n)
+			}
+			release()
+			if l := &s.locks; errno != unix.EAGAIN || took < s.waitSlice || took > 15*time.Second || l.fds+l.ranges+l.links != 0 {
+				t.Errorf("the slice = %v after %v, %d descriptors, %d ranges, %d links; want EAGAIN after 300ms and well before 30s, nothing held", errno, took, l.fds, l.ranges, l.links)
+			}
+			if ok, _ := hostLock(t, kind, p); !ok {
+				t.Error("after the slice, a host process could not take the lock")
+			}
+		})
 	}
 }
 
@@ -437,47 +471,158 @@ func TestRepeatsOfLostWaitAnswers(t *testing.T) {
 	}
 }
 
+// A waiting flock never converts: on an open file that holds a flock of
+// the other type it answers EEXIST at once and changes nothing, on a
+// writable share and on a read-only one, whose flocks are on the VM's
+// in-memory stand-in. One of the same type answers 0.
+func TestWaitingFlockOfAnotherTypeEndsAtOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		path       string
+		flags      int
+		held, want int16
+	}{
+		{"shared to exclusive", "0/a.txt", unix.O_RDWR, unix.F_RDLCK, unix.F_WRLCK},
+		{"exclusive to shared", "0/a.txt", unix.O_RDWR, unix.F_WRLCK, unix.F_RDLCK},
+		{"shared to exclusive on a read-only share", "1/a.txt", unix.O_RDONLY, unix.F_RDLCK, unix.F_WRLCK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := lockDir(t)
+			s, vm2 := lockVM(t, dir), lockVM(t, dir)
+			s.waitSlice = time.Minute
+			f := openToLock(t, s, 1, tc.path, tc.flags)
+			if errno := lock(t, s, f.flock(tc.held)); errno != 0 {
+				t.Fatal(errno)
+			}
+			// Another holder of a shared flock refuses an exclusive one.
+			blocker := func() (*server, lockFile) {
+				if tc.path == "1/a.txt" {
+					return s, openToLock(t, s, 2, tc.path, tc.flags)
+				}
+				return vm2, openToLock(t, vm2, 1, tc.path, tc.flags)
+			}
+			bs, b := blocker()
+			if tc.held == unix.F_RDLCK {
+				if errno := lock(t, bs, b.flock(unix.F_RDLCK)); errno != 0 {
+					t.Fatal(errno)
+				}
+			}
+			start := time.Now()
+			if errno := lock(t, s, waiting(f.flock(tc.want))); errno != unix.EEXIST || time.Since(start) > s.waitSlice/4 {
+				t.Fatalf("the waiting flock = %v after %v, want EEXIST at once", errno, time.Since(start))
+			}
+			if h := s.locks.flocks[s.handles[1]]; h == nil || h.typ != tc.held || s.waiting.Load() != 0 {
+				t.Errorf("after EEXIST the open file holds %v with %d waiting, want its flock of type %d kept", h, s.waiting.Load(), tc.held)
+			}
+			if errno := lock(t, s, waiting(f.flock(tc.held))); errno != 0 {
+				t.Errorf("a waiting flock of the type held = %v, want 0", errno)
+			}
+		})
+	}
+}
+
+// A waiting flock whose open file takes a flock meanwhile, as a second
+// thread or a child sharing the descriptor does, ends with EEXIST and
+// leaves that flock as it is, whether or not a try ran between; an unlock
+// meanwhile leaves the wait to take the lock once it is free.
+func TestWaitingFlockEndsWhenItsOpenFileTakesOne(t *testing.T) {
+	for i := range 20 {
+		settle := time.Duration(i%2) * 60 * time.Millisecond
+		dir, _ := lockDir(t)
+		s, vm2 := lockVM(t, dir), lockVM(t, dir)
+		s.waitSlice = time.Minute
+		f := openToLock(t, s, 1, "0/a.txt", unix.O_RDWR)
+		peer := openToLock(t, vm2, 1, "0/a.txt", unix.O_RDWR)
+		if errno := lock(t, vm2, peer.flock(unix.F_RDLCK)); errno != 0 {
+			t.Fatal(errno)
+		}
+		done := lockAsync(t, s, waiting(f.flock(unix.F_WRLCK)))
+		untilWaiting(t, s, 1, done)
+		if i%4 >= 2 {
+			if errno := lock(t, s, f.flock(unix.F_UNLCK)); errno != 0 {
+				t.Fatal(errno)
+			}
+			time.Sleep(settle)
+			_ = lock(t, vm2, peer.flock(unix.F_UNLCK))
+			if errno := <-done; errno != 0 {
+				t.Fatalf("round %d: after an unlock meanwhile, the wait = %v, want the lock", i, errno)
+			}
+			if h := s.locks.flocks[s.handles[1]]; h == nil || h.typ != unix.F_WRLCK || lock(t, vm2, peer.flock(unix.F_RDLCK)) != unix.EAGAIN {
+				t.Fatalf("round %d: the wait answered 0 but the open file holds %v", i, h)
+			}
+			continue
+		}
+		if errno := lock(t, s, f.flock(unix.F_RDLCK)); errno != 0 {
+			t.Fatal(errno)
+		}
+		time.Sleep(settle)
+		select {
+		case errno := <-done:
+			if errno != unix.EEXIST {
+				t.Fatalf("round %d (settle %v): the wait = %v, want EEXIST", i, settle, errno)
+			}
+		case <-time.After(s.waitSlice / 4):
+			t.Fatalf("round %d: the wait had not ended %v after its open file took a flock", i, s.waitSlice/4)
+		}
+		_ = lock(t, vm2, peer.flock(unix.F_UNLCK))
+		if h := s.locks.flocks[s.handles[1]]; h == nil || h.typ != unix.F_RDLCK || lock(t, vm2, peer.flock(unix.F_WRLCK)) != unix.EAGAIN {
+			t.Fatalf("round %d (settle %v): the open file holds %v, want the shared flock it took", i, settle, h)
+		}
+	}
+}
+
+// A waiting flock call admitted from an older connection and first run
+// after the guest's newer connection changed the open file's flock
+// changes nothing: the newer-connection check comes before any take.
+func TestWaitingFlockFromAnOlderConnectionChangesNothing(t *testing.T) {
+	dir, _ := lockDir(t)
+	s, vm2 := lockVM(t, dir), lockVM(t, dir)
+	s.waitSlice = time.Minute
+	f := openToLock(t, s, 1, "0/a.txt", unix.O_RDWR)
+	peer := openToLock(t, vm2, 1, "0/a.txt", unix.O_RDWR)
+	older := context.WithValue(t.Context(), supersededKey{}, func() bool { return true })
+
+	if errno := lock(t, s, f.flock(unix.F_RDLCK)); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := lockIn(older, t, s, waiting(f.flock(unix.F_WRLCK))); errno != unix.EAGAIN {
+		t.Errorf("the older exclusive wait = %v, want EAGAIN", errno)
+	}
+	if errno := lock(t, vm2, peer.flock(unix.F_WRLCK)); errno != unix.EAGAIN {
+		t.Errorf("another VM's exclusive flock = %v, want EAGAIN: the newer shared flock is gone", errno)
+	}
+
+	if errno := lock(t, s, f.flock(unix.F_UNLCK)); errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := lockIn(older, t, s, waiting(f.flock(unix.F_RDLCK))); errno != unix.EAGAIN || len(s.locks.flocks) != 0 {
+		t.Errorf("the older shared wait on a free file = %v with %d flocks, want EAGAIN and none", errno, len(s.locks.flocks))
+	}
+}
+
 // wait with an unlock is no request a guest sends: through the
-// interceptor it is EINVAL and changes no lock, live or with its context
-// ended.
+// interceptor it is EINVAL and changes no lock, for a range and for a
+// flock, live or with its context ended.
 func TestWaitingUnlockIsInvalid(t *testing.T) {
 	c := newBootCase(t)
 	c.heard = c.k.service
 	c.open(lockBoot, 1)
 	c.want(lockBoot, 2, 1, c.f.span(1, unix.F_WRLCK, 0, 0), 0)
+	c.want(lockBoot, 3, 1, c.f.flock(unix.F_WRLCK), 0)
 	ended, end := context.WithCancel(t.Context())
 	end()
-	for i, ctx := range []context.Context{t.Context(), ended} {
-		r, err := c.doIn(ctx, 0, lockBoot, uint64(3+i), 1, 1, waiting(c.f.span(1, unix.F_UNLCK, 0, 0)))
-		if errno := errnoOfReply(t, r, err); errno != unix.EINVAL {
-			t.Errorf("a waiting unlock = %v, want EINVAL", errno)
+	n := uint64(4)
+	for _, req := range []*guestpb.HomeLockRequest{c.f.span(1, unix.F_UNLCK, 0, 0), c.f.flock(unix.F_UNLCK)} {
+		for _, ctx := range []context.Context{t.Context(), ended} {
+			r, err := c.doIn(ctx, 0, lockBoot, n, 1, 1, waiting(req))
+			if errno := errnoOfReply(t, r, err); errno != unix.EINVAL {
+				t.Errorf("a waiting unlock %+v = %v, want EINVAL", req, errno)
+			}
+			n++
 		}
 	}
-	if !c.held() {
-		t.Error("after the waiting unlocks the range is not held")
-	}
-}
-
-// Waits for a flock are not served yet: through the interceptor, wait with
-// flock is EINVAL and changes no lock, whether it would take, convert or
-// unlock.
-func TestWaitingFlockIsNotServed(t *testing.T) {
-	c := newBootCase(t)
-	c.heard = c.k.service
-	c.open(lockBoot, 1)
-	free := lockFile{handle(2, unix.O_RDWR)}
-	c.want(lockBoot, 2, 1, &guestpb.HomeOpenRequest{Path: "0/dir/login.json", Handle: free.h}, 0)
-	c.want(lockBoot, 3, 1, c.f.flock(unix.F_RDLCK), 0)
-	for i, req := range []*guestpb.HomeLockRequest{c.f.flock(unix.F_WRLCK), c.f.flock(unix.F_UNLCK), free.flock(unix.F_WRLCK)} {
-		if errno := c.errno(lockBoot, uint64(4+i), 1, 1, waiting(req)); errno != unix.EINVAL {
-			t.Errorf("a waiting flock %+v = %v, want EINVAL", req, errno)
-		}
-	}
-	if h := c.s.locks.flocks[c.s.handles[1]]; h == nil || h.typ != unix.F_RDLCK || len(c.s.locks.flocks) != 1 {
-		t.Errorf("after the waiting flocks: %d flocks, the shared one %v; want only the shared one", len(c.s.locks.flocks), h)
-	}
-	if errno := lock(t, c.other, c.peer.flock(unix.F_WRLCK)); errno != unix.EAGAIN {
-		t.Errorf("another VM's exclusive flock = %v, want EAGAIN: the shared flock is gone", errno)
+	if rng, flk := c.held(), lock(t, c.other, c.peer.flock(unix.F_RDLCK)) == unix.EAGAIN; !rng || !flk {
+		t.Errorf("after the waiting unlocks: range held %v, flock held %v; want both held", rng, flk)
 	}
 }
 
