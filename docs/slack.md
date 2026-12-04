@@ -97,12 +97,19 @@ revoked, your member is removed, or the server runs under `edge-access
 approved-devices` and that device is not approved. A link made over a member
 SSH key or a tailnet connection has no device.
 
-Unlinking, or revoking the device the link was made from, first sends you a
-last message in Slack: the link ended, how, when, from which `cloudfield`
-client or the dashboard, and that notices of sign-in exports and imports no
-longer arrive there. When Slack refuses it, the link still ends and
-`cloudfield slack unlink` or `cloudfield device revoke` prints
-`slack last message failed: <error>`.
+Whatever ends or replaces a link first sends its Slack user a last message:
+the link ended, how, when, from which `cloudfield` client, the dashboard,
+Slack or the edge, and that notices of sign-in exports and imports no longer
+arrive there. That is `cloudfield slack unlink`; revoking the device the link
+was made from (`cloudfield device revoke`); removing the edge account that
+device signed in with (`cloudfield member unlink`, or deleting the account at
+the edge); `cloudfield member remove`; a member merge whose kept member has
+its own link; and linking the member to another Slack user, or this Slack
+user to another member. When Slack refuses the message, the change still
+happens: the CLI prints `slack last message failed: <error>`,
+`cloudfield member remove` and `cloudfield member merge accept` fail with it
+after the change, a relink's reply in Slack names it, and an edge deletion
+logs it on the server.
 
 ## What it sends
 

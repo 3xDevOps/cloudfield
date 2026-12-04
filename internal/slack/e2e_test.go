@@ -230,7 +230,13 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 }
 
 // slackRef is the Slack service a control server built before it serves.
-type slackRef struct{ s *Service }
+// It records, at each last message, whether the link still worked then:
+// its device approved, or no device.
+type slackRef struct {
+	s      *Service
+	mu     sync.Mutex
+	before []bool
+}
 
 func (r *slackRef) Status(ctx context.Context, member domain.MemberID) (protocol.SlackStatusResult, error) {
 	return r.s.Status(ctx, member)
@@ -241,8 +247,25 @@ func (r *slackRef) Code(grant sshd.ConnectorGrant) (protocol.SlackLinkResult, er
 func (r *slackRef) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {
 	return r.s.Unlink(ctx, member)
 }
-func (r *slackRef) Farewell(ctx context.Context, member domain.MemberID, device domain.DeviceID, text string) (bool, error) {
-	return r.s.Farewell(ctx, member, device, text)
+func (r *slackRef) Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
+	working := false
+	if link, err := r.s.cfg.Store.GetSlackLink(ctx, member); err == nil {
+		working = link.Device == ""
+		if dev, derr := r.s.cfg.Store.(store.IdentityStore).GetDevice(ctx, link.Device); derr == nil {
+			working = dev.Status == domain.DeviceApproved
+		}
+	}
+	r.mu.Lock()
+	r.before = append(r.before, working)
+	r.mu.Unlock()
+	return r.s.Farewell(ctx, member, devices, why, from)
+}
+
+// lastWorking reports whether the link worked when the last message was sent.
+func (r *slackRef) lastWorking() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.before) > 0 && r.before[len(r.before)-1]
 }
 
 // Unlinking Slack, or revoking the device a link was made from, first
@@ -293,6 +316,9 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 	} else if err = json.Unmarshal(raw, &unlinked); err != nil || unlinked.LastMessageError != "" {
 		t.Fatalf("slack.unlink = %s, %v", raw, err)
 	}
+	if !ref.lastWorking() {
+		t.Fatal("the unlink's last message went after the link ended")
+	}
 	if got := lastPost(); !strings.Contains(got, "Slack is no longer linked to Cloudfield: you unlinked it") ||
 		!strings.Contains(got, "from the dashboard this server hosts") || !strings.Contains(got, "sign-in exports and imports") {
 		t.Fatalf("last message = %q, want it to say the link ended, how, and what no longer arrives", got)
@@ -340,6 +366,9 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 	if perr != nil || json.Unmarshal(raw, &revoked) != nil || revoked.SlackMessageError != "" {
 		t.Fatalf("member.device.revoke = %s, %v", raw, perr)
 	}
+	if !ref.lastWorking() {
+		t.Fatal("the revoke's last message went after the device was revoked")
+	}
 	if got := lastPost(); !strings.Contains(got, "Slack is no longer linked to Cloudfield: the device it was linked from, "+string(dev.ID)+", was revoked") {
 		t.Fatalf("last message = %q, want it to say the device ended the link", got)
 	}
@@ -362,5 +391,90 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 	if perr != nil || json.Unmarshal(raw, &revoked) != nil || revoked.Device.Status != string(domain.DeviceRevoked) ||
 		!strings.Contains(revoked.SlackMessageError, "channel_not_found") {
 		t.Fatalf("member.device.revoke when the last message fails = %s, %v; want revoked with Slack's error", raw, perr)
+	}
+
+	dev3 := &domain.Device{Member: h.ada.ID, Provider: "github", Subject: identity.Subject, Login: identity.Login,
+		Credential: deviceKey(), Label: "test-3", Status: domain.DeviceApproved}
+	if err = h.db.RegisterDevice(ctx, dev3); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.db.PutSlackLink(ctx, &store.SlackLink{Member: h.ada.ID, Device: dev3.ID, TeamID: "T1", UserID: "U1", Channel: "D1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	raw, perr = srv.Local(h.ada.ID).Call(ctx, protocol.MethodMemberIdentityRemove,
+		json.RawMessage(`{"member_id":"`+string(h.ada.ID)+`","provider":"github","subject":"`+identity.Subject+`"}`))
+	var removed protocol.MemberIdentityRemoveResult
+	if perr != nil || json.Unmarshal(raw, &removed) != nil || removed.SlackMessageError != "" {
+		t.Fatalf("member.identity.remove = %s, %v", raw, perr)
+	}
+	if !ref.lastWorking() {
+		t.Fatal("the identity removal's last message went after its devices were revoked")
+	}
+	if got := lastPost(); !strings.Contains(got, "Slack is no longer linked to Cloudfield: the github account it was linked through was removed from your member") {
+		t.Fatalf("last message = %q, want it to say the account's removal ended the link", got)
+	}
+	posted = len(h.slack.posts())
+	if err = h.svc.Notice(ctx, h.ada.ID, notice); !errors.As(err, new(push.Final)) || len(h.slack.posts()) != posted {
+		t.Fatalf("an export's notice after the identity removal = %v; want the link refused for good and no post", err)
+	}
+
+	identity2 := &domain.Identity{Member: h.ada.ID, Provider: "github", Subject: "sub-test-2", Login: "login-test-2"}
+	if err = h.db.BindIdentity(ctx, identity2); err != nil {
+		t.Fatal(err)
+	}
+	dev4 := &domain.Device{Member: h.ada.ID, Provider: "github", Subject: identity2.Subject, Login: identity2.Login,
+		Credential: deviceKey(), Label: "test-4", Status: domain.DeviceApproved}
+	if err = h.db.RegisterDevice(ctx, dev4); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.db.PutSlackLink(ctx, &store.SlackLink{Member: h.ada.ID, Device: dev4.ID, TeamID: "T1", UserID: "U1", Channel: "D1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	h.slack.refuseNext("chat.postMessage", "channel_not_found")
+	raw, perr = srv.Local(h.ada.ID).Call(ctx, protocol.MethodMemberIdentityRemove,
+		json.RawMessage(`{"member_id":"`+string(h.ada.ID)+`","provider":"github","subject":"`+identity2.Subject+`"}`))
+	removed = protocol.MemberIdentityRemoveResult{}
+	if perr != nil || json.Unmarshal(raw, &removed) != nil || len(removed.Revoked) == 0 || !strings.Contains(removed.SlackMessageError, "channel_not_found") {
+		t.Fatalf("member.identity.remove when the last message fails = %s, %v; want removed with Slack's error", raw, perr)
+	}
+}
+
+// Linking a member to another Slack user first tells the one it was
+// linked to, in that user's own DM; a last message Slack refuses still
+// links, and the reply says why it was not sent.
+func TestRelinkSaysSoToTheOldSlackUserFirst(t *testing.T) {
+	h := newHarness(t)
+	relink := func(user, channel string) string {
+		res, err := h.svc.Code(sshd.ConnectorGrant{Member: h.ada.ID})
+		if err != nil {
+			t.Fatalf("Code: %v", err)
+		}
+		ev := dm(user, strings.ToLower(strings.ReplaceAll(res.Code, "-", "")))
+		ev["channel"] = channel
+		h.svc.handle(bg, eventEnvelope("env-"+user, "Ev-"+user, ev))
+		posts := h.slack.posts()
+		return posts[len(posts)-1].Text
+	}
+
+	h.link()
+	if reply := relink("U2", "D2"); !strings.Contains(reply, "Linked to Ada") {
+		t.Fatalf("relink reply = %q", reply)
+	}
+	posts := h.slack.posts()
+	if len(posts) != 2 || posts[0].Channel != "D1" || !strings.Contains(posts[0].Text, "Slack is no longer linked to Cloudfield: your Cloudfield member was linked to another Slack user") ||
+		!strings.Contains(posts[0].Text, "Slack user U2 sent a link code") || posts[1].Channel != "D2" {
+		t.Fatalf("posts = %+v, want the last message in U1's DM, then the reply in U2's", posts)
+	}
+	if link, err := h.db.GetSlackLink(bg, h.ada.ID); err != nil || link.UserID != "U2" {
+		t.Fatalf("link = %+v, %v; want U2", link, err)
+	}
+
+	h.slack.refuseNext("chat.postMessage", "channel_not_found")
+	if reply := relink("U3", "D3"); !strings.Contains(reply, "Linked to Ada") || !strings.Contains(reply, "The last message to the link this replaced failed") ||
+		!strings.Contains(reply, "channel_not_found") {
+		t.Fatalf("relink reply when the last message fails = %q", reply)
+	}
+	if link, err := h.db.GetSlackLink(bg, h.ada.ID); err != nil || link.UserID != "U3" {
+		t.Fatalf("link = %+v, %v; want U3", link, err)
 	}
 }

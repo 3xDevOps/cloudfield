@@ -83,14 +83,42 @@ func (s *Service) link(ctx context.Context, cb eventCallback) string {
 		return err.Error()
 	}
 	member, err := s.cfg.Store.GetMember(ctx, grant.Member)
-	if err == nil {
-		err = s.cfg.Store.PutSlackLink(ctx, link)
-	}
 	if err != nil {
 		return "Linking failed: " + err.Error()
 	}
-	return fmt.Sprintf("Linked to %s on %s. Sessions that need you arrive here; reply in a session's thread to message it. To unlink, run `cloudfield slack unlink`.",
+	lastErr := s.farewellReplaced(ctx, link)
+	if err = s.cfg.Store.PutSlackLink(ctx, link); err != nil {
+		return "Linking failed: " + errors.Join(err, lastErr).Error()
+	}
+	reply := fmt.Sprintf("Linked to %s on %s. Sessions that need you arrive here; reply in a session's thread to message it. To unlink, run `cloudfield slack unlink`.",
 		member.DisplayName, s.cfg.Name)
+	if lastErr != nil {
+		reply += "\nThe last message to the link this replaced failed: " + lastErr.Error()
+	}
+	return reply
+}
+
+// farewellReplaced sends the last message of each link that link
+// replaces: its member's own to another Slack user, and another member's
+// to this Slack user.
+func (s *Service) farewellReplaced(ctx context.Context, link *store.SlackLink) error {
+	from := fmt.Sprintf("Slack, where Slack user %s sent a link code", link.UserID)
+	var errs []error
+	old, err := s.cfg.Store.GetSlackLink(ctx, link.Member)
+	switch {
+	case err == nil && (old.TeamID != link.TeamID || old.UserID != link.UserID):
+		errs = append(errs, s.Farewell(ctx, link.Member, nil, "your Cloudfield member was linked to another Slack user", from))
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		errs = append(errs, err)
+	}
+	other, err := s.cfg.Store.SlackLinkByUser(ctx, link.TeamID, link.UserID)
+	switch {
+	case err == nil && other.Member != link.Member:
+		errs = append(errs, s.Farewell(ctx, other.Member, nil, "this Slack user was linked to another Cloudfield member", from))
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Service) message(ctx context.Context, cb eventCallback) string {

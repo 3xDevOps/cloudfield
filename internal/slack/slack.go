@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -201,22 +202,26 @@ func codeHash(c string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Farewell posts text to member's linked Slack user, the last message
-// before the link ends; with device set, only to a link made from that
-// device. linked reports whether there was such a link.
-func (s *Service) Farewell(ctx context.Context, member domain.MemberID, device domain.DeviceID, text string) (linked bool, err error) {
+// Farewell posts the last message of member's Slack link: it is no longer
+// linked because of why, done from from, and notices of sign-in exports
+// and imports stop. Every path that ends or replaces a link calls it
+// first. With devices non-nil, only a link made from one of them gets it;
+// no such link is no error.
+func (s *Service) Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
 	link, err := s.cfg.Store.GetSlackLink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
-	if device != "" && link.Device != device {
-		return false, nil
+	if devices != nil && !slices.Contains(devices, link.Device) {
+		return nil
 	}
+	text := fmt.Sprintf("Slack is no longer linked to Cloudfield: %s, at %s from %s. Notices of sign-in exports and imports no longer arrive here.",
+		why, s.now().UTC().Format("2006-01-02 15:04 UTC"), from)
 	_, err = s.post(ctx, message{Channel: link.Channel, Text: escape(text), Blocks: []block{section("plain_text", text)}})
-	return true, err
+	return err
 }
 
 func (s *Service) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {

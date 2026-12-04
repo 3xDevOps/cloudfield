@@ -794,6 +794,24 @@ func (s *Server) EdgeAccountDeleted(ctx context.Context, provider, subject strin
 	if err != nil {
 		return err
 	}
+	// The edge cannot show the last message's error and would resend the
+	// deletion for it, so the error is the server's log line.
+	if owner, gerr := ids.GetMemberByIdentity(ctx, provider, subject); gerr == nil {
+		devs, lerr := ids.ListDevices(ctx, owner.ID)
+		if lerr != nil {
+			return fmt.Errorf("sshd: edge account deleted: %w", lerr)
+		}
+		signedIn := []domain.DeviceID{}
+		for _, d := range devs {
+			if d.Provider == provider && d.Subject == subject {
+				signedIn = append(signedIn, d.ID)
+			}
+		}
+		if serr := s.endSlackLink(ctx, owner.ID, signedIn, fmt.Sprintf("the %s account it was linked through was deleted at the edge", provider),
+			"the edge"); serr != nil {
+			slog.Warn("sshd: edge account deleted", "member", owner.ID, "error", serr)
+		}
+	}
 	member, devices, err := ids.RemoveIdentity(ctx, provider, subject)
 	if errors.Is(err, store.ErrNotFound) {
 		slog.Info("sshd: edge account deleted; no member has that identity", "provider", provider, "subject", subject)
