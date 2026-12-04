@@ -265,7 +265,7 @@ func printRunView(w io.Writer, v runView, items []protocol.AttentionItem, contro
 		held := "its container is stopped"
 		switch {
 		case v.AsleepInMemory:
-			held = "it is paused in memory with every process"
+			held = "it is kept in memory with every process"
 		case v.AsleepSaved:
 			held = "it is saved to disk with every process"
 		}

@@ -1826,8 +1826,8 @@ sleeping session, Standard or Enhanced: mail, `cloudfield-internal report
 
 A Standard session's Chat and Terminal views, and an Enhanced session's
 Chat view, show **Asleep since** with a **Wake** button while it sleeps.
-Selecting the row says whether the session is paused in memory or saved to
-disk; the session's details read **Paused in memory while asleep** or **Saved to
+Selecting the row says whether the session is kept in memory or saved to
+disk; the session's details read **In memory while asleep** or **Saved to
 disk while asleep**, and `cloudfield sessions <session-id>` says the same on
 its `asleep` line.
 
@@ -1927,7 +1927,7 @@ One that does not fit stays as it is and logs `scheduler: save a sleeping
 session's VM; it stays running run=<id>`: a wake resumes it, and the memory
 guard saves it once the host is short of memory and the disk has room.
 Until then the dashboard and `cloudfield sessions <session-id>` word it as
-paused in memory with every process, and
+kept in memory with every process, and
 `cloudfield-server status` counts it under `asleep in memory`. A
 stop cuts short a wake still running and leaves its session asleep: with
 its saved state, or, once the restore has resumed the guest, with its VM
