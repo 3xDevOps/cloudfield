@@ -177,7 +177,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	}
 	// The fetch runs in a server-owned repository that writes into the
 	// checkout's object database, so the checkout's config never applies to
-	// it; only the final ref update runs in the checkout.
+	// it, and the ref is then written without git.
 	scratch, err := os.MkdirTemp("", "cloudfield-fetch-")
 	if err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
@@ -204,7 +204,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
-	if _, err = e.gitIn(ctx, checkout, e.gitEnv(), slices.Concat(neutralCheckoutConfig, []string{"update-ref", ref, commit, old})...); err != nil {
+	if err = e.writeCheckoutRef(checkout, ref, commit, old); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	return commit, nil

@@ -161,6 +161,26 @@ func TestFetchRunBranchIgnoresTheCheckoutURLRewrites(t *testing.T) {
 	}
 }
 
+// gitBeforeFetch makes e run the shell command before each git fetch, with
+// git on PATH.
+func gitBeforeFetch(t *testing.T, e *Engine, command string) {
+	t.Helper()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" fetch \"*)\n" +
+		"  ( git() { '" + gitBin + "' \"$@\"; }; " + command + " ) || exit 1;;\n" +
+		"esac\n" +
+		"exec '" + gitBin + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = wrapper
+}
+
 func TestFetchRunBranchFailsWhenTheRefMovesDuringTheFetch(t *testing.T) {
 	e := newUnitEngine(t)
 	checkout, want := fetchSetup(t, e)
@@ -169,25 +189,55 @@ func TestFetchRunBranchFailsWhenTheRefMovesDuringTheFetch(t *testing.T) {
 		t.Fatalf("first FetchRunBranch = %s, %v; want %s", got, err, want)
 	}
 	base := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapper := filepath.Join(t.TempDir(), "git")
-	script := "#!/bin/sh\n" +
-		"case \" $* \" in *\" fetch \"*)\n" +
-		"  '" + gitBin + "' -C '" + checkout + "' -c core.hooksPath=/dev/null update-ref " + ref + " " + base + " || exit 1;;\n" +
-		"esac\n" +
-		"exec '" + gitBin + "' \"$@\"\n"
-	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.GitPath = wrapper
+	gitBeforeFetch(t, e, "git -C '"+checkout+"' -c core.hooksPath=/dev/null update-ref "+ref+" "+base)
 
 	if got, fetchErr := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); fetchErr == nil {
 		t.Fatalf("FetchRunBranch = %s, want an error", got)
 	}
 	if got := runCheckoutGit(t, checkout, "rev-parse", ref); got != base {
 		t.Fatalf("checkout ref = %s, want %s", got, base)
+	}
+	if _, err := os.Lstat(filepath.Join(checkout, ".git", ref+".lock")); !os.IsNotExist(err) {
+		t.Fatalf("lock file stat = %v, want none", err)
+	}
+}
+
+func TestFetchRunBranchWritesNoReflog(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout, want := fetchSetup(t, e)
+	runCheckoutGit(t, checkout, "config", "core.logAllRefUpdates", "always")
+	const ref = "refs/remotes/children/run-other"
+	for range 2 {
+		if got, err := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); err != nil || got != want {
+			t.Fatalf("FetchRunBranch = %s, %v; want %s", got, err, want)
+		}
+	}
+	if got := runCheckoutGit(t, checkout, "rev-parse", ref); got != want {
+		t.Fatalf("checkout ref = %s, want %s", got, want)
+	}
+	if _, err := os.Lstat(filepath.Join(checkout, ".git", "logs", ref)); !os.IsNotExist(err) {
+		t.Fatalf("reflog stat = %v, want none", err)
+	}
+}
+
+func TestFetchRunBranchRefusesALinkInTheRefPath(t *testing.T) {
+	for _, linked := range []string{"logs/refs/remotes/children", "refs/remotes/children"} {
+		t.Run(linked, func(t *testing.T) {
+			e := newUnitEngine(t)
+			checkout, _ := fetchSetup(t, e)
+			runCheckoutGit(t, checkout, "config", "core.logAllRefUpdates", "always")
+			outside := t.TempDir()
+			link := filepath.Join(checkout, ".git", filepath.FromSlash(linked))
+			// The link appears after the fetch has read the ref.
+			gitBeforeFetch(t, e, "mkdir -p '"+filepath.Dir(link)+"' && ln -sfn '"+outside+"' '"+link+"'")
+			_, _ = e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", "refs/remotes/children/run-other")
+			entries, err := os.ReadDir(outside)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("outside directory holds %d entries, want none", len(entries))
+			}
+		})
 	}
 }
