@@ -1,0 +1,115 @@
+Handoff: publish cloudfield-android.apk beside aether-android.apk
+=================================================================
+
+Session tokens lack GitHub's `workflow` scope, so this change under
+.github/workflows/ needs a person's hands. This file is one patch: the
+text up to the first "diff --git" line is ignored by git apply. It holds
+no token and no secret.
+
+Row AND-3 of tracking issue #1607. It includes the earlier optional
+AND-1 workflow hunks and supersedes them; do not apply both.
+
+Changes
+-------
+- ci-suite.yml, job release-build, artifact binaries-android: also
+  uploads dist/cloudfield-android-unsigned.apk.
+- release-build.yml, job android: after `make android`, runs
+  `test -s dist/cloudfield-android.apk`.
+- release-build.yml, job android: the binaries-android upload adds
+  dist/cloudfield-android.apk.
+- release-build.yml, job release, step "Require all sixteen release
+  assets": the expected list gains cloudfield-android.apk and the name
+  says sixteen.
+Nothing else changes: checksums.txt, aether-release.json and the upload
+take every file in the directory. aether-android.apk and the .aab are
+untouched.
+
+Why
+---
+The new Android app updates itself from cloudfield-android.apk (#1747)
+and the old app's Download link in draft (#1746) points at it. Today no
+release carries that file.
+
+How it was checked, without dispatching anything
+------------------------------------------------
+- git apply --check against origin/main at 7e5cb86d9:
+    git apply --check 01-android-release-asset.patch
+  Result: ok. It also applies after 02 and before 02 (see below).
+- actionlint was not installed where this was made; not run.
+- No workflow was run or dispatched.
+- Review: pending (reading review by a fresh Opus reviewer).
+
+Before applying
+---------------
+Promotion runs this workflow from main but builds the promoted tag's own
+commit. A build from before #1705 (v0.11.0-beta.2, nightly.7, nightly.8)
+makes no cloudfield-android.apk, so the new `test -s` stops that
+promotion before the tag is created. Promote any such beta first, or cut
+a new beta from nightly.9 or later. Do not loosen the check: a stable
+without the file breaks the new app's update and the old app's Download
+link.
+
+After it merges
+---------------
+The next nightly's release lists both APKs: sixteen assets plus
+checksums.txt, aether-release.json and aether-release.json.sig (nineteen
+files). The sixteen: aether-android.apk, cloudfield-android.apk,
+aether-android.aab, aether-vmlinux-x86_64, two desktop zips, six CLI
+binaries, two server, two edge.
+
+Order and scope
+---------------
+Applies in either order and together with
+02-cloudfield-image-names.patch (checked at origin/main, see 02's header for the commands). It can be
+applied alone today; 02 needs package steps first.
+
+diff --git a/.github/workflows/ci-suite.yml b/.github/workflows/ci-suite.yml
+index 8fbbad246..6b620bbcf 100644
+--- a/.github/workflows/ci-suite.yml
++++ b/.github/workflows/ci-suite.yml
+@@ -748,6 +748,7 @@ jobs:
+           name: binaries-android
+           path: |
+             dist/aether-android-unsigned.apk
++            dist/cloudfield-android-unsigned.apk
+             dist/aether-android-unsigned.aab
+           if-no-files-found: error
+           retention-days: 7
+diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
+index b75054dc2..a4a68c87b 100644
+--- a/.github/workflows/release-build.yml
++++ b/.github/workflows/release-build.yml
+@@ -823,6 +823,7 @@ jobs:
+         run: |
+           make android VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX"
+           test -s dist/aether-android.apk
++          test -s dist/cloudfield-android.apk
+           test -s dist/aether-android.aab
+       - name: Remove the signing keystore
+         if: always()
+@@ -832,6 +833,7 @@ jobs:
+           name: binaries-android
+           path: |
+             dist/aether-android.apk
++            dist/cloudfield-android.apk
+             dist/aether-android.aab
+           if-no-files-found: error
+           overwrite: true
+@@ -1126,7 +1128,7 @@ jobs:
+         with:
+           name: release-values
+           path: ${{ runner.temp }}/values
+-      - name: Require all fifteen release assets, built from the commit
++      - name: Require all sixteen release assets, built from the commit
+         working-directory: ${{ runner.temp }}/dist
+         run: |
+           go_binaries=(
+@@ -1139,7 +1141,7 @@ jobs:
+           assets=(
+             "${go_binaries[@]}"
+             aether-desktop-windows-amd64.zip aether-desktop-windows-arm64.zip
+-            aether-android.apk aether-android.aab
++            aether-android.apk cloudfield-android.apk aether-android.aab
+             aether-vmlinux-x86_64
+           )
+           # Reject unsigned Android names, unexpected files/directories and
