@@ -419,10 +419,11 @@ used by a session on your account that a teammate starts
 in with** starts at **Anthropic Console** when that login is of kind
 `console` or `api_key`, else at **Claude subscription**. **Sign in again** of
 an added login of kind `subscription` or `console` offers no choice: the
-server runs the sign-in of the kind the login recorded, whatever the client
-sends, and refuses `console` for a subscription login, so the dialog says
-which kind it runs; to sign in with the other kind, add a new login. One of unknown
-kind offers **Sign in with**, and the server runs what it sends. The dialog offers it,
+server runs the sign-in of the kind the login recorded, also when the client
+sends no `console`, and refuses `console` for a subscription login, so the
+dialog says which kind it runs; to sign in with the other kind, add a new
+login. One of unknown kind offers **Sign in with**, and the server runs what
+it sends. The dialog offers it,
 and the CLI takes `--console`, only when `agent.list` gives the agent a
 `console_login_command`: an older server lists none, and would ignore a
 `console` it does not know and run `claude auth login`. `--console` without
