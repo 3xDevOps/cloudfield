@@ -37,7 +37,9 @@ How it was checked, without dispatching anything
   Result: ok. It also applies after 02 and before 02 (see below).
 - actionlint was not installed where this was made; not run.
 - No workflow was run or dispatched.
-- Review: pending (reading review by a fresh Opus reviewer).
+- Reviewed by reading, twice, by fresh Opus reviewers (Claude Opus
+  5.5), the second on 2026-12-04 against origin/main 7e5cb86d9: safe
+  to hand over, with the promotion condition under "Before applying".
 
 Before applying
 ---------------
@@ -60,8 +62,13 @@ binaries, two server, two edge.
 Order and scope
 ---------------
 Applies in either order and together with
-02-cloudfield-image-names.patch (checked at origin/main, see 02's header for the commands). It can be
-applied alone today; 02 needs package steps first.
+02-cloudfield-image-names.patch (checked at origin/main, see 02's
+header for the commands). It can be applied alone today; 02 needs
+package steps first.
+
+A hotfix tag on release/X.Y runs that branch's own workflows, so a
+branch cut before this patch keeps its old fifteen-asset list and
+publishes no cloudfield-android.apk.
 
 diff --git a/.github/workflows/ci-suite.yml b/.github/workflows/ci-suite.yml
 index 8fbbad246..6b620bbcf 100644

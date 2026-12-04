@@ -12,22 +12,29 @@ Row IMG-1 of tracking issue #1607. Its pair is pull request #1791
 Changes (all in .github/workflows/release-build.yml)
 ----------------------------------------------------
 1. New job cloudfield-images (needs browser-manifest and
-   standard-manifest): crane copy of each aether-* image, by index digest, to
-   cloudfield-*:<tag> (standard also :<commit> and :sha-<7> unless
-   promoted). It asserts the copied digest equals the source, inspects
-   the index and pulls each architecture anonymously (the error names
-   the package and the visibility step), attests the index and both
-   architectures at the new name, and verifies the attestations.
-2. Job release: `needs` gains cloudfield-images, so a failed copy, pull
-   or attestation leaves the release an unpublished draft.
+   standard-manifest): crane copy of each aether-* image, by index
+   digest, to cloudfield-*:<tag> (standard also :<commit> and
+   :sha-<7> unless promoted). Browser first, then standard. It asserts
+   the copied digest equals the source, inspects the index and pulls
+   each architecture anonymously (the error names the package and the
+   visibility step), attests the index and both architectures at the
+   new name, and verifies the attestations.
+2. Job release: `needs` gains cloudfield-images, so after a failed
+   copy, pull or attestation the release job does not run: no tag is
+   created (nightly, promotion), no GitHub release, nothing signed.
+   The aether-* images of the tag are already pushed, as on any failure
+   after the image jobs today.
 3. Job release, new step after "Require the release values": adds
    images["cloudfield-browser"] and images["cloudfield-standard"] (the
    aether digests) to images.json before signing, only when the tools
-   commit's internal/selfupdate/manifest.go contains
-   "cloudfield-browser". Otherwise it notes that in the step summary and signs the three old
-   keys.
+   commit's internal/selfupdate/manifest.go (main, the commit that
+   builds release-manifest) contains "cloudfield-browser". Otherwise it
+   notes that in the step summary and signs the three old keys.
 4. Job standard-latest: the `latest` move loops over aether-standard and
-   cloudfield-standard, with the same checks for each.
+   cloudfield-standard, in that order, with the same checks for each.
+   cloudfield-standard:latest never moves without aether-standard's; a
+   failure between them leaves only aether-standard moved, and a re-run
+   moves both.
 promote-edge.yml and the aether-edge image are not touched; a
 cloudfield-edge name belongs to the edge row of the plan (E7).
 
@@ -58,27 +65,44 @@ How it was checked, without dispatching anything
 - NOT checked, needs a real run: crane copy, GHCR package creation,
   anonymous pull, actions/attest for a new subject name, and
   gh attestation verify at the new name.
-- Review: pending (reading review by a fresh Opus reviewer).
+- Reviewed by reading by a fresh Opus reviewer (Claude Opus 5.5) on
+  2026-12-04 against origin/main 7e5cb86d9: safe to hand over.
 
 Before applying
 ---------------
 - The packages cloudfield-browser and cloudfield-standard do not exist.
-  The first run creates them private, and the release then stops: the
-  job "Copy the session images and pull them anonymously" fails at the
-  anonymous pull with the registry's error plus "cloudfield-<name> is
-  not public", and nothing is published.
-- An administrator sets each package public (Package settings, Change
-  visibility), links the repository, and gives it Admin under Manage
-  Actions access so the prune can delete. A session may not. Then re-run
-  the failed job; the copy is idempotent.
-- Apply on a nightly, not a stable release, so the first run is the
-  nightly the plan names.
+  The step "Copy the session images and pull them anonymously" handles
+  browser before standard and stops at the first failure, so the first
+  public step takes two rounds:
+  1. The first run creates cloudfield-browser private and fails at its
+     anonymous pull with the registry's error plus "cloudfield-browser
+     is not public". cloudfield-standard is not created yet.
+  2. An administrator sets cloudfield-browser public and re-runs the
+     failed jobs. The copy is idempotent; this attempt creates
+     cloudfield-standard private and fails the same way for it.
+  3. The administrator sets cloudfield-standard public and re-runs the
+     failed jobs again. Nothing is published before this passes.
+  For each package: Package settings, Change visibility to Public; link
+  the repository if the package page shows none (the browser image
+  carries no source label); give the repository Admin under Manage
+  Actions access so the prune can delete. A session may not.
+- Let a nightly be the first run. A promotion or tag release started
+  before both packages are public fails the same way, with no tag and
+  nothing published.
 - Unverified: whether the workflow token may create a package in the
-  organisation. If it cannot, an owner creates both by pushing once.
+  organisation. If it cannot, crane copy fails first, as cleanly, and
+  an owner creates both by pushing once.
 - Merge order with #1791 does not matter (guard in hunk 3). If the patch
-  lands first, releases sign three keys until #1791 merges.
+  lands first, releases sign three keys, and the prune does not delete
+  cloudfield-* nightly versions, until #1791 merges. Installed v0.9.0
+  and v0.10.0 servers, clients and edges never read images by key
+  (VerifyManifest checks only top-level keys), so five keys or three
+  changes nothing for them.
 - NIGHTLY_PRUNE_ENABLED with #1791 merged is safe before the packages
   exist (404 skipped).
+- A hotfix tag on release/X.Y runs that branch's own workflows, so a
+  branch cut before this patch publishes no cloudfield-* images and
+  signs three keys.
 
 After it merges
 ---------------
