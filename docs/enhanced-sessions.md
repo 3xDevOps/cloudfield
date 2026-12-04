@@ -962,7 +962,9 @@ prints, a secret included, can be in it
 - Codex's async questions, which it asks without pausing its turn, are
   dismissed: the session shows a notice that says so and quotes them, and
   you can answer one by sending your answer as a message (#1928). Its
-  ordinary questions still wait for you.
+  ordinary questions still wait for you. Only when the session cannot append
+  to its item log (a full disk or a closed log) is a dismissal visible just
+  in the server log, as an error naming the questions (#1963).
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
