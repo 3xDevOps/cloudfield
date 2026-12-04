@@ -362,7 +362,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	}
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", "lgn-test1")
 	t.Logf("$ cloudfield agent login claude --attach lgn-test1\n%s", shown)
-	if code != 1 || shown != "returning to the sign-in of login lgn-test1: claude auth login runs in a sandbox of its own; follow its prompts\n"+
+	if code != 1 || shown != "returning to the sign-in of login lgn-test1, which runs in a sandbox of its own; follow its prompts\n"+
 		"cloudfield: cli: terminal: store: not found: no sign-in of a login lgn-test1\n" {
 		t.Fatalf("agent login claude --attach with an unknown id = %d:\n%s", code, shown)
 	}
@@ -511,7 +511,7 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 	rt.mu.Unlock()
 	shown, code = ada.onTerminal(nil, "agent", "login", "claude", "--attach", attach[2])
 	t.Logf("$ %s   (again, after it ended)\n%s", attach[1], shown)
-	if code != 0 || shown != "returning to the sign-in of login "+attach[2]+": claude auth login runs in a sandbox of its own; follow its prompts\n"+
+	if code != 0 || shown != "returning to the sign-in of login "+attach[2]+", which runs in a sandbox of its own; follow its prompts\n"+
 		"added login later: subscription, plan max, ada@later.example.test, organisation Test Org\n"+
 		"Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto later off\n"+
 		"Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share later off\n" {

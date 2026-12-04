@@ -448,7 +448,7 @@ func main() {
     # Under -File the error is printed once, without a PowerShell error record.
     $errorLines = @($result.Stderr -split "`r?`n" | Where-Object { $_ -ne '' })
     Assert-AetherEqual 1 $errorLines.Count ("bad checksum printed more than one error line: " + $result.Stderr)
-    Assert-AetherTest ($errorLines[0].StartsWith('aether install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
+    Assert-AetherTest ($errorLines[0].StartsWith('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("bad checksum error line: " + $result.Stderr)
     Assert-AetherEqual 'old checksum-case CLI' ([IO.File]::ReadAllText($oldCli)) 'bad checksum replaced the existing CLI'
     Assert-AetherEqual $beforePath (Get-AetherTestUserPath) 'bad checksum changed user PATH'
     Assert-AetherTest (-not (Test-Path -LiteralPath $checksumLog)) 'bad checksum executed the fixture'
@@ -472,7 +472,7 @@ func main() {
             AETHER_BASE_URL = $baseUrl
         }
         Assert-AetherTest ($result.ExitCode -ne 0) 'locked CLI replacement was reported as success'
-        Assert-AetherTest ($result.Stderr.Contains('aether install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: cannot replace ' + $oldCli + ': ')) ("locked CLI did not name the file: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('Nothing was changed.') -and $result.Stderr.Contains("Then rerun: & '" + $installer + "' -Version '" + $version + "'")) ("locked CLI did not give the rerun command: " + $result.Output)
     } finally {
         $lockedFile.Dispose()
@@ -724,7 +724,7 @@ func main() {
     Write-AetherRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
     $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
     Assert-AetherEqual 1 $result.ExitCode ("piped install with a bad checksum did not fail: " + $result.Output)
-    Assert-AetherTest ($result.Stderr.Contains('aether install: error: checksum mismatch for aether-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
+    Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: checksum mismatch for aether-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
     Assert-AetherTest (-not (Test-Path -LiteralPath $pipedCli)) 'piped install with a bad checksum installed the CLI'
     Write-AetherRelease $releaseRoot $version $fixture $fixture
     $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
@@ -805,7 +805,7 @@ catch {
         }
         Assert-AetherEqual 0 $result.ExitCode ("wrapper under {0} failed: {1}" -f $operator, $result.Output)
         Assert-AetherTest ($result.Stdout.Contains('caller caught: aether gui build exited with code 23. The CLI is installed; rerun: ')) ("installer under {0} did not throw to its caller: {1}" -f $operator, $result.Output)
-        Assert-AetherTest ($result.Stderr.Contains('aether install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
+        Assert-AetherTest ($result.Stderr.Contains('cloudfield install: error: aether gui build exited with code 23')) ("desktop failure was not reported: " + $result.Output)
         Assert-AetherTest ($result.Stderr.Contains('fixture desktop failure')) ("desktop failure output did not reach the console: " + $result.Output)
         Assert-AetherEqual 1 ([regex]::Matches($result.Stderr, 'exited with code 23').Count) ("desktop failure under {0} printed the error more than once: {1}" -f $operator, $result.Stderr)
         Assert-AetherTest (Test-Path -LiteralPath (Join-Path $failureBin 'aether.exe') -PathType Leaf) 'desktop failure lost the installed CLI'

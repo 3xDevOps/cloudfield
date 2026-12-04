@@ -263,6 +263,8 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 			}{
 				{"newer", "2.1.322", "", false, nil, onPath},
 				{"same", "2.1.287", "", false, nil, onPath},
+				{"prerelease of the same", "2.1.287-alpha.2", "", false, nil, bundled},
+				{"prerelease of a newer", "2.1.322-alpha.1", "", false, nil, onPath},
 				{"newer minor", "2.2.0", "", false, nil, onPath},
 				{"older", "2.1.250", "", false, nil, bundled},
 				{"older minor", "2.0.999", "", false, nil, bundled},
@@ -270,7 +272,8 @@ func TestACPCommandRunsTheCLIOnPath(t *testing.T) {
 				{"not on path", "-", "", false, nil, bundled},
 				{"already named", "2.1.322", "", false, []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},
 				{"read newer", "2.1.250", "2.1.322", false, nil, onPath},
-				{"read prerelease", "2.1.250", "2.1.287-beta.1", false, nil, onPath},
+				{"read prerelease of the same", "2.1.322", "2.1.287-beta.1", false, nil, bundled},
+				{"read prerelease of a newer", "2.1.250", "2.1.322-beta.1", false, nil, onPath},
 				{"read older", "2.1.322", "2.1.250", false, nil, bundled},
 				{"read no version", "2.1.322", "latest", false, nil, onPath},
 				{"read and already named", "2.1.322", "2.1.322", false, []string{install.CLIEnv + "=/opt/cli"}, "cli=/opt/cli args=--flag"},

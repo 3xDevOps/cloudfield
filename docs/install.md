@@ -45,7 +45,7 @@ flowchart LR
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
 | `aether-internal` | `cloudfield-internal` | Inside a session. Containers and micro VMs created before the rename have only `/usr/local/bin/aether-internal`, and are told the old name. |
-| `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
+| `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files keep the old names. Inside a session Cloudfield sets both names with the same value, such as `CLOUDFIELD_RUN_ID` and `AETHER_RUN_ID`; `CLOUDFIELD_ROLE_CARD` is empty in the container's own environment. An older server leaves the `CLOUDFIELD_` name empty, so a script that must also work in a session an older server started reads the `AETHER_` name. |
 
 The old names keep working, with no end date.
 
@@ -683,7 +683,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 | Mode | You need | How it works |
 | --- | --- | --- |
-| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `aether` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
+| **Cloudfield Edge** | A GitHub account the server lets in | The app runs its own copy of the `cloudfield` CLI. Sign in with GitHub in the browser, pick your server, check its host key and tap **Link and pin**. A server that admits only approved devices makes the phone wait for approval ([teams.md](teams.md#through-an-edge)). |
 | **Tailscale** | The phone on the server's tailnet, and the server's dashboard on (`web-port`, see [networking.md](networking.md#the-dashboard)) | Type the server's MagicDNS name, such as `my-server.tailnet-name.ts.net`. The app opens the server's HTTPS dashboard; your tailnet login identifies you. |
 
 In **Cloudfield Edge** mode SSH runs end to end; the edge relays encrypted
@@ -1815,7 +1815,9 @@ What you leave out is recreated on start, with these effects:
 > and signing keys, the mirror deploy keys, the workspace secrets, the Slack
 > tokens and the agent API keys in `aether-server.env`. Encrypt them,
 > restrict who can read them, and never attach them to an issue
-> ([security.md](security.md#github-credentials-and-signing-keys)).
+> ([security.md](security.md#github-credentials-and-signing-keys)). To move one
+> member's sign-ins instead, they run `cloudfield export --logins`
+> ([privacy.md](privacy.md#sign-ins)).
 
 Recordings and diff history stay until you delete the session, so watch the disk.
 Keep the path short: one too deep for Unix sockets under `coord/` (over 107

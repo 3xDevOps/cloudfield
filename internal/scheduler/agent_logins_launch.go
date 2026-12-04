@@ -364,7 +364,7 @@ func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID,
 		return err
 	}
 	if problem != "" {
-		return fmt.Errorf("scheduler: %w: login %s: %s; %s", ErrSignedOut, logins[i].Name, problem, s.readdSteps(agent, logins[i].Name))
+		return fmt.Errorf("scheduler: %w: login %s: %s; %s", ErrSignedOut, logins[i].Name, problem, s.readdSteps(account, agent, logins[i].Name))
 	}
 	return nil
 }

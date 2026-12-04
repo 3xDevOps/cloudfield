@@ -92,32 +92,45 @@ func (e *Engine) openCheckoutGit(checkout string) (_ *os.Root, objects string, e
 	return gitRoot, objectsRoot.Name(), nil
 }
 
-// checkoutGitFiles checks a run checkout's .git as openCheckoutGit does, also
-// refuses a .git/index that is a symlink or not a regular file, and returns
-// the index and object-store paths for git commands that write them. A
-// missing index is allowed and its path still returned, as a fresh checkout
-// has none.
-func (e *Engine) checkoutGitFiles(checkout string) (index, objects string, err error) {
-	gitRoot, objects, err := e.openCheckoutGit(checkout)
+// checkoutGitFiles checks a run checkout's .git as openCheckoutGitIndex does
+// and returns the object-store path. A missing index is allowed, as a fresh
+// checkout has none.
+func (e *Engine) checkoutGitFiles(checkout string) (objects string, err error) {
+	gitRoot, objects, err := e.openCheckoutGitIndex(checkout)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	defer func() { _ = gitRoot.Close() }()
-	if info, lerr := gitRoot.Lstat("index"); lerr == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", "", fmt.Errorf("%w: %s/.git/index is not a regular file", ErrInvalidPath, checkout)
-		}
-	} else if !errors.Is(lerr, fs.ErrNotExist) {
-		return "", "", fmt.Errorf("gitengine: inspect %s/.git/index: %w", checkout, lerr)
-	}
-	return filepath.Join(gitRoot.Name(), "index"), objects, nil
+	_ = gitRoot.Close()
+	return objects, nil
 }
 
-// checkoutIndex is a checkout's .git/index and, for a split index, the name
-// and bytes of the .git/sharedindex.<id> it names. data is nil when the
-// checkout has no index.
+// openCheckoutGitIndex is openCheckoutGit that also refuses a .git/index
+// that is a symlink or not a regular file.
+func (e *Engine) openCheckoutGitIndex(checkout string) (_ *os.Root, objects string, err error) {
+	gitRoot, objects, err := e.openCheckoutGit(checkout)
+	if err != nil {
+		return nil, "", err
+	}
+	if info, lerr := gitRoot.Lstat("index"); lerr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			err = fmt.Errorf("%w: %s/.git/index is not a regular file", ErrInvalidPath, checkout)
+		}
+	} else if !errors.Is(lerr, fs.ErrNotExist) {
+		err = fmt.Errorf("gitengine: inspect %s/.git/index: %w", checkout, lerr)
+	}
+	if err != nil {
+		_ = gitRoot.Close()
+		return nil, "", err
+	}
+	return gitRoot, objects, nil
+}
+
+// checkoutIndex is a checkout's .git/index, its modification time and, for a
+// split index, the name and bytes of the .git/sharedindex.<id> it names. data
+// is nil when the checkout has no index.
 type checkoutIndex struct {
 	data       []byte
+	mtime      time.Time
 	sharedName string
 	shared     []byte
 }
@@ -131,7 +144,7 @@ func (e *Engine) readCheckoutIndex(checkout string) (index checkoutIndex, object
 		return checkoutIndex{}, "", err
 	}
 	defer func() { _ = gitRoot.Close() }()
-	index.data, err = readIndexFile(gitRoot, checkout, "index")
+	index.data, index.mtime, err = readIndexFile(gitRoot, checkout, "index")
 	if errors.Is(err, fs.ErrNotExist) {
 		return checkoutIndex{}, objects, nil
 	}
@@ -143,7 +156,7 @@ func (e *Engine) readCheckoutIndex(checkout string) (index checkoutIndex, object
 		return checkoutIndex{}, "", err
 	}
 	if index.sharedName = sharedIndexName(index.data, hashSize); index.sharedName != "" {
-		if index.shared, err = readIndexFile(gitRoot, checkout, index.sharedName); err != nil {
+		if index.shared, _, err = readIndexFile(gitRoot, checkout, index.sharedName); err != nil {
 			return checkoutIndex{}, "", err
 		}
 	}
@@ -159,14 +172,19 @@ func (e *Engine) indexHashSize(checkout string) (int, error) {
 	return 20, err
 }
 
-// writeIndexCopy writes index to dst, and a split index's shared index
-// beside it, where git looks for it. A checkout without an index writes
-// nothing.
+// writeIndexCopy writes index to dst with its modification time, and a split
+// index's shared index beside it, where git looks for it. A checkout without
+// an index writes nothing.
 func writeIndexCopy(index checkoutIndex, dst string) error {
 	if index.data == nil {
 		return nil
 	}
 	if err := os.WriteFile(dst, index.data, 0o600); err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
+	}
+	// git compares the entries' times with the index's own to find racily
+	// clean ones, so the copy keeps it.
+	if err := os.Chtimes(dst, index.mtime, index.mtime); err != nil {
 		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
 	}
 	if index.sharedName == "" {
@@ -323,10 +341,14 @@ func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checko
 		return "", err
 	}
 	defer release()
-	data, err := os.ReadFile(src)
+	info, err := os.Stat(src)
 	if errors.Is(err, fs.ErrNotExist) {
 		return objects, nil
 	}
+	if err != nil {
+		return "", fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
+	}
+	data, err := os.ReadFile(src)
 	if err != nil {
 		return "", fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
 	}
@@ -334,7 +356,7 @@ func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return "", err
 	}
-	index := checkoutIndex{data: data, sharedName: sharedIndexName(data, hashSize)}
+	index := checkoutIndex{data: data, mtime: info.ModTime(), sharedName: sharedIndexName(data, hashSize)}
 	if index.sharedName != "" {
 		if index.shared, err = os.ReadFile(filepath.Join(filepath.Dir(src), index.sharedName)); err != nil {
 			return "", fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
@@ -360,36 +382,37 @@ func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checko
 	return objects, nil
 }
 
-// readIndexFile reads the regular file name under .git through rootfs,
-// refusing it before any read when it is larger than MaxSnapshotInputBytes.
-func readIndexFile(gitRoot *os.Root, checkout, name string) ([]byte, error) {
+// readIndexFile reads the regular file name under .git through rootfs, and
+// returns it with its modification time, refusing it before any read when it
+// is larger than MaxSnapshotInputBytes.
+func readIndexFile(gitRoot *os.Root, checkout, name string) ([]byte, time.Time, error) {
 	file, err := rootfs.Open(gitRoot, name)
 	if errors.Is(err, rootfs.ErrWrongType) {
-		return nil, fmt.Errorf("%w: read %s/.git/%s: %v", ErrInvalidPath, checkout, name, err)
+		return nil, time.Time{}, fmt.Errorf("%w: read %s/.git/%s: %v", ErrInvalidPath, checkout, name, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("gitengine: read %s/.git/%s: %w", checkout, name, err)
+		return nil, time.Time{}, fmt.Errorf("gitengine: read %s/.git/%s: %w", checkout, name, err)
 	}
 	defer func() { _ = file.Close() }()
 	tooLarge := fmt.Errorf("%w: %s/.git/%s is larger than %d bytes", ErrSnapshotStorageLimit, checkout, name, MaxSnapshotInputBytes)
 	info, err := file.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("gitengine: stat %s/.git/%s: %w", checkout, name, err)
+		return nil, time.Time{}, fmt.Errorf("gitengine: stat %s/.git/%s: %w", checkout, name, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s/.git/%s is not a regular file", ErrInvalidPath, checkout, name)
+		return nil, time.Time{}, fmt.Errorf("%w: %s/.git/%s is not a regular file", ErrInvalidPath, checkout, name)
 	}
 	if info.Size() > MaxSnapshotInputBytes {
-		return nil, tooLarge
+		return nil, time.Time{}, tooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, MaxSnapshotInputBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("gitengine: read %s/.git/%s: %w", checkout, name, err)
+		return nil, time.Time{}, fmt.Errorf("gitengine: read %s/.git/%s: %w", checkout, name, err)
 	}
 	if len(data) > MaxSnapshotInputBytes {
-		return nil, tooLarge
+		return nil, time.Time{}, tooLarge
 	}
-	return data, nil
+	return data, info.ModTime(), nil
 }
 
 // sharedIndexName returns "sharedindex.<id>" when the index in data has a
@@ -460,7 +483,7 @@ func (e *Engine) checkedStore(run domain.RunID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, _, err = e.checkoutGitFiles(checkout); err != nil {
+	if _, err = e.checkoutGitFiles(checkout); err != nil {
 		return "", err
 	}
 	return store, nil

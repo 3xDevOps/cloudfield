@@ -37,7 +37,8 @@ export type Step =
   | { kind: 'plan'; id: string; at: string; entries: PlanEntry[] }
   | { kind: 'subagents'; id: string; at: string; ids: string[] }
   | { kind: 'answered'; id: string; at: string; request: SessionRequest; command?: string }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; full?: true }
+  // plain: a notice quoting the agent's own text, shown whole as plain text on its own row.
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; full?: true; plain?: true }
 
 export type StepsRow = Extract<SessionRow, { kind: 'steps' }>
 
@@ -137,7 +138,7 @@ export function stepsBlock(id: string, steps: Step[], start: string, current = f
 
 export function asRow(step: Step): SessionRow {
   if (step.kind === 'narration') return { kind: 'assistant', id: step.id, at: step.at, text: step.text, streaming: step.streaming }
-  if (step.kind === 'event') return { kind: 'event', id: step.id, at: step.at, text: step.text, detail: step.detail, tone: step.tone, ...(step.full ? { full: step.full } : {}) }
+  if (step.kind === 'event') return { kind: 'event', id: step.id, at: step.at, text: step.text, detail: step.detail, tone: step.tone, ...(step.full ? { full: step.full } : {}), ...(step.plain ? { plain: step.plain } : {}) }
   throw new Error(`a ${step.kind} step belongs in a block`)
 }
 
@@ -182,7 +183,7 @@ export function segmentTurn(turn: number, parts: Part[], options: { start?: stri
       run = []
     }
     for (const step of ordered) {
-      if (step.kind !== 'narration') {
+      if (step.kind !== 'narration' && !(step.kind === 'event' && step.plain)) {
         run.push(step)
         continue
       }

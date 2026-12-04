@@ -575,7 +575,7 @@ plain
 
 reset "--role client, gui build fails"
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
 not_printed "The desktop app was not built"
 
 # --- a client run from a terminal on the desktop opens the app -----------
@@ -658,7 +658,7 @@ printed "launcher $home/.local/share/applications/aether-desktop.desktop"
 not_ran "gio "
 not_printed "Cloudfield is starting"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-tail -n 1 "$out" | grep -q "^aether install: the desktop app is installed but did not open: \`cloudfield gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
+tail -n 1 "$out" | grep -q "^cloudfield install: the desktop app is installed but did not open: \`cloudfield gui build\` ran without its output being read: mkfifo: cannot create fifo '.*/gui-build.fifo': Operation not supported$" ||
 	fail "the last line is not mkfifo's error"
 
 # The checks for someone to see the app come first, so a run nobody watches
@@ -671,7 +671,7 @@ not_opened
 reset "--role client whose build fails does not open the app"
 GUI_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_opened
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`cloudfield gui build\` exited 1; its error is above"
 
 reset "--role server on a desktop does not open the app"
 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role server >"$out" 2>&1 || fail "installer exited non-zero"
@@ -687,12 +687,12 @@ STUB_OPEN_FAILS=1 DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"
 ran "gio launch $home/.local/share/applications/aether-desktop.desktop"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
 not_printed "Cloudfield is starting"
-ends_with "aether install: the desktop app is installed but did not open: \`gio launch $home/.local/share/applications/aether-desktop.desktop\` exited 2: gio: cannot open \\the app"
+ends_with "cloudfield install: the desktop app is installed but did not open: \`gio launch $home/.local/share/applications/aether-desktop.desktop\` exited 2: gio: cannot open \\the app"
 
 reset "--role client with neither gio nor gtk-launch"
 PATH="$no_launcher_path" DISPLAY=:0 AETHER_TTY="$faketty" sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  open Cloudfield from your applications to link your server, or in a terminal:"
-ends_with "aether install: the desktop app is installed but did not open: neither gio nor gtk-launch is installed"
+ends_with "cloudfield install: the desktop app is installed but did not open: neither gio nor gtk-launch is installed"
 
 # --- --role none: binaries only ------------------------------------------
 
@@ -769,7 +769,7 @@ printed "  sudo aether-server setup       # on the server box"
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
-ends_with "aether install: the aether CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
+ends_with "cloudfield install: the cloudfield CLI is installed in $bindir; the desktop app is not: \`aether gui build\` exited 1; its error is above"
 status=0
 # shellcheck disable=SC2086
 $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
@@ -781,7 +781,7 @@ reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 [ -x "$bindir/aether" ] || fail "the CLI was not installed"
 [ ! -e "$bindir/cloudfield" ] && [ ! -L "$bindir/cloudfield" ] || fail "a cloudfield appeared anyway"
-printed "aether install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
+printed "cloudfield install: warning: ln: failed to create symbolic link '$bindir/cloudfield': Operation not permitted; aether works as before"
 printed "  aether link <server-host>      # on a tailnet: the server's tailnet name"
 
 # --- AETHER_ROLE=client is the same as --role client ---------------------
@@ -836,7 +836,7 @@ not_ran "aether gui build"
 reset "--server --role client"
 sh "$script" --server --role client >"$out" 2>&1 || fail "installer exited non-zero"
 not_ran "aether gui build"
-printed "the aether CLI was not installed here"
+printed "the cloudfield CLI was not installed here"
 not_printed "No such file or directory"
 printed "$quickstart"
 

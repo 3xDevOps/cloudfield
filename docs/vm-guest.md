@@ -798,8 +798,16 @@ whole package.
   `versions/<version>`, so `claude update` can still add a version beside it.
 - An Isolated session's disk is built from the member's home, not from its
   overlay, so it hides a version the session installed in its overlay.
-- A session that borrows the account owner's installation reads it through
-  the file service.
+- A session on a shared account whose member has no installation of the
+  agent runs the account owner's, mounted read-only from the owner's home:
+  `~/.local/bin` at `~/.aether/account/bin`, `~/.local/lib` at
+  `~/.aether/account/lib`, and the agent's install directory, such as
+  `~/.local/share/claude`, at its own path. Its program disk is the
+  owner's, the one the owner's own sessions attach, bound where those
+  mounts show the program. A program outside those directories gets no
+  disk, so the disk shows the session only files the mounts already do. A
+  session launched after the share is revoked gets neither the mounts nor
+  the disk.
 
 ## Forwarded sockets
 

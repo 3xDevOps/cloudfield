@@ -103,7 +103,7 @@ import type {
   MemberExportResult,
   MemberImportParams,
   MemberImportResult,
-  PortableSection,
+  MemberExportParams,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -1087,7 +1087,7 @@ export const api = {
    * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
-  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string } = {}) =>
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
     call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
@@ -1139,7 +1139,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
-  memberExport: (params: { only: PortableSection[]; dry_run?: boolean }) => call<MemberExportResult>('member.export', params),
+  memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),

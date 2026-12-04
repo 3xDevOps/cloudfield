@@ -7,6 +7,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -56,7 +57,7 @@ func (g *Gateway) handleTerminal(w http.ResponseWriter, r *http.Request) {
 	})
 	s.starting.Store(false)
 	if err == nil && ack.OK && !ack.Framed {
-		err = errors.New("server does not support ordered terminal snapshots; update aether-server")
+		err = errors.New("server does not support ordered terminal snapshots; " + cli.ServerUpdateHint)
 		ack = protocol.TerminalResponse{Code: protocol.CodeInternal, Error: err.Error()}
 	}
 	if err != nil || !ack.OK {

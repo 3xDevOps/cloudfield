@@ -174,6 +174,13 @@ func TestAgentListFreshMemberReturnsShippedSet(t *testing.T) {
 		if a.LoginCommand == "" || a.LoginKind != wantKind {
 			t.Fatalf("shipped agent %q sign-in = %q %q, want a command of kind %q", a.Name, a.LoginCommand, a.LoginKind, wantKind)
 		}
+		wantConsole := ""
+		if a.Name == "claude" {
+			wantConsole = "claude auth login --console"
+		}
+		if a.ConsoleLoginCommand != wantConsole {
+			t.Fatalf("shipped agent %q Console sign-in = %q, want %q", a.Name, a.ConsoleLoginCommand, wantConsole)
+		}
 		got[a.Name] = true
 	}
 	for _, name := range want {
@@ -428,7 +435,7 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 			Enhanced: "native", Switchable: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
 	} {
 		got := agents[name]
-		got.InstallScript, got.EnhancedInstallScript, got.LoginCommand, got.LoginKind = "", "", "", ""
+		got.InstallScript, got.EnhancedInstallScript, got.LoginCommand, got.LoginKind, got.ConsoleLoginCommand = "", "", "", "", ""
 		if (got.LoginFound != nil) != (want.Source == "shipped") || got.LoginFound != nil && *got.LoginFound {
 			t.Fatalf("shared %s login_found = %v, want false for a shipped agent and none for a member's", name, got.LoginFound)
 		}

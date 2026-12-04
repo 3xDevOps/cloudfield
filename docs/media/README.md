@@ -57,7 +57,8 @@ so the tab prints `git exited 127` above the diff.
    Do not commit the edit.
 3. Start a private instance with the
    [verify-cloudfield skill](../../.agents/skills/verify-cloudfield/SKILL.md):
-   `make build` (with the session's `AETHER_*` variables removed), then
+   `make build` (with the session's `CLOUDFIELD_*` and `AETHER_*` variables
+   removed), then
    `$H launch`, with `H=.agents/skills/verify-cloudfield/control-cloudfield`.
    A fresh instance keeps the Board empty. Its test member is `alice` and
    its workspace `project`; workspaces have no rename.

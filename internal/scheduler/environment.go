@@ -198,6 +198,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		plan.Mounts = append(plan.Mounts, homeMount)
+		var install []runtime.Mount
 		if isolated && !run.AccountLogin.Added() && (run.AccountMemberID == "" || run.AccountMemberID == member.ID) {
 			logins, loginErr := ownLoginFiles(s.cfg.Homes, member.ID, profile, homePath, home)
 			if loginErr != nil {
@@ -245,7 +246,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 					env[ac.Env] = path.Join(home, ac.Dir)
 				}
 			}
-			install, err := s.installMounts(member.ID, run.AccountMemberID, profile, home)
+			install, err = s.installMounts(member.ID, run.AccountMemberID, profile, home)
 			if err != nil {
 				return nil, err
 			}
@@ -274,7 +275,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 				return nil, stateErr
 			}
 			plan.Mounts = append(plan.Mounts, state...)
-			plan.Programs = vmPrograms(homePath, home, profile, run.ACP)
+			plan.Programs = vmPrograms(homePath, home, install, profile, run.ACP)
 		}
 		if s.ompFront != nil && purpose != EnvironmentPurposeLogin {
 			broker, brokerErr := s.ompBrokerMount(member.ID, run, profile, home, env)
@@ -310,6 +311,13 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			cacheMount := runtime.Mount{HostPath: cachePath, ContainerPath: "/aether-cache"}
 			if purpose == EnvironmentPurposeRun {
 				cacheMount.Kind = runtime.MountCache
+				if s.sessionVMs() {
+					for key, dir := range profile.VMCacheEnv {
+						if _, set := env[key]; !set {
+							env[key] = path.Join(cacheMount.ContainerPath, dir)
+						}
+					}
+				}
 			}
 			if isolated {
 				var overlayErr error
@@ -466,18 +474,26 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 	return env, nil
 }
 
-// createContainer creates every container the scheduler starts. It empties
-// the CLOUDFIELD_ name of every variable in coordtransport.NewNameReadEnv,
-// so an image's ENV cannot stand in for one through the new name. It runs after a terminal's fingerprint is taken, so the
-// emptied names do not make a kept terminal look changed.
+// createContainer creates every container the scheduler starts. It sets the
+// CLOUDFIELD_ name of every session variable to that variable's value, and
+// empties it for one in coordtransport.NewNameReadEnv the session leaves
+// unset, so an image's ENV cannot stand in for it through the new name. It
+// runs after a terminal's fingerprint is taken, so the added names do not
+// make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
 	spec.Env = maps.Clone(spec.Env)
 	if spec.Env == nil {
 		spec.Env = map[string]string{}
 	}
-	for _, name := range coordtransport.NewNameReadEnv {
-		spec.Env[envname.New(name)] = ""
+	for _, name := range coordtransport.SessionEnv {
+		if v, ok := spec.Env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
+			spec.Env[envname.New(name)] = v
+		}
 	}
+	// v0.10.0 clears the role card for a process it starts in the container
+	// under the AETHER_ name alone, and readers take a non-empty CLOUDFIELD_
+	// name first.
+	spec.Env[envname.New(coordtransport.RoleCardEnv)] = ""
 	return s.cfg.Runtime.Create(ctx, spec)
 }
 

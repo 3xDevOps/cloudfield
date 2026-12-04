@@ -18,12 +18,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const exportUsage = "cloudfield export [--out <file>] [--only <sections>] [--agent-files] [--agent-memory] [--dry-run]"
+const exportUsage = "cloudfield export [--out <file>] [--only <sections>] [--agent-files] [--agent-memory] [--logins] [--dry-run]"
 
 func init() {
 	register(command{
 		name:    "export",
-		short:   "a portable file of your preferences, notes, environment recipe and, on request, agent files; not a full copy of your data",
+		short:   "a portable file of your preferences, notes, environment recipe and, on request, agent files and encrypted sign-ins; not a full copy of your data",
 		usage:   exportUsage,
 		example: "cloudfield export --only notes --out notes.json",
 		guides:  map[string]string{"export": "docs/privacy.md#portable-export"},
@@ -38,6 +38,7 @@ func runExport(args []string) error {
 	only := fs.String("only", "", "the sections to include, comma-separated: "+strings.Join(portable.Sections, ", ")+"; default all")
 	agentFiles := fs.Bool("agent-files", false, "add your agents' instruction files, commands, subagents and skills, from a fixed allow list")
 	agentMemory := fs.Bool("agent-memory", false, "add your agents' own memory files, which can quote repositories and teammates")
+	logins := fs.Bool("logins", false, "also write your sign-ins to cloudfield-logins-<YYYY-MM-DD>.age beside the file, encrypted with a passphrase you give at the terminal")
 	dryRun := fs.Bool("dry-run", false, "print what the file would hold and write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -52,6 +53,9 @@ func runExport(args []string) error {
 	}
 	p := protocol.MemberExportParams{Only: sections, AgentFiles: *agentFiles, AgentMemory: *agentMemory, DryRun: *dryRun, Recipe: true}
 	return withControl(func(c *protocol.Client) error {
+		if *logins {
+			return exportWithSignIns(c, os.Stdout, os.Stderr, path, p)
+		}
 		return export(c, os.Stdout, path, p)
 	})
 }
