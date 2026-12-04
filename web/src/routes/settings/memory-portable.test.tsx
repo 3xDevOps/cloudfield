@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
@@ -15,6 +15,7 @@ vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
 const file = '{"format":"cloudfield-export","version":1}\n'
 const b64 = Buffer.from(file).toString('base64')
 const sum = createHash('sha256').update(file).digest('hex')
+const recipePath = '~/.aether/environment.sh'
 
 function plan(over: Partial<MemberExportResult> = {}): MemberExportResult {
   return {
@@ -53,7 +54,7 @@ describe('export', () => {
     render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
     await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Export' })
-    expect(memberExport).toHaveBeenCalledWith({ only: ['preferences', 'notes'], dry_run: true })
+    expect(memberExport).toHaveBeenCalledWith({ only: ['preferences', 'notes', 'recipe'], recipe: true, dry_run: true })
     await within(dialog).findByText('2 notes in 1 workspace')
     expect(within(dialog).getByText('3 preferences')).toBeDefined()
     expect(dialog.textContent).toContain('preference added 2026-11-02: secret detected at 1:9 (generic-api-key)')
@@ -61,10 +62,10 @@ describe('export', () => {
     expect(dialog.textContent).toContain('Secret scan: gitleaks 8.30.1, 1 item left out.')
 
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Preferences/ }))
-    expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes'], dry_run: true })
+    expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes', 'recipe'], recipe: true, dry_run: true })
     expect(await within(dialog).findByText(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json · /)).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
-    expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes'] })
+    expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes', 'recipe'], recipe: true })
     await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
     expect(vi.mocked(saveFile).mock.calls[0]![1]).toMatch(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json$/)
     expect((await screen.findByRole('status')).textContent).toContain(sum)
@@ -78,6 +79,7 @@ describe('export', () => {
     expect((await within(dialog).findByRole('button', { name: 'Nothing to export yet' })).hasAttribute('disabled')).toBe(true)
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Preferences/ }))
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /notes/ }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
     expect(within(dialog).getByText('Choose at least one section.')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: /^Download/ }).hasAttribute('disabled')).toBe(true)
   })
@@ -121,7 +123,7 @@ describe('export', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Export' })
     expect(await within(dialog).findByText('note in ev\\u202eil\\u000aname: secret detected at 1:9 (generic-api-key)')).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
-    expect(within(dialog).getAllByRole('checkbox').map((c) => c.hasAttribute('disabled'))).toEqual([true, true])
+    expect(within(dialog).getAllByRole('checkbox').map((c) => c.hasAttribute('disabled'))).toEqual([true, true, true])
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false)
   })
 
@@ -138,6 +140,93 @@ describe('export', () => {
     await within(dialog).findByText('3 preferences')
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /notes/ }))
     expect(await within(dialog).findByText('5 notes in 2 workspaces')).toBeDefined()
+  })
+  it('shows for the recipe row what the dry run of the ticked sections says: its size, none, or left out and why', async () => {
+    const control = 'control character at 2:17; Cloudfield carries only text you can read'
+    const viewer = 'permission denied: launching sessions requires the collaborator role'
+    const cases: [Partial<MemberExportResult>, string, string][] = [
+      [{ sections: ['preferences', 'notes', 'recipe'], recipe: { label: recipePath, size: 1204 } }, '1 script, 1.2 KB', `${recipePath}, the setup script you keep in your home and run yourself.`],
+      [{ sections: ['preferences', 'notes', 'recipe'] }, 'None', `No ${recipePath} yet; cloudfield env draft writes one.`],
+      [{ sections: ['preferences', 'notes', 'recipe'], left_out: [{ item: recipePath, reason: control }] }, 'Left out', `Left out: ${control}`],
+      [{ sections: ['preferences', 'notes'], left_out: [{ item: recipePath, reason: viewer }] }, 'Left out', `Left out: ${viewer}`],
+    ]
+    for (const [over, count, help] of cases) {
+      const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? plan(over) : plan({ ...over, content_base64: b64, sha256: sum })))
+      const { unmount } = render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Export' })
+      const row = within(dialog).getByRole('checkbox', { name: /Environment recipe/ }).closest('li')!
+      await within(row).findByText(count)
+      expect(row.textContent).toContain(help)
+      if (over.left_out) expect(dialog.textContent).toContain(`${recipePath}: ${over.left_out[0]!.reason}`)
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+      await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
+      expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes', 'recipe'], recipe: true })
+      vi.mocked(saveFile).mockClear()
+      unmount()
+    }
+  })
+
+  it('counts a recipe-only export as something to download', async () => {
+    const memberExport = vi.fn(async () => plan({ preferences: 0, notes: 0, note_workspaces: 0, left_out: [], recipe: { label: recipePath, size: 40 } }))
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    expect((await within(dialog).findByRole('button', { name: 'Download' })).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('shows a row’s answer only from the dry run of the boxes ticked now, and downloads exactly that request', async () => {
+    const answers = new Map<string, PromiseWithResolvers<MemberExportResult>>()
+    const memberExport = vi.fn((p: { only: string[]; dry_run?: boolean }) => {
+      if (!p.dry_run) return Promise.resolve(plan({ content_base64: b64, sha256: sum }))
+      const answer = Promise.withResolvers<MemberExportResult>()
+      answers.set(p.only.join(','), answer)
+      return answer.promise
+    })
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    const recipeRow = () => within(dialog).getByRole('checkbox', { name: /Environment recipe/ }).closest('li')!
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
+    // The answer for all three sections arrives after the recipe was unticked: it is never shown.
+    answers.get('preferences,notes,recipe')!.resolve(plan({ sections: ['preferences', 'notes', 'recipe'], recipe: { label: recipePath, size: 1204 } }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(recipeRow().textContent).not.toContain('1 script')
+    expect(within(dialog).getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(true)
+    answers.get('preferences,notes')!.resolve(plan())
+    await within(dialog).findByText('3 preferences')
+    expect(recipeRow().textContent).not.toMatch(/1 script|None|Left out/)
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
+    expect(within(dialog).queryByText('3 preferences')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(true)
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
+    answers.get('preferences,notes')!.resolve(plan())
+    await within(dialog).findByText('3 preferences')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+    await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
+    expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes'] })
+  })
+
+  it('says plainly that an older server does not carry the recipe, and exports the rest once it is unticked', async () => {
+    const refusal = 'member.export: unknown section "recipe"; the sections are preferences, notes'
+    const memberExport = vi.fn(async (p: { only: string[]; dry_run?: boolean }) => {
+      if (p.only.includes('recipe')) throw new ApiError(400, refusal, -32602)
+      return p.dry_run ? plan() : plan({ content_base64: b64, sha256: sum })
+    })
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('unknown section "recipe"; the sections are preferences, notes')
+    expect(alert.textContent).toContain('This server does not carry the environment recipe. Untick Environment recipe to export the rest.')
+    expect(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }).getAttribute('aria-checked')).toBe('true')
+    expect(within(dialog).getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(true)
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Environment recipe/ }))
+    await within(dialog).findByText('3 preferences')
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+    await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
+    expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes'] })
   })
 })
 
@@ -166,7 +255,7 @@ describe('import', () => {
     const onImported = vi.fn()
     const { client, dialog } = await pick(memberImport, onImported)
     await within(dialog).findByText('"Use bun in web/"')
-    expect(memberImport).toHaveBeenCalledWith({ content_base64: b64, workspaces: {}, dry_run: true })
+    expect(memberImport).toHaveBeenCalledWith({ content_base64: b64, workspaces: {}, recipe: true, dry_run: true })
     expect(dialog.textContent).toContain('From cloudfield-export-2026-12-01.json, exported 2026-12-01, format 1.')
     expect(dialog.textContent).toContain('Choose it under Workspaces in the file.')
     expect(dialog.textContent).not.toContain(ambiguous)
@@ -192,19 +281,69 @@ describe('import', () => {
     await userEvent.keyboard('{Escape}')
     await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, dry_run: true })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, recipe: true, dry_run: true })
     expect(within(dialog).getByRole('list', { name: 'Team-memory notes' }).previousElementSibling!.textContent).toBe('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
     expect(dialog.textContent).toContain(`convention in "api" (${twin.id})`)
     expect(memberImport.mock.calls.every(([p]) => p.dry_run)).toBe(true)
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, plan: 'plan-mapped' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, recipe: true, plan: 'plan-mapped' })
     expect(done.textContent).toContain('Added 1 preference and 1 note.')
     expect(onImported).toHaveBeenCalledOnce()
     await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
     await within(done).findByText('Pinned for you')
     expect(client.memoryPin).toHaveBeenCalledWith(twin.id, 'note-new', 'member')
+  })
+
+  it('shows the environment recipe by where it is written, says it is not run, and confirms it by its SHA-256', async () => {
+    const memberImport = vi.fn(async () => preview([
+      item({}),
+      item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 1204, sha256: 'ab12', outcome: 'add' }),
+    ]))
+    const { dialog } = await pick(memberImport)
+    const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
+    expect(within(list).getByRole('listitem').textContent).toMatch(/^~\/\.aether\/environment\.sh \(1\.2 KB\)New$/)
+    expect(list.previousElementSibling!.textContent).toBe('Import writes the script and does not run it. When you run it, it runs as you, with sudo; read it in the export file first.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
+    const done = await screen.findByRole('dialog', { name: 'Imported' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1', recipe_sha256: 'ab12' })
+    expect(done.textContent).toContain('Added 1 preference and 0 notes. Wrote your environment recipe, not run.')
+    expect(within(done).getByRole('list', { name: 'Environment recipe' }).previousElementSibling!.textContent).toBe('Read it, then run it in cloudfield terminal and save with cloudfield env save.')
+  })
+
+  it('leaves out a different recipe already there and says the CLI replaces it, and sends no recipe SHA-256', async () => {
+    const reason = 'a different file is already there; --overwrite replaces it'
+    const memberImport = vi.fn(async () => preview([
+      item({}),
+      item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 1204, sha256: 'ab12', outcome: 'leave', reason }),
+    ]))
+    const { dialog } = await pick(memberImport)
+    const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
+    expect(within(list).getByRole('listitem').textContent).toBe(`~/.aether/environment.sh (1.2 KB)${reason}Left out`)
+    expect(list.previousElementSibling!.textContent).toBe('The dashboard does not replace a recipe. cloudfield import with --overwrite on this file does, after its own preview.')
+    expect(dialog.textContent).not.toContain('does not run it')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
+    await screen.findByRole('dialog', { name: 'Imported' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1' })
+  })
+
+  it('shows the same recipe already there as already here, and a recipe left out for a control character with its reason', async () => {
+    const control = 'control character at 2:17; Cloudfield carries only text you can read'
+    for (const [over, row] of [
+      [{ outcome: 'skip', reason: 'already there' }, /^~\/\.aether\/environment\.sh \(1\.2 KB\)Already here$/],
+      [{ outcome: 'leave', reason: control }, new RegExp(`^~/\\.aether/environment\\.sh \\(1\\.2 KB\\)${control}Left out$`)],
+    ] as const) {
+      const memberImport = vi.fn(async () => preview([item({}), item({ item: 'recipe', text: undefined, enabled: undefined, path: '.aether/environment.sh', size: 1204, sha256: 'ab12', ...over })]))
+      const { dialog } = await pick(memberImport)
+      const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
+      expect(within(list).getByRole('listitem').textContent).toMatch(row)
+      expect(list.previousElementSibling!.textContent).toBe('Environment recipe1 ' + (over.outcome === 'skip' ? 'already here' : 'left out'))
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
+      await screen.findByRole('dialog', { name: 'Imported' })
+      expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1' })
+      cleanup()
+    }
   })
 
   it('counts the items that need a workspace beside Import', async () => {
@@ -353,10 +492,10 @@ describe('import', () => {
     await pickOption(within(dialog).getByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
     await waitFor(() => expect(within(notes).getByRole('listitem').textContent).toContain(`${chosen}Left out`))
     expect(within(notes).getByRole('listitem').querySelector('svg')).toBeNull()
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, leave_out: ['docs'], dry_run: true })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, leave_out: ['docs'], recipe: true, dry_run: true })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
     await screen.findByRole('dialog', { name: 'Imported' })
-    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, leave_out: ['docs'], plan: 'plan-left' })
+    expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, leave_out: ['docs'], recipe: true, plan: 'plan-left' })
   })
 
   it('offers a select for the name the server reads', async () => {

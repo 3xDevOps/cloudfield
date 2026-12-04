@@ -61,7 +61,7 @@ test('a downloaded export imports back on the same server as nothing new', async
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(memoryPage(alice.url))
   const section = page.getByRole('region', { name: 'Export and import' })
-  await expect(section).toContainText('One file with your preferences and the team-memory notes you typed')
+  await expect(section).toContainText('One file with your preferences, the team-memory notes you typed and your environment recipe')
   await shot(page, 'section', () => section.scrollIntoViewIfNeeded())
 
   await section.getByRole('button', { name: 'Export…' }).click()
