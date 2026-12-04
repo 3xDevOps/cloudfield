@@ -14,7 +14,8 @@ name: Azure job
 # The repository variable AZURE_RUNNERS turns the runners on ("true"). Any
 # other value sends every job to hosted runners, so the pool can be taken
 # down without a commit. A caller cannot pass env, so `run` names every
-# variable it needs. `size` picks the pool: a job that does not get faster
+# variable it needs; the one this file sets for it is GH_TOKEN, when the
+# caller asks with `gh-token`. `size` picks the pool: a job that does not get faster
 # with more CPUs costs a quarter as much on 4 as on 16. There are pools of
 # 4, 8 and 16; a job that named a size no pool has would wait a day for a
 # runner, so any other number is rounded down to one of them.
@@ -61,11 +62,11 @@ on:
         type: boolean
         default: false
       artifact-name:
-        description: The name of an artifact to upload after `run`, whether it passed or failed; empty uploads nothing
+        description: The name of an artifact to upload after `run`, whether it passed or failed; empty uploads nothing. It must be the only artifact of that name in the run, so a matrix job puts its matrix value in it
         type: string
         default: ''
       artifact-path:
-        description: The paths the artifact holds, one a line, from the repository root
+        description: The paths the artifact holds, one a line, from the repository root; required with artifact-name
         type: string
         default: ''
 
