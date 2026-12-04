@@ -26,7 +26,7 @@ func TestFreezeWaitsForAnOperationUpToItsBound(t *testing.T) {
 			defer end()
 			start := time.Now()
 			done := make(chan error, 1)
-			go func() { done <- f.TimerFreeze(context.Background()) }()
+			go func() { done <- f.StoppedFreeze(context.Background()) }()
 			for !h.isFenced() {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -79,7 +79,7 @@ func TestADeadOperationHoldsUpNoFreeze(t *testing.T) {
 	if _, err := os.Stat(dead); !os.IsNotExist(err) {
 		t.Fatalf("the dead operation's file stayed: %v", err)
 	}
-	if err := f.TimerFreeze(t.Context()); err != nil {
+	if err := f.StoppedFreeze(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(f.opsDir()); !slices.Equal(names(entries), nil) {
@@ -104,7 +104,7 @@ func TestAnUnconfirmedFenceIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(vm, "cgroup.events"), "populated 1\nfrozen 0\n")
-	if err := f.Freeze(t.Context(), "timer", true, 0); err == nil {
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err == nil {
 		t.Fatal("confirmed a freeze a VM did not take")
 	}
 	if u := Unconfirmed(f.dataDir); !strings.Contains(u, "did not read frozen within") || !strings.HasPrefix(u, "since ") {
@@ -119,7 +119,7 @@ func TestAnUnconfirmedFenceIsRecorded(t *testing.T) {
 		t.Fatalf("still recorded after a confirmed freeze: %q", u)
 	}
 	writeFile(t, filepath.Join(vm, "cgroup.events"), "populated 1\nfrozen 0\n")
-	if err := f.Freeze(t.Context(), "timer", true, 0); err == nil {
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err == nil {
 		t.Fatal("confirmed a freeze a VM did not take")
 	}
 	if err := f.Up(); err != nil {

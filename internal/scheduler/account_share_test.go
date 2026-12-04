@@ -786,8 +786,7 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheLaunchersHome(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &creationKeyFailureRuntime{Runtime: e.rt, findErr: errors.New("runtime API unavailable")}
+	s2 := e.newScheduler(t, &creationKeyFailureRuntime{Runtime: e.rt, findErr: errors.New("runtime API unavailable")}, newFakePTY())
 	if err = s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
@@ -845,11 +844,10 @@ func TestRecoveredSharedRunWithoutSidecarHoldsTheOwnersLogin(t *testing.T) {
 		}
 	}
 	retry := &creationKeyFailureRuntime{Runtime: e.rt, findErr: errors.New("runtime API unavailable")}
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = struct {
+	s2 := e.newScheduler(t, struct {
 		runtime.Runtime
 		imageUserResolver
-	}{retry, e.cfg.Runtime.(imageUserResolver)}
+	}{retry, e.cfg.Runtime.(imageUserResolver)}, newFakePTY())
 	if err = s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}

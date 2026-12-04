@@ -295,9 +295,30 @@ func (e *engine) end(ctx context.Context, key string) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
+	// The lock may be held by a boot stuck in its guest, which only the
+	// kill ends. That call may start the unit again while the first kill
+	// waits, so it is the kill under the lock that answers.
+	_ = e.cut(ctx, key)
 	unlock := e.lock(key)
 	defer unlock()
 	e.forgetHelper(key)
+	if err := e.cut(ctx, key); err != nil {
+		return err
+	}
+	rec, err := e.load(key)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return nil
+	}
+	if err != nil || rec.Exited || !rec.Booted {
+		return err
+	}
+	rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, killedExitCode, time.Now(), false
+	return errors.Join(e.releasePrograms(rec), e.store(rec))
+}
+
+// cut kills every process of key's unit and waits until systemd has seen
+// the unit go.
+func (e *engine) cut(ctx context.Context, key string) error {
 	cgroup := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
 	if err := writeCgroup(filepath.Join(cgroup, "cgroup.kill"), "1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: end VM %s: %w", key, err)
@@ -310,7 +331,7 @@ func (e *engine) end(ctx context.Context, key string) error {
 		up, err := e.running(waitCtx, key)
 		if err == nil && !up {
 			if _, err = os.Stat(cgroup); errors.Is(err, fs.ErrNotExist) {
-				break
+				return nil
 			}
 			if err == nil {
 				err = fmt.Errorf("its unit %s is still deactivating", unitName(key))
@@ -325,15 +346,6 @@ func (e *engine) end(ctx context.Context, key string) error {
 		case <-time.After(powerOffPoll):
 		}
 	}
-	rec, err := e.load(key)
-	if errors.Is(err, runtime.ErrNotFound) {
-		return nil
-	}
-	if err != nil || rec.Exited || !rec.Booted {
-		return err
-	}
-	rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, killedExitCode, time.Now(), false
-	return errors.Join(e.releasePrograms(rec), e.store(rec))
 }
 
 // wait blocks until Main of the current boot exits, the VM is saved, or a
@@ -513,11 +525,19 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		cancel()
 	}
 	e.forgetHelper(key)
-	if err = e.units.Stop(ctx, unitName(key)); err != nil {
+	// The record goes only once no process holds its unit id.
+	if err = e.stopUnit(ctx, key); err != nil {
 		return err
 	}
 	if loadErr == nil && !up {
 		e.retireCache(rec)
+	}
+	// The copy goes first and the directory last: a destroy cut short
+	// leaves either the VM whole or a directory with no record.
+	for _, path := range []string{e.path(key, recordFile), e.recordPath(key)} {
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
+		}
 	}
 	if err = os.RemoveAll(e.dir(key)); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
@@ -566,6 +586,49 @@ func (e *engine) pauseVCPUs(ctx context.Context, key string) error {
 	// As in save: a pause that lands is not left behind an error.
 	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("vm runtime: pause VM %s: %w", key, err)
+	}
+	return nil
+}
+
+// halt stops the vCPUs of key's VM through Cloud Hypervisor, which tells
+// the guest kernel it was stopped; under a cgroup freeze of minutes the
+// guest logs RCU stalls. The monitor runs on, so the unit's memory, the
+// helper's connection and every stream through it stay as they are.
+func (e *engine) halt(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if _, err := e.requireRunning(ctx, key, "halt"); err != nil {
+		return err
+	}
+	// As in save: a pause that lands is not left behind an error.
+	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("vm runtime: halt VM %s: %w", key, err)
+	}
+	return nil
+}
+
+// unhalt runs the vCPUs of key's VM again and sets the guest's clock, and
+// starts no process on the host. A VM the memory brake froze meanwhile is
+// thawed first: a frozen monitor answers nothing.
+func (e *engine) unhalt(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if e.frozen(key) {
+		if err := e.thaw(key); err != nil {
+			return err
+		}
+	}
+	if err := newCHAPI(e.path(key, apiSocket)).resume(ctx); err != nil {
+		return fmt.Errorf("vm runtime: unhalt VM %s: %w", key, err)
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, helperCallTimeout)
+	defer cancel()
+	if err = h.SyncClock(ctx, time.Now()); err != nil {
+		return fmt.Errorf("vm runtime: set the clock of VM %s: %w", key, err)
 	}
 	return nil
 }

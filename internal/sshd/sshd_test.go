@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -390,8 +391,13 @@ type fakeRuns struct {
 	stalled  chan<- struct{}
 	stallEnd <-chan struct{}
 	// noRoom, when set, refuses every launch as admission does.
-	noRoom       error
-	paused       map[domain.RunID]bool
+	noRoom error
+	paused map[domain.RunID]bool
+	// exiting holds a run's needs as the scheduler does between its
+	// agent's exit and its final status.
+	exiting map[domain.RunID]bool
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
 	retentions   map[domain.RunID]scheduler.RetentionInfo
 	retentionErr error
 	// sharedLaunches is what CheckSharedLaunch reports, keyed by
@@ -813,6 +819,9 @@ func (f *fakeRuns) Stalled(run domain.RunID, _ domain.RunActivity) domain.Stall 
 func (f *fakeRuns) Wait(domain.RunID, domain.RunActivity) *domain.RunWait { return nil }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	inputs := slices.Clone(f.sudo[run])
@@ -837,6 +846,13 @@ func (f *fakeRuns) DecideSudo(_ context.Context, run domain.RunID, request strin
 		return scheduler.ErrSudoNotPending
 	}
 	return f.record(fmt.Sprintf("sudo:%s:%s:%v:%s", run, request, allow, member))
+}
+
+func (f *fakeRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	inputs := f.PendingInputs(run)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return inputs, f.paused[run] || f.exiting[run]
 }
 
 func (f *fakeRuns) setPaused(run domain.RunID, paused bool) {

@@ -51,8 +51,8 @@ type need struct {
 // needOf is the owner's rows of the dashboard's Needs you table
 // (web/src/lib/needs-you.ts), in its order, from what the server knows about
 // the run alone.
-func needOf(run *domain.Run, inputs []domain.RunInputRequest, paused bool) *need {
-	if paused {
+func needOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) *need {
+	if held {
 		return nil
 	}
 	background := run.Mode == domain.LaunchHeadless

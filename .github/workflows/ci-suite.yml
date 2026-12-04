@@ -748,6 +748,7 @@ jobs:
           name: binaries-android
           path: |
             dist/aether-android-unsigned.apk
+            dist/cloudfield-android-unsigned.apk
             dist/aether-android-unsigned.aab
           if-no-files-found: error
           retention-days: 7

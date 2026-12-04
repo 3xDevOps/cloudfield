@@ -51,7 +51,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		features = append(features, protocol.FeatureDictation)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
-		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared)
+		features = append(features, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
 	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
@@ -581,7 +581,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		if sleep := s.cfg.Runs.Sleep(run.ID); sleep.AsleepSince != nil {
 			since := sleep.AsleepSince.UTC().Format(time.RFC3339Nano)
-			out.AsleepSince, out.AsleepSaved, out.Waking, out.WakeError = &since, sleep.Saved, sleep.Waking, sleep.WakeError
+			out.AsleepSince, out.AsleepSaved, out.AsleepInMemory, out.Waking, out.WakeError = &since, sleep.Saved, sleep.InMemory, sleep.Waking, sleep.WakeError
 			if sleep.WakeErrorSince != nil {
 				failing := sleep.WakeErrorSince.UTC().Format(time.RFC3339Nano)
 				out.WakeErrorSince = &failing

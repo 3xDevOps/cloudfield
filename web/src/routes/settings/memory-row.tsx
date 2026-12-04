@@ -28,6 +28,7 @@ export function ScopePills({ value, onChange, label, workspace = 'This workspace
 }
 
 function sourceLine(preference: Preference): string {
+  if (preference.source === 'import') return 'Imported'
   if (preference.source !== 'assistant') return 'Added in Settings'
   // No field dates the quoted message: created_at keeps the first save after a replace, and updated_at also moves on scope and on/off changes.
   if (Date.parse(preference.updated_at) !== Date.parse(preference.created_at)) return 'You said in the assistant'

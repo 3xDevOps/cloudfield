@@ -997,6 +997,8 @@ type fakePTY struct {
 	logDir         string
 	// removedTranscripts are the session keys whose transcripts were removed.
 	removedTranscripts []ptyhost.SessionKey
+	// removeTranscriptErr fails every RemoveSessionTranscript.
+	removeTranscriptErr error
 	// pasteOff makes every terminal refuse InjectPasted, as one whose agent
 	// has not turned bracketed paste mode on.
 	pasteOff bool
@@ -1082,6 +1084,9 @@ func (p *fakePTY) StopSession(_ context.Context, key ptyhost.SessionKey) error {
 func (p *fakePTY) RemoveSessionTranscript(_ context.Context, key ptyhost.SessionKey) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.removeTranscriptErr != nil {
+		return p.removeTranscriptErr
+	}
 	p.removedTranscripts = append(p.removedTranscripts, key)
 	return nil
 }

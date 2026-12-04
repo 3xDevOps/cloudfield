@@ -49,8 +49,8 @@ card, brief, skill, hook context, MCP instructions and the mail and overlap
 prompts, including their closing line that asks for a report. Text the
 CLI or MCP bridge prints inside the container checks for an executable file
 at `/usr/local/bin/cloudfield-internal`. Text the server sends checks the
-container's mounts, or the mounts it is about to create. In micro VM sessions
-the server's text keeps `aether-internal`. Usage text shows the name the
+mounts of the container or micro VM, or the mounts it is about to create; a
+micro VM's come from its stored record. Usage text shows the name the
 command was run by. Hook and plugin files, the reminder sent when a turn ends
 without a report (it starts `Report your state with aether_report or
 aether-internal report`), the team memory brief and messages the server
@@ -127,7 +127,7 @@ permission, re-read on every call. They serve the workspace's
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` (`workspace` or `member`) | the stored `item`, `duplicate` when a live note already holds the text, and up to 3 `similar` live notes |
+| `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` (`workspace` or `member`) | the stored `item`, `duplicate` when a live note already holds the text, up to 3 `similar` live notes, and `warnings` naming what failed after the note was stored ([memory.md](memory.md#limits)) |
 | `memory.search` | optional `words`, `kind`, `file`, `all`, `limit` (default 10, at most 100) | `items`, best first |
 | `memory.show` | `id` | `item`, and the `chain` of notes it replaced or was replaced by, in replacement order ([memory.md](memory.md#what-a-note-holds)) |
 | `memory.brief` | none | `text`, empty when there is nothing to brief |

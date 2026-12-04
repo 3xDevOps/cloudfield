@@ -138,6 +138,11 @@ func refusedTerminal(opened *atomic.Int32, code int, message string) func() (*cl
 	}
 }
 
+// addedWork is what the CLI prints for the unshared subscription login
+// work the stand-in results add.
+const addedWork = "added login work: subscription, plan max\n" +
+	"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share work on\n"
+
 func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
@@ -151,7 +156,7 @@ func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	if got, want := errOut.String(), "cli: write terminal header: EOF\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want {
+	if got, want := out.String(), addedWork; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 }
@@ -179,7 +184,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended, noRedial(t)); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || errOut.Len() != 0 {
+	if out.String() != addedWork || errOut.Len() != 0 {
 		t.Errorf("stdout %q, stderr %q; want the added login alone", out.String(), errOut.String())
 	}
 
@@ -226,7 +231,9 @@ func TestSignInEndedSaysHowToTurnOffAnAddedLoginsSwitches(t *testing.T) {
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
 				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
 				"Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n"},
-		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"}, "added login quiet: subscription\n"},
+		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"},
+			"added login quiet: subscription\n" +
+				"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share quiet on\n"},
 	} {
 		var out bytes.Buffer
 		if err := signInEnded(&out, "claude", "lgn-test1", &tc.login, nil); err != nil {
@@ -355,6 +362,38 @@ func TestAddedLoginSignInNeedsAServerThatKeepsLogins(t *testing.T) {
 	}
 }
 
+// --as on a server where no added login can run stops with the server's
+// reason, read from agent.login.list before any terminal advice or sign-in;
+// --attach and the default login do not read it.
+func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
+	const reason = "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one"
+	agents := &fakeReply{result: protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", LoginCommand: "claude auth login", Installed: true}}}}
+	info := &fakeReply{result: protocol.ServerInfoResult{ServerVersion: "v0.10.0", Features: []string{protocol.FeatureLogins}}}
+	refusing := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodServerInfo:     info,
+		protocol.MethodAgentList:      agents,
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true, AddedRefused: reason}},
+	})
+	if _, _, err := loginAgent(refusing, "claude", "--as"); err == nil || err.Error() != reason {
+		t.Errorf("loginAgent(--as) on a server that refuses added logins = %v; want %q", err, reason)
+	}
+	allowing := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodServerInfo:     info,
+		protocol.MethodAgentList:      agents,
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true}},
+	})
+	if _, found, err := loginAgent(allowing, "claude", "--as"); err != nil || !found {
+		t.Errorf("loginAgent(--as) on a server that runs added logins = %v, %v", found, err)
+	}
+	unlisted := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodServerInfo: info, protocol.MethodAgentList: agents})
+	if _, found, err := loginAgent(unlisted, "claude", "--attach"); err != nil || !found {
+		t.Errorf("loginAgent(--attach) read agent.login.list: %v, %v", found, err)
+	}
+	if _, found, err := loginAgent(unlisted, "claude", ""); err != nil || !found {
+		t.Errorf("loginAgent of the default login read agent.login.list: %v, %v", found, err)
+	}
+}
+
 func TestAddRefusedNamesTheRunningSignInsAttachLine(t *testing.T) {
 	const ends = "that sign-in ends by itself about 15 minutes after its terminal opened, or 10 minutes after it was started if none did; "
 	for _, tc := range []struct{ message, want string }{
@@ -415,7 +454,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || opened.Load() != 1 {
+	if out.String() != addedWork || opened.Load() != 1 {
 		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
 	}
 }
@@ -434,7 +473,7 @@ func TestFollowSignInAsksAgainOnANewConnectionAfterALostOne(t *testing.T) {
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", lost, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
-	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want || dialed.Load() != 1 {
+	if got, want := out.String(), addedWork; got != want || dialed.Load() != 1 {
 		t.Errorf("stdout = %q after %d new connections, want %q after 1", got, dialed.Load(), want)
 	}
 	if got := string(result.params()); got != `{"agent":"claude","login_id":"lgn-test1"}` {
@@ -530,7 +569,7 @@ func TestFollowSignInAsksAgainAfterARefusedTerminalLostItsResult(t *testing.T) {
 	if err := followSignIn(&out, &errOut, lostControl(t), "claude", "lgn-test1", ended, redial); err != nil {
 		t.Fatalf("followSignIn = %v; want the login the new connection collected", err)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || dialed.Load() != 1 || opened.Load() != 1 {
+	if out.String() != addedWork || dialed.Load() != 1 || opened.Load() != 1 {
 		t.Errorf("stdout %q after %d opens and %d new connections; want the added login after one of each", out.String(), opened.Load(), dialed.Load())
 	}
 }

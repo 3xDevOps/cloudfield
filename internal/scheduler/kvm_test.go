@@ -203,6 +203,41 @@ func TestKVMEnhancedAgentKilledMidSessionRestarts(t *testing.T) {
 	t.Logf("agent killed, restarted with its conversation in %s, next prompt answered %s after the kill", restarted.Round(time.Millisecond), time.Since(killed).Round(time.Millisecond))
 }
 
+// TestKVMEnhancedStartLogsWhereItsTimeGoes launches an Enhanced session in a
+// real VM and reads from the server's log where its agent's start spent its
+// time: each part, the host's CPU pressure, the VMs running, the CPU the VM
+// used and waited for, and the adapter's own timing line.
+func TestKVMEnhancedStartLogsWhereItsTimeGoes(t *testing.T) {
+	// The host's CPU pressure comes from its procfs, which TestMain keeps
+	// the other tests off.
+	procRoot = "/proc"
+	t.Cleanup(func() { procRoot = isolatedProcRoot })
+	logs := captureLog(t)
+	_, run, _ := kvmEnhancedSession(t)
+	logged := func(msg string, want ...string) {
+		t.Helper()
+		var line string
+		waitFor(t, msg, func() bool {
+			if lines := logs.of(msg, run.ID); len(lines) > 0 {
+				line = lines[0]
+			}
+			return line != ""
+		})
+		t.Log(strings.TrimSpace(line))
+		at := 0
+		for _, attr := range want {
+			i := strings.Index(line[at:], " "+attr)
+			if i < 0 {
+				t.Fatalf("%q lacks %s after what comes before it", msg, attr)
+			}
+			at += i
+		}
+	}
+	logged("scheduler: agent timing", `line="[session/create] `)
+	logged("scheduler: agent start", "host_cpu_some_avg10=", "running_vms=", "vm_cpu_ms=", "vm_cpu_wait_ms=", "agent_ms=", "agent_start_ms=",
+		"agent_prep_ms=", "keeper_exec_ms=", "keeper_ready_ms=", "bridge_ms=", "initialize_ms=", "session_new_ms=", "prompt_ms=", "prompt_accepted=")
+}
+
 // kvmTurn sends prompt and returns what the agent said in the turn it
 // starts, the nth of the session, with whether that turn ended: it does not
 // when the agent died under it or failed the prompt, whose error is then

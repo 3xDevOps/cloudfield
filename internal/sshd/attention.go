@@ -24,8 +24,10 @@ func init() {
 // attentionRun is what the dashboard's Needs you rows read about one run
 // (StateContext in web/src/lib/needs-you.ts), gathered on the server.
 type attentionRun struct {
-	run     *domain.Run
-	paused  bool
+	run *domain.Run
+	// held is whether the scheduler holds the run's needs back: it is
+	// paused, or nobody can answer it until its row is written again.
+	held    bool
 	stalled domain.Stall
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
@@ -92,6 +94,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if err != nil {
 				return nil, rpcError(err)
 			}
+			if r == nil {
+				continue
+			}
 			if item, ok := attentionItem(r, viewer); ok {
 				items = append(items, item)
 			}
@@ -105,13 +110,11 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == string(run.ID) }) {
 				continue
 			}
-			item, ok, err := s.endedItem(ctx, run)
+			item, err := s.endedItem(ctx, run)
 			if err != nil {
 				return nil, rpcError(err)
 			}
-			if ok {
-				items = append(items, item)
-			}
+			items = append(items, item)
 		}
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
@@ -133,22 +136,8 @@ const endedShownFor = 7 * 24 * time.Hour
 
 // endedItem is the row of a session of the viewer's that the server ended
 // and no member has opened since: it failed with no report from its agent,
-// or a server restart interrupted it. Its owner believes it is working. A
-// subsession whose parent is still open is that parent's to deal with: the
-// parent was told when it ended.
-func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, bool, error) {
-	if run.Spare || run.Status == domain.RunFailed && run.OutcomeUnseen {
-		return protocol.AttentionItem{}, false, nil
-	}
-	if run.OutcomeHeld() {
-		parent, err := s.cfg.Store.GetRun(ctx, run.ParentRunID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return protocol.AttentionItem{}, false, err
-		}
-		if err == nil && !parent.Status.Terminal() {
-			return protocol.AttentionItem{}, false, nil
-		}
-	}
+// or a server restart interrupted it. Its owner believes it is working.
+func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, error) {
 	lead := "Ended by a server restart"
 	if run.Status == domain.RunFailed {
 		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
@@ -157,18 +146,18 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	// that no merged pull request of the session's own repository holds. An
 	// open pull request of another repository says nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
-	item := func() (protocol.AttentionItem, bool, error) {
+	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
-		}, true, nil
+		}, nil
 	}
 	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return item()
 	}
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
-		return protocol.AttentionItem{}, false, err
+		return protocol.AttentionItem{}, err
 	}
 	// A merged pull request covers the branch only when it merged after the
 	// last recorded commit, as the close check on the session's page has it.
@@ -197,11 +186,29 @@ func compareSince(a, b string) int {
 }
 
 func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionRun, error) {
-	r := &attentionRun{run: run}
+	r := &attentionRun{}
+	for !run.Status.Terminal() {
+		inputs, held := s.cfg.Runs.InputState(run.ID)
+		// The scheduler writes a run's open requests and its row together
+		// under the lock InputState takes, so a row read after them is at
+		// least as new; an unchanged status_seq means the first read
+		// matched them.
+		again, err := s.cfg.Store.GetRun(ctx, run.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if again.StatusSeq == run.StatusSeq {
+			r.inputs, r.held = inputs, held
+			break
+		}
+		run = again
+	}
+	r.run = run
 	if !run.Status.Terminal() {
-		r.paused = s.cfg.Runs.Paused(run.ID)
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
-		r.inputs = s.cfg.Runs.PendingInputs(run.ID)
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
@@ -524,7 +531,7 @@ var attentionRows = []attentionRow{
 
 func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
 	run := r.run
-	standing := r.live() && !r.paused || row.completed && run.Status == domain.RunCompleted
+	standing := r.live() && !r.held || row.completed && run.Status == domain.RunCompleted
 	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r) {
 		return false
 	}

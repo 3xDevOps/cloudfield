@@ -29,11 +29,13 @@ func (r *ladderRuntime) DropKeptCheckoutDisks() error {
 // reads of the sessions changes or its period has passed.
 func TestRefusedWakesBelowTheReserveShareOneReclaimPass(t *testing.T) {
 	t.Parallel()
-	e, _, sr := newSaveEnv(t, false)
+	var lr *ladderRuntime
+	e, _, _ := newSaveEnv(t, false, func(cfg *Config) {
+		lr = &ladderRuntime{saveRuntime: cfg.Runtime.(*saveRuntime)}
+		cfg.Runtime = lr
+	})
 	clock, advance := movableClock()
 	e.sched.cfg.Now = clock
-	lr := &ladderRuntime{saveRuntime: sr}
-	e.sched.cfg.Runtime = lr
 
 	open := e.launchACP(t, "say pong").ID
 	waitItems(t, e.sched, open, "the open session's turn", turnEnded("end_turn", 1))

@@ -97,6 +97,9 @@ type harness struct {
 	onlyB bool
 	// regionals, when set, is what --regional-relays names.
 	regionals []string
+	// directory, when set, wraps the relay's view of the edge's account
+	// service.
+	directory func(relay.Directory) relay.Directory
 
 	mu        sync.Mutex
 	skew      time.Duration
@@ -210,6 +213,9 @@ func (h *harness) startEdge() {
 	relayCfg.ReturnWait = returnWait
 	relayCfg.RegionalRelays = h.regionals
 	relayCfg.RegionalProbeInterval = 200 * time.Millisecond
+	if h.directory != nil {
+		relayCfg.Directory = h.directory(relayCfg.Directory)
+	}
 	rl, err := relay.New(context.Background(), relayCfg)
 	if err != nil {
 		t.Fatal(err)
