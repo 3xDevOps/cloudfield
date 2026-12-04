@@ -476,6 +476,144 @@ func TestARestoredCodexSubagentKeepsItsTask(t *testing.T) {
 	}
 }
 
+// The reader keeps what it can trust from a shape it does not expect and
+// writes nothing it cannot attribute.
+func TestTheSubagentReaderOnShapesItDoesNotExpect(t *testing.T) {
+	text := func(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
+	type update struct {
+		session string // "" for the root, "child" or "ghost"
+		u       map[string]any
+	}
+	for _, tc := range []struct {
+		name string
+		// input is the launch call's last raw input, "" for no call.
+		input   string
+		stopped bool
+		unknown int
+		stream  func(root, child string) []update
+	}{
+		{"a state it does not know", `{"description":"worker","prompt":"Find the bug"}`, false, 0, func(root, child string) []update {
+			return []update{
+				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "paused", "stopReason": "cancelled"}}},
+			}
+		}},
+		{"a message to a child never announced", `{"description":"worker"}`, false, 0, func(root, _ string) []update {
+			return []update{{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:ghost", "senderSessionId": root, "recipientSessionId": root + ":subagent:ghost", "content": text("Haunt")}}}
+		}},
+		{"updates from a session never announced", `{"description":"worker"}`, false, 0, func(_, _ string) []update {
+			return []update{
+				{"ghost", map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Boo"}}},
+				{"ghost", map[string]any{"sessionUpdate": "subagent_update", "sessionId": "ghost-child", "capabilities": map[string]any{}, "title": "Ghost"}},
+			}
+		}},
+		{"duplicate frames", `{"description":"worker","prompt":"Find the bug"}`, false, 0, func(root, child string) []update {
+			task := map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}
+			return []update{
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker", "description": "worker"}},
+				{"", task}, {"", task},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}}},
+				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Also check Windows")}},
+			}
+		}},
+		{"an interrupted child that runs again", `{"description":"worker","prompt":"Find the bug"}`, false, 0, func(root, child string) []update {
+			return []update{
+				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "cancelled"}}},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}}},
+			}
+		}},
+		{"a session_message that does not decode", `{"description":"worker"}`, false, 1, func(root, child string) []update {
+			return []update{{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": "Find the bug"}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMockAgent(t, loadFixture(t, "codex"))
+			root := m.sessionID()
+			child := root + ":subagent:worker"
+			release := make(chan struct{})
+			m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker", "description": "worker"})
+				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
+				for _, u := range tc.stream(root, child) {
+					switch u.session {
+					case "":
+						m.update(u.u)
+					case "ghost":
+						m.updateOn(root+":subagent:ghost", u.u)
+					}
+				}
+				<-release
+				return map[string]any{"stopReason": "end_turn"}, nil
+			}
+			s, rec := startMock(t, m, Config{})
+			if _, err := s.Prompt(context.Background(), textPrompt("delegate"), false, nil); err != nil {
+				t.Fatal(err)
+			}
+			launch := "subagent:" + child
+			waitFor(t, "the stream", func() bool {
+				its := items(t, s)
+				l := lastCalls(its)[launch]
+				return l != nil && string(l.RawInput) == tc.input && len(ofKind(its, KindUnknown)) == tc.unknown
+			})
+			close(release)
+			rec.waitIdle(t)
+			its := items(t, s)
+			calls := lastCalls(its)
+			if len(calls) != 1 || calls[launch].Status != "in_progress" || calls[launch].Subagent.Stopped != tc.stopped || string(calls[launch].RawInput) != tc.input {
+				t.Fatalf("tool calls %+v, want only %s in progress with %s", calls, launch, tc.input)
+			}
+			for _, it := range ofKind(its, KindMessage) {
+				if it.Message.Role == "assistant" {
+					t.Fatalf("a message from a session never announced was kept: %+v", it.Message)
+				}
+			}
+			if unknown := ofKind(its, KindUnknown); len(unknown) != tc.unknown {
+				t.Fatalf("unknown items %+v, want %d", unknown, tc.unknown)
+			}
+		})
+	}
+}
+
+// A launch call whose logged input is not an object restores no prompt and
+// closes attribution, so a later message is no task.
+func TestARestoredSubagentWithAnUnreadableLaunchInput(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	root := m.sessionID()
+	child := root + ":subagent:worker"
+	launch := "subagent:" + child
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{
+		ID: launch, Title: "Worker", ToolKind: "think", Status: "completed", RawInput: json.RawMessage(`["cut"]`),
+	}}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
+		if err := log.Append(&it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker"})
+		m.update(map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child,
+			"content": []map[string]any{{"type": "text", "text": "Also check Windows"}}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{SessionID: root, LogPath: path})
+	rec.waitIdle(t)
+	if _, err := s.Prompt(context.Background(), textPrompt("again"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	if l := lastCalls(items(t, s))[launch]; l == nil || l.Status != "completed" || string(l.RawInput) != `{}` {
+		t.Fatalf("the restored launch call %+v, want completed with no prompt", l)
+	}
+}
+
 func TestCancelStopsARequestWaitingForItsSession(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	got := make(chan string, 1)
