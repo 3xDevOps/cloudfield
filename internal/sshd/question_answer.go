@@ -115,6 +115,10 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	// the run's control admission itself.
 	if q.Source == store.QuestionFromNeedsInput {
 		if perr = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
+			if perr.Code == protocol.CodeInternal {
+				perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
+				return nil, perr
+			}
 			switch state, err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); {
 			case err != nil:
 				perr.Message += fmt.Sprintf("; question %s stays answered: %v", q.ID, err)
@@ -130,7 +134,8 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 }
 
 // deliverNeedsInputAnswer posts text as the run's next prompt the way
-// run.inject does, and refuses when it was not sent. Each answer is its own
+// run.inject does, and refuses when it was not sent. An internal error may
+// come after the agent took the prompt (rooms publish after delivering). Each answer is its own
 // post: rooms replay a key's first receipt, so a reopened question's next
 // answer would otherwise get the failed one back.
 func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.MemberID, q *store.Question, text string) *protocol.Error {

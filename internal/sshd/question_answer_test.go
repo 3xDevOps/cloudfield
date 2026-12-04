@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,6 +278,25 @@ func TestNeedsInputAnswerNotSentReopensTheQuestion(t *testing.T) {
 	}
 	if again := rooms.postInput.IdempotencyKey; again == first {
 		t.Fatalf("the second answer reused the failed post's key %q, which rooms replay", first)
+	}
+}
+
+// An answer whose delivery ended in an error after the agent may already
+// have taken it stays answered, so a retry cannot send it twice.
+func TestNeedsInputAnswerWithUncertainDeliveryStaysAnswered(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{postErr: errors.New("publish the timeline event: bus closed")}
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil ||
+		!strings.Contains(perr.Message, "may have reached the session") {
+		t.Fatalf("answer with an uncertain delivery = %v, want it called uncertain", perr)
+	}
+	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionAnswered {
+		t.Fatalf("question = %+v, %v; want answered", q, err)
 	}
 }
 
