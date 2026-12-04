@@ -153,6 +153,7 @@ internal/quota: reached only through the scheduler
 internal/secretstore: reached only through the scheduler
 internal/shellquote: reached only through the scheduler
 internal/signing: reached only through the scheduler
+internal/signinfile: reached only through the scheduler
 internal/store/storetest: reached only through the scheduler
 internal/watch: reached only through the scheduler
 '
