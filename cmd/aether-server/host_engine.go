@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -120,18 +121,21 @@ type linkGuard struct {
 	timer *time.Timer
 }
 
+// Up lets the VMs connect before the freeze hears of the link: an Up that
+// fails ends the link with no Down, so it leaves them blocked, and a link
+// that cannot unblock them never feeds the freeze's watchdog.
 func (g *linkGuard) Up() error {
-	if err := g.Guard.Up(); err != nil {
-		return err
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.blocker.BlockNewConnections(context.Background(), false); err != nil {
+		return fmt.Errorf("host serve: let the VMs open connections again: %w", err)
+	}
+	if err := g.Guard.Up(); err != nil {
+		return errors.Join(err, g.blocker.BlockNewConnections(context.Background(), true))
+	}
 	g.down = false
 	if g.timer != nil {
 		g.timer.Stop()
-	}
-	if err := g.blocker.BlockNewConnections(context.Background(), false); err != nil {
-		return fmt.Errorf("host serve: let the VMs open connections again: %w", err)
 	}
 	g.pushed.LinkUp()
 	return nil

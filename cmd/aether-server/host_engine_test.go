@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -40,22 +41,29 @@ func TestAPushedEgressListReachesTheHostsProxy(t *testing.T) {
 	}
 }
 
-type fakeGuard struct{ up, down int }
+type fakeGuard struct {
+	up, down int
+	upErr    error
+}
 
-func (g *fakeGuard) Up() error           { g.up++; return nil }
+func (g *fakeGuard) Up() error           { g.up++; return g.upErr }
 func (g *fakeGuard) Answered() error     { return nil }
 func (g *fakeGuard) Down()               { g.down++ }
 func (g *fakeGuard) Unconfirmed() string { return "" }
 func (g *fakeGuard) Link() uint64        { return 1 }
 
 type fakeBlocker struct {
-	mu      sync.Mutex
-	blocked bool
+	mu         sync.Mutex
+	blocked    bool
+	unblockErr error
 }
 
 func (b *fakeBlocker) BlockNewConnections(_ context.Context, block bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if !block && b.unblockErr != nil {
+		return b.unblockErr
+	}
 	b.blocked = block
 	return nil
 }
@@ -91,5 +99,19 @@ func TestADownLinkBlocksNewVMConnectionsOnlyAfterItsGrace(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if blocker.is() {
 		t.Error("a link back within the grace was blocked")
+	}
+}
+
+func TestALinkThatCannotUnblockTheVMsNeverReachesTheFreeze(t *testing.T) {
+	guard := &fakeGuard{}
+	blocker := &fakeBlocker{blocked: true, unblockErr: errors.New("no space left on device")}
+	g := &linkGuard{Guard: guard, pushed: egress.NewPushed(), blocker: blocker, after: time.Hour, down: true}
+	if err := g.Up(); err == nil || guard.up != 0 || !blocker.is() {
+		t.Errorf("up = %v; freeze told %d times; blocked %v", err, guard.up, blocker.is())
+	}
+	// A freeze that refuses the link leaves the VMs blocked.
+	blocker.unblockErr, guard.upErr = nil, errors.New("the watchdog timer did not restart")
+	if err := g.Up(); err == nil || !blocker.is() {
+		t.Errorf("up = %v; blocked %v", err, blocker.is())
 	}
 }
