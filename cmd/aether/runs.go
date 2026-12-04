@@ -161,11 +161,14 @@ func latestReport(c *protocol.Client, workspaceID, runID string) (runReport, boo
 }
 
 func attentionItems(c *protocol.Client, workspaceID string) ([]protocol.AttentionItem, error) {
+	res, err := attentionList(c, workspaceID)
+	return res.Items, err
+}
+
+func attentionList(c *protocol.Client, workspaceID string) (protocol.AttentionListResult, error) {
 	var res protocol.AttentionListResult
-	if err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res); err != nil {
-		return nil, err
-	}
-	return res.Items, nil
+	err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res)
+	return res, err
 }
 
 func workspaceNames(c *protocol.Client) (map[string]string, error) {

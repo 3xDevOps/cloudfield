@@ -45,21 +45,23 @@ const (
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every
-// workspace.
+// workspace. DefaultedSince (RFC 3339) lists in Defaulted the defaults
+// taken after it; empty is the last AttentionDefaultedFor.
 type AttentionListParams struct {
-	WorkspaceID string `json:"workspace_id,omitempty"`
+	WorkspaceID    string `json:"workspace_id,omitempty"`
+	DefaultedSince string `json:"defaulted_since,omitempty"`
 }
 
-// AttentionListResult.Defaulted lists the ask items whose question took
-// its default in the last AttentionDefaultedFor while nobody answered,
-// for sessions still live; they ask nothing, so they are not in Items.
+// AttentionListResult.Defaulted lists the ask items of the caller's
+// sessions, live or ended, whose question took its default while nobody
+// answered; they ask nothing, so they are not in Items.
 type AttentionListResult struct {
 	Items     []AttentionItem `json:"items"`
 	Defaulted []AttentionItem `json:"defaulted,omitempty"`
 }
 
-// AttentionDefaultedFor bounds how long a question that took its default
-// is listed in Defaulted.
+// AttentionDefaultedFor is how far back Defaulted reaches without
+// DefaultedSince.
 const AttentionDefaultedFor = 24 * time.Hour
 
 // AttentionItem is one run that needs the caller. Reason is worded as the

@@ -279,13 +279,16 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 		_, err = fmt.Fprintf(w, "session %s sudo request %s: answered %s\n", r.ID, id, reply)
 		return err
 	}
-	items, err := attentionItems(c, r.WorkspaceID)
+	listed, err := attentionList(c, r.WorkspaceID)
 	if err != nil {
 		return err
 	}
+	// A question that took its default in a live session still takes a
+	// late answer; it is not pending, so it is looked up last.
+	items := slices.Concat(listed.Items, slices.DeleteFunc(listed.Defaulted, func(it protocol.AttentionItem) bool { return it.Question.Ended }))
 	var it *protocol.AttentionItem
 	for i := range items {
-		if items[i].RunID == r.ID && answerID(items[i]) == id {
+		if it == nil && items[i].RunID == r.ID && answerID(items[i]) == id {
 			it = &items[i]
 		}
 	}

@@ -36,6 +36,10 @@ var ErrUnknownOption = errors.New("store: not one of the question's options")
 // ErrAnswerTooLong is an answer whose reply mail would not fit.
 var ErrAnswerTooLong = errors.New("store: answer too long")
 
+// ErrQuestionNoReader refuses an answer to a question of a run that
+// ended with no live parent it is attached to: nothing would read it.
+var ErrQuestionNoReader = errors.New("store: no session reads an answer to the question")
+
 // ErrQuestionsOff refuses to change a question while its workspace has
 // the questions setting off.
 var ErrQuestionsOff = errors.New("store: the workspace's questions setting is off")
@@ -108,6 +112,7 @@ type QuestionStore interface {
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
 	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*Question, error)
+	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*Question, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*Question, error)
 	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error)
 }
@@ -351,7 +356,7 @@ func workspaceQuestionsOn(ctx context.Context, tx *sql.Tx, ws domain.WorkspaceID
 
 // questionReply writes reply to run while it is live, else parentReply to
 // its live parent while run is that parent's attached subsession, as its
-// reports go, else nothing.
+// reports go, else refuses with ErrQuestionNoReader.
 func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
 	var live bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND `+liveRunStatus+`)`, run).Scan(&live); err != nil {
@@ -365,12 +370,12 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 		m.ToRun = run
 	} else {
 		if m = parentReply; m == nil {
-			return nil, nil
+			return nil, ErrQuestionNoReader
 		}
 		err := tx.QueryRowContext(ctx, `SELECT parent_run_id FROM run_children WHERE run_id = ? AND detached = 0
 			AND parent_run_id IN (SELECT id FROM visible_runs WHERE `+liveRunStatus+`)`, run).Scan(&m.ToRun)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+			return nil, ErrQuestionNoReader
 		}
 		if err != nil {
 			return nil, err
@@ -525,6 +530,26 @@ func (d *DB) OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, me
 	out, err := scanQuestions(rows)
 	if err != nil {
 		return nil, fmt.Errorf("store: open questions of %s: %w", member, err)
+	}
+	return out, nil
+}
+
+// DefaultedQuestionsOwnedBy lists the questions of member's sessions in
+// workspace ws that took their default after since, live or ended, in the
+// order they did, from idx_questions_defaulted.
+func (d *DB) DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*Question, error) {
+	after, err := encodeTime(since)
+	if err != nil {
+		return nil, fmt.Errorf("store: defaulted questions of %s: %w", member, err)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+questionCols+` FROM questions
+		WHERE workspace_id = ? AND owner_member_id = ? AND state = 'defaulted' AND closed_at > ? ORDER BY closed_at, id`, ws, member, after)
+	if err != nil {
+		return nil, fmt.Errorf("store: defaulted questions of %s: %w", member, err)
+	}
+	out, err := scanQuestions(rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: defaulted questions of %s: %w", member, err)
 	}
 	return out, nil
 }

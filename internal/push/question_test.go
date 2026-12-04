@@ -2,14 +2,36 @@ package push
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+type fakeControl struct {
+	mu      sync.Mutex
+	holders map[string]domain.MemberID
+}
+
+func (f *fakeControl) Status(run string) (control.Snapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	holder, ok := f.holders[run]
+	return control.Snapshot{MemberID: holder}, ok
+}
+
+// take gives member control of run, as a dashboard tab taking it does.
+func (h *harness) take(run *domain.Run, member *domain.Member) {
+	h.holders.mu.Lock()
+	h.holders.holders = map[string]domain.MemberID{string(run.ID): member.ID}
+	h.holders.mu.Unlock()
+	h.publish(run, events.RunControllerPayload{MemberID: member.ID})
+}
 
 func (h *harness) ask(run *domain.Run, key, urgency string) *store.Question {
 	h.t.Helper()
@@ -76,4 +98,67 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	if n := len(h.digestItems(h.ada)); n != 2 {
 		t.Fatalf("digest holds %d items with questions off, want the 2 queued before", n)
 	}
+}
+
+// A question never stands in for the run's own status: a run that waits
+// on input pushes that, fyi question or not. Of a run's questions the most
+// urgent pushes, so an fyi asked first does not hide a blocking one, and
+// a tap opens Needs you at that question.
+func TestQuestionPushKeepsTheStatusAndPicksTheMostUrgent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	waiting := h.run(h.ada, "Pick a region", domain.LaunchACP)
+	h.status(waiting, domain.RunNeedsAttention, domain.ActivityNeedsYou, "needs input: which region?")
+	phone.expect(t, notification{Title: "Pick a region", Body: "which region?", Run: string(waiting.ID)})
+	h.ask(waiting, "k-fyi", protocol.QuestionUrgencyFYI)
+	phone.expectNone(t, testQuiet)
+	if n := len(h.digestItems(h.ada)); n != 0 {
+		t.Fatalf("digest holds %d items, want the status push to stand alone", n)
+	}
+
+	// Apart, so the burst of two runs' needs does not coalesce.
+	h = newHarness(t)
+	phone = h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Ship it", domain.LaunchACP)
+	h.ask(run, "k1", protocol.QuestionUrgencyFYI)
+	h.eventuallyQueued(h.ada, 1)
+	blocking := h.ask(run, "k2", protocol.QuestionUrgencyBlocking)
+	phone.expect(t, notification{Title: "Ship it", Body: "Asks you: " + blocking.Text, Run: string(run.ID)})
+	if got := phone.url.Load(); got != QuestionLink(blocking.ID) {
+		t.Fatalf("notification opens %v, want %s", got, QuestionLink(blocking.ID))
+	}
+}
+
+// A question waits on whoever may answer it: the member in control of the
+// run while one is, else its owner, and only with Steer on it.
+func TestQuestionPushGoesToItsRecipient(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	adas, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Ship it", domain.LaunchACP)
+	h.take(run, h.bob)
+	q := h.ask(run, "k1", protocol.QuestionUrgencyBlocking)
+	bobs.expect(t, notification{Title: "Ship it", Body: "Asks you: " + q.Text, Run: string(run.ID)})
+	adas.expectNone(t, testQuiet)
+
+	viewer := &domain.Member{DisplayName: "Vic", TailnetLogin: "vic@example.com", Color: "#e6194b", Role: domain.RoleViewer}
+	if err := h.db.CreateMember(h.ctx, viewer); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, viewer.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	vics := h.subscribe(viewer)
+	h.ask(h.run(viewer, "Read only", domain.LaunchACP), "k2", protocol.QuestionUrgencyBlocking)
+	vics.expectNone(t, testQuiet)
 }

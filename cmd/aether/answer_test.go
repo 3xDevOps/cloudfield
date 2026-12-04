@@ -382,3 +382,34 @@ func TestAnswerAnswersASessionsQuestion(t *testing.T) {
 		t.Fatalf("refused answer = %v, want the server's words", err)
 	}
 }
+
+// A copied answer command still sends a late answer once the question took
+// its default while the session is live; one of an ended session is not
+// pending, and nothing is sent.
+func TestAnswerSendsALateAnswerToADefaultedQuestion(t *testing.T) {
+	defaulted := func(ended bool) protocol.AttentionItem {
+		return protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "r1", WorkspaceID: "ws1", Reason: "Went ahead on its default: Wait",
+			Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Default: "wait", Ended: ended,
+				Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge now"}}, State: protocol.QuestionDefaulted}}
+	}
+	list := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{}, Defaulted: []protocol.AttentionItem{defaulted(false)}}}
+	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnsweredLate}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
+		protocol.MethodAttentionList:  list,
+		protocol.MethodQuestionAnswer: respond,
+	})
+	var out bytes.Buffer
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "session r1 question q-1: answered late merge (Merge now)\n"; got != want {
+		t.Fatalf("late answer printed %q, want %q", got, want)
+	}
+	list.mu.Lock()
+	list.result = protocol.AttentionListResult{Items: []protocol.AttentionItem{}, Defaulted: []protocol.AttentionItem{defaulted(true)}}
+	list.mu.Unlock()
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err == nil || !strings.Contains(err.Error(), "has nothing pending for you with id q-1") {
+		t.Fatalf("answer to an ended session's default = %v, want nothing pending", err)
+	}
+}

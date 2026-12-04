@@ -29,7 +29,9 @@ type QuestionService interface {
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error)
 	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*store.Question, error)
+	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*store.Question, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
+	QuestionSettled(ctx context.Context, q *store.Question)
 }
 
 func (s *Server) questionService() (QuestionService, *protocol.Error) {
@@ -121,10 +123,12 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		var undo bool
 		if perr, undo = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
 			if !undo {
+				svc.QuestionSettled(ctx, answered)
 				return nil, perr
 			}
 			switch state, err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); {
 			case err != nil:
+				svc.QuestionSettled(ctx, answered)
 				perr.Message += fmt.Sprintf("; question %s stays answered: %v", q.ID, err)
 			case state == protocol.QuestionOpen:
 				perr.Message += fmt.Sprintf("; question %s is open again", q.ID)
@@ -133,6 +137,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 			}
 			return nil, perr
 		}
+		svc.QuestionSettled(ctx, answered)
 	}
 	return protocol.QuestionAnswerResult{State: answered.State}, nil
 }
@@ -224,6 +229,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	case errors.Is(err, store.ErrQuestionRunLive):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: session %s is live, so question %s may still be answered; answer it instead", method, q.RunID, q.ID)}
+	case errors.Is(err, store.ErrQuestionNoReader):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
 	case errors.Is(err, store.ErrQuestionClosed) && after != nil:
 		return s.questionClosed(ctx, after)
 	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):

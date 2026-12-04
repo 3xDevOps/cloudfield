@@ -254,6 +254,12 @@ func (s *Service) OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceI
 	return s.cfg.Questions.OpenQuestionsOwnedBy(ctx, ws, member)
 }
 
+// DefaultedQuestionsOwnedBy lists the questions of member's sessions in
+// workspace ws that took their default after since.
+func (s *Service) DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*store.Question, error) {
+	return s.cfg.Questions.DefaultedQuestionsOwnedBy(ctx, ws, member, since)
+}
+
 // RunQuestions lists the open questions of runs and those that took their
 // default at or after defaultedSince.
 func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error) {
@@ -328,11 +334,22 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if err != nil {
 		return q, err
 	}
-	s.questionChanged(ctx, q)
+	// A needs-input answer is told once its delivery settles
+	// (QuestionSettled), so the card that sent it is still shown to say
+	// how delivery went.
+	if q.Source != store.QuestionFromNeedsInput {
+		s.questionChanged(ctx, q)
+	}
 	if wrote != nil {
 		s.wakeInbox(wrote.ToRun)
 	}
 	return q, nil
+}
+
+// QuestionSettled tells Needs you and pushes that the delivery of q's
+// answer as its run's next prompt settled, delivered or uncertain.
+func (s *Service) QuestionSettled(ctx context.Context, q *store.Question) {
+	s.questionChanged(ctx, q)
 }
 
 // questionMail is the reply an answer writes: the cleaned head, then the

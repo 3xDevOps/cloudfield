@@ -77,6 +77,12 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	defaultedSince := time.Now().Add(-protocol.AttentionDefaultedFor)
+	if p.DefaultedSince != "" {
+		if defaultedSince, err = time.Parse(time.RFC3339Nano, p.DefaultedSince); err != nil {
+			return nil, invalidParams("defaulted_since: " + err.Error())
+		}
+	}
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	for _, ws := range workspaces {
@@ -88,7 +94,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		if err != nil {
 			return nil, rpcError(err)
 		}
-		asks, err := s.workspaceAsks(ctx, ws, member, runs)
+		asks, err := s.workspaceAsks(ctx, ws, actor, runs, defaultedSince)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -112,8 +118,8 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		if asks != nil {
 			for _, run := range asks.ended {
 				if run.ArchivedAt == nil && reachesRun(actor, run) {
-					open, _ := asks.of(run)
-					items = append(items, open...)
+					open, late := asks.of(run)
+					items, defaulted = append(items, open...), append(defaulted, late...)
 				}
 			}
 		}

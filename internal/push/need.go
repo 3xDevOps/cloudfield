@@ -3,10 +3,12 @@ package push
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -53,6 +55,8 @@ type need struct {
 	// digest sends it in the member's digest even when their level pushes
 	// a need at once.
 	digest bool
+	// url is the dashboard path a click opens, empty for the run.
+	url string
 }
 
 // loopingDefaults is how many of a run's questions may take their default
@@ -60,8 +64,12 @@ type need struct {
 // keeps asking while nobody answers cannot keep waking a phone.
 const loopingDefaults = 2
 
-// questionNeed is the need of run's oldest open question for its owner,
-// while its workspace has the questions setting on. A needs-input
+var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.QuestionUrgencySoon: 1, protocol.QuestionUrgencyFYI: 2}
+
+// questionNeed is the need of run's most urgent open question, the oldest
+// of those, for its recipient as question.answer admits them: the member
+// in control of run while one is, else its owner, with Steer on it. It
+// holds while run's workspace has the questions setting on. A needs-input
 // report's question is the run's status need already. An fyi question
 // goes to the digest, and so does any question of a run whose questions
 // took their default loopingDefaults times in the last hour.
@@ -83,16 +91,36 @@ func (s *Service) questionNeed(ctx context.Context, run *domain.Run) (*need, err
 		switch {
 		case q.State == protocol.QuestionDefaulted:
 			defaulted++
-		case first == nil && q.Source != store.QuestionFromNeedsInput:
+		case q.Source != store.QuestionFromNeedsInput && (first == nil || questionRank[q.Urgency] < questionRank[first.Urgency]):
 			first = q
 		}
 	}
 	if first == nil {
 		return nil, nil
 	}
+	recipient := run.MemberID
+	if s.control != nil {
+		if holder, held := s.control.Status(string(run.ID)); held {
+			recipient = holder.MemberID
+		}
+	}
+	m, err := s.store.GetMember(ctx, recipient)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	target := permissions.Target{Workspace: run.WorkspaceID, Extra: run.ExtraWorkspaces(), Owner: run.MemberID, Protected: run.Protected, SteerOthers: ws.SteerOthers}
+	if permissions.Check(permissions.Steer, permissions.ActorOf(m), target) != nil {
+		return nil, nil
+	}
 	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
-		digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults}, nil
+		member: recipient, url: QuestionLink(first.ID), digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults}, nil
 }
+
+// QuestionLink is the dashboard path that opens Needs you at question id.
+func QuestionLink(id string) string { return "/?page=needs-you&id=" + url.QueryEscape(id) }
 
 // needOf is the owner's rows of the dashboard's Needs you table
 // (web/src/lib/needs-you.ts), in its order, from what the server knows about

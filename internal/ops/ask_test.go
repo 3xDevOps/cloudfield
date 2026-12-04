@@ -66,3 +66,27 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 		}
 	}
 }
+
+// A session with a permission request and a newer question keeps the
+// permission as what it needs, in aether_get_session and
+// aether_list_sessions alike; its questions come apart, by question id.
+func TestSessionKeepsItsPriorityNeedBesideItsQuestions(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindPermission, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Permission requested", Since: "2026-12-04T10:00:00Z",
+			Request: &protocol.AttentionRequest{ID: "req-1", Kind: "permission", Title: "Run npm test", Options: []protocol.AttentionOption{{ID: "allow", Label: "Allow"}}}},
+		{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you", Since: "2026-12-04T11:00:00Z",
+			Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}},
+	}})
+	cs := connectorSession(t, f)
+	_, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	needs, _ := out["needs_you"].(map[string]any)
+	questions, _ := out["questions"].([]any)
+	if needs == nil || needs["answer_id"] != "req-1" || len(questions) != 1 || questions[0].(map[string]any)["answer_id"] != "q-1" {
+		t.Fatalf("aether_get_session needs_you %v, questions %v; want the permission and the question apart", needs, questions)
+	}
+	_, out = run(t, cs, "aether_list_sessions", map[string]any{})
+	if row := out["runs"].([]any)[0].(map[string]any); row["needs_you"] != attentionLabel(protocol.AttentionKindPermission) {
+		t.Fatalf("aether_list_sessions needs_you = %v, want the permission's label", row["needs_you"])
+	}
+}

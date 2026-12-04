@@ -113,18 +113,34 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 		t.Fatalf("teammate's answer = %v, want the owner's refusal", perr)
 	}
 
-	// Bob takes control: the question is his, and the owner still sees it.
+	// Bob takes control: the session's questions are his alone, and the
+	// owner lists only the session nobody controls.
 	if _, _, err := e.srv.cfg.Control.Acquire(string(permission.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
 	if controlled, _ := asksOf(attentionResult(t, e, bob.ID).Items); len(controlled) != 2 {
 		t.Fatalf("controller lists %v, want the two questions of the session he controls", controlled)
 	}
+	if held, _ := asksOf(attentionResult(t, e, e.member.ID).Items); len(held) != 1 || held[q.ID].Question == nil {
+		t.Fatalf("while Bob controls the session the owner lists %v, want only the needs-input question of the other", held)
+	}
 	if state, perr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
 		t.Fatalf("controller's answer = %q, %v", state, perr)
 	}
-	if after, _ := asksOf(attentionResult(t, e, e.member.ID).Items); len(after) != 2 {
-		t.Fatalf("after the answer the owner lists %v, want the two still open", after)
+	if after, _ := asksOf(attentionResult(t, e, bob.ID).Items); len(after) != 1 || after[reported.ID].Question == nil {
+		t.Fatalf("after the answer the controller lists %v, want the report's question", after)
+	}
+
+	// Answered in the session itself, the needs-input report's question
+	// no longer waits, so it is not listed though nothing closed it.
+	if _, err := e.store.UpdateRunStatus(ctx, needs.ID, domain.RunRunning, "", domain.ActivityWorking, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if working, rows := asksOf(attentionResult(t, e, e.member.ID).Items); working[q.ID].Question != nil || len(rows[string(needs.ID)]) != 0 {
+		t.Fatalf("working session lists %v and rows %v, want neither its needs-input question nor a row", working, rows[string(needs.ID)])
+	}
+	if _, err := e.store.UpdateRunStatus(ctx, needs.ID, domain.RunNeedsAttention, "needs input: which database?", domain.ActivityNeedsYou, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false); err != nil {
@@ -163,14 +179,40 @@ func TestAttentionListsDefaultedAndEndedQuestions(t *testing.T) {
 	}
 
 	open := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{})
+	// One default taken two days ago, one just now; the session then ends.
+	old := askOwner(t, svc, e.run.ID, "k3", protocol.CoordQuestionChoice{})
+	recent := askOwner(t, svc, e.run.ID, "k4", protocol.CoordQuestionChoice{})
+	for id, at := range map[string]time.Time{old: time.Now().Add(-48 * time.Hour), recent: time.Now()} {
+		if _, _, err := e.db.CloseQuestion(ctx, store.QuestionClose{ID: id, To: protocol.QuestionDefaulted, Answer: "wait", At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := e.store.UpdateRunStatus(ctx, e.run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	asks, _ := asksOf(attentionResult(t, e, e.member.ID).Items)
+	list = attentionResult(t, e, e.member.ID)
+	asks, _ := asksOf(list.Items)
 	if q := asks[open].Question; q == nil || !q.Ended || q.ToParent || asks[open].Reason != "Asked you before it ended" {
 		t.Fatalf("ended session's question = %+v", asks[open])
 	}
-	raw, _ := json.Marshal(protocol.QuestionDismissParams{QuestionID: open})
+	if len(list.Defaulted) != 1 || list.Defaulted[0].Question.ID != recent || !list.Defaulted[0].Question.Ended {
+		t.Fatalf("defaulted of an ended session = %+v, want the last day's, marked ended", list.Defaulted)
+	}
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList,
+		protocol.AttentionListParams{DefaultedSince: time.Now().Add(-72 * time.Hour).Format(time.RFC3339Nano)})
+	var since protocol.AttentionListResult
+	if perr != nil || json.Unmarshal(raw, &since) != nil || len(since.Defaulted) != 2 {
+		t.Fatalf("defaulted since three days ago = %+v, %v; want both", since.Defaulted, perr)
+	}
+	// Nothing reads an answer to an ended top-level session's question.
+	if _, perr = answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: open, OptionID: "merge"}); perr == nil ||
+		perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "launch a follow-up session with your answer, or dismiss the question") {
+		t.Fatalf("answer to an ended session's question = %v, want the refusal naming a follow-up or dismiss", perr)
+	}
+	if q, err := e.db.QuestionByID(ctx, open); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("refused answer left %+v, %v; want it open", q, err)
+	}
+	raw, _ = json.Marshal(protocol.QuestionDismissParams{QuestionID: open})
 	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodQuestionDismiss, raw); perr != nil {
 		t.Fatalf("dismiss: %v", perr)
 	}
@@ -199,5 +241,37 @@ func TestHandedOverQuestionIsTheNewOwners(t *testing.T) {
 	}
 	if state, perr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
 		t.Fatalf("new owner's answer = %q, %v", state, perr)
+	}
+}
+
+// A viewer who owns a session cannot steer it, so its questions are not
+// theirs to answer, and they are not listed to them.
+func TestViewerListsNoQuestionsOfTheirSession(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	_, carol := addMember(t, e, "Carol", domain.RoleViewer, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: carol.ID, Task: "read only", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	asked := askOwner(t, svc, run.ID, "k1", protocol.CoordQuestionChoice{})
+	if asks, _ := asksOf(attentionResult(t, e, carol.ID).Items); len(asks) != 0 {
+		t.Fatalf("viewer lists %v, want none", asks)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(carol.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr == nil {
+		t.Fatal("viewer's answer was taken")
+	}
+}
+
+// An answer to an ended attached subsession's question reaches its live
+// parent only as mail: a needs-input question's answer is the session's
+// next prompt, which nothing reads once it ended.
+func TestOnlyMailedAnswersReachAnEndedSubsessionsParent(t *testing.T) {
+	parent := &domain.Run{ID: "run-parent", Status: domain.RunRunning}
+	child := &domain.Run{ID: "run-child", ParentRunID: parent.ID, Status: domain.RunCompleted}
+	a := &workspaceAsks{listed: map[domain.RunID]*domain.Run{parent.ID: parent, child.ID: child}}
+	for source, want := range map[string]bool{store.QuestionFromAsk: true, store.QuestionFromReport: true, store.QuestionFromNeedsInput: false} {
+		if got := a.toParent(child, &store.Question{Source: source}); got != want {
+			t.Errorf("%s question: to parent = %t, want %t", source, got, want)
+		}
 	}
 }

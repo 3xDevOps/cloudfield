@@ -1,58 +1,67 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// workspaceAsks are the questions one member answers in one workspace, by
-// the session that asked them, and the sessions that ended with one open.
+// workspaceAsks are the questions one member answers in one workspace, and
+// those of their sessions that took their default, by the session that
+// asked them, and the sessions not listed as current that asked them.
 type workspaceAsks struct {
 	byRun map[domain.RunID][]*store.Question
 	ended []*domain.Run
 	// listed are the sessions the list reads, for a parent's state.
 	listed map[domain.RunID]*domain.Run
+	// answers are the sessions whose questions are the member's to answer.
+	answers map[domain.RunID]bool
 }
 
 // workspaceAsks reads, with the questions setting on, the questions
-// member answers in ws: in one query on idx_questions_open the open ones
-// of the sessions member owns, and in one query by session the open ones
-// of the listed sessions member controls and does not own, and those
-// that took their default in the last AttentionDefaultedFor in the live
-// sessions member owns or controls. The sessions that ended with an open
-// question are read in one more query. Nothing is read per row.
-func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, member domain.MemberID, runs []*domain.Run) (*workspaceAsks, error) {
+// member answers in ws, and the defaults their sessions took after since:
+// in one query on idx_questions_open the open ones of the sessions member
+// owns, in one query by session the open ones of the live sessions member
+// controls and does not own, and in one query on idx_questions_defaulted
+// the defaulted ones of the sessions member owns. The sessions not listed
+// are read in one more query. Nothing is read per row.
+func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor permissions.Actor, runs []*domain.Run, since time.Time) (*workspaceAsks, error) {
 	svc := s.cfg.Services.Questions
 	if !ws.Questions || svc == nil {
 		return nil, nil
 	}
+	member := actor.ID
 	owned, err := svc.OpenQuestionsOwnedBy(ctx, ws.ID, member)
 	if err != nil {
 		return nil, err
 	}
-	a := &workspaceAsks{byRun: map[domain.RunID][]*store.Question{}, listed: map[domain.RunID]*domain.Run{}}
-	var answers []domain.RunID
+	defaulted, err := svc.DefaultedQuestionsOwnedBy(ctx, ws.ID, member, since)
+	if err != nil {
+		return nil, err
+	}
+	a := &workspaceAsks{byRun: map[domain.RunID][]*store.Question{}, listed: map[domain.RunID]*domain.Run{}, answers: map[domain.RunID]bool{}}
+	var controlled []domain.RunID
 	for _, run := range runs {
 		a.listed[run.ID] = run
-		controller := s.controllerOf(run.ID)
-		if !run.Status.Terminal() && (run.MemberID == member || controller == member) {
-			answers = append(answers, run.ID)
+		if a.answers[run.ID] = s.answersFor(actor, ws, run); a.answers[run.ID] && run.MemberID != member && !run.Status.Terminal() {
+			controlled = append(controlled, run.ID)
 		}
 	}
-	more, err := svc.RunQuestions(ctx, answers, time.Now().Add(-protocol.AttentionDefaultedFor))
+	more, err := svc.RunQuestions(ctx, controlled, time.Now())
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
 	var missing []domain.RunID
-	for _, q := range slices.Concat(owned, more) {
+	for _, q := range slices.Concat(owned, more, defaulted) {
 		if seen[q.ID] {
 			continue
 		}
@@ -67,8 +76,19 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, member
 			return nil, err
 		}
 		slices.SortFunc(a.ended, func(x, y *domain.Run) int { return strings.Compare(string(x.ID), string(y.ID)) })
+		for _, run := range a.ended {
+			a.answers[run.ID] = s.answersFor(actor, ws, run)
+		}
 	}
 	return a, nil
+}
+
+// answersFor reports whether actor is run's question recipient as
+// question.answer admits it (admitRecipient): the member in control of run
+// while one is, else its owner, with Steer on it.
+func (s *Server) answersFor(actor permissions.Actor, ws *domain.Workspace, run *domain.Run) bool {
+	return cmp.Or(s.controllerOf(run.ID), run.MemberID) == actor.ID &&
+		permissions.Check(permissions.Steer, actor, runTargetOf(run, ws)) == nil
 }
 
 func (s *Server) controllerOf(run domain.RunID) domain.MemberID {
@@ -82,30 +102,34 @@ func (s *Server) controllerOf(run domain.RunID) domain.MemberID {
 	return holder.MemberID
 }
 
-// of are run's ask items for the viewer: its open questions, then in
-// defaulted those that took their default while it is live. The owner
-// sees them while another member controls the run, as a permission
-// request, and the dashboard says the question is theirs.
+// of are run's ask items for the viewer: the open questions they answer,
+// a needs-input one only while run waits on it, and in defaulted those
+// that took their default, live or ended.
 func (a *workspaceAsks) of(run *domain.Run) (open, defaulted []protocol.AttentionItem) {
 	if a == nil {
 		return nil, nil
 	}
 	for _, q := range a.byRun[run.ID] {
-		item := askItem(run, q, a.toParent(run))
 		switch {
-		case q.State == protocol.QuestionOpen:
-			open = append(open, item)
-		case !run.Status.Terminal():
-			defaulted = append(defaulted, item)
+		case q.State == protocol.QuestionDefaulted:
+			defaulted = append(defaulted, askItem(run, q, false))
+		case !a.answers[run.ID]:
+		case q.Source == store.QuestionFromNeedsInput && !waitsOnInput(run):
+		default:
+			open = append(open, askItem(run, q, a.toParent(run, q)))
 		}
 	}
 	return open, defaulted
 }
 
-// replacesNeedsInput reports whether run's needs-input row is one of its
-// open needs-input questions, which is listed instead.
+func waitsOnInput(run *domain.Run) bool {
+	return !run.Status.Terminal() && strings.HasPrefix(run.Reason, needsInputPrefix)
+}
+
+// replacesNeedsInput reports whether run's needs-input row is, for the
+// viewer, one of its open needs-input questions, which is listed instead.
 func (a *workspaceAsks) replacesNeedsInput(run *domain.Run) bool {
-	if a == nil || !strings.HasPrefix(run.Reason, needsInputPrefix) {
+	if a == nil || !a.answers[run.ID] || !waitsOnInput(run) {
 		return false
 	}
 	return slices.ContainsFunc(a.byRun[run.ID], func(q *store.Question) bool {
@@ -113,10 +137,11 @@ func (a *workspaceAsks) replacesNeedsInput(run *domain.Run) bool {
 	})
 }
 
-// toParent reports whether an answer to an ended run's question reaches
-// its parent: the run is an attached subsession and its parent is live.
-func (a *workspaceAsks) toParent(run *domain.Run) bool {
-	if !run.Status.Terminal() || !run.OutcomeHeld() {
+// toParent reports whether an answer to q of an ended run reaches its
+// parent: q's answer is mail (not a needs-input prompt), the run is an
+// attached subsession and its parent is live.
+func (a *workspaceAsks) toParent(run *domain.Run, q *store.Question) bool {
+	if q.Source == store.QuestionFromNeedsInput || !run.Status.Terminal() || !run.OutcomeHeld() {
 		return false
 	}
 	parent, ok := a.listed[run.ParentRunID]
