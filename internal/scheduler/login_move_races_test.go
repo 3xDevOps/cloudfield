@@ -884,7 +884,6 @@ func TestARevokeRecheckThatKeepsTheSessionSendsItsContinuation(t *testing.T) {
 			var usage fallback.QuotaReader = claudeUsage{e.owner.ID: 10}
 			if mode == domain.LaunchHeadless {
 				writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
-				endsBackgroundRuns(e.testEnv)
 				usage = codexUsage{}
 			}
 			var once sync.Once

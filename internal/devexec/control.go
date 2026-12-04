@@ -64,6 +64,9 @@ func stateDir(key string) string {
 	return filepath.Join("/tmp", ".aether-devexec-"+hex.EncodeToString(sum[:20]))
 }
 
+// ControlSocket is where key's supervisor takes control requests.
+func ControlSocket(key string) string { return filepath.Join(stateDir(key), "control.sock") }
+
 func readState(key string) (State, error) {
 	var state State
 	f, err := os.Open(filepath.Join(stateDir(key), "state.json"))
@@ -100,9 +103,9 @@ func Control(ctx context.Context, key string, request Request) (State, error) {
 		if state, ok, err := finalState(key, request); ok {
 			return state, err
 		}
-		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(stateDir(key), "control.sock"))
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", ControlSocket(key))
 		if err == nil {
-			state, exchangeErr := exchange(ctx, conn, key, request)
+			state, exchangeErr := Exchange(ctx, conn, key, request)
 			_ = conn.Close()
 			if exchangeErr != nil {
 				return orFinal(key, request, exchangeErr)
@@ -150,14 +153,9 @@ func orFinal(key string, request Request, err error) (State, error) {
 	return State{}, err
 }
 
-// exchange sends request on conn and reads the supervisor's reply.
-func exchange(ctx context.Context, conn net.Conn, key string, request Request) (State, error) {
-	deadline, _ := ctx.Deadline()
-	if err := conn.SetDeadline(deadline); err != nil {
-		return State{}, err
-	}
-	// A deadline alone does not unblock an already connected socket when
-	// its parent context is cancelled before that deadline.
+// Exchange sends request on conn, a connection to ControlSocket, and reads
+// the supervisor's reply. The end of ctx closes conn.
+func Exchange(ctx context.Context, conn io.ReadWriteCloser, key string, request Request) (State, error) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if err := json.NewEncoder(conn).Encode(request); err != nil {

@@ -35,6 +35,7 @@ func TestVMForRoutesEachKindToItsOwnVM(t *testing.T) {
 		"assistant:m1":             "assistant-m1",
 		"assistant-install:m1":     "assistant-install-m1",
 		"harness-update-m1-claude": "harness-update-m1-claude",
+		"login-signin-lgn-a":       "login-signin-lgn-a",
 		"run-a":                    "",
 		"aether-agent-update-x":    "",
 	} {
@@ -42,7 +43,7 @@ func TestVMForRoutesEachKindToItsOwnVM(t *testing.T) {
 		if ok != (want != "") || name != want && ok {
 			t.Errorf("vmFor(%q) = %q, %v", key, name, ok)
 		}
-		if (opts.Lifetime > 0) != strings.HasPrefix(key, "harness-update-") {
+		if (opts.Lifetime > 0) != (strings.HasPrefix(key, "harness-update-") || strings.HasPrefix(key, "login-signin-")) {
 			t.Errorf("vmFor(%q) has a lifetime of %s", key, opts.Lifetime)
 		}
 	}

@@ -180,7 +180,7 @@ func TestRebootRecoveryResumesSupervision(t *testing.T) {
 	if p := ev.Payload.(events.RunStatusPayload); p.Reason != "agent exited; results committed" {
 		t.Fatalf("reason = %q", p.Reason)
 	}
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: survive the reboot" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: survive the reboot" {
 		t.Fatalf("commits = %v", got)
 	}
 }
@@ -257,7 +257,7 @@ func TestRecoveryRetriesPendingSnapshotWithSameAttachment(t *testing.T) {
 		t.Fatalf("reason = %q", p.Reason)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: pending recovery snapshot" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: pending recovery snapshot" {
 		t.Fatalf("commits = %v", got)
 	}
 }
@@ -1035,7 +1035,7 @@ func TestCrashExitBeforeMarker(t *testing.T) {
 		t.Fatalf("reason = %q", p.Reason)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: crash before marker" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: crash before marker" {
 		t.Fatalf("commits = %v", got)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
@@ -1086,7 +1086,7 @@ func TestCrashExitAfterMarkerBeforeStatus(t *testing.T) {
 		t.Fatalf("reason = %q", p.Reason)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: crash after marker" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: crash after marker" {
 		t.Fatalf("commits = %v", got)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })

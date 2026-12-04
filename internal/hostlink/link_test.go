@@ -58,6 +58,8 @@ type fakePrimary struct {
 	controls chan *ssh.ServerConn
 	downs    chan hostpb.HostClient
 	streams  chan ssh.NewChannel
+	// bulks gets each bulk connection the same way.
+	bulks chan *ssh.ServerConn
 }
 
 func give[T any](c chan T, v T) {
@@ -124,6 +126,8 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			hostpb.RegisterPrimaryServer(g, p)
 			go func() { _ = g.Serve(chanconn.Listen(conn)) }()
 			give(p.controls, sconn)
+		case hostproto.ChannelBulk:
+			give(p.bulks, sconn)
 		case hostproto.ChannelDown:
 			gc, err := chanconn.Client(conn)
 			if err != nil {

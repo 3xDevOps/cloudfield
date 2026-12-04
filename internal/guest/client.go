@@ -44,6 +44,8 @@ var (
 	// ErrNotFound reports a process the helper has no record of: it is not
 	// running.
 	ErrNotFound = errors.New("guest: no such process")
+	// ErrNoSocket reports a Unix socket in the VM that nobody listens on.
+	ErrNoSocket = errors.New("guest: nobody listens on the socket")
 )
 
 // SetupError reports a setup script that exited nonzero; the main process
@@ -321,6 +323,25 @@ func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) 
 		return nil, fmt.Errorf("guest: spawn %s: %w", spec.ID, err)
 	}
 	return c.Process(spec.ID), nil
+}
+
+// Connect connects the helper to the Unix socket path in the VM, without
+// starting a process there, and returns the connection as the process id
+// names: its output is what the socket sends, closing its input closes the
+// connection's write side, and it exits once the socket's peer closed it.
+// ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
+// a helper from before the call: a VM keeps the helper it booted with.
+func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
+	_, err := c.api.Connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	switch status.Code(err) {
+	case codes.OK:
+		return c.Process(id), nil
+	case codes.Unimplemented:
+		return nil, fmt.Errorf("guest: connect to %s: the VM's helper predates it: %w", path, errors.ErrUnsupported)
+	case codes.NotFound:
+		return nil, fmt.Errorf("%w: %s", ErrNoSocket, truncate(status.Convert(err).Message()))
+	}
+	return nil, fmt.Errorf("guest: connect to %s: %w", path, err)
 }
 
 // Process returns a handle on the process named id, such as one a previous

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -182,6 +183,40 @@ func TestManagedExecOutlastsStartsTheGuestGaveUpOn(t *testing.T) {
 	slow(0)
 	if st, stErr := m.Status(t.Context()); stErr != nil || !st.Running {
 		t.Fatalf("the execution after the slow guest = %+v, %v, want it still running", st, stErr)
+	}
+}
+
+// TestManagedExecAsksItsSupervisorWithoutAControlProcess starts, recovers and
+// stops an execution in a VM whose helper connects to sockets: only the
+// final record, a file the ended supervisor left, takes a control process.
+func TestManagedExecAsksItsSupervisorWithoutAControlProcess(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.sockets = true
+	controls := func() (n int) {
+		for _, spec := range g.spawned() {
+			if len(spec.Argv) > 2 && spec.Argv[1] == devexec.Command && spec.Argv[2] == "control" {
+				n++
+			}
+		}
+		return n
+	}
+	m, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.engine.recoverExec(t.Context(), "run-a", m.Identity()); err != nil {
+		t.Fatal(err)
+	}
+	if n := controls(); n != 0 {
+		t.Fatalf("a start and a recovery ran %d control processes, want none", n)
+	}
+	if st, stopErr := m.Stop(t.Context(), time.Second); stopErr != nil || st.Code != 143 {
+		t.Fatalf("stop = %+v, %v", st, stopErr)
+	}
+	if n := controls(); n != 1 {
+		t.Errorf("the stop ran %d control processes, want 1 for the final record", n)
 	}
 }
 
