@@ -995,7 +995,7 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
     }
     if (state) left.push(...removeOwnImages([state.member.id]))
     // A subpath mount leaves one named volume per base directory, bound to a path in this run's data dir. Only those go, and only
-    // once nothing else is left: a run kept on failure keeps its volumes.
+    // once nothing else is left: a run kept on failure keeps its volumes, though a failed removal can leave some gone; a rerun removes the rest.
     if (left.length === 0) {
       for (const volume of listNames(['volume', 'ls', '-q', '--filter', 'label=aether.managed=true'])) {
         const device = docker(['volume', 'inspect', '--format', '{{index .Options "device"}}', volume]).trim()

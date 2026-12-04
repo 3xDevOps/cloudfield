@@ -107,12 +107,15 @@ You do this once per agent, per person.
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
    the agent's own sign-in command (the **Sign in** column above, such as
    `claude auth login`) in a new tab of your environment terminal. The dialog
-   does not forward ports: when the sign-in link redirects to a `localhost`
-   callback (a loopback OAuth link), sign in in the Environment page's terminal
-   tab on a gateway that can forward, where clicking the link starts the
-   forward, or run `cloudfield forward terminal <callback-port>` on your
-   computer before you open the link the dialog copied. The alternative, from
-   your own computer:
+   does not forward ports. Its **Copy link** and **Open sign-in page** buttons
+   appear only for Claude Code's and Codex's own sign-in hosts. When the
+   sign-in link redirects to a `localhost` callback (a loopback OAuth link,
+   as opencode, pi and omp print), the dialog shows it only in its terminal:
+   run `cloudfield forward terminal <callback-port>` on your computer, then
+   copy the link the sign-in printed and open it on that computer. Or sign in
+   in a terminal tab of the Environment page on a gateway that can forward,
+   where clicking the link starts the forward. The alternative, from your own
+   computer:
 
    ```sh
    cloudfield agent login <name>
@@ -121,8 +124,8 @@ You do this once per agent, per person.
    On a terminal, this opens the environment's terminal with the agent's
    sign-in command typed (the **Sign in** column above); finish it there. The
    environment has no browser: open the URL the CLI prints in your own browser.
-   In the dashboard, clicking an OAuth URL with a loopback redirect starts the
-   callback forward for you. From the CLI, start it yourself in a second
+   In a dashboard terminal tab (not the sign-in dialog), clicking an OAuth URL
+   with a loopback redirect starts the callback forward for you. From the CLI, start it yourself in a second
    terminal on your computer before you finish the browser flow:
 
    ```sh
@@ -253,7 +256,7 @@ While the server knows a login is signed out:
 | --- | --- |
 | Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
 | **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
-| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band still offers **Sign in again** there |
+| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band offers **Sign in again** there only when the server has the terminal socket |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cloudfield agent login claude` |

@@ -345,11 +345,11 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
 - The signed-out band, which reports the default login's problems only: **Sign
   in again**.
-- A session that is still open and was refused by authentication, on a login
-  or account you own: **Sign in to `<name>` again** for your added login,
-  **Sign in again** for your default login. Someone who launched on a
-  teammate's login or account gets no button; the text tells its owner where to
-  sign in.
+- The Chat of an Enhanced session that has not ended and was refused by
+  authentication, when the refused login is yours (the session's account member,
+  else its launcher, is you): **Sign in to `<name>` again** for your added
+  login, **Sign in again** for your default login. Anyone else gets no button;
+  the text tells its owner where to sign in.
 
 The sign-in step shows the agent's terminal: the dialog types the agent's own
 sign-in command, such as `claude auth login`, into it. For a sign-in link on a
@@ -520,7 +520,7 @@ A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
 returns as the login's `problem`. **Sign in again**, on the login's row on the
 **Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
-dialog, or on a still-open session of yours on a login the agent refused, opens the same dialog as **Add login**
+dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
 without the **Name** step: **Start sign-in**, then the terminal. It runs
 `agent.login.add` with `replace` set to the login's id and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it

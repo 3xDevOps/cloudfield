@@ -41,7 +41,7 @@ The check sees only those signs, so passing it does not prove the daemon is your
 
 `launch` and `cleanup` also refuse when `DOCKER_HOST` or `DOCKER_CONTEXT` is set to anything else, or the current `docker context` is not `default`: the server, started with `env -i`, always uses `unix:///var/run/docker.sock`, and every `docker` call of the helper names that socket too, so the checks, the server and `cleanup` see one daemon.
 
-`cleanup` removes, after the run's containers and images, only the Docker volumes labelled `aether.managed=true` whose `device` option (the bind path) lies under the run directory; an added login's sign-in leaves one per base directory. It never prunes volumes globally, and a run it keeps because something could not be removed keeps its volumes too.
+`cleanup` removes, after the run's containers and images, only the Docker volumes labelled `aether.managed=true` whose `device` option (the bind path) lies under the run directory; an added login's sign-in leaves one per base directory. It never prunes volumes globally, and a run it keeps because something could not be removed keeps its volumes too, and a failed removal can leave some already gone, so cleanup removes what it can and a rerun removes the rest.
 
 ## Surfaces
 
