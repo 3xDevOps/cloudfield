@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 
@@ -48,9 +50,13 @@ func workspaceSettings(args []string) error {
 		return err
 	}
 	return withControl(func(c *protocol.Client) error {
-		var list protocol.WorkspaceListResult
-		if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, &list); err != nil {
+		var raw json.RawMessage
+		if err := c.Call(protocol.MethodWorkspaceList, struct{}{}, &raw); err != nil {
 			return err
+		}
+		var list protocol.WorkspaceListResult
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return fmt.Errorf("%s: %w", protocol.MethodWorkspaceList, err)
 		}
 		wsID, err := pickWorkspace(list.Workspaces, *workspace)
 		if err != nil {
@@ -60,25 +66,37 @@ func workspaceSettings(args []string) error {
 		if !ok {
 			return fmt.Errorf("workspace %q not found", wsID)
 		}
-		if change {
-			var res protocol.WorkspaceSettingsResult
-			if err := c.Call(protocol.MethodWorkspaceSettings, protocol.WorkspaceSettingsParams{
-				WorkspaceID: wsID,
-				SteerOthers: policy,
-			}, &res); err != nil {
+		var listed struct{ Workspaces []workspaceQuestions }
+		if questionsOn != nil {
+			if err := json.Unmarshal(raw, &listed); err != nil {
+				return fmt.Errorf("%s: %w", protocol.MethodWorkspaceList, err)
+			}
+			for _, w := range listed.Workspaces {
+				if w.ID == wsID && w.Questions == nil {
+					return errNoQuestionsSetting
+				}
+			}
+		}
+		if change || questionsOn != nil {
+			// steer_others always goes along: a server without the questions
+			// setting would take a missing one as "everyone".
+			params := protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: ws.SteerOthers, Questions: questionsOn}
+			if change {
+				params.SteerOthers = policy
+			}
+			if err := c.Call(protocol.MethodWorkspaceSettings, params, &raw); err != nil {
 				return err
 			}
-			ws = res.Workspace
-		}
-		if questionsOn != nil {
-			// No steer_others key, so the messaging policy stays as it is.
-			params := struct {
-				WorkspaceID string `json:"workspace_id"`
-				Questions   *bool  `json:"questions"`
-			}{wsID, questionsOn}
 			var res protocol.WorkspaceSettingsResult
-			if err := c.Call(protocol.MethodWorkspaceSettings, params, &res); err != nil {
-				return err
+			var settled struct{ Workspace workspaceQuestions }
+			if err := json.Unmarshal(raw, &res); err != nil {
+				return fmt.Errorf("%s: %w", protocol.MethodWorkspaceSettings, err)
+			}
+			if err := json.Unmarshal(raw, &settled); err != nil {
+				return fmt.Errorf("%s: %w", protocol.MethodWorkspaceSettings, err)
+			}
+			if questionsOn != nil && settled.Workspace.Questions == nil {
+				return errNoQuestionsSetting
 			}
 			ws = res.Workspace
 		}
@@ -92,6 +110,15 @@ func workspaceSettings(args []string) error {
 		return nil
 	})
 }
+
+// workspaceQuestions is a workspace's questions setting as the server sent
+// it: nil from a server older than the setting.
+type workspaceQuestions struct {
+	ID        string `json:"id"`
+	Questions *bool  `json:"questions"`
+}
+
+var errNoQuestionsSetting = errors.New("this server does not support the questions setting; update the server with cloudfield server update")
 
 func workspaceByID(list []protocol.Workspace, id string) (protocol.Workspace, bool) {
 	for _, ws := range list {

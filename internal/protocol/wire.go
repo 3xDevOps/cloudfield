@@ -235,7 +235,9 @@ type Workspace struct {
 	// OwnerMemberID is the admin who owns and administers the workspace.
 	OwnerMemberID string `json:"owner_member_id,omitempty"`
 	// Questions is whether its sessions may ask their owners questions.
-	Questions bool `json:"questions,omitempty"`
+	// Always sent: a client tells a server without the setting by its
+	// absence.
+	Questions bool `json:"questions"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -880,8 +882,8 @@ type RunSeenParams struct {
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
 // "admins_only". Questions, when set, turns the workspace's questions on
-// or off; a request that sets it and has no steer_others key leaves
-// steer_others as it is.
+// or off; a request that sets it and has no steer_others key, or repeats
+// its current value, changes only questions.
 type WorkspaceSettingsParams struct {
 	WorkspaceID string `json:"workspace_id"`
 	SteerOthers string `json:"steer_others"`
