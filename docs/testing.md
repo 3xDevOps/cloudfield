@@ -581,6 +581,14 @@ insufficient host memory headroom`, the session stays asleep, and once
 memory is back the server wakes it once without being asked. Memory stays
 short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 4 and 8 seconds apart, so only the periodic retry can land the wake.
+`TestIntegrationRealCodexEnhancedUsageLimit`
+(`internal/server/realagents_usagelimit_integration_test.go`) answers an
+Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
+the mock's `limit` step. The real adapter returns it from `session/prompt` as
+a `usageLimitExceeded` error, and the run must end needing you with the reason
+`Usage limit reached on Ada's account; no other account is shared to fall back
+on`. The suite has no second Codex login, so it does not show the session
+moving to one.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message

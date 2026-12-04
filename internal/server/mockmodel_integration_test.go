@@ -47,6 +47,9 @@ type step struct {
 	usage      int
 	background bool
 	hold       <-chan struct{}
+	// limit answers a Responses request with Codex's usage limit: a 429
+	// whose error type is usage_limit_reached.
+	limit bool
 }
 
 type modelRequest struct {
@@ -194,6 +197,7 @@ type reply struct {
 	text       string
 	compaction bool
 	usage      int
+	limit      bool
 }
 
 func (m *mockModel) messages(w http.ResponseWriter, body []byte) {
@@ -289,6 +293,12 @@ func (m *mockModel) responses(w http.ResponseWriter, body []byte) {
 		tools[i] = tool.Name
 	}
 	rep := m.reply(tools, m.record(body, last, tools), string(last), codexCompactTrigger, segments)
+	if rep.limit {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_at":4102444800}}`)
+		return
+	}
 	var item map[string]any
 	var events []map[string]any
 	switch {
@@ -399,6 +409,9 @@ func (m *mockModel) reply(tools []string, body, last, compactPrompt string, segm
 	s := steps[done]
 	if s.hold != nil {
 		<-s.hold
+	}
+	if s.limit {
+		return reply{limit: true}
 	}
 	rep := shellCall(tools, s.command+stepMark(name, done))
 	if s.subagent != "" {
