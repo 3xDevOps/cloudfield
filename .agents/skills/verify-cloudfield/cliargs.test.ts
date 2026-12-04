@@ -63,6 +63,14 @@ describe('import', () => {
       .toEqual(['import', path.join(dir, 'a.json'), '--only=notes', '--workspace=old=project', '--workspace=x=y', '--dry-run', '--yes'])
   })
 
+  test('the agent-file switches pass, on export and import', () => {
+    expect(exportImportArgs('export', ['--agent-files', '--agent-memory', '--out', 'new.json'], dir))
+      .toEqual(['export', '--out', path.join(dir, 'new.json'), '--agent-files', '--agent-memory'])
+    expect(exportImportArgs('import', ['a.json', '--agent-files', '--overwrite', '--yes'], dir))
+      .toEqual(['import', path.join(dir, 'a.json'), '--yes', '--agent-files', '--overwrite'])
+    expect(() => exportImportArgs('export', ['--overwrite', '--dry-run'], dir)).toThrow(/has no flag --overwrite/)
+  })
+
   test.each([
     [['missing.json'], /does not exist/],
     [[path.join(root, 'other', 'b.json')], /is outside/],

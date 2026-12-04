@@ -188,6 +188,54 @@ comes back from disk without one. After 1280 MiB written and read once in a
 4 GiB guest, three quarters of it was back on the host in 76 seconds, and
 16% after 3 minutes without the trim (`TestKVMBuildCacheReturnsToTheHost`).
 
+The host fills a booted guest's memory in 2 MiB pages: Cloud Hypervisor
+asks for them (`MADV_HUGEPAGE`, its `thp=on` default), and the server lets
+shared memory that asks have them
+([install.md](install.md#hosts-for-vm-sessions)). The guest then takes one
+fault for each 2 MiB it first touches instead of one for each 4 KiB. Measured
+on a bare-metal Ryzen 5 7600X with a VM of the default 8 vCPUs and 8 GiB,
+four boots each (`shmem_enabled` at `never` against `advise`):
+
+| | 4 KiB pages | 2 MiB pages |
+| --- | --- | --- |
+| `guest_boot_ms` of the launch | 455 to 484 | 184 to 195 |
+| `total_ms` of the launch | 720 to 726, in the three boots that pulled no image | 415 to 455 |
+| CPU the VM's unit used by the end of the boot | 652 to 674 ms | 358 to 415 ms |
+| First write of 600 MiB to `/dev/shm`, then the same write again | 589 to 625 ms, 74 to 79 ms | 86 to 88 ms, 63 to 77 ms |
+| Guest memory on the host after the boot | 359 to 360 MiB | 380 to 386 MiB |
+
+The write is `dd if=/dev/zero of=/dev/shm/fill bs=1M count=600 conv=notrunc`,
+timed from the host and run twice without removing the file.
+`TestKVMGuestMemoryUsesHugePages` boots a 1-vCPU VM of 8 GiB three times on
+each setting and logs the medians of the last three rows: there the unit
+used 525 ms of CPU against 233 ms, the write took 581 ms then 72 ms against
+83 ms then 62 ms, and the host held 353 MiB against 362 MiB.
+
+A page the guest frees still goes back alone: the host splits the huge page
+it is in and frees the page, and memory the guest touches again in a split
+range comes back in 4 KiB pages. The host holds what the guest holds, plus
+the untouched rest of the huge pages still whole, under 50 MiB in every
+guest measured. Side by side on that host, with DAMON_RECLAIM off, two
+guests on each page size wrote 20000 files six times, filled and freed
+600 MiB of `/dev/shm` and 1.2 GiB of program memory each time, and kept
+300 MiB of each: after 6 idle minutes the host held 1380 and 1386 MiB on
+4 KiB pages and 1384 and 1392 MiB on 2 MiB pages, 558 and 574 MiB of that
+still in huge pages, and their saves wrote 1247 and 1254 MiB against 1241
+and 1252 MiB. An idle guest held 380 MiB against 411 MiB. With
+DAMON_RECLAIM on, what such a guest keeps varies from one guest to the
+next: after 8 to 9 idle minutes five guests on 4 KiB pages held 771 to
+1263 MiB of the host, 986 MiB on average, and five on 2 MiB pages 961 to
+1267 MiB, 1106 MiB on average. In four of the five pairs run side by side
+the guest on 2 MiB pages kept more; why is not known.
+
+The server also sets the host's `khugepaged/max_ptes_none` to 0, so the
+kernel's khugepaged merges 4 KiB pages back into a huge page only where all
+512 are in use. At the kernel's 511 it merges any 2 MiB range that holds one
+page and fills the rest with zero pages: a guest that had filled 1 GiB and
+freed all but one page in each 2 MiB went from 417 MiB on the host back to
+1318 MiB, and stayed at 417 MiB with 0
+(`TestKVMReturnedGuestMemoryStaysWithTheHost`).
+
 The trim frees no program memory, so the helper also turns on the kernel's
 DAMON_RECLAIM at boot: it pages out memory left untouched for `min_age`, 60
 seconds, while pages in use stay. It samples memory by region, so a cold
@@ -521,7 +569,21 @@ kills out of the session's.
 `Boot` starts the session the way Docker starts a container, each step only
 after the one before succeeded:
 
-1. With `nested_docker`, and when the image has `dockerd` and `docker` on
+1. Checks every `home` mount except an `overlay`: its target must be a mount
+   point in `/proc/self/mountinfo`, at the path its symlinks lead to, and
+   show its share's own file by device and inode, as Docker checks a
+   subpath mount ([security.md](security.md#several-logins)). A mount that
+   was never made, or that a later mount covers on its target or on a
+   directory above it, would show the session what lies beneath: for an
+   added login, the home's own sign-in under the added login's name. `Boot`
+   then fails with `FailedPrecondition`, naming the target, and nothing of
+   the session runs. A `home` mount at or beneath a later `state` mount is
+   not checked: the state mount covers a login on purpose, once it seeded its
+   copy. Which file each share holds is the host's to decide; the check
+   proves only that the guest shows it when the session starts.
+   It runs once per boot: a woken VM keeps its mounts, and root in the
+   session can unmount them afterwards.
+2. With `nested_docker`, and when the image has `dockerd` and `docker` on
    Docker's default `PATH`, `dockerd -H fd:// --cgroup-parent /session` as
    root, logging to `/var/log/aether-dockerd.log`, which the main process's
    group can read. It gets the main process's environment with that `PATH`,
@@ -533,11 +595,11 @@ after the one before succeeded:
    A `docker` command run before dockerd serves waits for its answer. When dockerd exits before the main process does, the helper
    logs its exit code and the end of its log on the serial console, and
    `docker` commands fail with `Cannot connect to the Docker daemon`.
-2. The setup script, as `/bin/sh -ec "exec 2>&1; <script>"` with the main
+3. The setup script, as `/bin/sh -ec "exec 2>&1; <script>"` with the main
    process's user, environment and directory, and no input. A nonzero exit returns its code
    and the last 16 KiB of its output, followed by dockerd's exit code and the
    end of its log when dockerd has exited, and the main process never starts.
-3. The main process, under the ID `main`.
+4. The main process, under the ID `main`.
 
 A later `Boot` call, also from a restarted server, returns the first call's
 result. The server sends the setup script until a boot that ran it started
@@ -759,6 +821,21 @@ its saved state holds its page cache too.
 
 ## Save and restore
 
+An idle session's VM is first only paused, with Cloud Hypervisor's
+`vm.pause`, and resumed with `vm.resume`
+([failure-handling.md](failure-handling.md#sessions-in-vms)). The monitor
+process keeps running, so the guest's memory, the helper's connection and
+every stream through it stay as they are, and nothing below applies until
+the VM is saved. `vm.pause` is used instead of the unit's cgroup freezer,
+which the memory brake uses, because it tells the guest kernel that it was
+stopped: on a test host the guest logged RCU stall warnings after 3 of 5
+cgroup freezes of 2 minutes or more and after none of 4 pauses. The guest's
+clock source keeps counting while it is paused, so its clocks are right
+after the resume; the server sets the wall clock once more all the same. A
+paused VM that the server saves because the host is short of memory is
+saved as it stands, without the `Sync` steps below, so its saved state
+holds its page cache too.
+
 A save is Cloud Hypervisor's `vm.snapshot` of the paused VM: its
 configuration, its device state and `memory-ranges`, a file of the guest's
 memory. A restore starts Cloud Hypervisor with `--restore
@@ -911,6 +988,19 @@ paused it then checks, as the punch does, that Cloud Hypervisor maps all of
 `snapshot/memory-ranges` privately. Cloud Hypervisor copies the memory
 instead when it cannot map it; such a wake is stopped and fails with the
 tail of `monitor.log`, and the saved state stays for the next one.
+
+A woken guest's memory is not shared memory, so the host's huge page
+setting for shared memory does not reach it, and the server changes nothing
+for it. Cloud Hypervisor asks for huge pages on the mapped file as well; the
+kernel then reads the file in 2 MiB pieces where it is not in the page
+cache, and a page the guest writes is always a private 4 KiB copy. Cloud
+Hypervisor v55.0 maps a saved file only as plain private memory: with
+`hugepages=on` or `shared=on` it copies the file instead, which a wake
+refuses. Copying a saved guest into huge pages was tried with an earlier
+release and dropped: every saved range then takes whole 2 MiB pages, and a
+guest that had filled and freed memory for 7 minutes held 1580 MiB of the
+host instead of the 1012 MiB it had saved, and its next save wrote 1500 MiB
+instead of 990 MiB.
 
 The load gets 60 seconds, whatever the VM's size. The resume and the
 answer of the guest's helper then get 90 seconds.

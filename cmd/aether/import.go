@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -16,7 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--leave-out <name>]... [--dry-run] [--yes]"
+const importUsage = "cloudfield import <file> [--only <sections>] [--workspace <old=new>]... [--leave-out <name>]... [--agent-files] [--agent-memory] [--overwrite] [--dry-run] [--yes]"
 
 func init() {
 	register(command{
@@ -37,6 +38,9 @@ func runImport(args []string) error {
 	fs.Var(workspaces, "workspace", "import what the file has in workspace old into workspace new on this server, by name or id: old=new (repeatable)")
 	var leaveOut stringList
 	fs.Var(&leaveOut, "leave-out", "leave out every item the file has in this workspace, named exactly as the file names it (repeatable)")
+	agentFiles := fs.Bool("agent-files", false, "write the file's agent files into your agents' directories in your home")
+	agentMemory := fs.Bool("agent-memory", false, "write the file's agent memory into your agents' directories in your home")
+	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
 	// The file may stand anywhere among the flags, so that adding --yes
@@ -62,7 +66,8 @@ func runImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces, LeaveOut: leaveOut}
+	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces, LeaveOut: leaveOut,
+		AgentFiles: *agentFiles, AgentMemory: *agentMemory, Overwrite: *overwrite}
 	return withControl(func(c *protocol.Client) error {
 		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
 	})
@@ -102,6 +107,9 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	if err := c.Call(protocol.MethodMemberImport, p, &preview); err != nil {
 		return err
 	}
+	if (p.AgentFiles || p.AgentMemory) && slices.Contains(preview.LeftAlone, portable.SectionFiles) {
+		return errors.New("the server does not read agent files; the server is older than this CLI, and an admin updates it with cloudfield server update; nothing was imported")
+	}
 	byID := map[string]bool{}
 	for _, to := range p.Workspaces {
 		byID[to] = true
@@ -140,8 +148,8 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 // would be or were added. Every text, cited file and workspace name is a
 // quoted field, so no text can pass for another field: a note line reads
 // `convention: "Use bun" files "web/package.json"`, a scoped preference
-// `"Use tabs" in "api"`; a valid kind and "(scope member)" come from
-// closed sets and print bare. A reason is server text that Go-quotes each
+// `"Use tabs" in "api"`, an agent file `"~/.claude/CLAUDE.md" (22 bytes)`;
+// a valid kind and "(scope member)" come from closed sets and print bare. A reason is server text that Go-quotes each
 // file value it names, so it gets escapeInvisible alone, which doubles no
 // backslash. An item whose workspace id is in byID, the person's
 // --workspace targets, was mapped by id and also shows the id, since two
@@ -152,7 +160,7 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 		labels = map[string]string{protocol.ImportAdd: "would add", protocol.ImportSkip: "would skip: ", protocol.ImportLeave: "would leave out: "}
 	}
 	var b strings.Builder
-	adds, notes := 0, false
+	adds, notes, files, memory := 0, false, false, false
 	for _, it := range res.Items {
 		status, text := labels[it.Outcome]+escapeInvisible(it.Reason), ""
 		where := quoted(it.Workspace)
@@ -161,6 +169,11 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 		}
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
+		case it.Path != "":
+			text = fmt.Sprintf("%s (%d bytes)", quoted("~/"+it.Path), it.Size)
+			if it.Memory {
+				text += ", agent memory"
+			}
 		case it.Text == "":
 		case note:
 			text = noteKind(it.Kind)
@@ -185,6 +198,9 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 			adds++
 			notes = notes || note
 			switch {
+			case it.Path != "":
+				files, memory = true, memory || it.Memory
+				status = map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replaces != ""}]
 			case note && it.PinnedForMe && preview:
 				status, text = status+" to "+where, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
@@ -209,6 +225,12 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 	}
 	if notes && preview {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
+	}
+	if files && preview {
+		b.WriteString("Agent files are instructions your agents read in later sessions, some in every session, and an agent can act on them without you asking, including running the shell commands a skill or command contains. Read them in the export file before you import. A subagent, skill or command whose frontmatter declares hooks, mcpServers, permissionMode, allowed-tools or initialPrompt is left out.\n")
+	}
+	if memory && preview {
+		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours can read them and act on them in later sessions.\n")
 	}
 	return b.String(), adds
 }
