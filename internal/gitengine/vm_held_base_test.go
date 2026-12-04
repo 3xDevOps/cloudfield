@@ -27,6 +27,16 @@ type packingGuest struct {
 	checkout string
 }
 
+// Stage stages nothing: it reports the checkout's HEAD and its tree.
+func (g packingGuest) Stage(context.Context, *guestpb.StageRequest) (*guestpb.StageReply, error) {
+	out, err := exec.Command("git", "-C", g.checkout, "rev-parse", "HEAD^{tree}", "HEAD").Output()
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(string(out))
+	return &guestpb.StageReply{Tree: ids[0], Head: ids[1]}, nil
+}
+
 func (g packingGuest) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
 	var revs strings.Builder
 	for _, id := range req.GetWants() {
@@ -162,34 +172,121 @@ func (r *baseReceive) receive(t *testing.T) string {
 	return tree
 }
 
-func TestThePruneKeepsWhatAReceiveBorrowsThroughItsBase(t *testing.T) {
-	r := newBaseReceive(t)
-	tree := r.receive(t)
-	// The session publishes its HEAD and later moves its branch off it, and
-	// main is force-pushed: only the fork point's own history held x.bin.
-	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:refs/heads/"+r.meta.Branch)
-	forcePush := func(ref string) {
-		work := t.TempDir()
-		gitOutput(t, work, "init", "-q")
-		if err := os.WriteFile(filepath.Join(work, "other"), []byte(ref+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		gitOutput(t, work, "add", "other")
-		gitOutput(t, work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "unrelated")
-		gitOutput(t, work, "push", "-q", "--force", r.repo, "HEAD:"+ref)
+// forcePush points ref in the workspace repository at an unrelated commit.
+func (r *baseReceive) forcePush(t *testing.T, ref string) {
+	t.Helper()
+	work := t.TempDir()
+	gitOutput(t, work, "init", "-q")
+	if err := os.WriteFile(filepath.Join(work, "other"), []byte(ref+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	forcePush("refs/heads/" + r.meta.Branch)
-	forcePush("refs/heads/main")
+	gitOutput(t, work, "add", "other")
+	gitOutput(t, work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "unrelated")
+	gitOutput(t, work, "push", "-q", "--force", r.repo, "HEAD:"+ref)
+}
+
+// prune force-pushes main, so only the fork point's own history holds
+// x.bin, expires the reflogs and runs the evidence prune.
+func (r *baseReceive) prune(t *testing.T) {
+	t.Helper()
+	r.forcePush(t, "refs/heads/main")
 	gitOutput(t, r.repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
 	if err := r.e.pruneEvidence(context.Background(), "ws"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// readsX fails t unless the store reads x.bin of tree.
+func (r *baseReceive) readsX(t *testing.T, tree string) {
+	t.Helper()
 	if kind := gitOutput(t, r.store(t), "cat-file", "-t", tree); kind != "tree" {
 		t.Fatalf("the received snapshot tree is a %s", kind)
 	}
 	out, err := exec.Command("git", "-C", r.store(t), "cat-file", "-p", tree+":x.bin").CombinedOutput()
 	if err != nil {
 		t.Fatalf("x.bin of the received snapshot after the prune: %v: %s", err, out)
+	}
+}
+
+func TestThePruneKeepsWhatAReceiveBorrowsThroughItsBase(t *testing.T) {
+	r := newBaseReceive(t)
+	tree := r.receive(t)
+	// The session publishes its HEAD and later moves its branch off it.
+	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:refs/heads/"+r.meta.Branch)
+	r.forcePush(t, "refs/heads/"+r.meta.Branch)
+	r.prune(t)
+	r.readsX(t, tree)
+}
+
+// started is newBaseReceive with the session's identity record written and
+// the start's pass over borrowing stores already done, as for a store made
+// after the server started.
+func started(t *testing.T) *baseReceive {
+	t.Helper()
+	r := newBaseReceive(t)
+	if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
+		t.Fatal(err)
+	}
+	r.e.markRecordedPinned(r.repo)
+	return r
+}
+
+func TestThePruneKeepsWhatAVMCommitBorrowsThroughItsBase(t *testing.T) {
+	r := started(t)
+	if _, err := r.e.vmCommit(context.Background(), baseRun, "nothing to commit", domain.GitIdentity{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	r.readsX(t, gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}"))
+}
+
+// A tree alone, with no commit to walk, makes the guest leave out nothing
+// through the fork point, but a tree the workspace repository already has,
+// here the fork point's parent's, is not received at all.
+func TestThePruneKeepsAnOldGuestsEvidenceTreeTheRepositoryHad(t *testing.T) {
+	r := started(t)
+	gitOutput(t, r.checkout, "reset", "-q", "--hard", "HEAD^")
+	tree, err := r.e.vmEvidenceTree(context.Background(), baseRun, r.meta, r.store(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	r.readsX(t, tree)
+}
+
+func TestThePruneKeepsWhatAReceiveBeforeBasePinsBorrowed(t *testing.T) {
+	r := newBaseReceive(t)
+	if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
+		t.Fatal(err)
+	}
+	// A receive by a server before fork-point pins: the guest left out x.bin
+	// and nothing pinned the fork point.
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
+	if err := r.e.receiveVMObjects(context.Background(), baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
+	r.prune(t)
+	r.readsX(t, tree)
+}
+
+func TestARemovedVMCheckoutKeepsNoForkPointHistory(t *testing.T) {
+	r := newBaseReceive(t)
+	if err := r.e.writeRunMeta(baseRun, r.meta); err != nil {
+		t.Fatal(err)
+	}
+	tree := r.receive(t)
+	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
+	x := gitOutput(t, r.checkout, "rev-parse", "HEAD:x.bin")
+	if err := r.e.detachVMStore(context.Background(), baseRun); err != nil {
+		t.Fatal(err)
+	}
+	r.prune(t)
+	r.readsX(t, tree)
+	if out, err := exec.Command("git", "-C", r.repo, "cat-file", "-e", x).CombinedOutput(); err == nil {
+		t.Fatalf("the workspace repository still holds x.bin, which only the fork point's history and the detached store's own copy name; refs:\n%s%s",
+			gitOutput(t, r.repo, "for-each-ref", "refs/aether/"), out)
 	}
 }
 

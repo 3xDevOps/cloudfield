@@ -150,8 +150,19 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 // store lacks, in a pack of at most limit bytes and of no more than leaves
 // the server's disk 128 MiB free. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
-// only ever holds whole histories, whatever the VM sends.
-func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64) error {
+// only ever holds whole histories, whatever the VM sends. What the store
+// may then read from the workspace repository, a wanted tree it has and the
+// fork point every caller advertises as a have, is pinned first, as
+// receiveVMCounted pins it; another have, such as the published branch tip,
+// is not, so the pin does not grow with every publish.
+func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return err
+	}
+	if err = e.pinBorrowed(ctx, repo, run, wants, []string{meta.Base}); err != nil {
+		return err
+	}
 	return e.receiveVMObjects(ctx, run, store, wants, haves, limit, nil, nil, nil)
 }
 

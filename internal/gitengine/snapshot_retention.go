@@ -274,9 +274,9 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	if err = e.switchAlternates(ctx, store, repo, key); err != nil {
 		return err
 	}
-	if repo == "" && lender != "" {
-		// The store holds its own copy now, so nothing it reads needs the
-		// held pin in the repository it stopped borrowing from.
+	if lender != "" {
+		// The store holds its own copy now of all but the fork-point tree,
+		// which the pin above keeps, so nothing it reads needs the held pin.
 		release, fenceErr := e.fenceRepo(ctx, lender)
 		if fenceErr != nil {
 			return fenceErr
@@ -680,12 +680,14 @@ func (e *Engine) borrowers() (map[string][]domain.RunID, error) {
 }
 
 // pinRecordedTrees pins in repo, whose fence the caller holds, the trees the
-// refs of each of keys' histories name that repo has, as a receive pins
-// them since held pins. A history whose checkout was removed and that holds
-// a fork-point pin in repo has its own copy of everything else
-// (shareHistory) and is left as it is; a detach that failed leaves the pin
-// with the checkout while the store still borrows. A pin cache this pass
-// loads is dropped again, so only sessions that receive keep one.
+// refs of each of keys' histories name that repo has, and the fork-point
+// commit of a session in a VM, as a receive pins them since held pins and
+// fork-point pins: a receive before then left out what that commit reaches.
+// A history whose checkout was removed and that holds a fork-point pin in
+// repo has its own copy of everything else (shareHistory) and is left as it
+// is; a detach that failed leaves the pin with the checkout while the store
+// still borrows. A pin cache this pass loads is dropped again, so only
+// sessions that receive keep one.
 func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domain.RunID) error {
 	for _, key := range keys {
 		store, err := e.snapshotStorePath(key)
@@ -726,16 +728,22 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 		if err != nil {
 			return fmt.Errorf("gitengine: look up the recorded trees of session %s: %w", key, err)
 		}
-		trees := make(map[string]string)
+		borrowed := make(map[string]string)
 		for line := range strings.SplitSeq(listing, "\n") {
 			if fields := strings.Fields(line); len(fields) == 2 && fields[1] == "tree" {
-				trees[fields[0]] = "tree"
+				borrowed[fields[0]] = "tree"
 			}
+		}
+		meta, err := e.readRunMeta(key)
+		if err == nil && meta.VM && validObjectID(meta.Base) && e.objectType(ctx, repo, meta.Base) == "commit" {
+			borrowed[meta.Base] = "commit"
+		} else if err != nil && !errors.Is(err, ErrRunMetadataNotFound) {
+			return fmt.Errorf("gitengine: the fork point of session %s: %w", key, err)
 		}
 		e.mu.Lock()
 		_, cached := e.heldPins[key]
 		e.mu.Unlock()
-		err = e.pinHeld(ctx, repo, key, trees)
+		err = e.pinHeld(ctx, repo, key, borrowed)
 		if !cached {
 			e.forgetHeldPin(key)
 		}
