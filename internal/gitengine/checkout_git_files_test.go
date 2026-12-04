@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,11 +41,74 @@ func TestNormalCheckoutIsListedCapturedAndCommitted(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(checkout, ".git", "commondir")); !os.IsNotExist(err) {
 		t.Fatalf("a new checkout has .git/commondir: %v", err)
 	}
+	writeGitFile(t, filepath.Join(checkout, "file.txt"), "changed\n")
 	for path, err := range exerciseCheckoutGit(t, e, "ws-normal-git", "run-normal-git") {
 		if err != nil {
 			t.Errorf("%s of a normal checkout: %v", path, err)
 		}
 	}
+	show := exec.Command("git", "-C", checkout, "show", "HEAD:file.txt")
+	show.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if out, err := show.CombinedOutput(); err != nil || string(out) != "changed\n" {
+		t.Errorf("committed file.txt = %q, %v; want the changed contents", out, err)
+	}
+}
+
+// snapshotRange records two snapshots of a changed file.txt and returns their
+// trees.
+func snapshotRange(t *testing.T, e *Engine, run domain.RunID, checkout string) (from, to string) {
+	t.Helper()
+	for i, body := range []string{"one\n", "one\ntwo\n"} {
+		writeGitFile(t, filepath.Join(checkout, "file.txt"), body)
+		tree, err := e.writeSnapshotTreeLocked(t.Context(), run, checkout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			from = tree
+		} else {
+			to = tree
+		}
+	}
+	return from, to
+}
+
+func TestHistoricalRangeReadsOnlyInsideTheCheckout(t *testing.T) {
+	t.Run("a normal range renders", func(t *testing.T) {
+		e, checkout := gitFilesCheckout(t, "ws-range-normal", "run-range-normal")
+		from, to := snapshotRange(t, e, "run-range-normal", checkout)
+		patch, err := e.RunPatch(t.Context(), "run-range-normal", PatchRequest{From: from, To: to})
+		if err != nil || !strings.Contains(patch.Text, "+two") {
+			t.Fatalf("range = %q, %v; want the second edit", patch.Text, err)
+		}
+	})
+	t.Run("a linked .git/objects is refused", func(t *testing.T) {
+		e, checkout := gitFilesCheckout(t, "ws-range-link", "run-range-link")
+		from, to := snapshotRange(t, e, "run-range-link", checkout)
+		inside := filepath.Join(checkout, ".git", "objects")
+		outside := filepath.Join(t.TempDir(), "objects")
+		copyPath(t, inside, outside)
+		if err := os.RemoveAll(inside); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, inside); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.RunPatch(t.Context(), "run-range-link", PatchRequest{From: from, To: to}); err == nil {
+			t.Fatal("range followed a linked .git/objects")
+		}
+	})
+	t.Run("a detached store renders", func(t *testing.T) {
+		e, checkout := gitFilesCheckout(t, "ws-range-detached", "run-range-detached")
+		from, to := snapshotRange(t, e, "run-range-detached", checkout)
+		if err := e.RemoveRunCheckout(t.Context(), "run-range-detached"); err != nil {
+			t.Fatal(err)
+		}
+		patch, err := e.RunPatch(t.Context(), "run-range-detached", PatchRequest{From: from, To: to})
+		if err != nil || !strings.Contains(patch.Text, "+two") {
+			t.Fatalf("range = %q, %v; want the second edit", patch.Text, err)
+		}
+	})
 }
 
 // objectFolder returns the first two-hex object folder in a checkout.

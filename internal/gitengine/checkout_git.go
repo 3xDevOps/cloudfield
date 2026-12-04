@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
@@ -121,4 +122,29 @@ func (e *Engine) readCheckoutIndex(checkout string) (data []byte, objects string
 		return nil, "", fmt.Errorf("gitengine: read %s/.git/index: %w", checkout, err)
 	}
 	return data, objects, nil
+}
+
+// checkedStore returns run's snapshot store after the check scratchObjects
+// runs, for a reader that resolves objects through the store's alternate
+// into the checkout. A store detached onto the workspace repository, a VM
+// session's store and a store whose checkout is gone read no checkout.
+func (e *Engine) checkedStore(run domain.RunID) (string, error) {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return "", err
+	}
+	if repo, borrowErr := e.borrowedRepo(store); borrowErr != nil || repo != "" {
+		return store, borrowErr
+	}
+	checkout, err := e.existingCheckoutPath(run)
+	if errors.Is(err, ErrCheckoutNotFound) || err == nil && e.IsVMCheckout(run) {
+		return store, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, _, err = e.checkoutGitFiles(checkout); err != nil {
+		return "", err
+	}
+	return store, nil
 }

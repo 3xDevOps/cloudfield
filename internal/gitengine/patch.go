@@ -218,7 +218,7 @@ func (e *Engine) recordedStoreLocked(ctx context.Context, run domain.RunID, chec
 			return "", fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	store, err := e.snapshotStorePath(run)
+	store, err := e.checkedStore(run)
 	if err != nil {
 		return "", err
 	}
