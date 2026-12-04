@@ -150,7 +150,7 @@ func TestSignInAddsTheLoginItSavedAndTouchesNoOtherLogin(t *testing.T) {
 	var dir string
 	id, login, err := e.signIn(t, "work", func(spec runtime.Spec) {
 		var pathErr error
-		dir, pathErr = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, pathErr = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		if pathErr != nil {
 			t.Error(pathErr)
 			return
@@ -214,7 +214,7 @@ func TestSignInAddsTheLoginItSavedAndTouchesNoOtherLogin(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(e.home, ".claude/.credentials.json")); string(data) != defaultLoginFile {
 		t.Fatalf("the default login after the sign-in = %s; want it untouched", data)
 	}
-	if e.rt.byName("aether-login-"+string(id)) != nil {
+	if e.rt.byName("login-"+string(id)) != nil {
 		t.Fatal("the sign-in's container outlived it")
 	}
 }
@@ -251,7 +251,7 @@ func signInWithSlowReconcile(t *testing.T) (e *signInEnv, orphan string, release
 	}
 	e.rt.mu.Unlock()
 	if _, _, err = e.signIn(t, "work", func(spec runtime.Spec) {
-		dir, pathErr := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, pathErr := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		if pathErr != nil {
 			t.Error(pathErr)
 			return
@@ -331,7 +331,7 @@ func TestSignInRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSignInEnv(t)
 			id, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 				tc.save(dir)
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "test-not-a-key") || strings.Contains(err.Error(), "test-access") {
@@ -480,7 +480,7 @@ func TestASignInWhoseContainerStaysAddsNothing(t *testing.T) {
 	removeErr := errors.New("test: destroy unavailable")
 	var dir string
 	id, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-		dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
 		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
 		e.rt.mu.Lock()
@@ -508,7 +508,7 @@ func TestASignInWhoseContainerStaysAddsNothing(t *testing.T) {
 	if err := e.sched.ReconcileLogins(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, statErr := os.Lstat(dir); !errors.Is(statErr, fs.ErrNotExist) || e.rt.byName("aether-login-"+string(id)) != nil {
+	if _, statErr := os.Lstat(dir); !errors.Is(statErr, fs.ErrNotExist) || e.rt.byName("login-"+string(id)) != nil {
 		t.Fatalf("after the container went: directory %v; want both gone", statErr)
 	}
 }
@@ -517,7 +517,7 @@ func TestASignInWhoseContainerStaysAddsNothing(t *testing.T) {
 func TestASignInOfARemovedMemberAddsNothing(t *testing.T) {
 	e := newSignInEnv(t)
 	_, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
 		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
 		if delErr := e.db.DeleteMember(t.Context(), e.member.ID, ""); delErr != nil {
@@ -553,7 +553,7 @@ func TestASignInNeverRemovesADirectoryItDidNotCreate(t *testing.T) {
 func TestTheDuplicateCheckFailsClosed(t *testing.T) {
 	e := newSignInEnv(t)
 	first, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
 		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
 	})
@@ -563,7 +563,7 @@ func TestTheDuplicateCheckFailsClosed(t *testing.T) {
 	firstDir, _ := e.logins.Path(e.member.ID, "claude", first)
 	writeHomeFile(t, firstDir, "identity.json", "{torn")
 	_, _, err = e.signIn(t, "spare", func(spec runtime.Spec) {
-		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
 		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@spare.example.test", "org-spare"))
 	})
@@ -688,7 +688,7 @@ func TestALoginWithoutADirectoryDoesNotBlockASignIn(t *testing.T) {
 	e := newSignInEnv(t)
 	save := func(email string) func(runtime.Spec) {
 		return func(spec runtime.Spec) {
-			dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+			dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 			writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
 			writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount(email, "org-"+email))
 		}
@@ -713,7 +713,7 @@ func TestASignInThatAddsNothingRemovesItsVolume(t *testing.T) {
 		e := newSignInEnv(t)
 		var dir string
 		_, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-			dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+			dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 			if volumeStays {
 				e.rt.mu.Lock()
 				e.rt.volumeErr = errors.New("test: daemon unreachable")
@@ -766,7 +766,7 @@ func TestANewLoginIsSharedAsChosenUnlessBilledPerUse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newSignInEnv(t)
 			id, login, err := e.signInChoosing(t, "second", tc.chosen, func(spec runtime.Spec) {
-				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 				tc.save(t, dir)
 				writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@second.example.test", "org-second"))
 			})

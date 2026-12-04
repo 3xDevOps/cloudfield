@@ -309,7 +309,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		return nil, err
 	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
-		Name:             "aether-login-" + string(sign.id),
+		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
 		Env:              plan.Env,
 		WorkingDir:       plan.Home,

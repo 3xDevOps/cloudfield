@@ -56,16 +56,23 @@ func createContainer(t *testing.T, d *Docker, spec Spec) ID {
 	return id
 }
 
-func createContainerWithoutInit(t *testing.T, d *Docker, spec Spec) ID {
+// ensureTestImage pulls image when missing, as Docker.Create does on
+// NotFound and a raw ContainerCreate does not.
+func ensureTestImage(t *testing.T, d *Docker, image string) {
 	t.Helper()
-	if _, err := d.cli.ImageInspect(t.Context(), spec.Image); err != nil {
+	if _, err := d.cli.ImageInspect(t.Context(), image); err != nil {
 		if !cerrdefs.IsNotFound(err) {
-			t.Fatalf("inspect image %s: %v", spec.Image, err)
+			t.Fatalf("inspect image %s: %v", image, err)
 		}
-		if err := d.pull(t.Context(), spec.Image); err != nil {
-			t.Fatalf("pull image %s: %v", spec.Image, err)
+		if err := d.pull(t.Context(), image); err != nil {
+			t.Fatalf("pull image %s: %v", image, err)
 		}
 	}
+}
+
+func createContainerWithoutInit(t *testing.T, d *Docker, spec Spec) ID {
+	t.Helper()
+	ensureTestImage(t, d, spec.Image)
 	cfg, hostCfg := d.containerConfig(spec, "")
 	initDisabled := false
 	hostCfg.Init = &initDisabled
@@ -1405,6 +1412,7 @@ func TestDockerStorageReportsPersistentLayersWithoutCleanup(t *testing.T) {
 func TestDockerFindsContainersByLabelUnderEitherName(t *testing.T) {
 	t.Parallel()
 	d := newTestDocker(t)
+	ensureTestImage(t, d, testImage)
 	n := time.Now().UnixNano()
 
 	key := fmt.Sprintf("it-legacy-ck-%d", n)
