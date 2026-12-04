@@ -369,7 +369,7 @@ mounted. It is package `internal/guest/home`, API
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
-  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk` (always) | |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk`, `LockRenew` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
@@ -384,7 +384,8 @@ mounted. It is package `internal/guest/home`, API
   have run it: `mount` would fail with `EINTR` and a repeated `rename` with
   `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
   process killed while the service stalls exits only then.
-- The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
+- The service has lock calls (`Lock`, `Getlk`, `LockRelease`,
+  `LockRenew`) that hold
   `flock` and `fcntl` locks as host locks, which conflict across VMs and
   with containers, but no guest calls them yet, so the point on `flock`
   and `fcntl` below holds.
@@ -407,10 +408,11 @@ mounted. It is package `internal/guest/home`, API
   results in each table.
 - A guest that boots again gets `ENOLCK` for its lock calls if the boot
   before it claimed the service, and claims it if that boot sent no lock
-  call. The old boot's locks last until the VM ends, unless a call ends
-  them first: an `Open` that gives a handle id another file, or a
-  `Release` of it, ends that file's locks at once, from any boot, and
-  another VM can then take them.
+  call. The old boot's locks last until the VM ends or their lease
+  lapses, unless a call ends them first: an `Open` that gives a handle id
+  another file, or a `Release` of it, ends that file's locks at once, from
+  any boot, and another VM can then take them. A lapse does not free the
+  claim: the new boot gets `ENOLCK` until the VM ends.
 - The server ends a VM whose guest restarted on its own, which ends the
   service and frees every lock it holds. It reads Cloud Hypervisor's event
   log each second while it waits on the VM's main process; and during a
@@ -422,6 +424,55 @@ mounted. It is package `internal/guest/home`, API
   not checked: its record says it exited, so no wait reads the log, and
   the server powers it off within 10 minutes of the end, also across a
   server restart. While the server is stopped nothing reads the log.
+- The locks are leased. The service counts, once a second of its own
+  running, the time since the lock boot's last lock call: a `Lock`,
+  `Getlk`, `LockRelease` or `LockRenew` that reaches it, whatever the
+  answer. A repeat answered from a kept result, another boot's refused
+  lock call and every other call renew nothing. After `home.LockLease`,
+  30 seconds, while the VM holds a lock or one of its calls waits, the
+  lease lapses: the service ends every lock of the VM, ranges, flocks and
+  those on a read-only share's stand-in, and each wait answers `EAGAIN`
+  at its next try, having taken nothing. Handles stay open, and a later
+  lock call on one runs as usual. The monitor log gets one line,
+  `home: released the locks of a guest not heard from`. A lapse with
+  nothing held and nothing waiting changes nothing.
+- A lapse takes one `lock_seq` and starts the next generation of the
+  VM's locks. Every answer that carries `lock_seq`, and every `Getlk`
+  answer that looked at the locks, carries `lock_gen`, the generation it
+  was decided under, from 1 in each run of the service. Answers numbered
+  below a lapse carry the old generation and answers above it the new,
+  so answers with one `lock_seq` never differ in `lock_gen`. A lock the
+  guest learned of under an older generation than the newest it heard is
+  gone, even through a replayed answer of 0. `LockRenew` changes no lock
+  and is never kept, so it pins no operation number; it is a lock call
+  for the boot rule above.
+- `LockLease` is `hostproto.Grace`, the time within which a host and its
+  primary must hear each other for their link to count as up;
+  `TestLockLeaseIsTheHostGrace` fails when they differ.
+- The service counts ticks, not the clock: a ticker drops the ticks a
+  stopped process could not take. A monitor stopped by `SIGSTOP`, frozen,
+  or on a host that suspended counts at most one more tick when it runs
+  again, so its guest, stopped as long, keeps its locks. A guest that
+  Cloud Hypervisor pauses while its monitor runs, as a session Pause
+  does, loses them after 30 seconds.
+- The memory brake freezes the VM's whole systemd unit through its
+  `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
+  the monitor, and with it the service, is frozen with the guest and
+  nothing lapses. A frozen VM keeps its locks, with no time limit, until
+  it is thawed, saved or closed; a saved VM holds none. `brakeVMMemory`
+  (`internal/scheduler/vm_freeze.go`) freezes the VMs while available
+  memory is below the floor, checked every 500 ms, and `settleFrozen`
+  thaws one VM a check, the longest frozen first, once the floor is free.
+  The guard (`checkVMMemory` and `saveForMemory`,
+  `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
+  a save holds up the next for at most 30 seconds (`memorySaveHold`). A
+  save ends the monitor (`engine.save`), which frees the locks at once,
+  and a waiter in another VM takes them. The guard may never save a
+  frozen VM: `memoryCandidates` leaves out a Background session, a VM
+  being saved and one whose save failed in the last 5 minutes, and
+  `saveFits` one whose memory does not fit on the data disk. Such a VM
+  keeps its locks for as long as memory stays short, or until its
+  session is closed.
 - A program in the VM that sends the first lock call with a made-up boot
   id denies locks to its VM's helper for that run of the service, as it
   can already by using up the VM's 1,024 lock descriptors; the home stays
@@ -464,7 +515,8 @@ mounted. It is package `internal/guest/home`, API
   attempt, ordered by `lock_seq` like any call.
 - Operation numbers are not the order in which the service changed the
   locks: a wait can take after a later `LockRelease` answered. So every
-  answer of `Lock`, `LockRelease` and `Release` carries `lock_seq`, which
+  answer of `Lock`, `LockRelease`, `LockRenew` and `Release` carries
+  `lock_seq`, which
   counts up in the order the service decided the answers, and the guest
   applies lock answers to its own table in `lock_seq` order, never in
   operation order. The numbers skip, since a `Getlk` and each try of a

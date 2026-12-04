@@ -31,6 +31,11 @@ service Home {
   // LockRelease drops every byte-range lock of owner on the handle's file,
   // as a close does.
   rpc LockRelease(HomeLockRequest) returns (HomeErrnoReply);
+  // LockRenew tells the service the guest is alive. The service ends every
+  // lock of a VM it has heard no lock call from for 30 seconds of its own
+  // running time; any lock call counts. It answers lock_seq and lock_gen
+  // and is never kept.
+  rpc LockRenew(HomeLockRenewRequest) returns (HomeErrnoReply);
 }
 
 // A path names a file from the root of the service: "" is the root, which
@@ -90,8 +95,18 @@ message HomeErrnoReply {
   // the service looked at the locks (an invalid request, a handle it does
   // not hold or whose file is no regular one, EINPROGRESS, an interceptor's
   // refusal), which changed nothing. A new run of the service, under a new
-  // service id, counts from 1 again and holds no locks.
+  // service id, counts from 1 again and holds no locks. A lapse of the
+  // lease takes a number of its own.
   uint64 lock_seq = 2;
+  // lock_gen is set with lock_seq, and by Getlk: the generation of the
+  // VM's locks the answer was decided under. It counts from 1 in each run
+  // of the service and goes up at each lapse of the lease, which ends every
+  // lock of the VM and every wait. Every answer numbered below the lapse's
+  // lock_seq carries the old generation, every answer above it the new, so
+  // a lock an answer under an older generation than the newest the guest
+  // heard reports, even a replayed 0, is no longer held. 0 goes with
+  // lock_seq 0.
+  uint64 lock_gen = 3;
 }
 
 message HomeSetattrRequest {
@@ -248,6 +263,8 @@ message HomeLockRequest {
   // the open file took during the wait while the holder is still there. A
   // try that finds the wait's handle released or naming another file ends
   // it with EBADFD; a release or rebind after the last try answers EAGAIN.
+  // A try after a lapse of the lease ends the wait with EAGAIN under the
+  // new lock_gen, nothing taken.
   bool wait = 8;
 }
 
@@ -262,4 +279,8 @@ message HomeLockReply {
   uint64 start = 3;
   uint64 end = 4;
   uint32 pid = 5;
+  // lock_gen is as in HomeErrnoReply.
+  uint64 lock_gen = 6;
 }
+
+message HomeLockRenewRequest {}

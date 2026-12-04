@@ -50,6 +50,11 @@ const (
 func Serve(l net.Listener, cfg Config, reserve Reserve) error {
 	s := newServer(cfg, reserve)
 	defer s.close()
+	ticks := time.NewTicker(leaseTick)
+	defer ticks.Stop()
+	stop := make(chan struct{})
+	defer close(stop)
+	go s.lease(ticks.C, stop)
 	k := newKept()
 	return newGRPC(s, k, k.intercept).Serve(l)
 }
@@ -84,6 +89,10 @@ type server struct {
 	waiting   atomic.Int32
 	// lockSeq numbers the lock calls in the order they ran under mu.
 	lockSeq uint64
+	// lockGen counts from 1 and goes up at each lapse of the lease; silent
+	// is the leaseTicks since the last lock call.
+	lockGen uint64
+	silent  int
 }
 
 // share holds its source open from the start, as a bind mount would. A
@@ -96,7 +105,7 @@ type share struct {
 
 func newServer(cfg Config, reserve Reserve) *server {
 	s := &server{
-		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second,
+		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second, lockGen: 1,
 		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
 		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
 	}
