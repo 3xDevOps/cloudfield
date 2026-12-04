@@ -803,7 +803,7 @@ consequences below; with `--dry-run` it stops there and writes nothing.
 | Sign-in | Read from | In the file | Kind |
 | --- | --- | --- | --- |
 | Claude Code subscription login in your home | `~/.claude/.credentials.json` | `claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt`, `refreshTokenExpiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`, `clientId`; the plan, email and organisation Claude Code cached | Moves |
-| Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, and the plan, email and organisation in its `identity.json` | Moves |
+| Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, the plan from those fields' `subscriptionType`, and the email and organisation in its `identity.json` | Moves |
 | Codex | `~/.codex/auth.json` | The login Codex uses, never both: `OPENAI_API_KEY`, or `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`) and `last_refresh`; with `auth_mode` (`chatgpt` or `apikey`) | A ChatGPT sign-in moves; an API key is a copy |
 | GitHub | `~/.config/gh/hosts.yml` | The `github.com` entry's `oauth_token`, `user` and `git_protocol` | Copy |
 | Linear | `<data-dir>/linear/<member-id>.key` | The key | Copy |

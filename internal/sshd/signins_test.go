@@ -110,7 +110,8 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	}
 	writeFixture(t, home, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"made-up-claude-access","refreshToken":"made-up-claude-refresh",`+
 		`"subscriptionType":"max","SubscriptionType":"made-up-variant","scopes":["user:inference"],"rateLimitTier":{"made-up-nested":"x"},"gatewayUrl":"https://made-up-gateway-url.example"},"mcpOAuth":{"srv":{"accessToken":"made-up-mcp"}}}`)
-	writeFixture(t, home, ".claude.json", `{"oauthAccount":{"emailAddress":"alice@example.com","organizationUuid":"org-test","organizationName":"Test Org"}}`)
+	writeFixture(t, home, ".claude.json", `{"oauthAccount":{"emailAddress":"alice@example.com","organizationUuid":"org-test","organizationName":"Test Org",`+
+		`"EmailAddress":"made-up-variant-email","OrganizationName":"made-up-variant-org"}}`)
 	writeFixture(t, home, ".config/anthropic/configs/default.json", `{"authentication":{"type":"user_oauth"}}`)
 	writeFixture(t, home, ".config/anthropic/credentials/default.json", `{"refresh_token":"made-up-console"}`)
 	writeFixture(t, home, ".codex/auth.json", `{"auth_mode":"apikey","OPENAI_API_KEY":"made-up-codex-key","tokens":{"refresh_token":"made-up-codex-refresh"},`+
@@ -162,7 +163,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixture(t, bobHome, ".claude/.credentials.json", "")
-	writeFixture(t, bobHome, ".codex/auth.json", `{"auth_mode":"bedrock_iam","tokens":{"refresh_token":"made-up-bedrock"}}`)
+	writeFixture(t, bobHome, ".codex/auth.json", `{"auth_mode":"made-up-mode-text","tokens":{"refresh_token":"made-up-bedrock"}}`)
 
 	aliceC := controlAs(t, e, aliceKey)
 	var dry protocol.MemberSignInsExportResult
@@ -267,8 +268,11 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 
 	var none protocol.MemberSignInsExportResult
 	if err = controlAs(t, e, bobKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 || len(none.LeftOut) != 3 ||
-		none.LeftOut[0] != (portable.LeftOut{Item: "~/.codex/auth.json", Reason: `Codex signs in here with "bedrock_iam", which a sign-ins file does not carry; sign in again on the other server`}) {
+		none.LeftOut[0] != (portable.LeftOut{Item: "~/.codex/auth.json", Reason: "Codex signs in here with an unrecognized auth_mode, which a sign-ins file does not carry; sign in again on the other server"}) {
 		t.Fatalf("a placeholder for a shared account and an unsupported Codex mode = %+v, %v; want no sign-in, Codex and the fixed two left out", none, err)
+	}
+	if raw, merr := json.Marshal(none); merr != nil || strings.Contains(string(raw), "made-up-mode-text") {
+		t.Fatalf("the response quotes Codex's auth_mode: %s, %v", raw, merr)
 	}
 	if err = controlAs(t, e, caraKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 {
 		t.Fatalf("a member with no home = %+v, %v; want no sign-in", none, err)
@@ -392,6 +396,9 @@ func TestCodexSignInFollowsCodex(t *testing.T) {
 		{`{"auth_mode":5,"OPENAI_API_KEY":"made-up-key"}`, "", nil, true},
 	} {
 		fields, kind, moves, _, why := codexSignIn([]byte(c.file))
+		if strings.Contains(why, "made-up") {
+			t.Errorf("%s is left out as %q, which quotes the file", c.file, why)
+		}
 		carried := slices.Sorted(maps.Keys(fields))
 		if kind != c.kind || moves != (c.kind == "ChatGPT sign-in") || !slices.Equal(carried, c.carried) || (why != "") != c.leftOut {
 			t.Errorf("%s = %q, %v, carries %q, left out %q; want %q carrying %q, left out %v", c.file, kind, moves, carried, why, c.kind, c.carried, c.leftOut)

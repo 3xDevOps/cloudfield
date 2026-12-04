@@ -304,6 +304,17 @@ func claudeSubscription(fields map[string]json.RawMessage) bool {
 	return strings.TrimSpace(oauth.AccessToken) != "" || strings.TrimSpace(oauth.RefreshToken) != ""
 }
 
+// codexModes names each Codex login a sign-ins file does not carry; the
+// file's own text for any other mode is never shown.
+var codexModes = map[string]string{
+	"personalAccessToken": "a personal access token",
+	"bedrockApiKey":       "a Bedrock API key",
+	"bedrockAccessKeys":   "Bedrock access keys",
+	"chatgptAuthTokens":   "ChatGPT tokens from another app",
+	"headers":             "request headers",
+	"agentIdentity":       "an agent identity",
+}
+
 // codexSignIn reads Codex's auth.json data as Codex picks its login, and
 // keeps that login's fields alone: an API key, a copy, or a ChatGPT
 // sign-in, which moves. A login of another mode is left out, why says
@@ -318,7 +329,11 @@ func codexSignIn(data []byte) (fields map[string]json.RawMessage, kind string, m
 	case err != nil:
 		return nil, "", false, nil, err.Error() + again
 	case mode != signinfile.CodexAPIKey && mode != signinfile.CodexChatGPT:
-		return nil, "", false, nil, fmt.Sprintf("Codex signs in here with %q, which a sign-ins file does not carry", mode) + again
+		label, known := codexModes[mode]
+		if !known {
+			label = "an unrecognized auth_mode"
+		}
+		return nil, "", false, nil, "Codex signs in here with " + label + ", which a sign-ins file does not carry" + again
 	}
 	fields, dropped, err = signinfile.Keep(data, signinfile.CodexFields(mode))
 	if err != nil {
