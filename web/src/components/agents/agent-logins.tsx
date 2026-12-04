@@ -330,7 +330,7 @@ export function AddedSwitches({ login, sharedWith, client, onChanged }: {
 
 type Control = 'automatic' | 'shared'
 
-function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, onSignIn, signInRefused, renaming }: {
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
   login: AgentLogin
   /** Why the login cannot sign its agent in, verbatim. */
   problem?: string
@@ -352,8 +352,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onRemove: () => void
   /** Opens its sign-in; absent where no sign-in can run. */
   onSignIn?: () => void
-  /** Why the server refuses to sign this login in, verbatim: Sign in shows disabled beside it. */
-  signInRefused?: string
+  /** The id of the line saying why the server refuses added logins: an added login's Sign in again shows disabled, described by it. */
+  signInRefusedBy?: string
   renaming?: ReactNode
 }) {
   const now = Date.now()
@@ -412,8 +412,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {/* The vendor can reject an added login whose files look fine, which no problem shows, so every added login offers it. */}
           {onSignIn && (added || problem || login.kind === undefined) && (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-              <Button size="sm" variant="secondary" disabled={added && !!signInRefused} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
-              {added && signInRefused && <span className="font-code text-ui-sm break-words text-muted">{signInRefused}</span>}
+              <Button size="sm" variant="secondary" disabled={added && !!signInRefusedBy} aria-describedby={added ? signInRefusedBy : undefined} aria-label={`${added || problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{added || problem ? 'Sign in again' : 'Sign in'}</Button>
             </span>
           )}
         </div>
@@ -439,7 +438,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }
 
 /** The member's logins of Claude Code in priority order, each with its controls beside it. */
-export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefused }: {
+export function LoginList({ logins, defaultProblem, sharedWith, sharedError, client, onChanged, onSignIn, addedRefusedBy }: {
   logins: AgentLogin[]
   /** Why the default login cannot sign Claude Code in: agent.list's login_problem. */
   defaultProblem?: string
@@ -450,8 +449,8 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   /** Reads the list again, resolving true once a list read since is shown; a pending control waits for it, so it shows what the server keeps. */
   onChanged: () => Promise<boolean>
   onSignIn?: (login: AgentLogin) => void
-  /** agent.login.list's added_refused: an added login's Sign in shows disabled with it. */
-  addedRefused?: string | null
+  /** The id of the line saying why the server refuses added logins, when it does. */
+  addedRefusedBy?: string
 }) {
   const usage = useLoginUsage(client, logins)
   useClock()
@@ -506,7 +505,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn && (() => onSignIn(login))}
-            signInRefused={login.id === 'default' ? undefined : addedRefused ?? undefined}
+            signInRefusedBy={login.id === 'default' ? undefined : addedRefusedBy}
             renaming={renaming === login.id
               ? <RenameForm login={login} client={client} onCancel={() => setRenaming(null)} onFailed={() => void onChanged()} onDone={() => { setRenaming(null); void onChanged() }} />
               : undefined}

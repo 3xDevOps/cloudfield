@@ -202,20 +202,18 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             </div>
           </>
         ) : 'refused' in outcome && (
-          <>
-            {afterEnd === 'failed' && (
-              <Callout tone="failed" title="Your logins were not read" actions={<Button size="sm" variant="secondary" onClick={readAfterEnd}>Retry</Button>}>
+          <NothingAdded
+            text={outcome.refused}
+            onClose={closeSignIn}
+            onAgain={afterEnd === 'read' && !addedRefused && (!replaces || logins?.some((login) => login.id === replaces))
+              ? () => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }
+              : undefined}
+            below={afterEnd === 'failed' && (
+              <Callout tone="failed" title="Your logins were not read" actions={<Button size="sm" variant="secondary" onClick={readAfterEnd}>Read logins again</Button>}>
                 <span className="font-code">{readError}</span>
               </Callout>
             )}
-            <NothingAdded
-              text={outcome.refused}
-              onClose={closeSignIn}
-              onAgain={afterEnd === 'read' && !addedRefused && (!replaces || logins?.some((login) => login.id === replaces))
-                ? () => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }
-                : undefined}
-            />
-          </>
+          />
         )}
       </>
     )
@@ -254,6 +252,22 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   }
 
   const startError = error && <Callout tone="failed" role="alert" title="Sign-in not started"><span className="font-code"><ServerText text={error} /></span></Callout>
+  if (addedRefused && !readError && !signIn) {
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>Added logins cannot run on this server</DialogTitle>
+        </DialogHeader>
+        <StepBody>
+          {error !== addedRefused && startError}
+          <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={addedRefused} /></span></Callout>
+        </StepBody>
+        <div className={dialogFooterClass}>
+          <Button variant="secondary" onClick={closeSignIn}>Close</Button>
+        </div>
+      </>
+    )
+  }
   const title = replacing ? <>Sign in to <span className="font-code">{replacing.name}</span> again</> : named ? 'Add a Claude Code login' : 'Sign in again'
   return (
     <>
@@ -286,16 +300,6 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           {startError}
           <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null })} onCancelled={() => void reload()} />
         </StepBody>
-      ) : addedRefused ? (
-        <>
-          <StepBody>
-            {error !== addedRefused && startError}
-            <Callout tone="failed" role="alert"><span className="font-code"><ServerText text={addedRefused} /></span></Callout>
-          </StepBody>
-          <div className={dialogFooterClass}>
-            <Button variant="secondary" onClick={closeSignIn}>Close</Button>
-          </div>
-        </>
       ) : replacing ? (
         <>
           <StepBody>

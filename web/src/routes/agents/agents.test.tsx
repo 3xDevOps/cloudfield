@@ -390,8 +390,10 @@ describe('Claude Code logins', () => {
     mount()
     await flush()
     expect(within(claudeRow()).getByRole('button', { name: 'Add login' })).toHaveProperty('disabled', true)
-    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to work' })).toHaveProperty('disabled', true)
-    expect(within(claudeRow()).getAllByText("session VMs cannot verify an added login's mounts yet").length).toBe(2)
+    const again = within(claudeRow()).getByRole('button', { name: 'Sign in again to work' })
+    expect(again).toHaveProperty('disabled', true)
+    expect(document.getElementById(again.getAttribute('aria-describedby')!)!.textContent).toBe("Cannot add or sign in added logins here: session VMs cannot verify an added login's mounts yet")
+    expect(within(claudeRow()).getAllByText("session VMs cannot verify an added login's mounts yet").length).toBe(1)
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
   })
 

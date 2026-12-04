@@ -1,4 +1,4 @@
-import { type ComponentProps, useEffect, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
 import { LoginList, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
@@ -149,6 +149,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   }, [dialogOpen, reload, reloadLogins])
   const canSignIn = caps.hasWS('terminal')
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
+  const addedRefusedID = useId()
   const firstSignIn = signIn ? undefined : agents?.find((agent) => agent.installed === true && agent.login_command && agent.login_found === false)?.name
   // The phone tab bar's New stays unfilled while this page shows its own filled button.
   useHeaderPrimary(!screen && ((canSignIn && firstSignIn !== undefined) || (!!signIn && loginsServer && claudeInstalled)))
@@ -245,13 +246,15 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           onSignIn={canSignIn ? (login) => openSignIn(login.id === 'default'
                             ? { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }
                             : { agent: loginAgent, mode: 'again', login: login.id, name: login.name }) : undefined}
-                          addedRefused={logins.addedRefused}
+                          addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
                         />
                       )}
-                      {canAddLogin && (
-                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:pl-11">
-                          <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>
-                          {logins.addedRefused && <span className="font-code text-ui-sm break-words text-muted">{logins.addedRefused}</span>}
+                      {(canAddLogin || logins.addedRefused) && (
+                        <span className="flex flex-col items-start gap-1 sm:pl-11">
+                          {canAddLogin && <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>}
+                          {logins.addedRefused && (
+                            <span id={addedRefusedID} className="text-ui-sm text-muted">Cannot add or sign in added logins here: <span className="font-code break-words">{logins.addedRefused}</span></span>
+                          )}
                         </span>
                       )}
                     </>

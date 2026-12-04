@@ -140,13 +140,14 @@ export function LoginFacts({ login }: { login: AgentLogin }) {
 
 /** A sign-in that ended without adding anything: the server's words, verbatim. */
 /** A sign-in that added nothing, in the server's words. Start again shows only with `onAgain`, where trying again can succeed. */
-export function NothingAdded({ text, onAgain, onClose }: { text: string; onAgain?: () => void; onClose: () => void }) {
+export function NothingAdded({ text, onAgain, onClose, below }: { text: string; onAgain?: () => void; onClose: () => void; below?: ReactNode }) {
   return (
     <>
       <StepBody>
-        <Callout tone="failed" role="alert">
+        <Callout tone="failed" role="alert" title={below ? 'Sign-in result' : undefined}>
           <span className="font-code"><ServerText text={text} /></span>
         </Callout>
+        {below}
       </StepBody>
       <div className={dialogFooterClass}>
         <Button variant="secondary" onClick={onClose}>Close</Button>
