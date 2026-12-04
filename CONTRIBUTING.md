@@ -644,8 +644,9 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until
-30 minutes after the last nightly was published unless an admin ran
+minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
+the newest `main` commit with green push CI, waits until
+50 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -656,11 +657,23 @@ predecessor left without a release builds that tag again, but not
 before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
 
-A build publishes about 10 minutes after its run starts, so while new green
-commits arrive a nightly starts about every hour; a scheduled run GitHub
-starts late can put two about 45 minutes apart. GitHub delays and drops
-scheduled runs under load, so a quiet hour can also mean a run that never
-started.
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so a
+nightly starts about once an hour while new green commits arrive, never
+much closer than an hour after the last. GitHub delays and drops
+scheduled runs under load; the start on a passed push CI does not depend
+on the schedule, so a merge still starts a plan, which builds once the
+50-minute wait has passed or leaves the commit to the next start. A
+`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
+job skips every run but a passed `push` run of `CI` on this repository's
+`main`: never a pull request, a fork or the merge queue.
+
+A run, "build now" included, builds nothing while a `promote.yml` run has
+not ended (`reason=a Promote run holds the channels group until it ends:
+<run URL>`): a Promote holds the `channels` group through its approvals,
+and a nightly queued behind it would hold the `nightly` group, stopping
+every later nightly until the Promote is decided. Once it has ended, runs
+plan as usual.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before
