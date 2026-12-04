@@ -255,11 +255,13 @@ func copyRawStreams(stream io.ReadWriteCloser, input io.Reader, output io.Writer
 			return closeErr
 		}
 		inputDone = true
-		if result.err != nil {
+		if result.err != nil && !errors.Is(result.err, io.EOF) {
 			_ = stream.Close()
 			return result.err
 		}
-		closeErr = result.closeErr
+		if !errors.Is(result.closeErr, io.EOF) {
+			closeErr = result.closeErr
+		}
 	}
 }
 
