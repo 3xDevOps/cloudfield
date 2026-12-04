@@ -4,7 +4,7 @@ Cloudfield is self-hosted software. Nothing about you reaches the people who
 publish it unless you sign in to the edge they run, at `auth.cloudfield.ai`
 and `edge.cloudfield.ai`, or at that edge's older addresses
 ([What an edge stores](#what-an-edge-stores)). This page is the privacy
-policy for the Cloudfield Android app (package `io.aether.android`), whether it
+policy for the Cloudfield Android app (package `ai.cloudfield.android`, or `io.aether.android` for the older app that tells you to move), whether it
 came from a GitHub release or from Google Play, for the dashboard the app
 shows, and for that edge. Effective 2026-10-16.
 

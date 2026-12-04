@@ -102,7 +102,15 @@ func (e *Engine) vmFileDiff(ctx context.Context, run domain.RunID, path string) 
 	if err != nil {
 		return Patch{}, err
 	}
-	p, err := g.FileDiff(ctx, string(run), path)
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return Patch{}, err
+	}
+	p, err := g.CountedFileDiff(ctx, string(run), path, e.vmHeld(meta))
+	if errors.Is(err, guest.ErrGuestOutdated) {
+		p, err = g.FileDiff(ctx, string(run), path)
+		err = outdatedGuest(vmErr(err))
+	}
 	if err != nil {
 		return Patch{}, vmErr(err)
 	}

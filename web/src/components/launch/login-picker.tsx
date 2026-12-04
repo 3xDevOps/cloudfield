@@ -1,25 +1,26 @@
 import { type ReactNode, useEffect, useId, useState } from 'react'
 import { kindWords, loginAgent } from '@/components/agents/agent-logins'
-import { Coins } from '@/components/icons'
+import { Coins, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
 import { limitWords } from '@/routes/settings/usage'
 
 const automatic = '@automatic'
+const addLogin = '@add'
 
-/** The member's own Claude Code logins, read anew each time `enabled` turns on or `attempt` changes; null while off or reading. */
-export function useOwnLogins(client: Pick<Api, 'agentLoginList'>, enabled: boolean, attempt = 0): { logins: AgentLogin[] | null; error: string | null } | null {
-  const [read, setRead] = useState<{ logins: AgentLogin[] | null; error: string | null } | null>(null)
+/** The member's own Claude Code logins, read anew each time `enabled` turns on or `attempt` changes; null while off or reading. `addedRefused` is agent.login.list's added_refused. */
+export function useOwnLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, attempt = 0): { logins: AgentLogin[] | null; addedRefused: string | null; error: string | null } | null {
+  const [read, setRead] = useState<{ logins: AgentLogin[] | null; addedRefused: string | null; error: string | null } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let live = true
-    client.agentLoginList(loginAgent).then(
-      (list) => live && setRead({ logins: list, error: null }),
-      (err: unknown) => live && setRead({ logins: null, error: message(err) }),
+    client.agentLoginState(loginAgent).then(
+      (list) => live && setRead({ logins: list.logins, addedRefused: list.added_refused || null, error: null }),
+      (err: unknown) => live && setRead({ logins: null, addedRefused: null, error: message(err) }),
     )
     return () => {
       live = false
@@ -70,12 +71,14 @@ export function MoveSwitch({ accounts, moves, onMoves, disabled }: {
 /**
  * Which of the member's own logins a launch starts on; '' lets the server choose. A `value` the list no longer holds shows no choice.
  * `usage` is any login's usage the dialog already read, by login id, for its limit state; `moves` is whether automatic changes are on.
- * `move` is the MoveSwitch, shown under the help.
+ * `move` is the MoveSwitch, shown under the help. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
  */
-export function LoginPicker({ logins, value, onChange, usage = {}, now, moves, move, disabled }: {
+export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage = {}, now, moves, move, disabled }: {
   logins: AgentLogin[]
   value: string
   onChange: (login: string) => void
+  onAdd?: () => void
+  addRefused?: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
   moves: boolean
@@ -106,7 +109,7 @@ export function LoginPicker({ logins, value, onChange, usage = {}, now, moves, m
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <Label htmlFor="launch-login">Login</Label>
-      <Select value={known ? value || automatic : ''} onValueChange={(next) => onChange(next === automatic ? '' : next)} disabled={disabled}>
+      <Select value={known ? value || automatic : ''} onValueChange={(next) => next === addLogin ? onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
         <SelectTrigger id="launch-login" className="w-full min-w-0">
           <SelectValue placeholder="Pick a login" />
         </SelectTrigger>
@@ -116,6 +119,12 @@ export function LoginPicker({ logins, value, onChange, usage = {}, now, moves, m
           {logins.map((login) => (
             <SelectItem key={login.id} value={login.id} description={detail(login)}>{login.name}</SelectItem>
           ))}
+          {onAdd && (
+            <>
+              <SelectSeparator />
+              <SelectItem value={addLogin} disabled={!!addRefused} description={addRefused}><span className="inline-flex items-center gap-2"><Plus aria-hidden className="size-3.5 text-muted" />Add a login…</span></SelectItem>
+            </>
+          )}
         </SelectContent>
       </Select>
       {known && (

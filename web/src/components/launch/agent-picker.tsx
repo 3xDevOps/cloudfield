@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import type { AgentInfo } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 export function launchable(agent: AgentInfo): boolean {
   return agent.installed === true && agent.login_missing !== true && agent.own_account_only !== true && !agent.unavailable
@@ -26,10 +27,14 @@ export function needsLogin(owner = 'the owner', clip = true): string {
   return `Needs ${clip && owner.length > 13 ? `${owner.slice(0, 12)}…` : owner}'s login`
 }
 
-function status(agent: AgentInfo, owner: string | undefined): string {
+/** An added login picked in Login: the launch runs on it, not on the default login agent.list speaks of. */
+export type PickedLogin = { agent: string; problem?: string }
+
+function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin | undefined): string {
   if (agent.login_missing) return needsLogin(owner)
   if (agent.own_account_only) return 'Your account only'
   if (agent.unavailable) return 'Unavailable'
+  if (agent.name === picked?.agent) return picked.problem ? 'Signed out' : 'Ready'
   if (agent.login_problem) return signedOutState(agent)
   if (agent.source !== 'shipped' || agent.login_found === undefined) return ''
   return agent.login_found ? 'Ready' : 'Sign in after launch'
@@ -42,6 +47,7 @@ export function AgentPicker({
   onChange,
   onSetUp,
   owner,
+  picked,
   disabled = false,
 }: {
   label: string
@@ -50,13 +56,17 @@ export function AgentPicker({
   onChange: (name: string) => void
   onSetUp?: () => void
   owner?: string
+  picked?: PickedLogin
   disabled?: boolean
 }) {
   const phone = useMediaQuery(phoneScreen)
   const [browsing, setBrowsing] = useState(false)
   const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
   const rows = [
-    ...sorted.map((agent) => ({ name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner), title: agent.login_missing ? needsLogin(owner, false) : agent.login_problem || status(agent, owner), warns: Boolean(agent.login_problem), enabled: launchable(agent) })),
+    ...sorted.map((agent) => {
+      const problem = agent.name === picked?.agent ? picked.problem : agent.login_problem
+      return { name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner, picked), title: agent.login_missing ? needsLogin(owner, false) : problem || status(agent, owner, picked), warns: Boolean(problem), enabled: launchable(agent) }
+    }),
     { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
   ]
   const chosen = rows.find((row) => row.name === value)
@@ -139,21 +149,25 @@ export function RefusalNotes({ agents, accountName, accountPlace }: { agents: Ag
   )
 }
 
-/** `owner` is the shared account's owner; without it the account is the member's own. */
-export function SignedOutNote({ agent, owner, onSignIn }: { agent: AgentInfo | undefined; owner?: string; onSignIn: () => void }) {
+/** `owner` is the shared account's owner; without it the account is the member's own. `signedIn`: a picked added login signs the agent in. */
+export function SignedOutNote({ agent, owner, signedIn = false }: { agent: AgentInfo | undefined; owner?: string; signedIn?: boolean }) {
+  const canSignIn = useCanSignIn()
   if (!agent?.installed || !agent.login_problem) return null
+  const blocks = agent.login_blocks_launch && !signedIn
   return (
     <Callout
       tone="needs-you"
       role="status"
       title={signedOutTitle(agent, owner)}
-      actions={!owner && <Button type="button" size="sm" variant="secondary" onClick={onSignIn}>Sign in on Agents</Button>}
+      actions={!owner && canSignIn && <Button type="button" size="sm" variant="secondary" aria-label={`Sign in to ${agentLabel(agent, agent.name)} again`} hint={`Sign in to ${agentLabel(agent, agent.name)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>}
     >
       <p className="font-code text-ui-sm">{agent.login_problem}</p>
-      <p className="mt-1">
-        {owner ? <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</> : 'Sign in again on the Agents page.'}
-        {agent.login_blocks_launch && ' Until then a launch here is refused, unless a workspace variable signs the agent in.'}
-      </p>
+      {(owner || blocks) && (
+        <p className="mt-1">
+          {owner && <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</>}
+          {blocks && (owner ? ' Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused') + ', unless a workspace variable signs the agent in.'}
+        </p>
+      )}
     </Callout>
   )
 }

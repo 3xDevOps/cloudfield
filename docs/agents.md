@@ -337,7 +337,8 @@ cloudfield session "fix the flaky test" --agent claude --login work
 Notes, reasons and prompts name a login as its member's name with an added
 login's name after it, `Ada (work)`; a default login is the member's name
 alone. The dashboard's **Agents** page lists the same logins with the same
-controls, and the launch dialog's **Login** field names one. The CLI prints a
+controls, and the launch dialog's **Login** field names one or, with **Add a
+login…**, adds one and picks it. The CLI prints a
 server's refusal as `rpc error <code>: <message>`; the quotes below are the
 message.
 
@@ -376,15 +377,16 @@ the setting it has, on unless you turned it off: `cloudfield agent logins`
 shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
 it off.
 
-`--as <name>` runs `claude auth login` in a container of its own, with your
-home mounted and the new login's directory mounted over the files that hold
-your default login, so Claude Code saves the sign-in into the new login. The
+`--as <name>` runs `claude auth login` in a sandbox of its own (a container,
+or a VM on a server that runs sessions as VMs), with your home mounted and
+the new login's directory mounted over the files that hold your default
+login, so Claude Code saves the sign-in into the new login. The
 `claude` it runs is the one in your home's `~/.local/bin`: code planted in your
 home runs during the sign-in and can capture the new login
 ([security.md](security.md#several-logins)). It prints:
 
 ```text
-adding login work as lgn-…: claude auth login runs in a container of its own; follow its prompts
+adding login work as lgn-…: claude auth login runs in a sandbox of its own; follow its prompts
 if this terminal goes before the sign-in ends, return to it with: cloudfield agent login claude --attach lgn-…
 ```
 
@@ -489,8 +491,9 @@ sign-in.
 
 A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
-returns as the login's `problem`. **Sign in again** on the
-**Agents** page runs the same sign-in as **Add login** (`agent.login.add`
+returns as the login's `problem`. **Sign in again**, on the login's row on the
+**Agents** page, beside that refusal in the launch dialog, or on a session
+on the login that the agent refused, runs the same sign-in as **Add login** (`agent.login.add`
 with `replace` set to the login's id) and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it
 ends, so a rename or switch you change meanwhile stays. The CLI has no such
@@ -734,7 +737,7 @@ usable again at 2026-11-27T18:00:00Z`
 | A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
 | An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
 | An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
-| Session VMs (`session-runtime vm`) | Adding a login, or signing one in again, is refused before a sign-in is reserved or a container built: `session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one`. `cloudfield agent login claude --as <name>` prints it before anything else and exits non-zero; the dashboard's **Add login** shows it under the name you typed, as **Sign-in not started**, whatever name that is. `agent.login.list` carries the same words as `added_refused`, which is empty wherever an added login can run. A launch on a login added before the server ran VMs is refused with `scheduler: session VMs cannot verify an added login's mounts yet, so they do not run on one; launch on the default login` | Cloudfield cannot yet check a VM's mounts. |
+| **Sign in again** on a server that runs sessions as VMs (`session-runtime vm`) | `scheduler: sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again`, before a sign-in is reserved or a container built. `agent.login.list` carries the same words, without `scheduler: `, as `replace_refused`, which is empty wherever Sign in again can run. | A session VM reads its login by path, so one running on the login would write into the new sign-in. |
 
 Anthropic's pages show how to stay [signed in to several accounts, each in
 its own configuration directory](https://code.claude.com/docs/en/authentication),

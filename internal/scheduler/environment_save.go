@@ -270,8 +270,45 @@ func (s *Scheduler) removeObsoleteMemberImages(ctx context.Context, member domai
 }
 
 // imageRecordFile, under the state directory, lists one tag per line: the
-// default standard image tags this server ran.
+// default standard image tags this server ran and the default browser tags
+// Docker created a companion from for it.
 const imageRecordFile = "default-images"
+
+// recordingBrowserRuntime records the default browser tag once Docker has
+// created a companion from it. A companion in a session VM runs from the
+// browser disk the VM booted with, not from the Docker tag.
+type recordingBrowserRuntime struct {
+	runtime.Runtime
+	runtime.BrowserRuntime
+	s *Scheduler
+}
+
+func (s *Scheduler) browserRuntime() runtime.Runtime {
+	if browserRuntime, ok := s.cfg.Runtime.(runtime.BrowserRuntime); ok {
+		return recordingBrowserRuntime{Runtime: s.cfg.Runtime, BrowserRuntime: browserRuntime, s: s}
+	}
+	return s.cfg.Runtime
+}
+
+func (r recordingBrowserRuntime) CreateBrowser(ctx context.Context, spec runtime.BrowserSpec) (runtime.ID, error) {
+	id, err := r.BrowserRuntime.CreateBrowser(ctx, spec)
+	if err != nil {
+		return id, err
+	}
+	s := r.s
+	if _, inVM := s.saver(spec.RunContainer); inVM || spec.Image != s.cfg.DefaultBrowserImage || !releaseTagged(spec.Image) {
+		return id, nil
+	}
+	s.imageRecordMu.Lock()
+	defer s.imageRecordMu.Unlock()
+	tags, data, missing, recordErr := s.readImageRecord(ctx, imageRepo(s.cfg.DefaultStandardImage))
+	if recordErr != nil {
+		slog.Warn("scheduler: the image record cannot be used; the browser image is not recorded", "tag", spec.Image, "error", recordErr)
+		return id, nil
+	}
+	s.writeImageRecord(append(tags, spec.Image), data, missing)
+	return id, nil
+}
 
 // vmImageStore is a runtime with its own image store under this server's
 // data directory, as the VM runtime has; no other server uses its tags.
@@ -350,10 +387,10 @@ func (s *Scheduler) writeImageRecordFile(data []byte) error {
 // nothing references any more, so the images a server upgrade replaced do not
 // stay on disk. A VM runtime's own image store loses every such tag. Another
 // server on the same Docker daemon runs tags of the same repositories, so
-// only standard tags in imageRecordFile are removed from Docker, and no
-// browser tag is. The standard tag is recorded while it is this server's
-// default and its --standard-image. A record that cannot be read or parsed
-// stops the Docker sweep until a person removes it. Only the default
+// only tags in imageRecordFile are removed from Docker. The standard tag is
+// recorded while it is this server's default and its --standard-image. A
+// record that cannot be read or parsed stops the Docker sweep until a person
+// removes it. Only the default
 // repositories are swept: a browser image pinned by --browser-image (a tag,
 // digest or image ID) stops the browser sweep, since removing the last tag of
 // a pinned ID deletes the image, and a source build's browser image is built
@@ -406,7 +443,7 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 	slices.Sort(recorded)
 	kept := make([]string, 0, len(recorded))
 	for _, tag := range slices.Compact(recorded) {
-		if refs[tag] || imageRepo(tag) != repo {
+		if refs[tag] || !slices.Contains(repos, imageRepo(tag)) {
 			kept = append(kept, tag)
 			continue
 		}

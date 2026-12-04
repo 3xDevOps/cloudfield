@@ -128,7 +128,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		// every remover of the checkout or its store also takes.
 		lock := e.snapshotLock(run)
 		lock.Lock()
-		tree, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		tree, _, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 		lock.Unlock()
 		if err != nil {
 			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
@@ -320,6 +320,11 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if err != nil {
 		return err
 	}
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if runErr := e.runRepoGit(ctx, repo, e.gitEnv(), "gc", "--prune=now", "--quiet"); runErr != nil {
 		return fmt.Errorf("gitengine: prune evidence objects: %w", runErr)
 	}
@@ -496,7 +501,7 @@ func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, ru
 		"GIT_COMMITTER_EMAIL="+committerEmail,
 	)
 	commit, err := e.gitIn(ctx, repo, env, "commit-tree", tree, "-p", base,
-		"-m", fmt.Sprintf("aether evidence %s for session %s", packetID, run))
+		"-m", fmt.Sprintf("cloudfield evidence %s for session %s", packetID, run))
 	if err != nil {
 		return "", fmt.Errorf("gitengine: create evidence commit: %w", err)
 	}

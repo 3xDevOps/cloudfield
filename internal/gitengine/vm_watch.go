@@ -53,6 +53,12 @@ type vmWatch struct {
 	lastFiles  []events.FileDiffStat
 	historyGap bool
 	lastWarn   time.Time
+	// held answers the VM's held events of one count; the next count's
+	// first event starts a new budget of ids. heldIDs and heldAt bound them
+	// all to the watch's snapshot rate: one count's ids per snapshot.
+	held    guest.Held
+	heldIDs float64
+	heldAt  time.Time
 	// tokens and tokensAt limit what the VM gets recorded to what a diff
 	// watch reports at most: a snapshot and a moved HEAD per MinInterval.
 	tokens   float64
@@ -102,8 +108,8 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 	watchCtx, cancel := context.WithCancel(context.Background())
 	w := &vmWatch{
 		e: e, run: run, meta: meta, ctx: watchCtx, cancel: cancel, finished: make(chan struct{}), wake: make(chan struct{}, 1),
-		lastTree: lastTree, historyGap: !errors.Is(gapErr, os.ErrNotExist),
-		tokens: vmWatchBurst, tokensAt: time.Now(),
+		lastTree: lastTree, historyGap: !errors.Is(gapErr, os.ErrNotExist), held: e.vmHeld(meta),
+		tokens: vmWatchBurst, tokensAt: time.Now(), heldIDs: vmWatchBurst * maxHeldIDs, heldAt: time.Now(),
 	}
 	e.mu.Lock()
 	if e.closed || e.watches[run] != nil {
@@ -196,6 +202,17 @@ func (w *vmWatch) follow() (bool, error) {
 		case ev.Changed:
 			w.lastChange.Store(time.Now().UnixNano())
 			continue
+		case ev.Held != nil:
+			missing, heldErr := w.answerHeld(ev.Held, ev.HeldStart)
+			if heldErr == nil {
+				heldErr = watch.Answer(ev.Seq, missing)
+			} else {
+				heldErr = watch.Ack(ev.Seq, heldErr, GitReason(heldErr))
+			}
+			if heldErr != nil {
+				return heard, heldErr
+			}
+			continue
 		case !w.allow():
 			failure = errors.New("gitengine: the session VM reports faster than its diff watch snapshots")
 		case ev.Diff != nil:
@@ -209,10 +226,26 @@ func (w *vmWatch) follow() (bool, error) {
 				slog.Warn("gitengine: refused what a session VM reported", "run", string(w.run), "error", failure)
 			}
 		}
-		if err := watch.Ack(ev.Seq, failure); err != nil {
+		if err := watch.Ack(ev.Seq, failure, GitReason(failure)); err != nil {
 			return heard, err
 		}
 	}
+}
+
+// answerHeld answers one held event, within the budget of the count start
+// begins and the watch's rate.
+func (w *vmWatch) answerHeld(ids []string, start bool) ([]string, error) {
+	now := time.Now()
+	w.heldIDs = min(vmWatchBurst*maxHeldIDs, w.heldIDs+vmWatchBurst*maxHeldIDs*float64(now.Sub(w.heldAt))/float64(w.e.cfg.MinInterval))
+	w.heldAt = now
+	if w.heldIDs < float64(len(ids)) && !w.flushing.Load() {
+		return nil, fmt.Errorf("%w: the session VM asks about held content faster than its diff watch snapshots", ErrSnapshotStorageLimit)
+	}
+	w.heldIDs = max(0, w.heldIDs-float64(len(ids)))
+	if start {
+		w.held = w.e.vmHeld(w.meta)
+	}
+	return w.held(w.ctx, ids)
 }
 
 // record checks one snapshot the VM reports, copies its objects and records
@@ -241,11 +274,12 @@ func (w *vmWatch) record(data []byte) error {
 	if err != nil {
 		return err
 	}
-	tree, err := w.e.recordWatchSnapshot(ctx, w.run, base, func() (string, error) {
-		if retainErr := w.e.retainSnapshot(ctx, store, payload.Tree); retainErr != nil {
-			return "", retainErr
+	tree, err := w.e.recordWatchSnapshot(ctx, w.run, base, func() (string, bool, error) {
+		fresh, retainErr := w.e.retainSnapshot(ctx, store, payload.Tree)
+		if retainErr != nil {
+			return "", false, retainErr
 		}
-		return payload.Tree, nil
+		return payload.Tree, fresh, nil
 	}, func(tree string) error {
 		if tree == w.lastTree && base == w.lastBase && !w.historyGap {
 			return nil
@@ -306,23 +340,23 @@ func (e *Engine) vmSnapshotFiles(ctx context.Context, store, base, tree string) 
 // checkVMSnapshot copies a reported snapshot's objects and returns the base
 // its stats count from, once the tree is a tree within the snapshot bound,
 // the head a commit, and the base a commit between the fork point and the
-// head.
+// head. The objects stay in quarantine until the tree and head pass.
 func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta runMeta, store string, p events.RunDiffPayload, lastTree string) (string, error) {
 	wants := []string{p.Tree}
 	if p.Head != "" {
 		wants = append(wants, p.Head)
 	}
-	if err := e.fetchVMObjects(ctx, run, store, wants, []string{meta.Base, lastTree}, maxVMPackBytes); err != nil {
+	err := e.receiveVMCounted(ctx, run, meta, store, wants, []string{meta.Base, lastTree}, ErrSnapshotStorageLimit, func(env []string, held heldContent) error {
+		if kind := e.objectTypeIn(ctx, store, env, p.Tree); kind != "tree" {
+			return fmt.Errorf("%w: session %s reported a %s as its snapshot tree", ErrInvalidObjectID, run, kind)
+		}
+		if p.Head != "" && e.objectTypeIn(ctx, store, env, p.Head) != "commit" {
+			return fmt.Errorf("%w: session %s reported %s as its HEAD commit", ErrInvalidObjectID, run, p.Head)
+		}
+		return e.checkTreeBounds(ctx, store, env, held, p.Tree, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+	})
+	if err != nil {
 		return "", err
-	}
-	if kind := e.objectType(ctx, store, p.Tree); kind != "tree" {
-		return "", fmt.Errorf("%w: session %s reported a %s as its snapshot tree", ErrInvalidObjectID, run, kind)
-	}
-	if err := e.checkTreeBounds(ctx, store, heldContent{}, p.Tree, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
-		return "", err
-	}
-	if p.Head != "" && e.objectType(ctx, store, p.Head) != "commit" {
-		return "", fmt.Errorf("%w: session %s reported %s as its HEAD commit", ErrInvalidObjectID, run, p.Head)
 	}
 	if p.Base == "" || p.Base == meta.Base {
 		return meta.Base, nil
@@ -465,7 +499,15 @@ func (e *Engine) vmPatch(ctx context.Context, run domain.RunID, checkout string,
 	if err != nil {
 		return Patch{}, err
 	}
-	p, err := g.Patch(ctx, string(run), req.From, maxBytes)
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return Patch{}, err
+	}
+	p, err := g.CountedPatch(ctx, string(run), req.From, maxBytes, e.vmHeld(meta))
+	if errors.Is(err, guest.ErrGuestOutdated) {
+		p, err = g.Patch(ctx, string(run), req.From, maxBytes)
+		err = outdatedGuest(vmErr(err))
+	}
 	if err != nil {
 		return Patch{}, vmErr(err)
 	}

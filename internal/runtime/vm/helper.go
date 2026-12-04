@@ -15,6 +15,10 @@ type helper interface {
 	Boot(context.Context, guest.BootSpec) error
 	Spawn(context.Context, guest.ProcessSpec) (process, error)
 	Process(id string) process
+	// Connect connects the helper to a Unix socket in the VM and returns
+	// the connection as a process; errors.ErrUnsupported reports a helper
+	// from before the call.
+	Connect(ctx context.Context, id, path string) (process, error)
 	Stats(context.Context) (guest.Stats, error)
 	SyncClock(context.Context, time.Time) error
 	PowerOff(context.Context) error
@@ -50,6 +54,14 @@ type guestClient struct{ *guest.Client }
 
 func (c guestClient) Spawn(ctx context.Context, spec guest.ProcessSpec) (process, error) {
 	p, err := c.Client.Spawn(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return guestProcess{p}, nil
+}
+
+func (c guestClient) Connect(ctx context.Context, id, path string) (process, error) {
+	p, err := c.Client.Connect(ctx, id, path)
 	if err != nil {
 		return nil, err
 	}

@@ -237,9 +237,12 @@ type Service struct {
 	// reschedule asks the check loop, with a kick, to take the release the
 	// last check found again: the automatic-updates setting changed.
 	reschedule atomic.Bool
-	kick       chan struct{}
-	stop       context.CancelFunc
-	loop       sync.WaitGroup
+	// nextLook is when the check loop next looks at the channel pointer.
+	// Only the loop reads and writes it.
+	nextLook time.Time
+	kick     chan struct{}
+	stop     context.CancelFunc
+	loop     sync.WaitGroup
 }
 
 // New builds the service. It never fails on a deployment fact: self-update

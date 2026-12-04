@@ -83,10 +83,12 @@ type Config struct {
 }
 
 // Relay passes on what the diff watch of a checkout reports, under the
-// checkout's key.
+// checkout's key, and asks the server which of a capture's blob ids the
+// workspace repository lacks; start marks a count's first question.
 type Relay interface {
 	Snapshot(ctx context.Context, key domain.RunID, payload events.RunDiffPayload) error
 	BranchMoved(ctx context.Context, key domain.RunID, head string) error
+	Missing(ctx context.Context, key domain.RunID, ids []string, start bool) ([]string, error)
 }
 
 // runInfo is a watch-registry entry. Entries are created by StartDiffWatch
@@ -140,6 +142,15 @@ type Engine struct {
 	// waits for those: they only try those under it (lockRepoRewrite). mu
 	// guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
+	// repoFences holds, under mu, one fence per workspace repository by
+	// directory name: its evidence prune, and the pins and removals of held
+	// content in it, take it in turn, after repoMaintenanceMu when they take
+	// both. A held pin takes only the fence, so a prune in one workspace
+	// delays no other.
+	repoFences map[string]chan struct{}
+	// heldPins caches, under mu, the objects each session's held pin keeps;
+	// a session's set changes only under its repository's fence.
+	heldPins map[domain.RunID]map[string]bool
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
 	alternatesMu sync.Mutex
@@ -206,6 +217,8 @@ func New(cfg Config) (*Engine, error) {
 		snapshotLocks: make(map[domain.RunID]*sync.Mutex),
 		repoLocks:     make(map[domain.WorkspaceID]*sync.RWMutex),
 		captureIDs:    make(map[domain.RunID]map[string]treeEntry),
+		heldPins:      make(map[domain.RunID]map[string]bool),
+		repoFences:    make(map[string]chan struct{}),
 		gcDelay:       repoGCDelay,
 		pruneCtx:      pruneCtx,
 		cancelPrunes:  cancelPrunes,

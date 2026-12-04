@@ -21,8 +21,8 @@ func checkOwner(path string, info fs.FileInfo) error {
 		return nil
 	}
 	if uid := os.Geteuid(); uint32(uid) != st.Uid {
-		return fmt.Errorf("%s belongs to uid %d and this command runs as uid %d; run it as the edge's user, as in sudo -u aether-edge aether-edge servers list",
-			path, st.Uid, uid)
+		return fmt.Errorf("%s belongs to uid %d and this command runs as uid %d; run it as the edge's user, as in sudo -u aether-edge %s servers list",
+			path, st.Uid, uid, commandName)
 	}
 	return nil
 }
@@ -62,8 +62,8 @@ func checkDataDir(dir string) error {
 			return fmt.Errorf("data directory: %w", err)
 		}
 		if owner := info.Sys().(*syscall.Stat_t).Uid; owner != uint32(uid) {
-			return fmt.Errorf("%s belongs to uid %d and aether-edge runs as uid %d; the edge opens only files it created, so run chown -R %d %s",
-				path, owner, uid, uid, dir)
+			return fmt.Errorf("%s belongs to uid %d and %s runs as uid %d; the edge opens only files it created, so run chown -R %d %s",
+				path, owner, commandName, uid, uid, dir)
 		}
 	}
 	return nil

@@ -308,7 +308,8 @@ member who may launch a session may pick any tier.
   that root maps to an unprivileged host user.
 - An Enhanced session's adapter runs under a
   [keeper](enhanced-sessions.md#restarts-and-failures) that outlives server
-  restarts. The keeper and the server's bridge to it run as root and cannot
+  restarts. The keeper and the server's bridge to it, which in a session VM
+  is the VM's helper (PID 1), run as root and cannot
   be traced, and their socket sits in a root-only directory under
   `/run/aether-acp`, so the agent's user cannot read the conversation's
   stream, inject into it or take it over. The adapter itself runs as the
@@ -630,6 +631,20 @@ reads a login to learn its usage, its kind and whether it is signed out; no RPC
 returns its content. `agent.login.list` gives an added login's signed-out
 reason as `problem`, the words a launch on it is refused with.
 
+On a server that runs sessions as VMs (`session-runtime vm`), the sign-in
+runs in a VM of its own, and a session's login files reach its guest
+through the VM's [file service](vm-guest.md#the-file-service): the server
+decides which login's directory each share serves, resolves the file
+beneath that directory on every request and enforces read-only there.
+Before the session or the sign-in runs, the guest checks that each of the
+login's shares is mounted at its target and that nothing covers it
+([vm-guest.md](vm-guest.md#sessions-and-processes)), as Docker checks a
+container's subpath mounts; a launch, move or reopen whose check fails does
+not start. After the check, a session can still run the agent on its own
+home's login, which it already held: Cloudfield then still shows the
+session on the added login, and the session reaches no other member's
+login.
+
 Only the member signs a login in. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel` and the sign-in's terminal refuse the assistant with
 `only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
@@ -663,7 +678,8 @@ What they do not stop:
   so code one session plants there runs in the next container. Whether root in
   a session can unmount what covers the default login depends on the container
   runtime's capabilities, not on sudo alone: unmounting needs `CAP_SYS_ADMIN`,
-  which Docker's default capability set leaves out. A compromised session
+  which Docker's default capability set leaves out. Root in a session VM has
+  every capability in its guest and can unmount it. A compromised session
   can reach, in time, every login Cloudfield puts that member's sessions on,
   and each login left automatic adds to that. Isolated sessions do not write
   to the home and narrow this.
@@ -678,7 +694,8 @@ What they do not stop:
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
   added with; its owner uses Sign in again on the Agents page, or removes it
-  and adds it again`.
+  and adds it again` (on a server that runs sessions as VMs, `its owner
+  removes it and adds it again`).
 - **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
   sign-in of another kind, or of another account than the email and
   organisation the login recorded. That check guards against a mistake, not
