@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -219,6 +220,39 @@ func TestAStoppedVMKeepsAndPublishesTheAgentsRefusedCommit(t *testing.T) {
 	}
 	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != head {
 		t.Fatalf("%s = %s, want %s", p.branch, got, head)
+	}
+}
+
+// A VM's publish of a merge of a release only a workspace tag holds copies
+// only the merge from the VM: the release stays the workspace's.
+func TestVMPublishOfATaggedReleaseMergeCopiesOnlyTheMerge(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	work := t.TempDir()
+	runGit(t, work, "clone", "--quiet", p.repo, work)
+	runGit(t, work, "checkout", "--quiet", "--detach")
+	data := make([]byte, 100_000)
+	_, _ = rand.Read(data)
+	if err := os.WriteFile(filepath.Join(work, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, work, "add", "big.bin")
+	runGit(t, work, "commit", "--quiet", "-m", "release")
+	runGit(t, work, "tag", "-a", "-m", "v1", "v1")
+	runGit(t, work, "push", "--quiet", "origin", "refs/tags/v1")
+	runGit(t, p.checkout, "fetch", "--quiet", p.repo, "refs/tags/v1:refs/tags/v1")
+	runGit(t, p.checkout, "merge", "--quiet", "--no-ff", "--no-edit", "v1")
+	head := runGit(t, p.checkout, "rev-parse", "HEAD")
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+		t.Fatalf("publishing a merge of a tagged release = %q, %v; want %s", got, err, head)
+	}
+	store := filepath.Join(filepath.Dir(filepath.Dir(p.repo)), "checkouts", string(testRun)+".diffsnap")
+	for line := range strings.SplitSeq(runGit(t, store, "count-objects", "-v"), "\n") {
+		if kib, ok := strings.CutPrefix(line, "size-pack: "); ok {
+			if n, err := strconv.Atoi(kib); err != nil || n >= 50 {
+				t.Fatalf("the session's store holds %s KiB of packs copied from the VM, want the merge alone", kib)
+			}
+		}
 	}
 }
 

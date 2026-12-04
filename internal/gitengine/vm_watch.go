@@ -411,13 +411,13 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return err
 	}
-	// The VM leaves out what it shares with any branch of the workspace,
-	// such as a base branch it merged.
-	branches, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/")
+	// The VM leaves out what it shares with any branch or tag of the
+	// workspace, such as a base branch or a tagged release it merged.
+	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/", "refs/tags/")
 	if err != nil {
 		return err
 	}
-	haves := append([]string{meta.Base, have}, strings.Fields(branches)...)
+	haves := append([]string{meta.Base, have}, strings.Fields(shared)...)
 	// The copy into the session's store is bounded by what one copy may
 	// bring, not by the workspace's bound, so a HEAD that bound refuses is
 	// staged in the store, which a stopped VM's later publish reads.
