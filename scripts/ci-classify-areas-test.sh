@@ -139,6 +139,7 @@ internal/ctxlock: reached only through the scheduler
 internal/envname: reached only through the scheduler
 internal/evidence: reached only through the scheduler
 internal/fallback: reached only through the scheduler
+internal/hostproc: reached only through the scheduler; its tests read a fake /proc and the real one, with no VM
 internal/github: reached only through the scheduler
 internal/jsonc: reached only through the scheduler
 internal/memberhome: the VM engine takes one function from it, which its unit tests cover

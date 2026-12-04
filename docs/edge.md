@@ -443,6 +443,33 @@ first connection with the proof holds no `signs.json`. After restoring it, the
 server accepts connections without the proof until the next one with it; check
 the `key proof` line of `edge status`.
 
+The server's `hello` also asks the edge to sign its control messages
+(`sign_frames`). An edge that does sends its `ready` and every later message in
+a signed envelope, numbered from 0, signed with its key for this server, the
+address the server dialed, the nonce and the protocol of this connection. The
+server verifies the `ready` under the key it names before it accepts or pins
+that key, refuses one that does not verify, and records the first connection
+with a signed `ready` in `signs.json` too. From then on it refuses a `ready`
+from that key that is not signed, on the running connection, `edge move` and
+`edge leave`, before it applies anything in it, and the `key proof` line reads:
+
+```
+key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused
+```
+
+The refusal, in the log and after `disconnected since <time>:`, names both ways
+back:
+
+```
+the edge at https://<edge-host> presented the pinned key SHA256:<key> but did not sign its control messages on this connection (the ready is not signed); it has signed them since <date>, and since then this server refuses a connection without them. Ask the edge's operator; if they rolled the edge back, update it again or accept it with `sudo cloudfield-server edge trust` (with the service's --config <file>, if it has one)
+```
+
+A later message that is not signed, does not verify, or is not the next number
+closes the control connection without applying it, and the server reconnects:
+`closed the control connection: frame <n>: <reason>`. An edge that never signs
+its control messages keeps working as before, and `edge trust` removes this
+record with the rest of `signs.json`.
+
 ### Signing in and linking
 
 ```sh
@@ -2262,6 +2289,21 @@ restore that backup with the new binary or image (older releases have no
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
 
+#### Rolling back below signed control messages
+
+An edge signs its control messages to every server whose `hello` asks for it
+([Checking the connection](#checking-the-connection)), and such a server records
+that it does. Rolling the edge back to a release that does not sign them is
+refused by every server that has recorded them: each keeps retrying and logs
+`... did not sign its control messages on this connection (the ready is not
+signed) ...`, until the edge is updated again or that server's operator runs
+`sudo cloudfield-server edge trust`, with the service's `--config <file>` if it
+has one. The updater's protocol check on
+`--rollback` does not cover this: signing is a capability the server asks for,
+not an edge protocol number, so `aether-edge-update --rollback` goes to such a
+release without a warning. Roll back below it only when you can update again or
+reach every server's operator.
+
 ### Automatic updates
 
 `aether-edge-update` ([`scripts/edge-update.sh`](../scripts/edge-update.sh))
@@ -2446,7 +2488,10 @@ since. To roll back anyway, add `--restore-backup`. While the edge's
 edge protocol 6 or later in version --json`. Remove the setting first, or add
 `--drop-origin-pairs` to cut off the servers enrolled at the other pairs. The
 rollback after a failed update returns to the release that ran before and is
-never refused.
+never refused. Neither check covers a rollback below the release that signs
+control messages, which servers refuse until the edge is updated again or each
+runs `edge trust` ([Rolling back below signed control
+messages](#rolling-back-below-signed-control-messages)).
 
 ### Promoting an edge release to stable
 

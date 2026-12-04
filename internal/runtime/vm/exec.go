@@ -82,21 +82,21 @@ func (e *engine) dialSocket(ctx context.Context, key, path string) (io.ReadWrite
 	if err != nil {
 		return nil, err
 	}
-	return connect(ctx, h, path)
+	return connect(ctx, e, key, h, path)
 }
 
-func connect(ctx context.Context, h helper, path string) (io.ReadWriteCloser, error) {
+func connect(ctx context.Context, e *engine, key string, h helper, path string) (io.ReadWriteCloser, error) {
 	p, err := h.Connect(ctx, processID("socket"), path)
 	if err != nil {
 		return nil, err
 	}
-	return socketConn{newPipeAttachment(p, p.Attach(true), true)}, nil
+	return socketConn{newPipeAttachment(e, key, p, p.Attach(true), true)}, nil
 }
 
 // socketConn is a connection the helper holds, as one stream. Closing it
 // closes the connection's write side, which the socket's peer answers by
 // closing its own; a guest that does not answer is waited for only
-// stdinCloseTimeout.
+// stdinCloseTimeout, and a halted one not at all.
 type socketConn struct{ att *pipeAttachment }
 
 func (c socketConn) Read(p []byte) (int, error)  { return c.att.Stdout().Read(p) }

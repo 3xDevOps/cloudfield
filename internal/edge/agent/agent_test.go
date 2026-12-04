@@ -63,6 +63,11 @@ type fakeEdge struct {
 	noticesJSON string
 	// afterReady is written right after the ready, on the same connection.
 	afterReady []edgeproto.Message
+	// signFrames sends the ready and every later message signed to a
+	// server whose hello asks for it; signReady, when set, signs the
+	// ready's frame in place of the edge.
+	signFrames bool
+	signReady  func(f frameSigner, frame []byte) ([]byte, error)
 
 	mu      sync.Mutex
 	tickets map[string]string
@@ -78,6 +83,22 @@ type edgeControl struct {
 	c        *websocket.Conn
 	serverID string
 	msgs     chan edgeproto.Message
+	// signer is set on a connection the edge signs: send signs each
+	// message as number seq, then counts it.
+	signer *frameSigner
+	seq    uint64
+}
+
+// frameSigner signs frames as the edge does for one enrollment.
+type frameSigner struct {
+	key              ed25519.PrivateKey
+	serverID, origin string
+	nonce            []byte
+	protocol         int
+}
+
+func (f frameSigner) sign(seq uint64, frame []byte) ([]byte, error) {
+	return edgeproto.SignFrame(f.key, f.serverID, f.origin, f.nonce, f.protocol, seq, frame)
 }
 
 func newFakeEdge(t *testing.T) *fakeEdge {
@@ -181,7 +202,26 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	if notices != nil {
 		ready.Notices.Sent, ready.NoticesSignature = notices(id, hello.NoticeNonce)
 	}
-	if e.unchecked {
+	ec := &edgeControl{t: e.t, c: c, serverID: id, msgs: make(chan edgeproto.Message, 64)}
+	if e.signFrames && hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize {
+		ec.signer = &frameSigner{key: e.priv, serverID: id, origin: e.origin, nonce: hello.NoticeNonce, protocol: min(hello.Version, version)}
+		frame, err := edgeproto.EncodeControl(ready)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		sign := e.signReady
+		if sign == nil {
+			sign = func(f frameSigner, frame []byte) ([]byte, error) { return f.sign(0, frame) }
+		}
+		env, err := sign(*ec.signer, frame)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		ec.seq = 1
+		_ = c.Write(ctx, websocket.MessageText, env)
+	} else if e.unchecked {
 		sent := ready.Notices.Sent
 		ready.Notices = edgeproto.Notices{}
 		body, err := json.Marshal(ready)
@@ -205,9 +245,8 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		writeMsg(e.t, c, ready)
 	}
 	for _, m := range e.afterReady {
-		writeMsg(e.t, c, m)
+		ec.send(m)
 	}
-	ec := &edgeControl{t: e.t, c: c, serverID: id, msgs: make(chan edgeproto.Message, 64)}
 	select {
 	case e.controls <- ec:
 	default:
@@ -305,7 +344,29 @@ func writeMsg(t *testing.T, c *websocket.Conn, m edgeproto.Message) {
 	_ = c.Write(context.Background(), websocket.MessageText, data)
 }
 
-func (ec *edgeControl) send(m edgeproto.Message) { writeMsg(ec.t, ec.c, m) }
+func (ec *edgeControl) send(m edgeproto.Message) {
+	if ec.signer == nil {
+		writeMsg(ec.t, ec.c, m)
+		return
+	}
+	frame, err := edgeproto.EncodeControl(m)
+	if err != nil {
+		ec.t.Error(err)
+		return
+	}
+	env, err := ec.signer.sign(ec.seq, frame)
+	if err != nil {
+		ec.t.Error(err)
+		return
+	}
+	ec.seq++
+	ec.write(env)
+}
+
+// write sends data as it is.
+func (ec *edgeControl) write(data []byte) {
+	_ = ec.c.Write(context.Background(), websocket.MessageText, data)
+}
 
 // expect returns the next message of type T, skipping pings and
 // directory pushes the test is not asking for.

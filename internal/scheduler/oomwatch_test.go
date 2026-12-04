@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -62,9 +63,9 @@ func TestReadMemoryStatsAndMessage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(proc, "42", "cgroup"), []byte("0::/system.slice/docker-abc.scope\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, err := cgroupPath(proc, 42)
+	path, err := hostproc.Cgroup(proc, 42)
 	if err != nil || path != "/system.slice/docker-abc.scope" {
-		t.Fatalf("cgroupPath = %q, %v", path, err)
+		t.Fatalf("hostproc.Cgroup = %q, %v", path, err)
 	}
 	dir := filepath.Join(cg, path)
 	if err = os.MkdirAll(dir, 0o755); err != nil {

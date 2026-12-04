@@ -480,6 +480,8 @@ export interface AgentLoginSignIn {
   name: string
   /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
   replaces?: string
+  /** It runs the agent's console_login_command. */
+  console?: boolean
   /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
   ends_at: string
 }
@@ -748,8 +750,16 @@ export interface MemoryBriefResult {
   text: string
 }
 
+/** `warnings` name what failed after the change was stored, such as its Activity entry. */
+export interface MemoryPinResult {
+  item: MemoryItem
+  warnings?: string[]
+}
+
+/** `warnings` name what failed after the notes were deleted. */
 export interface MemoryRmResult {
   ids: string[]
+  warnings?: string[]
 }
 
 export interface ServerInfo {
@@ -1508,6 +1518,8 @@ export interface AgentInfo {
   enhanced_install_script?: string
   /** The vendor's sign-in command for the default login; absent for a member's own agent. */
   login_command?: string
+  /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
+  console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }

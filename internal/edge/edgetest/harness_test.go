@@ -120,7 +120,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{t: t, github: newFakeGitHub(t), edgeDir: t.TempDir(),
 		frontAddr: "127.0.0.1:0", backAddr: "127.0.0.1:0"}
-	h.proxy = newProxy()
+	h.proxy = newProxy(t, filepath.Join(h.edgeDir, "edge_key"))
 	h.startEdge()
 	t.Cleanup(h.stopEdge)
 	return h
@@ -285,15 +285,23 @@ func (h *harness) relay() *relay.Relay {
 // attacker holding the edge has.
 func (h *harness) edgeKey() ed25519.PrivateKey {
 	h.t.Helper()
-	data, err := os.ReadFile(filepath.Join(h.edgeDir, "edge_key"))
+	key, err := readEdgeKey(filepath.Join(h.edgeDir, "edge_key"))
 	if err != nil {
 		h.t.Fatal(err)
+	}
+	return key
+}
+
+func readEdgeKey(path string) (ed25519.PrivateKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := ssh.ParseRawPrivateKey(data)
 	if err != nil {
-		h.t.Fatal(err)
+		return nil, err
 	}
-	return *raw.(*ed25519.PrivateKey)
+	return *raw.(*ed25519.PrivateKey), nil
 }
 
 // edgeStore opens a second handle on the edge's database, to read what

@@ -7,7 +7,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 
 import { dockerReachable } from './harness/server'
 import { test } from './mobile'
-import { claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog } from './sign-in'
+import { chooseKind, claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
@@ -28,6 +28,13 @@ async function aboveKeyboard(page: Page, field: Locator, action: Locator) {
   await page.evaluate(() => document.documentElement.style.setProperty('--keyboard-inset', '0px'))
 }
 
+/** The scrolling boxes in `dialog` that hold wider content than they show, which shifts or clips the step sideways. */
+function sidewaysOverflow(dialog: Locator) {
+  return dialog.evaluate((root) => [root, ...root.querySelectorAll('*')]
+    .filter((el) => ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth)
+    .map((el) => `${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth}`))
+}
+
 test('adds a login from a full-height sheet whose terminal text can be selected and copied, and returns to it with its link', async ({ page, context, aether }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const alice = await memberWithStandIn(aether, 'alice')
@@ -45,6 +52,13 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   expect(startBox.y + startBox.height).toBeGreaterThan(viewport.height - 100)
   const name = dialog.getByRole('textbox', { name: 'Name' })
   await name.fill('phone')
+  await chooseKind(dialog, 'Anthropic Console')
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: viewport.height })
+    await expect.poll(() => sidewaysOverflow(dialog), `at ${width}px`).toEqual([])
+  }
+  await page.setViewportSize(viewport)
+  await chooseKind(dialog, 'Claude subscription')
   await aboveKeyboard(page, name, start)
   await start.click()
   await expect(dialog.getByRole('heading', { name: 'Sign in to phone' })).toBeVisible()

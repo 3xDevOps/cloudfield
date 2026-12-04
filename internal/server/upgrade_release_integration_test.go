@@ -153,6 +153,8 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	}
 	if now := containerIdentity(t, run.ID); now != identity {
 		t.Errorf("the session's container changed across the update: %+v, was %+v", now, identity)
+	} else if now.image != soakImage {
+		t.Errorf("the session that began on the release runs image %q after the update, want the %q it started from", now.image, soakImage)
 	}
 
 	items := readLog()

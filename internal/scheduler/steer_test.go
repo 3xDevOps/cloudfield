@@ -1066,7 +1066,7 @@ func TestCloseRunRelabelsWhileExitCleanupFinalizes(t *testing.T) {
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 	select {
 	case <-barrier.started:
-	case <-time.After(time.Second):
+	case <-time.After(waitTimeout):
 		t.Fatal("container destroy did not start")
 	}
 

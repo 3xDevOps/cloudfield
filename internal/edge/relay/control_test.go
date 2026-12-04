@@ -212,7 +212,10 @@ func TestOpenFollowsARegistrationReplacedBeforeTheSend(t *testing.T) {
 func unready(e *env, serverID string) chan struct{} {
 	e.r.mu.Lock()
 	defer e.r.mu.Unlock()
-	twin := *e.r.servers[serverID]
+	g := e.r.servers[serverID]
+	g.writing <- struct{}{}
+	twin := *g
+	<-g.writing
 	twin.ready = make(chan struct{})
 	e.r.servers[serverID] = &twin
 	return twin.ready
