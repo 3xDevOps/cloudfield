@@ -51,6 +51,8 @@ type QuestionAnswer struct {
 	// Through names the connector and client that answered, "" for the
 	// Cloudfield app and CLI.
 	Through string
+	// Device is the device the answer came from, "" when not known.
+	Device domain.DeviceID
 }
 
 // QuestionOption is one answer a question offers.
@@ -80,8 +82,11 @@ type Question struct {
 	Answer          string
 	AnsweredBy      domain.MemberID
 	AnsweredThrough string
-	CreatedAt       time.Time
-	ClosedAt        *time.Time
+	// AnsweredDevice is the device the answer or dismissal came from, ""
+	// when not known.
+	AnsweredDevice domain.DeviceID
+	CreatedAt      time.Time
+	ClosedAt       *time.Time
 }
 
 // Label is option id's label, or "" for an answer in words.
@@ -100,7 +105,7 @@ type QuestionStore interface {
 	QuestionByID(ctx context.Context, id string) (*Question, error)
 	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
-	DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error)
+	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
 	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error
 }
@@ -108,7 +113,7 @@ type QuestionStore interface {
 var _ QuestionStore = (*DB)(nil)
 
 const questionCols = `id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options, asker_pick, asker_reason,
-	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, created_at, closed_at`
+	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, answered_device, created_at, closed_at`
 
 const liveRunStatus = `status NOT IN (` + terminalStatuses + `)`
 
@@ -121,7 +126,7 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 	)
 	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.OwnerMemberID, &q.Source, &q.IdempotencyKey, &q.Text, &options,
 		&q.Pick, &q.Reason, &q.Default, &deadline, &q.Urgency, &inPerson, &q.State, &q.Answer, &q.AnsweredBy,
-		&q.AnsweredThrough, &createdAt, &closedAt); err != nil {
+		&q.AnsweredThrough, &q.AnsweredDevice, &createdAt, &closedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
@@ -208,7 +213,7 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			}
 		}
 		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (`+questionCols+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', '', '', ?, NULL)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', '', '', '', ?, NULL)`,
 			id, q.RunID, q.WorkspaceID, q.OwnerMemberID, q.Source, q.IdempotencyKey, q.Text, string(options),
 			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), createdAt)
 		if txErr != nil {
@@ -252,6 +257,7 @@ type QuestionClose struct {
 	Answer          string
 	AnsweredBy      domain.MemberID
 	AnsweredThrough string
+	AnsweredDevice  domain.DeviceID
 	At              time.Time
 	Reply           *RunMessage
 	ParentReply     *RunMessage
@@ -288,8 +294,8 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 		lost  error
 	)
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, closed_at = ?
-			WHERE id = ? AND `+questionsOn+` AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, at, c.ID)
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, answered_device = ?, closed_at = ?
+			WHERE id = ? AND `+questionsOn+` AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, c.AnsweredDevice, at, c.ID)
 		if txErr != nil {
 			return txErr
 		}
@@ -408,7 +414,7 @@ func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID, 
 	err = d.db.QueryRowContext(ctx, `UPDATE questions SET
 		state = CASE WHEN `+newer+` THEN 'superseded' WHEN `+archived+` THEN 'dismissed' ELSE 'open' END,
 		closed_at = CASE WHEN `+newer+` OR `+archived+` THEN ?1 ELSE NULL END,
-		answer = '', answered_by = '', answered_through = ''
+		answer = '', answered_by = '', answered_through = '', answered_device = ''
 		WHERE id = ?2 AND state = 'answered' AND answered_by = ?3 RETURNING state`, ts, id, by).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		var q *Question
@@ -431,15 +437,15 @@ var ErrQuestionRunLive = errors.New("store: the question's session is live")
 // questions setting off, ErrQuestionRunLive while the run is live and
 // ErrQuestionClosed once the question left open, returning it as it
 // stands.
-func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error) {
+func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error) {
 	ts, err := encodeTime(at)
 	if err != nil {
 		return nil, fmt.Errorf("store: dismiss question %s: %w", id, err)
 	}
 	var q *Question
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
-		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', answered_by = ?, closed_at = ?
-			WHERE id = ? AND `+questionsOn+` AND state = 'open' AND run_id IN (SELECT id FROM visible_runs WHERE status IN (`+terminalStatuses+`))`, by, ts, id)
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', answered_by = ?, answered_device = ?, closed_at = ?
+			WHERE id = ? AND `+questionsOn+` AND state = 'open' AND run_id IN (SELECT id FROM visible_runs WHERE status IN (`+terminalStatuses+`))`, by, device, ts, id)
 		if txErr != nil {
 			return txErr
 		}

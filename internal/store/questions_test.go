@@ -119,7 +119,7 @@ func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
 		}
 	}
 	endRun(t, db, run.ID)
-	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, now); !errors.Is(err, ErrQuestionsOff) {
+	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, "", now); !errors.Is(err, ErrQuestionsOff) {
 		t.Fatalf("dismiss with questions off = %v, want ErrQuestionsOff", err)
 	}
 	if err := db.SetWorkspaceQuestions(ctx, ws.ID, true); err != nil {
@@ -176,14 +176,14 @@ func TestQuestionsOfEndedRunsAreDismissed(t *testing.T) {
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
 	q := mustAsk(t, db, run.ID, "Backport it?")
 	now := time.Now().UTC()
-	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, now); !errors.Is(err, ErrQuestionRunLive) {
+	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, "", now); !errors.Is(err, ErrQuestionRunLive) {
 		t.Fatalf("dismiss while live = %v, want ErrQuestionRunLive", err)
 	}
 	endRun(t, db, run.ID)
-	if got, err := db.DismissQuestion(ctx, q.ID, m.ID, now); err != nil || got.State != "dismissed" || got.AnsweredBy != m.ID {
+	if got, err := db.DismissQuestion(ctx, q.ID, m.ID, "", now); err != nil || got.State != "dismissed" || got.AnsweredBy != m.ID {
 		t.Fatalf("dismiss after the run ended = %+v, %v", got, err)
 	}
-	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, now); !errors.Is(err, ErrQuestionClosed) {
+	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, "", now); !errors.Is(err, ErrQuestionClosed) {
 		t.Fatalf("second dismiss = %v, want ErrQuestionClosed", err)
 	}
 

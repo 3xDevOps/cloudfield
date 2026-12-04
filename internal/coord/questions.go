@@ -207,8 +207,8 @@ func (s *Service) ReopenQuestion(ctx context.Context, id string, by domain.Membe
 }
 
 // DismissQuestion closes by's open question of a run that ended.
-func (s *Service) DismissQuestion(ctx context.Context, id string, by domain.MemberID) (*store.Question, error) {
-	return s.cfg.Questions.DismissQuestion(ctx, id, by, s.now())
+func (s *Service) DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error) {
+	return s.cfg.Questions.DismissQuestion(ctx, id, by, device, s.now())
 }
 
 // AnswerQuestion records a's answer: from open as answered, or after the
@@ -246,7 +246,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if a.Through != "" {
 		who += " through " + a.Through
 	}
-	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, At: s.now()}
+	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now()}
 	if q.Source != store.QuestionFromNeedsInput {
 		quoted := quoteQuestion(q.Text)
 		if to == protocol.QuestionAnsweredLate {

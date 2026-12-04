@@ -349,6 +349,46 @@ func TestQuestionDismissNeedsAnEndedSession(t *testing.T) {
 	}
 }
 
+// An answer and a dismissal record the device they came from beside the
+// member, and both calls are audited with the question as their target.
+func TestQuestionAnswerAndDismissRecordTheDevice(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	call := func(method string, params any) *protocol.Error {
+		raw, _ := json.Marshal(params)
+		ctx := context.WithValue(t.Context(), connIdentityKey{}, connIdentity{member: e.member.ID, device: "dev-phone"})
+		_, perr := e.srv.dispatch(ctx, e.member.ID, method, raw)
+		return perr
+	}
+	answered := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	dismissed := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{})
+	if perr := call(protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: answered, OptionID: "merge"}); perr != nil {
+		t.Fatal(perr)
+	}
+	e.run.Status = domain.RunCompleted
+	if err := e.db.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if perr := call(protocol.MethodQuestionDismiss, protocol.QuestionDismissParams{QuestionID: dismissed}); perr != nil {
+		t.Fatal(perr)
+	}
+	for _, id := range []string{answered, dismissed} {
+		if q, err := e.db.QuestionByID(t.Context(), id); err != nil || q.AnsweredBy != e.member.ID || q.AnsweredDevice != "dev-phone" {
+			t.Fatalf("question = %+v, %v; want closed by %s on dev-phone", q, err, e.member.ID)
+		}
+	}
+	entries, err := e.db.ListAudit(t.Context(), store.AuditQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := map[string]string{}
+	for _, entry := range entries {
+		audited[entry.Method] = entry.Target
+	}
+	if audited[protocol.MethodQuestionAnswer] != answered || audited[protocol.MethodQuestionDismiss] != dismissed {
+		t.Fatalf("audit = %+v, want question.answer of %s and question.dismiss of %s", entries, answered, dismissed)
+	}
+}
+
 // A workspace admin turns questions on through workspace.settings without
 // naming steer_others, which stays as it was; a collaborator is refused.
 func TestWorkspaceSettingsQuestions(t *testing.T) {

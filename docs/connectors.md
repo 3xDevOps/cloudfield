@@ -1146,6 +1146,9 @@ The server also keeps a durable audit history of:
   login or `agent.login.replaced` when it signs one in again, which is after
   the `agent.login.add` that started it returned; each
   names the login id, never its email, organisation or what was typed
+- [questions](coordination.md#ask-the-owner-and-keep-working):
+  `question.answer` and `question.dismiss`, however they were made; each
+  names the question id, never the answer
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.

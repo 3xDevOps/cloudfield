@@ -3096,6 +3096,7 @@ CREATE TABLE questions (
 	answer TEXT NOT NULL DEFAULT '',
 	answered_by TEXT NOT NULL DEFAULT '',
 	answered_through TEXT NOT NULL DEFAULT '',
+	answered_device TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL,
 	closed_at INTEGER,
 	UNIQUE (run_id, idempotency_key)

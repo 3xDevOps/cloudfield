@@ -25,7 +25,7 @@ type QuestionService interface {
 	Question(ctx context.Context, id string) (*store.Question, error)
 	AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error)
-	DismissQuestion(ctx context.Context, id string, by domain.MemberID) (*store.Question, error)
+	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error)
 }
 
 func (s *Server) questionService() (QuestionService, *protocol.Error) {
@@ -89,7 +89,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
-	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, By: member}
+	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, By: member, Device: connDevice(ctx)}
 	if perr = s.connectorQuestionRefusal(ctx, q, &answer); perr != nil {
 		return nil, perr
 	}
@@ -233,7 +233,7 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	var dismissed *store.Question
 	var err error
 	act := func() error {
-		dismissed, err = svc.DismissQuestion(ctx, q.ID, member)
+		dismissed, err = svc.DismissQuestion(ctx, q.ID, member, connDevice(ctx))
 		return err
 	}
 	err = s.admitRecipient(ctx, member, q.RunID, method, act)
@@ -294,4 +294,11 @@ func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question
 	}
 	a.Through = label
 	return scopeRefusal(id, protocol.MethodQuestionAnswer, need)
+}
+
+// connDevice is the device the call behind ctx came from, "" when the
+// connection names none.
+func connDevice(ctx context.Context) domain.DeviceID {
+	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	return id.device
 }
