@@ -1,5 +1,7 @@
 // Command agent serves the acpmock agent on stdio in place of a real ACP
 // adapter. Its one argument names the fixture: claude (the default) or codex.
+// It writes a timing line to stderr at every session/new, as Claude Code's
+// adapter does.
 // ACP_MOCK_BALLAST_MIB makes it hold that many mebibytes, as a real agent's
 // process holds memory.
 package main
@@ -24,6 +26,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	fix.Timing = os.Stderr
 	if mib, _ := strconv.Atoi(os.Getenv("ACP_MOCK_BALLAST_MIB")); mib > 0 {
 		ballast = make([]byte, mib<<20)
 		for i := 0; i < len(ballast); i += 4096 {

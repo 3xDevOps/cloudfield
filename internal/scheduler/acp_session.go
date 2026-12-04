@@ -406,8 +406,8 @@ var errACPBusy = errors.New("scheduler: the Enhanced agent is busy")
 
 // Wakeable reports whether the server can prompt run's agent session: an
 // idle enhanced session, a Standard Codex terminal attached to its
-// app-server, a Standard session woken by typing, or a sleeping Standard
-// session VM.
+// app-server, a Standard session woken by typing, or a Standard session VM
+// asleep or waking.
 func (s *Scheduler) Wakeable(run domain.RunID) bool {
 	if s.asleepStandardVM(run) || s.TypedWake(run) {
 		return true
@@ -446,13 +446,30 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	}
 	if s.asleepStandardVM(run) {
 		// The save cut the agent's mail hook and app-server bridge; both
-		// connect again once the VM runs. The hook then takes the mail. A
-		// typed wake has no hook: its line waits for the woken terminal.
+		// connect again once the VM runs. A session with a hook takes the
+		// mail there. A typed wake has no hook: its line waits for the woken
+		// terminal.
 		if err := s.WakeRun(ctx, run, ""); err != nil {
 			return err
 		}
-		if !typed && !s.attachedAppServer(run) {
-			return nil
+		if s.cfg.wakeWaited != nil {
+			s.cfg.wakeWaited(run)
+		}
+		if !typed {
+			// A member can pause or resume the session once its wake has let
+			// go of the lifecycle lock, so one read decides.
+			s.mu.Lock()
+			entry := s.runs[run]
+			appServer := entry != nil && entry.appServer
+			paused := appServer && entry.paused
+			s.mu.Unlock()
+			switch {
+			case !appServer:
+				return nil
+			case paused:
+				return fmt.Errorf("%w: the session was paused as it woke", ErrInvalidTransition)
+			}
+			return s.appServer.wake(ctx, run, prompt, reminder)
 		}
 	}
 	if typed {
@@ -464,13 +481,15 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	return s.appServer.wake(ctx, run, prompt, reminder)
 }
 
-// asleepStandardVM reports an open Standard session whose VM is saved or
-// being saved.
+// asleepStandardVM reports an open Standard session whose VM is saved,
+// being saved or being woken. A wake clears asleepSince before it posts its
+// notice, so a prompt let in on asleepSince alone could reach the agent
+// first.
 func (s *Scheduler) asleepStandardVM(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.retained || (!entry.sleeping && entry.asleepSince.IsZero()) {
+	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.retained || (!entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil) {
 		return false
 	}
 	_, saving := s.saver(entry.containerID)

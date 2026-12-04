@@ -87,7 +87,7 @@ var memberRefs = map[string]bool{
 	"room_messages.resolved_by":                false,
 	"run_account_segments.account_member_id":   false,
 	"run_cost_deletions.member_id":             false,
-	"run_launch_receipts.member_id":            false,
+	"run_launch_receipts.member_id":            true,
 	"run_costs.member_id":                      false,
 	"server_update_state.pending_requested_by": false,
 	"workspace_budgets.updated_by":             false,
@@ -651,4 +651,83 @@ func checkForeignKeysDB(db *DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	return checkForeignKeys(tx)
+}
+
+// A merge moves every launch receipt of the absorbed member to the survivor,
+// receipts still reserved included, except under a key the survivor holds:
+// there the survivor's receipt or launch stays, and the absorbed member's
+// receipt goes with its tombstone.
+func TestMergeMovesLaunchReceiptsTheSurvivorDoesNotHold(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	survivor := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+	absorbed := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
+	for _, m := range []*domain.Member{survivor, absorbed} {
+		if err := db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := mustCreateWorkspace(t, db)
+	receipts := []struct {
+		member           domain.MemberID
+		key, fingerprint string
+		run              domain.RunID
+	}{
+		{survivor.ID, "k-both", "f-survivor", "run-survivor"},
+		{absorbed.ID, "k-both", "f-absorbed", "run-absorbed"},
+		{absorbed.ID, "k-started", "f-started", "run-started"},
+		{absorbed.ID, "k-reserved", "f-reserved", ""},
+		{absorbed.ID, "k-survivor-waits", "f-absorbed-waits", "run-absorbed-waits"},
+	}
+	for _, r := range receipts {
+		if err := db.ReserveLaunchReceipt(ctx, r.member, r.key, r.fingerprint); err != nil {
+			t.Fatal(err)
+		}
+		if r.run != "" {
+			if err := db.CompleteLaunchReceipt(ctx, r.member, r.key, r.run); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, _, err := db.CreateLaunchIntent(ctx, &domain.LaunchIntent{MemberID: survivor.ID, WorkspaceID: w.ID, IdempotencyKey: "k-survivor-waits",
+		Method: "run.launch", Params: []byte(`{}`)}, 8, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateMergeCode(ctx, survivor.ID, "code", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := db.PlanMerge(ctx, "code", absorbed.ID, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: absorbed.ID, Keep: survivor.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: survivor.ID, Digest: plan.Digest, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []struct {
+		key, fingerprint string
+		run              domain.RunID
+	}{
+		{"k-both", "f-survivor", "run-survivor"},
+		{"k-started", "f-started", "run-started"},
+		{"k-reserved", "f-reserved", ""},
+	} {
+		run, fingerprint, err := db.LaunchReceipt(ctx, survivor.ID, want.key)
+		if err != nil || run != want.run || fingerprint != want.fingerprint {
+			t.Errorf("the survivor's receipt under %q = %q %q, %v; want %q %q", want.key, run, fingerprint, err, want.run, want.fingerprint)
+		}
+	}
+	if run, fingerprint, err := db.LaunchReceipt(ctx, survivor.ID, "k-survivor-waits"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the survivor's receipt under the key of its waiting launch = %q %q, %v; want none", run, fingerprint, err)
+	}
+	var left int
+	mustScan(t, db, &left, `SELECT COUNT(*) FROM run_launch_receipts WHERE member_id = ?`, absorbed.ID)
+	if left != 0 {
+		t.Errorf("the tombstone keeps %d launch receipts, want none", left)
+	}
 }

@@ -169,8 +169,10 @@ collaborator or admin role ([teams.md](teams.md#roles)).
 | `cloudfield memory rm ID` / `rm --run SESSION` | Delete one note, or every note a session wrote |
 | `cloudfield memory brief [--member M]` | The brief your next session would get; `--member` shows member M's, which holds their member pins; another member's needs the workspace's owner or a super admin |
 | `cloudfield export [--only notes] [--out FILE] [--dry-run]` | Write the live notes you typed in workspaces you reach, with your preferences unless `--only notes`, to one file ([privacy.md](privacy.md#portable-export)) |
+| `cloudfield import FILE [--only notes] [--workspace OLD=NEW]... [--leave-out NAME]... [--dry-run] [--yes]` | Add the notes of an export file as notes you typed, unpinned, in workspaces you reach and may push to; a note already in the workspace is skipped, and `--leave-out` keeps out every note the file has in that workspace ([privacy.md](privacy.md#portable-export)) |
 
-The dashboard's **Memory** page has the same operations. Its **Add note**
+The dashboard's **Memory** page has the same operations, except export and
+import, which are on **Settings → Memory**. Its **Add note**
 composer takes cited files one per line, and **Replace** on a live note opens
 that composer filled from the note and saves it as `--supersedes` does.
 **Remove** waits five seconds, with **Undo**, before it sends `memory.rm`. Each
@@ -199,8 +201,25 @@ The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 | Search returns 1 to 100 notes | `memory.search: limit must be between 1 and 100; got 101` |
 | Unknown note | `memory.rm: store: not found: memory note note-0000000000` |
 
-`cloudfield memory add --pin` keeps the note when the pin is refused and says so:
+`cloudfield memory add --pin` keeps the note when the pin is refused or not
+stored and says so:
 `memory.add: note-ypysnvwf06 is stored but not pinned: memory.pin: ...`.
+
+When publishing a change event or listing similar notes fails after the
+note is stored, `memory.add` still returns the note and names the step in
+`warnings`. `cloudfield memory add` and
+`cloudfield-internal memory add` print each as a `warning:` line:
+
+```text
+added note-ypysnvwf06; searchable now, in briefs once pinned: cloudfield memory pin note-ypysnvwf06
+warning: Activity does not show that note-ypysnvwf06 was added: <cause>
+```
+
+The other warnings are `Activity does not show that <old> was replaced`,
+`Activity does not show that the pin moved to <id>`,
+`Activity does not show that <id> was pinned` (the note is pinned), and
+`similar notes could not be listed`. Use the returned note id; do not repeat
+the add.
 
 ## Remove what a bad session wrote
 

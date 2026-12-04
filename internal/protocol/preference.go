@@ -25,6 +25,7 @@ const (
 const (
 	PreferenceSourceAssistant = "assistant"
 	PreferenceSourceSettings  = "settings"
+	PreferenceSourceImport    = "import"
 )
 
 // Preference is one thing a member asked the assistant to remember about

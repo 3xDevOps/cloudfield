@@ -50,6 +50,47 @@ func (h *Host) Restore(ctx context.Context, key string) error { return h.e.resto
 func (h *Host) Pause(ctx context.Context, key string) error   { return h.e.pause(ctx, key) }
 func (h *Host) Resume(ctx context.Context, key string) error  { return h.e.resume(ctx, key) }
 
+// The longest each call that needs a VM's monitor runs on a host, past
+// which the group freeze waits for it no longer: its own timers, some of
+// which run on after their caller gave up, and a minute for the untimed
+// rest (systemctl, fsync). A pause or resume of the monitor is two of its
+// calls when the first fails (chAPI.move); a resume and a stop first ask
+// for its state. A stop then thaws the session, signals Main twice and
+// powers the VM off. A boot waits for the guest's helper, then sets up its
+// checkouts, each for up to bootTimeout.
+const (
+	BootBound    = 2*bootTimeout + time.Minute
+	RestoreBound = restoreTimeout + bootTimeout + time.Minute
+	PauseBound   = 2*chAPITimeout + time.Minute
+	ResumeBound  = 3*chAPITimeout + sessionFreezeTimeout + time.Minute
+	StopBound    = 3*chAPITimeout + sessionFreezeTimeout + 2*helperCallTimeout + defaultStopGrace + killGrace + powerOffTimeout + time.Minute
+	DestroyBound = destroySyncTimeout + powerOffTimeout + time.Minute
+)
+
+// SaveBound is a save's of a VM whose unit has memoryMiB (MemoryMiB): the
+// monitor's state, two guest syncs and the wait between them, the pause,
+// the snapshot's own timer, then either the monitor's shutdown or, after a
+// failure, the resume, and a minute for the untimed fsync, renames and unit
+// calls.
+func SaveBound(memoryMiB int64) time.Duration {
+	snapshot := chAPITimeout + time.Duration(memoryMiB<<20/snapshotRate)*time.Second
+	return chAPITimeout + 2*syncTimeout + reportTimeout + 2*chAPITimeout + snapshot + 2*chAPITimeout + time.Minute
+}
+
+// MemoryMiB is the memory of key's unit, the guest's and its monitor's,
+// read from its record alone: it asks nothing of a monitor a freeze may
+// hold.
+func (h *Host) MemoryMiB(key string) (int64, error) {
+	if err := checkKey(key); err != nil {
+		return 0, err
+	}
+	rec, err := h.e.load(key)
+	if err != nil {
+		return 0, err
+	}
+	return unitMemoryMiB(rec), nil
+}
+
 // End kills the VM without asking the guest; see engine.end.
 func (h *Host) End(ctx context.Context, key string) error { return h.e.end(ctx, key) }
 

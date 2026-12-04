@@ -7,16 +7,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// The assistant cannot export its member's preferences and notes: the
-// tool socket does not serve the method and never passes it on.
+// The assistant cannot export or import its member's preferences and
+// notes: the tool socket does not serve the methods and never passes them
+// on.
 func TestAssistantCannotExport(t *testing.T) {
-	if tier, ok := tiers[protocol.MethodMemberExport]; ok {
-		t.Fatalf("%s is served to the assistant as %s", protocol.MethodMemberExport, tier)
-	}
 	sock, fc := start(t, nil)
-	err := coordtransport.Call(t.Context(), sock, protocol.MethodMemberExport, protocol.MemberExportParams{}, nil)
-	if rpcCode(t, err) != protocol.CodeMethodNotFound {
-		t.Fatalf("%s on the tool socket: %v", protocol.MethodMemberExport, err)
+	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport} {
+		if tier, ok := tiers[method]; ok {
+			t.Fatalf("%s is served to the assistant as %s", method, tier)
+		}
+		err := coordtransport.Call(t.Context(), sock, method, struct{}{}, nil)
+		if rpcCode(t, err) != protocol.CodeMethodNotFound {
+			t.Fatalf("%s on the tool socket: %v", method, err)
+		}
 	}
 	if got := fc.called(); len(got) != 0 {
 		t.Fatalf("caller reached: %v", got)

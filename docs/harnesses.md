@@ -990,7 +990,7 @@ none and `cloudfield-internal skill` says `no packaged integration`.
 Your definition shapes launches only in your own containers, and runs only on
 your own account. Shipped names and the reserved names `custom` and `fake` cannot
 be registered. An administrator can pin a definition for every member with
-`--agent-definitions` (or `AETHER_AGENT_DEFINITIONS`), which wins over member
+`--agent-definitions` (or `CLOUDFIELD_AGENT_DEFINITIONS`; `AETHER_AGENT_DEFINITIONS` still works), which wins over member
 registrations and is the only way to change a shipped agent. An override
 replaces the shipped definition, so Cloudfield stops passing its status
 reporter, inbox hooks and instructions flags to it, because nothing checks that

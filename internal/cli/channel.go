@@ -29,6 +29,10 @@ type sessionStream struct {
 	wait     func() error
 	waitOnce sync.Once
 	waitErr  error
+	// statusPromised marks a stream whose server ends every acknowledged
+	// session with an exit status, so a close without one is a lost
+	// connection rather than a normal end.
+	statusPromised bool
 }
 
 func (s *sessionStream) Read(p []byte) (int, error) {
@@ -39,6 +43,9 @@ func (s *sessionStream) Read(p []byte) (int, error) {
 	s.waitOnce.Do(func() {
 		if s.wait != nil {
 			s.waitErr = s.wait()
+		}
+		if errors.Is(s.waitErr, errNoExitStatus) && !s.statusPromised {
+			s.waitErr = nil
 		}
 	})
 	if s.waitErr != nil {
@@ -102,12 +109,16 @@ func (c *Conn) openSubsystem(name string, pty *ptyGeometry) (*sessionStream, err
 
 type RemoteExitError = protocol.RemoteExitError
 
-// awaitRequests treats a close without any exit status as clean. Requests
-// are acknowledged negatively so an accidental one cannot block closure.
+var errNoExitStatus = errors.New("cli: the connection ended before the server sent the session's exit status")
+
+// awaitRequests returns errNoExitStatus for a close without any exit
+// status. Requests are acknowledged negatively so an accidental one cannot
+// block closure.
 func awaitRequests(reqs <-chan *ssh.Request) error {
-	var res error
+	res := errNoExitStatus
 	for req := range reqs {
 		if req.Type == "exit-status" && len(req.Payload) >= 4 {
+			res = nil
 			if status := binary.BigEndian.Uint32(req.Payload); status != 0 {
 				res = &RemoteExitError{Status: int(status)}
 			}
@@ -188,6 +199,7 @@ func (c *Conn) AttachStream(req protocol.AttachRequest) (*TerminalStream, protoc
 		_ = out.Close()
 		return nil, ack, refusal("attach", ack.Code, ack.Error, ack.Data)
 	}
+	out.statusPromised = true
 	return &TerminalStream{bufferedStream: out}, ack, nil
 }
 
@@ -233,6 +245,7 @@ func (c *Conn) TerminalStream(req protocol.TerminalRequest) (*TerminalStream, pr
 		_ = out.Close()
 		return nil, ack, refusal("terminal", ack.Code, ack.Error, ack.Data)
 	}
+	out.statusPromised = true
 	return &TerminalStream{bufferedStream: out}, ack, nil
 }
 
