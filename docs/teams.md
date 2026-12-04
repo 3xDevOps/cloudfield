@@ -369,10 +369,12 @@ repository grows, which can be more, as when git completes a thin pack with
 objects the repository already holds. A session's publish of its branch is
 not bound.
 
-Over the bound, a push prints git's refusal (a larger pack adds the bound,
-as in `(2.00 GiB)`), then the pack's size, the bound and the command that
-raises it. The server reads the rest of the refused pack to count it, for
-at most 30 seconds; a count cut short reads `at least <size> bytes`:
+Over the bound, a push prints git's refusal, then the pack's size, the bound
+and the command that raises it. git's own lines name no size for a push of
+fewer than `receive.unpackLimit` objects (100 by default), as below, which it
+unpacks; a larger push, which it indexes, can show one there. The server
+reads the rest of the refused pack to count it, for at most 30 seconds; a
+count cut short reads `at least <size> bytes`:
 
 ```
 remote: fatal: pack exceeds maximum allowed size
