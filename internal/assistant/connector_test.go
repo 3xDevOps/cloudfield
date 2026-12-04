@@ -29,7 +29,7 @@ func TestConnectorReplyWithholdsPreferencesAndIsCapped(t *testing.T) {
 	}
 	prefs := preference.New(liveStore{db}, filepath.Join(dir, "tombstones"))
 	for _, text := range []string{"I live at 4 Elm Street", "Elm Street apartment nine", "my door code is 1234", "my door code is 1234 5678", "I prefer table output", "I bank with AT&T Credit", "zip codes 90210 10001 60601"} {
-		if _, err = prefs.Add(t.Context(), ada.ID, text, "", protocol.PreferenceSourceSettings, ""); err != nil {
+		if _, err = prefs.Add(t.Context(), ada.ID, text, "", protocol.PreferenceSourceSettings, "", true); err != nil {
 			t.Fatal(err)
 		}
 	}

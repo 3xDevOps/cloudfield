@@ -209,7 +209,7 @@ func (s *Server) workspaceAccessRevoke(ctx context.Context, member domain.Member
 	if len(sessions) > 0 || len(schedules) > 0 {
 		var uses []string
 		if len(sessions) > 0 {
-			uses = append(uses, "sessions "+strings.Join(sessions, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id>)")
+			uses = append(uses, "sessions "+strings.Join(sessions, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
 		}
 		if len(schedules) > 0 {
 			uses = append(uses, "schedules of templates "+strings.Join(schedules, ", ")+

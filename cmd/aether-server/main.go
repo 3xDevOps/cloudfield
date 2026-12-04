@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -58,6 +59,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == vm.MonitorCommand {
 		exitOn(vm.Monitor(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == hosthome.Command {
+		exitOn(hosthome.Serve(os.Args[2:]))
 		return
 	}
 	if name := filepath.Base(os.Args[0]); name == "aether-internal" || name == "cloudfield-internal" {
@@ -473,7 +478,7 @@ func serve(args []string) error {
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
-		SelfUpdate: serverupdate.Config{Host: host, Drain: drain},
+		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
 		StallThreshold:   *o.stallThreshold,
 		FirstEventGrace:  *o.firstEventGrace,

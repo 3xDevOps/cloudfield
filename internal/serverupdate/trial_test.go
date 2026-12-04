@@ -658,3 +658,131 @@ func TestUndoneUpdateIsRecordedBeforeTheSlotIsReleased(t *testing.T) {
 		t.Fatal("the applying slot is still held after the rollback")
 	}
 }
+
+// The binary a trial's rollback restores cannot read new host names, so a
+// trial start writes none until it commits.
+func TestNewHostNamesWaitForTheCommit(t *testing.T) {
+	e := newTrialEnv(t)
+	boot := func() *Trial {
+		t.Helper()
+		trial, err := Boot(e.state, e.host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return trial
+	}
+	if !boot().NewHostNames() {
+		t.Fatal("a start with no swap record may not write new host names")
+	}
+	e.write(t, swapRecord{})
+	db, bus := commitDeps(t, e)
+	first := boot()
+	if first.NewHostNames() {
+		t.Fatal("a trial start may write new host names before it commits")
+	}
+	if _, err := first.Migrated(); err != nil || first.NewHostNames() {
+		t.Fatalf("after Migrated the trial may write new host names (%v)", err)
+	}
+	_ = first.Fail(errors.New("bind: address already in use"))
+	if first.NewHostNames() {
+		t.Fatal("a failed trial start may write new host names")
+	}
+	second := boot()
+	if second.NewHostNames() {
+		t.Fatal("the second start of an uncommitted trial may write new host names")
+	}
+	if err := second.Commit(t.Context(), db, bus); err != nil {
+		t.Fatal(err)
+	}
+	if !second.NewHostNames() {
+		t.Fatal("a committed trial may not write new host names")
+	}
+	if !boot().NewHostNames() {
+		t.Fatal("the start after a commit may not write new host names")
+	}
+}
+
+// A swap record that cannot be read may still say verifying, so the start
+// it does not stop writes no new host names.
+func TestNewHostNamesStayClosedOverAnUnreadableRecord(t *testing.T) {
+	e := newTrialEnv(t)
+	if err := os.MkdirAll(recordPath(e.state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trial.NewHostNames() {
+		t.Fatal("a start over an unreadable swap record may write new host names")
+	}
+}
+
+func TestNewHostNamesAfterARollbackByHand(t *testing.T) {
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{ToVersion: "v9.9.9"})
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !trial.NewHostNames() {
+		t.Fatal("a binary started instead of the one under trial may not write its new host names")
+	}
+}
+
+// The gate opens with the applied swap record, from which no rollback
+// follows, not when the outcome reaches the store; and it is read without
+// waiting for a Commit that is still running.
+func TestNewHostNamesOpenOnceTheSwapIsApplied(t *testing.T) {
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{})
+	db, bus := commitDeps(t, e)
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := Lock(e.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- trial.Commit(t.Context(), db, bus) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for !trial.NewHostNames() {
+		if time.Now().After(deadline) {
+			t.Fatal("the gate did not open while Commit waited for the update lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case err = <-done:
+		t.Fatalf("Commit returned %v while another holder had the update lock", err)
+	default:
+	}
+	unlock()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewHostNamesStayClosedWhenTheCommitIsNotSaved(t *testing.T) {
+	e := newTrialEnv(t)
+	e.write(t, swapRecord{})
+	db, bus := commitDeps(t, e)
+	trial, err := Boot(e.state, e.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(recordPath(e.state)); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(recordPath(e.state), "blocks-the-rename"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = trial.Commit(t.Context(), db, bus); err == nil {
+		t.Fatal("Commit succeeded without saving the swap record")
+	}
+	if trial.NewHostNames() {
+		t.Fatal("the gate opened though the swap record still says verifying")
+	}
+}
