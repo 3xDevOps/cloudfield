@@ -121,6 +121,9 @@ type Agent struct {
 	// edgeReports counts the states recorded, so a claim records its own
 	// only when none followed the session it reported on.
 	edgeReports uint64
+	// claimWaits holds, by claim connection id, each claim waiting for
+	// the edge to confirm it.
+	claimWaits map[string]chan error
 	// edgeStateMu orders the records of edgeState in the state directory.
 	// It is taken before mu and the state lock, never under either.
 	edgeStateMu sync.Mutex
@@ -174,6 +177,7 @@ func New(cfg Config) (*Agent, error) {
 		conns:            make(map[*relayConn]struct{}),
 		seen:             make(map[string]time.Time),
 		relayed:          make(map[string]context.CancelFunc),
+		claimWaits:       make(map[string]chan error),
 		edgeState:        edgeState,
 	}, nil
 }

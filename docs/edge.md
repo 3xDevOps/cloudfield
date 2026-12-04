@@ -359,8 +359,43 @@ already claimed`. `cloudfield link --claim` adds `; link it with: cloudfield lin
 succeeded. Until the edge has recorded the server, `cloudfield invite
 --github|--email`, the Invite dialog and `cloudfield member link` are refused with
 `the edge has not recorded this server yet ... connect your GitHub account
-first`. If the edge cannot record a claim, `sudo cloudfield-server edge status`
-shows `ownership report refused: <reason>`.
+first`.
+
+The server records its owner and spends the claim code only once the edge
+answers that it stored the claim. Until then `cloudfield link --claim` waits, up
+to 10 seconds, and `edge status` shows `owner  none; the claim by github <login>
+(subject <id>) waits for the edge to confirm it (since <time>)`. The server
+reports that claim again on each new control connection and every minute, so a
+dropped connection, an `edge move` probe or a server restart does not lose it. A
+database fault at the edge closes the control connection with `ownership report
+refused: internal error`, which `edge status` shows, and the claim completes once
+the edge stores it. If no answer comes in time, the claim fails with `the claim
+failed on the server: the edge has not confirmed the claim within 10s; the
+server reports it again as it reconnects and every 1m0s. Check with `cloudfield
+link <server id>` in a minute`. Another claim meanwhile is refused with `a claim
+of this server waits for the edge to confirm it; retry in a minute`. `edge
+leave`, and the owner removing the server at the edge, end the wait without an
+owner.
+
+If the edge refuses the claim, the server logs, and the claim fails with, `the
+edge did not record the claim: ownership report refused: <reason>. The server
+stays unclaimed; if the edge restarted or lost the claim, claim again with a new
+code from `sudo cloudfield-server edge claim-code``. The code keeps the attempt
+spent and claims again while it has attempts left.
+
+One case always needs a second claim: the edge restarts after the report reached
+it and before it stored the claim. The edge holds claim connections in memory
+only, so the claim fails as the edge stops, with `ssh handshake with <server
+id>.edge.aether.invalid: ssh: handshake failed: failed to get reader: failed to
+read frame header: EOF`, and the edge refuses the report the server sends again with `no claim
+grant remains for connection <id>; the owner was not recorded`, which the
+server logs as above. Run `cloudfield link --claim` again.
+
+An edge from before claim confirmation does not offer it in its `ready`: the
+server records the owner as soon as it has sent the report, as earlier servers
+did. A claim still waiting when the server connects to such an edge, as after
+the edge is rolled back, is dropped with a warning in the server's log; claim
+again.
 
 ### Checking the connection
 

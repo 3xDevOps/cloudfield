@@ -184,6 +184,10 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	if err != nil {
 		return err
 	}
+	pending, err := state.PendingClaim()
+	if err != nil {
+		return err
+	}
 	status, ran, err := state.Status()
 	if err != nil {
 		return err
@@ -265,6 +269,9 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	switch {
 	case owner != nil:
 		_, _ = fmt.Fprintf(tw, "owner\t%s\n", describeAccount(*owner))
+	case pending != nil:
+		_, _ = fmt.Fprintf(tw, "owner\tnone; the claim by %s waits for the edge to confirm it (since %s)\n",
+			describeAccount(pending.Owner), pending.Since.Local().Format(time.DateTime))
 	case hasClaim && claim.Usable(now):
 		_, _ = fmt.Fprintf(tw, "owner\tnone; claim code %s, %d attempts left\n", validFor(claim.ExpiresAt, now), claim.AttemptsLeft)
 	default:

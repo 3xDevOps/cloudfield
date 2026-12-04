@@ -48,6 +48,12 @@ func issueAdmin(t *testing.T, s *State, admin string, at time.Time) string {
 
 func claimOK(string) error { return nil }
 
+// ownerOnly is claim as attemptClaim runs it for a claim that waits for
+// no edge's confirmation.
+func ownerOnly(claim func(string) error) func(string) (string, error) {
+	return func(admin string) (string, error) { return "", claim(admin) }
+}
+
 func wrongCode(code string) string {
 	last := "a"
 	if strings.HasSuffix(code, "a") {
@@ -67,11 +73,11 @@ func TestClaimCodeAllowsFiveAttempts(t *testing.T) {
 		if i == edgeproto.ClaimCodeAttempts {
 			want = edgeproto.RefusalClaimExhausted
 		}
-		if err := s.attemptClaim(wrongCode(code), testOwner, now, claim); !errors.Is(err, want) {
+		if err := s.attemptClaim(wrongCode(code), testOwner, now, ownerOnly(claim)); !errors.Is(err, want) {
 			t.Fatalf("attempt %d: %v, want %v", i, err, want)
 		}
 	}
-	if err := s.attemptClaim(code, testOwner, now, claim); !errors.Is(err, edgeproto.RefusalClaimExhausted) {
+	if err := s.attemptClaim(code, testOwner, now, ownerOnly(claim)); !errors.Is(err, edgeproto.RefusalClaimExhausted) {
 		t.Fatalf("right code after five wrong attempts: %v, want exhausted", err)
 	}
 	if claims != 0 {
@@ -88,10 +94,10 @@ func TestClaimCodeExpires(t *testing.T) {
 	issued := time.Now()
 	code := issue(t, s, issued)
 	late := issued.Add(edgeproto.ClaimCodeTTL + time.Second)
-	if err := s.attemptClaim(code, testOwner, late, claimOK); !errors.Is(err, edgeproto.RefusalClaimExpired) {
+	if err := s.attemptClaim(code, testOwner, late, ownerOnly(claimOK)); !errors.Is(err, edgeproto.RefusalClaimExpired) {
 		t.Fatalf("expired code: %v", err)
 	}
-	if err := s.attemptClaim(code, testOwner, issued, claimOK); err == nil {
+	if err := s.attemptClaim(code, testOwner, issued, ownerOnly(claimOK)); err == nil {
 		t.Fatal("an expired code claimed after the clock went back")
 	}
 }
@@ -108,7 +114,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 		t.Fatal("the claim code's secret is stored in the clear")
 	}
 	var admin string
-	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, func(a string) error { admin = a; return nil }); err != nil {
+	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, ownerOnly(func(a string) error { admin = a; return nil })); err != nil {
 		t.Fatalf("right code as a person typed it: %v", err)
 	}
 	if admin != "m-1" {
@@ -120,7 +126,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 	if _, ok, _ := s.ClaimCode(); ok {
 		t.Error("a used code was kept")
 	}
-	if err := s.attemptClaim(code, testOwner, now, claimOK); !errors.Is(err, edgeproto.RefusalClaimed) {
+	if err := s.attemptClaim(code, testOwner, now, ownerOnly(claimOK)); !errors.Is(err, edgeproto.RefusalClaimed) {
 		t.Fatalf("second claim: %v, want already claimed", err)
 	}
 }
@@ -130,7 +136,7 @@ func TestFailedClaimKeepsTheCodeButSpendsTheAttempt(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	boom := errors.New("store is read-only")
-	if err := s.attemptClaim(code, testOwner, now, func(string) error { return boom }); !errors.Is(err, boom) {
+	if err := s.attemptClaim(code, testOwner, now, ownerOnly(func(string) error { return boom })); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 	c, ok, _ := s.ClaimCode()

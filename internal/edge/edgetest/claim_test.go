@@ -3,7 +3,6 @@ package edgetest
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -95,13 +94,14 @@ func TestClaim(t *testing.T) {
 }
 
 // TestFailedClaimRecordRecovers makes the edge fail to record the owner
-// after the server made the claimant its admin and used up the code. The
-// edge refuses the server's report and closes its control channel, the
-// server gives up its owner when the edge reports it unclaimed, a fresh
-// code claims it again for the same account without changing its
-// members, and no other account can use the gap.
+// after the server made the claimant its admin. The edge closes the
+// server's control channel and keeps the claim connection's grant; the
+// server keeps its code and reports the claim again on each connection,
+// and once the edge's database works again the claim is recorded and the
+// code spent, without a second claim. No other account claims it. Its
+// claim stays open while the server waits, so it does not run in
+// parallel, as the tests in confirm_test.go.
 func TestFailedClaimRecordRecovers(t *testing.T) {
-	t.Parallel()
 	h := newHarness(t)
 	a := h.newServer(edgeproto.PolicyApprovedDevices)
 	cs := h.login(alice, bob)
@@ -120,54 +120,39 @@ func TestFailedClaimRecordRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	from := h.proxy.mark()
-	if _, err = h.claim(al, a.claimCode(t, time.Now())); err != nil {
-		t.Fatalf("claim: %v", err)
+	done := h.claimAsync(al, a.claimCode(t, time.Now()))
+
+	// The edge closed the control channel with its reason, and the server
+	// is back, told it is unclaimed, with the claim still pending.
+	h.proxy.await(t, "the server back, unclaimed", from, func(e logEntry) bool {
+		r, ok := e.msg.(edgeproto.Ready)
+		return ok && r.ServerID == a.id && r.State == edgeproto.StateUnclaimed
+	})
+	if p, perr := a.state().PendingClaim(); perr != nil || p == nil || p.Owner.Login != alice.Login {
+		t.Fatalf("pending claim after the failed record: %+v, %v", p, perr)
+	}
+	if owner, oerr := a.state().Owner(); oerr != nil || owner != nil {
+		t.Fatalf("owner before the edge recorded the claim: %+v, %v", owner, oerr)
 	}
 	members, err := a.db.ListMembers(ctx)
 	if err != nil || len(members) != 1 || members[0].Role != domain.RoleSuperAdmin {
 		t.Fatalf("members after the claim = %+v, %v; want alice as super admin", members, err)
 	}
 	admin := members[0].ID
-
-	// The edge closed the control channel with its reason; the server's
-	// next enrollment is told it is unclaimed. The claim returns before
-	// the edge reads the server's report, so the fault stays until then.
-	h.proxy.await(t, "the server back, unclaimed", from, func(e logEntry) bool {
-		r, ok := e.msg.(edgeproto.Ready)
-		return ok && r.ServerID == a.id && r.State == edgeproto.StateUnclaimed
-	})
 	if _, err = edgeDB.Exec(`DROP TRIGGER fail_claim`); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the server forgets the owner the edge never recorded", func() error {
-		owner, ownerErr := a.state().Owner()
-		if ownerErr == nil && owner != nil {
-			ownerErr = errors.New("still claimed by " + owner.Login)
-		}
-		return ownerErr
-	})
-	if state, serr := a.state().EdgeState(a.id); serr != nil || state != edgeproto.StateUnclaimed {
-		t.Fatalf("edge state after the edge refused the claim = %q, %v; want unclaimed", state, serr)
-	}
-
-	// As `aether-server edge claim-code` does, now that the server is
-	// unclaimed.
-	code := a.claimCode(t, time.Now())
-	_, err = h.claim(bo, code)
-	wantClaimRefused(t, "another account claiming the unrecorded server", err, edgeproto.RefusalClaimed)
-	if res, cerr := h.claim(al, code); cerr != nil || res.Info.Member.ID != string(admin) {
-		t.Fatalf("alice claims again: %+v, %v", res.Info.Member, cerr)
-	}
+	h.agreeOn(t, a, &alice)
+	codeSpent(t, a)
+	// The claim succeeded, or timed out before the record and was
+	// completed by the server's report on a later connection.
+	_ = waitFor(t, "claim result", done)
+	_, err = h.claim(bo, a.claimCode(t, time.Now()))
+	wantClaimRefused(t, "another account claiming the recovered server", err, edgeproto.RefusalClaimed)
 	members, err = a.db.ListMembers(ctx)
 	if err != nil || len(members) != 1 || members[0].ID != admin || members[0].Role != domain.RoleSuperAdmin {
-		t.Fatalf("members after the second claim = %+v, %v; want alice unchanged", members, err)
+		t.Fatalf("members after the claim was recorded = %+v, %v; want alice unchanged", members, err)
 	}
-	eventually(t, "the edge records alice", func() error {
-		if !h.relay().Online(a.id) {
-			return errors.New("not online")
-		}
-		return nil
-	})
 	h.mustDial(al, a)
 	if _, err = h.dial(bo, h.link(a)); err == nil {
 		t.Fatal("bob reached the server")

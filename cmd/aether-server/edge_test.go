@@ -87,6 +87,23 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())
 		}
 	}
+
+	// A claim the edge has not confirmed, as the server leaves it.
+	keyDir := filepath.Join(dir, "edge", "keys", "sha256-"+strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:")))
+	since := time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC)
+	pending := `{"conn_id":"84535b44d88d7b5ddcfbe645e6053415","owner":{"provider":"github","subject":"1001","login":"octo"},"since":"` + since.Format(time.RFC3339) + `"}`
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keyDir, "claim_pending.json"), []byte(pending), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	_ = edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
+	if want := "owner        none; the claim by github octo (subject 1001) waits for the edge to confirm it (since " +
+		since.Local().Format(time.DateTime) + ")\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("status with a pending claim lacks %q:\n%s", want, out.String())
+	}
 }
 
 // TestEdgeStatusReportsAStaleConnection reads status.json as a server

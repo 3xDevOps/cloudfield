@@ -36,6 +36,9 @@ const (
 	// edgeStateFile, beside ownerFile, records the state the edge holding
 	// the key last reported for this server.
 	edgeStateFile = "edge_state.json"
+	// pendingClaimFile, beside ownerFile, holds the claim reported to the
+	// edge holding the key that it has not confirmed yet.
+	pendingClaimFile = "claim_pending.json"
 	// noticesFile, beside ownerFile, holds the verified notices of the
 	// latest enrollment at the edge holding the key; noticesPinFile, a
 	// hard link to the pin file they were stored under, binds them to
@@ -627,11 +630,13 @@ func (s *State) IssueClaimCode(serverID, admin string, now time.Time) (string, t
 func (s *State) RemoveClaimCode() error { return s.remove(claimFile) }
 
 // attemptClaim spends one attempt of the claim code on presented. On a
-// match it calls claim with the admin member the code names, and on
-// claim's success destroys the code and records owner. A code is destroyed when it matches, and made unusable
-// when it expires or runs out of attempts. The refusals are the
-// edgeproto claim refusals.
-func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string) error) error {
+// match it calls claim with the admin member the code names. When claim
+// succeeds and returns no connection id, the code is destroyed and owner
+// recorded; with one, a PendingClaim for it is recorded instead, and the
+// code kept with the attempt spent. A code is destroyed when it matches,
+// and made unusable when it expires or runs out of attempts. The refusals
+// are the edgeproto claim refusals, and errClaimPending.
+func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time.Time, claim func(admin string) (pendingConn string, err error)) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -643,6 +648,13 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 	}
 	if o != nil {
 		return edgeproto.RefusalClaimed
+	}
+	p, err := s.PendingClaim()
+	switch {
+	case err != nil:
+		return err
+	case p != nil:
+		return errClaimPending
 	}
 	c, ok, err := s.ClaimCode()
 	switch {
@@ -670,16 +682,30 @@ func (s *State) attemptClaim(presented string, owner edgeproto.Account, now time
 			c.Hash = ""
 			refusal = edgeproto.RefusalClaimExhausted
 		}
-		if err := s.write(claimFile, c); err != nil {
+		if err = s.write(claimFile, c); err != nil {
 			return err
 		}
 		return refusal
 	}
-	if err := claim(c.Admin); err != nil {
+	pendingConn, err := claim(c.Admin)
+	if err != nil {
 		if werr := s.write(claimFile, c); werr != nil {
 			return errors.Join(err, werr)
 		}
 		return err
+	}
+	if pendingConn != "" {
+		if err = s.write(claimFile, c); err != nil {
+			return err
+		}
+		var name string
+		if name, err = s.keyFile(pendingClaimFile); err != nil {
+			return err
+		}
+		if name == "" {
+			return errors.New("edgeagent: no edge key is pinned, so no claim can wait for it")
+		}
+		return s.write(name, PendingClaim{ConnID: pendingConn, Owner: owner, Since: now})
 	}
 	// Either write alone keeps the used code from claiming again.
 	return errors.Join(s.writeOwner(owner), s.remove(claimFile))
