@@ -231,6 +231,7 @@ func cmdDB(args []string) error {
 	o.rec("total", map[string]any{"accounts": *n, "servers": *n, "devices": *n, "sessions": *n, "reach": *n, "directory_entries": dirServers * members, "file_bytes": final.File, "objects": final.Objects})
 
 	month := time.Now().UTC().Format("2006-01")
+	var builds atomic.Int64
 	hot := []struct {
 		name string
 		op   func(i int) error
@@ -239,9 +240,9 @@ func cmdDB(args []string) error {
 			_, err := st.UseDevice(ctx, tokenHashes[rand.IntN(*n)], "", time.Now())
 			return err
 		}},
-		{"EnrollServer (write; once per enrollment)", func(int) error {
-			_, err := st.EnrollServer(ctx, serverIDs[rand.IntN(*n)], "srv", edgeproto.PolicyAccount,
-				edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v0.0.0-edgescale", At: time.Now()})
+		{"EnrollServer, new build (write; per enrollment that changes something)", func(int) error {
+			_, _, err := st.EnrollServer(ctx, serverIDs[rand.IntN(*n)], "srv", edgeproto.PolicyAccount,
+				edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v0.0." + strconv.FormatInt(builds.Add(1), 10) + "-edgescale", At: time.Now()})
 			return err
 		}},
 		{"ServerBlocked (read; once per enrollment)", func(int) error {

@@ -214,15 +214,24 @@ func TestKVMHelper(t *testing.T) {
 	t.Logf("helper answered %v after the VM started", time.Since(start).Round(time.Millisecond))
 	env := []string{"PATH=" + defaultPath}
 	start = time.Now()
-	if err = client.Boot(ctx, guest.BootSpec{
+	steps, err := client.Boot(ctx, guest.BootSpec{
 		Main:         guest.ProcessSpec{Argv: []string{"/bin/sh", "-c", "echo main; exec sleep infinity"}, Env: env},
 		SetupScript:  "echo set up > /tmp/setup",
 		NestedDocker: true,
 		PidsLimit:    128,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	booted := time.Since(start)
+	var names []string
+	for _, s := range steps {
+		names = append(names, s.Name)
+	}
+	t.Logf("the helper's steps as PID 1: %v", steps)
+	if got, want := strings.Join(names, " "), "kernel root system volumes programs checkouts network cgroups sockets swap damon"; got != want {
+		t.Errorf("Boot returned the steps %q, want %q", got, want)
+	}
 
 	run := func(id, user string, argv ...string) (string, int) {
 		t.Helper()

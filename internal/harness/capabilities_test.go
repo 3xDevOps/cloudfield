@@ -62,6 +62,13 @@ func TestCapabilitiesNeedTheirLaunch(t *testing.T) {
 		if (c.EnhancedDefault || c.ModeSwitch || c.BackgroundTasks || c.Sleep) && p.EnhancedSupport() == EnhancedNone {
 			t.Errorf("%s: declares an Enhanced capability with no ACP command", p.Name)
 		}
+		// codex-acp 2.13.0 sends child sessions to a client that declares
+		// them (src/subagents/AcpSubagents.ts subagentProtocol), which
+		// Cloudfield does not read for Codex yet; every other agent keeps
+		// declaring them.
+		if c.HiddenSubagents != (p.Name == "codex") {
+			t.Errorf("%s: hides its subagents %v, want only Codex to", p.Name, c.HiddenSubagents)
+		}
 		if c.ModeSwitch && len(p.ResumeArgs) == 0 {
 			t.Errorf("%s: switches modes but its terminal cannot resume a session", p.Name)
 		}

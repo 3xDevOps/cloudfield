@@ -107,7 +107,9 @@ file `0600`. The key is outside `aether.db` and is not a workspace secret:
 nothing under `linear/` is mounted into a session or environment container, set
 as an environment variable there, or reachable through the session's
 coordination socket. An agent in a session cannot read your key or call the
-Linear methods below. The server administrator can read the files.
+Linear methods below. The server administrator can read the files. No call
+returns the key but a sign-ins export you make, encrypted
+([privacy.md](privacy.md#sign-ins)).
 
 `cloudfield member remove` and a member merge delete the key of the removed or
 absorbed member from the server. That does not revoke it in Linear: revoke it
@@ -116,7 +118,7 @@ there too if the file may have been copied or backed up.
 ## RPC methods
 
 These methods use the caller's own key, and only the member's own control
-channel (the dashboard uses it; no CLI command calls them) reaches them. A [connector](connectors.md) is refused every one.
+channel (the dashboard uses it; no CLI command calls them) reaches them. A [connector](connectors.md) is refused every one. None returns the key.
 
 | Method | Parameters | Result |
 | --- | --- | --- |

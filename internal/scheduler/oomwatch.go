@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -155,31 +155,12 @@ func (w *oomWatcher) read(ctx context.Context, pids runtime.InitPIDRuntime, id r
 		if pid <= 0 {
 			return memoryStats{}, fmt.Errorf("container %q is not running: %w", id, fs.ErrNotExist)
 		}
-		if path, err = cgroupPath(w.proc, pid); err != nil {
+		if path, err = hostproc.Cgroup(w.proc, pid); err != nil {
 			return memoryStats{}, err
 		}
 		w.paths[id] = path
 	}
 	return readMemoryStats(filepath.Join(w.cgroup, path))
-}
-
-// cgroupPath returns the cgroup v2 path of pid from its "0::<path>" line.
-func cgroupPath(procRoot string, pid int) (string, error) {
-	f, err := os.Open(filepath.Join(procRoot, strconv.Itoa(pid), "cgroup"))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if path, ok := strings.CutPrefix(sc.Text(), "0::"); ok {
-			return path, nil
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return "", fmt.Errorf("read cgroup of pid %d: %w", pid, err)
-	}
-	return "", fmt.Errorf("pid %d has no cgroup v2 entry: %w", pid, fs.ErrNotExist)
 }
 
 // readMemoryStats reads memory.events, and memory.peak and memory.max when

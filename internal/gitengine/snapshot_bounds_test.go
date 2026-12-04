@@ -311,7 +311,7 @@ func captureBoundsModes(t *testing.T, e *Engine, run domain.RunID, checkout stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := e.scratchIndex(store, checkout, run)
+	index, err := e.scratchIndex(t.Context(), store, checkout, run)
 	if err != nil {
 		t.Fatal(err)
 	}

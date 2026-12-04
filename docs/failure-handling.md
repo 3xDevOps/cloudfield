@@ -355,7 +355,12 @@ still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
 `cloudfield close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
-a terminal; `--force` skips the question. Without a terminal it prints them
+a terminal; `--force` skips the question. When the warnings include the
+session's own `cleanup_pending` with a boot error, a `y` or `--force` also
+sends that error back as `acknowledged`, which lets a session whose VM
+cannot boot close
+([Close a session whose VM cannot boot](#close-a-session-whose-vm-cannot-boot)).
+Without a terminal it prints them
 and closes, so scripts keep working. A failed check prints its error. On a
 terminal it then asks too, unless the server is older than the CLI and has no
 check; there the close goes ahead:
@@ -1485,7 +1490,7 @@ sudo journalctl -u aether-server | grep -E 'scheduler: (launch|wake) steps'
 ```
 
 ```
-INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... helper_boot_ms=... agent_ms=...
+INFO scheduler: launch steps run=<run id> total_ms=... admission_ms=... base_ms=... checkout_ms=... cache_lock_ms=... plan_ms=... image_ms=... disks_ms=... checkout_disk_ms=... prepare_ms=... helper_disk_ms=... network_ms=... unit_ms=... hypervisor_ms=... guest_boot_ms=... guest_setup_ms=... setup_user_ms=... setup_git_ms=... helper_boot_ms=... boot_kernel_ms=... boot_root_ms=... boot_system_ms=... boot_volumes_ms=... boot_programs_ms=... boot_checkouts_ms=... boot_network_ms=... boot_cgroups_ms=... boot_sockets_ms=... boot_swap_ms=... boot_damon_ms=... agent_ms=...
 INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... admission_ms=... network_ms=... unit_ms=... hypervisor_ms=... restore_ms=... resume_ms=... helper_ms=... saved_state_ms=... reattach_ms=... vm_resume_ms=... attach_ms=... agent_prep_ms=... keeper_recover_ms=... bridge_ms=... adopt_ms=... diff_watch_ms=... terminals_ms=... terminals=...
 INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... wait_for_save_ms=... resume_ms=... terminal_ms=...
 ```
@@ -1520,14 +1525,43 @@ launch retried on an older image, is on the line twice.
 | `hypervisor_ms` | VM: from the unit's start until Cloud Hypervisor made its API socket. Absent when the socket was there before `systemd-run` returned; `unit_ms` holds it then. |
 | `guest_boot_ms` | VM: the guest kernel's boot and the helper's mounts, until the helper answers. |
 | `guest_setup_ms` | VM: the session user's account and the checkout's git setup in the guest. |
-| `helper_boot_ms` | VM: the helper's `Boot`: the setup script, then the main process. |
-| `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts after the launch returned, on a line of its own. |
+| `helper_boot_ms` | VM: the helper's `Boot`: the rest of the wait for the guest's swap file, the setup script, then the main process. |
+| `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts beside this step and goes on after the launch returned, on a line of its own. |
 | `wait_for_save_ms` | Wake: waiting for a save still in progress when the wake was asked for. |
 | `restore_ms` | Wake: Cloud Hypervisor mapping the saved memory. |
 | `resume_ms` | Wake: resuming the guest. |
 | `helper_ms` | Wake: until the guest's helper answers. |
 | `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
+
+The fields that begin with `setup_` and `boot_` are not steps. `setup_user_ms`
+and `setup_git_ms`, after `guest_setup_ms`, are the two calls that make up
+most of it: the session user's account, and the checkout's git setup. Each
+is 0 for a VM that has none.
+
+The `boot_` fields come after
+`helper_boot_ms` and are what the VM's helper
+([vm-guest.md](vm-guest.md#boot)) timed in the guest as it booted, each on
+its own. Those up to `boot_sockets_ms` add up to the part of
+`guest_boot_ms` the guest can time; the rest of that step passes before the
+kernel's clock starts and in the server's first call. `boot_swap_ms` and
+`boot_damon_ms` run after the helper answered, beside `guest_setup_ms`. A
+guest whose helper is from before these fields, as one booted by an older
+server, has none.
+
+| Field | What the helper timed |
+| --- | --- |
+| `boot_kernel_ms` | From the guest kernel starting its clock until the helper runs: the kernel's boot, mounting the helper's disk and loading the helper. |
+| `boot_root_ms` | Mounting the root disk and switching to it. |
+| `boot_system_ms` | The system mounts, the boot sysctls and reading the configuration. |
+| `boot_volumes_ms` | Mounting the volumes, the member's home through the file service among them, and binding what the session sees of them. |
+| `boot_programs_ms` | Binding the agent program disks. |
+| `boot_checkouts_ms` | Mounting the checkout disks. |
+| `boot_network_ms` | The network device, the host name and the resolver files. |
+| `boot_cgroups_ms` | The session's and the git service's cgroups. |
+| `boot_sockets_ms` | Listening on the forwarded sockets and on the API port. |
+| `boot_swap_ms` | Making the swap file and turning it on. |
+| `boot_damon_ms` | Turning on DAMON_RECLAIM. |
 
 A wake that fails logs what its line would hold, and `error=`, on its
 failure line instead: at INFO for the first failure, and at DEBUG for each
@@ -1553,7 +1587,7 @@ sudo journalctl -u aether-server | grep 'scheduler: agent start'
 ```
 
 ```
-INFO scheduler: agent start run=<run id> host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... admission_ms=... ... agent_ms=... agent_start_ms=... agent_prep_ms=... keeper_exec_ms=... keeper_ready_ms=... bridge_ms=... initialize_ms=... session_new_ms=... mode_ms=... prompt_ms=... prompt_accepted=agent
+INFO scheduler: agent start run=<run id> host_cpu_some_avg10=... running_vms=... vm_cpu_ms=... vm_cpu_wait_ms=... total_ms=... admission_ms=... ... agent_ms=... agent_start_ms=... agent_prep_ms=... keeper_wait_ms=... keeper_exec_ms=... keeper_ready_ms=... bridge_ms=... initialize_ms=... session_new_ms=... mode_ms=... prompt_ms=... prompt_accepted=agent
 ```
 
 The agent start and wake lines split `agent_start_ms` and `reattach_ms` into
@@ -1563,11 +1597,22 @@ whole time. A part that did not run is absent, and one that ran twice, as
 when a wake cannot reattach to the keeper and starts the agent again, is on
 the line twice.
 
+A launch starts the agent's keeper as soon as the session's container or VM
+has started, beside `agent_ms` and `agent_prep_ms`, so the agent's programs
+load while the launch attaches. On that line `keeper_exec_ms`,
+`keeper_ready_ms` and `bridge_ms` are timed from the keeper's own start,
+each since the one before it, and overlap those two; `keeper_wait_ms`,
+before them, is what the start still waited for the keeper after
+`agent_prep_ms`. A [spare session](enhanced-sessions.md#spare-sessions)
+starts its keeper the same way; the launch that takes the spare over starts
+none.
+
 | Part | What it covers |
 | --- | --- |
 | `vm_resume_ms` | Wake: resuming the restored VM and giving its unit back its memory limit. |
 | `attach_ms` | Wake: attaching to the session's main process. In a Docker container, also starting the container. |
 | `agent_prep_ms` | Loading the session and the agent's profile and writing the agent's instructions. On a wake, also waiting for another operation on the session. |
+| `keeper_wait_ms` | Launch: waiting for the keeper the launch started, once the instructions are written. |
 | `keeper_exec_ms` | Starting the agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)), a root exec in the session. |
 | `keeper_ready_ms` | Recording the keeper, then the keeper starting the agent's ACP server and saying it listens. |
 | `keeper_recover_ms` | Wake: finding the keeper the sleep left running. |
@@ -1612,17 +1657,24 @@ restored one's include `resume-transcript`, `session-ready` and `replay`.
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
 logs neither line. It logs one of these, a claim or a miss with what
 differed, after which the launch's own `launch steps` line follows. A
-claim's `took` runs from finding the spare to the agent having the task.
-Of it, `resume` is the start of the spare's vCPUs and `base` bringing its
-checkout to the launch's base, 0 when that had not moved. `waited` is how
-long the spare was ready before the launch:
+claim's `took` runs from finding the spare to the launch returning. Of it,
+`compare` is checking that the spare is the session the launch would
+start, `resume` the start of the spare's vCPUs, `base` bringing its
+checkout to the launch's base, 0 when that had not moved, and `session`
+making the session the launcher's: its branch, its row and the name of the
+branch in its checkout. `waited` is how long the spare was ready before the
+launch. The rest ran after the launch returned, and the line is written
+when it ends: `model_effort` is setting the model and effort on the agent,
+and `prompt` sending the task, until the agent takes it or 1.5 seconds
+pass. `prompt_accepted` says which: `agent`, `grace`, or `no` when the
+prompt failed. A launch with no task has neither:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> resume=<duration> base=<duration> waited=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> compare=<duration> resume=<duration> base=<duration> session=<duration> waited=<duration> model_effort=<duration> prompt=<duration> prompt_accepted=agent
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 
@@ -2250,9 +2302,11 @@ Removing a checkout first moves the session's diff history out of it into
 events from the event log. If any step fails, the checkout stays and the
 server logs `scheduler: checkout gc: capture before cleanup` with the session,
 the attempt, the next retry time and the error. Retries wait 15 minutes,
-doubling to at most 6 hours, and continue until cleanup succeeds; nothing is
-removed without its history. The wait restarts from 15 minutes when the
-server restarts.
+doubling to at most 6 hours, and continue until cleanup succeeds. The wait
+restarts from 15 minutes when the server restarts. A checkout whose `.git` the
+server will not read, such as one where `.git` is a file or `.git/objects` is a
+symlink, is removed together with its recorded history: that history is read
+through the checkout.
 
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an
@@ -2274,6 +2328,43 @@ mapping is refused while one of them is live. A closed session whose cleanup
 is still retrying counts only while its container exists: Cloudfield asks Docker
 before refusing, and the refusal names it as `session <id> (cleanup pending)`
 and includes any Docker error.
+
+### Close a session whose VM cannot boot
+
+Closing a session whose VM stopped before its final commit boots the VM to
+commit it ([What stays after a session ends](#what-stays-after-a-session-ends)).
+When that boot fails, the close fails with its error, such as
+`scheduler: capture evidence: scheduler: boot the stopped VM to commit its
+work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
+close after it while the boot fails. The session, and the `cleanup_pending`
+warning of the next close, show `work in the VM was not captured: <the
+first line of the boot's error>`; the server log keeps the whole error,
+with the VM's monitor and console log tails.
+
+To close it without that work, close it again over that warning: answer `y`
+to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
+abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
+**Close session…** while it shows the error. The close sends the boot error
+it showed; when that is still the session's stored error, Cloudfield gives
+the capture up without booting the VM, as the sixth failed try does above,
+and the close succeeds: `cloudfield close` prints `work in the VM was not
+captured: <error>`, and the timeline notes `Kept this session's sandbox: its
+VM did not boot to commit its work, and the session was closed without it.
+... Boot error: <error>`. The VM and its disk stay as a kept VM does: no
+periodic try boots it, and disk reclaim leaves it. **Free sandbox…**, or a
+server restart after the session's retention ended, tries the capture once
+more and removes the VM only when that try works; **Delete run** makes that
+try too and removes the VM whether it works or fails. Either outcome gives
+the capture up; the outcome only labels the session. Only a stored boot failure closes this way: a commit or
+publish that failed in the booted VM stores no boot error, the warning
+carries none, and the close fails as before.
+
+A session whose sandbox removal is already pending, such as one whose
+retention ran out while the server was down, does not close this way. Its
+warning carries no `boot_error`, and an `acknowledged` close is a plain
+one: as its own outcome it retries the removal, which tries the capture
+first; as the other outcome it is refused with
+`session cleanup is pending`.
 
 ### Relaunching a closed session
 

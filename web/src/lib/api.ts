@@ -103,7 +103,7 @@ import type {
   MemberExportResult,
   MemberImportParams,
   MemberImportResult,
-  PortableSection,
+  MemberExportParams,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -776,8 +776,9 @@ export const api = {
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
-  runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
-    call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
+  /** acknowledged: the boot_error of the run.close_check warning the person was shown. */
+  runClose: (runID: string, outcome: 'merged' | 'abandoned', acknowledged = '') =>
+    call<{ run: Run }>('run.close', { run_id: runID, outcome, ...(acknowledged && { acknowledged }) }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   runHandoff: (runID: string, toMemberID: string) =>
@@ -1086,7 +1087,7 @@ export const api = {
    * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
-  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string } = {}) =>
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
     call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
@@ -1138,7 +1139,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
-  memberExport: (params: { only: PortableSection[]; dry_run?: boolean }) => call<MemberExportResult>('member.export', params),
+  memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),

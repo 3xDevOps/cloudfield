@@ -56,6 +56,9 @@ type Store interface {
 	// policy ("" or domain.SteerOthersAdminsOnly), leaving every other
 	// field untouched.
 	SetWorkspaceSteerOthers(ctx context.Context, id domain.WorkspaceID, steerOthers string) error
+	// SetWorkspaceQuestions sets only whether the workspace's sessions
+	// may ask their owners questions.
+	SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool) error
 
 	// SetWorkspaceOrigin sets only the workspace's upstream git URL,
 	// leaving every other field untouched. "" clears it.

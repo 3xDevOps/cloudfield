@@ -104,6 +104,7 @@ type share struct {
 	Share
 	fd    int
 	errno syscall.Errno
+	index uint32
 }
 
 func newServer(cfg Config, reserve Reserve) *server {
@@ -112,9 +113,9 @@ func newServer(cfg Config, reserve Reserve) *server {
 		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
 		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
 	}
-	for _, sh := range cfg.Shares {
+	for i, sh := range cfg.Shares {
 		fd, err := unix.Open(sh.Source, unix.O_PATH|unix.O_CLOEXEC, 0)
-		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err)})
+		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err), index: uint32(i)})
 	}
 	return s
 }
@@ -304,7 +305,7 @@ func (s *server) Getattr(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 }
 
 func (s *server) getattr(p string, h *guestpb.HomeHandle) *guestpb.HomeEntryReply {
-	if p == "" {
+	if h == nil && p == "" {
 		return &guestpb.HomeEntryReply{Attr: s.rootAttr()}
 	}
 	if h != nil {
@@ -349,7 +350,10 @@ func (s *server) writable(e *entry) syscall.Errno {
 }
 
 func (s *server) Setattr(_ context.Context, req *guestpb.HomeSetattrRequest) (*guestpb.HomeEntryReply, error) {
-	if f := s.known(req.GetHandle()); f != nil {
+	switch f, errno := s.known(req.GetHandle()); {
+	case errno != 0:
+		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
+	case f != nil:
 		return s.entryReply(f.setattr(&s.space, req)), nil
 	}
 	if req.GetPath() == "" {

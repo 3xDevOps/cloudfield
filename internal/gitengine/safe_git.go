@@ -133,7 +133,9 @@ func (e *Engine) syncCheckoutExclude(workTree, gitDir string) error {
 const (
 	maxCheckoutConfigBytes     = 1 << 20
 	maxCheckoutExcludeBytes    = 1 << 20
-	maxCheckoutHeadBytes       = 128
+	maxCheckoutHeadBytes       = 4096
+	maxCheckoutMergeHeadBytes  = 64 << 10
+	maxCheckoutShallowBytes    = 1 << 20
 	maxCheckoutRefBytes        = 128
 	maxCheckoutPackedRefsBytes = 8 << 20
 )
@@ -188,25 +190,32 @@ func (e *Engine) openCheckoutGitFile(checkout, name string) (*os.File, error) {
 // when its loose ref is absent. The returned object id is still validated by
 // the caller against the server-owned scratch repository.
 func (e *Engine) resolveCheckoutHEAD(checkout string) (string, error) {
+	_, head, err := e.checkoutHEADRef(checkout)
+	return head, err
+}
+
+// checkoutHEADRef is resolveCheckoutHEAD that also names the ref HEAD points
+// at: "HEAD" itself when it is detached.
+func (e *Engine) checkoutHEADRef(checkout string) (ref, head string, err error) {
 	data, err := e.readCheckoutGitFile(checkout, "HEAD", maxCheckoutHeadBytes)
 	if err != nil {
-		return "", fmt.Errorf("gitengine: read checkout HEAD: %w", err)
+		return "", "", fmt.Errorf("gitengine: read checkout HEAD: %w", err)
 	}
-	head := strings.TrimSpace(string(data))
+	ref, head = "HEAD", strings.TrimSpace(string(data))
 	if strings.HasPrefix(head, "ref:") {
-		ref := strings.TrimSpace(strings.TrimPrefix(head, "ref:"))
+		ref = strings.TrimSpace(strings.TrimPrefix(head, "ref:"))
 		if !strings.HasPrefix(ref, "refs/heads/") || !validCheckoutRef(ref) {
-			return "", fmt.Errorf("gitengine: checkout HEAD has invalid ref %q", ref)
+			return "", "", fmt.Errorf("gitengine: checkout HEAD has invalid ref %q", ref)
 		}
 		head, err = e.resolveCheckoutRef(checkout, ref)
 		if err != nil {
-			return "", fmt.Errorf("gitengine: checkout HEAD ref: %w", err)
+			return "", "", fmt.Errorf("gitengine: checkout HEAD ref: %w", err)
 		}
 	}
 	if !validObjectID(head) {
-		return "", fmt.Errorf("gitengine: checkout HEAD is not a full object id")
+		return "", "", fmt.Errorf("gitengine: checkout HEAD is not a full object id")
 	}
-	return head, nil
+	return ref, head, nil
 }
 
 // resolveCheckoutRef reads one ref of the checkout as inert data: the loose
@@ -331,13 +340,7 @@ func (e *Engine) attributeSource(ctx context.Context, workTree, gitDir, objects 
 // fsmonitor, filters, external diff, textconv, pagers, and inherited Git
 // command variables cannot influence the process.
 func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
-	return e.gitWorktreeObjects(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"), limit, args...)
-}
-
-// gitWorktreeObjects is gitWorktree writing to a caller-selected object
-// database, for the one caller whose objects must outlive the scratch
-// directory.
-func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index, objects string, limit int, args ...string) (string, bool, error) {
+	objects := filepath.Join(gitDir, "objects")
 	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
 		return "", false, err
 	}
@@ -355,6 +358,7 @@ func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index
 		"-c", "core.quotePath=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.fsmonitor=false",
+		"-c", "core.splitIndex=false",
 		"-c", "diff.external=",
 	}
 	if len(args) > 0 && args[0] == "diff" {
@@ -419,9 +423,15 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	index := filepath.Join(checkout, ".git", "index")
-	out, over, err := e.gitWorktree(ctx, checkout, store, index, limit, args...)
-	return out, over, err
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return "", false, err
+	}
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,
@@ -469,9 +479,10 @@ func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
 // writeCheckoutRef sets the checkout's ref to commit without git, as a loose
 // ref file written through the checkout's root and never through a link. It
 // fails when the ref's value is not old, or the ref exists while old is
-// empty. No reflog entry is written.
+// empty. ref is a ref under refs/, or HEAD when it is detached. No reflog
+// entry is written.
 func (e *Engine) writeCheckoutRef(checkout, ref, commit, old string) (err error) {
-	if !validCheckoutRef(ref) || !validObjectID(commit) || (old != "" && !validObjectID(old)) {
+	if (ref != "HEAD" && !validCheckoutRef(ref)) || !validObjectID(commit) || (old != "" && !validObjectID(old)) {
 		return fmt.Errorf("gitengine: write checkout ref %q: %w", ref, ErrInvalidObjectID)
 	}
 	root, err := e.openCheckoutRoot(checkout)

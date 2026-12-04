@@ -196,7 +196,8 @@ authorizing member and numeric GitHub account binding with its source
 metadata, not a copy of the token. Cloudfield does not send that token to the
 dashboard, the edge, or other members, or put it in workspace database
 records, on-disk Git configuration, URLs, or command arguments. It is used
-in server memory and the fetch child's temporary environment.
+in server memory and the fetch child's temporary environment. No call returns
+it but a sign-ins export you make, encrypted ([Sign-ins](#sign-ins)).
 
 This is fetch-only source access, **not a read-only token scope**: native gh
 permissions can include broad repository access. Your own agents already
@@ -523,6 +524,13 @@ it and when. Notes reach the store two ways:
   deleted. Nothing is written while the session's
   owner is a viewer.
 
+The knowledge store also holds rules ([knowledge.md](knowledge.md)):
+each version's text, who wrote it, from
+which session and agent, who approved it, and who withdrew it and why.
+Withdrawing, rejecting or superseding a rule keeps every version of its
+text. A rule stays when the session that proposed it is deleted, and is
+deleted only with its workspace.
+
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an
@@ -556,7 +564,10 @@ Notes do not expire. A collaborator or admin deletes one with
 earlier reports of its outcome note when that note is pinned. For each
 deleted note, `knowledge_purges` keeps the note's id, the deleted session's
 id, the workspace, the workspaces the note reached, the reason and the
-time, never its text, until the workspace is deleted. Pinned notes stay
+time, never its text, until the workspace is deleted. Removing a note
+keeps the same, with the note's own session, the member who removed it,
+and a SHA-256 of its lowercased, whitespace-collapsed text, so an import
+can skip a note a member removed; the hash can confirm a guess of a short note's text. Pinned notes stay
 until removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
@@ -621,7 +632,9 @@ team-memory notes you typed and your environment recipe:
 current directory, or the file `--out` names, with mode 0600. It never
 replaces an existing file. It is not a full copy of your data: it holds no
 transcripts, sessions, messages or logins, and no file from your home but
-the recipe and the agent files you ask for. A full copy
+the recipe and the agent files you ask for. Your sign-ins go only to a
+second, encrypted file, and only with `--logins` ([Sign-ins](#sign-ins)).
+A full copy
 is the server administrator's, who owns the data directory.
 
 The file is JSON. It holds each preference's text, whether it is on, and the
@@ -713,10 +726,19 @@ can still be skipped or refused on its own; the result lists each. The
 dashboard writes each value from the file as `cloudfield import` does
 below, quoted and with the same escapes, so no two items look alike,
 keeps right-to-left letters in their stored order, and shows the id
-beside a workspace name that two workspaces you reach share. The
-dashboard does not export the environment recipe yet, and its import
-lists a file's recipe as left alone; use `cloudfield export` and `cloudfield
-import` for it.
+beside a workspace name that two workspaces you reach share. Export has a
+box for the recipe beside preferences and notes, and its row shows what
+the file would hold: its size, none, or left out with the reason. Import
+shows a file's recipe by where it is written and its size, writes it only
+on **Import**, and never runs it; beside **Import** it says it writes
+`~/.aether/environment.sh`, not run. A recipe the secret scanner flags
+shows only its reason, without path or size. Import never replaces a
+different recipe already there: that row reads left out, and when the one
+there is text, `cloudfield import FILE --overwrite` replaces it. If what
+the file holds changed between the dry run shown and **Download** (its
+size, sections, counts, the recipe's size or what is left out), export saves
+nothing and shows what it holds now. An edit that changes none of these
+is saved as it is at **Download**.
 
 `cloudfield import FILE` adds a file's preferences and notes as yours, and writes its recipe. It
 first prints every item and what would happen to it, then asks before it
@@ -845,6 +867,135 @@ that cannot export cannot import. Each import the server dispatches,
 preview and refused file included, is in the audit history with none of
 its content, and with the file's SHA-256 when the file's bytes decode.
 
+### Sign-ins
+
+`cloudfield export --logins` also writes your sign-ins to a second file,
+`cloudfield-logins-<YYYY-MM-DD>.age` beside the export file, encrypted
+with a passphrase. On Linux and macOS it gets mode 0600; on Windows it takes
+its folder's permissions, so keep it in a folder only you can read. The export file is the same, byte for byte, as
+without `--logins`. Before it asks for the passphrase, the CLI lists each
+sign-in the file would hold, what it leaves out and why, and the
+consequences below; with `--dry-run` it stops there and writes nothing.
+
+| Sign-in | Read from | In the file | Kind |
+| --- | --- | --- | --- |
+| Claude Code subscription login in your home | `~/.claude/.credentials.json` | `claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt`, `refreshTokenExpiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`, `clientId`; the plan, email and organisation Claude Code cached | Moves |
+| Each added Claude Code subscription login | `<data-dir>/logins/<member-id>/claude/<login-id>/credentials.json` | The same fields, the login's name, the plan from those fields' `subscriptionType`, and the email and organisation in its `identity.json` | Moves |
+| Codex | `~/.codex/auth.json` | The login Codex uses, never both: `OPENAI_API_KEY`, or `tokens` (`id_token`, `access_token`, `refresh_token`, `account_id`) and `last_refresh`; with `auth_mode` (`chatgpt` or `apikey`) | A ChatGPT sign-in moves; an API key is a copy |
+| GitHub | `~/.config/gh/hosts.yml` | The `github.com` entry's `oauth_token`, `user` and `git_protocol` | Copy |
+| Linear | `<data-dir>/linear/<member-id>.key` | The key | Copy |
+
+Every other field of those files is left out and counted, never copied:
+Claude Code also reads a gateway URL, MCP tokens and plugin secrets from its
+file, and `hosts.yml` can hold other hosts. A named field is carried only as
+a string, number, boolean or null (`scopes` as a list of strings); one
+holding anything else is left out and counted the same way. Codex's login
+is the one Codex itself picks from the whole file: `auth_mode` when set,
+else the first present of a personal access token, Bedrock keys and
+`OPENAI_API_KEY`, else the ChatGPT sign-in. Only that login's fields are
+carried; the other's are left out and counted. A personal access token,
+Bedrock or any other mode is left out whole, to sign in again, and a login
+with no key or token is skipped. A file that does not parse is
+left out and listed. An empty login file holds no sign-in and is skipped,
+such as the placeholder a teammate's shared account is mounted over.
+
+Left out, to sign in again on the other server: a Claude Code Console
+sign-in, in the home or as an added login; every other agent's login, since
+no list of its fields exists yet, including each agent you added with
+`cloudfield agent add --login`, named without reading its files; your
+assistant's sign-in. Your commit
+signing key is left out too: `cloudfield github connect` makes a new one
+there. Never included: accounts teammates share with you, workspace secrets
+and the server's keys.
+
+A login that moves works on one server at a time. Claude Code and Codex
+replace the refresh token at each refresh, so the same login alive on two
+servers signs one of them out, and Cloudfield cannot say which. The file is
+a handover, not a backup: once a session here refreshes the login, the copy
+in the file no longer works. An API key, a GitHub token and a Linear key
+are copies; ending one at the vendor ends every copy. Cloudfield cannot
+check whose account a subscription login is: the file holds no account, and
+`/login` typed in a teammate's session on your shared account writes their
+login into yours. The account shown is what Claude Code cached.
+
+Press Enter at the passphrase prompt and the CLI makes one, ten random words
+as the `age` tool makes them, and shows it once on the terminal. A
+passphrase you type is asked twice and needs at least 15 characters, a floor
+that does not stop guessing on a stolen file. The CLI reads it only from a
+terminal and shows a made one only on one: with stdin or stderr redirected,
+`--logins` refuses at the prompt, and a failed write of the passphrase stops
+the export before anything is written. `--dry-run`, and the list printed
+before the prompt, work with output redirected. `--out` cannot be the
+sign-ins file's own name, compared without case. When, between the list
+and the passphrase, a sign-in's kind, the fields it carries or the account
+details the list shows change (a refreshed token does not count), the
+server refuses with `your sign-ins changed since the list; run the export
+again`. A login swapped for another whose details are the same is not
+caught.
+It travels to the server in the request, over your own
+authenticated connection; the server encrypts the file in memory, writes
+nothing to the data directory or your home, and does not store, log or
+return the passphrase. The server's operator could still see it. Encrypting
+takes about 256 MiB, so the server encrypts one sign-ins file at a time;
+another export waits its turn.
+
+The file is [age](https://github.com/C2SP/C2SP/blob/main/age.md) v1 with a
+passphrase (scrypt at work factor 18), ASCII-armored, written by
+`filippo.io/age` v1.4.0, so
+`age -d cloudfield-logins-<YYYY-MM-DD>.age` opens it without Cloudfield. It
+decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
+`agent` (`claude`, `codex`, `github` or `linear`), `slot` (`default`, or
+an added login's name), `account` and `fields`. Cloudfield does not import
+it yet.
+
+Only you export your sign-ins, from the `cloudfield` CLI, and only with the
+right to launch sessions; viewers, teammates, admins, the assistant and
+connected apps cannot, and no session tool offers it. The server cannot
+tell you from anything it takes for you, and that can export with a
+passphrase it picks and so gain what it cannot read today, your Linear key
+and every added Claude Code login:
+
+- A session that holds your `cloudfield` CLI login, which it finds in your
+  home. Keep CLI logins out of the homes your sessions mount
+  ([security.md](security.md#always-allow)).
+- Any program on a tailnet device the server knows as yours, including
+  another OS user's or a background program on a shared machine
+  ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)). Tag a
+  machine you share, or do not share the device you sign in from.
+- A device admitted as you through an edge under `edge-access account`,
+  where signing in with your GitHub account is enough
+  ([edge.md](edge.md#access-policies)).
+
+To recover from a lost device, revoke it (`cloudfield device revoke <id>`,
+and on the edge too: [edge.md](edge.md#revoking-access)), then rotate your
+Linear key in Linear and the API keys and GitHub token an export carries.
+
+Before the file is returned, the server tells you on every device you turned
+notifications on for, and in Slack when you linked it, regardless of quiet
+hours: "Your sign-ins were exported", the time, whether the call came
+through a `cloudfield` client or the server's dashboard, and what to do if
+it was not you: revoke the API keys and GitHub token at their providers and
+sign out of the agents, since signing in again does not end a copied key.
+The client's release is named only when it is a release tag such as
+`v1.2.3`, not a local build's, since the client itself reports it.
+When the server cannot look up your devices in its own store, no file is
+returned. When Slack refuses the notice, the file is still returned and
+`cloudfield export --logins` prints `slack notice failed: <error>` after it.
+Delivery to a device is attempted, not guaranteed: a push provider that
+rejects it is only logged on the server. The audit entry is the record you
+can count on: it is written before the file is returned, and when it cannot
+be written no file is returned. With no device turned on and no Slack link,
+nobody is told. Whatever ends or replaces your Slack link first sends the
+linked Slack user a last message saying so, how, from where, and that these
+notices no longer arrive there
+([slack.md](slack.md#link-your-slack-account)). `cloudfield audit`, your own
+audit history, is where you can always look. Each sign-ins
+export is in the audit history as a security entry with the encrypted file's
+SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
+the release the client gives when that is a release tag of at most 40
+bytes, and none of its content; a dry run and a refused
+export are recorded with no target.
+
 ## Agent logins
 
 A Claude Code login added with `cloudfield agent login claude --as <name>`
@@ -859,7 +1010,11 @@ A Claude Code login added with `cloudfield agent login claude --as <name>`
 
 Signing a login in again moves its old `anthropic/` beside it, into
 `<login-id>.replaced/`, until no session or kept container is on the login
-([security.md](security.md#several-logins)).
+([security.md](security.md#several-logins)). On a server that runs sessions
+as VMs (`session-runtime vm`), it moves the new sign-in, with these files,
+to `<login-id>.gen-<sign-in-id>/` beside the login, and `<login-id>.current`
+holds the sign-in id that names it; the old directory stays until no session
+or kept VM is on the login.
 
 While the sign-in runs, its scratch copy of Claude Code's configuration is
 kept there and the server records its terminal in a transcript; both are
@@ -870,7 +1025,9 @@ and the transcript stay until then. A transcript that cannot be removed
 stays, with a warning in the server's log. The database keeps each login's
 name, place in the order and switches, and which login each session ran on. Whoever can
 read the data directory, such as the server's operator, can read the logins,
-and backups of the data directory hold them.
+and backups of the data directory hold them. No call returns a login's
+content, except a sign-ins export you make, encrypted
+([Sign-ins](#sign-ins)).
 
 The server reads a login's files:
 
@@ -898,7 +1055,10 @@ on it, and a session on the login can learn whose it is
 ([security.md](security.md#several-logins)). `cloudfield agent logins remove
 <login>` deletes its files and its row, removing a member deletes theirs, and
 merging a member moves theirs to the survivor
-([teams.md](teams.md#link-or-merge-sign-ins)). When a member removal or a
+([teams.md](teams.md#link-or-merge-sign-ins)), except a login signed in
+again on a server that runs sessions as VMs, whose files stay with the
+absorbed member until the survivor removes it; if the survivor is removed
+instead, the next server start deletes them. When a member removal or a
 merge fails to delete or move the files, it still succeeds: the server logs a
 warning, and the next server start deletes or moves them.
 None of these signs the login out at Anthropic.

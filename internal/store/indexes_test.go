@@ -39,6 +39,9 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 		dueSteerRequestsQuery + ` AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT ?`: {
 			"SEARCH room_messages USING INDEX idx_room_messages_queued_steer (workspace_id=? AND created_at<?)",
 		},
+		`SELECT id FROM knowledge_items WHERE ` + knowledgeExpiring + ` AND expires_at <= ?`: {
+			"SEARCH knowledge_items USING INDEX idx_knowledge_items_expires",
+		},
 	} {
 		got := plan(query)
 		for _, step := range want {

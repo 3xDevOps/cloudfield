@@ -25,6 +25,7 @@ type handlerRoomService struct {
 	listPage          *store.RoomMessagePage
 	status            collab.Status
 	postResult        collab.Result
+	postErr           error
 	approveResult     collab.Result
 	denyResult        *store.RoomMessage
 	postInput         collab.MessageInput
@@ -55,7 +56,7 @@ func (f *handlerRoomService) Status(context.Context, domain.WorkspaceID, domain.
 
 func (f *handlerRoomService) Post(_ context.Context, in collab.MessageInput) (collab.Result, error) {
 	f.postInput = in
-	return f.postResult, nil
+	return f.postResult, f.postErr
 }
 
 func (f *handlerRoomService) ApproveNow(_ context.Context, id string, _ domain.MemberID, session string, generation uint64) (collab.Result, error) {

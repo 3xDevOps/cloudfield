@@ -204,10 +204,12 @@ by its member, among the largest storage owners.
   the session that launch would start now: the same member, account,
   workspace, agent, permission tier, limits, base branch, profile snapshot
   and sandbox (image, user, mounts, environment, secrets, installed agent
-  programs and agent command). The launch returns the spare's session,
-  makes its branch, named after the task, sets its `--model` and `--effort`
-  on the running agent and sends the task as the agent's first prompt. The
-  agent is not started again.
+  programs and agent command). The launch makes the spare's branch, named
+  after the task, and returns the spare's session. As after a launch with
+  no spare, the rest follows the launch: the server sets `--model` and
+  `--effort` on the running agent and sends the task as the agent's first
+  prompt, and a message you send meanwhile reaches the agent after the
+  task. The agent is not started again.
 - **A base that moved.** The spare started at the base of the launch
   before it. When your launch's base is a later commit of the same branch,
   the claim brings the spare's checkout those commits and fast-forwards it
@@ -282,7 +284,8 @@ spare returned in 36 to 88 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes. The same launch
 with no spare returned in 592 to 612 ms, and its agent took the first
 message 0.17 to 0.19 s after that. Bringing a checkout one commit ahead
-took 77 to 99 ms.
+took 77 to 99 ms. A claim with a task and a model returned in 31 to 48 ms,
+whether the agent answered the task at once or sent nothing for 3 s.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
@@ -816,7 +819,10 @@ container; a new session, or an account switch at a usage limit, gets a new
 container with a keeper. When a new keeper fails to start and Cloudfield cannot
 stop it, the session fails with **Enhanced agent failed** and `the keeper that
 failed to start could not be stopped`, instead of running the adapter without
-a keeper beside one the keeper may have started. Rolling the server back to a build without keepers
+a keeper beside one the keeper may have started. A keeper whose start ran out
+of its 1 minute, as in a sandbox short of CPU, is not a container without
+keepers either: the session fails with **Enhanced agent failed** and the
+start's error, and **Retry Enhanced** starts the agent under a keeper. Rolling the server back to a build without keepers
 stops each keeper with its agent and restores the conversation as above.
 
 Restoration depends on the agent's own saved conversation and login. Check the
@@ -1012,7 +1018,15 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
+- Codex subagents do not nest in the timeline yet: a spawn shows as a
+  `spawnAgent` tool call holding its prompt, the subagent's own work is not
+  shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice that says so and quotes them, and
+  you can answer one by sending your answer as a message (#1928). Its
+  ordinary questions still wait for you. Only when the session cannot append
+  to its item log (a full disk or a closed log) is a dismissal visible just
+  in the server log, as an error naming the questions (#1963).
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.

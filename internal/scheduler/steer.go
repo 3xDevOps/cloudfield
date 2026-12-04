@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -784,13 +785,35 @@ func (s *Scheduler) persistRetainedSidecar(sc sidecar) error {
 // detached, paused, committed, published, and retained in their exact
 // container; ordinary headless runs stop immediately.
 func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
-	if outcome != domain.RunMerged && outcome != domain.RunAbandoned {
-		return fmt.Errorf("%w: close outcome must be merged or abandoned, got %q", ErrInvalidTransition, outcome)
+	return s.closeByMember(ctx, run, humanClose(outcome, actor))
+}
+
+// CloseRunAnyway is CloseRun for a person shown bootError, the session's
+// cleanup error naming a failed boot of its stopped VM to commit its work.
+// While the session still holds that error, the close gives the capture up
+// without booting again (giveUpCapture) and goes ahead; otherwise it is
+// CloseRun.
+func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
+	spec := humanClose(outcome, actor)
+	spec.acknowledged = bootError
+	return s.closeByMember(ctx, run, spec)
+}
+
+// closesOverBootError reports that a close acknowledging e's cleanup error
+// gives the capture up: a kept sandbox whose VM failed to boot to commit its
+// work, and whose removal is not pending. Caller holds Scheduler.mu.
+func (e *supervised) closesOverBootError() bool {
+	return e.retained && !e.destroyPending && strings.HasPrefix(e.cleanupError, domain.WorkNotCapturedPrefix)
+}
+
+func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec closeSpec) error {
+	if spec.outcome != domain.RunMerged && spec.outcome != domain.RunAbandoned {
+		return fmt.Errorf("%w: close outcome must be merged or abandoned, got %q", ErrInvalidTransition, spec.outcome)
 	}
-	if err := s.closeRun(ctx, run, humanClose(outcome, actor)); err != nil {
+	if err := s.closeRun(ctx, run, spec); err != nil {
 		return err
 	}
-	return s.dismissFinished(ctx, run, actor)
+	return s.dismissFinished(ctx, run, spec.actor)
 }
 
 // reportedOnlyRefusalLocked refuses a reportedOnly close of a run that is
@@ -930,6 +953,16 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return retainedTransitionError()
 		}
 		status, workspace = fresh.Status, fresh.WorkspaceID
+	}
+	if live && entry.closesOverBootError() && spec.acknowledged == entry.cleanupError {
+		s.mu.Unlock()
+		if err := s.giveUpCapture(ctx, entry); err != nil {
+			return err
+		}
+		if status == outcome {
+			return nil
+		}
+		s.mu.Lock()
 	}
 	if live && entry.destroyPending {
 		s.mu.Unlock()
@@ -1166,14 +1199,14 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
 		logEvidenceFailure(run, captureErr)
 		if entry != nil {
-			s.retainAfterEvidenceFailure(entry)
+			s.retainAfterEvidenceFailure(entry, captureErr)
 		} else {
 			s.persistEvidencePending(run, "none")
 		}
 		return captureErr
 	}
 	if err := s.StopDevelopmentRun(ctx, run); err != nil {
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupRuntimeError)
 		return err
 	}
@@ -1192,6 +1225,7 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	pending, outcome, identity := entry.evidencePending, entry.status, entry.evidenceIdentity
 	paused := entry.paused
 	exited := entry.exitObserved
+	was := entry.cleanupError
 	s.mu.Unlock()
 	if !pending {
 		return nil
@@ -1210,6 +1244,7 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	}
 	cause = cleanupEvidenceError
 	if err := s.captureRetained(ctx, entry, outcome, identity); err != nil {
+		cause = captureCause(err, was)
 		return err
 	}
 	cause = cleanupRuntimeError

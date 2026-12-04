@@ -159,8 +159,12 @@ func TestDispatchUnknownCommand(t *testing.T) {
 }
 
 func TestDispatchVersion(t *testing.T) {
-	if err := dispatch([]string{"version"}); err != nil {
+	out, err := captureStdout(t, func() error { return dispatch([]string{"version"}) })
+	if err != nil {
 		t.Fatalf("version: %v", err)
+	}
+	if !strings.HasPrefix(out, "cloudfield ") {
+		t.Fatalf("version printed %q, want it to start with cloudfield", out)
 	}
 }
 func TestParseLeadingArgSupportsBothFlagOrders(t *testing.T) {

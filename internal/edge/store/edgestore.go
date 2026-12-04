@@ -59,6 +59,9 @@ type Store struct {
 	db         *sql.DB
 	rdb        *sql.DB
 	writerWait time.Duration
+	// directoryTx, when set, runs before a directory store begins its
+	// transaction; tests commit a write there.
+	directoryTx func()
 }
 
 // Open opens (creating if necessary) the database at path and applies

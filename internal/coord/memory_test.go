@@ -152,7 +152,14 @@ func TestIsolatedRunCannotWriteWhereOtherRunsRead(t *testing.T) {
 	wantRPCError(t, err, protocol.CodeDenied, "coord.send: an isolated session cannot message other sessions or write team memory")
 	err = client.Call(protocol.MethodMemoryAdd, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Planted note."}, nil)
 	wantRPCError(t, err, protocol.CodeDenied, "memory.add: an isolated session cannot message other sessions or write team memory")
-	if err := client.Call(protocol.MethodMemorySearch, protocol.MemorySearchParams{Words: "note"}, nil); err != nil {
+	if err = client.Call(protocol.MethodMemorySearch, protocol.MemorySearchParams{Words: "note"}, nil); err != nil {
 		t.Fatalf("memory.search from an isolated session: %v", err)
+	}
+	for _, method := range []string{protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose, protocol.MethodKnowledgeActivate} {
+		err = client.Call(method, protocol.KnowledgeWriteParams{Type: "rule", Text: "Planted rule."}, nil)
+		wantRPCError(t, err, protocol.CodeDenied, method+": an isolated session cannot message other sessions or write team memory")
+	}
+	if err = client.Call(protocol.MethodKnowledgeList, protocol.KnowledgeListParams{}, nil); err != nil {
+		t.Fatalf("knowledge.list from an isolated session: %v", err)
 	}
 }

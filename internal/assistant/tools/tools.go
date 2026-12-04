@@ -1009,6 +1009,12 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") {
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
 		}
+		// Only a person who saw a close's warnings in the dashboard or the
+		// CLI acknowledges them; a confirmation card need not show them.
+		// The server's JSON decoding matches field names in any case.
+		if method == protocol.MethodRunClose && strings.EqualFold(name, "acknowledged") {
+			return nil, fmt.Errorf("%s is not accepted: only the person, in the dashboard or with cloudfield close, can acknowledge a close's warnings", name)
+		}
 	}
 	if method != protocol.MethodRunList {
 		return params, nil

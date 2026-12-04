@@ -29,6 +29,7 @@ type signInSeam struct {
 	running   *protocol.AgentLoginSignIn
 	reached   []string
 	shared    []bool
+	console   []bool
 	cancelErr error
 	// settle, when set, adds the running sign-in's login during
 	// RunningLoginSignIn: before or after it reads the running sign-in.
@@ -36,18 +37,20 @@ type signInSeam struct {
 	settleBeforeRead bool
 }
 
-func (f *signInSeam) BeginLoginSignIn(_ context.Context, _ domain.MemberID, _, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
+func (f *signInSeam) BeginLoginSignIn(_ context.Context, _ domain.MemberID, _, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	f.reached = append(f.reached, protocol.MethodAgentLoginAdd)
 	f.shared = append(f.shared, shared)
+	f.console = append(f.console, console)
 	f.added = added
-	f.running = &protocol.AgentLoginSignIn{LoginID: "lgn-signin0000", Name: name, EndsAt: time.Unix(1700000000, 0).UTC()}
+	f.running = &protocol.AgentLoginSignIn{LoginID: "lgn-signin0000", Name: name, Console: console, EndsAt: time.Unix(1700000000, 0).UTC()}
 	return "lgn-signin0000", nil
 }
 
-func (f *signInSeam) BeginLoginReplace(_ context.Context, _ domain.MemberID, _ string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
+func (f *signInSeam) BeginLoginReplace(_ context.Context, _ domain.MemberID, _ string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
 	f.reached = append(f.reached, "replace "+string(replaces))
+	f.console = append(f.console, console)
 	f.added = replaced
-	f.running = &protocol.AgentLoginSignIn{LoginID: "lgn-signin0000", Name: "work", Replaces: string(replaces), EndsAt: time.Unix(1700000000, 0).UTC()}
+	f.running = &protocol.AgentLoginSignIn{LoginID: "lgn-signin0000", Name: "work", Replaces: string(replaces), Console: console, EndsAt: time.Unix(1700000000, 0).UTC()}
 	return "lgn-signin0000", nil
 }
 
@@ -311,12 +314,15 @@ func TestTheShareChoiceIsRememberedForTheMembersNextAdd(t *testing.T) {
 	if shareNew(e.member.ID) {
 		t.Fatal("Ada's share_new after Bo chose on = true; want false")
 	}
-	add(e.member.ID, `{"agent":"claude","name":"last","shared":true}`)
+	add(e.member.ID, `{"agent":"claude","name":"last","shared":true,"console":true}`)
 	if !shareNew(e.member.ID) {
 		t.Fatal("share_new after an add chose on = false; want true")
 	}
 	if got, want := fmt.Sprint(seam.shared), "[false false true true true]"; got != want {
 		t.Fatalf("the sign-ins began shared %s; want %s: Ada off, Ada's remembered off, Bo's default on, Bo on, Ada on", got, want)
+	}
+	if got, want := fmt.Sprint(seam.console), "[false false false false true]"; got != want {
+		t.Fatalf("the sign-ins began console %s; want %s: only Ada's last chose the Console", got, want)
 	}
 }
 
@@ -390,12 +396,12 @@ func TestSignInAgainIsOfTheCallersOwnAddedLogin(t *testing.T) {
 		t.Fatalf("the seam was reached by %v; want nothing", seam.reached)
 	}
 
-	raw, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Not A Name", Replace: "lgn-work000000"})
+	raw, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Not A Name", Replace: "lgn-work000000", Console: true})
 	if perr != nil || !strings.Contains(string(raw), "lgn-signin0000") || strings.Join(seam.reached, ",") != "replace lgn-work000000" {
 		t.Fatalf("signing work in again = %s, %v, reached %v; want the sign-in's own id, the name ignored", raw, perr, seam.reached)
 	}
-	if out, listed := e.list(t, e.member.ID); out.SignIn == nil || out.SignIn.Replaces != "lgn-work000000" || !strings.Contains(listed, `"replaces":"lgn-work000000"`) {
-		t.Fatalf("sign_in = %s; want it to name the login it replaces", listed)
+	if out, listed := e.list(t, e.member.ID); out.SignIn == nil || out.SignIn.Replaces != "lgn-work000000" || !strings.Contains(listed, `"replaces":"lgn-work000000","console":true`) || fmt.Sprint(seam.console) != "[true]" {
+		t.Fatalf("sign_in = %s, console %v; want it to name the login it replaces and the Console sign-in it runs", listed, seam.console)
 	}
 
 	seam.added(domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work"})
@@ -415,7 +421,7 @@ func TestSignInAgainIsOfTheCallersOwnAddedLogin(t *testing.T) {
 // keeps no added logins does.
 type noAddedSignIns struct{ fakeLoginSignIns }
 
-func (*noAddedSignIns) BeginLoginSignIn(context.Context, domain.MemberID, string, string, bool, func(domain.AgentLogin)) (domain.LoginID, error) {
+func (*noAddedSignIns) BeginLoginSignIn(context.Context, domain.MemberID, string, string, bool, bool, func(domain.AgentLogin)) (domain.LoginID, error) {
 	return "", scheduler.ErrNoAddedLogins
 }
 
@@ -442,20 +448,5 @@ func TestAgentLoginListSaysWhenAddedLoginsCannotRun(t *testing.T) {
 	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
 	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Team"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("agent.login.add \"Team\" where added logins run = %v; want the name refused", perr)
-	}
-}
-
-// agent.login.list says why Sign in again cannot run, before it is asked,
-// on a server that refuses it, and says nothing elsewhere.
-func TestAgentLoginListSaysWhenSignInAgainCannotRun(t *testing.T) {
-	e := newLoginEnv(t)
-	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
-	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "replace_refused") {
-		t.Fatalf("agent.login.list where Sign in again runs = %s; want no replace_refused", raw)
-	}
-	reason := scheduler.ErrReplaceOnVMs.Error()
-	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{replaceRefused: reason}
-	if out, raw := e.list(t, e.member.ID); out.ReplaceRefused != reason || out.AddedRefused != "" {
-		t.Fatalf("agent.login.list on a session-VM server = %s; want replace_refused %q alone", raw, reason)
 	}
 }

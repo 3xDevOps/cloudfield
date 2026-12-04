@@ -426,6 +426,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if herr != nil {
 		return nil, fmt.Errorf("server: create member homes: %w", herr)
 	}
+	for name, spec := range cfg.Harnesses {
+		// A definition whose login is the home itself starts but never
+		// mounts it (the scheduler refuses to share it), so it has nothing
+		// to guard.
+		if paths, pathErr := (harness.Profile{Name: name, CredentialPaths: spec.CredentialPaths}).LoginPaths(); pathErr == nil {
+			homes.GuardLoginPaths(paths)
+		}
+	}
 	logins, lerr := memberhome.NewLogins(filepath.Join(cfg.DataDir, "logins"))
 	if lerr != nil {
 		return nil, fmt.Errorf("server: create member logins: %w", lerr)
@@ -907,6 +915,11 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil && runCtx.Err() == nil {
 			slog.Warn("server: look up the files knowledge cites; the next start resumes", "recorded", recorded, "error", err)
 		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireKnowledge(runCtx, s.db)
 	}()
 	go func() {
 		defer wg.Done()

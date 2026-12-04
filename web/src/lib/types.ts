@@ -160,6 +160,8 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
+  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -478,6 +480,8 @@ export interface AgentLoginSignIn {
   name: string
   /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
   replaces?: string
+  /** It runs the agent's console_login_command. */
+  console?: boolean
   /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
   ends_at: string
 }
@@ -490,8 +494,6 @@ export interface AgentLoginListResult {
   share_new?: boolean
   /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
   added_refused?: string
-  /** Why no added login of this agent can be signed in again on this server, verbatim; absent when one can. */
-  replace_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -1508,6 +1510,8 @@ export interface AgentInfo {
   enhanced_install_script?: string
   /** The vendor's sign-in command for the default login; absent for a member's own agent. */
   login_command?: string
+  /** The sign-in command for an Anthropic Console account instead of a subscription; absent when the agent offers no such choice. */
+  console_login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }
@@ -1662,6 +1666,7 @@ export interface EdgeRefusal {
     | 'claim-failed'
     | 'join-wrong'
     | 'invitation-needs-link'
+    | 'admit-failed'
     | 'not-signed-in'
     | 'token-revoked'
     | 'server-not-connected'
@@ -2942,7 +2947,15 @@ export interface PreferenceDeleteResult {
 
 // Wire types of member.export and member.import (internal/protocol/export.go).
 
-export type PortableSection = 'preferences' | 'notes'
+export type PortableSection = 'preferences' | 'notes' | 'recipe'
+
+/** Every call names its sections, so the dry run shown and the file downloaded hold the same ones. */
+export interface MemberExportParams {
+  only: PortableSection[]
+  /** The client shows the recipe. */
+  recipe?: boolean
+  dry_run?: boolean
+}
 
 export interface MemberExportResult {
   /** Absent on a dry run. */
@@ -2953,6 +2966,8 @@ export interface MemberExportResult {
   preferences: number
   notes: number
   note_workspaces: number
+  /** The environment recipe, absent when the file holds none. */
+  recipe?: { label: string; size: number }
   scan: { scanner: string; version: string }
   left_out: { item: string; reason: string }[]
   never_included: string[]
@@ -2967,6 +2982,10 @@ export interface MemberImportParams {
   dry_run?: boolean
   /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
   plan?: string
+  /** The client shows the file's recipe; without it the server lists the recipe as left alone. */
+  recipe?: boolean
+  /** On a write, the SHA-256 of the recipe the preview showed; without it the server leaves the recipe out. */
+  recipe_sha256?: string
 }
 
 export interface MemberImportItem {
@@ -2982,6 +3001,10 @@ export interface MemberImportItem {
   files?: string[]
   enabled?: boolean
   pinned_for_me?: boolean
+  /** The environment recipe (item `recipe`): where in the home it is written, its size and SHA-256. */
+  path?: string
+  size?: number
+  sha256?: string
   outcome: 'add' | 'skip' | 'leave'
   reason?: string
   id?: string

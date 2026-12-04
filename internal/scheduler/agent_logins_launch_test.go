@@ -438,7 +438,7 @@ func TestAnAgentDefinitionWithItsOwnExecutableCarriesNoAddedLogin(t *testing.T) 
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	e.sched.harnesses["claude"] = HarnessSpec{Executable: "claude", TUIArgs: []string{"claude", "{task}"}, CredentialPaths: []string{".claude/.credentials.json"}}
 	const reason = "from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry"
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, nil); err == nil || !strings.Contains(err.Error(), reason) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, false, nil); err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatalf("a sign-in under the definition: %v; want refused", err)
 	}
 	if _, err := e.launchOn(t, work, ""); err == nil || !strings.Contains(err.Error(), reason) {
@@ -781,6 +781,20 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 	}
 }
 
+// The CLI step that adds a signed-out login again carries --console for a
+// Console login, so it adds the login back as the kind it was.
+func TestReaddStepsAddAConsoleLoginBackAsConsole(t *testing.T) {
+	e := newLoginShareEnv(t)
+	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	api := e.addLogin(t, e.member.ID, "lgn-api0000000", "api", "")
+	if got := e.sched.readdSteps(work, "claude", "work"); !strings.HasSuffix(got, "then cloudfield agent login claude --as work") {
+		t.Fatalf("readdSteps of a subscription login = %q; want it to end with --as work", got)
+	}
+	if got := e.sched.readdSteps(api, "claude", "api"); !strings.HasSuffix(got, "then cloudfield agent login claude --as api --console") {
+		t.Fatalf("readdSteps of a Console login = %q; want it to end with --as api --console", got)
+	}
+}
+
 // An agent's refusal for want of a sign-in in a session on an added login
 // is remembered for that login, not the default one, and a turn that works
 // there forgets it. Its advice names the login and how to sign it in again.
@@ -900,7 +914,23 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 	e.rt.mu.Lock()
 	e.rt.volumeErr = nil
 	e.rt.mu.Unlock()
-	if err := e.sched.ReconcileLogins(ctx, ""); err != nil {
+	// A sign-in again of the old owner's that settles holds their logins
+	// lock until it has named its directory; the move waits for it.
+	unlock := e.sched.LockLogins(e.member.ID)
+	done := make(chan error, 1)
+	go func() { done <- e.sched.ReconcileLogins(ctx, "") }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("a reconcile finished while a sign-in held the old owner's logins lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := os.Lstat(old); err != nil {
+		unlock()
+		t.Fatalf("the login's directory while a sign-in held the lock: %v; want it where it was", err)
+	}
+	unlock()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	e.rt.mu.Lock()
