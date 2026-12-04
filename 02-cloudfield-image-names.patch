@@ -67,6 +67,8 @@ How it was checked, without dispatching anything
   gh attestation verify at the new name.
 - Reviewed by reading by a fresh Opus reviewer (Claude Opus 5.5) on
   2026-12-04 against origin/main 7e5cb86d9: safe to hand over.
+- Re-checked with git apply --check against origin/main at b867cd8a8,
+  after #1803 merged 01's content: ok, each hunk 2 lines lower.
 
 Before applying
 ---------------
@@ -120,8 +122,8 @@ older readers ignore the extra two (verified in #1791).
 
 Order and scope
 ---------------
-Applies in either order and together with 01-android-release-asset.patch
-(checks above). 01 can be applied alone today; this one needs the
+01-android-release-asset.patch is on main as #1803 and was removed from
+this branch; this one applies on top of it (checks above) and needs the
 package steps.
 
 diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
