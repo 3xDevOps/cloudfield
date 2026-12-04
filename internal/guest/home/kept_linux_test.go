@@ -33,6 +33,9 @@ type keptCall struct {
 	runs  int
 }
 
+// lockRelease sends its request to LockRelease rather than Lock.
+type lockRelease struct{ *guestpb.HomeLockRequest }
+
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
 	ctx := c.t.Context()
 	if n != 0 {
@@ -48,6 +51,11 @@ func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, 
 		method, handler = "Write", func(ctx context.Context, _ any) (any, error) { return c.s.Write(ctx, r) }
 	case *guestpb.HomeRenameRequest:
 		method, handler = "Rename", func(ctx context.Context, _ any) (any, error) { return c.s.Rename(ctx, r) }
+	case *guestpb.HomeLockRequest:
+		method, handler = "Lock", func(ctx context.Context, _ any) (any, error) { return c.s.Lock(ctx, r) }
+	case lockRelease:
+		req = r.HomeLockRequest
+		method, handler = "LockRelease", func(ctx context.Context, _ any) (any, error) { return c.s.LockRelease(ctx, r.HomeLockRequest) }
 	default:
 		c.t.Fatalf("no handler for %T", req)
 	}
@@ -489,6 +497,12 @@ func TestRepeatWithoutAResultRunsOnlyWhatGivesTheSameResultTwice(t *testing.T) {
 		{"Remove", &guestpb.HomeRemoveRequest{Path: "0/a"}, false},
 		{"Remove", &guestpb.HomeRemoveRequest{Path: "0/d", Dir: true}, false},
 		{"Rename", &guestpb.HomeRenameRequest{Path: "0/a", NewPath: "0/b"}, false},
+		{"Getlk", &guestpb.HomeLockRequest{Handle: handle(1, unix.O_RDWR), Owner: 1, Type: unix.F_WRLCK, End: offsetMax}, true},
+		{"Lock", &guestpb.HomeLockRequest{Handle: handle(1, unix.O_RDWR), Owner: 1, Type: unix.F_WRLCK, End: offsetMax}, false},
+		{"Lock", &guestpb.HomeLockRequest{Handle: handle(1, unix.O_RDWR), Owner: 1, Type: unix.F_UNLCK, End: offsetMax}, false},
+		{"Lock", &guestpb.HomeLockRequest{Handle: handle(1, unix.O_RDWR), Flock: true, Type: unix.F_WRLCK}, false},
+		{"Lock", &guestpb.HomeLockRequest{Handle: handle(1, unix.O_RDWR), Flock: true, Type: unix.F_UNLCK}, false},
+		{"LockRelease", &guestpb.HomeLockRequest{Handle: handle(1, unix.O_RDWR), Owner: 1}, false},
 	} {
 		runs := 0
 		handler := func(context.Context, any) (any, error) { runs++; return &guestpb.HomeErrnoReply{}, nil }

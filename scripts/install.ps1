@@ -13,6 +13,9 @@
   in a console that is not elevated or redirected.
 
 .EXAMPLE
+  powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+
+.EXAMPLE
   powershell -NoProfile -File .\scripts\install.ps1
 
 .EXAMPLE

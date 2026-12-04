@@ -1,9 +1,12 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -257,6 +260,91 @@ func TestFailedWakeReturnsItsErrorAndKeepsTheRunAsleep(t *testing.T) {
 	if since := e.sched.Sleep(run.ID).WakeErrorSince; since == nil || !since.After(*first) {
 		t.Fatalf("wakes fail since %v after a wake succeeded in between, want later than %v", since, first)
 	}
+}
+
+// A wake logs its steps, then each part of taking up the saved VM's agent
+// again. A failed wake puts its steps on its failure line, at INFO only for
+// the first failure since an owed wake is retried without a bound, and each
+// counts the wakes tried since the session fell asleep.
+func TestAWakeLogsItsStepsAndAFailedOneOnItsFailureLine(t *testing.T) {
+	e, _, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	logs := captureLog(t)
+	sr.saveMu.Lock()
+	sr.restoreErr = errors.New("restore: monitor exited")
+	sr.saveMu.Unlock()
+	for range 2 {
+		if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err == nil {
+			t.Fatal("the wake did not fail")
+		}
+	}
+	sr.saveMu.Lock()
+	sr.restoreErr = nil
+	sr.saveMu.Unlock()
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "wake"}, false, nil); err != nil {
+		t.Fatalf("the wake after the failures: %v", err)
+	}
+	for i, failed := range []struct{ msg, level string }{
+		{"scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds", "INFO"},
+		{"scheduler: wake a sleeping session", "DEBUG"},
+	} {
+		lines := logs.of(failed.msg, run.ID)
+		if len(lines) != 1 || !strings.Contains(lines[0], " level="+failed.level+" ") || !strings.Contains(lines[0], fmt.Sprintf(" attempt=%d ", i+1)) ||
+			!strings.Contains(lines[0], "monitor exited") || !strings.Contains(lines[0], " admission_ms=") {
+			t.Errorf("failed wake %d logged %q as %q, want one line at %s with its attempt, error and steps", i+1, lines, failed.msg, failed.level)
+		}
+	}
+	lines := logs.of("scheduler: wake steps", run.ID)
+	if len(lines) != 1 {
+		t.Fatalf("three wakes, two of them failed, logged %d steps lines: %q", len(lines), lines)
+	}
+	at := 0
+	for _, want := range []string{" attempt=3 ", " admission_ms=", " reattach_ms=", " vm_resume_ms=", " attach_ms=", " agent_prep_ms=",
+		" keeper_recover_ms=", " bridge_ms=", " adopt_ms=", " diff_watch_ms=", " terminals_ms=", " terminals=0"} {
+		i := strings.Index(lines[0][at:], want)
+		if i < 0 {
+			t.Fatalf("the wake logged %q, which lacks %q after what comes before it", lines[0], want)
+		}
+		at += i
+	}
+	if strings.Contains(lines[0], " error=") {
+		t.Errorf("the wake that succeeded logged an error: %q", lines[0])
+	}
+}
+
+// logLines is the server's log as text, for a test that reads it.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func captureLog(t *testing.T) *logLines {
+	l := &logLines{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(l, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return l
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// of is the lines logged as msg for run, oldest first.
+func (l *logLines) of(msg string, run domain.RunID) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var lines []string
+	for line := range strings.Lines(l.buf.String()) {
+		if strings.Contains(line, fmt.Sprintf(" msg=%q ", msg)) && strings.Contains(line, " run="+string(run)+" ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // When wakes began to fail is not kept across a server restart, and a later

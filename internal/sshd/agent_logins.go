@@ -35,7 +35,11 @@ func init() {
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
-	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error)
+	// LockLogins orders removing one of member's logins with a sign-in
+	// replacing it and with building a session's mounts of it.
+	LockLogins(member domain.MemberID) (unlock func())
 	StartLoginSignIn(ctx context.Context, member domain.MemberID, id domain.LoginID, cols, rows uint) (ptyhost.SessionKey, error)
 	LoginSignInResult(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) (domain.AgentLogin, error)
 	CancelLoginSignIn(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error
@@ -113,6 +117,11 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true}}
 	}
+	shareNew, err := s.cfg.Store.ShareNewLogins(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	out.ShareNew = shareNew
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		out.Logins = append(out.Logins, s.agentLoginWire(l))
@@ -172,11 +181,22 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
-	if _, perr = s.agentLoginCaller(ctx, member, p.Agent); perr != nil {
+	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
+	if perr != nil {
 		return nil, perr
 	}
-	if err := domain.ValidateLoginName(p.Name); err != nil {
-		return nil, invalidParams(err.Error())
+	var replaced domain.AgentLogin
+	switch {
+	case domain.LoginID(p.Replace) == domain.DefaultLogin:
+		return nil, invalidParams("the default login is the one in your home; sign it in again with cloudfield agent login " + p.Agent)
+	case p.Replace != "":
+		if replaced, perr = addedLogin(logins, p.Replace); perr != nil {
+			return nil, perr
+		}
+	default:
+		if err := domain.ValidateLoginName(p.Name); err != nil {
+			return nil, invalidParams(err.Error())
+		}
 	}
 	signIns, perr := s.loginSignIns()
 	if perr != nil {
@@ -186,10 +206,28 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 		return nil, perr
 	}
 	via, _, _ := auditVia(ctx)
-	id, err := signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, func(login domain.AgentLogin) {
-		s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
-			Method: MethodAgentLoginAdded, Target: string(login.ID), Security: true})
-	})
+	audit := func(method string) func(domain.AgentLogin) {
+		return func(login domain.AgentLogin) {
+			s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
+				Method: method, Target: string(login.ID), Security: true})
+		}
+	}
+	var id domain.LoginID
+	var err error
+	if replaced.ID != "" {
+		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, audit(MethodAgentLoginReplaced))
+	} else {
+		var shared bool
+		if p.Shared != nil {
+			shared, err = *p.Shared, s.cfg.Store.SetShareNewLogins(ctx, member, *p.Shared)
+		} else {
+			shared, err = s.cfg.Store.ShareNewLogins(ctx, member)
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, audit(MethodAgentLoginAdded))
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -267,8 +305,8 @@ func (s *Server) agentLoginRename(ctx context.Context, member domain.MemberID, r
 }
 
 // agentLoginRemove deletes an added login's directory and then its row,
-// under the launch authorization lock. It does not sign the login out at
-// Anthropic.
+// under the launch authorization lock and the scheduler's lock on the
+// member's logins. It does not sign the login out at Anthropic.
 func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AgentLoginParams](raw)
 	if perr != nil {
@@ -279,6 +317,9 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
+	if signIns := s.cfg.LoginSignIns; signIns != nil {
+		defer signIns.LockLogins(member)()
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr

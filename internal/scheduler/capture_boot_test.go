@@ -154,7 +154,7 @@ func newVMEnv(t *testing.T, mutate func(*Config)) (*testEnv, *checkoutVMs, *vmCh
 			mutate(cfg)
 		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	capture := newSchedulerEvidenceCapture(e.ws.ID)
 	capture.gitErr = vg.evidenceErr
 	e.sched.UseEvidence(capture)

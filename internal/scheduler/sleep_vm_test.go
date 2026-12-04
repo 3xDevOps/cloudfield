@@ -179,17 +179,17 @@ func newSaveEnv(t *testing.T, resumable bool, mutate ...func(*Config)) (*testEnv
 			m(cfg)
 		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	return e, rt, sr
 }
 
-// onGuestCPU answers the sleep's CPU probe with percent.
-func (e *testEnv) onGuestCPU(percent string) {
+// idleGuestCPU answers the sleep's CPU probe with an idle guest.
+func (e *testEnv) idleGuestCPU() {
 	e.rt.mu.Lock()
 	defer e.rt.mu.Unlock()
 	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, guestCPUScript) {
-			return 0, percent + "\n", nil
+			return 0, "0\n", nil
 		}
 		return 0, "", nil
 	}

@@ -215,7 +215,7 @@ export function AddLogin({ client, sharedWith, logins, onChanged, running, ended
         {perUseUnshared ? <>
           <span className="font-medium">Automatic</span> starts on, so Cloudfield may start or move your sessions onto it.{' '}
           <span className="font-medium">Use for shares</span> lets {sharedWith?.length ? `sessions of ${names(sharedWith)}` : 'sessions of teammates you share your account with'} run
-          on it; it starts on for a subscription and off for a Console account, which charges your organisation per use. Change
+          on it; it starts off for a Console account, which charges your organisation per use. Change
           either on the next screen.
         </> : <>
         Automatic and Use for shares both start on: Cloudfield may start or move your sessions onto it, and
