@@ -2,6 +2,7 @@ import type { Fallback, ChildRunsChoice } from '@/components/launch/launch-optio
 import type { LimitsDraft } from '@/components/launch/run-limits'
 import type { LaunchMode, LinearLink, Permission } from '@/lib/types'
 import { message } from '@/lib/format'
+import type { LaunchFollowUp } from '@/store/palette'
 
 export interface LaunchDraft {
   version: 1
@@ -22,6 +23,8 @@ export interface LaunchDraft {
   linear?: LinearLink
   /** The login picked for the launch, with its name to show while the list is read; absent for Automatic. */
   login?: { id: string; name: string }
+  /** The question from Needs you a successful launch settles; absent for none. */
+  followUp?: LaunchFollowUp
 }
 
 export const launchDraftLinkStatusPending = 'Could not confirm this browser gateway link; launch drafts are staying in memory.'
@@ -40,6 +43,7 @@ export function readLaunchDraft(identity: string, persistent = true): { draft: L
       !['root', 'default', 'isolated'].includes(draft.permission) || !['', 'on', 'off'].includes(draft.childRuns) ||
       !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
       !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||
+      !(draft.followUp === undefined || (typeof draft.followUp?.question === 'string' && typeof draft.followUp.workspace === 'string')) ||
       !['tui', 'acp', 'headless'].includes(draft.mode) || !draft.limits ||
       !['cpus', 'memory', 'pids'].every((key) => typeof draft.limits[key as keyof LimitsDraft] === 'string')) {
       return draft === null ? { draft: null, error: null } : { draft: null, error: 'Saved launch draft has an invalid format.' }

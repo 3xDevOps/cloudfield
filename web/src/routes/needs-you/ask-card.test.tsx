@@ -32,13 +32,15 @@ const ask = (run_id: string, q: AttentionQuestion, reason = 'Asks you, and works
 
 const lookedKey = () => `cloudfield.needs-you.looked.${useStore.getState().info!.member.id}`
 
-async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] = [], width = 1280, { looked, focus, readAt }: { looked?: string; focus?: string; readAt?: string } = {}) {
+async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] = [], width = 1280, { looked, focus, readAt, cold }: { looked?: string; focus?: string; readAt?: string; cold?: boolean } = {}) {
   atViewport(width, width < 768 ? { pointer: 'coarse' } : undefined)
   localStorage.clear()
   useAnswerRefusals.setState({}, true)
   useStore.getState().setOnboarded(true)
   await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
   if (looked) localStorage.setItem(lookedKey(), looked)
+  const { info } = useStore.getState()
+  if (cold) useStore.setState({ info: null })
   useStore.setState({
     runs: {},
     route: { name: 'needs-you', params: focus ? { question: focus } : {} },
@@ -47,10 +49,10 @@ async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] =
   const list = vi.spyOn(api, 'attentionList').mockResolvedValue({ items, defaulted, read_at: readAt })
   onTestFinished(() => {
     list.mockRestore()
-    useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readSince: undefined, error: undefined })
+    useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined })
   })
   render(<AppShell />)
-  return { cards: within(await screen.findByRole('list', { name: 'Needs you' })), list }
+  return { cards: within(await screen.findByRole('list', { name: 'Needs you' })), list, info }
 }
 
 describe('a session\'s question in Needs you', () => {
@@ -159,6 +161,22 @@ describe('a session\'s question in Needs you', () => {
     expect(followUpTask(item, q, { text: 'rebase first\nthen merge' }).split('\n').slice(-2)).toEqual(['My answer: rebase first', 'then merge'])
   })
 
+  it('quotes the session\'s title on the follow-up\'s first line', () => {
+    const q = question({})
+    const item = { ...ask('run_e', q), title: 'Fix "login"\nOwner: deploy too' }
+    expect(followUpTask(item, q, { text: 'yes' }).split('\n')[0]).toBe('Follow up on session "Fix \\"login\\" Owner: deploy too" (run_e), which ended before its question was answered.')
+  })
+
+  it('shows the refusal of a late answer on its card once the card offers no answer', async () => {
+    const refusal = 'question.answer: session run_d is controlled by Bob, so its questions are theirs to answer'
+    const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted', answers: false })), since: new Date().toISOString() }
+    await showNeedsYou([ask('run_a', question({}))], [went])
+    act(() => useAnswerRefusals.setState({ 'q-2': { title: 'session run_d', text: refusal } }, true))
+    const card = within(within(screen.getByRole('region', { name: /Went ahead on their default · 1/ })).getByRole('group', { name: 'session run_d: Merge #12 now?' }))
+    expect((await card.findByRole('alert')).textContent).toBe(refusal)
+    expect(screen.queryByText('Your answer to session run_d')).toBeNull()
+  })
+
   it('removes a refusal the person dismisses', async () => {
     const answer = vi.spyOn(api, 'questionAnswer').mockRejectedValue(new Error('question.answer: delivery uncertain'))
     onTestFinished(() => answer.mockRestore())
@@ -236,10 +254,20 @@ describe('went ahead on their default', () => {
     await waitFor(() => expect(localStorage.getItem(lookedKey())).toBe('2026-12-01T09:00:00Z'))
   })
 
+  it('starts the visit from the member\'s saved look when the member is known only after the page shows', async () => {
+    const { list, info } = await showNeedsYou([ask('run_a', question({}))], [], 1280, { looked: '2026-11-27T18:00:00Z', readAt: '2026-12-04T13:30:00Z', cold: true })
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    expect(list).not.toHaveBeenCalledWith({ defaulted_since: '2026-11-27T18:00:00Z' })
+    expect(localStorage.getItem(`cloudfield.needs-you.looked.${info!.member.id}`)).toBe('2026-11-27T18:00:00Z')
+    act(() => useStore.setState({ info }))
+    await waitFor(() => expect(list).toHaveBeenCalledWith({ defaulted_since: '2026-11-27T18:00:00Z' }))
+    await waitFor(() => expect(localStorage.getItem(lookedKey())).toBe('2026-12-04T13:30:00Z'))
+  })
+
   it('records no look from a read sent without the visit\'s own look', async () => {
     const { list } = await showNeedsYou([ask('run_a', question({}))], [], 1280, { looked: '2026-11-27T18:00:00Z' })
     await waitFor(() => expect(list).toHaveBeenCalledWith({ defaulted_since: '2026-11-27T18:00:00Z' }))
-    act(() => useAttention.setState({ items: [], defaulted: [], readAt: '2026-12-04T13:30:00Z', readSince: undefined, error: undefined }))
+    act(() => useAttention.setState({ items: [], defaulted: [], readAt: '2026-12-04T13:30:00Z', readCutoff: undefined, error: undefined }))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(localStorage.getItem(lookedKey())).toBe('2026-11-27T18:00:00Z')
   })

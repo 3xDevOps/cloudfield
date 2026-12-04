@@ -134,9 +134,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [task, setTask] = useState(restored?.task ?? prefill)
   const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
   // The follow-up whose question a successful launch settles, and the last follow-up offer the person used or kept the draft over.
-  const [followUp, setFollowUp] = useState(() => (restored ? null : offeredFollowUp))
+  const [followUp, setFollowUp] = useState(() => (restored ? restored.followUp ?? null : offeredFollowUp))
   const [answeredOffer, setAnsweredOffer] = useState(() => (restored ? null : offeredFollowUp))
-  const pendingFollowUp = offeredFollowUp && offeredFollowUp !== answeredOffer && offeredTask !== task ? offeredFollowUp : null
+  const pendingFollowUp = offeredFollowUp && offeredFollowUp !== answeredOffer && (offeredFollowUp.question !== followUp?.question || offeredTask !== task) ? offeredFollowUp : null
   // Text from the Linear page is the member's own pick, not text shared from another app.
   const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : sharedNotice }))
   const shared = handed && task === handed.text ? handed.title : undefined
@@ -272,11 +272,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       permission, childRuns, limits, harness, mode, model, effort, task,
       ...(link ? { linear: link } : {}),
       ...(login ? { login } : {}),
+      ...(followUp ? { followUp } : {}),
     }
     const failure = state.setLaunchDraft(draft, !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, launchDraftError, linkStatus])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, link, login, followUp, launchDraftError, linkStatus])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)

@@ -63,7 +63,7 @@ export function AnswerRefusals({ listed }: { listed: string[] }) {
 /** The task of a session that carries an answer to a question whose session ended with nothing to read it. */
 export function followUpTask(item: AttentionItem, q: AttentionQuestion, answer: { option_id: string } | { text: string }): string {
   return [
-    `Follow up on session "${item.title}" (${item.run_id}), which ended before its question was answered.`,
+    `Follow up on session ${quoted(item.title)} (${item.run_id}), which ended before its question was answered.`,
     '',
     `Its question, as the session wrote it: ${quoted(q.text)}`,
     '',
@@ -115,7 +115,6 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
   onDone: (state: string) => void
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const error = useAnswerRefusals((s) => s[q.id]?.text)
   const [writing, setWriting] = useState(false)
   const [text, setText] = useState('')
   const late = usePastDeadline(busy !== null)
@@ -198,7 +197,6 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
           {dismiss && <RequestAction label={sending('dismiss', 'Dismiss')} disabled={busy !== null} onClick={() => void send('dismiss', () => api.questionDismiss(q.id))} />}
         </RequestActions>
       )}
-      {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
     </>
   )
 }
@@ -216,6 +214,7 @@ export function AskCard({ item, wentAhead = false, focused = false }: { item: At
   const holder = run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const [done, setDone] = useState<string>()
+  const refusal = useAnswerRefusals((s) => s[q.id]?.text)
   const [again, setAgain] = useState(false)
   const ref = useRef<HTMLLIElement>(null)
   useEffect(() => {
@@ -252,6 +251,7 @@ export function AskCard({ item, wentAhead = false, focused = false }: { item: At
             {holder && <p className="text-ui-sm text-muted">{holderName} controls this session, so the question is theirs to answer.</p>}
             {done && <p role="status" className="text-ui-sm text-muted">{done}</p>}
             {answers && <Answer key={q.id} item={item} question={q} followUp={q.ended === true && !q.to_parent} dismiss={q.ended === true && !wentAhead} onDone={setDone} />}
+            {refusal && <p role="alert" className="text-ui-sm break-words text-state-failed">{refusal}</p>}
             <RequestActions>
               {wentAhead && !again && !done && !holder && q.answers && <RequestAction label="Send a different answer" onClick={() => setAgain(true)} />}
               <RequestAction label="Open session" onClick={open} />

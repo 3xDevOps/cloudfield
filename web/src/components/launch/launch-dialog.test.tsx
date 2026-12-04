@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { setDictationState } from '@/components/dictation/state'
-import type { LaunchDraft } from '@/components/launch/draft'
+import { readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { useIsMobile } from '@/lib/breakpoints'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
@@ -848,6 +848,35 @@ describe('new run', () => {
     fireEvent.click(launchButton())
 
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id, task: followUpTask })))
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('saves the follow-up\'s question in the draft, and a restored draft settles it on launch', async () => {
+    withFollowUpWorkspace()
+    useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp)
+    await open()
+    await waitFor(() => expect(useStore.getState().launchDraft?.followUp).toEqual(followUp))
+    saveLaunchDraft('member-a', useStore.getState().launchDraft)
+    const { draft: saved } = readLaunchDraft('member-a')
+    expect(saved?.followUp).toEqual(followUp)
+    cleanup()
+    vi.clearAllMocks()
+    useStore.setState({ launchDraft: saved, paletteLaunchTask: '', paletteLaunchFollowUp: null })
+    await open()
+    fireEvent.click(launchButton())
+
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id, task: followUpTask })))
+    await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('offers the same follow-up again to a draft with its text but not its question', async () => {
+    withFollowUpWorkspace()
+    useStore.setState({ launchDraft: draft({ task: followUpTask }) })
+    await open()
+    act(() => useStore.getState().openLaunchWithTask(followUpTask, undefined, followUp))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use the follow-up instead' }))
+    fireEvent.click(launchButton())
+
     await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
   })
 

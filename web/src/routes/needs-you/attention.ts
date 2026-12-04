@@ -15,9 +15,9 @@ interface Attention {
   items: AttentionItem[] | null
   /** Questions of the viewer's sessions, live or ended, that went ahead on their default (`defaulted` of attention.list). */
   defaulted?: AttentionItem[]
-  /** Server time at the start of the read these items came from (`read_at`), and the `defaulted_since` it sent. */
+  /** Server time at the start of the read these items came from (`read_at`), and the visit cutoff it sent. */
   readAt?: string
-  readSince?: string
+  readCutoff?: Cutoff
   error?: string
   /** The gateway answered method-not-found: a gateway that advertises every method may still lack this one. */
   unsupported?: boolean
@@ -26,7 +26,7 @@ interface Attention {
 export const useAttention = create<Attention>(() => ({ items: null }))
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readSince: undefined, error: undefined, unsupported: false })
+  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
@@ -60,32 +60,45 @@ function readLooked(member: string): string | undefined {
   }
 }
 
-/** The defaults attention.list lists are those after this time (`defaulted_since`); unset, the server's last day. */
-let defaultedSince: string | undefined
+/** A Needs you visit's cutoff: whose look it is, and the time attention.list lists defaults after (`defaulted_since`); unset, the server's last day. */
+interface Cutoff {
+  member: string
+  since?: string
+}
+
+/** The cutoff of the visit on screen; unset with none, or before the member is known. */
+let cutoff: Cutoff | undefined
 
 /**
  * When the viewer last saw Needs you read on this device, in server time, absent for never; kept for this
- * visit while the list reads the defaults after it, however long ago that was.
+ * visit while the list reads the defaults after it, however long ago that was. A phone may show the page
+ * before it knows the member, so the visit starts once it does.
  */
 export function useLastLooked(member: string | undefined): string | undefined {
-  const [looked] = useState(() => (member ? readLooked(member) : undefined))
+  const [visit, setVisit] = useState(() => ({ member, looked: member ? readLooked(member) : undefined }))
+  let current = visit
+  if (visit.member !== member) {
+    current = { member, looked: member ? readLooked(member) : undefined }
+    setVisit(current)
+  }
+  const { looked } = current
   useEffect(() => {
-    if (!looked) return
-    defaultedSince = looked
+    if (!member) return
+    cutoff = { member, since: looked }
     void refreshAttention()
     return () => {
-      defaultedSince = undefined
+      cutoff = undefined
     }
-  }, [looked])
+  }, [member, looked])
   return looked
 }
 
 /**
  * Records a successful read this visit showed as seen up to its start (`read_at`), with or without a default in it.
- * Only a read sent with the visit's own `looked` counts: one without it lists the server's last day, not all since.
+ * Only a read sent with this member's visit cutoff counts: one without it lists the server's last day, not all since.
  */
 export function useMarkLooked(member: string | undefined, looked: string | undefined) {
-  const readAt = useAttention((s) => (s.readSince === looked ? s.readAt : undefined))
+  const readAt = useAttention((s) => (s.readCutoff && s.readCutoff.member === member && s.readCutoff.since === looked ? s.readAt : undefined))
   useEffect(() => {
     if (!member || !readAt) return
     const stored = readLooked(member)
@@ -190,14 +203,14 @@ async function read(): Promise<boolean> {
   const attempt = ++fetches
   const same = sameIdentity()
   const current = () => attempt === fetches && same()
-  const since = defaultedSince
+  const used = cutoff
   try {
     const { items, defaulted, read_at: readAt } = await Promise.race([
-      api.attentionList(since ? { defaulted_since: since } : {}),
+      api.attentionList(used?.since ? { defaulted_since: used.since } : {}),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
     if (!current()) return false
-    useAttention.setState({ items, defaulted, readAt, readSince: since, error: undefined })
+    useAttention.setState({ items, defaulted, readAt, readCutoff: used, error: undefined })
     return true
   } catch (err) {
     if (!current()) return false
