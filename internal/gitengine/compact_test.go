@@ -56,6 +56,15 @@ func writeLooseCommit(t *testing.T, e *Engine, repo, ref, tag string, n int) str
 	return commit
 }
 
+// newCompactEngine is newUnitEngine with a compaction budget a loaded test
+// host does not run out of; the tests of the budget set their own.
+func newCompactEngine(t *testing.T) *Engine {
+	t.Helper()
+	e := newUnitEngine(t)
+	e.compactBudget = time.Minute
+	return e
+}
+
 func looseObjects(t *testing.T, e *Engine, repo string) int {
 	t.Helper()
 	out, err := e.git(t.Context(), repo, "count-objects", "-v")
@@ -76,7 +85,7 @@ func looseObjects(t *testing.T, e *Engine, repo string) int {
 }
 
 func TestStartupCompactionPacksLooseObjectsAndKeepsThemAll(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	ctx := t.Context()
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
@@ -141,7 +150,7 @@ func TestStartupCompactionPacksLooseObjectsAndKeepsThemAll(t *testing.T) {
 // Fewer than compactLoose loose objects, such as the tail a batch leaves,
 // wait for the next start.
 func TestStartupCompactionLeavesFewLooseObjectsForTheNextStart(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -210,8 +219,8 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 
 	began := time.Now()
 	e.CompactWorkspaceRepos(t.Context(), workspaces)
-	if took := time.Since(began); took > budget+time.Second {
-		t.Fatalf("the start's compaction took %v, want at most its %v budget and a second to stop", took, budget)
+	if took, bound := time.Since(began), budget+processGroupKillDelay; took > bound {
+		t.Fatalf("the start's compaction took %v, want at most its %v budget and the kill delay, %v", took, budget, bound)
 	}
 	scratches, err := filepath.Glob(filepath.Join(e.cfg.ReposDir, compactScratch+"*"))
 	if err != nil || len(scratches) != 0 {
@@ -241,7 +250,7 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 // A start compacts at most once per compactInterval, by the stamp the
 // last run wrote; a stale, unreadable or future stamp does not stop it.
 func TestStartupCompactionRunsOncePerDay(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -310,7 +319,7 @@ func TestStartupCompactionPacksTheLoosestRepositoryFirst(t *testing.T) {
 // large objects still fits a start's budget; an object larger than a whole
 // batch stays loose instead of stopping every start.
 func TestStartupCompactionCapsABatchBySize(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -342,7 +351,7 @@ func TestStartupCompactionCapsABatchBySize(t *testing.T) {
 // files: a loose file of a few KiB can hold a large object that would not
 // fit a start's budget.
 func TestStartupCompactionCapsABatchByContentSize(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -370,7 +379,7 @@ func TestStartupCompactionCapsABatchByContentSize(t *testing.T) {
 
 // A loose file with more than one link keeps its name in the repository.
 func TestStartupCompactionKeepsAHardlinkedLooseFile(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -396,7 +405,7 @@ func TestStartupCompactionKeepsAHardlinkedLooseFile(t *testing.T) {
 // A loose file whose content hashes to another id is packed under that
 // other id, so its own id is not in the pack and its file stays.
 func TestStartupCompactionKeepsALooseFileItsPackDoesNotHold(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -425,7 +434,7 @@ func TestStartupCompactionKeepsALooseFileItsPackDoesNotHold(t *testing.T) {
 // a pack git ignores. The next start removes it, also within the day of
 // the stamp, and leaves a pack whose index did follow.
 func TestStartupCompactionRemovesAPackLeftWithoutItsIndex(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -474,7 +483,7 @@ func TestStartupCompactionRemovesAPackLeftWithoutItsIndex(t *testing.T) {
 // Deleting loose copies stops at the deadline between chunks; the packed
 // objects' loose copies left behind are harmless.
 func TestUnlinkPackedStopsAtItsDeadline(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
@@ -514,8 +523,8 @@ func TestStartupCompactionStopsIndexPackAtItsBudget(t *testing.T) {
 	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
 	began := time.Now()
 	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
-	if took := time.Since(began); took > budget+time.Second {
-		t.Fatalf("the start's compaction took %v with index-pack hung, want at most its %v budget and a second", took, budget)
+	if took, bound := time.Since(began), budget+processGroupKillDelay; took > bound {
+		t.Fatalf("the start's compaction took %v with index-pack hung, want at most its %v budget and the kill delay, %v", took, budget, bound)
 	}
 }
 
@@ -559,7 +568,7 @@ func TestStartupCompactionWithARelativeDataDir(t *testing.T) {
 // counts nor packs them: a workspace whose loose files all have another
 // link gets no pack, and one with a mix gets a pack of the others only.
 func TestStartupCompactionLeavesLooseFilesWithOtherLinks(t *testing.T) {
-	e := newUnitEngine(t)
+	e := newCompactEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
 	repo, err := e.repoPath("ws1")
 	if err != nil {
