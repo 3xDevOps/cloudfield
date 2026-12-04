@@ -22,6 +22,35 @@ func TestNameOf(t *testing.T) {
 	}
 }
 
+// TestServeKeepsTheOldPrefix runs serve as cloudfield-edge, as the image's
+// entrypoint does. Its log lines and its refusals still start aether-edge:,
+// which the retire guide and runbook tell operators to grep for.
+func TestServeKeepsTheOldPrefix(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "cloudfield-edge")
+	if err := os.Symlink(os.Args[0], link); err != nil {
+		t.Fatal(err)
+	}
+	empty := t.TempDir()
+	secretFile := filepath.Join(t.TempDir(), "github-client-secret")
+	if err := os.WriteFile(secretFile, []byte(fakeSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := serveCommand(filepath.Join(t.TempDir(), "data"), empty, secretFile)
+	cmd.Path, cmd.Args[0] = link, link
+	if p := startEdgeCommand(t, cmd); strings.Contains(p.stderr.String(), "cloudfield-edge:") {
+		t.Errorf("cloudfield-edge serve logs under its new name:\n%s", p.stderr.String())
+	}
+
+	refused := edgeCommand(empty, nil, "serve")
+	refused.Path, refused.Args[0] = link, link
+	out, err := refused.CombinedOutput()
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if err == nil || !strings.HasPrefix(lines[len(lines)-1], "aether-edge: ") {
+		t.Errorf("cloudfield-edge serve with no settings: %v, want a refusal starting aether-edge:\n%s", err, out)
+	}
+}
+
 // TestCommandNamesItself runs the binary under both of its names, as the
 // edge image does, and wants each to say its own in its output.
 func TestCommandNamesItself(t *testing.T) {
