@@ -12,10 +12,11 @@ const (
 	MethodHomeRemove   = "home.remove"
 	MethodHomeUpload   = "home.upload"
 	MethodHomeDownload = "home.download"
+	MethodHomeLocks    = "home.locks"
 )
 
 // HomePathParams names one path for home.tree, home.read, home.mkdir,
-// home.remove and home.download.
+// home.remove, home.download and home.locks.
 type HomePathParams struct {
 	Path string `json:"path"`
 }
@@ -58,4 +59,37 @@ type HomeUploadParams struct {
 type HomeDownloadResult struct {
 	Content []byte `json:"content_base64"`
 	Size    int64  `json:"size"`
+}
+
+// HomeLockRange is one lock: Kind is "flock" or "fcntl", Mode "read" or
+// "write", and End -1 for a range to the end of the file, which a flock
+// always covers.
+type HomeLockRange struct {
+	Kind  string `json:"kind"`
+	Mode  string `json:"mode"`
+	Start int64  `json:"start"`
+	End   int64  `json:"end"`
+}
+
+// HomeLock is one lock on a file in the caller's home and its holder.
+// Holder is "session", with RunID, or "terminal", the caller's
+// environment terminal. A session the caller does not own has its owner's
+// MemberName instead of a Title. State is the session's status, or
+// "paused", "asleep", "frozen" (by the memory brake) or "saving" (to
+// disk, frozen); the terminal's is "running".
+type HomeLock struct {
+	HomeLockRange
+	Holder     string `json:"holder"`
+	RunID      string `json:"run_id,omitempty"`
+	Title      string `json:"title,omitempty"`
+	MemberName string `json:"member_name,omitempty"`
+	State      string `json:"state"`
+}
+
+// HomeLocksResult lists in Unknown the locks whose holder the server could
+// not name, so an answer with no Locks is an all-clear only when Unknown
+// is empty too.
+type HomeLocksResult struct {
+	Locks   []HomeLock      `json:"locks"`
+	Unknown []HomeLockRange `json:"unknown"`
 }
