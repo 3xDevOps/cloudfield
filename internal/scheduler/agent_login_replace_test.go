@@ -1,0 +1,397 @@
+package scheduler
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+const againLoginFile = `{"claudeAiOauth":{"accessToken":"test-access-again","refreshToken":"test-refresh-again","expiresAt":4102444800000,"subscriptionType":"max"}}`
+
+// signInDir is the login directory of the sign-in whose container spec is.
+func (e *signInEnv) signInDir(t *testing.T, spec runtime.Spec) string {
+	t.Helper()
+	dir, err := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// saving is a stand-in sign-in that saves a subscription login of email in
+// org, or a keyless Console one when console is set.
+func (e *signInEnv) saving(t *testing.T, email, org string, console bool) func(runtime.Spec) {
+	return func(spec runtime.Spec) {
+		dir := e.signInDir(t, spec)
+		if console {
+			writeHomeFile(t, dir, "anthropic/configs/default.json", `{"authentication":{"type":"user_oauth"}}`)
+			writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-again","refresh_token":"test-console-refresh-again","expires_at":4102444800}`)
+		} else {
+			writeHomeFile(t, dir, memberhome.LoginCredentials, againLoginFile)
+		}
+		if email != "" {
+			writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount(email, org))
+		}
+	}
+}
+
+// addWork adds a subscription login named work of ada@work.example.test in
+// org-work, or of an account Claude Code did not record when anonymous.
+func (e *signInEnv) addWork(t *testing.T, anonymous bool) domain.AgentLogin {
+	t.Helper()
+	_, login, err := e.signIn(t, "work", func(spec runtime.Spec) {
+		dir := e.signInDir(t, spec)
+		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
+		if !anonymous {
+			writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return login
+}
+
+// replace signs login in again with a stand-in that runs save.
+func (e *signInEnv) replace(t *testing.T, login domain.LoginID, save func(runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
+	t.Helper()
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", login, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.runSignIn(t, id, save)
+	return id, got, err
+}
+
+// snapshot is every entry below a login's directory: its kind, inode and
+// content.
+func (e *signInEnv) snapshot(t *testing.T, id domain.LoginID) map[string]string {
+	t.Helper()
+	dir, err := e.logins.Path(e.member.ID, "claude", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	if err := filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		entry := fmt.Sprintf("%v inode %d", info.Mode(), info.Sys().(*syscall.Stat_t).Ino)
+		if d.Type().IsRegular() {
+			body, err := os.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			entry += " " + string(body)
+		}
+		out[strings.TrimPrefix(name, dir)] = entry
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (e *signInEnv) wantUntouched(t *testing.T, id domain.LoginID, before map[string]string) {
+	t.Helper()
+	if after := e.snapshot(t, id); !maps.Equal(after, before) {
+		t.Fatalf("login %s after = %v; want it byte for byte as before, %v", id, after, before)
+	}
+}
+
+func (e *signInEnv) wantGone(t *testing.T, id domain.LoginID) {
+	t.Helper()
+	dir, err := e.logins.Path(e.member.ID, "claude", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the sign-in's directory %s: %v; want it gone", id, err)
+	}
+}
+
+// Sign in again keeps the login's id and every change made to its row
+// while the sign-in ran: the sign-in's files are renamed over the login's,
+// so a file a session opened before keeps what it held, and the sign-in's
+// own directory goes. The account it signs in to is the login's own, which
+// the check for an account already added lets through.
+func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(filepath.Join(dir, memberhome.LoginCredentials))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	var reported []domain.AgentLogin
+	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(l domain.AgentLogin) { reported = append(reported, l) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running := e.sched.RunningLoginSignIn(e.member.ID, "claude"); running == nil || running.LoginID != string(id) || running.Replaces != string(work.ID) || running.Name != "work" || id == work.ID {
+		t.Fatalf("running sign-in = %+v; want its own id, replacing %s", running, work.ID)
+	}
+	save := e.saving(t, "ada@work.example.test", "org-work", false)
+	login, err := e.runSignIn(t, id, func(spec runtime.Spec) {
+		if renameErr := e.db.RenameAgentLogin(ctx, e.member.ID, "claude", work.ID, "job"); renameErr != nil {
+			t.Error(renameErr)
+		}
+		if autoErr := e.db.SetAgentLoginAutomatic(ctx, e.member.ID, "claude", work.ID, false); autoErr != nil {
+			t.Error(autoErr)
+		}
+		if orderErr := e.db.OrderAgentLogins(ctx, e.member.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); orderErr != nil {
+			t.Error(orderErr)
+		}
+		save(spec)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if login.ID != work.ID || login.Name != "job" || login.Automatic || !login.Shared || login.Position != 0 {
+		t.Fatalf("login = %+v; want %s as renamed, automatic off, first, shared", login, work.ID)
+	}
+	if len(reported) != 1 || reported[0].ID != work.ID {
+		t.Fatalf("reported %+v; want %s once", reported, work.ID)
+	}
+	logins, err := e.db.ListAgentLogins(ctx, e.member.ID, "claude")
+	if err != nil || len(logins) != 2 || logins[0].ID != work.ID || logins[0].Name != "job" || logins[0].Automatic || !logins[0].Shared {
+		t.Fatalf("logins = %+v, %v; want job first, automatic off, shared, and default", logins, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, memberhome.LoginCredentials)); string(data) != againLoginFile {
+		t.Fatalf("credentials after = %s; want the new sign-in's", data)
+	}
+	kept := make([]byte, 512)
+	n, _ := held.ReadAt(kept, 0)
+	if string(kept[:n]) != addedLoginFile {
+		t.Fatalf("the file a session held = %s; want what it held before", kept[:n])
+	}
+	if identity, err := e.logins.Identity(e.member.ID, "claude", work.ID); err != nil || identity.Plan != "max" || identity.Email != "ada@work.example.test" {
+		t.Fatalf("identity = %+v, %v", identity, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if strings.Join(names, ",") != "anthropic,credentials.json,identity.json" {
+		t.Fatalf("the login's directory holds %v; want the three entries alone", names)
+	}
+	e.wantGone(t, id)
+	if err := e.sched.CancelLoginSignIn(ctx, e.member.ID, "claude", id); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `signed your login "job" in again`) {
+		t.Fatalf("cancel after it finished = %v; want it to say the login was signed in again", err)
+	}
+}
+
+// A sign-in of another kind, or of another account the login recorded, is
+// refused in words that name both and say to add it as a new login, and the
+// login is left as it was.
+func TestSignInAgainRefusesAnotherKindOrAccount(t *testing.T) {
+	e := newSignInEnv(t)
+	work := e.addWork(t, false)
+	before := e.snapshot(t, work.ID)
+	for _, tc := range []struct {
+		name string
+		save func(runtime.Spec)
+		want string
+	}{
+		{"console", e.saving(t, "ada@work.example.test", "org-work", true),
+			`this sign-in is a console login and your login "work" was added as a subscription login, so it was not signed in again; add it as a new login`},
+		{"another account", e.saving(t, "ada@other.example.test", "org-other", false),
+			`this sign-in is ada@other.example.test in organisation Test Org, not ada@work.example.test in organisation Test Org, the account your login "work" holds, so it was not signed in again; add it as a new login`},
+		{"no account", e.saving(t, "", "", false),
+			`this sign-in is an account Claude Code recorded no email or organisation of, not ada@work.example.test in organisation Test Org, the account your login "work" holds`},
+	} {
+		id, _, err := e.replace(t, work.ID, tc.save)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v; want %q", tc.name, err, tc.want)
+		}
+		e.wantUntouched(t, work.ID, before)
+		e.wantGone(t, id)
+	}
+}
+
+// A login that recorded no account is signed in again by a sign-in of its
+// kind, and turned off for shares, as agent.login.share off does.
+func TestSignInAgainOfALoginWithNoAccountTurnsSharesOff(t *testing.T) {
+	e := newSignInEnv(t)
+	work := e.addWork(t, true)
+	if !work.Shared {
+		t.Fatalf("work = %+v; want it shared before", work)
+	}
+	before := e.snapshot(t, work.ID)
+	if _, _, err := e.replace(t, work.ID, e.saving(t, "ada@example.test", "org-default", false)); err == nil ||
+		err.Error() != `this sign-in is the account and organisation your login "default" is signed in to, so your login "work" was not signed in again; sign in to the account it holds` {
+		t.Fatalf("signing work in again as the default login's account: %v; want refused", err)
+	}
+	e.wantUntouched(t, work.ID, before)
+	_, login, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logins, listErr := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude")
+	if listErr != nil || len(logins) != 2 || login.ID != work.ID || login.Shared || logins[1].Shared {
+		t.Fatalf("login = %+v, logins = %+v, %v; want work signed in again and off for shares", login, logins, listErr)
+	}
+	if identity, err := e.logins.Identity(e.member.ID, "claude", work.ID); err != nil || identity.Email != "ada@work.example.test" {
+		t.Fatalf("identity = %+v, %v; want the new sign-in's account", identity, err)
+	}
+}
+
+// A sign-in again that is cancelled, before its terminal opened or after it
+// saved a login, or that saved nothing, leaves the login byte for byte as
+// it was and removes only its own directory.
+func TestSignInAgainThatDoesNotFinishLeavesTheLogin(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	before := e.snapshot(t, work.ID)
+	cancelled := func(id domain.LoginID) {
+		t.Helper()
+		if err := e.sched.CancelLoginSignIn(ctx, e.member.ID, "claude", id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.sched.LoginSignInResult(ctx, e.member.ID, "claude", id); err == nil || err.Error() != "the sign-in was cancelled; nothing was added" {
+			t.Fatalf("result = %v; want cancelled", err)
+		}
+		e.wantUntouched(t, work.ID, before)
+		e.wantGone(t, id)
+	}
+
+	unopened, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled(unopened)
+
+	running, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, saved := e.startSaving(t, running)
+	<-saved
+	cancelled(running)
+
+	empty, _, err := e.replace(t, work.ID, func(runtime.Spec) {})
+	if err == nil || !strings.Contains(err.Error(), "before Claude Code saved a login") {
+		t.Fatalf("a sign-in that saved nothing: %v", err)
+	}
+	e.wantUntouched(t, work.ID, before)
+	e.wantGone(t, empty)
+}
+
+// A login removed while its sign-in again runs is not recreated: the
+// replace waits for a removal holding the logins' lock, then finds the
+// login gone, adds nothing and removes its own directory.
+func TestSignInAgainOfALoginRemovedMeanwhileAddsNothing(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Taken once the sign-in's container runs: building its mounts takes
+	// the lock too.
+	var unlock func()
+	result, saved := make(chan error, 1), make(chan struct{})
+	save := e.saving(t, "ada@work.example.test", "org-work", false)
+	go func() {
+		_, err := e.runSignIn(t, id, func(spec runtime.Spec) {
+			save(spec)
+			unlock = e.sched.LockLogins(e.member.ID)
+			close(saved)
+		})
+		result <- err
+	}()
+	<-saved
+	select {
+	case err := <-result:
+		unlock()
+		t.Fatalf("the sign-in ended while its member's logins were locked: %v", err)
+	case <-time.After(2 * time.Second):
+	}
+	if err := e.logins.Remove(e.member.ID, "claude", work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.DeleteAgentLogin(ctx, e.member.ID, "claude", work.ID); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-result; err == nil || err.Error() != "login work was removed while you signed in; nothing was added" {
+		t.Fatalf("result = %v; want the login removed", err)
+	}
+	e.wantGone(t, work.ID)
+	e.wantGone(t, id)
+	if logins, _ := e.db.ListAgentLogins(ctx, e.member.ID, "claude"); slices.ContainsFunc(logins, func(l domain.AgentLogin) bool { return l.ID.Added() }) {
+		t.Fatalf("logins = %+v; want no added login", logins)
+	}
+}
+
+// A member signs only their own login in again.
+func TestSignInAgainOfAnotherMembersLoginIsNotFound(t *testing.T) {
+	e := newSignInEnv(t)
+	work := e.addWork(t, false)
+	other := &domain.Member{DisplayName: "Bo", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := e.db.CreateMember(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.BeginLoginReplace(t.Context(), other.ID, "claude", work.ID, nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("another member signing work in again: %v; want not found", err)
+	}
+	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("signing the default login in again here: %v; want not found", err)
+	}
+}
+
+// Building a session's mounts of a login waits for its owner's logins'
+// lock, which a replace holds while it swaps the files.
+func TestMountsOfAnAddedLoginWaitForItsLock(t *testing.T) {
+	e := newLoginShareEnv(t)
+	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	profile, err := e.sched.addedLoginProfile(t.Context(), e.member.ID, e.member.ID, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{ID: "run-lock", MemberID: e.member.ID, AccountMemberID: work.Member, AccountLogin: work.Login, Harness: "claude"}
+	unlock := e.sched.LockLogins(work.Member)
+	built := make(chan error, 1)
+	go func() {
+		_, err := e.sched.addedLoginMounts(run, e.member.ID, profile, "/root", map[string]string{}, EnvironmentPurposeRun, false)
+		built <- err
+	}()
+	select {
+	case err := <-built:
+		unlock()
+		t.Fatalf("mounts were built while the logins were locked: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	if err := <-built; err != nil {
+		t.Fatal(err)
+	}
+}
