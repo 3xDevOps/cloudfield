@@ -8994,10 +8994,12 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  on nightly, *at most about once an hour* published, and the server, looking
-  every 5 minutes, *restarts up to about once an hour*, more when a nightly is
-  built by hand or a release is rolled back; on nightly the dialog adds that *each restart cuts attached
-  terminals and refuses launches for a moment*. Once saved,
+  on nightly, *at most about once an hour* published, and the server
+  *restarts about that often*, within 5 minutes of each nightly, more when a
+  nightly is built by hand or a release is rolled back. On a server that
+  follows nightly the dialog's first line adds *This server follows nightly,
+  so it restarts up to about once an hour*, and its last item that *each
+  restart cuts attached terminals and refuses launches for a moment*. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,
