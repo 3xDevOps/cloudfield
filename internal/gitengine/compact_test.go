@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,8 +206,17 @@ func TestCompactionLeavesRefsAndReflogsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	commit := writeLooseCommit(t, e, repo, "refs/aether/held/run-held", "held", 40, 200)
-	// A reflog entry from 1970, which reflog expire would drop.
-	old := "0000000000000000000000000000000000000000 " + commit + " Compact Test <compact@example.test> 1 +0000\tbackdated\n"
+	identity := append(e.gitEnv(), "GIT_AUTHOR_NAME=Compact Test", "GIT_AUTHOR_EMAIL=compact@example.test",
+		"GIT_COMMITTER_NAME=Compact Test", "GIT_COMMITTER_EMAIL=compact@example.test")
+	gone, err := e.gitIn(ctx, repo, identity, "commit-tree", "-m", "gone", "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reflog entries from 1970, which reflog expire would drop: one for a
+	// commit the branch's tip does not reach (gc.reflogExpireUnreachable)
+	// and one for its tip (gc.reflogExpire).
+	old := "0000000000000000000000000000000000000000 " + gone + " Compact Test <compact@example.test> 1 +0000\tunreachable\n" +
+		gone + " " + commit + " Compact Test <compact@example.test> 2 +0000\tbackdated\n"
 	logs := filepath.Join(repo, "logs", "refs", "heads", "kept")
 	if err = os.MkdirAll(filepath.Dir(logs), 0o755); err != nil {
 		t.Fatal(err)
@@ -225,8 +236,14 @@ func TestCompactionLeavesRefsAndReflogsAlone(t *testing.T) {
 	if !exists(filepath.Join(repo, "refs", "aether", "held", "run-held")) {
 		t.Error("the compaction packed refs/aether/held/run-held: pack-refs ran")
 	}
-	if log, readErr := os.ReadFile(logs); readErr != nil || !strings.Contains(string(log), "backdated") {
-		t.Errorf("reflog of refs/heads/kept after a compaction = %q (%v), want its 1970 entry: reflog expire ran", log, readErr)
+	log, err := os.ReadFile(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []string{"unreachable", "backdated"} {
+		if !strings.Contains(string(log), "\t"+entry+"\n") {
+			t.Errorf("reflog of refs/heads/kept after a compaction = %q, want its 1970 %s entry: reflog expire ran", log, entry)
+		}
 	}
 }
 
@@ -502,34 +519,153 @@ func TestCompactionHoldsBackNoOtherWorkspace(t *testing.T) {
 			t.Errorf("%s waited for the compaction", what)
 		}
 	}
-	// The removal of the compacting workspace's repository waits for the
-	// compaction, holding nothing another workspace needs.
-	removedRepo := make(chan error, 1)
-	go func() { removedRepo <- e.RemoveWorkspaceRepo(ctx, "ws1") }()
-	time.Sleep(200 * time.Millisecond)
-	select {
-	case removeErr := <-removedRepo:
-		t.Fatalf("the workspace repository was removed while its compaction ran (error %v)", removeErr)
-	default:
-	}
-	saving := make(chan error, 1)
-	go func() {
-		_, saveErr := e.FilesWrite(ctx, "ws3", "", "main", "other.txt", []byte("saved\n"), "", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
-		saving <- saveErr
-	}()
-	select {
-	case saveErr := <-saving:
-		if saveErr != nil {
-			t.Errorf("file save while a workspace removal waits for a compaction: %v", saveErr)
-		}
-	case <-time.After(10 * time.Second):
-		t.Error("a file save waited for a workspace removal waiting for a compaction")
-	}
-	if err := os.WriteFile(release, nil, 0o600); err != nil {
+	// A workspace deletion runs under sshd's authorizationMu, which every
+	// launch takes, so it refuses at once instead of waiting.
+	repo, err := e.repoPath("ws1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	<-compacted
-	if err := <-removedRepo; err != nil {
+	for what, remove := range map[string]func() error{
+		"reserving its removal": func() error {
+			_, reserveErr := e.ReserveWorkspaceRepoRemoval("ws1")
+			return reserveErr
+		},
+		"removing it": func() error { return e.RemoveWorkspaceRepo(ctx, "ws1") },
+	} {
+		removed := make(chan error, 1)
+		go func() { removed <- remove() }()
+		select {
+		case removeErr := <-removed:
+			if !errors.Is(removeErr, ErrRepoBusy) {
+				t.Errorf("%s while its compaction runs: %v, want ErrRepoBusy", what, removeErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s waited for the compaction", what)
+		}
+	}
+	if !isBareRepo(repo) {
+		t.Fatal("the workspace repository was removed while its compaction ran")
+	}
+	if err = os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-compacted; err != nil {
+		t.Fatal(err)
+	}
+	// Reserved, the repository gets no compaction until it is removed.
+	releaseRemoval, err := e.ReserveWorkspaceRepoRemoval("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseRemoval()
+	if err = os.Remove(started); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.compactRepo(ctx, "ws1"); !errors.Is(err, errRepoRemoving) || exists(started) {
+		t.Fatalf("compaction of a repository reserved for removal: %v (git ran: %v), want errRepoRemoving and no git", err, exists(started))
+	}
+	if err = e.RemoveWorkspaceRepo(ctx, "ws1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A push, a session's publish and a prepared VM checkout run while a
+// compaction holds the workspace: the first two move objects in, and so
+// wait for it; the last only reads, under the member's cache lock, and
+// must not.
+func TestCompactionHoldsBackWritesButNotPreparedCheckouts(t *testing.T) {
+	e, started, release := heldGCEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := e.git(ctx, repo, "rev-parse", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "publish", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, checkout, "config", "user.name", "Compact Test")
+	gitFileTest(t, checkout, "config", "user.email", "compact@example.test")
+	if err = os.WriteFile(filepath.Join(checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, checkout, "add", "-A")
+	gitFileTest(t, checkout, "commit", "-q", "-m", "work")
+
+	compacted := make(chan error, 1)
+	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
+	for deadline := time.Now().Add(10 * time.Second); !exists(started); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the compaction never started git gc")
+		}
+	}
+	prepared := make(chan error, 1)
+	go func() {
+		prepared <- e.fillPreparedCheckout(ctx, "ws1", repo, base, filepath.Join(t.TempDir(), "prepared"), os.Getuid(), os.Getgid())
+	}()
+	select {
+	case prepErr := <-prepared:
+		if prepErr != nil {
+			t.Errorf("prepared checkout during a compaction: %v", prepErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("a prepared VM checkout waited for the compaction")
+	}
+	published := make(chan error, 1)
+	go func() {
+		_, publishErr := e.PublishRunBranch(ctx, "run1")
+		published <- publishErr
+	}()
+	// receive-pack advertises the repository's refs as soon as it starts.
+	advertised := make(chan struct{})
+	pushIn, pushInW := io.Pipe()
+	pushOutR, pushOut := io.Pipe()
+	pushed := make(chan error, 1)
+	go func() {
+		_, pushErr := e.ReceivePack(ctx, "ws1", pushIn, pushOut, io.Discard)
+		_ = pushOut.Close()
+		pushed <- pushErr
+	}()
+	go func() {
+		buf := make([]byte, 1)
+		if _, readErr := pushOutR.Read(buf); readErr == nil {
+			close(advertised)
+		}
+		_, _ = io.Copy(io.Discard, pushOutR)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case publishErr := <-published:
+		t.Fatalf("a publish moved objects in while the compaction ran (error %v)", publishErr)
+	case <-advertised:
+		t.Fatal("receive-pack started while the compaction ran")
+	default:
+	}
+	if err = os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-compacted; err != nil {
+		t.Fatal(err)
+	}
+	if err = <-published; err != nil {
+		t.Fatalf("publish after the compaction: %v", err)
+	}
+	select {
+	case <-advertised:
+	case <-time.After(10 * time.Second):
+		t.Fatal("receive-pack did not start after the compaction")
+	}
+	// A flush packet: the client pushes nothing.
+	if _, err = pushInW.Write([]byte("0000")); err != nil {
+		t.Fatal(err)
+	}
+	_ = pushInW.Close()
+	if err = <-pushed; err != nil {
 		t.Fatal(err)
 	}
 }

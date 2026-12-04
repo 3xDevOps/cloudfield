@@ -2229,22 +2229,27 @@ turns off the `git gc` that git would start after a fetch or push. Instead, 30
 seconds after such a write, the server compacts that repository; later writes
 in those 30 seconds share the run. It runs `git gc --auto`, which packs the
 reachable loose objects once git estimates more than `gc.auto` of them (6,700
-by default, estimated from `objects/17`); then `git maintenance run --auto
---task=loose-objects`, which packs every loose object once there are 6,700
-(`maintenance.loose-objects.auto`); then `git prune-packed`. It deletes no
-object: `gc.pruneExpire=never` keeps unreachable ones, in a pack. It packs no
-refs and expires no reflogs, so no ref update waits for it. Only the
-evidence prune ([privacy.md](privacy.md)) deletes objects. A compaction usually takes a few
-seconds. While it runs, a launch in that workspace waits for it before
-cloning, and that workspace's evidence prune and its deletion wait for it;
-nothing else waits. A repository whose loose objects built up on a server
-without compaction gets one long first run, which can take minutes for
-100,000 loose objects, and holds back that workspace's
+by default, estimated from `objects/17`); then
+`git maintenance run --auto --task=loose-objects`, which packs every loose
+object once there are 6,700 (`maintenance.loose-objects.auto`); then
+`git prune-packed`. It deletes no object: `gc.pruneExpire=never` keeps
+unreachable ones, in a pack. It packs no refs and expires no reflogs, so no
+ref update waits for it. Only the evidence prune ([privacy.md](privacy.md))
+deletes objects. A compaction usually takes a few seconds. It starts only
+while no push or session publish is moving objects into the repository. While
+it runs, a launch in that workspace waits for it before cloning, pushes and
+session publishes into that workspace wait for it, and so does that
+workspace's evidence prune; deleting that workspace is refused with
+`gitengine: the workspace repository is being compacted, cloned or written; retry when that finishes`.
+A VM launch whose checkout disk is not prepared yet does not wait; it builds
+the disk more slowly instead. Nothing else waits. A repository whose loose
+objects built up on a server without compaction gets one long first run, which
+can take minutes for 100,000 loose objects, and holds back that workspace's
 launches once. A run that fails or runs past 15 minutes logs
 `gitengine: compaction failed; the next write into the repository retries it`.
 A leftover `objects/maintenance.lock` stops every compaction of that
-repository; the log names it, and deleting it lets the next write's
-compaction run.
+repository; the log names it, and deleting it lets the next write's compaction
+run.
 
 A member's containers share one uid:gid mapping, so a launch under another
 mapping is refused while one of them is live. A closed session whose cleanup

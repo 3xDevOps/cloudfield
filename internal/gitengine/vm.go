@@ -249,8 +249,22 @@ func (e *Engine) prepareSlots(ws domain.WorkspaceID, repo, base string) {
 // self-contained clone at base on PreparedBranch, owned by uid:gid. The
 // clone copies the objects, so the ownership change never reaches the
 // workspace repository.
+//
+// It runs when a VM is created, with the member's cache lock held, so it
+// never waits for the workspace's lock. While a compaction or evidence
+// prune holds it, the clone goes through git's transport, which reads
+// objects as git does and so survives them moving, instead of copying the
+// object files, which is far slower.
 func (e *Engine) fillPreparedCheckout(ctx context.Context, ws domain.WorkspaceID, repo, base, dir string, uid, gid int) error {
-	if err := e.cloneRepo(ctx, ws, dir, "--quiet", "--no-hardlinks", "--no-checkout", repo, dir); err != nil {
+	lock := e.repoLock(ws)
+	var err error
+	if lock.TryRLock() {
+		err = e.cloneRepoLocked(ctx, dir, "--quiet", "--no-hardlinks", "--no-checkout", repo, dir)
+		lock.RUnlock()
+	} else {
+		_, err = e.git(ctx, "", "clone", "--quiet", "--no-local", "--no-checkout", repo, dir)
+	}
+	if err != nil {
 		return err
 	}
 	if _, err := e.git(ctx, dir, "checkout", "--quiet", "-b", PreparedBranch, base); err != nil {

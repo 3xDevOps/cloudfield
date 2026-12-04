@@ -17,6 +17,10 @@ import (
 )
 
 const (
+	// repoLockPoll is how often a gc tries a workspace's write lock. It
+	// never waits in it: a waiting writer would hold back every new push
+	// and publish behind the one it waits for, which may be a long upload.
+	repoLockPoll         = 100 * time.Millisecond
 	repoGCDelay          = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
 	// A first compaction of 100,000 loose objects took 44 to 199 s on a
@@ -89,7 +93,7 @@ func (e *Engine) runRepoGC(gcs *repoGCs, ws domain.WorkspaceID, p *repoGC) {
 	ctx, cancel := context.WithTimeout(e.pruneCtx, gcs.timeout)
 	err := gcs.run(ctx, ws)
 	cancel()
-	if err != nil && !errors.Is(err, ErrRepoNotFound) && e.pruneCtx.Err() == nil {
+	if err != nil && !errors.Is(err, ErrRepoNotFound) && !errors.Is(err, errRepoRemoving) && e.pruneCtx.Err() == nil {
 		slog.Warn(gcs.failed, "workspace", string(ws), "error", err)
 	}
 	e.mu.Lock()
@@ -102,18 +106,22 @@ func (e *Engine) runRepoGC(gcs *repoGCs, ws domain.WorkspaceID, p *repoGC) {
 	delete(gcs.pending, ws)
 }
 
+// errRepoRemoving stops a gc of a workspace repository that
+// ReserveWorkspaceRepoRemoval reserved for removal.
+var errRepoRemoving = errors.New("gitengine: workspace repository is being removed")
+
 // lockRepoRewrite takes what a gc that deletes object files of ws's
-// repository holds: ws's repository lock alone, which waits for the clones
-// of it, and the engine-wide locks in engine, in that order.
+// repository holds: ws's write lock and its clone lock alone, so no push,
+// publish or clone of it runs, and the engine-wide locks in engine, in that
+// order.
 //
-// It never waits for the workspace's clones while it holds an engine-wide
-// lock, nor for an engine-wide lock while it holds back the workspace's
-// launches. It waits for each kind holding nothing, only tries the other,
-// and goes round again until one try succeeds: a stream of launches leaves
-// the engine locks to try, and a busy engine lock leaves the moments the
-// workspace has no clone running.
+// It only tries the write lock, every repoLockPoll. Holding it, it waits
+// for the clone lock, which clones hold only while they copy files, and
+// only tries the engine-wide locks; failing those, it lets both go and
+// waits for them holding nothing. It fails with errRepoRemoving once the
+// repository is reserved for removal.
 func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID, engine ...*sync.Mutex) (unlock func(), err error) {
-	lock := e.repoLock(ws)
+	write, lock := e.repoWriteLock(ws), e.repoLock(ws)
 	unlockEngine := func(n int) {
 		for i := n - 1; i >= 0; i-- {
 			engine[i].Unlock()
@@ -129,31 +137,89 @@ func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID, eng
 		return true
 	}
 	for {
-		lock.Lock()
-		if tryEngine() {
-			break
+		if write.TryLock() {
+			lock.Lock()
+			if tryEngine() {
+				break
+			}
+			lock.Unlock()
+			write.Unlock()
+			for _, mu := range engine {
+				mu.Lock()
+			}
+			if write.TryLock() {
+				if lock.TryLock() {
+					break
+				}
+				write.Unlock()
+			}
+			unlockEngine(len(engine))
 		}
-		lock.Unlock()
-		for _, mu := range engine {
-			mu.Lock()
-		}
-		if lock.TryLock() {
-			break
-		}
-		unlockEngine(len(engine))
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(repoLockPoll):
 		}
 	}
 	unlock = func() {
 		lock.Unlock()
+		write.Unlock()
 		unlockEngine(len(engine))
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		unlock()
 		return nil, ctxErr
 	}
+	e.mu.Lock()
+	removing := e.repoRemovals[ws] > 0
+	e.mu.Unlock()
+	if removing {
+		unlock()
+		return nil, errRepoRemoving
+	}
 	return unlock, nil
+}
+
+// ReserveWorkspaceRepoRemoval keeps every later compaction and evidence
+// prune of ws from starting until release, so a workspace deletion that
+// holds it never meets one in RemoveWorkspaceRepo. It fails with
+// ErrRepoBusy while a gc, clone, push or publish holds the repository, so
+// the deletion can refuse before it deletes anything.
+func (e *Engine) ReserveWorkspaceRepoRemoval(ws domain.WorkspaceID) (release func(), err error) {
+	unlock, busy := e.tryRepoLocks(ws)
+	e.mu.Lock()
+	e.repoRemovals[ws]++
+	e.mu.Unlock()
+	release = sync.OnceFunc(func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.repoRemovals[ws]--; e.repoRemovals[ws] == 0 {
+			delete(e.repoRemovals, ws)
+		}
+	})
+	if busy {
+		release()
+		return nil, fmt.Errorf("%w: %s", ErrRepoBusy, ws)
+	}
+	unlock()
+	return release, nil
+}
+
+// tryRepoLocks tries ws's write lock and then its clone lock, both alone,
+// and reports busy when either is held.
+func (e *Engine) tryRepoLocks(ws domain.WorkspaceID) (unlock func(), busy bool) {
+	write, lock := e.repoWriteLock(ws), e.repoLock(ws)
+	if !write.TryLock() {
+		return nil, true
+	}
+	if !lock.TryLock() {
+		write.Unlock()
+		return nil, true
+	}
+	return func() {
+		lock.Unlock()
+		write.Unlock()
+	}, false
 }
 
 // compactRepo packs the loose objects that writes leave in ws's

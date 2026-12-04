@@ -448,6 +448,12 @@ func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest stri
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
+	return e.cloneRepoLocked(ctx, dest, args...)
+}
+
+// cloneRepoLocked is cloneRepo for a caller that holds the workspace's lock
+// shared.
+func (e *Engine) cloneRepoLocked(ctx context.Context, dest string, args ...string) error {
 	args = append([]string{"clone"}, args...)
 	_, err := e.git(ctx, "", args...)
 	for attempt := 1; attempt < cloneAttempts && err != nil && lostCloneWalk.MatchString(err.Error()); attempt++ {
@@ -492,7 +498,13 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
+	// The fetch moves objects in, creating object directories that a
+	// compaction's prune-packed deletes when empty.
+	lock := e.repoWriteLock(meta.Workspace)
+	lock.RLock()
+	_, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref)
+	lock.RUnlock()
+	if fetchErr != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
 	}
 	e.compactAfterWrite(meta.Workspace)

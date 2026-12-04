@@ -105,6 +105,13 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		_ = stdinW.Close() // unblocks a copy stuck writing to a full pipe
 	}()
 
+	if service == "receive-pack" {
+		// A push moves objects into the repository, creating object
+		// directories that a compaction's prune-packed deletes when empty.
+		lock := e.repoWriteLock(ws)
+		lock.RLock()
+		defer lock.RUnlock()
+	}
 	if err := cmd.Start(); err != nil {
 		return -1, fmt.Errorf("gitengine: git %s: %w", service, err)
 	}
