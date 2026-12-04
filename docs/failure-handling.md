@@ -2020,9 +2020,11 @@ git estimates more than `gc.auto` loose objects (6,700 by default, estimated
 from `objects/17`). Then it packs them, keeps every object a branch, a
 `refs/aether/` ref or a reflog reaches, and deletes only unreachable objects
 older than two weeks (`gc.pruneExpire`). It usually takes a few seconds.
-While it runs, a launch in that workspace waits for it before cloning;
-launches in other workspaces, and pushes, publishes and file saves in any,
-do not. Evidence captures and session cleanup in every workspace wait for
+While it runs, a launch in that workspace waits for it before cloning, and
+that workspace's evidence prune and its deletion wait for it; nothing else
+waits. A session whose
+checkout is removed while its workspace's gc runs keeps its own copy of
+the fork point instead of borrowing it, until the next server start shrinks
 it. A repository whose loose objects built up on a server without this gc
 gets one long first run, 44 to 199 seconds for 100,000 loose objects on a
 loaded 8-CPU host, and holds back that workspace's launches once. A gc that

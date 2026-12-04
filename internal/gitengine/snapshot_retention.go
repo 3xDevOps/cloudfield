@@ -176,16 +176,14 @@ const historyPinRoot = "refs/aether/sessions/"
 // objects a pack holds, go, so a caller that can gives every tree the event
 // log recorded a ref first. The caller holds repoMaintenanceMu, so no
 // evidence prune that started before the pin can drop the tree, and then the
-// snapshot lock of key.
+// snapshot lock of key. A compaction of repo that runs or waits to run makes
+// the store borrow nothing, as the caller cannot wait for it.
 func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo string, keep ...string) (err error) {
 	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", "refs/aether/base")
 	if err != nil {
 		return err
 	}
 	base = strings.TrimSpace(base)
-	if repo != "" && !e.holdsTree(ctx, repo, base) {
-		repo = ""
-	}
 	roots, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
 	if err != nil {
 		return err
@@ -194,17 +192,29 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 		roots += id + "\n"
 	}
 	if repo != "" {
-		pin := historyPinRoot + string(key)
-		if _, err = e.git(ctx, repo, "update-ref", pin, base); err != nil {
-			return err
-		}
-		defer func() {
-			if borrowed, _ := e.borrowedRepo(store); err != nil && borrowed != repo {
-				_, unpinErr := e.git(context.WithoutCancel(ctx), repo, "update-ref", "-d", pin)
-				err = errors.Join(err, unpinErr)
+		// Held from the check to the pin, so no gc can prune an
+		// unreachable fork point in between.
+		lock := e.repoLock(domain.WorkspaceID(strings.TrimSuffix(filepath.Base(repo), ".git")))
+		if !lock.TryRLock() {
+			repo = ""
+		} else if !e.holdsTree(ctx, repo, base) {
+			lock.RUnlock()
+			repo = ""
+		} else {
+			pin := historyPinRoot + string(key)
+			_, err = e.git(ctx, repo, "update-ref", pin, base)
+			lock.RUnlock()
+			if err != nil {
+				return err
 			}
-		}()
-		roots += "^" + base + "\n"
+			defer func() {
+				if borrowed, _ := e.borrowedRepo(store); err != nil && borrowed != repo {
+					_, unpinErr := e.git(context.WithoutCancel(ctx), repo, "update-ref", "-d", pin)
+					err = errors.Join(err, unpinErr)
+				}
+			}()
+			roots += "^" + base + "\n"
+		}
 	}
 	packs := filepath.Join(store, "objects", "pack")
 	old, err := os.ReadDir(packs)

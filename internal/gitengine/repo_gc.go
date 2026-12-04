@@ -161,13 +161,12 @@ func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID, eng
 // default 6700), and then keeps every object a ref or reflog reaches and
 // every unreachable one younger than gc.pruneExpire (two weeks).
 //
-// Unlike the evidence prune it takes no fileWriteMu: what a concurrent
-// write has just written is younger than that, so no writer loses an
-// object to it. It takes repoMaintenanceMu, under which shareHistory
-// checks that the repository holds a fork point and then pins it: an
-// unreachable fork point older than two weeks could go in between.
+// Unlike the evidence prune it takes no engine-wide lock: what a
+// concurrent write has just written is younger than that, so no writer
+// loses an object to it, and shareHistory's check and pin of a fork point
+// hold the workspace's lock shared.
 func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) error {
-	unlock, err := e.lockRepoRewrite(ctx, ws, &e.repoMaintenanceMu)
+	unlock, err := e.lockRepoRewrite(ctx, ws)
 	if err != nil {
 		return err
 	}

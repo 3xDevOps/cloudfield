@@ -129,11 +129,13 @@ type Engine struct {
 	// the evidence prune's and the compaction's gc.
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
-	// repository, which links or copies each object file it lists, holds it
-	// shared; a gc, which deletes object files, holds it alone.
-	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
-	// mu, and nothing holding it waits for those: a gc only tries it under
-	// the engine locks (lockRepoRewrite). mu guards the map.
+	// repository, which links or copies each object file it lists, and
+	// shareHistory's check and pin of a fork point hold it shared; a gc,
+	// which deletes object files, and the repository's removal hold it
+	// alone. Nothing waits for it while holding fileWriteMu,
+	// repoMaintenanceMu or mu, and nothing holding it waits for those:
+	// shareHistory only tries it, and the rest only try those under it
+	// (lockRepoRewrite). mu guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
@@ -280,13 +282,13 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 	if err != nil {
 		return err
 	}
-	e.fileWriteMu.Lock()
-	defer e.fileWriteMu.Unlock()
-	e.repoMaintenanceMu.Lock()
-	defer e.repoMaintenanceMu.Unlock()
-	if err := ctx.Err(); err != nil {
+	// The workspace's lock keeps its compaction from running in the
+	// repository while it is moved away and deleted.
+	unlock, err := e.lockRepoRewrite(ctx, ws, &e.fileWriteMu, &e.repoMaintenanceMu)
+	if err != nil {
 		return err
 	}
+	defer unlock()
 	if err := e.unshareHistory(ctx, repo); err != nil {
 		return err
 	}

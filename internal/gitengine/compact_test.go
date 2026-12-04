@@ -305,32 +305,135 @@ func TestCompactionHoldsBackOnlyItsWorkspacesLaunches(t *testing.T) {
 }
 
 // shareHistory checks that the workspace repository holds a fork point and
-// then pins it, under repoMaintenanceMu; a gc in between could prune it.
-func TestCompactionWaitsForHistorySharing(t *testing.T) {
+// then pins it; a gc in between could prune an unreachable one. It cannot
+// wait for a compaction, as its callers hold repoMaintenanceMu.
+func TestHistorySharingDuringACompactionBorrowsNothing(t *testing.T) {
 	e, started, release := heldGCEngine(t)
 	ctx := t.Context()
 	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func(run domain.RunID) string {
+		checkout, _, launchErr := e.CreateRunCheckout(ctx, "ws1", run, "main", "share", "")
+		if launchErr != nil {
+			t.Fatal(launchErr)
+		}
+		if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(string(run)+"\n"), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		if _, treeErr := e.writeSnapshotTreeLocked(ctx, run, checkout); treeErr != nil {
+			t.Fatal(treeErr)
+		}
+		store, storeErr := e.snapshotStorePath(run)
+		if storeErr != nil {
+			t.Fatal(storeErr)
+		}
+		return store
+	}
+	borrows := func(run domain.RunID, store string) bool {
+		_, pinErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", historyPinRoot+string(run))
+		return exists(filepath.Join(store, "objects", "info", "alternates")) || pinErr == nil
+	}
+	during, after := snapshot("run-during"), snapshot("run-after")
+
+	compacted := make(chan error, 1)
+	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
+	for deadline := time.Now().Add(10 * time.Second); !exists(started); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the compaction never started git gc")
+		}
+	}
+	removed := make(chan error, 1)
+	go func() { removed <- e.RemoveRunCheckout(ctx, "run-during") }()
+	select {
+	case removeErr := <-removed:
+		if removeErr != nil {
+			t.Fatalf("checkout removal during a compaction: %v", removeErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a checkout removal waited for the compaction")
+	}
+	if borrows("run-during", during) {
+		t.Fatal("history detached during a compaction borrows from the workspace repository")
+	}
+	if err = os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-compacted; err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run-after"); err != nil {
+		t.Fatal(err)
+	}
+	if !borrows("run-after", after) {
+		t.Fatal("history detached with no compaction running does not borrow the fork point")
+	}
+}
+
+func TestCompactionHoldsBackNoOtherWorkspace(t *testing.T) {
+	e, started, release := heldGCEngine(t)
+	ctx := t.Context()
+	for _, ws := range []domain.WorkspaceID{"ws1", "ws2", "ws3"} {
+		seedEvidenceWorkspace(t, e, ws)
+	}
+	compacted := make(chan error, 1)
+	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
+	for deadline := time.Now().Add(10 * time.Second); !exists(started); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the compaction never started git gc")
+		}
+	}
+	// An evidence removal takes fileWriteMu and then repoMaintenanceMu, so
+	// if either waited for the compaction, every file save would wait too.
+	removedEvidence := make(chan error, 1)
+	go func() { removedEvidence <- e.RemoveEvidence(ctx, "ws2", "packet-a") }()
+	time.Sleep(100 * time.Millisecond)
+	saved := make(chan error, 1)
+	go func() {
+		_, saveErr := e.FilesWrite(ctx, "ws3", "", "main", "saved.txt", []byte("saved\n"), "", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+		saved <- saveErr
+	}()
+	for what, done := range map[string]chan error{"an evidence removal in another workspace": removedEvidence, "a file save in a third workspace": saved} {
+		select {
+		case doneErr := <-done:
+			if doneErr != nil {
+				t.Errorf("%s during a compaction: %v", what, doneErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s waited for the compaction", what)
+		}
+	}
+	// The removal of the compacting workspace's repository waits for the
+	// compaction, holding nothing another workspace needs.
+	removedRepo := make(chan error, 1)
+	go func() { removedRepo <- e.RemoveWorkspaceRepo(ctx, "ws1") }()
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case removeErr := <-removedRepo:
+		t.Fatalf("the workspace repository was removed while its compaction ran (error %v)", removeErr)
+	default:
+	}
+	saving := make(chan error, 1)
+	go func() {
+		_, saveErr := e.FilesWrite(ctx, "ws3", "", "main", "other.txt", []byte("saved\n"), "", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+		saving <- saveErr
+	}()
+	select {
+	case saveErr := <-saving:
+		if saveErr != nil {
+			t.Errorf("file save while a workspace removal waits for a compaction: %v", saveErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("a file save waited for a workspace removal waiting for a compaction")
+	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e.repoMaintenanceMu.Lock()
-	compacted := make(chan error, 1)
-	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
-	// While it waits it holds back no launch of the workspace.
-	if _, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "launch", ""); err != nil {
-		t.Fatalf("launch while the compaction waits for repoMaintenanceMu: %v", err)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if exists(started) {
-		e.repoMaintenanceMu.Unlock()
-		t.Fatal("git gc ran while repoMaintenanceMu was held")
-	}
-	e.repoMaintenanceMu.Unlock()
-	if err := <-compacted; err != nil {
+	<-compacted
+	if err := <-removedRepo; err != nil {
 		t.Fatal(err)
-	}
-	if !exists(started) {
-		t.Fatal("the compaction ran no git gc")
 	}
 }
 
