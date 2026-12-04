@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -303,5 +305,177 @@ func TestGoogleIdentityFromAnEarlierVersion(t *testing.T) {
 	}
 	if left, _ := ids.ListInvitations(ctx); len(left) != 0 {
 		t.Fatalf("invitations left: %+v", left)
+	}
+}
+
+// registerFailsOnce fails the first RegisterDevice, as a busy store or the
+// connection's spent deadline does right after an invitation was accepted.
+type registerFailsOnce struct {
+	storetest.Unscoped
+	failed *atomic.Bool
+}
+
+func (r registerFailsOnce) RegisterDevice(ctx context.Context, dev *domain.Device) error {
+	if r.failed.CompareAndSwap(false, true) {
+		return errors.New("database is locked (5) (SQLITE_BUSY)")
+	}
+	return r.Unscoped.RegisterDevice(ctx, dev)
+}
+
+// joinedState is where a join leaves its account and device.
+type joinedState struct {
+	role    domain.Role
+	pending bool
+	device  domain.DeviceStatus
+	same    bool // the device belongs to the member the account maps to
+}
+
+func joinedStateOf(t *testing.T, e *testEnv, account edgeproto.Account, key ssh.Signer) joinedState {
+	t.Helper()
+	ctx := context.Background()
+	m, err := identities(t, e).GetMemberByIdentity(ctx, account.Provider, account.Subject)
+	if err != nil {
+		t.Fatalf("member of %s: %v", account.Subject, err)
+	}
+	dev, err := identities(t, e).GetDeviceByCredential(ctx, edgeproto.DeviceKeyLine(key.PublicKey()))
+	if err != nil {
+		t.Fatalf("device of %s: %v", account.Subject, err)
+	}
+	return joinedState{role: m.Role, pending: m.Pending, device: dev.Status, same: dev.Member == m.ID}
+}
+
+// A store error after the join accepted the invitation refuses the device
+// with a banner that says admission failed and carries nothing of the
+// error. Connecting again with the same link leaves the account and device
+// where a join without the failure leaves them.
+func TestStoreErrorAfterAJoinIsAnAdmissionRefusal(t *testing.T) {
+	t.Parallel()
+	failed := new(atomic.Bool)
+	e := newTestEnv(t, func(c *Config) {
+		c.EdgeAccess = edgeproto.PolicyAccount
+		c.Store = registerFailsOnce{c.Store.(storetest.Unscoped), failed}
+	})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	signer := newSigner(t)
+	user := e.edgeUser(t, octo)
+
+	_, banner, err := e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, user)
+	if want := (&edgeproto.Refused{Kind: edgeproto.RefusedAdmitFailed, Refusal: edgeproto.RefusalAdmitFailed}).Banner(); err == nil || banner != want {
+		t.Fatalf("join whose device registration failed = %v, banner %q; want banner %q", err, banner, want)
+	}
+	if !failed.Load() {
+		t.Fatal("RegisterDevice was not reached")
+	}
+	if _, err = identities(t, e).GetMemberByIdentity(context.Background(), octo.Provider, octo.Subject); err != nil {
+		t.Fatalf("member after the accepted join: %v", err)
+	}
+
+	c, banner, err := e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, user)
+	if err != nil {
+		t.Fatalf("connecting again = %v (banner %q), want the joined member admitted", err, banner)
+	}
+	if got := serverInfoMember(t, controlClientOn(t, c)); got.Role != string(domain.RoleCollaborator) || got.Pending {
+		t.Fatalf("member after connecting again = %+v, want an approved collaborator", got)
+	}
+
+	hubot := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1003", Login: "hubot", IdentityAt: time.Now()}
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "hubot", Role: domain.RoleCollaborator})
+	hubotKey := newSigner(t)
+	e.mustDialEdge(t, hubot, hubotKey, "laptop")
+	retried, uninterrupted := joinedStateOf(t, e, octo, signer), joinedStateOf(t, e, hubot, hubotKey)
+	if retried != uninterrupted || !retried.same {
+		t.Fatalf("join retried after the failure ends at %+v, a join without it at %+v", retried, uninterrupted)
+	}
+}
+
+// beforeInvitationDevice runs step before RegisterInvitationDevice, as a
+// person acting between joinedInvitation's check and the guarded insert.
+type beforeInvitationDevice struct {
+	storetest.Unscoped
+	step *func(context.Context)
+}
+
+func (b beforeInvitationDevice) RegisterInvitationDevice(ctx context.Context, dev *domain.Device, now time.Time) error {
+	(*b.step)(ctx)
+	return b.Unscoped.RegisterInvitationDevice(ctx, dev, now)
+}
+
+// Under approved-devices, an invitation revoked while a device joins
+// through it refuses the link as not valid, and an account that became a
+// member meanwhile has its device wait as that member's: neither is a
+// failed admission.
+func TestInvitationClosedDuringAJoinIsNoAdmissionFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		closed func(t *testing.T, e *testEnv, inv *domain.Invitation)
+		check  func(t *testing.T, e *testEnv, r *edgeproto.Refused)
+	}{
+		{
+			name: "revoked",
+			closed: func(t *testing.T, e *testEnv, inv *domain.Invitation) {
+				if err := identities(t, e).DeleteInvitation(context.Background(), inv.ID); err != nil {
+					t.Errorf("revoke: %v", err)
+				}
+			},
+			check: func(t *testing.T, e *testEnv, r *edgeproto.Refused) {
+				if r.Kind != edgeproto.RefusedJoinWrong {
+					t.Fatalf("refusal = %+v, want %s", r, edgeproto.RefusedJoinWrong)
+				}
+			},
+		},
+		{
+			name: "accepted by another device",
+			closed: func(t *testing.T, e *testEnv, inv *domain.Invitation) {
+				if _, err := identities(t, e).AcceptInvitation(context.Background(), inv.ID, identityOf(octo),
+					&domain.Member{DisplayName: "Octo", Color: "#3cb44b"}, time.Now()); err != nil {
+					t.Errorf("accept: %v", err)
+				}
+			},
+			check: func(t *testing.T, e *testEnv, r *edgeproto.Refused) {
+				m, err := identities(t, e).GetMemberByIdentity(context.Background(), octo.Provider, octo.Subject)
+				if err != nil || r.Kind != edgeproto.RefusedDevicePending || r.MemberID != string(m.ID) || r.Invitation != "" {
+					t.Fatalf("refusal = %+v (member %+v, %v), want the device waiting as the new member's", r, m, err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step := new(func(context.Context))
+			*step = func(context.Context) {}
+			e := newTestEnv(t, func(c *Config) {
+				c.Store = beforeInvitationDevice{c.Store.(storetest.Unscoped), step}
+			})
+			inv := inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+			user := e.edgeUser(t, octo)
+			*step = func(context.Context) { tc.closed(t, e, inv) }
+			signer := newSigner(t)
+			_, banner, err := e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, user)
+			r, ok := edgeproto.ParseRefusedBanner(banner)
+			if err == nil || !ok {
+				t.Fatalf("join = %v, banner %q; want a refusal", err, banner)
+			}
+			tc.check(t, e, r)
+		})
+	}
+}
+
+// A device key that is a host's on this server is refused as another
+// account's when a join tries to register it, under either policy: a
+// retry cannot fix it, so it is no failed admission.
+func TestJoinWithAKeyHeldElsewhereIsRefusedAsAnotherAccounts(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []edgeproto.AccessPolicy{edgeproto.PolicyAccount, edgeproto.PolicyApprovedDevices} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, withPolicy(policy))
+			hostKey, _ := e.joinHost(t)
+			inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+			_, banner, err := e.dialEdge(t, grantFor(octo, hostKey, "laptop"), hostKey, e.edgeUser(t, octo))
+			if r, ok := edgeproto.ParseRefusedBanner(banner); err == nil || !ok || r.Kind != edgeproto.RefusedKeyOfAnotherAccount {
+				t.Fatalf("join with a host's key = %v, banner %q; want %s", err, banner, edgeproto.RefusedKeyOfAnotherAccount)
+			}
+		})
 	}
 }
