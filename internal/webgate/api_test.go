@@ -1250,6 +1250,8 @@ func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
 		return nil, nil
 	}}
 	server := importTestUnstarted(t, backend, time.Second, time.Minute)
+	// With one slot, a single leak refuses every later import.
+	server.Config.Handler.(*Gateway).configImports = make(chan struct{}, 1)
 	// net/http moves a connection to idle or closed only after its handler,
 	// and so the slot release, has returned.
 	done := make(chan struct{}, 16)
