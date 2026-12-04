@@ -1513,7 +1513,7 @@ the line twice.
 | Part | What it covers |
 | --- | --- |
 | `vm_resume_ms` | Wake: resuming the restored VM and giving its unit back its memory limit. |
-| `attach_ms` | Wake: attaching to the session's main process. |
+| `attach_ms` | Wake: attaching to the session's main process. In a Docker container, also starting the container. |
 | `agent_prep_ms` | Loading the session and the agent's profile and writing the agent's instructions. On a wake, also waiting for another operation on the session. |
 | `keeper_exec_ms` | Starting the agent's keeper ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)), a root exec in the session. |
 | `keeper_ready_ms` | Recording the keeper, then the keeper starting the agent's ACP server and saying it listens. |
