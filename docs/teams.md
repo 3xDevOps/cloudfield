@@ -416,7 +416,12 @@ raised, and the line goes from the page. A try the bound would still refuse,
 because the bound is unchanged or below the counted size, packs nothing;
 the first try after a server restart packs once to count again.
 The checkout, in a VM or on the server's disk, is not removed while its
-commits are unpublished, even after `--checkout-ttl`. To set the bound for every write to one workspace, run that
+commits are unpublished, even after `--checkout-ttl`. A VM session's commits
+are kept by copying them into the server's store for that session, which
+works while the VM is stopped. One copy brings at most 4 GiB, or the bound
+when that is higher, and it must leave 128 MiB of the data disk free. A
+larger copy fails with its own error in the server log, and cleanup does not
+wait for that HEAD. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 

@@ -418,8 +418,15 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 		return err
 	}
 	haves := append([]string{meta.Base, have}, strings.Fields(branches)...)
-	if err = e.fetchVMObjects(ctx, run, store, []string{head}, haves, bound); err != nil {
-		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
+	// The copy into the session's store is bounded by what one copy may
+	// bring, not by the workspace's bound, so a HEAD that bound refuses is
+	// staged in the store, which a stopped VM's later publish reads.
+	limit := max(maxVMHistoryBytes, bound)
+	if err = e.fetchVMObjects(ctx, run, store, []string{head}, haves, limit); err != nil {
+		if errors.Is(err, errPackTooLarge) {
+			return fmt.Errorf("gitengine: session %s: its new commits are over the %d bytes one copy from a VM may bring: %v", run, limit, err)
+		}
+		return err
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)

@@ -21,9 +21,13 @@ import (
 )
 
 // maxVMPackBytes bounds one pack of a snapshot, whose input is bounded by
-// MaxSnapshotInputBytes. One pack of new commits has the workspace's publish
-// bound (workspaceBound), as a checkout on the server's disk has.
-const maxVMPackBytes = MaxSnapshotInputBytes
+// MaxSnapshotInputBytes; maxVMHistoryBytes one copy of new commits into the
+// session's store, or the workspace's publish bound when that is larger. The
+// bound itself applies when they go on into the workspace repository.
+const (
+	maxVMPackBytes    = MaxSnapshotInputBytes
+	maxVMHistoryBytes = 4 << 30
+)
 
 // guestReceiveAllocLimit caps a single allocation in any git command that
 // indexes objects a VM sent. index-pack streams a blob larger than it rather

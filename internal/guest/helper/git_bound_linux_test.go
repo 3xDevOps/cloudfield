@@ -198,6 +198,30 @@ func TestAStoppedVMPublishesWhatItsRefusedPublishStaged(t *testing.T) {
 	}
 }
 
+// A commit the agent made in its VM, refused at the bound, is kept by
+// cleanup once the VM stops, and published after the bound is raised.
+func TestAStoppedVMKeepsAndPublishesTheAgentsRefusedCommit(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	runGit(t, p.checkout, "add", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+	head := runGit(t, p.checkout, "rev-parse", "HEAD")
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	p.down.Store(true)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+		t.Fatalf("RemoveRunCheckout = %v, want the checkout kept for the refused commit", err)
+	}
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+		t.Fatalf("PublishRunBranch of the stopped VM = %q, %v; want %s", got, err, head)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != head {
+		t.Fatalf("%s = %s, want %s", p.branch, got, head)
+	}
+}
+
 // A VM's publish of a merge of a workspace branch it fetched is not charged
 // for that branch's history.
 func TestVMPublishChargesOnlyWhatTheWorkspaceLacks(t *testing.T) {
