@@ -450,7 +450,8 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
   client: LoginsClient
   /** Reads the list again, resolving true once a list read since is shown; a pending control waits for it, so it shows what the server keeps. */
   onChanged: () => Promise<boolean>
-  onSignIn?: (login: AgentLogin) => void
+  /** The sign-in a login's row offers; undefined where it offers none. */
+  onSignIn?: (login: AgentLogin) => (() => void) | undefined
   /** The id of the line saying why the server refuses added logins, when it does. */
   addedRefusedBy?: string
 }) {
@@ -506,7 +507,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
-            onSignIn={onSignIn && (() => onSignIn(login))}
+            onSignIn={onSignIn?.(login)}
             signInRefusedBy={login.id === 'default' ? undefined : addedRefusedBy}
             renaming={renaming === login.id
               ? <RenameForm login={login} client={client} onCancel={() => setRenaming(null)} onFailed={() => void onChanged()} onDone={() => { setRenaming(null); void onChanged() }} />

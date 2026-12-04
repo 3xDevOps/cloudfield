@@ -218,7 +218,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
                   onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
-                  switchAccount={canSignIn && !shown ? (agent) => (agent.name === loginAgent && agent.login_found === true ? () => openSignIn(switchDefault) : undefined) : undefined}
+                  switchAccount={canSignIn && !shown ? (agent) => (agent.name === loginAgent && agent.login_found === true && agent.console_login_command ? () => openSignIn(switchDefault) : undefined) : undefined}
                   primary={firstSignIn}
                   logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
                   below={(agent) => agent.name === loginAgent && agent.installed === true && (
@@ -247,10 +247,14 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           sharedError={sharedWith.error}
                           client={client}
                           onChanged={logins.reload}
-                          onSignIn={canSignIn ? (login) => openSignIn(login.id !== 'default'
-                            ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name }
-                            : agent.login_problem ? { agent: loginAgent, mode: 'again' }
-                              : login.kind === undefined ? { agent: loginAgent, mode: 'first' } : switchDefault) : undefined}
+                          onSignIn={canSignIn ? (login) => {
+                            const target = login.id !== 'default'
+                              ? { agent: loginAgent, mode: 'again', login: login.id, name: login.name } as const
+                              : agent.login_problem ? { agent: loginAgent, mode: 'again' } as const
+                                : login.kind === undefined ? { agent: loginAgent, mode: 'first' } as const
+                                  : agent.console_login_command ? switchDefault : null
+                            return target ? () => openSignIn(target) : undefined
+                          } : undefined}
                           addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
                         />
                       )}

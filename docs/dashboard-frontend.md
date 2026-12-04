@@ -7439,8 +7439,10 @@ removed." A login that cannot sign Claude Code in shows why verbatim (the
 default login's `login_problem` from `agent.list`, an added login's `problem`).
 The default login then has **Sign in again** under it, or **Sign in** with
 none found; signed in with no problem, it has **Switch account** (named
-"Switch the account of default"). While the list is hidden, a Claude Code
-default login that `agent.list` reads as found with no `login_problem` puts
+"Switch the account of default") when `agent.list` gives Claude Code a
+`console_login_command`, as without one the dialog offers no choice of kind.
+While the list is hidden, a Claude Code default login that `agent.list`
+reads as found with no `login_problem`, with a `console_login_command`, puts
 **Switch account** ("Switch the account of Claude Code") beside **Run** on the
 agent's row (`agent-list.tsx` `switchAccount`). Both open
 `{ agent: 'claude', mode: 'again', switching: true }`. Every added login has **Sign in again** under its facts,

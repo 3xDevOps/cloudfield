@@ -343,8 +343,9 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   without one in from your Environment terminal with its own login command.
 - **Agents**, **Switch account** beside a Claude Code default login that is
   signed in with no problem: on the default login's row, or beside **Run**
-  while that row is hidden. It signs the default login in again, with either
-  kind ([Switch the default login's account](#switch-the-default-logins-account)).
+  while that row is hidden, on a server whose Claude Code has a Console
+  sign-in command. It signs the default login in again, with either kind
+  ([Switch the default login's account](#switch-the-default-logins-account)).
 - **Agents**, **Add login**: adds a Claude Code login beside the default one
   ([Several logins](#several-logins)). **Sign in again** on an added login's
   row signs that login in again.

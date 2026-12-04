@@ -398,7 +398,7 @@ describe('Claude Code logins', () => {
   })
 
   it('offers Sign in again on a healthy added login, as the vendor may reject a login whose files look fine', async () => {
-    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
@@ -413,8 +413,25 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).queryByRole('button', { name: 'Switch the account of Claude Code' })).toBeNull()
   })
 
-  it('puts Switch account beside Run while only the signed-in default login is shown, and none beside a signed-out one', async () => {
+  it('offers no Switch account where the server has no console_login_command, as the dialog then offers no choice of kind', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    const view = mount()
+    await flush()
+    expect(within(claudeRow()).getByRole('listitem', { name: 'Login default' })).toBeDefined()
+    expect(within(claudeRow()).queryByRole('button', { name: /^Switch the account/ })).toBeNull()
+    view.unmount()
+
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!]))
+    mount()
+    await flush()
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
+    expect(within(claudeRow()).queryByRole('button', { name: /^Switch the account/ })).toBeNull()
+  })
+
+  it('puts Switch account beside Run while only the signed-in default login is shown, and none beside a signed-out one', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!]))
     const view = mount()
     await flush()
@@ -424,7 +441,7 @@ describe('Claude Code logins', () => {
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', switching: true })
     view.unmount()
 
-    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, login_problem: 'OAuth token has expired', enhanced: 'adapter' })])
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true, login_problem: 'OAuth token has expired', enhanced: 'adapter' })])
     mount()
     await flush()
     expect(within(claudeRow()).queryByRole('button', { name: 'Switch the account of Claude Code' })).toBeNull()
