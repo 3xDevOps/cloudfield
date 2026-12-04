@@ -861,9 +861,21 @@ describe('sign-in dialog: switching the default login', () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
     const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, email: 'ada@example.test' })
-    expect(within(dialog).getByRole('alert').textContent).toBe('You chose Anthropic Console, but ~/.claude/.credentials.json still signs Claude Code in with a Claude subscription: Anthropic documents that a claude.ai login that still works ranks above a keyless Console sign-in. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
+    expect(within(dialog).getByRole('alert').textContent).toBe('You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json), so Claude Code may still use it. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
     expect(within(dialog).getByRole('status').textContent).toContain('Subscription · max')
   })
+
+  for (const [kind, words] of [
+    ['console', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code uses that profile.'],
+    ['api_key', 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code uses that key.'],
+  ] as const) {
+    it(`says what Cloudfield found, then what Claude Code uses, when a subscription sign-in reads back as ${kind}`, async () => {
+      const client = show({ agentList: vi.fn(async () => [claude]) })
+      act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+      const dialog = await signInWith(client, 'Claude subscription', { ...fallback, kind, plan: undefined, per_use: true })
+      expect(within(dialog).getByRole('alert').textContent).toBe(words)
+    })
+  }
 
   it('shows a plain success when the kind read back is the one chosen', async () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })

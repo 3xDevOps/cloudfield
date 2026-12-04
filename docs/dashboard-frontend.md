@@ -7632,7 +7632,9 @@ from the `agent.login.list` read after the exit: "Reading your logins…"
 until it lands, and a failed read verbatim with **Retry**. When the kind
 read back is not the one chosen (a subscription after "Anthropic Console",
 or a Console profile or API key after "Claude subscription"), the callout
-turns needs-you and an alert names the file that still signs the login in;
+turns needs-you and an alert says what Cloudfield found in which file
+(`~/.claude/.credentials.json`, `~/.config/anthropic/credentials/<profile>.json`,
+`primaryApiKey`), then what Anthropic documents Claude Code uses;
 for a subscription read after the Console it also says Cloudfield cannot
 tell which of a subscription and a saved API key Claude Code uses. A default
 Console or API-key login's **Use for shares** says "A share cannot use this

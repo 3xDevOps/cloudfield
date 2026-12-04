@@ -28,16 +28,19 @@ const exitAfterMs = 2000
 
 type Ended = { agent: AgentInfo } | { error: string }
 
-/** What still signs the default login in when the kind read back after its sign-in is not the kind chosen; null when it is. */
+/**
+ * When the kind read back after the default login's sign-in is not the kind chosen: what Cloudfield found in the files, then what
+ * Anthropic documents Claude Code uses; null when it is. The file names are internal/memberhome's.
+ */
 function kindMismatch(chosen: SignInKind, kind: AgentLogin['kind']): string | null {
   if (chosen === 'console' && kind === 'subscription') {
-    return 'You chose Anthropic Console, but ~/.claude/.credentials.json still signs Claude Code in with a Claude subscription: Anthropic documents that a claude.ai login that still works ranks above a keyless Console sign-in. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.'
+    return 'You chose Anthropic Console, but ~/.claude/.credentials.json still holds a Claude subscription. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json), so Claude Code may still use it. Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.'
   }
   if (chosen === 'subscription' && kind === 'console') {
-    return 'You chose Claude subscription, but your default login still signs in with Anthropic Console: no subscription sign-in was saved in ~/.claude/.credentials.json, so the Anthropic profile in ~/.config/anthropic signs it in.'
+    return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and the active Console profile (~/.config/anthropic/credentials/<profile>.json) is still signed in, so Claude Code uses that profile.'
   }
   if (chosen === 'subscription' && kind === 'api_key') {
-    return "You chose Claude subscription, but your default login still signs in with an API key: no subscription sign-in was saved in ~/.claude/.credentials.json, so the API key (primaryApiKey) in ~/.claude.json, or in ~/.claude/.config.json where that exists, signs it in."
+    return 'You chose Claude subscription, but ~/.claude/.credentials.json holds no subscription sign-in, and an API key (primaryApiKey) is still saved in ~/.claude.json, or in ~/.claude/.config.json where that exists, so Claude Code uses that key.'
   }
   return null
 }
