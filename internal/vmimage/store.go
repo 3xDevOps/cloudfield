@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -48,9 +49,9 @@ type Store struct {
 	dir    string
 	kernel string
 	docker DockerImages
-	// minFree overrides the reserve a cache promotion leaves free on the
-	// store's filesystem; negative, promotions are not checked.
-	minFree int64
+	// ledger books what the store's builds and copies write to its
+	// filesystem, the data directory's.
+	ledger *disk.Ledger
 
 	mu     sync.Mutex
 	builds singleflight.Group
@@ -107,9 +108,9 @@ type record struct {
 
 // Open opens the store at dir, creating it, and removes what an interrupted
 // build left behind. kernel is the guest kernel Kernel returns. docker may
-// be nil. minFree is the server's free-disk reserve override.
-func Open(dir, kernel string, docker DockerImages, minFree int64) (*Store, error) {
-	s := &Store{dir: dir, kernel: kernel, docker: docker, minFree: minFree}
+// be nil. ledger is the data filesystem's, which dir must be on.
+func Open(dir, kernel string, docker DockerImages, ledger *disk.Ledger) (*Store, error) {
+	s := &Store{dir: dir, kernel: kernel, docker: docker, ledger: ledger}
 	if err := os.RemoveAll(s.tmpDir()); err != nil {
 		return nil, fmt.Errorf("vmimage: clear %s: %w", s.tmpDir(), err)
 	}
@@ -206,7 +207,7 @@ func (s *Store) NewRootDisk(ctx context.Context, base Base, path string) (Disk, 
 	if err != nil {
 		return Disk{}, fmt.Errorf("vmimage: root disk: %w", err)
 	}
-	pin := rootPin(path, base.ID)
+	pin := RootPin(path, base.ID)
 	_, statErr := os.Lstat(pin)
 	made := statErr != nil
 	if err = s.pin(base.Path, pin); err != nil {
@@ -245,8 +246,8 @@ func newOverlay(ctx context.Context, backing, path string) error {
 	return run(ctx, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", backing, "-u", path, strconv.FormatInt(info.Size(), 10))
 }
 
-// rootPin is the hard link to base id that the disk at path is made from.
-func rootPin(path, id string) string { return path + "." + dirName(id) + ".base" }
+// RootPin is the hard link to base id that the disk at path is made from.
+func RootPin(path, id string) string { return path + "." + dirName(id) + ".base" }
 
 // prunePins removes the base links next to the root disk at path but keep.
 func prunePins(path, keep string) error {
@@ -282,6 +283,21 @@ func (s *Store) NewDataDisk(ctx context.Context, path string, size int64, rootPe
 		return Disk{}, fmt.Errorf("vmimage: data disk %s: %w", path, err)
 	}
 	return Disk{Path: path, Format: FormatRaw}, nil
+}
+
+// BookSave books what saving root, a root disk made from base, as a new
+// base writes before SaveBase has stored it: a copy of root, and for a qcow2
+// one a copy of base with root's blocks again.
+func (s *Store) BookSave(root Disk, base Base) (release func(), err error) {
+	under := ""
+	if root.Format == FormatQcow2 {
+		under = base.Path
+	}
+	need, err := copyNeed(root.Path, under)
+	if err != nil {
+		return nil, fmt.Errorf("vmimage: save %s: %w", root.Path, err)
+	}
+	return s.ledger.Book(disk.Optional, need, "saving an environment")
 }
 
 // SaveBase saves disk, a copy no VM uses of a root disk made from base, as

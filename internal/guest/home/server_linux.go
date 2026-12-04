@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -71,8 +72,18 @@ type server struct {
 	started  time.Time
 	space    space
 
+	// mu guards both what each handle id names and every lock, so a lock
+	// call sees one binding of its handle and retiring an open file ends
+	// all of its locks.
 	mu      sync.Mutex
 	handles map[uint64]*openFile
+	locks   locks
+
+	// waitSlice bounds one waiting Lock call; waiting counts them.
+	waitSlice time.Duration
+	waiting   atomic.Int32
+	// lockSeq numbers the lock calls in the order they ran under mu.
+	lockSeq uint64
 }
 
 // share holds its source open from the start, as a bind mount would. A
@@ -85,8 +96,9 @@ type share struct {
 
 func newServer(cfg Config, reserve Reserve) *server {
 	s := &server{
-		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{},
+		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second,
 		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
+		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
 	}
 	for _, sh := range cfg.Shares {
 		fd, err := unix.Open(sh.Source, unix.O_PATH|unix.O_CLOEXEC, 0)
@@ -103,6 +115,7 @@ func (s *server) close() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.locks.close()
 	for id, f := range s.handles {
 		_ = f.Close()
 		delete(s.handles, id)

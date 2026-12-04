@@ -188,6 +188,54 @@ comes back from disk without one. After 1280 MiB written and read once in a
 4 GiB guest, three quarters of it was back on the host in 76 seconds, and
 16% after 3 minutes without the trim (`TestKVMBuildCacheReturnsToTheHost`).
 
+The host fills a booted guest's memory in 2 MiB pages: Cloud Hypervisor
+asks for them (`MADV_HUGEPAGE`, its `thp=on` default), and the server lets
+shared memory that asks have them
+([install.md](install.md#hosts-for-vm-sessions)). The guest then takes one
+fault for each 2 MiB it first touches instead of one for each 4 KiB. Measured
+on a bare-metal Ryzen 5 7600X with a VM of the default 8 vCPUs and 8 GiB,
+four boots each (`shmem_enabled` at `never` against `advise`):
+
+| | 4 KiB pages | 2 MiB pages |
+| --- | --- | --- |
+| `guest_boot_ms` of the launch | 455 to 484 | 184 to 195 |
+| `total_ms` of the launch | 720 to 726, in the three boots that pulled no image | 415 to 455 |
+| CPU the VM's unit used by the end of the boot | 652 to 674 ms | 358 to 415 ms |
+| First write of 600 MiB to `/dev/shm`, then the same write again | 589 to 625 ms, 74 to 79 ms | 86 to 88 ms, 63 to 77 ms |
+| Guest memory on the host after the boot | 359 to 360 MiB | 380 to 386 MiB |
+
+The write is `dd if=/dev/zero of=/dev/shm/fill bs=1M count=600 conv=notrunc`,
+timed from the host and run twice without removing the file.
+`TestKVMGuestMemoryUsesHugePages` boots a 1-vCPU VM of 8 GiB three times on
+each setting and logs the medians of the last three rows: there the unit
+used 525 ms of CPU against 233 ms, the write took 581 ms then 72 ms against
+83 ms then 62 ms, and the host held 353 MiB against 362 MiB.
+
+A page the guest frees still goes back alone: the host splits the huge page
+it is in and frees the page, and memory the guest touches again in a split
+range comes back in 4 KiB pages. The host holds what the guest holds, plus
+the untouched rest of the huge pages still whole, under 50 MiB in every
+guest measured. Side by side on that host, with DAMON_RECLAIM off, two
+guests on each page size wrote 20000 files six times, filled and freed
+600 MiB of `/dev/shm` and 1.2 GiB of program memory each time, and kept
+300 MiB of each: after 6 idle minutes the host held 1380 and 1386 MiB on
+4 KiB pages and 1384 and 1392 MiB on 2 MiB pages, 558 and 574 MiB of that
+still in huge pages, and their saves wrote 1247 and 1254 MiB against 1241
+and 1252 MiB. An idle guest held 380 MiB against 411 MiB. With
+DAMON_RECLAIM on, what such a guest keeps varies from one guest to the
+next: after 8 to 9 idle minutes five guests on 4 KiB pages held 771 to
+1263 MiB of the host, 986 MiB on average, and five on 2 MiB pages 961 to
+1267 MiB, 1106 MiB on average. In four of the five pairs run side by side
+the guest on 2 MiB pages kept more; why is not known.
+
+The server also sets the host's `khugepaged/max_ptes_none` to 0, so the
+kernel's khugepaged merges 4 KiB pages back into a huge page only where all
+512 are in use. At the kernel's 511 it merges any 2 MiB range that holds one
+page and fills the rest with zero pages: a guest that had filled 1 GiB and
+freed all but one page in each 2 MiB went from 417 MiB on the host back to
+1318 MiB, and stayed at 417 MiB with 0
+(`TestKVMReturnedGuestMemoryStaysWithTheHost`).
+
 The trim frees no program memory, so the helper also turns on the kernel's
 DAMON_RECLAIM at boot: it pages out memory left untouched for `min_age`, 60
 seconds, while pages in use stay. It samples memory by region, so a cold
@@ -261,12 +309,32 @@ mounted. It is package `internal/guest/home`, API
 - The guest trusts what it learned of a name, including that it does not
   exist, and of a file's attributes for one second, so a new file or a
   change from another session shows in a listing or `stat` within it.
-  Opening a file gets the host's current version: the guest keeps its
-  cached pages and attributes only of a file the host has not changed
-  since the guest last opened it, as NFS's close-to-open consistency does.
-  An agent that reads a login another session just refreshed reads the
-  new login whole, unless another process in the VM still has the old one
-  open. An `O_APPEND` write appends at the host's end of the file.
+  Opening a file gets the host's current version, except as the next
+  point says. The guest keeps its cached pages and attributes only of a
+  file the host has not changed since the guest last opened it, as NFS's
+  close-to-open consistency does. An `O_APPEND` write appends at the
+  host's end of the file.
+- A file another session or the host replaces by rename can read wrong in
+  the VM. While the guest still trusts the old name, an open through it
+  reaches the old file's inode and usually gets the new file. One inode
+  has one size and one set of cached pages. `fstat` sends the guest no
+  file handle, so it can answer with the size of any older version still
+  on that inode: open in any process in the VM, the reader included, or
+  closed and not yet released by Linux. Linux keeps that size for up to a
+  second after the answer, and a read stops at it, so Node's
+  `readFileSync` and Go's `os.ReadFile` can get the new file cut short.
+  Shared pages can also give a reader the old file's bytes and a holder of
+  the old file the new file's bytes, even when both are the same size. A
+  pinned login (`~/.claude/.credentials.json` or
+  `~/.gemini/oauth_creds.json`, one file bound over its own path in the
+  VM) is rewritten in place by sessions rather than replaced. A rename over
+  it on the host still causes this, and not only while the guest trusts
+  the name, because the bind keeps one inode. In an Isolated VM's overlaid
+  home, a file looked up before another session or the host replaced it
+  keeps answering `ESTALE` once the guest no longer trusts the old name
+  ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
+  [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
+  cause, the measured rates and the designs tried.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
@@ -281,7 +349,8 @@ mounted. It is package `internal/guest/home`, API
 - The helper repeats an operation whose connection dropped under it, with
   the operation's id and attempt number. The service keeps the result of
   every call that changes something (`Open`, `Write`, `Release`, `Fsync`,
-  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`) until the
+  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`,
+  `LockRelease`) until the
   helper reports the operation finished, and answers a repeat from it, so
   an exclusive create, an append or a rename runs once. A repeat it holds
   no result for is decided by one rule:
@@ -300,24 +369,139 @@ mounted. It is package `internal/guest/home`, API
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
-  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs` (always) | |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
-  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
+  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`, `LockRelease` |
 
   A repeat that differs from the call kept under its id fails
   with `EIO` too, as does a repeat numbered among the calls the service ran
-  past the 65,536 results it keeps. For each such failure the helper logs
-  `its result is lost, so it is not run again` on the console. A program
+  past the 65,536 results it keeps for a boot. For each such failure the
+  helper logs `its result is lost, so it is not run again` on the console. A program
   sees `EIO` from its `write`, `open`, `rename` or other call.
+- A signal does not cut an operation short, since the service may already
+  have run it: `mount` would fail with `EINTR` and a repeated `rename` with
+  `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
+  process killed while the service stalls exits only then.
+- The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
+  `flock` and `fcntl` locks as host locks, which conflict across VMs and
+  with containers, but no guest calls them yet, so the point on `flock`
+  and `fcntl` below holds.
+- One run of the service serves lock calls to one boot of the guest: the
+  boot id, as stamped by the caller in the operation id, of the first
+  lock call that carries one. That call claims the service even if it
+  then fails; while no boot has sent a lock call, the claim stays free for
+  the next one. The service answers `ENOLCK` to a lock call stamped with
+  another boot id or not stamped, before the call changes anything; other
+  calls run for every boot. A lock call of the lock boot on a handle the
+  service does not hold, as after the service restarted, answers `EBADFD`
+  and takes or drops no lock.
+- From its first lock call on, the results of the lock boot's mutating
+  calls are kept in a table of their own, which no other boot's call
+  resets, so another boot cannot make such a lost call, a lock call or an
+  append, run twice. The results of other boots, and of the lock boot
+  before it claimed, are kept as before: in a second table that any call
+  of a different boot resets. Calls that only read, `Getlk` among them,
+  are not kept and run again on a repeat. The service keeps at most 65,536
+  results in each table.
+- A guest that boots again gets `ENOLCK` for its lock calls if the boot
+  before it claimed the service, and claims it if that boot sent no lock
+  call. The old boot's locks last until the VM ends, unless a call ends
+  them first: an `Open` that gives a handle id another file, or a
+  `Release` of it, ends that file's locks at once, from any boot, and
+  another VM can then take them.
+- The server ends a VM whose guest restarted on its own, which ends the
+  service and frees every lock it holds. It reads Cloud Hypervisor's event
+  log each second while it waits on the VM's main process; and during a
+  cold start, every 250 ms and when the helper answers while it waits for
+  the helper, then each second while it boots. A restart during the boot
+  of a VM that was already running, as after the server restarted, fails
+  that boot, and the VM is ended only by the next wait on its main
+  process. A VM whose session ended and that lingers for its checkouts is
+  not checked: its record says it exited, so no wait reads the log, and
+  the server powers it off within 10 minutes of the end, also across a
+  server restart. While the server is stopped nothing reads the log.
+- A program in the VM that sends the first lock call with a made-up boot
+  id denies locks to its VM's helper for that run of the service, as it
+  can already by using up the VM's 1,024 lock descriptors; the home stays
+  mounted. That denial is the VM's own, but the claiming call is a lock
+  call like any other: on a writable share it can take a host lock that
+  containers and other VMs meet.
+- A `Lock` with `wait` set, for `F_SETLKW`, polls for at most 10 seconds
+  for the conflicting lock to go, then answers `EAGAIN` with nothing
+  taken, and the guest asks again. The 10 seconds bound the polling, not
+  the answer or the call's use of a stream: a try can queue on the
+  service's mutex behind a slow call. A cancelled call starts no new try,
+  but one already started answers once it gets the mutex. The service
+  tries the lock without blocking, after 1 ms, then twice as long each
+  time up to every 50 ms. Between tries it holds no thread, mutex, lock
+  descriptor, range or link. A try first asks the kernel for a conflict
+  and, if it finds one, opens no descriptor. `wait` with an unlock, or
+  with `flock`, answers `EINVAL` and changes no lock: waits for a
+  blocking `flock` are not served yet. Like every lock call of a stamped
+  operation, such a call can be the one that claims the lock boot, and
+  another boot or an unstamped caller gets `ENOLCK` first.
+- The service keeps the outcome of every waiting `Lock`, as of every
+  mutating call, except past its 65,536 kept results (see the helper's
+  repeats above). A guest that was interrupted or lost the reply repeats
+  the same operation until the answer is not `EINPROGRESS`, which a
+  repeat gets at once while the first attempt still runs. After `EAGAIN`
+  or `EBUSY` it sends a new operation, after a pause for `EBUSY`:
+  repeating the same one would get the kept answer again for ever. A repeat that reaches the
+  service before its first attempt runs as the first attempt and can wait
+  a whole slice. The answer is the first run's: 0 means that call took
+  the lock, as when Linux grants `F_SETLKW` before a signal, not that it
+  is still held after a later unlock or close; `EAGAIN` means nothing was
+  taken. An attempt running on an older connection never takes after an
+  unlock or `LockRelease` of the same owner that the service admitted
+  from a newer connection of the guest. A wait that never reached the
+  service and is sent again on the new connection runs there as a first
+  attempt, ordered by `lock_seq` like any call.
+- Operation numbers are not the order in which the service changed the
+  locks: a wait can take after a later `LockRelease` answered. So every
+  answer of `Lock`, `LockRelease` and `Release` carries `lock_seq`, which
+  counts up in the order the service decided the answers, and the guest
+  applies lock answers to its own table in `lock_seq` order, never in
+  operation order. The numbers skip, since a `Getlk` and each try of a
+  wait use one: a missing number is no lost answer, so the guest neither
+  waits for gaps to fill nor drops an answer because a higher one
+  arrived; where two outstanding operations of one owner overlap, the
+  higher number's effect wins on the overlap. An answer given before the
+  service looked at the locks carries 0 and changed nothing; a new run of
+  the service counts from 1 again. An `Open` that replaces a handle id's
+  file ends that file's locks without a number, so the guest's reopen
+  after `EBADFD` must not run while another call uses the handle: a
+  `Read` can reopen it by path and a lock call take a lock first.
+- At most 32 calls of a service wait at once, across its connections;
+  one more that would wait answers `EBUSY`, and a call whose context has
+  already ended answers `EAGAIN` without taking a place. `EAGAIN`,
+  `EBUSY` and `EINPROGRESS` only tell the guest to call again. `EBADFD`
+  on a handle the service does not hold, as after it restarted, tells the
+  guest to open the file again and set its locks again. A wait whose
+  handle a try finds released, or naming another file, by the same run
+  of the service also ends with `EBADFD` (a release or rebind after the
+  last try answers `EAGAIN`): the program has closed or lost that
+  descriptor, so the answer does not matter to it, and the guest returns
+  it as is. Every other errno reaches the program.
+  The per-VM limits apply once a try gets past the conflict check: a new
+  range blocked by another lock waits even when all 1,024 lock
+  descriptors are in use.
+- A host process or container that blocks in the kernel for the same lock
+  got it first in 28 of 30 handovers measured, and one that takes it again
+  at once after letting go kept a waiting VM out for seconds, past a
+  slice. No deadlock is detected, within one VM or across VMs: processes
+  waiting for each other's locks wait until one lets go or its VM ends,
+  where Linux would answer `EDEADLK` to a classic `fcntl` lock.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
   [harnesses.md](harnesses.md#agents-in-session-vms) says how each agent's
   databases are kept apart.
-- A VM can hold at most 128 requests in flight, each no larger than one
-  1 MiB write, and the unit's `MemoryMax` bounds the rest.
+- One connection of a VM can hold at most 128 requests in flight, each no
+  larger than one 1 MiB write, and the unit's `MemoryMax` bounds the
+  rest. A waiting `Lock` holds one of its connection's while it polls,
+  and until its last try answers.
 - While the data filesystem is below the server's disk reserve, the service
   lets no file take new space: a write that appends, or reaches past a
   file's end or into a hole, and a truncate to a larger size fail with
@@ -452,7 +636,21 @@ kills out of the session's.
 `Boot` starts the session the way Docker starts a container, each step only
 after the one before succeeded:
 
-1. With `nested_docker`, and when the image has `dockerd` and `docker` on
+1. Checks every `home` mount except an `overlay`: its target must be a mount
+   point in `/proc/self/mountinfo`, at the path its symlinks lead to, and
+   show its share's own file by device and inode, as Docker checks a
+   subpath mount ([security.md](security.md#several-logins)). A mount that
+   was never made, or that a later mount covers on its target or on a
+   directory above it, would show the session what lies beneath: for an
+   added login, the home's own sign-in under the added login's name. `Boot`
+   then fails with `FailedPrecondition`, naming the target, and nothing of
+   the session runs. A `home` mount at or beneath a later `state` mount is
+   not checked: the state mount covers a login on purpose, once it seeded its
+   copy. Which file each share holds is the host's to decide; the check
+   proves only that the guest shows it when the session starts.
+   It runs once per boot: a woken VM keeps its mounts, and root in the
+   session can unmount them afterwards.
+2. With `nested_docker`, and when the image has `dockerd` and `docker` on
    Docker's default `PATH`, `dockerd -H fd:// --cgroup-parent /session` as
    root, logging to `/var/log/aether-dockerd.log`, which the main process's
    group can read. It gets the main process's environment with that `PATH`,
@@ -464,11 +662,11 @@ after the one before succeeded:
    A `docker` command run before dockerd serves waits for its answer. When dockerd exits before the main process does, the helper
    logs its exit code and the end of its log on the serial console, and
    `docker` commands fail with `Cannot connect to the Docker daemon`.
-2. The setup script, as `/bin/sh -ec "exec 2>&1; <script>"` with the main
+3. The setup script, as `/bin/sh -ec "exec 2>&1; <script>"` with the main
    process's user, environment and directory, and no input. A nonzero exit returns its code
    and the last 16 KiB of its output, followed by dockerd's exit code and the
    end of its log when dockerd has exited, and the main process never starts.
-3. The main process, under the ID `main`.
+4. The main process, under the ID `main`.
 
 A later `Boot` call, also from a restarted server, returns the first call's
 result. The server sends the setup script until a boot that ran it started
@@ -508,6 +706,26 @@ exited processes. An older one stays while its exit was not reported or its
 output not read to its end, but only until 128 more processes have exited,
 and once its output was read only its exit code is kept. The main process's
 record it keeps for good. It reaps every orphan.
+
+`Connect` reaches a process that already runs in the VM without starting
+another one: the helper itself connects to the Unix socket the call names
+and keeps the connection under the caller's ID as it keeps a process with
+pipes. `Read` returns what the socket sends as stdout, kept under offsets
+and lossless, so a restarted server or a client reconnected after a save
+reads on from where it was; `Write` sends to the socket; `CloseStdin`
+closes the connection's write side; `Status` reports exit code 0 once the
+socket's peer closed the connection. A socket nobody listens on fails with
+`NOT_FOUND`. The server reaches an agent's or a terminal's keeper
+([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)) this
+way, and asks the supervisor of a command it started (`aether-internal
+dev-exec run`) to start, report on or stop that command, on the
+supervisor's control socket. Before `Connect`, each of those ran a
+process of the 65 MB server binary through `Spawn`, twice for a keeper
+attachment, and a wake that waited over 10 seconds for one in a guest
+short of CPU restarted the agent. A VM keeps the helper it booted with:
+one from before `Connect` answers `UNIMPLEMENTED`, and the server runs
+those processes as before. A supervisor that ended left its exit record
+in a file, which a control process still reads.
 
 PID 1 passes `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`,
 `SIGALRM` and `SIGWINCH` on to the main process, as `docker-init` does. When
@@ -690,6 +908,21 @@ its saved state holds its page cache too.
 
 ## Save and restore
 
+An idle session's VM is first only paused, with Cloud Hypervisor's
+`vm.pause`, and resumed with `vm.resume`
+([failure-handling.md](failure-handling.md#sessions-in-vms)). The monitor
+process keeps running, so the guest's memory, the helper's connection and
+every stream through it stay as they are, and nothing below applies until
+the VM is saved. `vm.pause` is used instead of the unit's cgroup freezer,
+which the memory brake uses, because it tells the guest kernel that it was
+stopped: on a test host the guest logged RCU stall warnings after 3 of 5
+cgroup freezes of 2 minutes or more and after none of 4 pauses. The guest's
+clock source keeps counting while it is paused, so its clocks are right
+after the resume; the server sets the wall clock once more all the same. A
+paused VM that the server saves because the host is short of memory is
+saved as it stands, without the `Sync` steps below, so its saved state
+holds its page cache too.
+
 A save is Cloud Hypervisor's `vm.snapshot` of the paused VM: its
 configuration, its device state and `memory-ranges`, a file of the guest's
 memory. A restore starts Cloud Hypervisor with `--restore
@@ -802,9 +1035,10 @@ paused and can take no more memory, with `systemctl set-property --runtime
 (`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`). It does not write
 the unit's `memory.max` itself: systemd writes `MemoryMax` back from its
 own record whenever it applies the unit's settings again. `systemctl
-daemon-reload` does that, and so does the start of a unit with a CPU
-setting beside a VM that has no CPU limit, when no other unit in the slice
-has one. With the limit lifted in systemd's record, both leave it lifted
+daemon-reload` does that, and so does a `systemctl set-property` of any
+other setting of the unit, as the one that ends a starting session's CPU
+weight ([environments.md](environments.md#sessions-in-virtual-machines)).
+With the limit lifted in systemd's record, both leave it lifted
 (`TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`).
 
 A saved VM's unit ends, and the lifted limit ends with it: systemd keeps
@@ -842,6 +1076,19 @@ paused it then checks, as the punch does, that Cloud Hypervisor maps all of
 `snapshot/memory-ranges` privately. Cloud Hypervisor copies the memory
 instead when it cannot map it; such a wake is stopped and fails with the
 tail of `monitor.log`, and the saved state stays for the next one.
+
+A woken guest's memory is not shared memory, so the host's huge page
+setting for shared memory does not reach it, and the server changes nothing
+for it. Cloud Hypervisor asks for huge pages on the mapped file as well; the
+kernel then reads the file in 2 MiB pieces where it is not in the page
+cache, and a page the guest writes is always a private 4 KiB copy. Cloud
+Hypervisor v55.0 maps a saved file only as plain private memory: with
+`hugepages=on` or `shared=on` it copies the file instead, which a wake
+refuses. Copying a saved guest into huge pages was tried with an earlier
+release and dropped: every saved range then takes whole 2 MiB pages, and a
+guest that had filled and freed memory for 7 minutes held 1580 MiB of the
+host instead of the 1012 MiB it had saved, and its next save wrote 1500 MiB
+instead of 990 MiB.
 
 The load gets 60 seconds, whatever the VM's size. The resume and the
 answer of the guest's helper then get 90 seconds.

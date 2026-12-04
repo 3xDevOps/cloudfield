@@ -18,12 +18,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const exportUsage = "cloudfield export [--out <file>] [--only <sections>] [--dry-run]"
+const exportUsage = "cloudfield export [--out <file>] [--only <sections>] [--agent-files] [--agent-memory] [--dry-run]"
 
 func init() {
 	register(command{
 		name:    "export",
-		short:   "a portable file of your preferences and notes; not a full copy of your data",
+		short:   "a portable file of your preferences, notes and, on request, agent files; not a full copy of your data",
 		usage:   exportUsage,
 		example: "cloudfield export --only notes --out notes.json",
 		guides:  map[string]string{"export": "docs/privacy.md#portable-export"},
@@ -36,6 +36,8 @@ func runExport(args []string) error {
 	fs := newFlagSet("export")
 	out := fs.String("out", "", "the file to write, never replaced; default cloudfield-export-<YYYY-MM-DD>.json in the current directory")
 	only := fs.String("only", "", "the sections to include, comma-separated: "+strings.Join(portable.Sections, ", ")+"; default all")
+	agentFiles := fs.Bool("agent-files", false, "add your agents' instruction files, commands, subagents and skills, from a fixed allow list")
+	agentMemory := fs.Bool("agent-memory", false, "add your agents' own memory files, which can quote repositories and teammates")
 	dryRun := fs.Bool("dry-run", false, "print what the file would hold and write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -44,31 +46,45 @@ func runExport(args []string) error {
 		return errors.New("usage: " + exportUsage)
 	}
 	path := cmp.Or(*out, "cloudfield-export-"+time.Now().Format(time.DateOnly)+".json")
+	sections, err := onlySections(fs, *only)
+	if err != nil {
+		return err
+	}
+	p := protocol.MemberExportParams{Only: sections, AgentFiles: *agentFiles, AgentMemory: *agentMemory, DryRun: *dryRun}
+	return withControl(func(c *protocol.Client) error {
+		return export(c, os.Stdout, path, p)
+	})
+}
+
+// onlySections is the sections --only names, none when it was not given.
+func onlySections(fs *flag.FlagSet, only string) ([]string, error) {
 	var sections []string
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "only" {
-			for _, s := range strings.Split(*only, ",") {
+			for _, s := range strings.Split(only, ",") {
 				sections = append(sections, strings.TrimSpace(s))
 			}
 		}
 	})
 	if slices.Contains(sections, "") {
-		return errors.New("--only names no section; give " + strings.Join(portable.Sections, ", ") + ", or leave it out for all")
+		return nil, errors.New("--only names no section; give " + strings.Join(portable.Sections, ", ") + ", or leave it out for all")
 	}
-	return withControl(func(c *protocol.Client) error {
-		return export(c, os.Stdout, path, sections, *dryRun)
-	})
+	return sections, nil
 }
 
 // export asks the server for the caller's file and writes it to path,
 // refusing to replace anything there.
-func export(c *protocol.Client, w io.Writer, path string, sections []string, dryRun bool) error {
+func export(c *protocol.Client, w io.Writer, path string, p protocol.MemberExportParams) error {
+	dryRun := p.DryRun
 	if _, err := os.Lstat(path); err == nil && !dryRun {
 		return fmt.Errorf("%s already exists; name another file with --out", path)
 	}
 	var res protocol.MemberExportResult
-	if err := c.Call(protocol.MethodMemberExport, protocol.MemberExportParams{Only: sections, DryRun: dryRun}, &res); err != nil {
+	if err := c.Call(protocol.MethodMemberExport, p, &res); err != nil {
 		return err
+	}
+	if (p.AgentFiles || p.AgentMemory) && !slices.Contains(res.Sections, portable.SectionFiles) {
+		return errors.New("the server sent no agent files; the server is older than this CLI, and an admin updates it with cloudfield server update; nothing was written")
 	}
 	line := func(label, value string) { _, _ = fmt.Fprintf(w, "%-21s%s\n", label, value) }
 	if slices.Contains(res.Sections, portable.SectionPreferences) {
@@ -81,9 +97,29 @@ func export(c *protocol.Client, w io.Writer, path string, sections []string, dry
 		}
 		line("notes", fmt.Sprintf("%d%s (typed by you)", res.Notes, where))
 	}
+	for _, f := range res.Files {
+		label := "agent file"
+		if f.Memory {
+			label = "agent memory"
+		}
+		line(label, fmt.Sprintf("%s (%d bytes)", visible(f.Label), f.Size))
+	}
+	var notAsked, flags []string
+	if !p.AgentFiles {
+		notAsked, flags = append(notAsked, "agent files"), append(flags, "--agent-files")
+	}
+	if !p.AgentMemory {
+		notAsked, flags = append(notAsked, "agent memory"), append(flags, "--agent-memory")
+	}
+	if len(notAsked) > 0 {
+		line("left out", strings.Join(notAsked, ", ")+" (add "+strings.Join(flags, ", ")+")")
+	}
+	if p.AgentMemory {
+		_, _ = fmt.Fprintln(w, "Agent memory can quote repositories and teammates; read the file before you hand it to anyone.")
+	}
 	secrets := 0
 	for _, l := range res.LeftOut {
-		line("left out", l.Item+": "+l.Reason)
+		line("left out", visible(l.Item+": "+l.Reason))
 		if l.Secret() {
 			secrets++
 		}

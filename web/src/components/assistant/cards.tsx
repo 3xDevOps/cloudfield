@@ -153,7 +153,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     <RequestCard
       aria-label={pending ? `Approve this action? ${confirmation.summary}` : `Approved, running: ${confirmation.summary}`}
       avatar={<IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile>}
-      title={launch || confirmation.task ? launchTitle(confirmation.summary) : confirmation.summary}
+      title={launch || confirmation.task ? launchTitle(confirmation) : confirmation.summary}
       source={<><Code>{confirmation.method}</Code>{origin && <span className="text-ui-xs text-muted">{origin}</span>}</>}
       meta={pending ? <>expires <RelativeTime at={confirmation.expires_at} /></> : undefined}
       timeBar={pending && remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}

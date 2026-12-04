@@ -160,6 +160,14 @@ go test ./internal/scheduler -run '^TestAFullDiskRecoversWithNobodyActing$' -v
 against real Docker and real git, in the packages that have them. It fails
 when Docker is unreachable; it does not skip.
 
+Do not run the Docker suites (`make test-integration`, `make test-e2e`) on a
+Docker daemon that a Cloudfield server with sessions uses.
+`internal/egress`'s integration test binds port 3128 on the `aether-egress`
+gateway, where that server's sessions with
+[egress control](environments.md#egress-control) send their traffic, and the
+test servers share the daemon's image tags with it
+([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
+
 | Variable | Effect |
 | --- | --- |
 | `INTEGRATION_PKGS` | Packages to run (default: every package with integration tests) |
@@ -354,11 +362,13 @@ from a published release:
   100 lines and no turn end, the agent goes on. It fails if the container
   ID or start time changes, the session is seen `interrupted` or `failed`
   after the update, its log holds a notice, or the turn does not hold
-  lines 1 to 200 in order and then exactly one `end_turn`. The release's
+  lines 1 to 200 in order and then exactly one `end_turn`. Then it closes
+  the session as merged and fails unless its branch tip is committed by
+  `Cloudfield <cloudfield@localhost>`. The release's
   own update path, the systemd stop and the staged trial and commit, is
   not exercised. It skips unless `AETHER_UPGRADE_FROM` names the older
   binary, which must be downloaded first (command below). Run so far only
-  from `v0.9.0-nightly.21`, here on plain Docker with `runc`; the
+  from `v0.9.0-nightly.21` and `v0.10.0`, here on plain Docker with `runc`; the
   session-VM runtime and Sysbox are not covered.
 
 Every test here starts `aether-server` with `--config` naming an empty file,
@@ -1243,9 +1253,9 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
-- In CI each shard uploads `playwright-report-<shard>` and
-  `playwright-results-<shard>` for seven days, on success and failure:
-  `gh run download <session-id> -n playwright-report-1`.
+- In CI each shard uploads one artifact, `playwright-<shard>`, for seven
+  days, on success and failure. It holds `playwright-report/` and
+  `test-results/`: `gh run download <session-id> -n playwright-1`.
 
 In CI (`CI` set) a failed test is retried once, on a new server and new
 gateways like any other test; locally nothing is retried. A test that failed
@@ -1405,9 +1415,11 @@ go test ./internal/runrepo
 
 ## Android
 
-`make android` runs the app's JUnit tests, then builds the APK and the app
-bundle, all in pinned containers; `make android-debug` builds a debug APK
-without the tests. Building, signing and installing are in
+`make android` runs the app's JUnit tests, then builds both APKs
+(`ai.cloudfield.android` and `io.aether.android`) and the app bundle, all in
+pinned containers, and checks each APK's package id with `aapt2`;
+`make android-debug` builds an `io.aether.android` debug APK without the
+tests. Building, signing and installing are in
 [Android shell](../CONTRIBUTING.md#android-shell).
 `scripts/android-version-code-test.sh` and
 `scripts/android-verify-signature-test.sh`, both in `make test-scripts`,
@@ -1461,10 +1473,13 @@ runs every package that has them:
 | --- | --- | --- |
 | `internal/vmimage` | `TestKVMStandardImageRunsDocker` | The standard image from store disks, with Docker inside ([The guest kernel](#the-guest-kernel)) |
 | `internal/guest/helper` | `TestKVMHelper` | The helper as PID 1, driven through its client ([The VM helper](#the-vm-helper)) |
+| `internal/guest/helper` | `TestKVMCheckHomeBinds` | No VM: binds a home and a login file as the helper does, then the check before `Boot` refuses a login never mounted, one covered at its target and one under a directory mounted over it |
 | `internal/guest/helper` | `TestKVMStartExecsAProgramFromASlowHome` | No VM: the helper starts a program from a home the file service serves through a connection 100 ms slow, mounted with FUSE |
 | `internal/guest/home` | `TestKVMRepeatedCallsRunAtMostOnce` | No VM: through a FUSE mount, an exclusive create, an append and a rename, each cut after it ran by a restart of the file service, fail with EIO and run once; an append the service never read runs once |
+| `internal/guest/home` | `TestKVMSignalDuringACallDoesNotFailIt` | No VM: through a FUSE mount, a bind mount of a home file and a rename, each sent a signal after the file service ran it, succeed |
+| `internal/hosthome` | `TestKVMHomeUnitServesItsShare` | No VM: two home units of VMs on another machine, started under systemd with their confinement, each run as a user of its own, serve a share on their sockets, create files as the session's user, and are gone after a stop |
 | `internal/guest/home` | `TestKVMReaderOpensAFileReplacedInTheSameMount` | No VM: a file a shell replaces by rename in a loop, read in a loop through the same FUSE mount, never answers ENOENT or part of a file |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log |
 | `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
 | `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, and the agent starts a process during a fork bomb and answers after a memory bomb |
 
@@ -1491,7 +1506,13 @@ test directory for the run. A host whose own filesystem is ext4 needs
 nothing else. `make test-kvm` fails, naming what is missing,
 rather than skip. It runs only the tests named `TestKVM...`: the
 unit tests already run in `make test`, and the helper's reap every child of
-the test binary, the VM monitor's too. Build the kernel first:
+the test binary, the VM monitor's too. The `internal/runtime/vm` tests write
+the host's huge page settings as a server does
+([install.md](install.md#hosts-for-vm-sessions)) and leave them so until a
+reboot: `shmem_enabled` at `advise` and `khugepaged/max_ptes_none` at 0.
+Where `shmem_enabled` reads `deny` they write neither, and
+`TestKVMGuestMemoryUsesHugePages` and
+`TestKVMReturnedGuestMemoryStaysWithTheHost` skip. Build the kernel first:
 
 ```sh
 make kernel
@@ -1706,8 +1727,9 @@ cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
-merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
-`release-build`) first run `.github/actions/apt-mirrors`. It asks
+merge queue job that installs Ubuntu packages on a hosted runner
+(`release-build`) first runs `.github/actions/apt-mirrors`; `dashboard-e2e`
+instead tries Playwright's install up to three times. The action asks
 `archive.ubuntu.com`, `azure.archive.ubuntu.com` and
 `mirrors.edge.kernel.org` for the release's `InRelease` file, 5 s each, and
 writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
@@ -1720,9 +1742,9 @@ timeout and orders the same three mirrors by asking each for `InRelease` with
 http, where a silent one costs 10 s a file. The test fails after 3 minutes
 with the build's output instead of running into `go test`'s limit.
 
-Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
-`ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
-for the Windows ones. Outside contributors' runs wait for a maintainer's approval
+A job that does not go through `azure-job.yml` (below) runs on a
+GitHub-hosted runner: `ubuntu-latest` and `ubuntu-24.04-arm` for the Linux
+jobs, `windows-latest` and `windows-11-arm` for the Windows ones. Outside contributors' runs wait for a maintainer's approval
 (`gh api repos/3xDevOps/cloudfield/actions/permissions/fork-pr-contributor-approval`
 reports `all_external_contributors`; organization members and repository
 collaborators are not asked). A fork can edit the workflows, so read its
@@ -1730,11 +1752,13 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
-The four `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
-toolchains preinstalled on the runner (`.github/actions/free-disk`). The
-deletion runs as the systemd unit `free-disk` while the job restores its
-caches and builds its images. The step before the job's first test step waits
-for it, prints `df -h /` and fails the job if `rm` failed.
+On a hosted runner the four `integration` jobs, `arm64` and `dashboard-e2e`
+delete about 22 GB of toolchains preinstalled on the runner
+(`.github/actions/free-disk`); an Azure runner has the room. The deletion
+runs as the systemd unit `free-disk` while the job restores its caches, and
+in `arm64` while it builds its images too. A later step waits for it, before
+the job's commands in a job that goes through `azure-job.yml`, prints
+`df -h /` and fails the job if `rm` failed.
 
 | Job | Sessions | Locally |
 | --- | --- | --- |
@@ -1763,13 +1787,15 @@ runners by editing a workflow. Its `size` input picks an Azure runner with
 4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
 cache lane to restore (`native` unless said), and `docker-cache` lets the
 job's commands read, and on `main` write, the Actions cache for image builds.
+`gh-token` gives the commands the job's read-only token as `GH_TOKEN`, and
+`artifact-name` with `artifact-path` uploads one artifact after them, on a
+pass or a failure.
 A job that passes `group` stays on a hosted runner while the repository
 variable `AZURE_HOSTED_GROUPS` lists that group. The `unit-tests` jobs pass
 `unit`: they are no faster on Azure.
-`script-tests`, `unit-tests`, `store-tests`,
-`integration (scheduler, other packages)` and
-`integration (server-restart, server-flows)` run through it, so their checks
-are named `<job> / run`.
+`script-tests`, `unit-tests`, `store-tests`, `dashboard`, the four
+`integration` jobs and `dashboard-e2e` run through it, so their checks are
+named `<job> / run`.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,

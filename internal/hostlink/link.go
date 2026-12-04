@@ -30,6 +30,29 @@ const (
 	refusedRetry = 5 * time.Minute
 )
 
+// Guard keeps a host's VMs from running while the link is down. Up runs
+// once a link is set up, Answered after each answered heartbeat, Down when
+// the link ends; an error from Up or Answered ends the link. Unconfirmed
+// goes into each report as fence_unconfirmed. Link numbers the link that
+// is up, 0 when none is; each of the primary's calls carries it (CallLink).
+type Guard interface {
+	Up() error
+	Answered() error
+	Down()
+	Unconfirmed() string
+	Link() uint64
+}
+
+type callLinkKey struct{}
+
+// CallLink is the Guard's number of the link a call of the primary came
+// on, 0 when the host has no Guard, so a call sent on an old link is not
+// taken on a new one.
+func CallLink(ctx context.Context) uint64 {
+	n, _ := ctx.Value(callLinkKey{}).(uint64)
+	return n
+}
+
 // linker owns the link of one host: it alone dials, and dials again, both
 // of its connections.
 type linker struct {
@@ -56,6 +79,8 @@ type ServeOptions struct {
 	Calls hostpb.HostServer
 	// Tunnel is this host's end of the tunnel. Nil refuses guest streams.
 	Tunnel Tunnel
+	// Guard, when not nil, is told of each link and each answer.
+	Guard Guard
 }
 
 // Tunnel is the host's end of the tunnel streams.
@@ -208,6 +233,12 @@ func (l *linker) session(ctx context.Context) error {
 	if _, err := openChannel(bulk, hostproto.ChannelBulk); err != nil {
 		return err
 	}
+	if l.opts.Guard != nil {
+		if err := l.opts.Guard.Up(); err != nil {
+			return err
+		}
+		defer l.opts.Guard.Down()
+	}
 	l.mu.Lock()
 	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
@@ -220,7 +251,11 @@ func (l *linker) session(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		go l.serveCalls(ctx, control, ch, lost)
+		var link uint64
+		if l.opts.Guard != nil {
+			link = l.opts.Guard.Link()
+		}
+		go l.serveCalls(ctx, control, ch, link, lost)
 		return nil
 	}
 	down := l.opts.Calls == nil
@@ -310,6 +345,11 @@ func (l *linker) session(ctx context.Context) error {
 			if a.ok {
 				rtt, heard = a.rtt, time.Now()
 				silence.Reset(l.grace)
+				if l.opts.Guard != nil {
+					if err := l.opts.Guard.Answered(); err != nil {
+						return err
+					}
+				}
 				if !down && a.mode != domain.HostJoined {
 					if err := openDown(); err != nil {
 						return err
@@ -357,11 +397,14 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 }
 
 // serveCalls serves the primary's calls on ch, the down channel of
-// control, until either closes. Its end is the link's: the primary closes
-// the channel only with the connection.
-func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, lost chan<- error) {
+// control, until either closes, each carrying link. Its end is the link's:
+// the primary closes the channel only with the connection. The caller reads
+// link while the link is up: read here, a Guard.Down could come first.
+func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, link uint64, lost chan<- error) {
 	conn := chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())
-	g := grpc.NewServer()
+	g := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		return handler(context.WithValue(ctx, callLinkKey{}, link), req)
+	}))
 	hostpb.RegisterHostServer(g, l.opts.Calls)
 	go func() { _ = g.Serve(chanconn.Listen(conn)) }()
 	select {
@@ -377,7 +420,11 @@ func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Cha
 func (l *linker) sendReport(ctx context.Context, pc hostpb.PrimaryClient) error {
 	ctx, cancel := context.WithTimeout(ctx, l.grace/3)
 	defer cancel()
-	_, err := pc.Report(ctx, measure(l.dataDir, l.minFreeDisk))
+	m := measure(l.dataDir, l.minFreeDisk)
+	if l.opts.Guard != nil {
+		m.FenceUnconfirmed = l.opts.Guard.Unconfirmed()
+	}
+	_, err := pc.Report(ctx, m)
 	var r *Refused
 	if errors.As(callError(err), &r) {
 		return r

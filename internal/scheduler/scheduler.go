@@ -128,10 +128,12 @@ type Config struct {
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
-	// the same for any Standard or Enhanced session VM, which a sleep saves
-	// with every process.
+	// the same for any Standard or Enhanced session VM, which a sleep keeps
+	// with every process: halted in memory for VMUnloadAfter, then saved to
+	// disk. Zero saves it as it falls asleep.
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
+	VMUnloadAfter time.Duration
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -144,6 +146,10 @@ type Config struct {
 	// MinFreeBytes overrides the filesystem reserve; zero is automatic and
 	// negative disables disk admission only. Existing work is never evicted.
 	MinFreeBytes int64
+	// Ledger books what the server writes to the data filesystem, and is
+	// the one the VM image store books in. Nil makes one over DataDir that
+	// keeps no room for saving VM memory.
+	Ledger *disk.Ledger
 	// Managed run and member-environment ceilings; zero selects automatic
 	// up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -167,13 +173,15 @@ type Config struct {
 	// installed in the member home.
 	HarnessUpdateDisabled bool
 	// Test-only overrides: turnTail of defaultTurnTail,
-	// harnessUpdateContext of context.WithTimeout for a harness update, and
-	// hostMemory of the memory guard's /proc/meminfo read.
+	// harnessUpdateContext of context.WithTimeout for a harness update,
+	// hostMemory of the memory guard's /proc/meminfo read, and wakeWaited,
+	// called when Wake's wait for a wake under way ends.
 	sleepAnyAgent        bool
 	turnTail             time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
+	wakeWaited           func(domain.RunID)
 }
 
 const (
@@ -248,10 +256,11 @@ type Scheduler struct {
 	reclaimSpent reclaimPass
 	// reclaimSweptAt is when reclaim last swept caches, images and scratch
 	// above the low watermark. Guarded by reclaimMu.
-	reclaimSweptAt       time.Time
-	idleCloseMu          sync.Mutex
-	pressureSkipLog      sync.Once
-	capacityReservations uint64
+	reclaimSweptAt time.Time
+	// imageRecordMu serializes reads and writes of imageRecordFile.
+	imageRecordMu   sync.Mutex
+	idleCloseMu     sync.Mutex
+	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
 	// startsClosed refuses every admission once a server update is
@@ -682,8 +691,9 @@ type supervised struct {
 	relaunching int
 	// waitYielded is set when the wait for the container's exit returned
 	// because a move held the claim: nothing waits on the container until
-	// the move finalizes it or restarts supervision.
-	waitYielded bool
+	// the move finalizes it or restarts supervision. exitYielded stays set
+	// for the container's life: nobody can answer the run any more.
+	waitYielded, exitYielded bool
 	// asleepSince is when the sleep that stopped the container set sleeping,
 	// from which a delivery waits for a wake; zero while awake. sleeping is
 	// set while the sleep is stopping the container, until sleepDone
@@ -691,6 +701,8 @@ type supervised struct {
 	// another one ignores the exit it sees. waking is closed when the wake
 	// in flight settles, wakeErr is the last wake's failure and
 	// wakeErrSince when the wakes that failed without a break began.
+	// wakeTries counts the wakes this server process began since the
+	// sleep or the last wake that succeeded.
 	asleepSince  time.Time
 	sleeping     bool
 	sleepDone    chan struct{}
@@ -698,6 +710,7 @@ type supervised struct {
 	waking       chan struct{}
 	wakeErr      error
 	wakeErrSince time.Time
+	wakeTries    int
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
@@ -706,15 +719,24 @@ type supervised struct {
 	wakeWaits  bool
 	// asleepSaved is set while a sleeping VM holds its saved memory, which
 	// a wake restores with every process. asleepRunning is set while a
-	// sleeping VM recovery did not save still runs, so a wake only resumes
-	// it. saveFailedAt is the last failed save, which the sleep sweep waits
-	// a full sleep delay after.
+	// sleeping VM is not saved and still holds its memory, halted or as
+	// recovery left it, so a wake only resumes it. asleepHeld is set while
+	// this server is still attached to the agent of a VM it halted, so a
+	// wake reattaches nothing. asleepHalted, read only with asleepRunning,
+	// is set while that VM's CPUs are known to be stopped, so the memory
+	// brake leaves it thawed. saveFailedAt is the last failed save, which the sleep sweep waits
+	// a full sleep delay after. saveRefusedAt is the last save bookSave did
+	// not let start, which the sleep sweep waits saveRefusedRetry after and
+	// the memory guard does not wait for.
 	// memorySaving counts the saves running that sleeping does not mark: one
 	// the memory guard or an admission started, also once heldSave stopped
 	// waiting for it, and the save again after a failed wake.
 	asleepSaved   bool
 	asleepRunning bool
+	asleepHeld    bool
+	asleepHalted  bool
 	saveFailedAt  time.Time
+	saveRefusedAt time.Time
 	memorySaving  int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the
@@ -927,6 +949,9 @@ func New(cfg Config) (*Scheduler, error) {
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
 	}
+	if s.cfg.Ledger == nil {
+		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
+	}
 	s.acp = newACPDriver(s)
 	s.appServer = newAppServerDriver(s)
 	// vm-single held launch records that servers before omp's broker and
@@ -995,6 +1020,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
+	// Only now is every container that may mount a login known.
+	if err := s.ReconcileLogins(ctx, ""); err != nil {
+		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)
+	}
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)

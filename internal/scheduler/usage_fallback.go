@@ -203,6 +203,14 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) bool {
 	held := entry.moving
 	if held {
 		entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
+		// A reader that read the run during the claim held its needs back,
+		// and cleared them. A container that exited meanwhile stays held.
+		if !entry.exitYielded {
+			entry.inputPublishPending = true
+			if err := s.publishPendingInputLocked(context.Background(), entry); err != nil {
+				slog.Warn("scheduler: publish the needs a move's claim held", "run", entry.runID, "error", err)
+			}
+		}
 	}
 	cid := entry.containerID
 	s.mu.Unlock()
@@ -411,7 +419,7 @@ func (s *Scheduler) resumeUsageMove(entry *supervised) {
 		}
 		switch {
 		case acp:
-			s.acp.usageLimit(entry, mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(message)}, message)
+			s.acp.usageLimit(entry, s.acp.current(entry.runID), mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(message)}, message)
 		case mode == domain.LaunchTUI:
 			s.continueStandard(entry, message)
 		}
@@ -1018,10 +1026,20 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		entry.accountSwap = nil
 	}
 	entry.finalizing, entry.moving, entry.moveFrom = false, false, ""
-	entry.waitStarted, entry.waitYielded = false, false
+	entry.waitStarted, entry.waitYielded, entry.exitYielded = false, false, false
 	again := entry.usageLimit
 	if werr := s.writeSidecar(entry.sidecar()); werr != nil {
 		slog.Warn("scheduler: persist the account move", "run", run.ID, "error", werr)
+	}
+	// The row may still need a member for a request of the old container.
+	if rerr := s.refreshActivityLocked(ctx, entry); rerr != nil {
+		slog.Warn("scheduler: refresh the moved session's activity", "run", run.ID, "error", rerr)
+	}
+	// A reader that read the run during the claim held its needs back, and
+	// cleared them; an unchanged row writes nothing to have it read again.
+	entry.inputPublishPending = true
+	if perr := s.publishPendingInputLocked(ctx, entry); perr != nil {
+		slog.Warn("scheduler: publish the moved session's needs", "run", run.ID, "error", perr)
 	}
 	killed, cid := entry.killRequested, entry.containerID
 	s.mu.Unlock()
@@ -1067,7 +1085,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		// The follow-up move supersedes the continuation this one owed.
 		s.clearAccountSwap(entry, swap)
 		s.goMove(func() {
-			s.acp.usageLimit(entry, run.Mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(again)}, again)
+			s.acp.usageLimit(entry, s.acp.current(entry.runID), run.Mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(again)}, again)
 		})
 	case run.Mode == domain.LaunchTUI:
 		s.goMove(func() { s.continueStandard(entry, again) })

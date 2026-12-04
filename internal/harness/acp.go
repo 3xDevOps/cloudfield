@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -81,18 +83,52 @@ func (p Profile) HeadlessResumeCommand(session, prompt, model, effort string) []
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI
 // runs cli from PATH instead when it is at least the bundled version and the
-// environment names no CLI.
-func (p Profile) ACPCommand(adapter []string, cli string) []string {
+// environment names no CLI. version is that of cli in ~/.local/bin, the first
+// directory on the session's PATH, as the server read it from the launcher's
+// home. The session takes it for that CLI only when its own ~/.local/bin
+// holds one it can run: a session that borrowed the account owner's Claude
+// Code keeps the owner's versions mounted over those a launcher's later
+// install links to. Otherwise it asks the CLI it finds with --version, which
+// starts the CLI once more.
+func (p Profile) ACPCommand(adapter []string, cli, version string) []string {
 	i := p.ACPInstall
 	if i == nil || i.CLIEnv == "" || cli == "" || adapter[0] != i.Binary {
 		return adapter
 	}
-	script := `if [ -z "${` + i.CLIEnv + `:-}" ] && cli=$(command -v "$1") && timeout 10 "$cli" --version </dev/null 2>/dev/null | awk -v min="$2" '
+	pick := `cli=$(command -v "$1") && timeout 10 "$cli" --version </dev/null 2>/dev/null | awk -v min="$2" '
 NR == 1 { for (f = 1; f < NF && $f !~ /^[0-9]+\./; f++); split($f, have, "."); split(min, want, "."); ok = 1
 	for (n = 1; n <= 3; n++) { if (have[n] + 0 > want[n] + 0) break; if (have[n] + 0 < want[n] + 0) { ok = 0; break } }
 	if (n > 3 && $f ~ /-/) ok = 0 }
-END { exit !ok }' 2>/dev/null; then export ` + i.CLIEnv + `="$cli"; fi; shift 2; exec "$@"`
+END { exit !ok }' 2>/dev/null`
+	if have, ok := versionNumbers(version); ok {
+		want, _ := versionNumbers(i.CLIVersion)
+		// A prerelease of the bundled version, such as 0.172.0-alpha.2, is older.
+		if c := slices.Compare(have, want); c < 0 || c == 0 && strings.Contains(version, "-") {
+			return adapter
+		}
+		pick = `{ cli="$HOME/.local/bin/$1"; [ -x "$cli" ] || { ` + pick + `; }; }`
+	}
+	script := `if [ -z "${` + i.CLIEnv + `:-}" ] && ` + pick + `; then export ` + i.CLIEnv + `="$cli"; fi; shift 2; exec "$@"`
 	return append([]string{"/bin/sh", "-c", script, "sh", cli, i.CLIVersion}, adapter...)
+}
+
+// versionNumbers is the three numbers a version such as 2.1.335 or
+// 0.168.0-alpha.1 starts with, false for any other text.
+func versionNumbers(version string) ([]int, bool) {
+	core, _, _ := strings.Cut(version, "-")
+	fields := strings.Split(core, ".")
+	if len(fields) != 3 {
+		return nil, false
+	}
+	numbers := make([]int, len(fields))
+	for i, field := range fields {
+		n, err := strconv.Atoi(field)
+		if err != nil || n < 0 {
+			return nil, false
+		}
+		numbers[i] = n
+	}
+	return numbers, true
 }
 
 // InstallCommand is the shell command that installs the agent into the member home.

@@ -43,7 +43,7 @@ func TestQemuImgNamesFormatsAndNeverOpensAHeadersBackingFile(t *testing.T) {
 	if err != nil || root.Format != FormatQcow2 {
 		t.Fatalf("root disk %+v, %v", root, err)
 	}
-	if err = s.NewCheckoutDisk(ctx, "k", 64<<20, func(context.Context, string) error { return nil }, filepath.Join(dir, "checkout.qcow2")); err != nil {
+	if err = s.NewCheckoutDisk(ctx, "k", 64<<20, noNeed, func(context.Context, string) error { return nil }, filepath.Join(dir, "checkout.qcow2")); err != nil {
 		t.Fatal(err)
 	}
 	if out, ioErr := exec.Command("qemu-io", "-f", "qcow2", "-c", "write -P 0xab 0 512", root.Path).CombinedOutput(); ioErr != nil {

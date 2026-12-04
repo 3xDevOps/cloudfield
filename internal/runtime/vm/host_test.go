@@ -42,8 +42,9 @@ func (u stopsOnlyEnded) Stop(ctx context.Context, name string) error {
 }
 
 // killedByKernel stands in for the kernel: once something writes 1 to the
-// unit's cgroup.kill, the unit's processes are gone.
-func killedByKernel(t *testing.T, u *fakeUnits, key string) {
+// cgroup.kill of run-a's unit, its processes are gone.
+func killedByKernel(t *testing.T, u *fakeUnits) {
+	const key = "run-a"
 	t.Helper()
 	kill := filepath.Join(u.cgroup(unitName(key)), "cgroup.kill")
 	if err := os.WriteFile(kill, nil, 0o644); err != nil {
@@ -103,7 +104,7 @@ func TestHostEndKillsTheUnitInAFrozenGroupWithoutStoppingIt(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	freezeGroup(t, h.units, "1")
 	h.engine.units = stopsRefused{h.units, t}
-	killedByKernel(t, h.units, "run-a")
+	killedByKernel(t, h.units)
 	if err := host.End(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +121,50 @@ func TestHostEndKillsTheUnitInAFrozenGroupWithoutStoppingIt(t *testing.T) {
 	}
 	if err := host.End(t.Context(), "run-none"); err != nil {
 		t.Errorf("end of no VM = %v", err)
+	}
+}
+
+func TestHostEndKillsAVMWhoseLockAStuckCallHolds(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	killedByKernel(t, h.units)
+	unlock := h.engine.lock("run-a")
+	ended := make(chan error, 1)
+	go func() { ended <- host.End(context.Background(), "run-a") }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if up, err := h.engine.running(t.Context(), "run-a"); err == nil && !up {
+			break
+		}
+		if time.Now().After(deadline) {
+			unlock()
+			t.Fatal("the VM still runs while a call holds its lock")
+		}
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("end returned before the call let go of the VM: %v", err)
+	default:
+	}
+	// The call that holds the lock starts the unit again before it lets go,
+	// once the first kill has seen the unit go.
+	time.Sleep(20 * powerOffPoll)
+	last := h.units.last()
+	if err := h.units.Start(t.Context(), last.name, last.argv, last.properties); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	killedByKernel(t, h.units)
+	unlock()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	vm, err := host.State(t.Context(), "run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.UnitActive || !vm.Exited || vm.ExitCode != killedExitCode {
+		t.Errorf("state after end = %+v", vm)
 	}
 }
 
@@ -174,6 +219,21 @@ func TestHostStateReadsAPausedVM(t *testing.T) {
 	}
 	if vm, err := host.State(t.Context(), "run-a"); err != nil || vm.Paused {
 		t.Errorf("state after resume = %+v, %v", vm, err)
+	}
+}
+
+func TestHostMemoryIsTheUnitsAsTheSaveTimesIt(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.createStarted("run-a", sessionSpec("run-a"))
+	// The monitor is gone: the memory comes from the record alone.
+	h.units.vmm("run-a").close()
+	got, err := host.MemoryMiB("run-a")
+	if err != nil || got != unitMemoryMiB(mustLoad(t, h.engine, "run-a")) || got <= 0 {
+		t.Errorf("memory = %d, %v", got, err)
+	}
+	if _, err = host.MemoryMiB("run-none"); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("memory of no VM = %v", err)
 	}
 }
 
@@ -243,7 +303,7 @@ func TestHostDestroyInAFrozenGroupKillsFirst(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	freezeGroup(t, h.units, "1")
 	h.engine.units = stopsOnlyEnded{h.units, t}
-	killedByKernel(t, h.units, "run-a")
+	killedByKernel(t, h.units)
 	if err := host.Destroy(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}

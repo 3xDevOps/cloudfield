@@ -63,6 +63,7 @@ func (h *harness) newEngine(dir string) *engine {
 		return h.guest(filepath.Base(filepath.Dir(vsock))), nil
 	})
 	e.run = func(context.Context, string, ...string) error { return nil }
+	e.hostHasID = func(context.Context, int) (bool, error) { return false, nil }
 	e.cgroupRoot, e.procRoot, e.reportPoll, e.hostCPUs = h.units.cgroups, h.units.proc, time.Millisecond, 4
 	e.listenDNS = func() (*dnsRelay, error) {
 		r, err := listenDNS(netip.MustParseAddr("127.0.0.1"), netip.MustParsePrefix("127.0.0.0/8"), func() []netip.AddrPort { return nil })
@@ -115,6 +116,7 @@ type fakeImages struct {
 	saves      []fakeSave
 	saveErr    error
 	programs   map[string]bool
+	kernelErr  error
 }
 
 type fakeDataDisk struct {
@@ -132,7 +134,11 @@ type fakeSave struct {
 	copied string
 }
 
-func (f *fakeImages) Kernel() (string, error) { return "/k/vmlinux", nil }
+func (f *fakeImages) Kernel() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return "/k/vmlinux", f.kernelErr
+}
 
 func (f *fakeImages) HelperDisk(_ context.Context, _, path string) (vmimage.Disk, error) {
 	return vmimage.Disk{Path: path, Format: "raw"}, os.WriteFile(path, nil, 0o600)
@@ -155,6 +161,8 @@ func (f *fakeImages) LookupBase(ref string) (vmimage.Base, error) {
 	}
 	return vmimage.Base{}, fmt.Errorf("image %s: %w", ref, runtime.ErrNotFound)
 }
+
+func (f *fakeImages) BookSave(vmimage.Disk, vmimage.Base) (func(), error) { return func() {}, nil }
 
 func (f *fakeImages) SaveBase(_ context.Context, disk vmimage.Disk, base vmimage.Base, ref string, labels map[string]string) (vmimage.Base, error) {
 	data, err := os.ReadFile(disk.Path)
@@ -298,14 +306,17 @@ type fakeUnits struct {
 	rebootOnResume bool
 	resumeWrites   string
 	// cgroups is the cgroup root, which holds a memory.current, a
-	// memory.stat, a cgroup.freeze, a memory.max and a cgroup.procs for
-	// each running unit. proc is /proc, with the stat and maps of each
+	// memory.stat, a cgroup.freeze, a memory.max, a cpu.weight and a
+	// cgroup.procs for each running unit. proc is /proc, with the stat and maps of each
 	// unit's Cloud Hypervisor: a booted one maps shared memory, a restored
 	// one the memory file of the state it restored, privately, unless
 	// restoreCopies has it copy the memory as a restore that fell back does.
 	cgroups, proc string
 	restoreCopies bool
-	pids          int
+	// lingers leaves a stopped unit's cgroup, as a process that outlived
+	// the stop would.
+	lingers bool
+	pids    int
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -345,6 +356,15 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 		return err
 	}
 	if err = os.WriteFile(filepath.Join(u.cgroup(name), "memory.max"), nil, 0o644); err != nil {
+		return err
+	}
+	weight := "100"
+	for _, p := range properties {
+		if w, ok := strings.CutPrefix(p, "CPUWeight="); ok {
+			weight = w
+		}
+	}
+	if err = os.WriteFile(filepath.Join(u.cgroup(name), "cpu.weight"), []byte(weight+"\n"), 0o644); err != nil {
 		return err
 	}
 	u.mu.Lock()
@@ -421,11 +441,20 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 		vmm.close()
 	}
 	delete(u.active, name)
+	if u.lingers {
+		return nil
+	}
 	return os.RemoveAll(u.cgroup(name))
 }
 
-// SetProperty writes a MemoryMax to the unit's memory.max, as systemd does.
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
+
+// SetProperty writes a MemoryMax to the unit's memory.max and a CPUWeight
+// to its cpu.weight, as systemd does.
 func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {
+	if weight, ok := strings.CutPrefix(property, "CPUWeight="); ok {
+		return os.WriteFile(filepath.Join(u.cgroup(name), "cpu.weight"), []byte(weight+"\n"), 0o644)
+	}
 	value, ok := strings.CutPrefix(property, "MemoryMax=")
 	if !ok {
 		return fmt.Errorf("fake units: set-property %s", property)
@@ -486,15 +515,16 @@ type fakeVMM struct {
 	restored   bool
 	srv        *http.Server
 	listener   net.Listener
-	// snapshotFails refuses every snapshot. A snapshot sends on
-	// snapshotHold, when set, as it starts, and finishes once it receives
-	// from it.
+	// snapshotFails refuses every snapshot. A snapshot with snapshotHold
+	// set writes a partial memory file, sends on snapshotHold, and finishes
+	// once it receives from it, unless the monitor was stopped meanwhile.
 	snapshotFails  bool
 	snapshotHold   chan struct{}
 	refuseResumes  int
 	rebootOnResume bool
 	resumeWrites   string
 	events         string
+	killed         atomic.Bool
 }
 
 func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
@@ -554,15 +584,19 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 				http.Error(w, "no space left on device", http.StatusInternalServerError)
 				return
 			}
-			if v.snapshotHold != nil {
-				v.snapshotHold <- struct{}{}
-				<-v.snapshotHold
-			}
 			var req struct {
 				Destination string `json:"destination_url"`
 			}
 			_ = json.Unmarshal(body, &req)
 			dir := strings.TrimPrefix(req.Destination, "file://")
+			if v.snapshotHold != nil {
+				_ = os.WriteFile(filepath.Join(dir, memoryFile), []byte("half"), 0o600)
+				v.snapshotHold <- struct{}{}
+				<-v.snapshotHold
+				if v.killed.Load() {
+					return
+				}
+			}
 			ranges := fmt.Sprintf(`{"memory_ranges":{"data":[{"gpa":0,"length":%d}]},"boot_ram":%d}`, fakeRAM, fakeRAM)
 			_ = os.WriteFile(filepath.Join(dir, "state.json"), fmt.Appendf(nil, `{"snapshots":{"memory-manager":{"snapshots":{},"snapshot_data":{"state":%q}}}}`, ranges), 0o600)
 			_ = os.WriteFile(filepath.Join(dir, memoryFile), bytes.Repeat([]byte{0xa5}, fakeRAM), 0o600)
@@ -591,6 +625,7 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 // Close alone leaves the listener to Serve when Serve has not tracked it yet,
 // and Serve's late close would unlink the socket of the unit's next monitor.
 func (v *fakeVMM) close() {
+	v.killed.Store(true)
 	_ = v.srv.Close()
 	_ = v.listener.Close()
 }
@@ -634,6 +669,9 @@ type fakeHelper struct {
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
+	// sockets makes Connect reach the control sockets of running
+	// supervisors, as a helper that has the call does.
+	sockets bool
 	// finals are dev-exec's own exit records, which outlive the helper's.
 	finals map[string]int
 	// freezes records Freeze and Thaw calls in order.
@@ -738,6 +776,52 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 	data, _ := json.Marshal(state)
 	return string(data)
 }
+
+// Connect reaches a running supervisor's control socket once sockets is
+// set; without it the helper predates the call.
+func (g *fakeHelper) Connect(_ context.Context, _, path string) (process, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.sockets {
+		return nil, errors.ErrUnsupported
+	}
+	for id, p := range g.procs {
+		if argv := p.spec.Argv; len(argv) > 4 && argv[1] == devexec.Command && devexec.ControlSocket(argv[3]) == path && !p.exited() {
+			return &fakeControlSocket{g: g, key: argv[3], execID: id}, nil
+		}
+	}
+	return nil, guest.ErrNoSocket
+}
+
+// fakeControlSocket is a connection to a supervisor's control socket: it
+// answers the request written to it as the supervisor does.
+type fakeControlSocket struct {
+	missingProc
+	g           *fakeHelper
+	key, execID string
+}
+
+func (s *fakeControlSocket) Attach(bool) runtime.Attachment {
+	reply, held := io.Pipe()
+	asked, request := io.Pipe()
+	go func() {
+		var r devexec.Request
+		if json.NewDecoder(asked).Decode(&r) != nil {
+			return
+		}
+		s.g.mu.Lock()
+		answer := s.g.control(s.key, s.execID, r.ClaimToken, r.Action)
+		s.g.mu.Unlock()
+		_, _ = io.WriteString(held, answer+"\n")
+		_ = held.Close()
+	}()
+	return &fakeAttachment{stdout: reply, stderr: strings.NewReader(""), stdin: request, closed: func() {
+		_ = held.CloseWithError(io.ErrClosedPipe)
+		_ = asked.CloseWithError(io.ErrClosedPipe)
+	}}
+}
+
+func (s *fakeControlSocket) CloseStdin(context.Context) error { return nil }
 
 func (g *fakeHelper) Process(id string) process {
 	g.mu.Lock()
@@ -987,10 +1071,17 @@ func (missingProc) Wait(context.Context) (int, error) { return 0, guest.ErrNotFo
 
 type fakeAttachment struct {
 	stdout, stderr io.Reader
-	closed         func()
+	// stdin takes the input; nil drops it.
+	stdin  io.WriteCloser
+	closed func()
 }
 
-func (a *fakeAttachment) Stdin() io.WriteCloser                    { return nopWriteCloser{} }
+func (a *fakeAttachment) Stdin() io.WriteCloser {
+	if a.stdin != nil {
+		return a.stdin
+	}
+	return nopWriteCloser{}
+}
 func (a *fakeAttachment) Stdout() io.Reader                        { return a.stdout }
 func (a *fakeAttachment) Stderr() io.Reader                        { return a.stderr }
 func (a *fakeAttachment) Resize(context.Context, uint, uint) error { return nil }

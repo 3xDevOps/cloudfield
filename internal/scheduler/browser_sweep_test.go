@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -181,4 +182,125 @@ func TestStopDevelopmentRunRemovesCompanionWithoutRecordedContainer(t *testing.T
 	if _, err := os.Stat(browserJournalDir(e, "run-lost")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal after stop: %v", err)
 	}
+}
+
+// recordingTestRuntime creates companions without Docker. Like the VM
+// runtime, it runs a session whose container ID starts with "vm-" in a
+// session VM and every other one in Docker.
+type recordingTestRuntime struct {
+	*sweptBrowserRuntime
+	createErr error
+}
+
+func (r *recordingTestRuntime) CreateBrowser(_ context.Context, spec runtime.BrowserSpec) (runtime.ID, error) {
+	if r.createErr != nil {
+		return "", r.createErr
+	}
+	return runtime.ID(spec.Name), nil
+}
+
+func (r *recordingTestRuntime) Resume(_ context.Context, id runtime.ID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	info, ok := r.browsers[id]
+	if !ok {
+		return runtime.ErrNotFound
+	}
+	info.State = "running"
+	r.browsers[id] = info
+	return nil
+}
+
+func (r *recordingTestRuntime) Saves(id runtime.ID) bool {
+	return strings.HasPrefix(string(id), "vm-")
+}
+func (r *recordingTestRuntime) Save(context.Context, runtime.ID) error { return errors.ErrUnsupported }
+func (r *recordingTestRuntime) Restore(context.Context, runtime.ID) error {
+	return errors.ErrUnsupported
+}
+func (r *recordingTestRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
+func (r *recordingTestRuntime) SetCommand(context.Context, runtime.ID, []string) error {
+	return errors.ErrUnsupported
+}
+
+const (
+	recordedStandardImage = "registry.example/aether-standard:v0.2.0"
+	recordedBrowserImage  = "registry.example/aether-browser:v0.2.0"
+)
+
+func newRecordingEnv(t *testing.T) (*testEnv, *recordingTestRuntime) {
+	t.Helper()
+	var rt *recordingTestRuntime
+	e := newTestEnv(t, func(c *Config) {
+		rt = &recordingTestRuntime{sweptBrowserRuntime: &sweptBrowserRuntime{fakeRuntime: c.Runtime.(*fakeRuntime), browsers: make(map[runtime.ID]runtime.BrowserInfo)}}
+		c.Runtime = rt
+		c.StandardImage, c.DefaultStandardImage = recordedStandardImage, recordedStandardImage
+		c.BrowserImage, c.DefaultBrowserImage = recordedBrowserImage, recordedBrowserImage
+	})
+	return e, rt
+}
+
+func createCompanion(t *testing.T, e *testEnv, runContainer runtime.ID) error {
+	t.Helper()
+	browsers, ok := e.sched.browserRuntime().(runtime.BrowserRuntime)
+	if !ok {
+		t.Fatal("the browser manager's runtime creates no companions")
+	}
+	_, err := browsers.CreateBrowser(t.Context(), runtime.BrowserSpec{RunContainer: runContainer, Image: recordedBrowserImage, CreationKey: "browser-test", Name: "browser-test"})
+	return err
+}
+
+func requireNoImageRecord(t *testing.T, e *testEnv) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(e.cfg.StateDir, imageRecordFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("image record = %q, %v; want none", data, err)
+	}
+}
+
+// A Docker session records the tag even on a server whose sessions may run
+// in VMs.
+func TestDockerCompanionCreateRecordsTheBrowserTag(t *testing.T) {
+	e, _ := newRecordingEnv(t)
+	if err := createCompanion(t, e, "fc-docker"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readImageRecord(t, e), recordedBrowserImage+"\n"; got != want {
+		t.Fatalf("record = %q, want %q", got, want)
+	}
+}
+
+func TestFailedCompanionCreateRecordsNothing(t *testing.T) {
+	e, rt := newRecordingEnv(t)
+	rt.createErr = errors.New("runtime: browser control directory must not traverse symlinks")
+	if err := createCompanion(t, e, "fc-docker"); !errors.Is(err, rt.createErr) {
+		t.Fatalf("create = %v, want the runtime's error", err)
+	}
+	requireNoImageRecord(t, e)
+}
+
+func TestCompanionInASessionVMRecordsNothing(t *testing.T) {
+	e, _ := newRecordingEnv(t)
+	if err := createCompanion(t, e, "vm-session"); err != nil {
+		t.Fatal(err)
+	}
+	requireNoImageRecord(t, e)
+}
+
+// A paused companion from an older release keeps its image when it resumes.
+func TestResumedCompanionRecordsNoBrowserTag(t *testing.T) {
+	e, rt := newRecordingEnv(t)
+	e.addCompanion(t, rt.sweptBrowserRuntime, "run-resumed", "fc-resumed", "old-companion", true)
+	rt.mu.Lock()
+	info := rt.browsers["old-companion"]
+	info.State, info.Image = "paused", "registry.example/aether-browser:v0.1.0"
+	rt.browsers["old-companion"] = info
+	rt.mu.Unlock()
+	_ = e.sched.resumeDevelopmentBrowser(t.Context(), "run-resumed", "fc-resumed")
+	rt.mu.Lock()
+	state := rt.browsers["old-companion"].State
+	rt.mu.Unlock()
+	if state != "running" {
+		t.Fatalf("companion state = %s, want it resumed", state)
+	}
+	requireNoImageRecord(t, e)
 }

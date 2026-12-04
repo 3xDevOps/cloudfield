@@ -514,10 +514,43 @@ jobs:
           subject-name: ghcr.io/3xdevops/aether-edge
           subject-digest: ${{ steps.verify.outputs.arm64 }}
           push-to-registry: true
+      # Scanned from the image "Verify and pull both edge image architectures" pulled by its digest.
+      - name: Generate the linux/amd64 SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ghcr.io/3xdevops/aether-edge@${{ steps.verify.outputs.amd64 }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest the linux/amd64 SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-digest: ${{ steps.verify.outputs.amd64 }}
+          sbom-path: ${{ runner.temp }}/aether-edge-linux-amd64.spdx.json
+          push-to-registry: true
+      # Scanned from the image "Verify and pull both edge image architectures" pulled by its digest.
+      - name: Generate the linux/arm64 SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ghcr.io/3xdevops/aether-edge@${{ steps.verify.outputs.arm64 }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/aether-edge-linux-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest the linux/arm64 SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/3xdevops/aether-edge
+          subject-digest: ${{ steps.verify.outputs.arm64 }}
+          sbom-path: ${{ runner.temp }}/aether-edge-linux-arm64.spdx.json
+          push-to-registry: true
       - name: Verify the aether-edge attestations
         env:
           GH_TOKEN: ${{ github.token }}
           DIGESTS: ${{ steps.publish.outputs.digest }} ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
+          PLATFORMS: ${{ steps.verify.outputs.amd64 }} ${{ steps.verify.outputs.arm64 }}
         # The attestation API can answer a moment after the upload.
         run: |
           for digest in $DIGESTS; do
@@ -525,6 +558,17 @@ jobs:
               gh attestation verify "oci://ghcr.io/3xdevops/aether-edge@$digest" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
                 --source-ref "$GITHUB_REF" --deny-self-hosted-runners && continue 2
+              [ "$attempt" = 5 ] || sleep 5
+            done
+            exit 1
+          done
+          # Each architecture's SBOM, by its own predicate type.
+          for digest in $PLATFORMS; do
+            for attempt in 1 2 3 4 5; do
+              gh attestation verify "oci://ghcr.io/3xdevops/aether-edge@$digest" --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
+                --source-ref "$GITHUB_REF" --deny-self-hosted-runners \
+                --predicate-type https://spdx.dev/Document/v2.3 && continue 2
               [ "$attempt" = 5 ] || sleep 5
             done
             exit 1
@@ -779,6 +823,7 @@ jobs:
         run: |
           make android VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX"
           test -s dist/aether-android.apk
+          test -s dist/cloudfield-android.apk
           test -s dist/aether-android.aab
       - name: Remove the signing keystore
         if: always()
@@ -788,6 +833,7 @@ jobs:
           name: binaries-android
           path: |
             dist/aether-android.apk
+            dist/cloudfield-android.apk
             dist/aether-android.aab
           if-no-files-found: error
           overwrite: true
@@ -1082,7 +1128,7 @@ jobs:
         with:
           name: release-values
           path: ${{ runner.temp }}/values
-      - name: Require all fifteen release assets, built from the commit
+      - name: Require all sixteen release assets, built from the commit
         working-directory: ${{ runner.temp }}/dist
         run: |
           go_binaries=(
@@ -1095,7 +1141,7 @@ jobs:
           assets=(
             "${go_binaries[@]}"
             aether-desktop-windows-amd64.zip aether-desktop-windows-arm64.zip
-            aether-android.apk aether-android.aab
+            aether-android.apk cloudfield-android.apk aether-android.aab
             aether-vmlinux-x86_64
           )
           # Reject unsigned Android names, unexpected files/directories and

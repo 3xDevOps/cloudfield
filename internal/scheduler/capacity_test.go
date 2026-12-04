@@ -68,6 +68,20 @@ func healthyAdmissionData(string) (disk.Usage, error) {
 	return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 80 << 30}, nil
 }
 
+// admissionScheduler is a scheduler with only what admission reads.
+func admissionScheduler(cfg Config) *Scheduler {
+	s := &Scheduler{cfg: cfg, capacityGate: make(chan struct{}, 1)}
+	useLedger(s, 0)
+	return s
+}
+
+// useLedger gives s the ledger New makes, for the reserve override s has
+// now and a host with memory bytes of RAM that saves VM memory, 0 for one
+// that saves none.
+func useLedger(s *Scheduler, memory uint64) {
+	s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, s.cfg.MinFreeBytes, memory)
+}
+
 func newAdmissionEnv(t *testing.T, mutate func(*Config)) (*testEnv, *admissionRuntime) {
 	t.Helper()
 	var rt *admissionRuntime
@@ -105,7 +119,7 @@ func TestCapacityDiskAdmissionBoundaries(t *testing.T) {
 					} else {
 						host.Filesystems = append(host.Filesystems, runtime.FilesystemCapacity{Name: resource, TotalBytes: tc.total, FreeBytes: free})
 					}
-					s := &Scheduler{cfg: Config{Runtime: &admissionRuntime{host: host}, MinFreeBytes: tc.override, filesystemCapacity: measure}, capacityGate: make(chan struct{}, 1)}
+					s := admissionScheduler(Config{Runtime: &admissionRuntime{host: host}, MinFreeBytes: tc.override, filesystemCapacity: measure})
 					release, err := s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes})
 					if delta != 0 {
 						if !errors.Is(err, ErrDiskFull) || !strings.Contains(err.Error(), resource) {
@@ -118,8 +132,8 @@ func TestCapacityDiskAdmissionBoundaries(t *testing.T) {
 						release()
 						release() // multiple cleanup paths must not underflow accounting
 					}
-					if s.capacityReservations != 0 {
-						t.Fatalf("reservation leaked: %d", s.capacityReservations)
+					if booked := s.cfg.Ledger.Booked(); booked != 0 {
+						t.Fatalf("booking leaked: %d", booked)
 					}
 				}
 			})
@@ -132,7 +146,7 @@ func TestCapacityMemoryAdmissionBoundaries(t *testing.T) {
 		t.Run(fmt.Sprint(total), func(t *testing.T) {
 			floor := max(uint64(2<<30), total/10)
 			rt := &admissionRuntime{host: healthyAdmissionHost()}
-			s := &Scheduler{cfg: Config{Runtime: rt, MinFreeBytes: -1}, capacityGate: make(chan struct{}, 1)}
+			s := admissionScheduler(Config{Runtime: rt, MinFreeBytes: -1})
 			host := rt.host
 			host.MemoryTotalBytes = total
 			host.MemoryAvailableBytes = floor + startupMemoryBytes - 1
@@ -155,7 +169,7 @@ func TestCapacityUnknownRefusesWithoutReservations(t *testing.T) {
 	for _, resource := range []string{"data", "runtime", "memory", "missing storage"} {
 		t.Run(resource, func(t *testing.T) {
 			rt := &admissionRuntime{host: healthyAdmissionHost()}
-			s := &Scheduler{cfg: Config{Runtime: rt, filesystemCapacity: healthyAdmissionData}, capacityGate: make(chan struct{}, 1)}
+			s := admissionScheduler(Config{Runtime: rt, filesystemCapacity: healthyAdmissionData})
 			switch resource {
 			case "data":
 				s.cfg.filesystemCapacity = func(string) (disk.Usage, error) { return disk.Usage{}, errors.New("statfs failed") }
@@ -169,20 +183,20 @@ func TestCapacityUnknownRefusesWithoutReservations(t *testing.T) {
 			if _, err := s.reserveCapacity(t.Context()); !errors.Is(err, ErrCapacityUnknown) || errors.Is(err, ErrDiskFull) {
 				t.Fatalf("unknown capacity: %v", err)
 			}
-			if s.capacityReservations != 0 {
-				t.Fatal("failed probe leaked reservation")
+			if s.cfg.Ledger.Booked() != 0 {
+				t.Fatal("failed probe leaked a booking")
 			}
 		})
 	}
 }
 
 func TestCapacityRuntimeWithoutProbeStillChecksData(t *testing.T) {
-	s := &Scheduler{cfg: Config{Runtime: newFakeRuntime(), DataDir: "data-volume", StateDir: "scheduler-volume", filesystemCapacity: func(path string) (disk.Usage, error) {
+	s := admissionScheduler(Config{Runtime: newFakeRuntime(), DataDir: "data-volume", StateDir: "scheduler-volume", filesystemCapacity: func(path string) (disk.Usage, error) {
 		if path == "data-volume" {
 			return disk.Usage{TotalBytes: 50 << 30, FreeBytes: 1 << 30}, nil
 		}
 		return healthyAdmissionData(path)
-	}}, capacityGate: make(chan struct{}, 1)}
+	}})
 	if _, err := s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes}); !errors.Is(err, ErrDiskFull) {
 		t.Fatalf("data guard bypassed by custom runtime: %v", err)
 	}
@@ -375,11 +389,8 @@ func TestCapacityRelaunchReusesRetainedCompute(t *testing.T) {
 			if container.currentState() != "running" || probes.Load() != 0 {
 				t.Fatalf("resume state=%s, capacity probes=%d", container.currentState(), probes.Load())
 			}
-			e.sched.capacityGate <- struct{}{}
-			reservations := e.sched.capacityReservations
-			<-e.sched.capacityGate
-			if reservations != 0 {
-				t.Fatalf("resume reserved startup capacity: %d", reservations)
+			if booked := e.sched.cfg.Ledger.Booked(); booked != 0 {
+				t.Fatalf("resume booked startup disk: %d", booked)
 			}
 		})
 	}
@@ -515,7 +526,7 @@ func TestCapacityCanceledBeforeProbe(t *testing.T) {
 				probes.Add(1)
 				return nil
 			}}
-			s := &Scheduler{cfg: Config{Runtime: rt, MinFreeBytes: -1}, capacityGate: make(chan struct{}, 1)}
+			s := admissionScheduler(Config{Runtime: rt, MinFreeBytes: -1})
 			if busy {
 				s.capacityGate <- struct{}{}
 			}
@@ -525,7 +536,7 @@ func TestCapacityCanceledBeforeProbe(t *testing.T) {
 			if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrCapacityUnknown) {
 				t.Fatalf("canceled admission lost its capacity classification: %v", err)
 			}
-			if probes.Load() != 0 || s.capacityReservations != 0 {
+			if probes.Load() != 0 || s.cfg.Ledger.Booked() != 0 {
 				t.Fatal("canceled admission probed capacity or reserved headroom")
 			}
 			if busy {
@@ -609,12 +620,12 @@ func TestCapacityMemoryPressureAdmission(t *testing.T) {
 	psi := func(avg10, avg60 string) string {
 		return "some avg10=" + avg10 + " avg60=" + avg60 + " avg300=1.00 total=1\nfull avg10=0 avg60=0 avg300=0 total=0\n"
 	}
-	s := &Scheduler{cfg: Config{Runtime: &admissionRuntime{host: healthyAdmissionHost()}, MinFreeBytes: -1}, capacityGate: make(chan struct{}, 1)}
+	s := admissionScheduler(Config{Runtime: &admissionRuntime{host: healthyAdmissionHost()}, MinFreeBytes: -1})
 
 	writeFile(serverPressure, psi("99.00", "10.00"))
 	_, err := s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes})
-	if !errors.Is(err, ErrMemoryPressure) || !strings.Contains(err.Error(), "10.0% of the last 60s") || s.capacityReservations != 0 {
-		t.Fatalf("high pressure: %v (reservations %d)", err, s.capacityReservations)
+	if !errors.Is(err, ErrMemoryPressure) || !strings.Contains(err.Error(), "10.0% of the last 60s") || s.cfg.Ledger.Booked() != 0 {
+		t.Fatalf("high pressure: %v (booked %d)", err, s.cfg.Ledger.Booked())
 	}
 
 	writeFile(serverPressure, psi("99.00", "9.99"))

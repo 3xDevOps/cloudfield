@@ -209,14 +209,14 @@ func TestAccountUsageReadsTheOwnersAddedLogin(t *testing.T) {
 	}
 }
 
-// Without the sign-in seam the server says it keeps no added logins.
+// Without the sign-in seam the server says it keeps no added logins, before
+// it reads the name: no name could be added.
 func TestAgentLoginAddNeedsTheSignInSeam(t *testing.T) {
 	e := newLoginEnv(t)
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "work"}); perr == nil || perr.Code != protocol.CodeUnavailable {
-		t.Fatalf("agent.login.add without the seam: %v; want unavailable", perr)
-	}
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Default"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
-		t.Fatalf("agent.login.add with a bad name: %v; want invalid params", perr)
+	for _, name := range []string{"work", "Default"} {
+		if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: name}); perr == nil || perr.Code != protocol.CodeUnavailable {
+			t.Fatalf("agent.login.add %q without the seam: %v; want unavailable", name, perr)
+		}
 	}
 }
 
@@ -273,11 +273,24 @@ type fakeLoginSignIns struct {
 	volumeErr  error
 	// reconcileErr is what ReconcileLogins fails with, when set.
 	reconcileErr error
+	// addedRefused is what AddedLoginsRefusal answers.
+	addedRefused string
+	// replaceRefused is what LoginReplaceRefusal answers.
+	replaceRefused string
+	// steps records the logins' lock taken and released, and each volume
+	// removed.
+	steps []string
 }
 
 func (f *fakeLoginSignIns) RemoveLoginVolume(_ context.Context, _ domain.MemberID, _ string, id domain.LoginID) error {
 	f.volumes = append(f.volumes, id)
+	f.steps = append(f.steps, "volume")
 	return f.volumeErr
+}
+
+func (f *fakeLoginSignIns) LockLogins(member domain.MemberID) func() {
+	f.steps = append(f.steps, "lock "+string(member))
+	return func() { f.steps = append(f.steps, "unlock") }
 }
 
 func (f *fakeLoginSignIns) LoginInUse(context.Context, domain.Account) (map[domain.RunID]domain.MemberID, error) {
@@ -286,6 +299,18 @@ func (f *fakeLoginSignIns) LoginInUse(context.Context, domain.Account) (map[doma
 
 func (f *fakeLoginSignIns) EndLoginSignIns(context.Context, domain.MemberID) error {
 	return f.endErr
+}
+
+func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol.AgentLoginSignIn {
+	return nil
+}
+
+func (f *fakeLoginSignIns) AddedLoginsRefusal(context.Context, domain.MemberID, string) string {
+	return f.addedRefused
+}
+
+func (f *fakeLoginSignIns) LoginReplaceRefusal(context.Context, domain.MemberID, string) string {
+	return f.replaceRefused
 }
 
 func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.MemberID) error {
@@ -333,6 +358,12 @@ func TestRemovingALoginRemovesItsVolume(t *testing.T) {
 	}
 	if !slices.Equal(signIns.volumes, []domain.LoginID{"lgn-work000000", "lgn-work000000"}) {
 		t.Fatalf("volumes removed = %v; want work's, once per attempt", signIns.volumes)
+	}
+	// Under the lock a sign-in again swaps files in, so the swap finds the
+	// login whole or gone.
+	attempt := "lock " + string(e.member.ID) + ",volume,unlock"
+	if got := strings.Join(signIns.steps, ","); got != attempt+","+attempt {
+		t.Fatalf("removal steps = %s; want each attempt under the member's logins' lock", got)
 	}
 }
 

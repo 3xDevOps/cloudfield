@@ -1,6 +1,5 @@
-import { type ComponentProps, useEffect, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { AddLogin } from '@/components/agents/add-login'
 import { LoginList, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
@@ -8,8 +7,9 @@ import { AgentList } from '@/components/agents/agent-list'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
+import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { modes } from '@/components/launch/modes'
-import { ArrowLeft } from '@/components/icons'
+import { ArrowLeft, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -30,12 +30,11 @@ import { GitHubConnect } from '@/routes/onboarding/github-connect'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { rememberChoice, rememberedChoice, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useLoginsServer } from '@/store/hooks'
-import { noteLoginSignInOpened, rememberLoginSignIn, useLoginSignIn, useLoginSignInWait } from '@/store/login-sign-in'
+import { useCapability, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addScreen = '@add'
 const githubScreen = '@github'
-const loginScreen = '@login'
 
 function DefaultMode({ agent }: { agent: AgentInfo }) {
   const saved = useLaunchDefaults((s) => s.result)
@@ -58,17 +57,12 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   )
 }
 
-function AgentRows({ agents, onAddLogin, ...actions }: { agents: AgentInfo[]; onAddLogin?: () => void } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'onRun' | 'onRemove' | 'returnFocusTo' | 'below' | 'logins'>) {
+function AgentRows({ agents, ...actions }: { agents: AgentInfo[] } & Pick<ComponentProps<typeof AgentList>, 'onSetUp' | 'onRun' | 'onRemove' | 'onSignIn' | 'primary' | 'returnFocusTo' | 'below' | 'logins'>) {
   const list = (shown: AgentInfo[], label?: string) => (
     <AgentList
       agents={shown}
       label={label}
-      extra={(agent) => agent.installed === true && (
-        <>
-          <DefaultMode agent={agent} />
-          {agent.name === loginAgent && onAddLogin && <Button size="sm" variant="secondary" onClick={onAddLogin}>Add login</Button>}
-        </>
-      )}
+      extra={(agent) => agent.installed === true && <DefaultMode agent={agent} />}
       {...actions}
     />
   )
@@ -128,9 +122,8 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   if (listed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
   const shown = listed || keptLone === identity
   const [shared, setShared] = useState<{ identity: string | null; members: Member[] | null; error: string | null }>({ identity: null, members: null, error: null })
-  const wantShared = shown || screen === loginScreen
   useEffect(() => {
-    if (!wantShared) return
+    if (!shown) return
     let live = true
     const at = useStore.getState().identityKey
     client.accountList().then(
@@ -138,18 +131,30 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
       (err: unknown) => live && setShared({ identity: at, members: null, error: message(err) }),
     )
     return () => { live = false }
-  }, [client, wantShared, identity])
+  }, [client, shown, identity])
   const sharedWith = shared.identity === identity ? shared : { members: null, error: null }
-  const signIn = useLoginSignIn((s) => s.running)
-  const signInEnded = useLoginSignIn((s) => s.ended)
-  const [resume, setResume] = useState(false)
-  useLoginSignInWait(client, loginAgent, () => void logins.reload(), loginsServer)
-  // A server that stops keeping logins takes the panel with it, and every agent.login.* call.
-  if (screen === loginScreen && !loginsServer) setScreen('')
-  const addLogin = (again: boolean) => {
-    setResume(again)
-    setScreen(loginScreen)
-  }
+  const signIn = logins.signIn
+  useSignInResult(client, loginAgent, signIn?.login_id, () => void logins.reload())
+  // What a sign-in changed shows once its dialog closes.
+  const dialogOpen = useSignInDialog((s) => s.target !== null)
+  const reloadLogins = logins.reload
+  const opened = useRef(false)
+  useEffect(() => {
+    if (dialogOpen) opened.current = true
+    else if (opened.current) {
+      opened.current = false
+      reload()
+      void reloadLogins()
+    }
+  }, [dialogOpen, reload, reloadLogins])
+  const canSignIn = useCanSignIn()
+  const canAddLogin = canSignIn && loginsServer && logins.logins !== null
+  const addedRefusedID = useId()
+  const replaceRefusedID = useId()
+  const replaceRefused = !logins.addedRefused && logins.logins?.some((login) => login.id !== 'default') ? logins.replaceRefused : null
+  const firstSignIn = signIn ? undefined : agents?.find((agent) => agent.installed === true && agent.login_command && agent.login_found === false)?.name
+  // The phone tab bar's New stays unfilled while this page shows its own filled button.
+  useHeaderPrimary(!screen && ((canSignIn && firstSignIn !== undefined) || (!!signIn && loginsServer && claudeInstalled)))
   const loading = useDelayed(agents === null && error === null)
   const canSetUp = caps.hasMethod('agent.install') || caps.hasWS('terminal')
   const settingUp = agents?.find((agent) => agent.name === screen)
@@ -183,9 +188,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody width="lg" className="gap-6">
-          {screen === loginScreen ? (
-            <AddLogin key={identity} client={client} sharedWith={sharedWith.members} logins={logins.logins} onChanged={logins.reload} running={signIn} ended={signInEnded} resume={resume} onRunning={rememberLoginSignIn} onOpened={noteLoginSignInOpened} onClose={() => { void logins.reload(); close() }} />
-          ) : screen === githubScreen ? (
+          {screen === githubScreen ? (
             <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={close} />
           ) : screen === addScreen ? (
             <AddAgent client={client} onAdded={(agent) => { reload(); openSetup(agent.name) }} onCancel={close} />
@@ -213,22 +216,53 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                   onSetUp={canSetUp ? (agent) => openSetup(agent.name) : undefined}
                   onRun={caps.hasMethod('run.launch') ? run : undefined}
                   onRemove={caps.hasMethod('agent.remove') ? setRemoving : undefined}
-                  onAddLogin={logins.logins && caps.hasWS('terminal') ? () => addLogin(false) : undefined}
+                  onSignIn={canSignIn ? (agent) => openSignIn({ agent: agent.name, mode: agent.login_problem ? 'again' : 'first' }) : undefined}
+                  primary={firstSignIn}
                   logins={(agent) => (agent.name === loginAgent ? logins.logins ?? undefined : undefined)}
-                  below={(agent) => agent.name === loginAgent && (
+                  below={(agent) => agent.name === loginAgent && agent.installed === true && (
                     <>
                       {signIn && loginsServer && (
-                        <p className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted sm:pl-11">
-                          <span>Sign-in for <span className="font-code">{signIn.name}</span> is still running.</span>
-                          <Button size="sm" variant="secondary" onClick={() => addLogin(true)}>Return to the sign-in</Button>
-                        </p>
+                        <RunningSignIn
+                          className="basis-full sm:ml-11"
+                          signIn={signIn}
+                          client={client}
+                          agent={loginAgent}
+                          onReturn={() => openSignIn({ agent: loginAgent, mode: 'add', login: signIn.login_id })}
+                          onCancelled={() => void logins.reload()}
+                        />
                       )}
                       {logins.error && (
                         <Callout tone="failed" role="alert" className="basis-full" actions={<Button size="sm" variant="secondary" onClick={logins.reload}>Retry</Button>}>
                           Logins not read: <span className="font-code">{logins.error}</span>
                         </Callout>
                       )}
-                      {shown && logins.logins && <LoginList key={identity} logins={logins.logins} sharedWith={sharedWith.members} sharedError={sharedWith.error} client={client} onChanged={logins.reload} />}
+                      {shown && logins.logins && (
+                        <LoginList
+                          key={identity}
+                          logins={logins.logins}
+                          defaultProblem={agent.login_problem}
+                          sharedWith={sharedWith.members}
+                          sharedError={sharedWith.error}
+                          client={client}
+                          onChanged={logins.reload}
+                          onSignIn={canSignIn ? (login) => openSignIn(login.id === 'default'
+                            ? { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }
+                            : { agent: loginAgent, mode: 'again', login: login.id, name: login.name }) : undefined}
+                          addedRefusedBy={logins.addedRefused ? addedRefusedID : undefined}
+                          replaceRefusedBy={replaceRefused ? replaceRefusedID : undefined}
+                        />
+                      )}
+                      {(canAddLogin || logins.addedRefused || replaceRefused) && (
+                        <span className="flex flex-col items-start gap-1 sm:pl-11">
+                          {canAddLogin && <Button size="sm" variant="secondary" disabled={!!logins.addedRefused} aria-describedby={logins.addedRefused ? addedRefusedID : undefined} onClick={() => openSignIn({ agent: loginAgent, mode: 'add' })}><Plus />Add login</Button>}
+                          {logins.addedRefused && (
+                            <span id={addedRefusedID} className="text-ui-sm text-muted">Added logins cannot run on this server: <span className="font-code break-words">{logins.addedRefused}</span></span>
+                          )}
+                          {replaceRefused && (
+                            <span id={replaceRefusedID} className="text-ui-sm text-muted">Sign in again cannot run on this server: <span className="font-code break-words">{replaceRefused}</span></span>
+                          )}
+                        </span>
+                      )}
                     </>
                   )}
                   returnFocusTo={returnFocusTo}

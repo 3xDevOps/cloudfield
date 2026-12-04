@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -15,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -22,6 +24,7 @@ func init() {
 	registerMethod(protocol.MethodAgentLoginList, (*Server).agentLoginList)
 	registerMethod(protocol.MethodAgentLoginAdd, (*Server).agentLoginAdd)
 	registerMethod(protocol.MethodAgentLoginResult, (*Server).agentLoginResult)
+	registerMethod(protocol.MethodAgentLoginCancel, (*Server).agentLoginCancel)
 	registerMethod(protocol.MethodAgentLoginRename, (*Server).agentLoginRename)
 	registerMethod(protocol.MethodAgentLoginRemove, (*Server).agentLoginRemove)
 	registerMethod(protocol.MethodAgentLoginOrder, (*Server).agentLoginOrder)
@@ -32,9 +35,21 @@ func init() {
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
-	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string) (domain.LoginID, error)
+	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error)
+	// LockLogins orders removing one of member's logins with a sign-in
+	// replacing it and with building a session's mounts of it.
+	LockLogins(member domain.MemberID) (unlock func())
 	StartLoginSignIn(ctx context.Context, member domain.MemberID, id domain.LoginID, cols, rows uint) (ptyhost.SessionKey, error)
 	LoginSignInResult(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) (domain.AgentLogin, error)
+	CancelLoginSignIn(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error
+	RunningLoginSignIn(member domain.MemberID, agent string) *protocol.AgentLoginSignIn
+	// AddedLoginsRefusal is why no added login of agent can start member's
+	// own sessions here; empty when one can.
+	AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string
+	// LoginReplaceRefusal is why Sign in again cannot run here; empty when
+	// it can.
+	LoginReplaceRefusal(ctx context.Context, member domain.MemberID, agent string) string
 	// EndLoginSignIns ends member's running sign-ins before the member is
 	// removed or merged into another.
 	EndLoginSignIns(ctx context.Context, member domain.MemberID) error
@@ -95,6 +110,12 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	// The sign-in is read before the rows, so one that adds its login
+	// between the two reads is listed as the login.
+	out := protocol.AgentLoginListResult{Agent: p.Agent}
+	if s.cfg.LoginSignIns != nil {
+		out.SignIn = s.cfg.LoginSignIns.RunningLoginSignIn(member, p.Agent)
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
@@ -102,23 +123,43 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true}}
 	}
-	out := protocol.AgentLoginListResult{Agent: p.Agent, Logins: make([]protocol.AgentLogin, 0, len(logins))}
+	shareNew, err := s.cfg.Store.ShareNewLogins(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	out.ShareNew = shareNew
+	if s.cfg.LoginSignIns != nil {
+		out.AddedRefused = s.cfg.LoginSignIns.AddedLoginsRefusal(ctx, member, p.Agent)
+		out.ReplaceRefused = s.cfg.LoginSignIns.LoginReplaceRefusal(ctx, member, p.Agent)
+	}
+	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		out.Logins = append(out.Logins, s.agentLoginWire(l))
+		if out.SignIn != nil && string(l.ID) == out.SignIn.LoginID {
+			out.SignIn = nil
+		}
 	}
 	return out, nil
 }
 
 // agentLoginWire describes the caller's own login l, with what Claude Code
-// recorded at sign-in. Nothing of the login's credentials is read here.
+// recorded at sign-in. An added login's credentials are read only for its
+// problem, which carries nothing of them.
 func (s *Server) agentLoginWire(l domain.AgentLogin) protocol.AgentLogin {
 	var (
 		identity memberhome.LoginIdentity
+		problem  string
 		err      error
 	)
 	switch {
 	case l.ID.Added() && s.cfg.Logins != nil:
 		identity, err = s.cfg.Logins.Identity(l.MemberID, l.Agent, l.ID)
+		if err == nil {
+			problem, err = scheduler.AddedLoginProblem(s.cfg.Logins, domain.Account{Member: l.MemberID, Login: l.ID}, l.Agent)
+		}
+		if err != nil {
+			problem = err.Error()
+		}
 	case !l.ID.Added() && s.cfg.Homes != nil:
 		identity, err = s.cfg.Homes.DefaultIdentity(l.MemberID, l.Agent)
 	}
@@ -128,20 +169,31 @@ func (s *Server) agentLoginWire(l domain.AgentLogin) protocol.AgentLogin {
 	return protocol.AgentLogin{
 		ID: string(l.ID), Name: l.Name, Kind: identity.Kind, Plan: identity.Plan, Email: identity.Email,
 		OrganizationID: identity.OrganizationID, OrganizationName: identity.OrganizationName,
-		PerUse: identity.PerUse(), Automatic: l.Automatic, Shared: l.Shared, Position: l.Position,
+		PerUse: identity.PerUse(), Automatic: l.Automatic, Shared: l.Shared, Position: l.Position, Problem: problem,
 	}
 }
 
+// signInInPerson refuses the assistant what signs an agent in: only the
+// member does, from the Cloudfield app or the cloudfield CLI. Connectors
+// are refused at dispatch.
+func signInInPerson(ctx context.Context, what string) *protocol.Error {
+	if fromAssistant(ctx) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: what + ": only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the assistant cannot"}
+	}
+	return nil
+}
+
 func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := signInInPerson(ctx, protocol.MethodAgentLoginAdd); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginAddParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
-	if _, perr = s.agentLoginCaller(ctx, member, p.Agent); perr != nil {
+	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
+	if perr != nil {
 		return nil, perr
-	}
-	if err := domain.ValidateLoginName(p.Name); err != nil {
-		return nil, invalidParams(err.Error())
 	}
 	signIns, perr := s.loginSignIns()
 	if perr != nil {
@@ -150,14 +202,76 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr = s.mayLaunch(ctx, member, protocol.MethodAgentLoginAdd); perr != nil {
 		return nil, perr
 	}
-	id, err := signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name)
+	var replaced domain.AgentLogin
+	switch {
+	case domain.LoginID(p.Replace) == domain.DefaultLogin:
+		return nil, invalidParams("the default login is the one in your home; sign it in again with cloudfield agent login " + p.Agent)
+	case p.Replace != "":
+		if replaced, perr = addedLogin(logins, p.Replace); perr != nil {
+			return nil, perr
+		}
+	default:
+		if refusal := signIns.AddedLoginsRefusal(ctx, member, p.Agent); refusal != "" {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}
+		}
+		if err := domain.ValidateLoginName(p.Name); err != nil {
+			return nil, invalidParams(err.Error())
+		}
+	}
+	via, _, _ := auditVia(ctx)
+	audit := func(method string) func(domain.AgentLogin) {
+		return func(login domain.AgentLogin) {
+			s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
+				Method: method, Target: string(login.ID), Security: true})
+		}
+	}
+	var id domain.LoginID
+	var err error
+	if replaced.ID != "" {
+		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, audit(MethodAgentLoginReplaced))
+	} else {
+		var shared bool
+		if p.Shared != nil {
+			shared, err = *p.Shared, s.cfg.Store.SetShareNewLogins(ctx, member, *p.Shared)
+		} else {
+			shared, err = s.cfg.Store.ShareNewLogins(ctx, member)
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, audit(MethodAgentLoginAdded))
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	return protocol.AgentLoginAddResult{LoginID: string(id)}, nil
 }
 
+func (s *Server) agentLoginCancel(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := signInInPerson(ctx, protocol.MethodAgentLoginCancel); perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.AgentLoginParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if _, perr = s.agentLoginCaller(ctx, member, p.Agent); perr != nil {
+		return nil, perr
+	}
+	signIns, perr := s.loginSignIns()
+	if perr != nil {
+		return nil, perr
+	}
+	if err := signIns.CancelLoginSignIn(ctx, member, p.Agent, domain.LoginID(p.LoginID)); err != nil {
+		return nil, rpcError(err)
+	}
+	return struct{}{}, nil
+}
+
 func (s *Server) agentLoginResult(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := signInInPerson(ctx, protocol.MethodAgentLoginResult); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -204,8 +318,8 @@ func (s *Server) agentLoginRename(ctx context.Context, member domain.MemberID, r
 }
 
 // agentLoginRemove deletes an added login's directory and then its row,
-// under the launch authorization lock. It does not sign the login out at
-// Anthropic.
+// under the launch authorization lock and the scheduler's lock on the
+// member's logins. It does not sign the login out at Anthropic.
 func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AgentLoginParams](raw)
 	if perr != nil {
@@ -216,6 +330,9 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
+	if signIns := s.cfg.LoginSignIns; signIns != nil {
+		defer signIns.LockLogins(member)()
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr

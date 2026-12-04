@@ -452,22 +452,23 @@ func updateCommand() string {
 		self, err = filepath.EvalSymlinks(self)
 	}
 	if err != nil {
-		return "cloudfield update"
+		return "aether update"
 	}
-	return updateCommandIn(filepath.Dir(self))
+	return updateCommandFor(self)
 }
 
-func updateCommandIn(dir string) string {
-	if errors.Is(selfupdate.CheckWritable(dir), os.ErrPermission) {
-		return "sudo aether update"
+func updateCommandFor(self string) string {
+	command := selfupdate.CommandName(self) + " update"
+	if errors.Is(selfupdate.CheckWritable(filepath.Dir(self)), os.ErrPermission) {
+		return "sudo " + command
 	}
-	return "cloudfield update"
+	return command
 }
 
 func printCheck(got selfupdate.Check) {
 	switch {
 	case got.Disabled:
-		fmt.Printf("release checks are off: %s is set (running %s)\n", selfupdate.OptOutEnv, version.String())
+		fmt.Printf("release checks are off: %s is set (running %s)\n", envname.SetName(os.Getenv, selfupdate.OptOutEnv), version.String())
 	case got.Dev:
 		fmt.Printf("dev build (%s); releases are not checked\n", version.String())
 	case got.UpdateAvailable && got.Packaged != "":

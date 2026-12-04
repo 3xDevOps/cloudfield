@@ -140,7 +140,7 @@ func newMemoryEnvWith(t *testing.T, wrap func(*memoryRuntime) runtime.Runtime, o
 		cfg.hostMemory = mr.hostMemory
 		cfg.sleepAnyAgent = true
 	}}, opts...)...)
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	return e, mr
 }
 
@@ -212,7 +212,7 @@ func (e *testEnv) guard(t *testing.T) {
 // A save that hangs, here of a VM recorded asleep and still running as a
 // restart takes one up, holds up the guard for memorySaveHold, and then goes
 // on alone: that check saves no other VM, and a later one saves the next
-// once the disk has room for both VMs' memory.
+// once the disk has room for it beside what the hung save booked.
 func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnv(t)
@@ -225,10 +225,10 @@ func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	if err := e.sched.markAsleep(asleep, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	// A 100 GiB disk keeps 5 GiB, and below 9 GiB free disk reclaim deletes
-	// other sessions' saved memory: 12 GiB free holds either VM's, not both.
+	// A 100 GiB disk keeps 5 GiB: 8.5 GiB free holds either VM's memory, not
+	// both.
 	var free atomic.Uint64
-	free.Store(12 << 30)
+	free.Store(17 << 29)
 	setFreeBytes(e, &free)
 	hold := make(chan struct{})
 	unhang := sync.OnceFunc(func() { close(hold) })
@@ -260,7 +260,7 @@ func TestAHungSaveHoldsUpTheGuardOnlySoLong(t *testing.T) {
 	if mr.isSaved(small) {
 		t.Fatal("the guard saved a VM whose memory fits on disk only if the hung save writes nothing")
 	}
-	free.Store(13 << 30)
+	free.Store(9 << 30)
 	e.guard(t)
 	if !mr.isSaved(small) || mr.isSaved(big) {
 		t.Fatalf("with room on disk the guard saved the small VM %v, the hung one %v; want the small one while the other hangs", mr.isSaved(small), mr.isSaved(big))
@@ -751,7 +751,7 @@ func TestTheMemoryGuardStopsClosedVMsWithoutSavingThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	var free atomic.Uint64
-	free.Store(19 << 29)
+	free.Store(11 << 29)
 	setFreeBytes(e, &free)
 	mr.setAvailable(3 << 30)
 	for range 3 {
@@ -794,10 +794,9 @@ func TestTheMemoryGuardSkipsSavesThatFailedOrWouldNotFitOnDisk(t *testing.T) {
 	mr.saveMu.Lock()
 	mr.saveErr = nil
 	mr.saveMu.Unlock()
-	// A 100 GiB disk keeps 5 GiB, and below 9 GiB free disk reclaim deletes
-	// other sessions' saved memory; 9.5 GiB free has no room for 1 GiB.
+	// A 100 GiB disk keeps 5 GiB; 5.5 GiB free has no room for 1 GiB.
 	var free atomic.Uint64
-	free.Store(19 << 29)
+	free.Store(11 << 29)
 	setFreeBytes(e, &free)
 	e.guard(t)
 	if mr.isSaved(first) || mr.isSaved(second) || mr.saveCount() != 2 {
