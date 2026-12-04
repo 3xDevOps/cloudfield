@@ -9,11 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
 )
@@ -29,8 +29,9 @@ const maxRecordBytes = 16 << 20
 // recordsDir kept it and the VM's unit could write it, to recordPath. A VM
 // that launched copies only a record that names nothing its last launch did
 // not give its unit: launch.json is written only while no unit runs, and
-// its unit cannot change it. Its cache mount, whose host path launch.json
-// does not pin, is dropped. A record stored meanwhile is not replaced.
+// its unit cannot change it. A cold VM's cache disk, which its unit could
+// write, is left to the next cold boot to rebuild. A record stored meanwhile
+// is not replaced.
 func (e *engine) migrate(key string) (*record, error) {
 	refuse := func(reason string) error {
 		return fmt.Errorf("vm runtime: VM %s: the %s an earlier release kept in its directory is refused: %s; delete its session (cloudfield delete <session-id>) to remove the VM: %w", key, recordFile, reason, errRecordRefused)
@@ -75,13 +76,14 @@ func (e *engine) migrate(key string) (*record, error) {
 		if what := e.beyondLaunch(key, rec, l); what != "" {
 			return nil, refuse("it names " + what + ", which its last launch (" + launchFile + ") did not")
 		}
-		// A VM's pool of caches follows the cache mount's host path, which
-		// launch.json does not pin. A launched VM keeps none from the record:
-		// its next cold boot makes no cache disk and its stop promotes none,
-		// until the scheduler gives the session a fresh cache mount.
-		if _, ok := cacheMount(rec.Mounts); ok {
-			rec.Mounts = slices.DeleteFunc(rec.Mounts, func(m runtime.Mount) bool { return m.Kind == runtime.MountCache })
-			rec.Cache, rec.CacheRan = vmimage.Disk{}, false
+		// A VM's pool of caches follows the cache mount's host path, kept from
+		// the record. A cold, powered-off VM lets go of its cache disk, which
+		// its unit could write where recordsDir did not yet keep it: its next
+		// cold boot makes a fresh disk over the pool and its stop promotes it.
+		// A saved or still-running VM keeps the disk: its snapshot names the
+		// file, and a wake reopens it.
+		if _, ok := cacheMount(rec.Mounts); ok && rec.Exited && !rec.Saved && rec.Cache.Path != "" {
+			rec.Cache, rec.CacheRan, rec.CacheSeed = vmimage.Disk{}, false, guest.CacheUse{}
 			data, err = json.Marshal(rec)
 			if err != nil {
 				return nil, fmt.Errorf("vm runtime: copy the record of VM %s: %w", key, err)

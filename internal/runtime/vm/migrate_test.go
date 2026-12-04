@@ -213,52 +213,116 @@ func TestVMRecordFromAnEarlierReleaseThatIsNoRecordIsRefused(t *testing.T) {
 	}
 }
 
-// TestVMRecordFromAnEarlierReleaseDropsItsCachePool checks that a launched
-// VM's record is copied without its cache mount, so a later cold boot makes
-// no cache disk and a stop promotes none, whatever host path the record's
-// cache mount names.
-func TestVMRecordFromAnEarlierReleaseDropsItsCachePool(t *testing.T) {
+// cacheSpec is a session with a cache mount over the given pool host path.
+func cacheSpec(key, pool string) runtime.Spec {
+	spec := sessionSpec(key)
+	spec.Mounts = []runtime.Mount{{HostPath: pool, ContainerPath: "/aether-cache", Kind: runtime.MountCache}}
+	return spec
+}
+
+// TestVMRecordFromAnEarlierReleaseRebuildsAColdVMsCache checks that a cold
+// VM's migrated record keeps its cache mount, so a later cold boot makes a
+// cache disk over the pool the record names and a stop promotes it there.
+func TestVMRecordFromAnEarlierReleaseRebuildsAColdVMsCache(t *testing.T) {
 	h := newHarness(t)
-	elsewhere := filepath.Join(t.TempDir(), "another-members-pool")
-	spec := sessionSpec("run-a")
-	spec.Mounts = []runtime.Mount{{HostPath: filepath.Join(t.TempDir(), "run-a-pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}}
-	h.createStarted("run-a", spec)
+	pool := "/data/cache/m1/runs"
+	h.createStarted("run-a", cacheSpec("run-a", pool))
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.promotions.Wait()
 	h.images.promoted = make(chan string, 1)
-	asEarlierRelease(t, h.engine, func(rec *record) { rec.Mounts[0].HostPath = elsewhere })
+	asEarlierRelease(t, h.engine, func(*record) {})
 
 	rec, err := h.engine.load("run-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := cacheMount(rec.Mounts); ok {
-		t.Errorf("the migrated record still names a cache pool: %+v", rec.Mounts)
-	}
-	if files, _ := filepath.Glob(h.engine.path("run-a", cacheDisk+"*")); len(files) != 0 {
-		t.Errorf("the migrated VM still holds cache disk files %v", files)
+	if _, ok := cacheMount(rec.Mounts); !ok {
+		t.Fatalf("the migrated cold VM lost its cache mount: %+v", rec.Mounts)
 	}
 	h.images.mu.Lock()
 	made := h.images.cacheDisks
 	h.images.mu.Unlock()
 
-	if err = h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
-		t.Fatal(err)
-	}
 	if err = h.engine.start(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
 	h.images.mu.Lock()
 	grew := h.images.cacheDisks - made
 	h.images.mu.Unlock()
-	if grew != 0 {
-		t.Errorf("a cold boot of the migrated VM made %d cache disks, want none from a pool the record named", grew)
+	if grew != 1 {
+		t.Errorf("a cold boot of the migrated VM made %d cache disks, want one over its pool", grew)
+	}
+	if files, _ := filepath.Glob(h.engine.path("run-a", cacheDisk+"*")); len(files) == 0 {
+		t.Errorf("a cold boot of the migrated VM holds no cache disk")
 	}
 	if err = h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
 		t.Fatal(err)
 	}
+	h.engine.promotions.Wait()
 	select {
 	case got := <-h.images.promoted:
-		t.Errorf("a stop of the migrated VM promoted %q", got)
+		if !strings.HasPrefix(got, cachePool(rec.Mounts[0])+" ") {
+			t.Errorf("the migrated VM promoted %q, want its pool %q", got, cachePool(rec.Mounts[0]))
+		}
 	default:
+		t.Error("a stop of the migrated VM promoted no cache to its pool")
+	}
+}
+
+// TestVMRecordFromAnEarlierReleaseDropsAColdVMsStaleCacheDisk checks that a
+// cold VM's migrated record lets go of a cache disk left in its directory,
+// keeping the cache mount, so the next cold boot makes a fresh disk.
+func TestVMRecordFromAnEarlierReleaseDropsAColdVMsStaleCacheDisk(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", cacheSpec("run-a", "/data/cache/m1/runs"))
+	if files, _ := filepath.Glob(h.engine.path("run-a", cacheDisk+"*")); len(files) == 0 {
+		t.Fatal("setup: the VM holds no cache disk")
+	}
+	asEarlierRelease(t, h.engine, func(rec *record) { rec.Exited = true })
+
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cacheMount(rec.Mounts); !ok {
+		t.Errorf("the migrated cold VM lost its cache mount: %+v", rec.Mounts)
+	}
+	if rec.Cache.Path != "" {
+		t.Errorf("the migrated cold VM kept its stale cache disk record %+v", rec.Cache)
+	}
+	if files, _ := filepath.Glob(h.engine.path("run-a", cacheDisk+"*")); len(files) != 0 {
+		t.Errorf("the migrated cold VM still holds cache disk files %v", files)
+	}
+}
+
+// TestVMRecordFromAnEarlierReleaseKeepsASavedVMsCache checks that a saved
+// VM's migrated record keeps its cache mount and cache disk, which its
+// snapshot names, so a wake reopens it.
+func TestVMRecordFromAnEarlierReleaseKeepsASavedVMsCache(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", cacheSpec("run-a", "/data/cache/m1/runs"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	asEarlierRelease(t, h.engine, func(*record) {})
+
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cacheMount(rec.Mounts); !ok {
+		t.Errorf("the migrated saved VM lost its cache mount: %+v", rec.Mounts)
+	}
+	if rec.Cache.Path == "" {
+		t.Errorf("the migrated saved VM lost its cache disk record")
+	}
+	if files, _ := filepath.Glob(h.engine.path("run-a", cacheDisk+"*")); len(files) == 0 {
+		t.Errorf("the migrated saved VM's cache disk files were removed")
+	}
+	if err = h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Errorf("a wake of the migrated saved VM: %v", err)
 	}
 }
 
