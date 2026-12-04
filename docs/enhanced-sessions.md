@@ -314,16 +314,22 @@ What follows from an agent whose process started before the launch:
 On a bare-metal test host with a scripted agent, a launch that claimed a
 spare returned in 25 to 50 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes, and the same
-launch with no spare in 516 to 704 ms. Bringing a checkout one commit ahead
-took 77 to 99 ms. A claim with a task and a model returned in 25 to 50 ms,
-whether the agent answered the task at once or sent nothing for 3 s.
+launch with no spare in 511 to 704 ms. A claim with a task and a model
+returned in 25 to 50 ms, whether the agent answered the task at once or
+sent nothing for 3 s. A claim that switches the checkout waits for the
+switch: about 0.1 s for a checkout of 50 files (79 to 145 ms: one commit
+ahead, 7 files behind, or a diverged branch with a changed
+`.gitattributes`, where every file is checked out again), and 0.5 s
+(488 to 748 ms) for one of 20,000 files to a commit in which 10,005
+differ.
 
 What the launch does not wait for is the agent's own: opening the
 conversation. The scripted agent opens one at once. Made to take 1.8 s, as
 oh-my-pi took on a production host, the claimed session's agent had its
-task 1.87 s after the launch began, and the agent of a launch with no spare
-2.7 s after: on that test host a VM boots and the scripted agent starts in
-0.8 s. On the production host those take about 7 of a launch's 9 seconds.
+task 1.86 to 1.88 s after the launch began, and the agent of a launch with
+no spare 2.5 to 2.7 s after: on that test host a VM boots and the scripted
+agent starts in 0.6 to 0.8 s. On the production host those take about 7 of
+a launch's 9 seconds.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
