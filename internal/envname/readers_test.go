@@ -195,8 +195,13 @@ func TestSessionEnvListsEveryNameTheServerSets(t *testing.T) {
 			_, outside := outsideSessions[a[:strings.LastIndex(a, ":")]]
 			return outside
 		})
-		if len(at) > 0 && !slices.Contains(coordtransport.SessionEnv[:], name) {
+		if len(at) > 0 && !slices.Contains(coordtransport.SessionEnv, name) {
 			t.Errorf("%s is set at %s but is not in coordtransport.SessionEnv, so a workspace variable of either name reaches the session; add it, or add the file to outsideSessions with the reason", name, strings.Join(at, ", "))
+		}
+	}
+	for name, at := range g.twinReads {
+		if slices.Contains(coordtransport.SessionEnv, name) && !slices.Contains(coordtransport.NewNameReadEnv[:], name) {
+			t.Errorf("%s is read with its CLOUDFIELD_ name at %s but is not in coordtransport.NewNameReadEnv, so an image's ENV of %s would stand in for it", name, strings.Join(at, ", "), New(name))
 		}
 	}
 }
@@ -222,8 +227,9 @@ func writes(after string) bool {
 // through os.Getenv or os.LookupEnv, and where it writes one into an
 // environment.
 type goEnv struct {
-	osReads map[string][]string
-	sets    map[string][]string
+	osReads   map[string][]string
+	twinReads map[string][]string
+	sets      map[string][]string
 	// passed are the places os.Getenv or os.LookupEnv is handed on as a
 	// value, so a reader can bypass this package's rule.
 	passed []string
@@ -272,7 +278,7 @@ func scanGo(t *testing.T, root string, paths []string) goEnv {
 		}
 		return "", false
 	}
-	out := goEnv{osReads: map[string][]string{}, sets: map[string][]string{}}
+	out := goEnv{osReads: map[string][]string{}, twinReads: map[string][]string{}, sets: map[string][]string{}}
 	for i, f := range files {
 		rel, _ := filepath.Rel(root, paths[i])
 		rel = filepath.ToSlash(rel)
@@ -294,13 +300,28 @@ func scanGo(t *testing.T, root string, paths []string) goEnv {
 				if len(n.Args) == 0 {
 					return true
 				}
-				if name, ok := resolve(n.Args[len(n.Args)-1]); ok && isCall(n.Fun, "os", "Getenv", "LookupEnv") && len(n.Args) == 1 {
-					out.osReads[name] = append(out.osReads[name], at(n))
+				if name, ok := resolve(n.Args[len(n.Args)-1]); ok {
+					switch {
+					case isCall(n.Fun, "os", "Getenv", "LookupEnv") && len(n.Args) == 1:
+						out.osReads[name] = append(out.osReads[name], at(n))
+					case isCall(n.Fun, "envname", "Getenv", "Get"):
+						out.twinReads[name] = append(out.twinReads[name], at(n))
+					}
 				}
 			case *ast.AssignStmt:
 				for _, lhs := range n.Lhs {
 					if index, ok := lhs.(*ast.IndexExpr); ok {
 						set(n, index.Index)
+					}
+				}
+			case *ast.CompositeLit:
+				if sel, ok := n.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "EnvVariable" {
+					for _, elt := range n.Elts {
+						if kv, ok := elt.(*ast.KeyValueExpr); ok {
+							if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Name" {
+								set(kv, kv.Value)
+							}
+						}
 					}
 				}
 			case *ast.KeyValueExpr:

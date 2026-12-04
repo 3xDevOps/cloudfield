@@ -71,9 +71,12 @@ const (
 	ManagedNativeWakeEnv = "AETHER_MANAGED_NATIVE_WAKE"
 )
 
-// SessionEnv are the variables the server sets for its own programs in a
-// session or an exec in it, the whole list. Neither name of one reaches a
-// session from a workspace's variables or secrets. Their readers take the
+// NewNameReadEnv are the SessionEnv variables whose readers take the
 // CLOUDFIELD_ name first, so the server empties that name wherever it
 // builds a session's environment.
-var SessionEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv, WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, acpkeeper.CommandPrefixEnv, devexec.ControlGroupEnv}
+var NewNameReadEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, BackgroundEnv, WakeEnv, RoleCardEnv, HarnessEnv, SubsessionEnv}
+
+// SessionEnv are the variables the server sets for its own programs in a
+// session or an exec in it, the whole list. Neither name of one reaches a
+// session from a workspace's variables or secrets.
+var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, acpkeeper.CommandPrefixEnv, devexec.ControlGroupEnv)

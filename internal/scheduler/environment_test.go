@@ -443,8 +443,12 @@ func TestSessionVariablesCannotBeSetThroughTheirCloudfieldNames(t *testing.T) {
 	}
 	for _, name := range coordtransport.SessionEnv {
 		twin := envname.New(name)
-		if v, ok := created.Env[twin]; !ok || v != "" {
+		v, ok := created.Env[twin]
+		switch {
+		case slices.Contains(coordtransport.NewNameReadEnv[:], name) && (!ok || v != ""):
 			t.Errorf("created container %s = %q (set %v), want it set empty so neither the workspace nor an image's ENV supplies it", twin, v, ok)
+		case !slices.Contains(coordtransport.NewNameReadEnv[:], name) && ok:
+			t.Errorf("created container %s = %q, want it unset: no reader takes it", twin, v)
 		}
 	}
 }
