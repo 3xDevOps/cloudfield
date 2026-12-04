@@ -148,6 +148,29 @@ func TestRecordClaim(t *testing.T) {
 	}
 }
 
+// A claim reported again, its answer lost, is a success that writes
+// nothing; a claim by another account still finds the server owned.
+func TestRecordClaimRepeated(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	later := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: "v2.0.0", At: testNow.Add(time.Hour)}
+	if err := s.RecordClaim(ctx, serverA, "renamed", edgeproto.PolicyApprovedDevices, edgeproto.AccountPrincipal(owner()), later, testNow.Add(time.Hour)); err != nil {
+		t.Fatalf("repeated claim by the owner: %v", err)
+	}
+	if srv, err := s.Server(ctx, serverA); err != nil || srv.Owner == nil || srv.Owner.Subject != "1" ||
+		srv.Name != "alpha" || srv.AccessPolicy != edgeproto.PolicyAccount {
+		t.Fatalf("server after a repeated claim %+v, %v; want it as first claimed", srv, err)
+	}
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(other), testEnrollment, testNow); !errors.Is(err, ErrHasOwner) {
+		t.Fatalf("claim by another account of an owned server: %v", err)
+	}
+}
+
 func TestAccountIDIsAssignedOnce(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()

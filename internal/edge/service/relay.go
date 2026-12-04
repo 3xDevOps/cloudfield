@@ -88,6 +88,17 @@ func (d relayDirectory) RecordClaim(ctx context.Context, serverID, name string, 
 	return d.s.RecordClaim(ctx, serverID, name, policy, owner, origin, agentVersion)
 }
 
+func (d relayDirectory) ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error) {
+	srv, err := d.s.store.Server(ctx, serverID)
+	if errors.Is(err, edgestore.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return srv.Owner != nil && edgeproto.AccountPrincipal(srv.Owner.Account) == owner, nil
+}
+
 func (d relayDirectory) ConnectorUsed(ctx context.Context, serverID, origin string) error {
 	if !d.s.recording.Load() {
 		return nil

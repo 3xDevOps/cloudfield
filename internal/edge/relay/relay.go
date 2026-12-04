@@ -67,6 +67,8 @@ type Directory interface {
 	// for owner presented its claim code. name, policy and agentVersion
 	// are from its hello, and origin the relay origin it enrolled at.
 	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error
+	// ClaimedBy reports whether owner owns serverID.
+	ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error)
 	// TransferOwner records owner as the owner of the claimed server
 	// serverID, which reported the transfer.
 	TransferOwner(ctx context.Context, serverID string, owner edgeproto.Principal) error
@@ -617,6 +619,9 @@ func (r *Relay) Remove(ctx context.Context, serverID string, owner edgeproto.Acc
 	if err := r.dir.Remove(ctx, serverID, owner); err != nil {
 		return fmt.Errorf("relay: remove server %s: %w", serverID, err)
 	}
+	r.mu.Lock()
+	r.dropClaimsLocked(serverID)
+	r.mu.Unlock()
 	r.unenroll(ctx, serverID)
 	return nil
 }
