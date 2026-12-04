@@ -370,8 +370,8 @@ func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 				nonces[e.link] = m.NoticeNonce
 			case edgeproto.Ready:
 				if e.link.host == hostA {
-					m.Notices = edgeproto.Notices{{State: edgeproto.NoticeRetired, Origin: from, Replacement: replacement}}
-					m.NoticesSignature = edgeproto.SignNotices(key, m.ServerID, relayA, nonces[e.link], m.Notices)
+					m.Notices.Sent = []edgeproto.Notice{{State: edgeproto.NoticeRetired, Origin: from, Replacement: replacement}}
+					m.NoticesSignature = edgeproto.SignNotices(key, m.ServerID, relayA, nonces[e.link], m.Notices.Sent)
 					return m, true
 				}
 			}
@@ -379,17 +379,22 @@ func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 		})
 	}
 	refused := fmt.Sprintf("dial %s/v1/server/control: 410 Gone: retired; this edge is at %s; the edge at %s sends no notice signed with the pinned key "+
-		"that %s is retired, and a refusal alone does not show it, so nothing changed. If %s no longer answers for this edge: confirm %s and the edge key's fingerprint "+
+		"that %s is retired, and a refusal alone does not show it, so edge-url was not changed. If %s no longer answers for this edge: confirm %s and the edge key's fingerprint "+
 		"with whoever runs the edge, then run sudo cloudfield-server config set edge-url %s and sudo systemctl restart aether-server", from, relayA, relayA, from, from, relayA, relayA)
 
 	if _, err = moveHeld(t, s, from, relayA); err == nil || err.Error() != refused {
 		t.Errorf("a 410 alone: %v\nwant: %s", err, refused)
 	}
 	backOnline(t, h, s)
+	// The edge has proved it holds its key on this server's connections,
+	// so notices signed with another key refuse the connection.
 	signWith(wrongKey, relayA)
-	if _, err = moveHeld(t, s, from, relayA); err == nil || err.Error() != refused {
-		t.Errorf("a notice signed with another key: %v\nwant: %s", err, refused)
+	noProof := "the edge at " + relayA + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(h.edgeKey().Public().(ed25519.PublicKey)) +
+		" but did not prove on this connection that it holds it (edgeproto: the notices are not signed by the edge key for this server, address and nonce)"
+	if _, err = moveHeld(t, s, from, relayA); err == nil || !strings.Contains(err.Error(), noProof) {
+		t.Errorf("a notice signed with another key: %v\nwant: %s", err, noProof)
 	}
+	h.proxy.setTamper(t, nil)
 	backOnline(t, h, s)
 	signWith(h.edgeKey(), "http://127.0.0.3:9")
 	want := fmt.Sprintf("the edge at %s says, signed with the pinned key, that %s is retired in favour of http://127.0.0.3:9; "+
@@ -421,7 +426,7 @@ func TestEdgeMoveRefusesARetiringTarget(t *testing.T) {
 	s := h.newServer(edgeproto.PolicyAccount)
 	h.claimServer(h.login(alice)[0], s)
 	_, err := moveHeld(t, s, relayA, relayB)
-	if want := fmt.Sprintf("the edge says, signed with the pinned key, that %s is retiring on 2027-03-01 and names %s, where this server already is; nothing changed",
+	if want := fmt.Sprintf("the edge says, signed with the pinned key, that %s is retiring on 2027-03-01 and names %s, where this server already is; edge-url was not changed",
 		relayB, relayA); err == nil || err.Error() != want {
 		t.Errorf("move to a retiring address: %v\nwant: %s", err, want)
 	}
