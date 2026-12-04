@@ -59,9 +59,8 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 			env = append(append([]string{}, env...), devexec.ControlGroupEnv+"="+gid)
 		}
 	}
-	execID := processID("managed")
 	argv := append([]string{coordtransport.CLIPath, devexec.Command, mode, spec.CreationKey, claim}, spec.Argv...)
-	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: execID, Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
+	execID, p, att, err := e.spawnManaged(ctx, key, "managed", guest.ProcessSpec{Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create managed execution: %w", err)
 	}
@@ -156,8 +155,8 @@ func (m *managedExec) Attachment() runtime.Attachment {
 }
 
 func (m *managedExec) control(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
-	p, att, err := m.engine.spawn(ctx, m.key, guest.ProcessSpec{
-		ID: processID("control"), Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
+	_, p, att, err := m.engine.spawnManaged(ctx, m.key, "control", guest.ProcessSpec{
+		Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
 	})
 	if err != nil {
 		return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)

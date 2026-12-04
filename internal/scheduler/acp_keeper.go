@@ -287,24 +287,28 @@ func (d *acpDriver) stopExec(exec runtime.ManagedExec) error {
 
 // stopStaleExec stops the keeper, or the adapter an older server ran without
 // one, that an earlier open or server process started and that is not
-// reattached.
-func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) {
+// reattached. One it ran out of time to ask about may still run, so it stays
+// recorded and the open fails rather than start a second agent beside it.
+func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error {
 	d.s.mu.Lock()
 	stale := entry.agentExec
 	d.s.mu.Unlock()
 	if stale == nil {
-		return
+		return nil
 	}
 	if managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok {
 		if exec, err := managed.RecoverExec(ctx, *stale); err == nil {
 			if stopErr := d.stopExec(exec); stopErr != nil {
 				slog.Warn("scheduler: stop the earlier ACP server", "run", entry.runID, "error", stopErr)
 			}
+		} else if ctx.Err() != nil {
+			return fmt.Errorf("%w: find the earlier ACP server to stop it: %w", errKeeperUnreached, err)
 		} else {
 			slog.Info("scheduler: earlier ACP server is gone", "run", entry.runID, "error", err)
 		}
 	}
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = nil, nil })
+	return nil
 }
 
 func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {

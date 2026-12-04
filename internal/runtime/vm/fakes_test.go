@@ -669,6 +669,9 @@ type fakeHelper struct {
 	browser      string
 	browserSpec  guest.BrowserSpec
 	browserCalls []string
+	// slowStarts is how many of the next Spawns the helper gives up on, as
+	// in a guest too slow to start a program within the helper's limit.
+	slowStarts int
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
@@ -718,6 +721,11 @@ func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, 
 	defer g.mu.Unlock()
 	if _, ok := g.procs[spec.ID]; ok {
 		return nil, errors.New("already exists")
+	}
+	if g.slowStarts > 0 {
+		g.slowStarts--
+		time.Sleep(5 * time.Millisecond)
+		return nil, &guest.StartError{Code: 126, TimedOut: true, Err: fmt.Errorf("guest: spawn %s: start %s: the program did not start within 10s", spec.ID, spec.Argv[0])}
 	}
 	out := g.output[spec.Argv[0]]
 	if len(spec.Argv) >= 8 && spec.Argv[1] == devexec.Command && spec.Argv[2] == "control" {

@@ -139,6 +139,45 @@ func TestManagedExecRecoveryKeepsTheExitRecordAndTransientErrors(t *testing.T) {
 	}
 }
 
+// A guest that was just restored, or is short of CPU, can take longer than
+// the helper allows to start a program. That says nothing about the
+// execution the server asks about: reporting it unavailable had the server
+// stop a live agent and start another.
+func TestManagedExecOutlastsStartsTheGuestGaveUpOn(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	slow := func(n int) {
+		g.mu.Lock()
+		g.slowStarts = n
+		g.mu.Unlock()
+	}
+	slow(2)
+	m, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatalf("an execution whose first starts were too slow: %v", err)
+	}
+	slow(2)
+	recovered, err := h.engine.recoverExec(t.Context(), "run-a", m.Identity())
+	if err != nil {
+		t.Fatalf("recovery while the guest was too slow to start the question: %v", err)
+	}
+	if st, stErr := recovered.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the recovered execution = %+v, %v, want it running", st, stErr)
+	}
+	slow(1 << 20)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = h.engine.recoverExec(ctx, "run-a", m.Identity())
+	if ctx.Err() == nil || !errors.Is(err, runtime.ErrExecUnavailable) || errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("recovery in a guest that stays too slow = %v, want unavailable, not gone, once its time is up", err)
+	}
+	slow(0)
+	if st, stErr := m.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the execution after the slow guest = %+v, %v, want it still running", st, stErr)
+	}
+}
+
 func TestPausedVMsAreNotAskedForStats(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
