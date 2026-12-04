@@ -421,26 +421,25 @@ only removes; it cannot let a call past a role check.
   (`internal/assistant/assistant.go:992-1001`), so a background process left
   by one turn acts under the next turn's origin, or as the person when no
   turn runs. R2 changes three things, for person turns and wake turns alike:
-  - The server issues a token at the start of every turn and revokes it at
-    the turn's end; a call on the tool socket
-    (`internal/mcpbridge/assistant.go:12-14`) must carry the running turn's
-    token, and its origin is that turn's. A call with no valid token is
-    unattended: it can only park. The dashboard fallback in `turn()` is no
-    longer used for authority.
-  - At the end of every turn the server stops the adapter's whole process
-    tree (adapter, `aether mcp --assistant` bridge and anything they
-    started, `internal/assistant/assistant.go:560-565`) and then every
-    other process in the container except its PID 1 (`assistantIdle`, whose
-    TERM trap would stop the container,
-    `internal/scheduler/assistant_container.go:36`), so a process that left the group with
-    `setsid` (today's stop kills one process group,
-    `internal/devexec/supervisor_linux.go:170`, `:219`) dies too. The next
-    turn resumes the agent session from its stored id. The bridge starts
-    with the adapter, so the turn's token is passed in the bridge's
-    environment at that start; no process outlives the turn that started
-    it, so none can read a later turn's token. PR 2.3's test leaves a
-    `setsid` process that tries the next turn's token. The container stays up; PR 2.3 measures whether the vendor's
-    sign-in check runs again on each adapter start.
+  - **Requirement:** nothing started in one turn can make a call in a later
+    turn or under a later turn's authority, and the turn-end stop leaves the
+    container usable for the next turn. A call that no running turn can
+    vouch for is unattended: it can only park. The dashboard fallback in
+    `turn()` is no longer used for authority.
+  - **Mechanism: the first task of PR 2.3**, a spike that writes the
+    planted-process tests first (a background child, a `setsid` process, a
+    process that reads a later turn's environment, each trying a call in the
+    next turn), then picks the mechanism that passes them and gets its own
+    two reviewers and security pass. Four review rounds of this plan found
+    a flaw in each paper mechanism (kill all but the adapter; kill the
+    adapter tree; kill every process; spare PID 1, `assistantIdle`,
+    `internal/scheduler/assistant_container.go:36`), with the facts the
+    spike starts from: the bridge `aether mcp --assistant` starts once with
+    the adapter (`internal/assistant/assistant.go:560-565`), today's stop
+    kills one process group (`internal/devexec/supervisor_linux.go:170`,
+    `:219`), and the container's PID 1 exits on TERM. The spike also
+    measures whether the vendor's sign-in check runs again on each adapter
+    start.
   - Wake turns and person turns stay in one container and one queue, so
     they never run at the same time (`internal/assistant/queue.go` runs one
     entry at a time); a wake turn uses its own agent session (a second ACP
@@ -534,7 +533,7 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
   are agent tools whose timers live in the agent process;
   `internal/acphost/wakeups.go:11-21` only observes completed calls, so
   refusing them on the socket cannot stop them. Every turn's adapter
-  process tree ends with the turn (Enforcement), taking its timers with it; for the
+  process tree cannot outlast its turn (Enforcement), so its timers die with it; for the
   person's session the server writes managed settings that deny both tools
   (`/etc/claude-code` is empty and read-only in the container today,
   `docs/assistant.md:28-30`), and PR 2.3 proves with the pinned adapter that
@@ -626,7 +625,7 @@ reuse `internal/push` levels and the 2-minute burst.
 | --- | --- | --- | --- |
 | 2.1 | `feat(server): grant delegates authority per workspace` — tables, `grant.Decide`, per-call origin, dispatch backstop incl. parked runs and relays, reply rows, Pause, ceiling, adoption after handoff, audit fields, CLI | L ~2,400 | yes |
 | 2.2 | `feat(events): queue each member's events and route them without a model` — `member_events`, need keys, policy step, coalescing, reconcile sweep, watch follow without expiry | L ~2,000 | yes (delivery) |
-| 2.3 | `feat(assistant): wake the assistant from state on events it may handle` — state pack, wake session, per-turn tokens and process kill, budgets, start and usage handling, cancel escalation, no own timers, model setting, the **Use the Assistant** switch (off: no panel, no wakes, no Assistant pushes). Reports time to first token of a person-started turn before and after ending the process tree per turn; a median more than 2 seconds slower stops the PR for the liaison. `docs/assistant.md` says anything left running in the Assistant's shell ends with the turn | L ~2,400 | yes |
+| 2.3 | `feat(assistant): wake the assistant from state on events it may handle` — state pack, wake session, the turn-end stop (first, as a spike with the planted-process tests; Enforcement), budgets, start and usage handling, cancel escalation, no own timers, model setting, the **Use the Assistant** switch (off: no panel, no wakes, no Assistant pushes). Reports time to first token of a person-started turn before and after the turn-end stop; a median more than 2 seconds slower stops the PR for the liaison. `docs/assistant.md` says anything left running in the Assistant's shell ends with the turn | L ~2,400 | yes |
 | 2.4 | `feat(dashboard): show authority, what was handled and the activity` — Authority page, proposal card, Pause, Handled for you with Overrule, parked actions, the brief at the top of the panel, Activity, phone, push changes | M ~1,800 | yes (pushes, parked approvals) |
 | 2.5 | `feat(push): tell a member when Cloudfield is unhealthy` — health events and push; desktop and Android notifications | M ~900 | no |
 | 2.6 | `docs(assistant): describe the liaison` and injection evals in `internal/assistant/eval` covering the attack findings | S ~600 | no |
@@ -819,7 +818,7 @@ design review.
 | Threat | Control | Release |
 | --- | --- | --- |
 | A session, page or report steers the Assistant | Grant bounds every unattended call; typed option answers only; restricted list | R2 |
-| Leftover processes act as the person (attack A1) | Per-turn token on every call; no token means unattended; processes killed after every turn | R2 |
+| Leftover processes act as the person (attack A1) | Nothing from one turn calls in a later one; no vouching turn means unattended; mechanism proven by PR 2.3's spike tests, not chosen in this plan | R2 |
 | A teammate hands over a session to gain merge (A2) | Received runs need Adopt | R2 |
 | Agent text saved as the person's preference (A3) | No preference saves in wake turns | R2 |
 | "Always" through the agent's own option (A4) | Server allows only allow-once and deny-once | R3 |
@@ -874,7 +873,7 @@ fixes it; no real agent login and no installed agent CLI.
 | Wrong pull request named | Done lines name only PRs recorded on the run's verification; the model cannot type a PR into a done line | R3 |
 | Hold and go crossed | Two directives sent out of order apply by version | R3K |
 | A lead sat silent for hours with its sandbox gone | A lead that cannot be woken (wake error) appears in Needs you within one sweep | R2 |
-| A planted process acts later (attack A1) | A tool-socket call made after its turn ended parks while auto-approval is on | R2 |
+| A planted process acts later (attack A1) | A background child, a `setsid` process and one reading a later turn's environment each try a call in the next turn: each parks while auto-approval is on, and the next turn runs | R2 |
 
 ## Release acceptance
 
