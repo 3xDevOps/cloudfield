@@ -397,18 +397,6 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
   })
 
-  it('shows an added login\'s Sign in again disabled with the server\'s reason, and keeps Add login', async () => {
-    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
-    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed(two), replace_refused: 'sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again' })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
-    mount()
-    await flush()
-    expect(within(claudeRow()).getByRole('button', { name: 'Add login' })).toHaveProperty('disabled', false)
-    const again = within(claudeRow()).getByRole('button', { name: 'Sign in again to work' })
-    expect(again).toHaveProperty('disabled', true)
-    expect(document.getElementById(again.getAttribute('aria-describedby')!)!.textContent).toBe('Sign in again cannot run on this server: sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again')
-  })
-
   it('offers Sign in again on a healthy added login, as the vendor may reject a login whose files look fine', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
@@ -475,7 +463,7 @@ describe('Claude Code logins', () => {
     expect(useStore.getState().headerPrimaries).toBe(1)
     expect(api.agentLoginResult).toHaveBeenCalledWith('claude', 'lgn-spare000001', expect.any(AbortSignal))
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Return to the sign-in' }))
-    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add', login: 'lgn-spare000001' })
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add', login: 'lgn-spare000001', name: 'spare', replaces: null, console: false })
     act(() => useSignInDialog.setState({ target: null }))
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Cancel sign-in' }))

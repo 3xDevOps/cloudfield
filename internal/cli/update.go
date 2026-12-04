@@ -9,6 +9,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
+// ServerUpdateHint tells a person to update a server too old for the
+// command just run. A client cannot know whether that server's host has
+// cloudfield-server: the link exists only since v0.8.7, and an older
+// updater or installer leaves a host with aether-server alone.
+const ServerUpdateHint = "update the server: run `sudo cloudfield-server update` on its host; if `cloudfield-server` is not found, run `sudo aether-server update`"
+
 // MatchServer is the release a client on running installs to catch up
 // with a linked server: the server's release, when the server's gate
 // orders it above the client (selfupdate.Ahead), so a client the gate

@@ -710,12 +710,21 @@ func (r *Relay) deletionApplied(reg *registration, d edgeproto.AccountDeleted) {
 	}
 }
 
-// directoryWrite is a claimed server's latest directory push waiting to
-// be stored.
-type directoryWrite struct {
+// directoryPush is a directory reg pushed at queued, waiting to be
+// stored, and how long to wait before storing it again should its store
+// fail. retried marks a push whose store failed.
+type directoryPush struct {
 	reg     *registration
 	entries []edgeproto.DirectoryEntry
-	pending bool
+	queued  time.Time
+	retry   time.Duration
+	retried bool
+}
+
+// directoryWrite holds a claimed server's latest directory push waiting
+// to be stored.
+type directoryWrite struct {
+	pending *directoryPush
 }
 
 func (r *Relay) replaceDirectory(reg *registration, m edgeproto.Directory) {
@@ -728,48 +737,110 @@ func (r *Relay) replaceDirectory(reg *registration, m edgeproto.Directory) {
 	reg.directory, reg.hasDirectory = m.Entries, true
 }
 
+// queueDirectoryLocked ignores a push from a control channel the server
+// replaced: its frame can be read after the replacement, and would stand
+// in for the current channel's push.
 func (r *Relay) queueDirectoryLocked(reg *registration, entries []edgeproto.DirectoryEntry) {
+	if r.servers[reg.id] != reg {
+		return
+	}
 	w := r.directories[reg.id]
 	if w == nil {
 		w = &directoryWrite{}
 		r.directories[reg.id] = w
 		go r.storeDirectories(reg.id, w)
 	}
-	w.reg, w.entries, w.pending = reg, entries, true
+	retry := r.directoryInterval
+	if p := w.pending; p != nil && p.reg == reg {
+		retry = p.retry
+	}
+	w.pending = &directoryPush{reg: reg, entries: entries, queued: time.Now(), retry: retry}
 }
+
+// maxDirectoryRetry bounds the wait before storing again a directory whose
+// store failed.
+const maxDirectoryRetry = time.Minute
 
 // storeDirectories stores serverID's latest pushed directory at most once
 // per directoryInterval, and ends after an interval with no push. It is
 // keyed by server id, not by control channel, so reconnecting does not
-// skip the wait.
+// skip the wait. A store that fails other than by a refusal is retried
+// while its control channel lasts, at a doubling interval: the server
+// pushes a directory only when it changes, so it would not send this one
+// again. A push whose control channel has ended is dropped unstored. A
+// retry an account deletion owed to the server overtook is dropped too,
+// and its control channel closed: the server learns of the deletion when
+// it enrolls again, and then pushes its whole directory.
 func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
 	for {
 		r.mu.Lock()
-		if !w.pending {
+		p := w.pending
+		w.pending = nil
+		if p == nil {
 			delete(r.directories, serverID)
 			r.mu.Unlock()
 			return
 		}
-		reg, entries := w.reg, w.entries
-		w.pending, w.entries = false, nil
+		live := r.servers[serverID] == p.reg && p.reg.ctx.Err() == nil
 		r.mu.Unlock()
-		if err := r.storeDirectory(reg, entries); err != nil && reg.ctx.Err() == nil {
-			slog.Warn("relay: directory not stored; closing the control channel", "server", serverID, "error", err)
-			reg.cancel(err)
+		if !live {
+			continue
 		}
-		if !sleep(r.ctx, r.directoryInterval) {
+		var backoff time.Duration
+		err := r.storeDirectory(p)
+		var refusal edgeproto.Refusal
+		switch {
+		case err == nil || p.reg.ctx.Err() != nil:
+		case errors.As(err, &refusal), errors.Is(err, ErrDeletionOwed):
+			slog.Warn("relay: directory not stored; closing the control channel", "server", serverID, "error", err)
+			p.reg.cancel(err)
+		default:
+			slog.Warn("relay: directory not stored; retrying", "server", serverID, "delay", p.retry, "error", err)
+			next := min(2*p.retry, maxDirectoryRetry)
+			r.mu.Lock()
+			switch {
+			case w.pending == nil:
+				w.pending = &directoryPush{reg: p.reg, entries: p.entries, queued: p.queued, retry: next, retried: true}
+			case w.pending.reg == p.reg:
+				w.pending.retry = next
+			}
+			r.mu.Unlock()
+			backoff = p.retry - r.directoryInterval
+		}
+		if !r.waitDirectory(r.directoryInterval, nil) {
+			return
+		}
+		if backoff > 0 && !r.waitDirectory(backoff, p.reg.ctx.Done()) {
 			return
 		}
 	}
 }
 
-func (r *Relay) storeDirectory(reg *registration, entries []edgeproto.DirectoryEntry) error {
-	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
-	defer cancel()
-	if err := r.dir.ReplaceDirectory(ctx, reg.id, entries); err != nil {
-		return fmt.Errorf("relay: store directory of %s: %w", reg.id, err)
+// waitDirectory waits d, or until done closes, and reports false once the
+// relay stops.
+func (r *Relay) waitDirectory(d time.Duration, done <-chan struct{}) bool {
+	select {
+	case <-r.directoryAfter(d):
+	case <-done:
+	case <-r.ctx.Done():
+		return false
 	}
-	r.revoke(reg.id)
+	return true
+}
+
+func (r *Relay) storeDirectory(p *directoryPush) error {
+	ctx, cancel := context.WithTimeout(p.reg.ctx, directoryTimeout)
+	defer cancel()
+	var err error
+	if p.retried {
+		err = r.dir.ReplaceRetriedDirectory(ctx, p.reg.id, p.entries, p.queued)
+	} else {
+		err = r.dir.ReplaceDirectory(ctx, p.reg.id, p.entries)
+	}
+	if err != nil {
+		return fmt.Errorf("relay: store directory of %s: %w", p.reg.id, err)
+	}
+	r.revoke(p.reg.id)
 	return nil
 }
 

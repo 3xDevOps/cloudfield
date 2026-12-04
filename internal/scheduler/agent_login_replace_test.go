@@ -68,7 +68,7 @@ func (e *signInEnv) addWork(t *testing.T, anonymous bool) domain.AgentLogin {
 // replace signs login in again with a stand-in that runs save.
 func (e *signInEnv) replace(t *testing.T, login domain.LoginID, save func(runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
 	t.Helper()
-	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", login, nil)
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", login, e.console, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
 	}
 	defer func() { _ = held.Close() }()
 	var reported []domain.AgentLogin
-	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(l domain.AgentLogin) { reported = append(reported, l) })
+	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, func(l domain.AgentLogin) { reported = append(reported, l) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +247,33 @@ func TestSignInAgainRefusesAnotherKindOrAccount(t *testing.T) {
 	}
 }
 
+// Signing a login in again runs the sign-in of the kind it recorded: a
+// Console login runs the Console sign-in though the client, older than
+// console, asked for none, and a Console sign-in asked for a subscription
+// login is refused before anything runs.
+func TestSignInAgainRunsTheKindTheLoginRecorded(t *testing.T) {
+	e := newSignInEnv(t)
+	e.console = true
+	_, api, err := e.signIn(t, "api", e.saving(t, "ada@api.example.test", "org-api", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", api.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runSignIn(t, id, e.saving(t, "ada@api.example.test", "org-api", true)); err != nil {
+		t.Fatalf("signing the Console login in again without console: %v; want the Console sign-in run and kept", err)
+	}
+
+	e.console = false
+	work := e.addWork(t, false)
+	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, true, nil); !errors.Is(err, ErrNoConsoleSignIn) ||
+		err.Error() != `no Anthropic Console sign-in: your login "work" is a subscription login, so it signs in again with a subscription; add an Anthropic Console login as a new login` {
+		t.Fatalf("a Console sign-in again of a subscription login = %v; want it refused", err)
+	}
+}
+
 // A login that recorded no account is signed in again by a sign-in of its
 // kind, and turned off for shares, as agent.login.share off does.
 func TestSignInAgainOfALoginWithNoAccountTurnsSharesOff(t *testing.T) {
@@ -294,13 +321,13 @@ func TestSignInAgainThatDoesNotFinishLeavesTheLogin(t *testing.T) {
 		e.wantGone(t, id)
 	}
 
-	unopened, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
+	unopened, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
 	if err != nil {
 		t.Fatal(err)
 	}
 	cancelled(unopened)
 
-	running, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
+	running, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +350,7 @@ func TestSignInAgainOfALoginRemovedMeanwhileAddsNothing(t *testing.T) {
 	e := newSignInEnv(t)
 	ctx := t.Context()
 	work := e.addWork(t, false)
-	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, nil)
+	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,10 +399,10 @@ func TestSignInAgainOfAnotherMembersLoginIsNotFound(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginReplace(t.Context(), other.ID, "claude", work.ID, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.sched.BeginLoginReplace(t.Context(), other.ID, "claude", work.ID, false, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another member signing work in again: %v; want not found", err)
 	}
-	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, false, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("signing the default login in again here: %v; want not found", err)
 	}
 }
@@ -470,5 +497,152 @@ func TestSignInAgainKeepsTheOldProfileWhileTheLoginIsInUse(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
 		t.Fatalf("the login after = %s, %v; want it signed in again", data, err)
+	}
+}
+
+// On a server that runs sessions as VMs, which read a login by path, Sign
+// in again gives the login the sign-in's directory and leaves the one a
+// session on it mounted as it was, so that session cannot write its old
+// sign-in over the new one; the old directory goes at the first reconcile
+// once no session is on the login.
+func TestSignInAgainOnSessionVMsGivesTheLoginANewDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
+	old, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err = e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	id, again, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))
+	if err != nil || again.ID != work.ID {
+		t.Fatalf("sign in again on session VMs = %+v, %v; want work signed in again", again, err)
+	}
+	now, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil || now == old {
+		t.Fatalf("the login's directory after = %s, %v; want a new one", now, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
+		t.Fatalf("the login after = %s, %v; want it signed in again", data, err)
+	}
+	oldNow := func() string {
+		t.Helper()
+		data, readErr := os.ReadFile(filepath.Join(old, memberhome.LoginCredentials))
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			t.Fatal(readErr)
+		}
+		return string(data)
+	}
+	if oldNow() != addedLoginFile {
+		t.Fatal("the directory the session mounted changed while it runs")
+	}
+	e.wantGone(t, id)
+	if stored, err := e.logins.List(e.member.ID); err != nil || len(stored) != 1 || stored[0].ID != work.ID {
+		t.Fatalf("login directories = %+v, %v; want work alone", stored, err)
+	}
+	if err := e.sched.ReconcileLogins(ctx, e.member.ID); err != nil || oldNow() != addedLoginFile {
+		t.Fatalf("after a reconcile while the session runs: %v; want the old directory kept", err)
+	}
+	// A sign-in again holds the member's logins lock while Renew names the
+	// new directory, so a reconcile waits for it before telling old from new.
+	// Taken before the session ends, the lock also holds back the reconcile
+	// the sign-in's end may still be running.
+	unlock := e.sched.LockLogins(e.member.ID)
+	ended := time.Now()
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, &ended); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.sched.ReconcileLogins(ctx, e.member.ID) }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("a reconcile finished while a sign-in held the logins lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if oldNow() != addedLoginFile {
+		t.Fatal("a reconcile removed the old directory while a sign-in held the logins lock")
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(old); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the old directory once no session is on the login: %v; want it gone", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
+		t.Fatalf("the login after the reconcile = %s, %v", data, err)
+	}
+
+}
+
+// A login signed in again on a server with session VMs gets a new directory
+// at every later sign-in again on containers too: a VM that outlived the
+// server's switch to containers may still serve the current one.
+func TestSignInAgainOnContainersKeepsARenewedLoginsDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	const vmSignIn domain.LoginID = "lgn-vmsign00000"
+	dir, err := e.logins.Add(e.member.ID, "claude", vmSignIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(againLoginFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := os.ReadFile(filepath.Join(base, "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "identity.json"), identity, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.logins.Renew(e.member.ID, "claude", vmSignIn, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	served, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	outlived := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err = e.db.CreateRun(ctx, outlived); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false)); err != nil {
+		t.Fatalf("sign in again on containers: %v", err)
+	}
+	if latest, pathErr := e.logins.Path(e.member.ID, "claude", work.ID); pathErr != nil || latest == served {
+		t.Fatalf("the login's directory after a sign-in again on containers = %s, %v; want a new one", latest, pathErr)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(served, memberhome.LoginCredentials)); readErr != nil || string(data) != againLoginFile {
+		t.Fatalf("the directory a VM may still serve holds %s, %v after a sign-in again on containers; want it as it was", data, readErr)
 	}
 }

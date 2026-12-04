@@ -1,16 +1,24 @@
 name: CI suite
 
 # Every job of CI beyond the pull request checks. ci.yml calls it once, so a
-# run that skips it (a pull request, or a push to main whose commit the merge
-# queue already passed) reports one skipped check rather than one per job.
-# ci-ready.yml calls it with full false, which runs only the four integration
-# jobs and dashboard-e2e. The cache lanes each job owns are described at the
+# run that skips it (a pull request) reports one skipped check rather than
+# one per job. core is the four integration jobs, dashboard-e2e and, for a
+# change that can affect them, the VM tests; full is the rest. ci-ready.yml
+# and the merge queue run core alone, the push to main whose commit the
+# queue passed runs full alone, and the nightly run and any other push run
+# both. The full jobs save their caches only in a run of both: one save of
+# each for every merge would turn over the repository's 10 GB of caches
+# every ten merges. The cache lanes each job owns are described at the
 # top of ci.yml.
 on:
   workflow_call:
     inputs:
+      core:
+        description: Whether to run the integration, VM and dashboard end-to-end jobs
+        type: boolean
+        default: true
       full:
-        description: Whether to run every job, not only the integration and dashboard end-to-end jobs
+        description: Whether to run the other jobs (arm64, the edge image, Windows, the release build), which the merge queue leaves to the push to main
         type: boolean
         required: true
       vm:
@@ -42,6 +50,7 @@ jobs:
   # with every server test no other job names.
   integration-server-rest:
     name: integration (server-rest, browser)
+    if: ${{ inputs.core }}
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
@@ -76,6 +85,7 @@ jobs:
   # hang ends in go test's goroutine dump.
   integration-server-restart:
     name: integration (server-restart, server-flows)
+    if: ${{ inputs.core }}
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
@@ -106,6 +116,7 @@ jobs:
   # failed.
   integration-packages:
     name: integration (scheduler, other packages)
+    if: ${{ inputs.core }}
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
@@ -128,6 +139,7 @@ jobs:
   # loaded here.
   integration-agents:
     name: integration (server-chaos, agents, smoke)
+    if: ${{ inputs.core }}
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
@@ -252,7 +264,7 @@ jobs:
       - name: Exercise the real browser runtime
         run: sudo env "PATH=$PATH" "HOME=$HOME" AETHER_BROWSER_TEST_IMAGE=aether/browser:test go test -race -timeout=10m -tags=integration ./internal/runtime -run '^TestDockerBrowser' -v
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           mode: save
           save-modules: 'true'
@@ -261,7 +273,7 @@ jobs:
   # (ci-classify-areas.sh vm) or in the nightly run. A workflow of its own
   # so it can be started by hand on any branch.
   kvm:
-    if: ${{ inputs.full && inputs.vm }}
+    if: ${{ inputs.core && inputs.vm }}
     permissions:
       contents: read
     uses: ./.github/workflows/kvm.yml
@@ -279,6 +291,7 @@ jobs:
   # gate and this one starts containers.
   dashboard-e2e:
     name: dashboard-e2e (${{ matrix.shard }}/3)
+    if: ${{ inputs.core }}
     strategy:
       fail-fast: false
       matrix:
@@ -367,7 +380,7 @@ jobs:
           mapfile -t packages <<< "$pkgs"
           go test ./cmd/aether "${packages[@]}"
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           mode: save
           save-modules: 'true'
@@ -408,6 +421,8 @@ jobs:
   windows-install:
     if: ${{ inputs.full }}
     uses: ./.github/workflows/windows-install.yml
+    with:
+      save-caches: ${{ inputs.core }}
 
   # `aether gui build` unpacks the desktop sources embedded in the CLI and
   # runs electron-builder, the way users build the desktop shell.
@@ -447,7 +462,7 @@ jobs:
       - name: Cross-compile release binaries
         run: make release-binaries
       - uses: ./.github/actions/go-cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           mode: save
           variant: release
@@ -539,7 +554,7 @@ jobs:
             { echo "the downloaded Node has no executable node" >&2; exit 1; }
           test -x ~/.local/share/cloudfield/desktop/aether-desktop
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('desktop/package.json') }}
@@ -592,7 +607,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: rm -rf .gradle-cache/daemon .gradle-cache/native
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.core }}
         with:
           path: .gradle-cache
           key: gradle-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle.properties', 'android/**/*.gradle.kts') }}

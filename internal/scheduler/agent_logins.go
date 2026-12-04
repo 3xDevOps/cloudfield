@@ -36,11 +36,9 @@ const (
 // keeps none.
 var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
 
-// ErrReplaceOnVMs refuses Sign in again on a server that runs sessions as
-// VMs: a session VM reads its login through the file service by path, so
-// one running on the login would write its old sign-in over the new one,
-// where a container keeps writing to the file it mounted.
-var ErrReplaceOnVMs = errors.New("sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again")
+// ErrNoConsoleSignIn refuses a Console sign-in of an agent whose profile has
+// no ConsoleLoginCommand.
+var ErrNoConsoleSignIn = errors.New("no Anthropic Console sign-in")
 
 // ErrNoStartLogin refuses a launch that names no login when none of the
 // launcher's own logins serves without being named.
@@ -58,6 +56,8 @@ type loginSignIn struct {
 	// replaces is the added login this sign-in signs in again, read only
 	// when it succeeds: everything the sign-in makes and removes is id's.
 	replaces domain.LoginID
+	// console: it runs the profile's ConsoleLoginCommand.
+	console bool
 	// started: its terminal opened; created: this attempt made the login's
 	// directory, which only it may remove; cancelled: why it was ended from
 	// outside, so it must not provision further nor add a login.
@@ -103,6 +103,32 @@ func carriesAddedLogin(profile harness.Profile) error {
 	return nil
 }
 
+// signInCommand is the argv of profile's sign-in: its Anthropic Console one
+// when console is set.
+func signInCommand(profile harness.Profile, console bool) ([]string, error) {
+	if !console {
+		return strings.Fields(profile.LoginCommand), nil
+	}
+	if profile.ConsoleLoginCommand == "" {
+		return nil, fmt.Errorf("%w for %s on this server; sign in without console", ErrNoConsoleSignIn, profile.Name)
+	}
+	return strings.Fields(profile.ConsoleLoginCommand), nil
+}
+
+// refuseConsole refuses a Console sign-in of agent member's sessions have no
+// Console sign-in command for.
+func (s *Scheduler) refuseConsole(ctx context.Context, member domain.MemberID, agent string, console bool) error {
+	if !console {
+		return nil
+	}
+	profile, err := s.addedLoginProfile(ctx, member, member, agent)
+	if err != nil {
+		return err
+	}
+	_, err = signInCommand(profile, console)
+	return err
+}
+
 // AddedLoginsRefusal is why no added login of agent can start member's own
 // sessions on this server, in words a person reads; empty when one can.
 func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string {
@@ -110,28 +136,6 @@ func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.Member
 		return err.Error()
 	}
 	return ""
-}
-
-// LoginReplaceRefusal is why Sign in again of member's added logins of
-// agent cannot run on this server, in words a person reads; empty when it
-// can.
-func (s *Scheduler) LoginReplaceRefusal(ctx context.Context, member domain.MemberID, agent string) string {
-	if err := s.refuseReplace(ctx, member, agent); err != nil {
-		return strings.TrimPrefix(err.Error(), "scheduler: ")
-	}
-	return ""
-}
-
-// refuseReplace refuses Sign in again where no added login can start a
-// session, then on a server that runs sessions as VMs.
-func (s *Scheduler) refuseReplace(ctx context.Context, member domain.MemberID, agent string) error {
-	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
-		return err
-	}
-	if s.sessionVMs() {
-		return fmt.Errorf("scheduler: %w", ErrReplaceOnVMs)
-	}
-	return nil
 }
 
 // refuseAddedLogins refuses a sign-in no added login of agent could start
@@ -146,10 +150,14 @@ func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberI
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
 // member runs one sign-in at a time. The login is added on for shares when
-// shared is true, unless it is billed per use. added, when set, is called
-// with the login once the sign-in adds it.
-func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
+// shared is true, unless it is billed per use. console runs the agent's
+// Anthropic Console sign-in. added, when set, is called with the login once
+// the sign-in adds it.
+func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+		return "", err
+	}
+	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
 		return "", err
 	}
 	if err := domain.ValidateLoginName(name); err != nil {
@@ -164,16 +172,17 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 			return "", fmt.Errorf("%w: you already have a login named %q", store.ErrConflict, name)
 		}
 	}
-	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, added: added})
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, console: console, added: added})
 }
 
 // BeginLoginReplace reserves a sign-in that signs member's added login
 // replaces of agent in again, as BeginLoginSignIn does a new one. The
 // sign-in runs under an id of its own; when it succeeds its files replace
-// the login's, which keeps its id, name, place and switches. replaced, when
-// set, is called with the login once that happened.
-func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
-	if err := s.refuseReplace(ctx, member, agent); err != nil {
+// the login's, which keeps its id, name, place and switches. console runs
+// the agent's Anthropic Console sign-in. replaced, when set, is called with
+// the login once that happened.
+func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
@@ -184,7 +193,33 @@ func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberI
 	if i < 0 {
 		return "", fmt.Errorf("%w: you have no login %q", store.ErrNotFound, replaces)
 	}
-	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: logins[i].Name, replaces: replaces, added: replaced})
+	if console, err = s.replaceConsole(member, agent, logins[i], console); err != nil {
+		return "", err
+	}
+	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
+		return "", err
+	}
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: logins[i].Name, replaces: replaces, console: console, added: replaced})
+}
+
+// replaceConsole is whether signing login in again runs the Console
+// sign-in: the kind login recorded decides, since a client that predates
+// console sends none, and asked is used only when the kind is unknown. A
+// Console sign-in asked for a subscription login is refused.
+func (s *Scheduler) replaceConsole(member domain.MemberID, agent string, login domain.AgentLogin, asked bool) (bool, error) {
+	recorded, err := s.cfg.Logins.Identity(member, agent, login.ID)
+	if err != nil {
+		return asked, nil
+	}
+	switch recorded.Kind {
+	case memberhome.LoginConsole:
+		return true, nil
+	case memberhome.LoginSubscription:
+		if asked {
+			return false, fmt.Errorf("%w: your login %q is a subscription login, so it signs in again with a subscription; add an Anthropic Console login as a new login", ErrNoConsoleSignIn, login.Name)
+		}
+	}
+	return asked, nil
 }
 
 func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) {
@@ -286,6 +321,10 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err != nil {
 		return nil, err
 	}
+	argv, err := signInCommand(profile, sign.console)
+	if err != nil {
+		return nil, err
+	}
 	member, err := s.cfg.Store.GetMember(ctx, sign.member)
 	if err != nil {
 		return nil, err
@@ -351,7 +390,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
 	}
-	return s.cfg.Runtime.ExecTTY(ctx, cid, strings.Fields(profile.LoginCommand), plan.Home, cols, rows)
+	return s.cfg.Runtime.ExecTTY(ctx, cid, argv, plan.Home, cols, rows)
 }
 
 // signInGoes refuses to provision further a sign-in that was cancelled, or
@@ -564,7 +603,7 @@ func (s *Scheduler) RunningLoginSignIn(member domain.MemberID, agent string) *pr
 	defer s.mu.Unlock()
 	for _, sign := range s.loginSignIns {
 		if sign.member == member && sign.agent == agent && !sign.ended {
-			return &protocol.AgentLoginSignIn{LoginID: string(sign.id), Name: sign.name, Replaces: string(sign.replaces), EndsAt: sign.endsAt}
+			return &protocol.AgentLoginSignIn{LoginID: string(sign.id), Name: sign.name, Replaces: string(sign.replaces), Console: sign.console, EndsAt: sign.endsAt}
 		}
 	}
 	return nil
@@ -748,27 +787,36 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 		if running {
 			continue
 		}
-		owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
-				errs = append(errs, fmt.Errorf("login %s: %w", l.ID, removeErr))
-			}
-		case err != nil:
-			errs = append(errs, fmt.Errorf("login %s: %w", l.ID, err))
-		case owner != l.Member:
-			// Moved, the directory no longer names the volume of its old
-			// path, so it stays until that volume goes.
-			if volumeErr := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); volumeErr != nil {
-				errs = append(errs, volumeErr)
-				continue
-			}
-			errs = append(errs, s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID))
-		default:
-			errs = append(errs, s.dropKept(ctx, l.Member, l.Agent, l.ID))
-		}
+		errs = append(errs, s.reconcileLogin(ctx, l))
 	}
 	return errors.Join(errs...)
+}
+
+// reconcileLogin makes login l's directories match its row, under the
+// lock a sign-in again holds from reading the rows until Renew has moved a
+// directory in and named it, so a reconcile neither takes that directory
+// for an old one nor moves the login half renewed.
+func (s *Scheduler) reconcileLogin(ctx context.Context, l memberhome.StoredLogin) error {
+	defer s.LockLogins(l.Member)()
+	owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
+			return fmt.Errorf("login %s: %w", l.ID, removeErr)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("login %s: %w", l.ID, err)
+	case owner != l.Member:
+		// Moved, the directory no longer names the volume of its old
+		// path, so it stays until that volume goes.
+		if err := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); err != nil {
+			return err
+		}
+		return s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID)
+	default:
+		return s.dropKept(ctx, l.Member, l.Agent, l.ID)
+	}
 }
 
 // removeSignInLeftovers removes what a sign-in of login id that added no

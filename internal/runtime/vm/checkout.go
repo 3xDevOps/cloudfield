@@ -83,6 +83,9 @@ func (rec *record) checkoutIdentities() []guest.Checkout {
 // the VM runs, also after the session's main process exited.
 func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error) {
 	key := string(run)
+	if v, ok := r.remote.on(key); ok {
+		return nil, v.notHere("reach the git service of")
+	}
 	if err := checkKey(key); err != nil {
 		return nil, err
 	}

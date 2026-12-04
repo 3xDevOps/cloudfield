@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -74,5 +75,61 @@ func TestCloseSessionWithoutCheck(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "Could not check what closing run-1 affects: ") || !strings.Contains(errOut.String(), "the server is older than this CLI") || closeReply.params() == nil {
 		t.Fatalf("stderr %q, closed %v", errOut.String(), closeReply.params() != nil)
+	}
+}
+
+// A close that went ahead without the work in a VM that did not boot says so.
+func TestCloseSessionSaysWhatWasNotCaptured(t *testing.T) {
+	closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned", Reason: "closed; retained container",
+		CleanupError: domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: {result: protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}}, protocol.MethodRunClose: closeReply})
+	var out, errOut bytes.Buffer
+	if err := closeSession(c, "run-1", "abandoned", true, false, strings.NewReader(""), &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if want := domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF\n"; !strings.HasSuffix(errOut.String(), want) {
+		t.Fatalf("stderr %q, want it to end with %q", errOut.String(), want)
+	}
+}
+
+// Only a close made over the warning that names the boot's error
+// acknowledges it: not other warnings, and not a check that failed.
+func TestCloseSessionAcknowledgesOnlyTheShownBootError(t *testing.T) {
+	stored := domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"
+	boot := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + stored, BootError: stored}
+	pending := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup of its container and checkout is still pending"}
+	pr := protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, Detail: "Pull request acme/api#7 was open, not merged"}
+	failed := &protocol.Error{Code: protocol.CodeInternal, Message: "store: database is locked"}
+	for _, tc := range []struct {
+		name         string
+		warning      *protocol.CloseWarning
+		checkErr     *protocol.Error
+		force        bool
+		acknowledged bool
+	}{
+		{name: "boot error, force", warning: &boot, force: true, acknowledged: true},
+		{name: "boot error, yes", warning: &boot, acknowledged: true},
+		{name: "pending cleanup, force", warning: &pending, force: true},
+		{name: "pending cleanup, yes", warning: &pending},
+		{name: "other warning, force", warning: &pr, force: true},
+		{name: "other warning, yes", warning: &pr},
+		{name: "failed check, force", checkErr: failed, force: true},
+		{name: "failed check, yes", checkErr: failed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := &fakeReply{err: tc.checkErr}
+			if tc.warning != nil {
+				check.result = protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{*tc.warning}}}}
+			}
+			closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned"}}}
+			c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: check, protocol.MethodRunClose: closeReply})
+			var out, errOut bytes.Buffer
+			if err := closeSession(c, "run-1", "abandoned", tc.force, true, strings.NewReader("y\n"), &out, &errOut); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(closeReply.params()), `"acknowledged":"`+stored+`"`); got != tc.acknowledged || !tc.acknowledged && strings.Contains(string(closeReply.params()), "acknowledged") {
+				t.Errorf("run.close params = %s, want acknowledged %v", closeReply.params(), tc.acknowledged)
+			}
+		})
 	}
 }

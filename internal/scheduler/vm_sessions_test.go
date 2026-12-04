@@ -29,7 +29,8 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	profile := harness.Profile{Name: "agent", VMState: []harness.VMState{{Dir: ".agent/db", Env: "AGENT_DB_HOME"}, {Dir: ".agent/index", Seed: []string{"login.json"}}}}
+	profile := harness.Profile{Name: "agent", VMState: []harness.VMState{{Dir: ".agent/db", Env: "AGENT_DB_HOME"}, {Dir: ".agent/index", Seed: []string{"login.json"}}},
+		VMCacheEnv: map[string]string{"AGENT_MODULES": "agent/modules"}}
 	run := &domain.Run{ID: "run-1"}
 	member := &domain.Member{ID: "member"}
 	for _, vm := range []bool{false, true} {
@@ -53,10 +54,13 @@ func TestASessionVMGetsItsOwnAgentDatabases(t *testing.T) {
 			t.Errorf("VM %v: the index's login is seeded: %v", vm, seeded)
 		}
 		if !vm {
-			if len(state) != 0 || plan.Env["AGENT_DB_HOME"] != "" {
-				t.Errorf("a Docker session got VM state: %+v, %q", state, plan.Env["AGENT_DB_HOME"])
+			if len(state) != 0 || plan.Env["AGENT_DB_HOME"] != "" || plan.Env["AGENT_MODULES"] != "" {
+				t.Errorf("a Docker session got VM state: %+v, %q, %q", state, plan.Env["AGENT_DB_HOME"], plan.Env["AGENT_MODULES"])
 			}
 			continue
+		}
+		if got := plan.Env["AGENT_MODULES"]; got != "/aether-cache/agent/modules" {
+			t.Errorf("AGENT_MODULES %q, want a directory of the member's caches", got)
 		}
 		disk := filepath.Join(s.vmDatabasesRoot(), "run-1")
 		if len(state) != 2 || state[0].HostPath != disk || state[1].HostPath != disk || state[0].Subpath != "0" || state[1].Subpath != "1" ||

@@ -27,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -557,15 +558,17 @@ func (s *Service) openSession(ctx context.Context, m *member, agent string, laun
 	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
 	// The callback runs before Start returns; it learns its session then.
 	var own atomic.Pointer[acphost.Session]
+	profile, _ := harness.Lookup(agent)
 	acpSess, err := acphost.Start(ctx, att.Stdout(), att.Stdin(), acphost.Config{
 		LogPath: s.logPath(m.id),
 		Cwd:     scheduler.AssistantCwd,
 		MCPServers: []acp.McpServer{{Stdio: &acp.McpServerStdio{
 			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp", "--assistant"}, Env: []acp.EnvVariable{},
 		}}},
-		SessionID: resume,
-		Logger:    slog.Default().With("assistant", m.id),
-		OnState:   s.onState(m, own.Load),
+		SessionID:       resume,
+		Logger:          slog.Default().With("assistant", m.id),
+		OnState:         s.onState(m, own.Load),
+		HiddenSubagents: profile.Capabilities.HiddenSubagents,
 	})
 	own.Store(acpSess)
 	if err != nil {

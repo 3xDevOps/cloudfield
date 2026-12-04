@@ -61,7 +61,7 @@ test('a downloaded export imports back on the same server as nothing new', async
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(memoryPage(alice.url))
   const section = page.getByRole('region', { name: 'Export and import' })
-  await expect(section).toContainText('One file with your preferences and the team-memory notes you typed')
+  await expect(section).toContainText('One file with your preferences, the team-memory notes you typed and your environment recipe')
   await shot(page, 'section', () => section.scrollIntoViewIfNeeded())
 
   await section.getByRole('button', { name: 'Export…' }).click()
@@ -197,7 +197,7 @@ test('a name two of your workspaces share is mapped to one of them by id', async
   await choice.click()
   await expect(preview.getByRole('combobox', { name: /"project"/ })).toHaveText(`"project" (${twin.id}) · release · Owner: you`)
   await preview.getByRole('button', { name: 'Import 1 item' }).click()
-  await expect(page.getByRole('dialog', { name: 'Imported' })).toContainText('Added 0 preferences and 1 note.')
+  await expect(page.getByRole('dialog', { name: 'Imported' })).toContainText('Added 1 note.')
   const { items } = await alice.api.rpc<{ items: { body: string }[] }>('memory.search', { workspace_id: twin.id, words: 'Tuesdays' })
   expect(items.map((n) => n.body)).toEqual(['Releases go out on Tuesdays.'])
   expect(errors).toEqual([])

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -128,6 +129,18 @@ type BootSpec struct {
 	NestedDocker bool
 	PidsLimit    int64
 }
+
+// BootStep is one thing the helper did as PID 1 and how long it took.
+type BootStep struct {
+	Name string
+	Took time.Duration
+}
+
+// bootStepLimit bounds the steps of one boot, and bootStepName what a step
+// may be called: the server logs each under its name.
+const bootStepLimit = 32
+
+var bootStepName = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
 
 // State is a process's lifecycle.
 type State struct {
@@ -279,29 +292,37 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 	return info, nil
 }
 
-// Boot starts the session and returns once its main process runs, or with
-// *SetupError when the setup script failed. Every later call, including one
-// from a restarted server, returns the first call's result.
-func (c *Client) Boot(ctx context.Context, spec BootSpec) error {
+// Boot starts the session and returns once its main process runs, with the
+// helper's own steps as PID 1, or with *SetupError when the setup script
+// failed. Every later call, including one from a restarted server, returns
+// the first call's result. A helper from before it timed its steps returns
+// none.
+func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]BootStep, error) {
 	req := &guestpb.BootRequest{
 		Main: spec.Main.proto(), SetupScript: spec.SetupScript, NestedDocker: spec.NestedDocker, PidsLimit: spec.PidsLimit,
 	}
 	reply, err := retry(ctx, func() (*guestpb.BootReply, error) { return c.api.Boot(ctx, req) })
 	if err != nil {
-		return fmt.Errorf("guest: boot: %w", err)
+		return nil, fmt.Errorf("guest: boot: %w", err)
 	}
 	code := reply.GetSetupExitCode()
 	if code < 0 || code > 255 {
-		return fmt.Errorf("guest: boot: helper reports setup exit code %d", code)
+		return nil, fmt.Errorf("guest: boot: helper reports setup exit code %d", code)
 	}
 	if code != 0 {
 		output, cut := reply.GetSetupOutput(), reply.GetSetupOutputCut()
 		if len(output) > SetupOutputLimit {
 			output, cut = output[len(output)-SetupOutputLimit:], true
 		}
-		return &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
+		return nil, &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
 	}
-	return nil
+	var steps []BootStep
+	for _, s := range reply.GetBootSteps() {
+		if len(steps) < bootStepLimit && bootStepName.MatchString(s.GetName()) && s.GetMicros() <= uint64(time.Hour.Microseconds()) {
+			steps = append(steps, BootStep{Name: s.GetName(), Took: time.Duration(s.GetMicros()) * time.Microsecond})
+		}
+	}
+	return steps, nil
 }
 
 // Spawn starts a process. A spec whose ID was already used fails, also when

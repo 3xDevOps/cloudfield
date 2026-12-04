@@ -506,8 +506,8 @@ func TestLockCallsInEachStateOfAHandle(t *testing.T) {
 				release(t, s, f)
 			}
 			rng, flk := held()
-			if s.known(f.h) != nil || !rng || !flk || s.locks.fds != 2 {
-				t.Errorf("after the calls: handle open %v, other range held %v, flock held %v, %d lock descriptors; want false, true, true, 2", s.known(f.h) != nil, rng, flk, s.locks.fds)
+			if open, _ := s.known(f.h); open != nil || !rng || !flk || s.locks.fds != 2 {
+				t.Errorf("after the calls: handle open %v, other range held %v, flock held %v, %d lock descriptors; want false, true, true, 2", open != nil, rng, flk, s.locks.fds)
 			}
 		})
 	}
@@ -569,22 +569,79 @@ func TestLockCallSeesOneBindingOfItsHandle(t *testing.T) {
 	}
 }
 
-// Closing any descriptor of a file ends its owner's locks there, though
-// the close's flush did not reach the service.
-func TestRecordEndsWithAnyHandleItWasTakenThrough(t *testing.T) {
+// A classic fcntl owner's lock whose close sent no LockRelease, its flush
+// lost, still ends once the process's descriptors of the file are gone:
+// with one handle at its Release; locked through two, not at the first
+// Release but at the second.
+func TestLockWithoutAFlushEndsWithItsLastHandle(t *testing.T) {
 	dir, _ := lockDir(t)
 	vm1, vm2 := lockVM(t, dir), lockVM(t, dir)
+	other := openToLock(t, vm2, 1, "0/a.txt", unix.O_RDWR)
+	held := func() bool {
+		r, _ := vm2.Getlk(t.Context(), other.whole(9, unix.F_WRLCK))
+		return r.GetType() != unix.F_UNLCK
+	}
 	a := openToLock(t, vm1, 1, "0/a.txt", unix.O_RDWR)
-	b := openToLock(t, vm1, 2, "0/a.txt", unix.O_RDWR)
-	for _, req := range []*guestpb.HomeLockRequest{a.span(1, unix.F_WRLCK, 0, 0), b.span(1, unix.F_WRLCK, 10, 10)} {
+	if errno := lock(t, vm1, a.span(1, unix.F_WRLCK, 0, 0)); errno != 0 {
+		t.Fatal(errno)
+	}
+	release(t, vm1, a)
+	if held() {
+		t.Error("the owner's lock outlived the Release of the only handle it was taken through")
+	}
+	a = openToLock(t, vm1, 2, "0/a.txt", unix.O_RDWR)
+	b := openToLock(t, vm1, 3, "0/a.txt", unix.O_RDWR)
+	for _, req := range []*guestpb.HomeLockRequest{a.span(1, unix.F_WRLCK, 0, 0), b.span(1, unix.F_WRLCK, 5, 5)} {
 		if errno := lock(t, vm1, req); errno != 0 {
 			t.Fatal(errno)
 		}
 	}
 	release(t, vm1, a)
-	other := openToLock(t, vm2, 1, "0/a.txt", unix.O_RDWR)
-	if errno := lock(t, vm2, other.whole(1, unix.F_WRLCK)); errno != 0 {
-		t.Errorf("another VM's lock after the release of a handle the owner locked through = %v, want the owner's locks gone", errno)
+	first := held()
+	release(t, vm1, b)
+	if !first || held() {
+		t.Errorf("locked through two handles: held after the first Release %v, after the second %v; want true, false", first, held())
+	}
+}
+
+// A Release ends an owner's locks on a file, though no flush reached the
+// service, only when no other handle they were taken through stays open.
+// An OFD owner is reused by a reopen: when the new open's take arrives
+// before the old open's Release, both opens' ranges stay until the new
+// one is released; when it arrives after, the old ranges are already gone.
+func TestRecordEndsWithTheLastHandleItWasTakenThrough(t *testing.T) {
+	for _, takeFirst := range []bool{true, false} {
+		dir, _ := lockDir(t)
+		vm1, vm2 := lockVM(t, dir), lockVM(t, dir)
+		old := openToLock(t, vm1, 1, "0/a.txt", unix.O_RDWR)
+		if errno := lock(t, vm1, old.span(1, unix.F_WRLCK, 0, 0)); errno != 0 {
+			t.Fatal(errno)
+		}
+		reopened := openToLock(t, vm1, 2, "0/a.txt", unix.O_RDWR)
+		take := func() {
+			if errno := lock(t, vm1, reopened.span(1, unix.F_WRLCK, 10, 10)); errno != 0 {
+				t.Fatal(errno)
+			}
+		}
+		if takeFirst {
+			take()
+			release(t, vm1, old)
+		} else {
+			release(t, vm1, old)
+			take()
+		}
+		other := openToLock(t, vm2, 1, "0/a.txt", unix.O_RDWR)
+		held := func(b uint64) bool {
+			r, _ := vm2.Getlk(t.Context(), other.span(9, unix.F_WRLCK, b, b))
+			return r.GetType() != unix.F_UNLCK
+		}
+		if !held(10) || held(0) != takeFirst {
+			t.Errorf("take before the old Release %v: byte 10 held %v, byte 0 held %v; want true, %v", takeFirst, held(10), held(0), takeFirst)
+		}
+		release(t, vm1, reopened)
+		if errno := lock(t, vm2, other.whole(1, unix.F_WRLCK)); errno != 0 {
+			t.Errorf("take before the old Release %v: another VM's lock after the last linked handle went = %v, want 0", takeFirst, errno)
+		}
 	}
 }
 

@@ -52,6 +52,9 @@ type Store struct {
 	// ledger books what the store's builds and copies write to its
 	// filesystem, the data directory's.
 	ledger *disk.Ledger
+	// Aliases are the session images whose Legacy name a pull of their Name
+	// at their digest also tags. Set before first use.
+	Aliases []runtime.ImageAlias
 
 	mu     sync.Mutex
 	builds singleflight.Group
@@ -162,7 +165,7 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
-	img, cleanup, err := s.resolve(ctx, ref)
+	img, served, cleanup, err := s.resolve(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -177,7 +180,17 @@ func (s *Store) pull(ctx context.Context, ref string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.tagLocked(ref, id)
+	tags, err := s.readTags()
+	if err != nil {
+		return err
+	}
+	tags[ref] = id
+	// A later start that cannot read the release manifest asks for the
+	// Legacy name of the same image.
+	if a, ok := runtime.ImageAliasOf(s.Aliases, ref); ok && served == a.Digest && tags[a.Legacy] == "" {
+		tags[a.Legacy] = id
+	}
+	return s.writeTags(tags)
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;

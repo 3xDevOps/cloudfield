@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -56,6 +57,8 @@ type signInEnv struct {
 	*testEnv
 	logins *memberhome.Logins
 	home   string
+	// console: the sign-ins it begins choose the Anthropic Console.
+	console bool
 }
 
 func newSignInEnv(t *testing.T) *signInEnv {
@@ -86,7 +89,7 @@ func (e *signInEnv) signIn(t *testing.T, name string, save func(spec runtime.Spe
 func (e *signInEnv) signInChoosing(t *testing.T, name string, shared bool, save func(spec runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
 	t.Helper()
 	ctx := t.Context()
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", name, shared, nil)
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", name, shared, e.console, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +105,15 @@ func (e *signInEnv) runSignIn(t *testing.T, id domain.LoginID, save func(spec ru
 	att := newSignInAttachment()
 	e.rt.mu.Lock()
 	e.rt.execTTYHook = func(_ context.Context, cid runtime.ID, argv []string, _ string, _, _ uint) (runtime.Attachment, error) {
-		if !slices.Equal(argv, []string{"claude", "auth", "login"}) {
-			t.Errorf("sign-in argv = %q; want claude auth login", argv)
+		want := []string{"claude", "auth", "login"}
+		if e.console {
+			want = append(want, "--console")
+		}
+		if !slices.Equal(argv, want) {
+			t.Errorf("sign-in argv = %q; want %q", argv, want)
+		}
+		if running := e.sched.RunningLoginSignIn(e.member.ID, "claude"); running == nil || running.Console != e.console {
+			t.Errorf("the running sign-in = %+v; want it to say console %v", running, e.console)
 		}
 		c, getErr := e.rt.get(cid)
 		if getErr != nil {
@@ -351,7 +361,7 @@ func TestSignInRefusals(t *testing.T) {
 // A sign-in another member reserved cannot be started or read by this one.
 func TestSignInIsTheMembersOwn(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,50 +371,25 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 	if _, err := e.sched.LoginSignInResult(t.Context(), "mem-other", "claude", id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another member reading the result: %v; want not found", err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work", true, nil); !errors.Is(err, ErrNoAddedLogins) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work", true, false, nil); !errors.Is(err, ErrNoAddedLogins) {
 		t.Fatalf("an added Codex login: %v; want ErrNoAddedLogins", err)
 	}
 }
 
-// A server that runs sessions as VMs adds logins as Docker does, but says
-// Sign in again cannot run, and refuses it with those words before it
-// reserves a sign-in or makes a login's directory; Docker says nothing.
-func TestSessionVMsRefuseSignInAgainBeforeReservingIt(t *testing.T) {
+// No added login of an agent that keeps none can start a session, and
+// Claude Code's can, on Docker and on a server that runs sessions as VMs.
+func TestAddedLoginsRefusalNamesOnlyAnAgentWithoutThem(t *testing.T) {
 	e := newSignInEnv(t)
-	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
-		t.Fatalf("refusal on Docker sessions = %q; want none", refusal)
-	}
-	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
-		t.Fatalf("Sign in again refusal on Docker sessions = %q; want none", refusal)
-	}
-	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
-		t.Fatalf("refusal of an added Codex login = %q; want %q", refusal, ErrNoAddedLogins)
-	}
-	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
-		t.Fatalf("Sign in again refusal of a Codex login = %q; want the added logins' %q", refusal, ErrNoAddedLogins)
-	}
-	work := e.addWork(t, false)
-	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
-	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
-		t.Fatalf("refusal of added logins on session VMs = %q; want none", refusal)
-	}
-	want := "sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again"
-	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
-		t.Fatalf("Sign in again refusal on session VMs = %q; want %q", refusal, want)
-	}
-	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, nil); !errors.Is(err, ErrReplaceOnVMs) || err.Error() != "scheduler: "+want {
-		t.Fatalf("a sign-in again on session VMs: %v; want %q", err, want)
-	}
-	if running := e.sched.RunningLoginSignIn(e.member.ID, "claude"); running != nil {
-		t.Fatalf("a refused sign-in is running: %+v", running)
-	}
-	entries, err := os.ReadDir(filepath.Dir(dir))
-	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(dir) {
-		t.Fatalf("login directories after the refusals = %v, %v; want only %s", entries, err, work.ID)
+	for _, vms := range []bool{false, true} {
+		if vms {
+			e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
+		}
+		if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
+			t.Fatalf("refusal of Claude Code's added logins, session VMs %v = %q; want none", vms, refusal)
+		}
+		if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
+			t.Fatalf("refusal of an added Codex login, session VMs %v = %q; want %q", vms, refusal, ErrNoAddedLogins)
+		}
 	}
 }
 
@@ -460,11 +445,11 @@ func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 // once: a new sign-in under it starts.
 func TestASignInThatEndedFreesItsName(t *testing.T) {
 	e := newSignInEnv(t)
-	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other", true, nil)
+	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
 		t.Fatalf("a second sign-in while one is pending: %v; want a conflict naming the pending one and its id", err)
 	}
 	if err := e.sched.EndLoginSignIns(t.Context(), e.member.ID); err != nil {
@@ -473,7 +458,7 @@ func TestASignInThatEndedFreesItsName(t *testing.T) {
 	if _, _, err := e.signIn(t, "work", func(runtime.Spec) {}); err == nil || !strings.Contains(err.Error(), "before Claude Code saved a login") {
 		t.Fatalf("an empty sign-in: %v", err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, nil); err != nil {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil); err != nil {
 		t.Fatalf("a sign-in under the name of one that ended: %v", err)
 	}
 }
@@ -538,7 +523,7 @@ func TestASignInOfARemovedMemberAddsNothing(t *testing.T) {
 // A sign-in whose login id already has a directory removes nothing of it.
 func TestASignInNeverRemovesADirectoryItDidNotCreate(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -586,7 +571,7 @@ func TestASignInOfAMemberRemovedBeforeItStartsMakesNothing(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", true, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -614,7 +599,7 @@ func TestASignInOfAMemberRemovedWhileItStartsRunsNothing(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", true, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -655,7 +640,7 @@ func TestReconcileAfterASignInCouldNotEndKeepsOnlyItsDirectory(t *testing.T) {
 	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work", true, nil)
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -761,16 +746,18 @@ func TestANewLoginIsSharedAsChosenUnlessBilledPerUse(t *testing.T) {
 		writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-added","refresh_token":"test-console-refresh-added","expires_at":4102444800}`)
 	}
 	for name, tc := range map[string]struct {
-		save   func(t *testing.T, dir string)
-		chosen bool
-		shared bool
+		save    func(t *testing.T, dir string)
+		console bool
+		chosen  bool
+		shared  bool
 	}{
-		"subscription chosen shared":   {subscription, true, true},
-		"subscription chosen unshared": {subscription, false, false},
-		"console chosen shared":        {console, true, false},
+		"subscription chosen shared":   {subscription, false, true, true},
+		"subscription chosen unshared": {subscription, false, false, false},
+		"console chosen shared":        {console, true, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newSignInEnv(t)
+			e.console = tc.console
 			id, login, err := e.signInChoosing(t, "second", tc.chosen, func(spec runtime.Spec) {
 				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 				tc.save(t, dir)
@@ -793,5 +780,18 @@ func TestANewLoginIsSharedAsChosenUnlessBilledPerUse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A Console sign-in of a profile with no Console sign-in command is refused
+// with the reason, never run as the subscription one.
+func TestAConsoleSignInNeedsTheProfilesConsoleCommand(t *testing.T) {
+	profile := harness.Profile{Name: "claude", LoginCommand: "claude auth login"}
+	if argv, err := signInCommand(profile, true); !errors.Is(err, ErrNoConsoleSignIn) {
+		t.Fatalf("signInCommand = %q, %v; want ErrNoConsoleSignIn", argv, err)
+	}
+	profile.ConsoleLoginCommand = "claude auth login --console"
+	if argv, err := signInCommand(profile, true); err != nil || !slices.Equal(argv, []string{"claude", "auth", "login", "--console"}) {
+		t.Fatalf("signInCommand = %q, %v; want claude auth login --console", argv, err)
 	}
 }

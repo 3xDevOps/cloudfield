@@ -30,6 +30,14 @@ func (s *service) boot(req *guestpb.BootRequest) (*guestpb.BootReply, error) {
 	if err := checkSpec(main); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "main process: %v", err)
 	}
+	// The session starts with its swap on: until then a process that filled
+	// the session's memory would be killed where it would have been paged
+	// out.
+	if s.swapped != nil {
+		if err := s.swapped(); err != nil {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+	}
 	// Before anything of the session runs: what the host ran as root since
 	// the volumes were mounted could have covered one.
 	if err := checkHomeBinds(homeRoot, "/proc/self/mountinfo", s.mounts); err != nil {
@@ -69,7 +77,7 @@ func (s *service) boot(req *guestpb.BootRequest) (*guestpb.BootReply, error) {
 	if _, err := s.procs.spawn(spawnSpec{ProcessSpec: main}); err != nil {
 		return nil, rpcError(err)
 	}
-	return &guestpb.BootReply{}, nil
+	return &guestpb.BootReply{BootSteps: s.steps.list()}, nil
 }
 
 // setup runs the script with the main process's user, environment and

@@ -190,8 +190,10 @@ func parseMemory(args []string) (memoryCall, error) {
 			if res.Item.Scope == protocol.MemoryScopeMember {
 				done = "your new sessions' briefs list it"
 			}
-			_, err = fmt.Fprintf(w, "pinned %s: %s\n", id, done)
-			return err
+			if _, err = fmt.Fprintf(w, "pinned %s: %s\n", id, done); err != nil {
+				return err
+			}
+			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "unpin":
 		id, err := memoryID(fs, args[1:])
@@ -203,11 +205,14 @@ func parseMemory(args []string) (memoryCall, error) {
 			if err != nil {
 				return err
 			}
-			if err = c.Call(protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id}, nil); err != nil {
+			var res protocol.MemoryUnpinResult
+			if err = c.Call(protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id}, &res); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(w, "unpinned %s: it stays searchable\n", id)
-			return err
+			if _, err = fmt.Fprintf(w, "unpinned %s: it stays searchable\n", id); err != nil {
+				return err
+			}
+			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "rm":
 		run := fs.String("run", "", "delete every note this session wrote")
@@ -241,7 +246,7 @@ func parseMemory(args []string) (memoryCall, error) {
 					return err
 				}
 			}
-			return nil
+			return printMemoryWarnings(w, res.Warnings)
 		}, nil
 	case "brief":
 		member := fs.String("member", "", "whose brief: member ID or display name (default: yours; another member's needs the admin role)")
@@ -368,6 +373,15 @@ func printMemoryNote(w io.Writer, res protocol.MemoryShowResult, now time.Time) 
 	return printMemoryList(w, res.Chain, now)
 }
 
+func printMemoryWarnings(w io.Writer, warnings []string) error {
+	for _, warning := range warnings {
+		if _, err := fmt.Fprintf(w, "warning: %s\n", warning); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func printMemoryAdded(w io.Writer, p protocol.MemoryAddParams, res protocol.MemoryAddResult, now time.Time) error {
 	item := res.Item
 	line := "added " + item.ID
@@ -386,10 +400,8 @@ func printMemoryAdded(w io.Writer, p protocol.MemoryAddParams, res protocol.Memo
 	if _, err := fmt.Fprintln(w, line); err != nil {
 		return err
 	}
-	for _, warning := range res.Warnings {
-		if _, err := fmt.Fprintf(w, "warning: %s\n", warning); err != nil {
-			return err
-		}
+	if err := printMemoryWarnings(w, res.Warnings); err != nil {
+		return err
 	}
 	if len(res.Similar) == 0 {
 		return nil

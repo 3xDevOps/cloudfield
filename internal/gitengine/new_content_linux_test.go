@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,7 +46,7 @@ func preflightSession(t *testing.T, ws domain.WorkspaceID, run domain.RunID) (*E
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := e.scratchIndex(store, checkout, run)
+	index, err := e.scratchIndex(t.Context(), store, checkout, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +129,17 @@ func TestCapturePreflightDoesNotRereadUnchangedFiles(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + calls + "\nexec " + e.cfg.GitPath + " \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+	gitBin, err := exec.LookPath(e.cfg.GitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + calls + "\nexec " + gitBin + " \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	e.cfg.GitPath = wrapper
 	stop := readsOf(t, filepath.Join(checkout, "data.bin"), filepath.Join(checkout, "new.bin"))
-	err := e.preflight(t, t.Context(), "run-reread", checkout, index)
+	err = e.preflight(t, t.Context(), "run-reread", checkout, index)
 	if reads := stop(); reads != 0 {
 		t.Fatalf("the second preflight of unchanged files read them %d times", reads)
 	}

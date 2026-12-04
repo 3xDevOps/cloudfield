@@ -96,7 +96,7 @@ func EdgeSSHCommand() (string, error) {
 func SelfPath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("cli: resolve aether binary path: %w", err)
+		return "", fmt.Errorf("cli: resolve the path of this binary: %w", err)
 	}
 	for _, name := range []string{"cloudfield", "aether"} {
 		if onPath, err := exec.LookPath(name); err == nil && sameFile(onPath, exe) {

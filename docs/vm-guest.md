@@ -36,17 +36,27 @@ In order, as PID 1:
 5. Brings up `lo` and the VM's network device, sets the hostname, and writes
    `/etc/hostname`, `/etc/hosts` and, when DNS servers are given,
    `/etc/resolv.conf`.
-6. Makes the swap file `/run/aether-guest/data/swap` on the data disk, at
-   the size `aether.memory` gives, writes its swap header and turns it on
-   with discard, so freed swap goes back to the host. Any failure, such as
-   a kernel built without swap or a full data disk, is logged on the
-   console, not reported as `boot_error`, and the VM runs without swap.
-7. Creates the session cgroup `/sys/fs/cgroup/session` (below).
-8. Listens on every forwarded socket.
-9. Turns on DAMON_RECLAIM ([Memory the guest returns](#memory-the-guest-returns)).
-10. Serves the API on vsock port 1024. It accepts connections from the host
-    only (vsock CID 2): a process in the VM that reached it through vsock
-    loopback could start processes as root.
+6. Creates the session cgroup `/sys/fs/cgroup/session` (below).
+7. Listens on every forwarded socket.
+8. Serves the API on vsock port 1024. It accepts connections from the host
+   only (vsock CID 2): a process in the VM that reached it through vsock
+   loopback could start processes as root.
+9. While it already serves: makes the swap file
+   `/run/aether-guest/data/swap` on the data disk, at the size
+   `aether.memory` gives, writes its swap header and turns it on with
+   discard, so freed swap goes back to the host. Any failure, such as a
+   kernel built without swap or a full data disk, is logged on the console,
+   not reported, and the VM runs without swap.
+10. Then turns on DAMON_RECLAIM
+    ([Memory the guest returns](#memory-the-guest-returns)).
+
+Steps 9 and 10 run beside what the server does in the guest before the
+session starts (the session user's account, the checkout's git setup), none
+of which needs swap. `Boot` waits for them, so no process of the session
+starts without its swap
+([Sessions and processes](#sessions-and-processes)). The helper times each
+step and `Boot` returns the list, which the server logs
+([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
 
 While it waits for a booting or restored VM, the server retries a failed
 connection to that port every 10 ms. At other times its client reconnects with
@@ -54,7 +64,8 @@ a backoff that grows from 50 ms to 1 s.
 
 A step that fails is logged on the serial console and reported by the API's
 `Info` as `boot_error`; the helper still serves, so the server can show the
-error. When it cannot serve at all, it powers the VM off.
+error. A failure of step 10 fails `Boot` with `FailedPrecondition` instead.
+When the helper cannot serve at all, it powers the VM off.
 
 Descriptors 1 and 2 of PID 1 stay the console for the life of the VM. A
 Go write to descriptor 1 or 2 that finds a broken pipe raises `SIGPIPE` to
@@ -246,7 +257,7 @@ back in 25 seconds (`TestKVMColdMemoryReturnsToTheHost`). Clean file pages
 are dropped. A dirty one leaves on a later pass, once the kernel's flusher
 has written it.
 With swap, cold anonymous, tmpfs and shared memory pages, such as
-`/dev/shm`, are tried too and go to the swap file (step 6 of
+`/dev/shm`, are tried too and go to the swap file (step 9 of
 [Boot](#boot)). DAMON rarely reaches idle program memory in a guest that is
 mostly free, though: a program's 64 MiB, left idle in an otherwise idle
 2 GiB VM, stayed in memory for 5 minutes in 5 of 5 VMs, with under 300 KiB
@@ -294,7 +305,24 @@ mounted. It is package `internal/guest/home`, API
   keeps every inode, so a restored VM keeps its open files and working
   directories. The service keeps nothing a restore needs: a handle it does
   not know, as after a restore, is opened again by path, and is stale
-  (`ESTALE`) when the file is gone or another replaced it.
+  (`ESTALE`) when the file is gone or another replaced it; for a handle
+  that carries its `node`, also when the path now holds a symlink, a
+  directory or a special file, or a component is no longer a directory
+  (`ELOOP`, `EISDIR`, `ENXIO`, `ENOTDIR`), when a pinned file's path now
+  leads out of its share (`EXDEV`), and when a write handle's path holds a
+  program running on the host (`ETXTBSY`), which may be the same file but
+  cannot be opened again. A handle carries
+  the `node` of the file it was opened on and the index of the `share` it
+  was opened through; the helper sends the `node` and not yet the
+  `share`. A call naming a handle whose id the service holds
+  for another file, or for one host file through another share, as after
+  another `Open` gave that id a new file, is stale too: `Read`, `Write`,
+  `Fsync`, `Getattr` (with or without a path), `Setattr` and `Release`
+  answer `ESTALE` and change nothing, and a repeat of the `Open` that
+  bound the id gets `EIO` in place of its kept answer: Linux runs an open
+  that got `ESTALE` once more, and its `O_TRUNC` would cut what was
+  written since the first run. A `node` of 0
+  and an unset `share` are compared with nothing.
 - Every file shows as owned by the session user, and every file the guest
   creates on the host gets that owner, its mode without set-user-ID and
   set-group-ID bits, and no device nodes; `chown` changes nothing. A session
@@ -379,7 +407,22 @@ mounted. It is package `internal/guest/home`, API
   with `EIO` too, as does a repeat numbered among the calls the service ran
   past the 65,536 results it keeps for a boot. For each such failure the
   helper logs `its result is lost, so it is not run again` on the console. A program
-  sees `EIO` from its `write`, `open`, `rename` or other call.
+  sees `EIO` from its `write`, `open`, `rename` or other call. The lock
+  boot's calls that change its locks, `Lock` (waiting or not),
+  `LockRelease` and `Release`, never run past that bound: one the service
+  has no room to keep changes nothing, renews nothing and answers with
+  `lock_seq` 0: `ENOLCK` for `Lock` and `LockRelease`, `EBUSY` for
+  `Release`, which then closes nothing. Its repeat is decided by the rule
+  above and is not refused for calls of its boot that ran unkept after the
+  boot claimed the locks, so once done-below makes room it runs as a first
+  attempt. One numbered among the calls that ran unkept before the claim
+  fails with `EIO`, like any repeat numbered there, since a `Release`
+  there may have run. Since such a call
+  never runs unkept, it no longer widens the span of calls that did: an
+  ordinary call that never reached the service, numbered between one that
+  ran unkept and a refused one, runs on its repeat, where it would have
+  failed with `EIO` had the refused call run unkept. `Getlk` and `LockRenew` are not kept and always run.
+  Other boots' `Release` runs unkept as before.
 - A signal does not cut an operation short, since the service may already
   have run it: `mount` would fail with `EINTR` and a repeated `rename` with
   `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
@@ -396,8 +439,31 @@ mounted. It is package `internal/guest/home`, API
   the next one. The service answers `ENOLCK` to a lock call stamped with
   another boot id or not stamped, before the call changes anything; other
   calls run for every boot. A lock call of the lock boot on a handle the
-  service does not hold, as after the service restarted, answers `EBADFD`
-  and takes or drops no lock.
+  service does not hold, as after the service restarted, or holds for
+  another file than the handle names, answers `EBADFD` with `lock_seq` 0
+  and takes or drops no lock. The guest then reopens the handle with
+  `Getattr` naming its path and the handle, never with `Open`, which
+  replaces whatever the id names and ends those locks without a number.
+  `Getattr` opens the path again only for an id the service does not
+  hold, never replaces one, and answers `ESTALE` when the id is held for
+  another file or the path now names another; the guest then fences the
+  file instead of setting its locks again.
+- An owner's byte-range locks on a file are kept apart for each share it
+  reaches the file through, as the guest's inodes are. Through two
+  writable shares of one host file they conflict with each other, as two
+  VMs' locks do, and a `LockRelease` or a closed handle through one share
+  leaves those taken through the other. Through two read-only shares,
+  whose locks live on the file's one in-memory stand-in, only read ranges
+  can be taken, and they never conflict; a write-lock `Getlk` through one
+  reports the other's read lock.
+- An owner's `LockRelease`, which the guest sends for a close, ends its
+  ranges on the file at once. A handle's `Release` ends only those it was
+  the last link of (below): an OFD lock's owner is the guest's open
+  file's address, which a new open can reuse before the old one's release
+  reaches the service, and the new open's lock must outlive that release.
+  So after a lost flush a classic `fcntl` owner's ranges outlive the
+  first close of the file until the last descriptor they were taken
+  through closes.
 - From its first lock call on, the results of the lock boot's mutating
   calls are kept in a table of their own, which no other boot's call
   resets, so another boot cannot make such a lost call, a lock call or an
@@ -410,8 +476,9 @@ mounted. It is package `internal/guest/home`, API
   before it claimed the service, and claims it if that boot sent no lock
   call. The old boot's locks last until the VM ends or their lease
   lapses, unless a call ends them first: an `Open` that gives a handle id
-  another file, or a `Release` of it, ends that file's locks at once, from
-  any boot, and another VM can then take them. A lapse does not free the
+  another file, or a `Release` of it, ends at once, from any boot, the
+  locks that handle was the last link of, and another VM can then take
+  them. A lapse does not free the
   claim: the new boot gets `ENOLCK` until the VM ends.
 - The server ends a VM whose guest restarted on its own, which ends the
   service and frees every lock it holds. It reads Cloud Hypervisor's event
@@ -545,10 +612,12 @@ mounted. It is package `internal/guest/home`, API
   stamped operation, such a call can be the one that claims the lock
   boot, and another boot or an unstamped caller gets `ENOLCK` first.
 - The service keeps the outcome of every waiting `Lock`, as of every
-  mutating call, except past its 65,536 kept results (see the helper's
-  repeats above). A guest that was interrupted or lost the reply repeats
-  the same operation until the answer is not `EINPROGRESS`, which a
-  repeat gets at once while the first attempt still runs. After `EAGAIN`
+  `Lock`, `LockRelease` and `Release` of the lock boot: past its 65,536
+  kept results it refuses one without running it (see the helper's
+  repeats above). A guest that was interrupted or
+  lost the reply repeats the same operation until the answer is not
+  `EINPROGRESS`, which a repeat gets at once while the first attempt
+  still runs. After `EAGAIN`
   or `EBUSY` it sends a new operation, after a pause for `EBUSY`:
   repeating the same one would get the kept answer again for ever. A repeat that reaches the
   service before its first attempt runs as the first attempt and can wait
@@ -573,9 +642,8 @@ mounted. It is package `internal/guest/home`, API
   higher number's effect wins on the overlap. An answer given before the
   service looked at the locks carries 0 and changed nothing; a new run of
   the service counts from 1 again. An `Open` that replaces a handle id's
-  file ends that file's locks without a number, so the guest's reopen
-  after `EBADFD` must not run while another call uses the handle: a
-  `Read` can reopen it by path and a lock call take a lock first.
+  file ends the locks it was the last link of without a number, which is why the guest's
+  reopen after `EBADFD` is a `Getattr`, never an `Open`.
 - A waiting `flock` never converts a flock its open file holds. While the
   open file holds a flock of the other type, before the first try or
   taken meanwhile, the wait ends at once with `EEXIST` and changes
@@ -597,11 +665,16 @@ mounted. It is package `internal/guest/home`, API
   `EBUSY` and `EINPROGRESS` only tell the guest to call again, and a
   waiting flock's `EEXIST` to start its conversion again. `EBADFD` on a
   handle the service does not hold, as after it restarted, tells the
-  guest to open the file again and set its locks again. A wait whose handle a try finds released, or naming
+  guest to reopen the handle with `Getattr` and set its locks again, or
+  fence the file on `ESTALE`. A wait whose handle a try finds released, or naming
   another file, by the same run of the service also ends with `EBADFD`
-  (a release or rebind after the last try answers `EAGAIN`): the program
-  has closed or lost that descriptor, so the answer does not matter to
-  it, and the guest returns it as is. Every other errno reaches the program.
+  (a release or rebind after the last try answers `EAGAIN`, and the
+  guest's next operation, naming the handle's `node` and `share`, gets `EBADFD` for a
+  rebind to another file). A release by the guest means the program has
+  closed that descriptor, so the answer does not matter to it; a rebind
+  can only be another caller's, and the guest treats it as any `EBADFD`:
+  it reopens with `Getattr` and fences the file on `ESTALE`. Every other
+  errno reaches the program.
   For a range, the per-VM limits apply once a try gets past the conflict
   check: a new range blocked by another lock waits even when all 1,024
   lock descriptors are in use. A new flock at that limit answers `ENOLCK`
@@ -685,8 +758,16 @@ whole package.
   `versions/<version>`, so `claude update` can still add a version beside it.
 - An Isolated session's disk is built from the member's home, not from its
   overlay, so it hides a version the session installed in its overlay.
-- A session that borrows the account owner's installation reads it through
-  the file service.
+- A session on a shared account whose member has no installation of the
+  agent runs the account owner's, mounted read-only from the owner's home:
+  `~/.local/bin` at `~/.aether/account/bin`, `~/.local/lib` at
+  `~/.aether/account/lib`, and the agent's install directory, such as
+  `~/.local/share/claude`, at its own path. Its program disk is the
+  owner's, the one the owner's own sessions attach, bound where those
+  mounts show the program. A program outside those directories gets no
+  disk, so the disk shows the session only files the mounts already do. A
+  session launched after the share is revoked gets neither the mounts nor
+  the disk.
 
 ## Forwarded sockets
 
@@ -752,8 +833,9 @@ kills out of the session's.
 
 ## Sessions and processes
 
-`Boot` starts the session the way Docker starts a container, each step only
-after the one before succeeded:
+`Boot` first waits for the swap file and DAMON_RECLAIM ([Boot](#boot),
+steps 9 and 10). It then starts the session the way Docker starts a
+container, each step only after the one before succeeded:
 
 1. Checks every `home` mount except an `overlay`: its target must be a mount
    point in `/proc/self/mountinfo`, at the path its symlinks lead to, and
@@ -787,8 +869,9 @@ after the one before succeeded:
    end of its log when dockerd has exited, and the main process never starts.
 4. The main process, under the ID `main`.
 
-A later `Boot` call, also from a restarted server, returns the first call's
-result. The server sends the setup script until a boot that ran it started
+`Boot` returns the helper's own steps as PID 1 with how long each took
+(`boot_steps`). A later `Boot` call, also from a restarted server, returns
+the first call's result. The server sends the setup script until a boot that ran it started
 the main process; later cold starts boot the root disk it set up, as a
 container keeps its writable layer. A root disk the script never finished
 on starts over from the image.

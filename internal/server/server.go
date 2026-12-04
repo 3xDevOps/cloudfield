@@ -59,7 +59,8 @@ const (
 	DefaultAddr    = ":2222"
 	// standardImageRepo is the published image repository. Docker requires
 	// repository names to be lowercase.
-	standardImageRepo = "ghcr.io/3xdevops/aether-standard"
+	standardImageRepo           = "ghcr.io/3xdevops/aether-standard"
+	cloudfieldStandardImageRepo = "ghcr.io/3xdevops/cloudfield-standard"
 )
 
 const (
@@ -314,6 +315,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if cfg.BrowserImage == "" {
 		cfg.BrowserImage = DefaultBrowserImage
 	}
+	aliases := imageAliases(cfg)
 
 	s := &Server{}
 	defer func() {
@@ -347,7 +349,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
 	if s.rt == nil {
-		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime)); err != nil {
+		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
 			return nil, err
 		}
 		s.rt = s.docker
@@ -365,7 +367,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts, aliases)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -425,6 +427,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	homes, herr := memberhome.New(homesRoot, filepath.Join(cfg.DataDir, "home-caches"), removeAgentFiles)
 	if herr != nil {
 		return nil, fmt.Errorf("server: create member homes: %w", herr)
+	}
+	for name, spec := range cfg.Harnesses {
+		// A definition whose login is the home itself starts but never
+		// mounts it (the scheduler refuses to share it), so it has nothing
+		// to guard.
+		if paths, pathErr := (harness.Profile{Name: name, CredentialPaths: spec.CredentialPaths}).LoginPaths(); pathErr == nil {
+			homes.GuardLoginPaths(paths)
+		}
 	}
 	logins, lerr := memberhome.NewLogins(filepath.Join(cfg.DataDir, "logins"))
 	if lerr != nil {
@@ -506,6 +516,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		// whether a server update would move their environment image.
 		DefaultStandardImage: DefaultStandardImage,
 		DefaultBrowserImage:  DefaultBrowserImage,
+		ImageAliases:         aliases,
 		Harnesses:            cfg.Harnesses,
 		StallThreshold:       cfg.StallThreshold,
 		FirstEventGrace:      cfg.FirstEventGrace,
@@ -907,6 +918,11 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil && runCtx.Err() == nil {
 			slog.Warn("server: look up the files knowledge cites; the next start resumes", "recorded", recorded, "error", err)
 		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireKnowledge(runCtx, s.db)
 	}()
 	go func() {
 		defer wg.Done()

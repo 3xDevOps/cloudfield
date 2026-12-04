@@ -74,6 +74,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodPermissionPromptsSet:  true,
 	protocol.MethodMemberExport:          true,
 	protocol.MethodMemberImport:          true,
+	protocol.MethodMemberSignInsExport:   true,
 
 	protocol.MethodHostSet:          true,
 	protocol.MethodHostRemove:       true,
@@ -82,6 +83,9 @@ var auditedMethods = map[string]bool{
 
 	protocol.MethodAgentLoginRename: true,
 	protocol.MethodAgentLoginRemove: true,
+
+	protocol.MethodQuestionAnswer:  true,
+	protocol.MethodQuestionDismiss: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -164,6 +168,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		State       string `json:"state"`
 		HostID      string `json:"host_id"`
 		LoginID     string `json:"login_id"`
+		QuestionID  string `json:"question_id"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -182,6 +187,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		} `json:"link"`
 	}
 	_ = json.Unmarshal(result, &res)
+	// A sign-ins file that was returned had its entry written first.
+	if method == protocol.MethodMemberSignInsExport && res.SHA256 != "" {
+		return
+	}
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
@@ -211,7 +220,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = res.Link.UserID
 	case protocol.MethodPermissionPromptsSet:
 		target = ids.State
-	case protocol.MethodMemberExport:
+	case protocol.MethodMemberExport, protocol.MethodMemberSignInsExport:
 		target = res.SHA256
 	case protocol.MethodMemberImport:
 		// The file arrived even when the import refused it.
@@ -224,6 +233,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		}
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
+	case protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss:
+		target = ids.QuestionID
 	}
 	// A device approval acts on no run; a run_id beside it would show the
 	// entry to that run's workspace admins.

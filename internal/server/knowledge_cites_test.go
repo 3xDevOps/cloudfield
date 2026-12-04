@@ -52,7 +52,7 @@ func TestResolveKnowledgeCitesResumes(t *testing.T) {
 		case "c-broken":
 			return nil, errors.New("git: object store unreadable")
 		case "c-removed":
-			if rmErr := db.DeleteMemory(ctx, ws.ID, removed, nil); rmErr != nil {
+			if rmErr := db.DeleteMemory(ctx, ws.ID, removed, "", nil); rmErr != nil {
 				t.Fatal(rmErr)
 			}
 		}

@@ -58,8 +58,8 @@ func TestAddedLoginsRunOnSessionVMs(t *testing.T) {
 	}
 
 	out := e.addLogin(t, e.member.ID, "lgn-gone000000", "gone", `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`)
-	if _, err = e.launchOn(t, out, ""); !errors.Is(err, ErrSignedOut) || !strings.Contains(err.Error(), "its owner removes it and adds it again, with cloudfield agent logins remove gone") || strings.Contains(err.Error(), "Sign in again") {
-		t.Fatalf("a launch on a signed-out login on a VM server: %v; want only remove and add as the remedy", err)
+	if _, err = e.launchOn(t, out, ""); !errors.Is(err, ErrSignedOut) || !strings.Contains(err.Error(), "its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove gone") {
+		t.Fatalf("a launch on a signed-out login on a VM server: %v; want Sign in again, or remove and add, as the remedy", err)
 	}
 
 	sign := domain.LoginID("lgn-sign000000")

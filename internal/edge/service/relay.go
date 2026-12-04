@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
@@ -109,6 +110,16 @@ func (d relayDirectory) DropOwner(ctx context.Context, serverID string) error {
 
 func (d relayDirectory) PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
 	return d.s.store.PendingDeletions(ctx, serverID)
+}
+
+// ReplaceRetriedDirectory skips ReplaceDirectory's checks of the entries:
+// a directory they refuse is never stored again.
+func (d relayDirectory) ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error {
+	err := d.s.store.ReplaceRetriedDirectory(ctx, serverID, entries, pushed)
+	if errors.Is(err, edgestore.ErrDeletionOwed) {
+		return relay.ErrDeletionOwed
+	}
+	return directoryStored(serverID, err)
 }
 
 func (d relayDirectory) DeletionApplied(ctx context.Context, serverID string, del edgeproto.AccountDeleted) error {

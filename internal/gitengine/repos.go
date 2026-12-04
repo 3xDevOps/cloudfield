@@ -169,40 +169,73 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
-	// The ref update below expects this value, so a fetch that overlapped
-	// another fails instead of moving the ref back. Empty means absent.
+	if !validCheckoutRef(ref) {
+		return "", fmt.Errorf("gitengine: invalid ref %q for session %s", ref, into)
+	}
+	if _, err = e.git(ctx, "", "check-ref-format", ref); err != nil {
+		return "", fmt.Errorf("gitengine: invalid ref %q for session %s: %w", ref, into, err)
+	}
+	gitDir, objects, err := e.openCheckoutDirs(checkout)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
 	old, err := e.resolveCheckoutRef(checkout, ref)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
-	// The fetch runs in a server-owned repository that writes into the
-	// checkout's object database, so the checkout's config never applies to
-	// it, and the ref is then written without git.
-	scratch, err := os.MkdirTemp("", "cloudfield-fetch-")
+	commit, err := e.git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if commit == old {
+		return commit, nil
+	}
+	scratch, err := e.scratchBeside(into, "fetch")
+	if err != nil {
+		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
+	// reader reads only the checkout's objects; git run in it never writes
+	// to them.
+	reader := filepath.Join(scratch, "reader")
+	if err = e.ensureScratchGitDir(ctx, reader, checkout); err != nil {
 		return "", err
 	}
-	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+filepath.Join(checkout, ".git", "objects"))
-	haves := []string{dst.Base}
-	if tip, tipErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+dst.Branch); tipErr == nil {
-		haves = append(haves, tip)
+	if _, err = borrowObjects(reader, filepath.Join(checkout, ".git", "objects"), into); err != nil {
+		return "", err
 	}
-	// update-ref refuses an object the checkout lacks, so only the haves it
-	// holds are offered.
-	for i, have := range haves {
-		_, _ = e.gitIn(ctx, scratch, env, "update-ref", "refs/haves/"+strconv.Itoa(i), have)
-	}
-	const fetched = "refs/fetched"
-	if _, err = e.gitIn(ctx, scratch, env, "fetch", "--quiet", "--no-tags", repo, "+refs/heads/"+branch+":"+fetched); err != nil {
-		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
-	}
-	commit, err := e.gitIn(ctx, scratch, env, "rev-parse", "--verify", fetched)
+	shallow, err := checkoutShallow(gitDir)
 	if err != nil {
 		return "", err
+	}
+	// The pack leaves out what the checkout already holds: its fork point,
+	// the ref's current commit and the published tip, each when both the
+	// workspace repository and the checkout have it. A shallow checkout
+	// lacks history behind those, so it gets the whole history instead.
+	var haves, candidates []string
+	if shallow == nil {
+		candidates = []string{dst.Base, old}
+		if tip, tipErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+dst.Branch); tipErr == nil {
+			candidates = append(candidates, tip)
+		}
+	}
+	for _, have := range candidates {
+		if !validObjectID(have) {
+			continue
+		}
+		if _, inRepo := e.git(ctx, repo, "cat-file", "-e", have+"^{commit}"); inRepo != nil {
+			continue
+		}
+		if _, held := e.git(ctx, reader, "cat-file", "-e", have+"^{commit}"); held == nil {
+			haves = append(haves, have)
+		}
+	}
+	if err = e.installPack(ctx, objects, filepath.Join(scratch, "pack"), repo, []string{commit}, haves); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
+	if _, err = e.git(ctx, reader, "cat-file", "-e", commit+"^{tree}"); err != nil {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: the checkout cannot read %s after the fetch: %w", branch, into, commit, err)
 	}
 	if err = e.writeCheckoutRef(checkout, ref, commit, old); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
