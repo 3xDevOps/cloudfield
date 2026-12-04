@@ -568,7 +568,8 @@ func TestEnrollmentTimeBatched(t *testing.T) {
 }
 
 // TestLateRefreshChangesNothing records a refresh queued at the relay
-// origin the server then moved away from, the move itself timed earlier
+// origin the server then moved away from, the move itself timed over an
+// hour earlier, so only the origin guard rejects the refresh,
 // as when two enrollments of one server overlap, a refresh older than
 // one already recorded, and a refresh seconds after one recorded, as
 // when a batch queued while the one before waited for the writer: none
@@ -584,7 +585,7 @@ func TestLateRefreshChangesNothing(t *testing.T) {
 	servers := seedReconnecting(t, s, 3)
 	moved, refreshed, again := servers[0], servers[1], servers[2]
 	stale := testEnrollment.At.Add(2 * time.Hour)
-	move := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: testEnrollment.AgentVersion, At: stale.Add(-time.Second)}
+	move := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: testEnrollment.AgentVersion, At: stale.Add(-90 * time.Minute)}
 	if _, _, err := s.EnrollServer(ctx, moved.id, moved.name, edgeproto.PolicyAccount, move); err != nil {
 		t.Fatal(err)
 	}
