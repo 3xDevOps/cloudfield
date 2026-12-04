@@ -844,6 +844,10 @@ func (a *Agent) codexSubagent(ctx context.Context, held bool) {
 	send(root, map[string]any{"sessionUpdate": "session_message", "messageId": "call_spawn_review:to:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03",
 		"senderSessionId": root, "recipientSessionId": reviewer, "content": []any{map[string]any{"type": "text", "text": "Review the diff"}}})
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": reviewer, "state": map[string]any{"state": "idle", "stopReason": "cancelled"}})
+	if held {
+		send(root, chunk("Waiting for Explorer's map."))
+		return
+	}
 	send(root, chunk("The audit is done."))
 }
 
