@@ -731,3 +731,32 @@ func TestAVMFinalCommitIsNotChargedForWhatItPublished(t *testing.T) {
 		t.Fatalf("CommitAll of a one-line change = %v, want it committed", err)
 	}
 }
+
+// Cleanup of a stopped VM keeps its disk while the server's commit of the
+// VM's changes was refused at the bound: those changes are on that disk
+// alone. A commit of them once the bound is raised lets the disk go.
+func TestAStoppedVMKeepsItsDiskWhileItsCommitWasRefused(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	author := domain.GitIdentity{Name: "Test", Email: "test@localhost"}
+	if _, err := p.host.CommitAll(ctx, testRun, "big", author, nil); err == nil || !strings.Contains(err.Error(), "did not commit this session's changes") {
+		t.Fatalf("CommitAll = %v, want a refusal at the bound", err)
+	}
+	p.down.Store(true)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err == nil || !strings.Contains(err.Error(), "not published") {
+		t.Fatalf("RemoveRunCheckout = %v, want the disk kept for the refused commit", err)
+	}
+	p.down.Store(false)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	commit, err := p.host.CommitAll(ctx, testRun, "big", author, nil)
+	if err != nil {
+		t.Fatalf("CommitAll after raising: %v", err)
+	}
+	if got, pubErr := p.host.PublishRunBranch(ctx, testRun); pubErr != nil || got != commit {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, pubErr, commit)
+	}
+	p.down.Store(true)
+	if err = p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatalf("RemoveRunCheckout once the commit is published: %v", err)
+	}
+}
