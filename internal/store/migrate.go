@@ -3126,6 +3126,12 @@ CREATE INDEX idx_questions_defaulted ON questions(workspace_id, owner_member_id,
 	`
 ALTER TABLE server_run_limits ADD COLUMN max_live_sessions_per_member INTEGER NOT NULL DEFAULT 0 CHECK (max_live_sessions_per_member >= 0);
 `,
+	// v136: no table changes. A server from here on reads the cloudfield
+	// data directory, database and config names; one from before refuses
+	// this database, so it never starts on a host that uses them.
+	`
+SELECT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
