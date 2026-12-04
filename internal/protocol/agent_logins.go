@@ -98,16 +98,13 @@ type AgentLoginAutomaticParams struct {
 // of the caller's last agent.login.add that carried one, true when none
 // did. AddedRefused, when set, is why no added login of the agent can
 // start the caller's sessions on this server, the server's words verbatim;
-// a sign-in of a new login is refused with them. ReplaceRefused, when set,
-// is why no added login can be signed in again on this server, the server's
-// words verbatim.
+// a sign-in of a new login is refused with them.
 type AgentLoginListResult struct {
-	Agent          string            `json:"agent"`
-	Logins         []AgentLogin      `json:"logins"`
-	SignIn         *AgentLoginSignIn `json:"sign_in,omitempty"`
-	ShareNew       bool              `json:"share_new"`
-	AddedRefused   string            `json:"added_refused,omitempty"`
-	ReplaceRefused string            `json:"replace_refused,omitempty"`
+	Agent        string            `json:"agent"`
+	Logins       []AgentLogin      `json:"logins"`
+	SignIn       *AgentLoginSignIn `json:"sign_in,omitempty"`
+	ShareNew     bool              `json:"share_new"`
+	AddedRefused string            `json:"added_refused,omitempty"`
 }
 
 // AgentLoginSignIn is a running sign-in: the login id its terminal opens

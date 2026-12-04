@@ -62,8 +62,9 @@ func accountWords(identity memberhome.LoginIdentity) string {
 	return cmp.Or(identity.Email, "no email") + " in organisation " + cmp.Or(identity.OrganizationName, identity.OrganizationID, "unknown")
 }
 
-// replaceLogin renames sign's files over login's, under LockLogins, and
-// keeps the row's name, place and switches as they are now, so a change
+// replaceLogin renames sign's files over login's, under LockLogins, or on
+// a server that runs sessions as VMs, which read a login by path, makes
+// sign's directory the login's, and keeps the row's name, place and switches as they are now, so a change
 // made during the sign-in stays. The one exception: a login that recorded
 // no account to compare the sign-in with is first turned off for shares, as
 // agent.login.share does, so no teammate is moved onto an account its
@@ -79,15 +80,21 @@ func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identit
 	if err := s.cfg.Logins.Settle(sign.member, sign.agent, sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
 	}
-	if err := s.cfg.Logins.Replace(sign.member, sign.agent, sign.id, login.ID); err != nil {
-		return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
-	}
-	err := s.RemoveLoginVolume(ctx, sign.member, sign.agent, sign.id)
-	if err == nil {
-		err = s.cfg.Logins.Remove(sign.member, sign.agent, sign.id)
-	}
-	if err != nil {
-		slog.Warn("scheduler: remove the directory of a sign-in that replaced a login", "login", sign.id, "error", err)
+	if s.sessionVMs() {
+		if err := s.cfg.Logins.Renew(sign.member, sign.agent, sign.id, login.ID); err != nil {
+			return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
+		}
+	} else {
+		if err := s.cfg.Logins.Replace(sign.member, sign.agent, sign.id, login.ID); err != nil {
+			return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
+		}
+		err := s.RemoveLoginVolume(ctx, sign.member, sign.agent, sign.id)
+		if err == nil {
+			err = s.cfg.Logins.Remove(sign.member, sign.agent, sign.id)
+		}
+		if err != nil {
+			slog.Warn("scheduler: remove the directory of a sign-in that replaced a login", "login", sign.id, "error", err)
+		}
 	}
 	if err := s.dropKept(ctx, sign.member, sign.agent, login.ID); err != nil {
 		slog.Warn("scheduler: remove what a login signed in again kept", "login", login.ID, "error", err)
@@ -96,9 +103,10 @@ func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identit
 }
 
 // dropKept removes the profile directories a sign-in again kept beside
-// member's login id once no container may mount them: no session on the
-// login, kept container included. Before recovery has found every
-// container it keeps them; the reconcile after recovery tries again.
+// member's login id, and the directories Renew superseded, once no session
+// may mount them: none on the login, kept or sleeping ones included. Before
+// recovery has found every session it keeps them; the reconcile after
+// recovery tries again.
 func (s *Scheduler) dropKept(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error {
 	select {
 	case <-s.recoveryReady:
@@ -106,12 +114,19 @@ func (s *Scheduler) dropKept(ctx context.Context, member domain.MemberID, agent 
 		return nil
 	}
 	kept, err := s.cfg.Logins.Kept(member, agent, id)
-	if err != nil || !kept {
+	if err != nil {
+		return err
+	}
+	superseded, err := s.cfg.Logins.Superseded(member, agent, id)
+	if err != nil || (!kept && !superseded) {
 		return err
 	}
 	inUse, err := s.LoginInUse(ctx, domain.Account{Member: member, Login: id})
 	if err != nil || len(inUse) > 0 {
 		return err
 	}
-	return s.cfg.Logins.RemoveKept(member, agent, id)
+	if err := s.cfg.Logins.RemoveKept(member, agent, id); err != nil {
+		return err
+	}
+	return s.cfg.Logins.RemoveSuperseded(member, agent, id)
 }

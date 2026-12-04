@@ -694,8 +694,7 @@ What they do not stop:
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
   added with; its owner uses Sign in again on the Agents page, or removes it
-  and adds it again` (on a server that runs sessions as VMs, `its owner
-  removes it and adds it again`).
+  and adds it again`.
 - **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
   sign-in of another kind, or of another account than the email and
   organisation the login recorded. That check guards against a mistake, not
@@ -710,7 +709,13 @@ What they do not stop:
   once no session or kept container is on the login: at the server's next
   start, when the login is signed in again or removed, or when another
   sign-in adds a login. A session started afterwards mounts the new files;
-  a closed session reopened while still paused resumes with the old ones. The
+  a closed session reopened while still paused resumes with the old ones.
+  A session VM's file service resolves the login's files by path, so on a
+  server that runs sessions as VMs the sign-in is moved whole to
+  `<login-id>.gen-<sign-in-id>/` beside the login, and
+  `<login-id>.current` names it; running, sleeping and kept VMs keep
+  serving the directory they booted with, which is removed at the same
+  points once no session or kept VM is on the login. The
   [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
 - A move resumes the conversation on the next login, so the agent can send

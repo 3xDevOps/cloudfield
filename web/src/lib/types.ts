@@ -488,8 +488,6 @@ export interface AgentLoginListResult {
   share_new?: boolean
   /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
   added_refused?: string
-  /** Why no added login of this agent can be signed in again on this server, verbatim; absent when one can. */
-  replace_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
