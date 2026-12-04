@@ -76,6 +76,9 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// HiddenSubagents keeps the session from declaring subagent sessions,
+	// for an agent whose child sessions Cloudfield does not read.
+	HiddenSubagents bool
 	// AgentCommand is the ACP server's executable. A terminal auth method's
 	// args belong to it.
 	AgentCommand string
@@ -387,7 +390,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
-	s.conn.childSessions = !cfg.ClaudeCode
+	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
 	if cfg.SystemPrompt != "" || cfg.ClaudeCode {
 		s.conn.sessionMeta = map[string]any{}
 	}
@@ -560,6 +563,12 @@ func (s *Session) Answer(requestID, optionID string, content map[string]any) err
 // closed, and the log's error when the item was not recorded.
 func (s *Session) Notice(severity, title, description string) error {
 	return s.Record(Notice{Severity: severity, Title: title, Description: description})
+}
+
+func (s *Session) notice(n Notice) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recordLocked(n)
 }
 
 // Record writes n as a notice item of the current turn.

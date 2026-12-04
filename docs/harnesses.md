@@ -1252,7 +1252,9 @@ mounts.
 - Antigravity has no Enhanced mode.
 - Only Claude Code and oh-my-pi can switch a running session between Standard
   and Enhanced ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
-- Codex subagents do not nest in the Enhanced timeline.
+- Codex subagents do not nest in the Enhanced timeline: Cloudfield does not
+  ask Codex for subagent sessions, so a spawn shows as a `spawnAgent` tool
+  call holding its prompt, and the subagent's own work is not shown (#1900).
 - Antigravity has no hooks and no idle wake. A
   [subsession](teams.md#subsessions) refuses it Standard, so it runs
   Background there.

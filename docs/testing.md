@@ -676,6 +676,29 @@ insufficient host memory headroom`, the session stays asleep, and once
 memory is back the server wakes it once without being asked. Memory stays
 short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 4 and 8 seconds apart, so only the periodic retry can land the wake.
+`TestIntegrationRealCodexEnhancedUsageLimit`
+(`internal/server/realagents_usagelimit_integration_test.go`) answers an
+Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
+the mock's `limit` step. The real adapter returns it from `session/prompt` as
+a `usageLimitExceeded` error, and the run must end needing you with the reason
+`Usage limit reached on Ada's account; no other account is shared to fall back
+on`. The suite has no second Codex login, so it does not show the session
+moving to one.
+`TestIntegrationRealCodexEnhancedSession`
+(`internal/server/realagents_codex_integration_test.go`) reads what the real
+Enhanced Codex adapter offers without a model: its sign-in methods must be
+`api-key` and `chat-gpt-device-code` (the session's keeper sets
+`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must hold three
+exact ids of the catalog Codex bundles, since the mock answers no `/models`.
+It then switches the session to the `read-only` mode, after which the session
+must still hold the whole option list, and the mock's `escalated` step asks
+Codex to run a command outside its sandbox: the session must wait on an
+approval titled by the command while the run needs you, and allowing it once
+must run the command. In `TestIntegrationRealAgents` an Enhanced session's
+`subagent` turn must also leave the newest snapshot of the call that launched
+the subagent holding the whole prompt: Claude Code's launch call, and Codex's
+`spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
+sessions.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message

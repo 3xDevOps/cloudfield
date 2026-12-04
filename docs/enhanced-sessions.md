@@ -1015,7 +1015,15 @@ prints, a secret included, can be in it
 
 - Enhanced mode does not isolate the agent from its tools. They share one
   container, so a build that runs out of memory can end the agent.
-- Codex subagents do not nest in the timeline yet.
+- Codex subagents do not nest in the timeline yet: a spawn shows as a
+  `spawnAgent` tool call holding its prompt, the subagent's own work is not
+  shown, and its permission requests are the session's (#1900).
+- Codex's async questions, which it asks without pausing its turn, are
+  dismissed: the session shows a notice that says so and quotes them, and
+  you can answer one by sending your answer as a message (#1928). Its
+  ordinary questions still wait for you. Only when the session cannot append
+  to its item log (a full disk or a closed log) is a dismissal visible just
+  in the server log, as an error naming the questions (#1963).
 - Only Claude Code reports background tasks and autonomous turns.
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
