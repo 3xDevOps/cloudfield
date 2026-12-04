@@ -7389,10 +7389,11 @@ the member's sessions onto it. Use for shares lets sessions of the teammates
 `account.list` names ("teammates you share your account with" until it
 answers) run on it, and starts off for a Console account, which charges its
 organisation per use. The line says nothing of a subscription login: the
-form sends no `shared`, so the server follows the member's last choice
-(`share_new` in `agent.login.list`). The next screen changes either. The
-switches cannot sit on this step: the login does not exist until its
-sign-in ends. It calls `agent.login.add`,
+form sends no `shared`, so a server with the `logins-share-choice` feature
+follows the member's last choice (`share_new` in `agent.login.list`) and
+an older one adds it shared. The form shows no switch of its own; the live
+switches appear once the sign-in has added the login. It calls
+`agent.login.add`,
 and runs the sign-in under the heading "Sign in to <name>" in the
 assistant's sign-in terminal on `/ws/terminal?agent_login=<id>`, then shows
 how it ended. A login added retitles the panel "Added <name>", drops the
