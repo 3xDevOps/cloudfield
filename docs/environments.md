@@ -856,6 +856,16 @@ the same names, and the setup script gets them too. HTTPS passes through
 the proxy variables cannot connect, and the session's browser companion, which
 shares its network without a proxy, reaches only the session's own servers.
 
+Every server on one Docker daemon shares `aether-egress`, so only one proxy can
+hold its gateway's port 3128. A server binds it when it launches a session
+with egress control, and at startup only when a container on `aether-egress`
+is one of its own sessions; a server with none, such as a test server, leaves
+the port to the server whose sessions need it. Two servers that both have
+sessions with egress control cannot share one daemon: the second one's
+launch fails with `prepare the egress proxy: egress: listen on <gateway>:3128:
+bind: address already in use`, and while one server holds the port, the
+other's sessions get `502` `cloudfield: look up session <session-id>: ...`.
+
 The proxy resolves each name itself and never connects to a loopback, private,
 link-local, tailnet (`100.64.0.0/10`) or cloud metadata address, or to the
 server's own, so an allowed name cannot lead to the host or your LAN. A refused
