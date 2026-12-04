@@ -767,7 +767,7 @@ export async function applyEvent(
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
-      // Nor does a change to which of an ended session's branches are unpublished, which the record's publish_note says.
+      // Nor does a change to which of an ended session's branches are unpublished, which the record's publish_refusals say.
       const publishNote = kind === 'note' && (message?.startsWith('Cloudfield did not publish branch ') || message?.startsWith('Cloudfield published branch '))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')

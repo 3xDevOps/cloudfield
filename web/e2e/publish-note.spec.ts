@@ -1,15 +1,13 @@
 // An ended session whose branch Cloudfield did not publish, against a real
 // server and gateway. A publish refused at the workspace's bound needs a
 // session's commits over it, so the session's record, with the server's
-// publish_note, is answered here; what is under test is that the page
-// shows the note under the session's header, apart from the reason.
+// publish_refusals, is answered here; what is under test is that the page
+// shows the refusal under the session's header, apart from the reason.
 
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-const note = 'Cloudfield did not publish branch cloudfield/run-export-retry-1: its new commits are 612368384 bytes, over 536870912 bytes (512 MiB), this workspace\'s bound. ' +
-  'The commits stay with the session\'s checkout, and the server, when it starts and then every hour, publishes them once the bound is raised. ' +
-  'To raise it, an operator runs on the server: sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize <bytes>'
+const command = 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384'
 
 test('an ended session shows the branch Cloudfield did not publish under its header', async ({ page, aether }) => {
   const alice = await aether.member('alice')
@@ -21,7 +19,11 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
     id: 'run-export-retry-1', workspace_id: workspaces[0].id, member_id: owner, account_member_id: owner,
     task: 'Add retry to the nightly export job', title: 'Add retry to the nightly export job', harness: 'claude', mode: 'tui',
     status: 'abandoned', reason: 'closed by member', status_seq: 5, branch: 'cloudfield/run-export-retry-1', last_commit: '5f3e2a1c9b',
-    created_at: at, started_at: at, finished_at: at, status_changed_at: at, publish_note: note,
+    created_at: at, started_at: at, finished_at: at, status_changed_at: at,
+    publish_refusals: [{
+      branch: 'cloudfield/run-export-retry-1', outcome: 'refused', head: '5f3e2a1c9b', size: 612368384, whole: true, bound: 536870912,
+      command, note: 'Cloudfield did not publish branch cloudfield/run-export-retry-1',
+    }],
   }
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs: [run] } }))
   await page.route('**/api/v1/run.get', (route) => route.fulfill({ json: { run } }))
@@ -33,8 +35,10 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
   } }))
   await page.goto(`${alice.url}&run=${run.id}&view=session`)
 
-  const shown = page.getByRole('status').filter({ hasText: 'Cloudfield did not publish branch cloudfield/run-export-retry-1' })
+  const shown = page.getByRole('status').filter({ hasText: 'Branch not published' })
   await expect(shown).toBeVisible()
-  await expect(shown).toContainText('sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize <bytes>')
+  await expect(shown).toContainText('its new commits are 584 MiB (612368384 bytes), over this workspace\'s 512 MiB bound.')
+  await expect(shown.locator('pre')).toHaveText(command)
+  await expect(shown.getByRole('button', { name: 'Copy command' })).toBeVisible()
   await expect(page.getByText('could not be read')).toHaveCount(0)
 })
