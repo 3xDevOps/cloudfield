@@ -1602,7 +1602,7 @@ What a report does depends on the session:
   after its turn ends, or on process exit. For an agent without a status
   reporter, the first `--poll-interval` check two minutes after the report
   finishes it; outstanding input requests prevent that finish. Cloudfield
-  commits the work (`aether:` for success, `wip:` for failure), publishes the
+  commits the work (`cloudfield:` for success, `wip:` for failure), publishes the
   session branch, records `completed` or `failed`, and cleans up its container.
   A Close or Kill that lands first wins. A session completed by its success
   report shows **Finished: review** until the owner marks it complete or
