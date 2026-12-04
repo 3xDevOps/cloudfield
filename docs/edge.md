@@ -999,7 +999,9 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
   back every other write since the last sync to disk, at one of those or at a
   checkpoint of the write-ahead log, never one of them, and the database stays
   consistent: a browser signs in again, a device sign-in code approved just
-  before is pending again until it is approved again or expires, and a
+  before is pending again until it is approved again or expires (if its
+  creation rolled back too, the CLI reports it expired and
+  `cloudfield login` starts again), and a
   server's directory goes back to the one it pushed before until it
   reconnects and pushes again; the server refuses a removed member itself.
 

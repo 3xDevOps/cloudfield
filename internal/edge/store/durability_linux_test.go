@@ -24,6 +24,9 @@ func dirtyPages(t *testing.T, path string) uint64 {
 		if errors.Is(err, xunix.ENOSYS) {
 			t.Skip("cachestat(2) needs Linux 6.5")
 		}
+		if errors.Is(err, xunix.EPERM) {
+			t.Skip("cachestat(2) is refused here (a seccomp profile): ", err)
+		}
 		t.Fatal(err)
 	}
 	return cs.Dirty
