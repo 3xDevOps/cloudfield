@@ -306,9 +306,9 @@ func TestStartupCompactionPacksTheLoosestRepositoryFirst(t *testing.T) {
 	}
 }
 
-// A batch takes at most compactBatchBytes of loose files, so a pack of
-// large loose objects still fits a start's budget; an object larger than
-// a whole batch stays loose instead of stopping every start.
+// A batch takes at most compactBatchBytes of object content, so a pack of
+// large objects still fits a start's budget; an object larger than a whole
+// batch stays loose instead of stopping every start.
 func TestStartupCompactionCapsABatchBySize(t *testing.T) {
 	e := newUnitEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
@@ -316,20 +316,9 @@ func TestStartupCompactionCapsABatchBySize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 2*compactLoose)
-	var size int64
-	err = filepath.WalkDir(filepath.Join(repo, "objects"), func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil || d.IsDir() || len(filepath.Base(filepath.Dir(path))) != 2 {
-			return walkErr
-		}
-		info, infoErr := d.Info()
-		size += info.Size()
-		return infoErr
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := make([]byte, size/4+1000)
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	// Random, so its loose file is as large as its content.
+	content := make([]byte, 128<<10)
 	if _, err = rand.Read(content); err != nil {
 		t.Fatal(err)
 	}
@@ -338,14 +327,69 @@ func TestStartupCompactionCapsABatchBySize(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := looseObjects(t, e, repo)
-	e.compactBatchBytes = size / 4
+	e.compactBatchBytes = 64 << 10
 	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
 	after := looseObjects(t, e, repo)
-	if after >= before || after < before/2 {
-		t.Fatalf("loose objects %d before the compaction and %d after, want about a quarter of them packed", before, after)
+	if after >= before || after <= 1 {
+		t.Fatalf("loose objects %d before the compaction and %d after, want some but not all packed under a 64 KiB batch", before, after)
 	}
 	if !exists(filepath.Join(repo, "objects", huge[:2], huge[2:])) {
 		t.Error("an object larger than a batch was packed")
+	}
+}
+
+// The batch is capped by the objects' content, not their compressed loose
+// files: a loose file of a few KiB can hold a large object that would not
+// fit a start's budget.
+func TestStartupCompactionCapsABatchByContentSize(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	large, err := e.gitInput(t.Context(), repo, e.gitEnv(), make([]byte, 4<<20), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, "objects", large[:2], large[2:])
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.compactBatchBytes = 1 << 20
+	if info.Size() >= e.compactBatchBytes {
+		t.Fatalf("the loose file of 4 MiB of zeros takes %d bytes, want it under the 1 MiB batch", info.Size())
+	}
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if !exists(file) {
+		t.Error("a 4 MiB object in a small loose file was packed under a 1 MiB batch")
+	}
+}
+
+// A loose file with more than one link keeps its name in the repository.
+func TestStartupCompactionKeepsAHardlinkedLooseFile(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	file := filepath.Join(repo, "objects", commit[:2], commit[2:])
+	if err = os.Link(file, filepath.Join(filepath.Dir(repo), "other-link")); err != nil {
+		t.Fatal(err)
+	}
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if !exists(file) {
+		t.Fatal("the repository's name of a hard-linked loose object was deleted")
+	}
+	if n := looseObjects(t, e, repo); n != 1 {
+		t.Fatalf("%d loose objects after the compaction, want only the hard-linked one", n)
+	}
+	if out, catErr := e.git(t.Context(), repo, "cat-file", "-t", commit); catErr != nil || out != "commit" {
+		t.Fatalf("the hard-linked object reads as %q (%v)", out, catErr)
 	}
 }
 
@@ -437,7 +481,7 @@ func TestUnlinkPackedStopsAtItsDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 2*compactUnlinkChunk)
-	ids, err := looseObjectIDs(t.Context(), repo, compactBatch, compactBatchBytes)
+	ids, err := e.looseBatch(t.Context(), repo, compactBatch, compactBatchBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

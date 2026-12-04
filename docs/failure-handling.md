@@ -2335,16 +2335,17 @@ time means it runs). It spends at most 10 seconds in all, so it never adds
 more than about 15 seconds to a start (10 seconds, then `SIGKILL` 5 seconds
 after `SIGTERM` if git has not stopped). Each repository with 6,700 or more
 loose objects gets one pack, the repository with the most loose objects first,
-of up to 10,000 of them or 32 MiB of their files, reachable or not, made with
-`git pack-objects --window=0` in a scratch directory under `repos/` and moved
-in once complete; the server then deletes the loose files of the objects the
-new pack's index lists. A loose object whose file is larger than 32 MiB stays
-loose. A pack that a stopped start moved in without its index is removed at
-the next start, whatever the time in `repos/.compacted`. It deletes no object,
-packs no refs and expires no reflogs. Only the evidence prune
-([privacy.md](privacy.md)) deletes objects, and its `git gc` folds the packs
-together. The remaining loose objects, and repositories the 10 seconds did not
-reach, wait for the next day's start; the server logs
+of up to 10,000 of them or 32 MiB of their content, reachable or not, made
+with `git pack-objects --window=0` in a scratch directory under `repos/` and
+moved in once complete and written to disk; the server then deletes the loose
+files of the objects the new pack's index lists, except a file with more than
+one link, which stays. An object larger than 32 MiB stays loose. A pack that a
+stopped start moved in without its index is removed at the next start,
+whatever the time in `repos/.compacted`. It deletes no object, packs no refs
+and expires no reflogs. Only the evidence prune ([privacy.md](privacy.md))
+deletes objects, and its `git gc` folds the packs together. The remaining
+loose objects, and repositories the 10 seconds did not reach, wait for the
+next day's start; the server logs
 `gitengine: the start's compaction time is spent; a later day's start compacts the rest`
 or
 `gitengine: compaction of a workspace repository stopped; a later day's start retries it`

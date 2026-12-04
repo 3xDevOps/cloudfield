@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,7 +122,7 @@ func (e *Engine) CompactWorkspaceRepos(ctx context.Context, workspaces []domain.
 				"budget", e.compactBudget, "skipped", len(candidates)-i)
 			return
 		}
-		ids, listErr := looseObjectIDs(budget, c.repo, compactBatch, e.compactBatchBytes)
+		ids, listErr := e.looseBatch(budget, c.repo, compactBatch, e.compactBatchBytes)
 		if listErr == nil && len(ids) > 0 {
 			listErr = e.packLoose(budget, reposDir, c.repo, ids)
 		}
@@ -152,6 +153,9 @@ func (e *Engine) packLoose(ctx context.Context, reposDir, repo string, ids []str
 		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
 	}
 	runErr := e.runGroupGit(ctx, repo, strings.NewReader(strings.Join(ids, "\n")+"\n"), out, "pack-objects", "--quiet", "--window=0", "--stdout")
+	if runErr == nil {
+		runErr = out.Sync()
+	}
 	if closeErr := out.Close(); runErr == nil {
 		runErr = closeErr
 	}
@@ -182,6 +186,13 @@ func (e *Engine) packLoose(ctx context.Context, reposDir, repo string, ids []str
 			packed[fields[1]] = true
 		}
 	}
+	// Loose files go only once the pack, its indexes and their names are
+	// on disk.
+	for _, file := range []string{idx, filepath.Join(scratch, "pack.rev")} {
+		if err = syncPath(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+		}
+	}
 	target := filepath.Join(repo, "objects", "pack", "pack-"+packName)
 	if err = writeFileAtomic(filepath.Join(scratch, compactInstalling), []byte(target+"\n")); err != nil {
 		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
@@ -193,12 +204,26 @@ func (e *Engine) packLoose(ctx context.Context, reposDir, repo string, ids []str
 			return errors.Join(fmt.Errorf("gitengine: compact workspace repository: %w", renameErr), removeUnindexedPack(target))
 		}
 	}
+	if err = syncPath(filepath.Dir(target)); err != nil {
+		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+	}
 	return unlinkPacked(ctx, repo, ids, packed)
+}
+
+// syncPath flushes the file or directory at path to disk.
+func syncPath(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	return errors.Join(err, f.Close())
 }
 
 // unlinkPacked deletes the loose files of ids that packed holds, looking at
 // ctx between chunks: a loose copy of a packed object is harmless. An id
-// packed lacks keeps its file; its content hashes to another id.
+// packed lacks keeps its file; its content hashes to another id. A file
+// with more than one link keeps it too.
 func unlinkPacked(ctx context.Context, repo string, ids []string, packed map[string]bool) error {
 	for start := 0; start < len(ids); start += compactUnlinkChunk {
 		if err := ctx.Err(); err != nil {
@@ -209,7 +234,18 @@ func unlinkPacked(ctx context.Context, repo string, ids []string, packed map[str
 				slog.Warn("gitengine: a loose object is not in the pack made from it; its file is kept", "repo", repo, "object", id)
 				continue
 			}
-			if err := os.Remove(filepath.Join(repo, "objects", id[:2], id[2:])); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			file := filepath.Join(repo, "objects", id[:2], id[2:])
+			info, err := os.Lstat(file)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+			}
+			if linkCount(info) != 1 {
+				continue
+			}
+			if err = os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("gitengine: compact workspace repository: %w", err)
 			}
 		}
@@ -306,20 +342,20 @@ func countLooseObjects(ctx context.Context, repo string) (int, error) {
 	return loose, nil
 }
 
-// looseObjectIDs lists the first of repo's loose objects, up to limit of
-// them and maxBytes of their files. An object whose file alone is larger
-// would not fit one compaction, so it stays loose rather than make every
-// start fail on it.
-func looseObjectIDs(ctx context.Context, repo string, limit int, maxBytes int64) ([]string, error) {
+// looseBatch lists the first of repo's loose objects, up to limit of
+// them and maxBytes of their content as git reads it, which is what
+// packing them costs; a loose file is compressed, so its size can be far
+// smaller. An object larger than maxBytes would not fit one compaction, so
+// it stays loose rather than make every start fail on it.
+func (e *Engine) looseBatch(ctx context.Context, repo string, limit int, maxBytes int64) ([]string, error) {
 	objects := filepath.Join(repo, "objects")
 	dirs, err := os.ReadDir(objects)
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: list loose objects: %w", err)
 	}
-	var ids []string
-	var size int64
+	var candidates []string
 	for _, dir := range dirs {
-		if name := dir.Name(); dir.IsDir() && len(name) == 2 {
+		if name := dir.Name(); dir.IsDir() && len(name) == 2 && len(candidates) < limit {
 			if err = ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -328,25 +364,32 @@ func looseObjectIDs(ctx context.Context, repo string, limit int, maxBytes int64)
 				return nil, fmt.Errorf("gitengine: list loose objects: %w", readErr)
 			}
 			for _, file := range files {
-				id := name + file.Name()
-				if !validObjectID(id) {
-					continue
-				}
-				info, infoErr := file.Info()
-				if infoErr != nil {
-					return nil, fmt.Errorf("gitengine: list loose objects: %w", infoErr)
-				}
-				if info.Size() > maxBytes {
-					continue
-				}
-				if size+info.Size() > maxBytes {
-					return ids, nil
-				}
-				if ids, size = append(ids, id), size+info.Size(); len(ids) == limit {
-					return ids, nil
+				if id := name + file.Name(); validObjectID(id) && len(candidates) < limit {
+					candidates = append(candidates, id)
 				}
 			}
 		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	var sizes bytes.Buffer
+	if err = e.runGroupGit(ctx, repo, strings.NewReader(strings.Join(candidates, "\n")+"\n"), &sizes,
+		"cat-file", "--batch-check=%(objectname) %(objectsize)"); err != nil {
+		return nil, fmt.Errorf("gitengine: list loose objects: %w", err)
+	}
+	var ids []string
+	var size int64
+	for line := range strings.SplitSeq(sizes.String(), "\n") {
+		id, value, ok := strings.Cut(line, " ")
+		objectSize, parseErr := strconv.ParseInt(value, 10, 64)
+		if !ok || parseErr != nil || !validObjectID(id) || objectSize > maxBytes {
+			continue
+		}
+		if size+objectSize > maxBytes {
+			break
+		}
+		ids, size = append(ids, id), size+objectSize
 	}
 	return ids, nil
 }
