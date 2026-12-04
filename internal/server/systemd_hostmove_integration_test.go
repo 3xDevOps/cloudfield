@@ -36,6 +36,7 @@ var systemdCases = []systemdCase{
 	{name: "tree-reads-cloudfield-db", run: caseTreeReadsCloudfieldDB},
 	{name: "guard-c-link-without-data", run: caseGuardCLinkWithoutData},
 	{name: "downgrade-after-move", run: caseDowngradeAfterMove},
+	{name: "tree-links-old-names", run: caseTreeLinksOldNames},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -403,6 +404,34 @@ func caseDowngradeAfterMove(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	}
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
 		t.Fatalf("host key after the downgrades is %s, want %s", got, key)
+	}
+}
+
+// caseTreeLinksOldNames: on layout H with the old names gone, as a host
+// whose real files and unit have only the Cloudfield names, the server
+// built from this tree, started under systemd, links aether-server, aether
+// and aether-server.service to them and names the daemon-reload systemd
+// needs before it loads the two unit names as one; after it, systemd runs
+// the same unit and binary by either name. The release links only the
+// Cloudfield names to the aether ones.
+func caseTreeLinksOldNames(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	h.putTree(bin)
+	h.must(`rm /usr/local/bin/aether-server /usr/local/bin/aether /etc/systemd/system/aether-server.service
+systemctl daemon-reload
+systemctl start cloudfield-server`)
+	h.waitServing("cloudfield-server")
+	h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
+	h.requireLink("/usr/local/bin/aether", "cloudfield")
+	h.requireLink("/etc/systemd/system/aether-server.service", "cloudfield-server.service")
+	h.waitShell(time.Minute, "the daemon-reload line in the journal",
+		"journalctl -u cloudfield-server -o cat | grep -F 'systemd does not load aether-server.service and cloudfield-server.service as one unit yet; it does after: sudo systemctl daemon-reload'")
+	h.must("systemctl daemon-reload\nsystemctl restart aether-server")
+	h.waitServing("cloudfield-server")
+	if got := h.unit("aether-server", "Id"); got != "cloudfield-server.service" {
+		t.Fatalf("Id through the old name = %q, want cloudfield-server.service", got)
+	}
+	if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
+		t.Fatalf("the unit runs %q through the old name, want /usr/local/bin/cloudfield-server", got)
 	}
 }
 

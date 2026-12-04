@@ -19,13 +19,15 @@ const Name = "aether-server"
 // alias, so enabling keeps Name.
 const Alias = "cloudfield-server.service"
 
-// AliasResolves reports whether systemd loads Alias as the server's unit,
-// which takes the link and a systemd that has read it.
+// AliasResolves reports whether systemd loads Name and Alias as one unit,
+// which takes the link between them, whichever is the file, and a systemd
+// that has read it.
 func AliasResolves() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "Id", "--value", Alias).Output()
-	return err == nil && strings.TrimSpace(string(out)) == Name+".service"
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "Id", "--value", Name+".service", Alias).Output()
+	ids := strings.Fields(string(out))
+	return err == nil && len(ids) == 2 && ids[0] == ids[1]
 }
 
 // RestartName is the unit name to print in a restart line: Alias when

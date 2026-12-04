@@ -241,7 +241,8 @@ path, or a development build, keeps the kernel already there. With
 `session-runtime vm` the server manages `/usr/local/bin/cloud-hypervisor` and
 `/usr/local/libexec/aether/omp`: replace either, and the next start puts the
 pinned one back, the omp in the background after the server is up. The server
-also adds the system user `aether-omp` that omp's auth brokers run as.
+also adds the system user `aether-omp` that omp's auth brokers run as, or
+uses `cloudfield-omp` where that user exists.
 `install` leaves
 Sysbox out: sessions and environment terminals run their own Docker daemon in
 their VM.
@@ -873,7 +874,8 @@ unprivileged; then every image needs a root user and self-update is off.
 The server creates every container it starts, for sessions, terminals, the
 assistant, harness updates, browser companions, the dictation engine and
 cleanup helpers, under one cgroup parent: `aether.slice` with Docker's systemd
-cgroup driver, the default on current Ubuntu and Debian, and `/aether` with the
+cgroup driver (`cloudfield.slice` where `/etc/systemd/system/cloudfield.slice`
+exists; a container keeps the slice it was created in), the default on current Ubuntu and Debian, and `/aether` with the
 `cgroupfs` driver. `docker info --format '{{.CgroupDriver}}'` prints the
 driver. This parent overrides `cgroup-parent` in `/etc/docker/daemon.json`.
 The server reads the driver once, so after changing Docker's cgroup driver,

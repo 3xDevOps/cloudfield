@@ -1,15 +1,29 @@
 package serversetup
 
 import (
+	"errors"
 	"flag"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+func TestOMPBrokerUserNameReadsTheNewUserElseTheOld(t *testing.T) {
+	if got := ompBrokerUserName(func(name string) error { return user.UnknownUserError(name) }); got != "aether-omp" {
+		t.Fatalf("no cloudfield-omp: %s, want aether-omp", got)
+	}
+	if got := ompBrokerUserName(func(string) error { return nil }); got != "cloudfield-omp" {
+		t.Fatalf("cloudfield-omp exists: %s", got)
+	}
+	if got := ompBrokerUserName(func(string) error { return errors.New("nss down") }); got != "aether-omp" {
+		t.Fatalf("lookup failed: %s, want aether-omp, so a failed lookup never adds cloudfield-omp", got)
+	}
+}
 
 func TestConfigFileReadsTheNewPathElseTheOld(t *testing.T) {
 	dir := t.TempDir()

@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +15,13 @@ import (
 // no dash: systemd nests "a-b.slice" inside "a.slice", which would put the
 // weights packaging/systemd/aether.slice sets below a parent at the default.
 const SessionSlice = "aether.slice"
+
+// NewSessionSlice is the slice new session containers run in on a host
+// whose systemd has its unit file in systemdUnitDir. Containers keep the
+// slice Docker recorded at create, so the old one stays in use.
+const NewSessionSlice = "cloudfield.slice"
+
+var systemdUnitDir = "/etc/systemd/system"
 
 const cgroupDriverTimeout = 5 * time.Second
 
@@ -36,6 +45,9 @@ func (d *Docker) cgroupParent(ctx context.Context) (string, error) {
 	switch info.Info.CgroupDriver {
 	case "systemd":
 		parent = SessionSlice
+		if _, err := os.Stat(filepath.Join(systemdUnitDir, NewSessionSlice)); err == nil {
+			parent = NewSessionSlice
+		}
 	case "cgroupfs":
 		parent = "/aether"
 	}
@@ -70,8 +82,8 @@ func (d *Docker) Cgroups(ctx context.Context) func(ID) (string, error) {
 		switch {
 		case err != nil:
 			return "", err
-		case parent == SessionSlice:
-			return "/" + SessionSlice + "/docker-" + string(id) + ".scope", nil
+		case parent == SessionSlice, parent == NewSessionSlice:
+			return "/" + parent + "/docker-" + string(id) + ".scope", nil
 		case parent == "/aether":
 			return "/aether/" + string(id), nil
 		}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,6 +51,28 @@ func TestCreateCgroupParentFollowsDriver(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A host with cloudfield.slice's unit file puts new session containers in
+// it; one without keeps aether.slice.
+func TestCreateCgroupParentIsTheNewSliceWhereItsUnitExists(t *testing.T) {
+	units := t.TempDir()
+	was := systemdUnitDir
+	systemdUnitDir = units
+	t.Cleanup(func() { systemdUnitDir = was })
+	if err := os.WriteFile(filepath.Join(units, "cloudfield.slice"), []byte("[Slice]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := capacityDocker(t, system.Info{CgroupDriver: "systemd"})
+	if got, err := d.cgroupParent(t.Context()); err != nil || got != "cloudfield.slice" {
+		t.Fatalf("cgroup parent = %q, %v; want cloudfield.slice", got, err)
+	}
+	if got, err := d.UsesSessionSlice(t.Context()); err != nil || got {
+		t.Errorf("UsesSessionSlice = %v, %v; want false: the aether.slice checks do not apply", got, err)
+	}
+	if got, err := d.Cgroups(t.Context())("abc"); err != nil || got != "/cloudfield.slice/docker-abc.scope" {
+		t.Errorf("Cgroups = %q, %v; want /cloudfield.slice/docker-abc.scope", got, err)
 	}
 }
 

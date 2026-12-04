@@ -372,7 +372,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 				return nil, vmErr
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
-			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUser)
+			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUserName())
 			if userErr != nil {
 				slog.Warn("server: no user for omp's auth broker; omp in session VMs cannot sign in", "error", userErr)
 			}
