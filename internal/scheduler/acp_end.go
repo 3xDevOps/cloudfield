@@ -468,4 +468,5 @@ func (d *acpDriver) shutdown() {
 		})
 	}
 	wg.Wait()
+	d.reminders.Wait()
 }

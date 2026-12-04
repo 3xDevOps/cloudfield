@@ -70,7 +70,8 @@ type acpDriver struct {
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
-	behind map[domain.RunID][]acphost.Queued
+	behind    map[domain.RunID][]acphost.Queued
+	reminders sync.WaitGroup
 }
 
 // opLock and waiter entries live only while someone holds or waits on them.
