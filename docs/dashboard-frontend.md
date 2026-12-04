@@ -7376,9 +7376,11 @@ lists after "your sessions", and, when it names `cloudfield account revoke`, lin
 Members, where a share is revoked. The default login has neither button and
 says "Your default login, kept in your home. It cannot be renamed or
 removed." A login that cannot sign Claude Code in shows why verbatim (the
-default login's `login_problem` from `agent.list`, an added login's `problem`)
-with **Sign in again** under it, and a default login with none found shows
-**Sign in**; each opens the sign-in dialog on that login. Below
+default login's `login_problem` from `agent.list`, an added login's `problem`).
+The default login then has **Sign in again** under it, or **Sign in** with
+none found. Every added login has **Sign in again** beside **Rename** and
+**Remove**, whether or not it shows a problem, as the vendor can reject a
+login whose files look fine. Each opens the sign-in dialog on that login. Below
 1024px the switches sit under the facts and above the usage bars, and the
 share line and the Automatic line each sit under the switch they explain.
 

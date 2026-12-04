@@ -393,7 +393,9 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           )}
         </div>
         {added && !renaming && (
-          <div className="col-start-2 row-start-1 flex items-center justify-end lg:col-start-3">
+          <div className="col-start-2 row-start-1 flex items-center justify-end gap-1 lg:col-start-3">
+            {/* The vendor can reject a login whose files look fine, which no problem shows, so an added login always offers it. */}
+            {onSignIn && <Button size="sm" variant="secondary" disabled={!!signInRefused} aria-label={`Sign in again to ${login.name}`} onClick={onSignIn}>Sign in again</Button>}
             <Button variant="ghost" size="icon-sm" label={`Rename ${login.name}`} onClick={onRename}>
               <Pencil />
             </Button>
@@ -409,10 +411,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           {!stacked && automatic && <span className="text-ui-sm text-muted">{automatic}</span>}
           {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
           {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
-          {onSignIn && (problem || login.kind === undefined) && (
+          {added && onSignIn && signInRefused && <span className="font-code text-ui-sm break-words text-muted">{signInRefused}</span>}
+          {!added && onSignIn && (problem || login.kind === undefined) && (
             <span className="pt-1">
-              <Button size="sm" variant="secondary" disabled={!!signInRefused} aria-label={`${problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{problem ? 'Sign in again' : 'Sign in'}</Button>
-              {signInRefused && <span className="ml-2 font-code text-ui-sm break-words text-muted">{signInRefused}</span>}
+              <Button size="sm" variant="secondary" aria-label={`${problem ? 'Sign in again' : 'Sign in'} to ${login.name}`} onClick={onSignIn}>{problem ? 'Sign in again' : 'Sign in'}</Button>
             </span>
           )}
         </div>

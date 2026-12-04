@@ -395,6 +395,18 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
   })
 
+  it('offers Sign in again on a healthy added login, as the vendor may reject a login whose files look fine', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    mount()
+    await flush()
+    const work = within(claudeRow()).getByRole('listitem', { name: 'Login work' })
+    fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
+    expect(within(within(claudeRow()).getByRole('listitem', { name: 'Login default' })).queryByRole('button', { name: /^Sign in/ })).toBeNull()
+  })
+
   it('offers Sign in again, not Run, when the default and every added login are signed out', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, login_problem: 'OAuth token has expired', login_blocks_launch: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!, { ...two[1]!, problem: 'it holds no sign-in right now' }]))
