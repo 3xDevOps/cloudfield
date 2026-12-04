@@ -158,7 +158,8 @@ func TestASessionOnAnotherMachineRunsThere(t *testing.T) {
 	if info, err = r.Inspect(t.Context(), id); err != nil || !slices.Contains(info.Env, "TOKEN=s3cret") {
 		t.Fatalf("inspect of an unreachable machine = %+v, %v", info, err)
 	}
-	if found, err := r.FindByCreationKey(t.Context(), "run-a"); err != nil || found != id {
+	found, err := r.FindByCreationKey(t.Context(), "run-a")
+	if err != nil || found != id {
 		t.Errorf("find = %q, %v", found, err)
 	}
 	if _, _, _, err = r.Exec(t.Context(), id, []string{"true"}, ""); !errors.Is(err, errNotHere) || !strings.Contains(err.Error(), "machine-1") {
@@ -168,7 +169,8 @@ func TestASessionOnAnotherMachineRunsThere(t *testing.T) {
 		t.Errorf("set cache mount = %v", err)
 	}
 	hosts.exit("run-a", 7)
-	if st, err := r.Wait(t.Context(), id); err != nil || st.Code != 7 {
+	st, err := r.Wait(t.Context(), id)
+	if err != nil || st.Code != 7 {
 		t.Errorf("wait = %+v, %v", st, err)
 	}
 	if err = r.Destroy(t.Context(), id); err != nil {
@@ -273,10 +275,12 @@ func TestARestartedServerStillReachesTheVMsOnItsHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
-	if found, err := restarted.FindByCreationKey(t.Context(), "run-a"); err != nil || found != id {
+	found, err := restarted.FindByCreationKey(t.Context(), "run-a")
+	if err != nil || found != id {
 		t.Fatalf("find after a restart = %q, %v", found, err)
 	}
-	if info, err := restarted.Inspect(t.Context(), id); err != nil || info.Image != "aether/standard:1" {
+	info, err := restarted.Inspect(t.Context(), id)
+	if err != nil || info.Image != "aether/standard:1" {
 		t.Errorf("inspect after a restart = %+v, %v", info, err)
 	}
 	if err = restarted.Destroy(t.Context(), id); err != nil {
