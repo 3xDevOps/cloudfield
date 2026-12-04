@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/server"
@@ -32,7 +33,8 @@ const hostUsage = `usage: cloudfield-server host join-code [--address <host:port
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
        cloudfield-server host list [--config <file>]
-       cloudfield-server host remove <host-id> [--config <file>]`
+       cloudfield-server host remove <host-id> [--config <file>]
+       cloudfield-server host freeze-group [--data-dir <dir>] [--reason timer|sleep]`
 
 // errHostNotLinked makes host status exit 3, as edge status does when not
 // connected.
@@ -50,6 +52,8 @@ func hostCmd(args []string) error {
 		return hostList(args)
 	case "remove":
 		return hostRemove(args)
+	case "freeze-group":
+		return hostFreezeGroupCmd(args)
 	}
 	var primary string
 	if sub == "join" && len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -81,11 +85,11 @@ func hostCmd(args []string) error {
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return hostlink.Serve(ctx, dir, 0)
+		return hostServe(ctx, dir)
 	case "status":
 		return hostStatus(os.Stdout, dir, time.Now())
 	}
-	return fmt.Errorf("unknown host command %q (want join-code, join, serve or status)", sub)
+	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status or freeze-group)", sub)
 }
 
 func hostJoinCodeCmd(args []string) error {
@@ -298,6 +302,9 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintf(w, ", mode %s", st.Mode)
 	}
 	_, _ = fmt.Fprintln(w)
+	if u := hostfreeze.Unconfirmed(dataDir); u != "" {
+		_, _ = fmt.Fprintf(w, "session VMs: freeze not confirmed, %s\n", u)
+	}
 	if st.State != hostlink.StateConnected || now.Sub(st.UpdatedAt) > 3*hostproto.ReportInterval {
 		return errHostNotLinked
 	}

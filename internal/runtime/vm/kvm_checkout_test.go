@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -45,7 +46,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	if dir == "" || kernel == "" || server == "" || os.Geteuid() != 0 {
 		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER and run as root to boot real VMs")
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, -1)
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), kernel, nil, disk.NewLedger(nil, -1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -543,10 +543,10 @@ func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) err
 
 func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, run domain.RunID, packetID string) (string, error) {
 	env := append(e.gitEnv(),
-		"GIT_AUTHOR_NAME=Cloudfield",
-		"GIT_AUTHOR_EMAIL=aether@localhost",
-		"GIT_COMMITTER_NAME=Cloudfield",
-		"GIT_COMMITTER_EMAIL=aether@localhost",
+		"GIT_AUTHOR_NAME="+committerName,
+		"GIT_AUTHOR_EMAIL="+committerEmail,
+		"GIT_COMMITTER_NAME="+committerName,
+		"GIT_COMMITTER_EMAIL="+committerEmail,
 	)
 	commit, err := e.gitIn(ctx, repo, env, "commit-tree", tree, "-p", base,
 		"-m", fmt.Sprintf("aether evidence %s for session %s", packetID, run))

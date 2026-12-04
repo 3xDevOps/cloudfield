@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -188,7 +189,12 @@ type Relay struct {
 	mu      sync.Mutex
 	closing bool
 	servers map[string]*registration
-	conns   map[string]*relayConn
+	// conns holds every connection by id, and byServer and byDevice the
+	// same connections by server id and by device id: addConnLocked and
+	// removeConnLocked change all three.
+	conns    map[string]*relayConn
+	byServer connIndex
+	byDevice connIndex
 	// httpWaiting counts, per server id, the requests waiting for one of
 	// its http connections or for it to enroll again.
 	httpWaiting map[string]int
@@ -335,6 +341,8 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		maxUnclaimed:      maxUnclaimed,
 		servers:           map[string]*registration{},
 		conns:             map[string]*relayConn{},
+		byServer:          connIndex{},
+		byDevice:          connIndex{},
 		httpWaiting:       map[string]int{},
 		httpLimited:       map[string]time.Time{},
 		away:              map[string]*absence{},
@@ -539,7 +547,7 @@ func (r *Relay) countRefusal(reason string) {
 // RevokeDevice closes every live connection of a device whose token was
 // revoked and tells each server it reached.
 func (r *Relay) RevokeDevice(deviceID string) {
-	servers := r.closeConns(func(c *relayConn) bool { return c.deviceID == deviceID }, edgeproto.RefusalTokenRevoked)
+	servers := r.closeConns(r.byDevice.conns(deviceID), edgeproto.RefusalTokenRevoked)
 	for _, reg := range servers {
 		if err := reg.send(edgeproto.DeviceRevoked{DeviceID: deviceID}); err != nil {
 			slog.Warn("relay: device revocation not delivered", "server", reg.id, "error", err)
@@ -550,7 +558,13 @@ func (r *Relay) RevokeDevice(deviceID string) {
 // AccountDeleted closes every live connection of the deleted account a and
 // sends each connected server among servers the deletions it is owed.
 func (r *Relay) AccountDeleted(a edgeproto.Account, servers []string) {
-	r.closeConns(func(c *relayConn) bool { return sameAccount(c.account, a) }, edgeproto.RefusalTokenRevoked)
+	r.closeConns(func(yield func(*relayConn) bool) {
+		for _, c := range r.conns {
+			if sameAccount(c.account, a) && !yield(c) {
+				return
+			}
+		}
+	}, edgeproto.RefusalTokenRevoked)
 	r.mu.Lock()
 	var regs []*registration
 	for _, id := range servers {
@@ -570,7 +584,7 @@ func sameAccount(a, b edgeproto.Account) bool {
 
 // CloseServer closes every live connection to serverID.
 func (r *Relay) CloseServer(serverID string) {
-	r.closeConns(func(c *relayConn) bool { return c.serverID == serverID }, edgeproto.RefusalNotConnected)
+	r.closeConns(r.byServer.conns(serverID), edgeproto.RefusalNotConnected)
 }
 
 // Unenroll tells serverID that its owner removed it at the edge, closes
@@ -596,17 +610,15 @@ func (r *Relay) Unenroll(serverID string) {
 	r.CloseServer(serverID)
 }
 
-// closeConns cancels the connections match selects with cause and returns
-// the registrations of the servers they were for.
-func (r *Relay) closeConns(match func(*relayConn) bool, cause error) []*registration {
+// closeConns cancels the connections conns yields with cause and returns
+// the registrations of the servers they were for. It ranges over conns
+// holding Relay.mu.
+func (r *Relay) closeConns(conns iter.Seq[*relayConn], cause error) []*registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var regs []*registration
 	seen := map[string]bool{}
-	for _, c := range r.conns {
-		if !match(c) {
-			continue
-		}
+	for c := range conns {
 		c.cancel(cause)
 		if reg := r.servers[c.serverID]; reg != nil && !seen[c.serverID] {
 			seen[c.serverID] = true

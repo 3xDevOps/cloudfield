@@ -70,6 +70,9 @@ type swapRecord struct {
 	At           time.Time `json:"at"`
 	// Recorded is set once the outcome is in the store and on the feed.
 	Recorded bool `json:"recorded"`
+	// unbook gives back the room swap booked for Snapshot. It is set only
+	// on the record swap returns.
+	unbook func()
 }
 
 func recordPath(dir string) string   { return filepath.Join(dir, "swap.json") }

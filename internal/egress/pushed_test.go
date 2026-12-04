@@ -91,7 +91,7 @@ func TestPushedRefusesNewConnectionsOnceTheLinkIsDown(t *testing.T) {
 	}
 	*now = now.Add(time.Second)
 	resp, body, _, _ = tp.connect(t, "allowed.test:"+tp.port)
-	if want := "aether: look up session run-1: this machine has not reached its primary for 11s, so it cannot confirm the session's egress list\n"; resp.StatusCode != http.StatusBadGateway || body != want {
+	if want := "cloudfield: look up session run-1: this machine has not reached its primary for 11s, so it cannot confirm the session's egress list\n"; resp.StatusCode != http.StatusBadGateway || body != want {
 		t.Fatalf("CONNECT allowed.test with the link down 11s = %s %q, want 502 %q", resp.Status, body, want)
 	}
 	if _, err := io.WriteString(open, "GET /open HTTP/1.1\r\nHost: allowed.test\r\nConnection: close\r\n\r\n"); err != nil {
@@ -107,7 +107,7 @@ func TestPushedRefusesNewConnectionsOnceTheLinkIsDown(t *testing.T) {
 
 	pushed.LinkUp()
 	resp, body, _, _ = tp.connect(t, "allowed.test:"+tp.port)
-	if want := "aether: look up session run-1: the primary has not pushed the egress list of session run-1 again since this machine reached it after an outage\n"; resp.StatusCode != http.StatusBadGateway || body != want {
+	if want := "cloudfield: look up session run-1: the primary has not pushed the egress list of session run-1 again since this machine reached it after an outage\n"; resp.StatusCode != http.StatusBadGateway || body != want {
 		t.Fatalf("CONNECT allowed.test before the primary pushed the list again = %s %q, want 502 %q", resp.Status, body, want)
 	}
 	if err = pushed.Set("run-1", List{WorkspaceID: "ws-1", Hosts: []string{"allowed.test"}, Generation: 1, Version: 1}); err != nil {

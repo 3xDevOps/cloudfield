@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/grpc"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -27,6 +30,17 @@ const (
 	refusedRetry = 5 * time.Minute
 )
 
+// Guard keeps a host's VMs from running while the link is down. Up runs
+// once a link is set up, Answered after each answered heartbeat, Down when
+// the link ends; an error from Up or Answered ends the link. Unconfirmed
+// goes into each report as fence_unconfirmed.
+type Guard interface {
+	Up() error
+	Answered() error
+	Down()
+	Unconfirmed() string
+}
+
 // linker owns the link of one host: it alone dials, and dials again, both
 // of its connections.
 type linker struct {
@@ -34,6 +48,7 @@ type linker struct {
 	minFreeDisk int64
 	link        Link
 	signer      ssh.Signer
+	opts        ServeOptions
 	// heartbeat, report and grace are hostproto's; tests shorten them.
 	heartbeat, report, grace, refusedRetry time.Duration
 
@@ -44,13 +59,37 @@ type linker struct {
 	writing sync.Mutex
 }
 
+// ServeOptions are what a host serves over its link.
+type ServeOptions struct {
+	// Calls answers the primary's calls on the down channel, which the
+	// host opens on each control connection once its mode is past joined.
+	// Nil opens none.
+	Calls hostpb.HostServer
+	// Tunnel is this host's end of the tunnel. Nil refuses guest streams.
+	Tunnel Tunnel
+	// Guard, when not nil, is told of each link and each answer.
+	Guard Guard
+}
+
+// Tunnel is the host's end of the tunnel streams.
+type Tunnel interface {
+	// Guest takes a guest stream the primary opened: it accepts or
+	// rejects nc. It is called on its own goroutine.
+	Guest(ctx context.Context, nc ssh.NewChannel)
+	// Linked hands over each new link's way to open a stream from a VM,
+	// with extra as its payload. open fails once the link is gone; ctx
+	// ends with it. Linked returns at once.
+	Linked(ctx context.Context, open func(extra []byte) (ssh.Channel, error))
+}
+
 // Serve keeps this machine's link to the primary it joined until ctx
 // ends. It writes the link's state where `host status` reads it.
-func Serve(ctx context.Context, dataDir string, minFreeDisk int64) error {
+func Serve(ctx context.Context, dataDir string, minFreeDisk int64, opts ServeOptions) error {
 	l, err := newLinker(dataDir, minFreeDisk)
 	if err != nil {
 		return err
 	}
+	l.opts = opts
 	l.run(ctx)
 	return nil
 }
@@ -159,6 +198,16 @@ func (l *linker) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Taken from before Hello: the primary opens guest streams as soon as
+	// it has answered it, and channels left waiting stall the connection.
+	if l.opts.Tunnel != nil {
+		guests := control.HandleChannelOpen(hostproto.ChannelGuest)
+		go func() {
+			for nc := range guests {
+				go l.opts.Tunnel.Guest(ctx, nc)
+			}
+		}()
+	}
 	reply, err := hello(ctx, pc, version.String(), machineName(), bootID())
 	if err != nil {
 		return err
@@ -172,13 +221,44 @@ func (l *linker) session(ctx context.Context) error {
 	if _, err := openChannel(bulk, hostproto.ChannelBulk); err != nil {
 		return err
 	}
+	if l.opts.Guard != nil {
+		if err := l.opts.Guard.Up(); err != nil {
+			return err
+		}
+		defer l.opts.Guard.Down()
+	}
 	l.mu.Lock()
 	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
 	l.setState(StateConnected, "")
 	slog.Info("hostlink: linked to the primary", "primary", l.link.Primary, "host", reply.GetHostId(), "mode", reply.GetMode(), "release", reply.GetRelease())
 
-	lost := make(chan error, 2)
+	lost := make(chan error, 3)
+	openDown := func() error {
+		ch, err := openChannel(control, hostproto.ChannelDown)
+		if err != nil {
+			return err
+		}
+		go l.serveCalls(ctx, control, ch, lost)
+		return nil
+	}
+	down := l.opts.Calls == nil
+	if !down && domain.HostMode(reply.GetMode()) != domain.HostJoined {
+		if err := openDown(); err != nil {
+			return err
+		}
+		down = true
+	}
+	if l.opts.Tunnel != nil {
+		l.opts.Tunnel.Linked(ctx, func(extra []byte) (ssh.Channel, error) {
+			ch, reqs, err := control.OpenChannel(hostproto.ChannelStream, extra)
+			if err != nil {
+				return nil, err
+			}
+			go ssh.DiscardRequests(reqs)
+			return ch, nil
+		})
+	}
 	go func() { lost <- fmt.Errorf("the control connection closed: %w", control.Wait()) }()
 	go func() { lost <- fmt.Errorf("the bulk connection closed: %w", bulk.Wait()) }()
 	beat := time.NewTicker(l.heartbeat)
@@ -191,9 +271,10 @@ func (l *linker) session(ctx context.Context) error {
 	silence := time.NewTimer(l.grace)
 	defer silence.Stop()
 	type answer struct {
-		rtt time.Duration
-		ok  bool
-		err error
+		rtt  time.Duration
+		mode domain.HostMode
+		ok   bool
+		err  error
 	}
 	var (
 		seq       uint64
@@ -237,8 +318,8 @@ func (l *linker) session(ctx context.Context) error {
 			}
 			beating, seq = true, seq+1
 			go func(seq uint64, last time.Duration) {
-				took, ok, err := l.beat(ctx, pc, seq, last)
-				beats <- answer{took, ok, err}
+				took, mode, ok, err := l.beat(ctx, pc, seq, last)
+				beats <- answer{took, mode, ok, err}
 			}(seq, rtt)
 		case a := <-beats:
 			beating = false
@@ -248,6 +329,17 @@ func (l *linker) session(ctx context.Context) error {
 			if a.ok {
 				rtt, heard = a.rtt, time.Now()
 				silence.Reset(l.grace)
+				if l.opts.Guard != nil {
+					if err := l.opts.Guard.Answered(); err != nil {
+						return err
+					}
+				}
+				if !down && a.mode != domain.HostJoined {
+					if err := openDown(); err != nil {
+						return err
+					}
+					down = true
+				}
 			}
 		case err := <-reports:
 			reporting = false
@@ -265,9 +357,10 @@ func (l *linker) session(ctx context.Context) error {
 	}
 }
 
-// beat sends one heartbeat and says whether it was answered, and in what
-// round trip; err is set only when the primary refused this machine.
-func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, last time.Duration) (time.Duration, bool, error) {
+// beat sends one heartbeat and says whether it was answered, in what
+// round trip and with what mode; err is set only when the primary refused
+// this machine.
+func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, last time.Duration) (time.Duration, domain.HostMode, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, l.grace/3)
 	defer cancel()
 	start := time.Now()
@@ -275,16 +368,32 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 	if err != nil {
 		var r *Refused
 		if errors.As(callError(err), &r) {
-			return 0, false, r
+			return 0, "", false, r
 		}
-		return 0, false, nil
+		return 0, "", false, nil
 	}
 	rtt := time.Since(start)
 	l.mu.Lock()
 	l.status.Mode = reply.GetMode()
 	l.status.RoundTripMillis = float64(rtt.Microseconds()) / 1000
 	l.mu.Unlock()
-	return rtt, true, nil
+	return rtt, domain.HostMode(reply.GetMode()), true, nil
+}
+
+// serveCalls serves the primary's calls on ch, the down channel of
+// control, until either closes. Its end is the link's: the primary closes
+// the channel only with the connection.
+func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Channel, lost chan<- error) {
+	conn := chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())
+	g := grpc.NewServer()
+	hostpb.RegisterHostServer(g, l.opts.Calls)
+	go func() { _ = g.Serve(chanconn.Listen(conn)) }()
+	select {
+	case <-ctx.Done():
+	case <-conn.Done():
+	}
+	g.Stop()
+	lost <- errors.New("the down channel closed")
 }
 
 // sendReport sends what this machine measures of itself; only a refusal
@@ -292,7 +401,11 @@ func (l *linker) beat(ctx context.Context, pc hostpb.PrimaryClient, seq uint64, 
 func (l *linker) sendReport(ctx context.Context, pc hostpb.PrimaryClient) error {
 	ctx, cancel := context.WithTimeout(ctx, l.grace/3)
 	defer cancel()
-	_, err := pc.Report(ctx, measure(l.dataDir, l.minFreeDisk))
+	m := measure(l.dataDir, l.minFreeDisk)
+	if l.opts.Guard != nil {
+		m.FenceUnconfirmed = l.opts.Guard.Unconfirmed()
+	}
+	_, err := pc.Report(ctx, m)
 	var r *Refused
 	if errors.As(callError(err), &r) {
 		return r

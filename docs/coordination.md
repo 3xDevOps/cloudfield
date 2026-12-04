@@ -1251,8 +1251,8 @@ message and code on stderr and exits with that code's status from
 subcommand's usage. For example:
 
 ```
-memory.add: rejected, gitleaks rule generic-api-key at 0:21; remove the secret and retry [aether error -32001]
-memory.add: note-ab12cd34ef is pinned by dana; ask a member to replace it (cloudfield memory add --supersedes note-ab12cd34ef) [aether error -32001]
+memory.add: rejected, gitleaks rule generic-api-key at 0:21; remove the secret and retry [cloudfield error -32001]
+memory.add: note-ab12cd34ef is pinned by dana; ask a member to replace it (cloudfield memory add --supersedes note-ab12cd34ef) [cloudfield error -32001]
 ```
 
 The secret's location is gitleaks' `line:col`, lines from 0 and columns

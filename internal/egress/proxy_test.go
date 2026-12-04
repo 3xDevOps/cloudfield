@@ -333,7 +333,7 @@ func TestProxyLimitsAnIsolatedRunToAgentHosts(t *testing.T) {
 func TestProxyRefusesUnknownSources(t *testing.T) {
 	tp := newTestProxy(t, fakeNetwork{})
 	resp, body, _, _ := tp.connect(t, "allowed.test:"+tp.port)
-	if want := "aether: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
+	if want := "cloudfield: 127.0.0.1 is not a session with egress control on\n"; resp.StatusCode != http.StatusForbidden || body != want {
 		t.Fatalf("CONNECT from an unknown source = %s %q, want 403 %q", resp.Status, body, want)
 	}
 }

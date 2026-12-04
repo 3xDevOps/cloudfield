@@ -1,0 +1,2 @@
+aether	ssh://aether@<host>:<port>/ws-<id>.git (fetch)
+aether	ssh://aether@<host>:<port>/ws-<id>.git (push)

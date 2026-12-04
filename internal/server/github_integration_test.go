@@ -398,7 +398,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 	wantCalls := []string{
 		"auth status --hostname github.com --json hosts",
 		"auth setup-git --hostname github.com",
-		"ssh-key add .ssh/aether_signing.pub --type signing --title aether " + string(member.ID),
+		"ssh-key add .ssh/aether_signing.pub --type signing --title cloudfield " + string(member.ID),
 		"ssh-key list",
 	}
 	// Every probe and every connect asks the version first; what this
@@ -439,7 +439,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 		t.Errorf("git's verdict on the run's own commit = %q, want G", got)
 	}
 	runGit(t, seedDir, gitEnv, append(verify, "FETCH_HEAD")...)
-	const wantTip = "Cloudfield <aether@localhost> committed for Octo Cat <octo@example.com>"
+	const wantTip = "Cloudfield <cloudfield@localhost> committed for Octo Cat <octo@example.com>"
 	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce> committed for %an <%ae>", "FETCH_HEAD")); got != wantTip {
 		t.Errorf("run branch tip = %q, want %q", got, wantTip)
 	}
