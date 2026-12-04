@@ -283,11 +283,11 @@ type CoordSendResult struct {
 
 // CoordAskParams are the params of coord.ask.
 type CoordAskParams struct {
-	ToRunID string `json:"to_run_id,omitempty" jsonschema:"a peer run_id listed by aether_status; leave it out with to owner"`
+	ToRunID string `json:"to_run_id,omitempty" jsonschema:"a peer run_id listed by aether_status"`
 	// To is CoordAskOwner for a question to the session's owner, which
 	// takes CoordQuestionChoice and requires a default.
 	To             string `json:"to,omitempty" jsonschema:"owner to ask the person who owns this session, with options and a default; you keep working and the answer arrives in aether_inbox"`
-	Body           string `json:"body" jsonschema:"one specific question"`
+	Body           string `json:"body" jsonschema:"one specific question for that peer"`
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original question_id"`
 	CoordQuestionChoice
 }

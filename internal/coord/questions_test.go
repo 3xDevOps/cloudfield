@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -121,7 +123,13 @@ func TestAskOwnerRefusals(t *testing.T) {
 	if _, err := h.svc.Ask(ctx, run, askOwnerParams("k", "Which database?")); err == nil || !strings.Contains(err.Message, "mail does not wake session") {
 		t.Fatalf("ask where mail does not wake = %v", err)
 	}
+	if status, err := h.svc.Status(ctx, run); err != nil || slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) {
+		t.Fatalf("status where mail does not wake = %+v, %v; want no %s", status, err, protocol.CapabilityAskOwner)
+	}
 	wakes = true
+	if status, err := h.svc.Status(ctx, run); err != nil || !slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) {
+		t.Fatalf("status where mail wakes = %+v, %v; want %s", status, err, protocol.CapabilityAskOwner)
+	}
 	for i, text := range []string{"one?", "two?", "three?"} {
 		if _, err := h.svc.Ask(ctx, run, askOwnerParams(text, text)); err != nil {
 			t.Fatalf("ask %d: %v", i, err)
@@ -130,6 +138,60 @@ func TestAskOwnerRefusals(t *testing.T) {
 	if _, err := h.svc.Ask(ctx, run, askOwnerParams("four", "four?")); err == nil || err.Code != protocol.CodeConflict ||
 		!strings.Contains(err.Message, "3 open questions") {
 		t.Fatalf("a fourth open question = %v, want the cap", err)
+	}
+}
+
+// A person's answer reaches the session as written, its line breaks and
+// spaces kept, after the attribution; one whose mail would pass the 4 KiB
+// a mail holds is refused before anything changes, naming the most it
+// may be, and an answer of that size arrives whole.
+func TestAnswerTextArrivesWholeOrIsRefused(t *testing.T) {
+	h := newHarness(t, 1, withQuestions(func(domain.RunID) bool { return true }))
+	h.questionsOn(true)
+	ctx := context.Background()
+	run := h.run(0)
+	answer := func(key, text string) (*store.Question, error) {
+		asked, perr := h.svc.Ask(ctx, run, askOwnerParams(key, "Which database for "+key+"?"))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: asked.QuestionID, Text: text, By: h.runs[0].MemberID, ByName: "Ada"})
+	}
+	token := ""
+	lastMail := func() string {
+		inbox, perr := h.svc.Inbox(ctx, run, protocol.CoordInboxParams{AckToken: token})
+		if perr != nil || len(inbox.Messages) != 1 {
+			t.Fatalf("inbox = %+v, %v; want the one new reply", inbox, perr)
+		}
+		token = inbox.AckToken
+		return inbox.Messages[0].Body
+	}
+
+	written := "Postgres.\n\n    keep  this   indent\n\tand this tab"
+	if _, err := answer("ws", written); err != nil {
+		t.Fatal(err)
+	}
+	if body := lastMail(); !strings.HasSuffix(body, ": "+written) {
+		t.Fatalf("mail = %q, want it to end with the answer as written", body)
+	}
+
+	q, err := answer("long", strings.Repeat("x", protocol.CoordMaxBodyBytes))
+	var most int
+	if _, scanErr := fmt.Sscanf(strings.SplitAfter(fmt.Sprint(err), "at most ")[1], "%d", &most); !errors.Is(err, store.ErrAnswerTooLong) || scanErr != nil {
+		t.Fatalf("an answer as long as a whole mail = %v, want store.ErrAnswerTooLong with the most it may be", err)
+	}
+	if q, err = h.db.QuestionByID(ctx, q.ID); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("question after a refused answer = %+v, %v; want open", q, err)
+	}
+	if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: q.ID, Text: strings.Repeat("y", most+1), By: h.runs[0].MemberID, ByName: "Ada"}); !errors.Is(err, store.ErrAnswerTooLong) {
+		t.Fatalf("an answer one byte over the most = %v, want store.ErrAnswerTooLong", err)
+	}
+	fits := strings.Repeat("y", most)
+	if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: q.ID, Text: fits, By: h.runs[0].MemberID, ByName: "Ada"}); err != nil {
+		t.Fatalf("an answer of the most it may be = %v", err)
+	}
+	if body := lastMail(); !strings.HasSuffix(body, ": "+fits) || len(body) > protocol.CoordMaxBodyBytes {
+		t.Fatalf("mail is %d bytes, want at most %d ending with the whole answer", len(body), protocol.CoordMaxBodyBytes)
 	}
 }
 
@@ -218,7 +280,15 @@ func TestQuestionsOffKeepsTodaysBehaviour(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
+	stale := report(t, h, other, protocol.CoordOutcomeNeedsInput, "Which region do I deploy to?", "stale")
 	h.questionsOn(false)
+	report(t, h, other, protocol.CoordOutcomeAnswered, "Deployed to the default region", "after")
+	if q, err := h.db.QuestionByID(ctx, stale.QuestionIDs[0]); err != nil || q.State != protocol.QuestionSuperseded {
+		t.Fatalf("needs-input question after a report with questions off = %+v, %v; want superseded", q, err)
+	}
+	if _, err := h.svc.AnswerQuestion(ctx, store.QuestionAnswer{ID: due.QuestionID, OptionID: "merge", By: h.runs[1].MemberID, ByName: "Ada"}); !errors.Is(err, store.ErrQuestionsOff) {
+		t.Fatalf("answer with questions off = %v, want store.ErrQuestionsOff", err)
+	}
 	h.start()
 
 	status, perr := h.svc.Status(ctx, lead)

@@ -33,6 +33,13 @@ var ErrQuestionClosed = errors.New("store: question already closed")
 // ErrUnknownOption is an answer that names no option of its question.
 var ErrUnknownOption = errors.New("store: not one of the question's options")
 
+// ErrAnswerTooLong is an answer whose reply mail would not fit.
+var ErrAnswerTooLong = errors.New("store: answer too long")
+
+// ErrQuestionsOff refuses to change a question while its workspace has
+// the questions setting off.
+var ErrQuestionsOff = errors.New("store: the workspace's questions setting is off")
+
 // QuestionAnswer is a person's answer to a question: an option's id, or
 // words in Text.
 type QuestionAnswer struct {
@@ -91,7 +98,7 @@ func (q *Question) Label(id string) string {
 type QuestionStore interface {
 	CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool, error)
 	QuestionByID(ctx context.Context, id string) (*Question, error)
-	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, bool, error)
+	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
@@ -172,7 +179,8 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			return txErr
 		}
 		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? LIMIT 1`, q.RunID, q.Source, q.Text))
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? LIMIT 1`,
+			q.RunID, q.Source, q.Text, boolToInt(q.InPerson)))
 		if txErr == nil {
 			*q = *prior
 			return nil
@@ -232,9 +240,12 @@ func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
 	return q, nil
 }
 
-// QuestionClose is one state change of a question: to answered or
-// defaulted from open, or to answered_late from defaulted while its run is
-// live. Reply, when set, is the mail the change writes in its transaction.
+// QuestionClose is one state change of a question: to answered from
+// open, to defaulted from open while its run is live, or to answered_late
+// from defaulted while its run is live. Reply, when set, is the mail the
+// change writes in its transaction to the asking run while it is live;
+// ParentReply, once it ended, the mail to its live parent, if it is still
+// that parent's attached subsession. CloseQuestion sets the recipient.
 type QuestionClose struct {
 	ID              string
 	To              string
@@ -243,33 +254,42 @@ type QuestionClose struct {
 	AnsweredThrough string
 	At              time.Time
 	Reply           *RunMessage
+	ParentReply     *RunMessage
 }
 
+const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND ` + liveRunStatus + `)`
+
+const questionsOn = `workspace_id IN (SELECT id FROM workspaces WHERE questions = 1)`
+
 // CloseQuestion applies c and returns the question as it stands after it,
-// and whether Reply was written. Only one change from a state wins; a
+// and the reply it wrote, if any. Only one change from a state wins; a
 // losing one returns the question as the winner left it and
-// ErrQuestionClosed.
-func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, bool, error) {
-	from := "'open'"
+// ErrQuestionClosed, or ErrQuestionsOff while its workspace has the
+// questions setting off.
+func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error) {
+	var from string
 	switch c.To {
-	case "answered", "defaulted":
+	case "answered":
+		from = "'open'"
+	case "defaulted":
+		from = "'open' AND " + questionRunLive
 	case "answered_late":
-		from = "'defaulted' AND EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND " + liveRunStatus + ")"
+		from = "'defaulted' AND " + questionRunLive
 	default:
-		return nil, false, fmt.Errorf("store: close question %s: cannot close to %q", c.ID, c.To)
+		return nil, nil, fmt.Errorf("store: close question %s: cannot close to %q", c.ID, c.To)
 	}
 	at, err := encodeTime(c.At)
 	if err != nil {
-		return nil, false, fmt.Errorf("store: close question %s: %w", c.ID, err)
+		return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)
 	}
 	var (
 		q     *Question
-		wrote bool
-		lost  bool
+		wrote *RunMessage
+		lost  error
 	)
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, closed_at = ?
-			WHERE id = ? AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, at, c.ID)
+			WHERE id = ? AND `+questionsOn+` AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, at, c.ID)
 		if txErr != nil {
 			return txErr
 		}
@@ -281,21 +301,65 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, boo
 			return mapNoRows(txErr)
 		}
 		if n == 0 {
-			lost = true
+			lost = ErrQuestionClosed
+			if on, onErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID); onErr != nil || !on {
+				lost = ErrQuestionsOff
+				return onErr
+			}
 			return nil
 		}
-		if c.Reply != nil {
-			wrote, txErr = insertQuestionReply(ctx, tx, c.Reply)
-		}
+		wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply)
 		return txErr
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("store: close question %s: %w", c.ID, err)
+		return nil, nil, fmt.Errorf("store: close question %s: %w", c.ID, err)
 	}
-	if lost {
-		return q, false, ErrQuestionClosed
+	if lost != nil {
+		return q, nil, lost
 	}
 	return q, wrote, nil
+}
+
+func workspaceQuestionsOn(ctx context.Context, tx *sql.Tx, ws domain.WorkspaceID) (bool, error) {
+	var on bool
+	if err := tx.QueryRowContext(ctx, `SELECT questions FROM workspaces WHERE id = ?`, ws).Scan(&on); err != nil {
+		return false, mapNoRows(err)
+	}
+	return on, nil
+}
+
+// questionReply writes reply to run while it is live, else parentReply to
+// its live parent while run is that parent's attached subsession, as its
+// reports go, else nothing.
+func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
+	var live bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND `+liveRunStatus+`)`, run).Scan(&live); err != nil {
+		return nil, err
+	}
+	m := reply
+	if live {
+		if m == nil {
+			return nil, nil
+		}
+		m.ToRun = run
+	} else {
+		if m = parentReply; m == nil {
+			return nil, nil
+		}
+		err := tx.QueryRowContext(ctx, `SELECT parent_run_id FROM run_children WHERE run_id = ? AND detached = 0
+			AND parent_run_id IN (SELECT id FROM visible_runs WHERE `+liveRunStatus+`)`, run).Scan(&m.ToRun)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	wrote, err := insertQuestionReply(ctx, tx, m)
+	if err != nil || !wrote {
+		return nil, err
+	}
+	return m, nil
 }
 
 // insertQuestionReply writes a question's reply mail. It skips the unread
@@ -341,7 +405,8 @@ func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) 
 var ErrQuestionRunLive = errors.New("store: the question's session is live")
 
 // DismissQuestion closes by's open question of a run that ended as
-// dismissed. It fails ErrQuestionRunLive while the run is live and
+// dismissed. It fails ErrQuestionsOff while the workspace has the
+// questions setting off, ErrQuestionRunLive while the run is live and
 // ErrQuestionClosed once the question left open, returning it as it
 // stands.
 func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error) {
@@ -352,7 +417,7 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 	var q *Question
 	err = d.inTx(ctx, func(tx *sql.Tx) error {
 		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', answered_by = ?, closed_at = ?
-			WHERE id = ? AND state = 'open' AND run_id IN (SELECT id FROM visible_runs WHERE status IN (`+terminalStatuses+`))`, by, ts, id)
+			WHERE id = ? AND `+questionsOn+` AND state = 'open' AND run_id IN (SELECT id FROM visible_runs WHERE status IN (`+terminalStatuses+`))`, by, ts, id)
 		if txErr != nil {
 			return txErr
 		}
@@ -363,9 +428,15 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 		if q, txErr = scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ?`, id)); txErr != nil {
 			return mapNoRows(txErr)
 		}
-		switch {
-		case n > 0:
+		if n > 0 {
 			return nil
+		}
+		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
+		switch {
+		case txErr != nil:
+			return txErr
+		case !on:
+			return ErrQuestionsOff
 		case q.State != "open":
 			return ErrQuestionClosed
 		}

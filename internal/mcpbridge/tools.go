@@ -59,12 +59,15 @@ func askSchema(owner bool) (*jsonschema.Schema, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: aether_ask schema: %w", err)
 	}
-	if !owner {
-		for _, name := range ownerFields {
-			delete(schema.Properties, name)
-		}
-		schema.Required = append(schema.Required, "to_run_id")
+	if owner {
+		schema.Properties["to_run_id"].Description += "; leave it out with to owner"
+		schema.Properties["body"].Description = "one specific question"
+		return schema, nil
 	}
+	for _, name := range ownerFields {
+		delete(schema.Properties, name)
+	}
+	schema.Required = append([]string{"to_run_id"}, schema.Required...)
 	return schema, nil
 }
 

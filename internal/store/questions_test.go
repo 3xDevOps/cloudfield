@@ -70,7 +70,7 @@ func TestQuestionCapCountsOnlyLiveRunsOfTheLead(t *testing.T) {
 func TestCloseQuestionHasOneWinner(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	ws := mustCreateWorkspace(t, db)
+	ws := questionsWorkspace(t, db)
 	m := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
 	q := mustAsk(t, db, run.ID, "Ship it?")
@@ -78,15 +78,91 @@ func TestCloseQuestionHasOneWinner(t *testing.T) {
 		return &RunMessage{WorkspaceID: ws.ID, FromRun: run.ID, ToRun: run.ID, Body: key, CorrelationID: q.ID, IdempotencyKey: key}
 	}
 	now := time.Now().UTC()
-	if _, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", At: now, Reply: reply("default")}); err != nil || !wrote {
-		t.Fatalf("default = %v, %v", wrote, err)
+	if _, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", At: now, Reply: reply("default")}); err != nil || wrote == nil || wrote.ToRun != run.ID {
+		t.Fatalf("default = %+v, %v", wrote, err)
 	}
 	got, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "yes", AnsweredBy: m.ID, At: now, Reply: reply("answer")})
-	if !errors.Is(err, ErrQuestionClosed) || wrote || got.State != "defaulted" {
-		t.Fatalf("answer after the default = %+v, %v, %v; want it to lose", got, wrote, err)
+	if !errors.Is(err, ErrQuestionClosed) || wrote != nil || got.State != "defaulted" {
+		t.Fatalf("answer after the default = %+v, %+v, %v; want it to lose", got, wrote, err)
 	}
 	if n, err := db.CountUnackedRunMessages(ctx, run.ID); err != nil || n != 1 {
 		t.Fatalf("unread = %d, %v; want only the winner's reply", n, err)
+	}
+}
+
+func questionsWorkspace(t *testing.T, db *DB) *domain.Workspace {
+	t.Helper()
+	ws := mustCreateWorkspace(t, db)
+	if err := db.SetWorkspaceQuestions(context.Background(), ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+// With the questions setting off nothing changes a question, and the
+// default is taken only while its run is live, both checked in the
+// change's own transaction.
+func TestQuestionChangesNeedTheSettingAndALiveRunForTheDefault(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := questionsWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	q := mustAsk(t, db, run.ID, "Ship it?")
+	now := time.Now().UTC()
+	if err := db.SetWorkspaceQuestions(ctx, ws.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"answered", "defaulted"} {
+		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: to, Answer: "yes", At: now}); !errors.Is(err, ErrQuestionsOff) {
+			t.Fatalf("%s with questions off = %v, want ErrQuestionsOff", to, err)
+		}
+	}
+	endRun(t, db, run.ID)
+	if _, err := db.DismissQuestion(ctx, q.ID, m.ID, now); !errors.Is(err, ErrQuestionsOff) {
+		t.Fatalf("dismiss with questions off = %v, want ErrQuestionsOff", err)
+	}
+	if err := db.SetWorkspaceQuestions(ctx, ws.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "defaulted", Answer: "yes", At: now}); !errors.Is(err, ErrQuestionClosed) || got.State != "open" {
+		t.Fatalf("default after the run ended = %+v, %v; want it refused and the question open", got, err)
+	}
+}
+
+// An answer to an ended subsession's question goes to its live parent
+// while it is still attached, as its reports do; a detached one's goes
+// nowhere.
+func TestAnswerOfAnEndedSubsessionGoesToItsAttachedParent(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := questionsWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	lead := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	now := time.Now().UTC()
+	for _, detached := range []bool{false, true} {
+		sub := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+		attachChild(t, db, lead, sub)
+		if detached {
+			if _, err := db.db.ExecContext(ctx, `UPDATE run_children SET detached = 1 WHERE run_id = ?`, sub.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		q := mustAsk(t, db, sub.ID, "Which fixture?")
+		endRun(t, db, sub.ID)
+		mail := func(body string) *RunMessage {
+			return &RunMessage{WorkspaceID: ws.ID, FromRun: sub.ID, Body: body, CorrelationID: q.ID, IdempotencyKey: "question:" + q.ID + ":answered"}
+		}
+		_, wrote, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "a", AnsweredBy: m.ID, At: now,
+			Reply: mail("to the asker"), ParentReply: mail("to the parent")})
+		switch {
+		case err != nil:
+			t.Fatalf("detached %t: answer = %v", detached, err)
+		case detached && wrote != nil:
+			t.Fatalf("detached subsession's answer went to %s", wrote.ToRun)
+		case !detached && (wrote == nil || wrote.ToRun != lead.ID || wrote.Body != "to the parent"):
+			t.Fatalf("attached subsession's answer = %+v, want the parent's mail to %s", wrote, lead.ID)
+		}
 	}
 }
 
@@ -95,7 +171,7 @@ func TestCloseQuestionHasOneWinner(t *testing.T) {
 func TestQuestionsOfEndedRunsAreDismissed(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
-	ws := mustCreateWorkspace(t, db)
+	ws := questionsWorkspace(t, db)
 	m := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
 	q := mustAsk(t, db, run.ID, "Backport it?")
@@ -119,6 +195,21 @@ func TestQuestionsOfEndedRunsAreDismissed(t *testing.T) {
 	}
 	if got, err := db.QuestionByID(ctx, open.ID); err != nil || got.State != "dismissed" {
 		t.Fatalf("question of an archived run = %+v, %v; want dismissed", got, err)
+	}
+}
+
+// The same text asked in person is a new question, not the open one a
+// connector may answer.
+func TestInPersonAskIsNotTheOpenQuestion(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := mustCreateWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	open := mustAsk(t, db, run.ID, "Tag v1.2?")
+	q := &Question{RunID: run.ID, Source: QuestionFromReport, IdempotencyKey: "in-person", Text: "Tag v1.2?", InPerson: true}
+	if created, err := db.CreateQuestion(ctx, q, 3); err != nil || !created || q.ID == open.ID || !q.InPerson {
+		t.Fatalf("in-person ask = %+v, %v, %v; want a new in-person question", q, created, err)
 	}
 }
 

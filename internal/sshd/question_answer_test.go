@@ -7,11 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -24,6 +28,13 @@ func (noOverlaps) Overlaps(context.Context) ([]overlap.Entry, error) { return ni
 func newQuestionEnv(t *testing.T) (*testEnv, *coord.Service) {
 	t.Helper()
 	e := newTestEnv(t, nil)
+	return e, questionService(t, e)
+}
+
+// questionService turns e's workspace's questions on and serves them from
+// a coordination service on e's store.
+func questionService(t *testing.T, e *testEnv) *coord.Service {
+	t.Helper()
 	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +50,7 @@ func newQuestionEnv(t *testing.T) (*testEnv, *coord.Service) {
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	e.srv.cfg.Services.Questions = svc
-	return e, svc
+	return svc
 }
 
 func askOwner(t *testing.T, svc *coord.Service, run domain.RunID, key string, choice protocol.CoordQuestionChoice) string {
@@ -83,6 +94,16 @@ func TestQuestionAnswerMailsTheSession(t *testing.T) {
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "rebase"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("answer with an unknown option = %v, want CodeInvalidParams", perr)
+	}
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr == nil ||
+		perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "has the questions setting off") {
+		t.Fatalf("answer with questions off = %v, want a refusal naming the setting", perr)
+	}
+	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
+		t.Fatal(err)
 	}
 	if state, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
 		t.Fatalf("owner's answer = %q, %v", state, perr)
@@ -144,6 +165,118 @@ func TestConnectorQuestionAnswerScopes(t *testing.T) {
 	}
 }
 
+// A question is its recipient's to answer and dismiss: the member in
+// control of the session while one is, else its owner. A collaborator who
+// may steer the session is neither, until they take control.
+func TestQuestionIsItsRecipientsToAnswer(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+	svc := questionService(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	id := askOwner(t, svc, run.ID, "k1", protocol.CoordQuestionChoice{})
+
+	if _, perr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr == nil ||
+		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "belongs to "+e.member.DisplayName+" and nobody controls it") {
+		t.Fatalf("a collaborator's answer with nobody in control = %v, want a refusal naming the owner", perr)
+	}
+	writer, _, err := e.srv.Local(bob.ID).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(run.ID), Write: true, ControlSessionID: "bob-tab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "wait"}); perr == nil ||
+		perr.Code != protocol.CodeConflict || !strings.Contains(string(perr.Data), protocol.ErrorReasonControlHeld) {
+		t.Fatalf("the owner's answer while Bob controls the session = %+v, want control_held", perr)
+	}
+	if state, perr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: id, OptionID: "merge"}); perr != nil || state != protocol.QuestionAnswered {
+		t.Fatalf("the controller's answer = %q, %v", state, perr)
+	}
+
+	ended := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{})
+	e.run.Status = domain.RunCompleted
+	if err := e.db.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	dismiss := func(member domain.MemberID) *protocol.Error {
+		_, perr := callJSON(t, e, member, protocol.MethodQuestionDismiss, protocol.QuestionDismissParams{QuestionID: ended})
+		return perr
+	}
+	if perr := dismiss(bob.ID); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("a collaborator's dismiss = %v, want CodeDenied", perr)
+	}
+	if perr := dismiss(e.member.ID); perr != nil {
+		t.Fatalf("the owner's dismiss = %v", perr)
+	}
+}
+
+// Turning questions on with steer_others repeated, as the CLI sends it,
+// changes no one's right to steer, so whoever controls a session keeps
+// control.
+func TestQuestionsSettingKeepsControl(t *testing.T) {
+	e, run := newACPEnv(t)
+	e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	writer, _, err := e.srv.Local(bob.ID).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(run.ID), Write: true, ControlSessionID: "bob-tab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	on := map[string]any{"workspace_id": string(e.ws.ID), "steer_others": "", "questions": true}
+	if err := controlClient(t, e).Call(protocol.MethodWorkspaceSettings, on, nil); err != nil {
+		t.Fatal(err)
+	}
+	if holder, held := e.srv.cfg.Control.Status(string(run.ID)); !held || holder.MemberID != bob.ID {
+		t.Fatalf("control after turning questions on = %+v, %t; want Bob still in control", holder, held)
+	}
+}
+
+// An answer to a needs-input question that the session's terminal did not
+// take is refused with why, and the question is open again.
+func TestNeedsInputAnswerNotSentReopensTheQuestion(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptNotSent, Message: &store.RoomMessage{
+		ID: "rm-1", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "eu-west",
+		Failure: &store.RoomMessageFailure{Code: "session_unavailable", Message: "the agent is not running"}}}}
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil ||
+		perr.Code != protocol.CodeUnavailable || !strings.Contains(perr.Message, "session_unavailable: the agent is not running") ||
+		!strings.Contains(perr.Message, "is open again") {
+		t.Fatalf("answer the terminal did not take = %v, want the failure and the question open again", perr)
+	}
+	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("question = %+v, %v; want open", q, err)
+	}
+}
+
+// An answer that lost to the default says when it was taken and that a
+// new answer is sent late while the session is live; only once it ended
+// does it say the default stands.
+func TestAnswerAfterTheDefaultSaysWhatHappens(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	id := askOwner(t, svc, e.run.ID, "k1", protocol.CoordQuestionChoice{})
+	q, err := e.db.QuestionByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := time.Date(2026, 12, 4, 10, 30, 0, 0, time.UTC)
+	q.State, q.ClosedAt = protocol.QuestionDefaulted, &taken
+	if msg := e.srv.questionClosed(t.Context(), q).Message; !strings.Contains(msg, "took its default at 2026-12-04 10:30:00 UTC") ||
+		!strings.Contains(msg, "late answer") || strings.Contains(msg, "ended") {
+		t.Fatalf("refusal while the session is live = %q", msg)
+	}
+	e.run.Status = domain.RunCompleted
+	if err := e.db.UpdateRun(t.Context(), e.run); err != nil {
+		t.Fatal(err)
+	}
+	if msg := e.srv.questionClosed(t.Context(), q).Message; !strings.Contains(msg, "its session has ended, so the default stands") {
+		t.Fatalf("refusal after the session ended = %q", msg)
+	}
+}
+
 // A person dismisses an ended session's open question, not a live one's.
 func TestQuestionDismissNeedsAnEndedSession(t *testing.T) {
 	e, svc := newQuestionEnv(t)
@@ -186,5 +319,33 @@ func TestWorkspaceSettingsQuestions(t *testing.T) {
 	ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
 	if err != nil || !ws.Questions || ws.SteerOthers != domain.SteerOthersAdminsOnly || !sr.Workspace.Questions {
 		t.Fatalf("workspace = %+v, %v; result %+v; want questions on and steer_others kept", ws, err, sr.Workspace)
+	}
+
+	// The CLI repeats steer_others; the result always carries questions,
+	// so it can tell a server without the setting.
+	var raw json.RawMessage
+	off := map[string]any{"workspace_id": string(e.ws.ID), "steer_others": domain.SteerOthersAdminsOnly, "questions": false}
+	if err = controlClient(t, e).Call(protocol.MethodWorkspaceSettings, off, &raw); err != nil || !strings.Contains(string(raw), `"questions":false`) {
+		t.Fatalf("workspace.settings questions off = %s, %v; want the questions field", raw, err)
+	}
+	if ws, err = e.db.GetWorkspace(t.Context(), e.ws.ID); err != nil || ws.Questions || ws.SteerOthers != domain.SteerOthersAdminsOnly {
+		t.Fatalf("workspace = %+v, %v; want questions off and steer_others kept", ws, err)
+	}
+
+	// Like a steer_others change, it waits for authorizationMu, under
+	// which a demotion lands.
+	client := controlClient(t, e)
+	e.srv.authorizationMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- client.Call(protocol.MethodWorkspaceSettings, on, nil) }()
+	select {
+	case err := <-done:
+		e.srv.authorizationMu.Unlock()
+		t.Fatalf("questions changed while authorizationMu was held: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	e.srv.authorizationMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("workspace.settings after authorizationMu was released: %v", err)
 	}
 }

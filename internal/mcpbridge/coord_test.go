@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/3xDevOps/cloudfield/internal/coord"
@@ -402,6 +404,34 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 	}
 }
 
+// assertMainAskSchema checks schema is aether_ask's input schema before
+// questions: these three fields, with their words.
+func assertMainAskSchema(t *testing.T, schema []byte) {
+	t.Helper()
+	main, err := jsonschema.For[struct {
+		ToRunID        string `json:"to_run_id" jsonschema:"a peer run_id listed by aether_status"`
+		Body           string `json:"body" jsonschema:"one specific question for that peer"`
+		IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original question_id"`
+	}](nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, wanted any
+	if err := json.Unmarshal(schema, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(want, &wanted); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, wanted) {
+		t.Errorf("aether_ask schema with questions off = %s, want %s", schema, want)
+	}
+}
+
 // aether_ask offers to owner, and aether_report its questions, only to a
 // run whose coord.status advertises asking the owner: a workspace with
 // questions off sees the tools as they were.
@@ -428,6 +458,9 @@ func TestBridgeOffersAskOwnerOnlyWithQuestionsOn(t *testing.T) {
 			}
 			switch tool.Name {
 			case toolAsk:
+				if !on {
+					assertMainAskSchema(t, schema)
+				}
 				offered["ask to"] = strings.Contains(string(schema), `"to":`)
 				offered["ask description"] = strings.Contains(tool.Description, "With to owner")
 			case toolReport:

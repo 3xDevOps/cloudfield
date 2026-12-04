@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -108,29 +110,17 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if q.Source == store.QuestionFromNeedsInput {
 		err = act()
 	} else {
-		perr = s.admitWithoutLease(ctx, member, q.RunID, method, "the question is theirs to answer", func() error {
-			if aerr := act(); !errors.Is(aerr, store.ErrQuestionClosed) && !errors.Is(aerr, store.ErrUnknownOption) {
-				return aerr
-			}
-			return nil
-		})
-		if perr != nil {
-			return nil, perr
-		}
+		err = s.admitRecipient(ctx, member, q.RunID, method, act)
 	}
-	switch {
-	case errors.Is(err, store.ErrUnknownOption):
-		return nil, invalidParams(fmt.Sprintf("option_id %q is not one of question %s's options", p.OptionID, q.ID))
-	case errors.Is(err, store.ErrQuestionClosed):
-		return nil, s.questionClosed(ctx, answered)
-	case err != nil:
-		return nil, rpcError(err)
+	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {
+		return nil, perr
 	}
 	if q.Source == store.QuestionFromNeedsInput {
-		inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(q.RunID), Message: p.Text, IdempotencyKey: "question:" + q.ID})
-		if _, perr = s.runInject(ctx, member, inject); perr != nil {
+		if perr = s.deliverNeedsInputAnswer(ctx, member, q, p.Text); perr != nil {
 			if err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); err != nil {
 				perr.Message += fmt.Sprintf("; question %s stays answered: %v", q.ID, err)
+			} else {
+				perr.Message += fmt.Sprintf("; question %s is open again", q.ID)
 			}
 			return nil, perr
 		}
@@ -138,10 +128,93 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	return protocol.QuestionAnswerResult{State: answered.State}, nil
 }
 
+// deliverNeedsInputAnswer posts text as the run's next prompt the way
+// run.inject does, and refuses when it was not sent.
+func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.MemberID, q *store.Question, text string) *protocol.Error {
+	inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: "question:" + q.ID})
+	out, perr := s.runInject(ctx, member, inject)
+	if perr != nil {
+		return perr
+	}
+	posted, ok := out.(protocol.RunRoomPostResult)
+	if !ok || posted.Receipt != string(collab.ReceiptNotSent) {
+		return nil
+	}
+	why := "it was not sent"
+	if f := posted.Message.Failure; f != nil {
+		why = f.Code + ": " + f.Message
+	}
+	return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+		"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, why)}
+}
+
+// admitRecipient runs act for the question's recipient: the member in
+// control of run while one is, else run's current owner, who must still
+// have Steer. It holds authorizationMu, which a handoff takes, and the
+// run's control admission lock, so neither changes before act lands.
+func (s *Server) admitRecipient(ctx context.Context, member domain.MemberID, run domain.RunID, method string, act func() error) error {
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	admitted := func(holder control.Snapshot, held bool) error {
+		if held && holder.MemberID != member {
+			return s.controlRefusal(ctx, &controlHeldError{holder: holder.MemberID}, method, run, "the question is theirs to answer")
+		}
+		if !held {
+			r, err := s.cfg.Store.GetRun(ctx, run)
+			if err != nil {
+				return err
+			}
+			if r.MemberID != member {
+				name := string(r.MemberID)
+				if owner, getErr := s.cfg.Store.GetMember(ctx, r.MemberID); getErr == nil {
+					name = owner.DisplayName
+				}
+				return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+					"%s: session %s belongs to %s and nobody controls it, so its questions are theirs to answer; ask them, or take control in the dashboard", method, run, name)}
+			}
+		}
+		if err := checkSteer(ctx, s.cfg.Store, member, run); err != nil {
+			return err
+		}
+		return act()
+	}
+	if s.cfg.Control == nil {
+		return admitted(control.Snapshot{}, false)
+	}
+	return s.cfg.Control.AdmitSnapshot(string(run), admitted)
+}
+
+// questionChangeError is the caller's error for err from changing q: nil
+// when it took effect; after is q as the change left it.
+func (s *Server) questionChangeError(ctx context.Context, method string, q, after *store.Question, err error) *protocol.Error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrUnknownOption), errors.Is(err, store.ErrAnswerTooLong):
+		return invalidParams(err.Error())
+	case errors.Is(err, store.ErrQuestionsOff):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+			"%s: workspace %s has the questions setting off (a workspace admin turns it on with `cloudfield workspace settings --questions on`)", method, q.WorkspaceID)}
+	case errors.Is(err, store.ErrQuestionRunLive):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: session %s is live, so question %s may still be answered; answer it instead", method, q.RunID, q.ID)}
+	case errors.Is(err, store.ErrQuestionClosed) && after != nil:
+		return s.questionClosed(ctx, after)
+	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):
+		return checkError(method, err)
+	}
+	return acpError(err)
+}
+
 // questionDismiss is question.dismiss: a person closes an open question of
 // a session that ended, which nothing will answer.
 func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	const method = protocol.MethodQuestionDismiss
 	p, perr := decodeParams[protocol.QuestionDismissParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	q, perr := s.question(ctx, p.QuestionID)
 	if perr != nil {
 		return nil, perr
 	}
@@ -149,17 +222,21 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	q, err := svc.DismissQuestion(ctx, p.QuestionID, member)
-	switch {
-	case errors.Is(err, store.ErrQuestionRunLive):
-		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
-			"%s: session %s is live, so question %s may still be answered; answer it instead", protocol.MethodQuestionDismiss, q.RunID, q.ID)}
-	case errors.Is(err, store.ErrQuestionClosed):
-		return nil, s.questionClosed(ctx, q)
-	case err != nil:
-		return nil, rpcError(err)
+	var dismissed *store.Question
+	var err error
+	act := func() error {
+		dismissed, err = svc.DismissQuestion(ctx, q.ID, member)
+		return err
 	}
-	return protocol.QuestionAnswerResult{State: q.State}, nil
+	if q.Source == store.QuestionFromNeedsInput {
+		err = act()
+	} else {
+		err = s.admitRecipient(ctx, member, q.RunID, method, act)
+	}
+	if perr = s.questionChangeError(ctx, method, q, dismissed, err); perr != nil {
+		return nil, perr
+	}
+	return protocol.QuestionAnswerResult{State: dismissed.State}, nil
 }
 
 // questionClosed refuses an answer that lost to an earlier change of q.
@@ -177,7 +254,15 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 	}
 	switch q.State {
 	case protocol.QuestionDefaulted:
-		msg += " and its session has ended, so the default stands"
+		if run, err := s.cfg.Store.GetRun(ctx, q.RunID); err == nil && !run.Status.Terminal() {
+			msg = fmt.Sprintf("question %s took its default", q.ID)
+			if q.ClosedAt != nil {
+				msg += " at " + q.ClosedAt.UTC().Format("2006-01-02 15:04:05 UTC")
+			}
+			msg += "; answering again sends your answer to the session as a late answer"
+		} else {
+			msg += " and its session has ended, so the default stands"
+		}
 	case protocol.QuestionSuperseded:
 		msg += ": the session reported again"
 	}
