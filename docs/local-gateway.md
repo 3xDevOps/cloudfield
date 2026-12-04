@@ -1123,11 +1123,24 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
-| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. |
+| `cleanup_pending` | Its container cleanup is pending or failed; `detail` carries the error. When the boot of its stopped VM to commit its work failed, that is `Cleanup failed: work in the VM was not captured: <the boot's error>`, and, unless the removal of its sandbox is already pending, the session's own warning also carries `boot_error`, the stored `work in the VM was not captured: <the boot's error>`. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cloudfield close` and the connector's close tools show the
 warnings and ask first ([failure-handling.md](failure-handling.md#before-a-close)).
+`run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`) and
+an optional `"acknowledged"`: the `boot_error` of the session's own
+`cleanup_pending` warning, which a person saw and closes anyway. The
+dashboard and `cloudfield close` (`--force` or a `y` answer) send it only
+for a close made while that warning shows, never after a check that failed;
+the connector's close tools never send it, and the Assistant's calls are
+refused with it. When it equals the session's stored boot error at the
+close, the close gives the capture up without booting the VM and succeeds;
+the VM and its disk stay until a later try captures the work or the session
+is deleted
+([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+Any other value, or any value for a session whose sandbox removal is
+pending, closes as a close without it, which fails while the boot fails.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an

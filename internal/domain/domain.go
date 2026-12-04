@@ -221,6 +221,10 @@ const ReportedFailureReason = "agent reported failure"
 // runs keep a container is the scheduler's record (Scheduler.Owned).
 const RetainedReasonSuffix = "; retained container"
 
+// WorkNotCapturedPrefix starts the error of a session whose stopped VM did
+// not boot to commit its work, followed by the boot's own error.
+const WorkNotCapturedPrefix = "work in the VM was not captured: "
+
 // NeedsAttention is the one rule for whether a run needs a member, which
 // push notifications, assistant follow notices, aether sessions --needs-you and
 // the dashboard's Needs you list share: a live run with an open human

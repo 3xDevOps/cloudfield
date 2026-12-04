@@ -2722,7 +2722,8 @@ check reports `merged_pull_request` and no pull request of the session is
 still open; the session's own `unmerged_work` is then no warning, a
 subsession's still is. Otherwise it is the `complete` command
 (`run.review {action: "complete"}`). **Close anyway** is whichever of the two
-applies, with warnings listed. A lead button with nothing to warn of carries
+applies, with warnings listed; a merged one made while the session's own
+`cleanup_pending` warning shows its `boot_error` sends that text as `acknowledged`. A lead button with nothing to warn of carries
 the suggested-button accent ([styles.md](styles.md#primitives)). On a
 `completed` session the button is always **Mark complete** and the line reads
 "The session has already ended; Mark complete records that its result is
@@ -3026,8 +3027,13 @@ there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each, cleanup,
 protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary. On a phone they stack in reading order,
-Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
+without one merging is the primary. A choice made while the session's own
+`cleanup_pending` warning shows its `boot_error` (`closeAcknowledges`), never
+after a check that failed, sends `run.close` with that text as `acknowledged`
+and says closing does not capture the VM's work, which stays until a later
+try captures it or the session is deleted; that lets a session whose VM cannot boot close
+([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
+On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box lists the
 warnings itself and runs the command without `closes`)

@@ -355,7 +355,12 @@ still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
 `cloudfield close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
-a terminal; `--force` skips the question. Without a terminal it prints them
+a terminal; `--force` skips the question. When the warnings include the
+session's own `cleanup_pending` with a boot error, a `y` or `--force` also
+sends that error back as `acknowledged`, which lets a session whose VM
+cannot boot close
+([Close a session whose VM cannot boot](#close-a-session-whose-vm-cannot-boot)).
+Without a terminal it prints them
 and closes, so scripts keep working. A failed check prints its error. On a
 terminal it then asks too, unless the server is older than the CLI and has no
 check; there the close goes ahead:
@@ -2274,6 +2279,43 @@ mapping is refused while one of them is live. A closed session whose cleanup
 is still retrying counts only while its container exists: Cloudfield asks Docker
 before refusing, and the refusal names it as `session <id> (cleanup pending)`
 and includes any Docker error.
+
+### Close a session whose VM cannot boot
+
+Closing a session whose VM stopped before its final commit boots the VM to
+commit it ([What stays after a session ends](#what-stays-after-a-session-ends)).
+When that boot fails, the close fails with its error, such as
+`scheduler: capture evidence: scheduler: boot the stopped VM to commit its
+work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
+close after it while the boot fails. The session, and the `cleanup_pending`
+warning of the next close, show `work in the VM was not captured: <the
+first line of the boot's error>`; the server log keeps the whole error,
+with the VM's monitor and console log tails.
+
+To close it without that work, close it again over that warning: answer `y`
+to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
+abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
+**Close session…** while it shows the error. The close sends the boot error
+it showed; when that is still the session's stored error, Cloudfield gives
+the capture up without booting the VM, as the sixth failed try does above,
+and the close succeeds: `cloudfield close` prints `work in the VM was not
+captured: <error>`, and the timeline notes `Kept this session's sandbox: its
+VM did not boot to commit its work, and the session was closed without it.
+... Boot error: <error>`. The VM and its disk stay as a kept VM does: no
+periodic try boots it, and disk reclaim leaves it. **Free sandbox…**, or a
+server restart after the session's retention ended, tries the capture once
+more and removes the VM only when that try works; **Delete run** makes that
+try too and removes the VM whether it works or fails. Either outcome gives
+the capture up; the outcome only labels the session. Only a stored boot failure closes this way: a commit or
+publish that failed in the booted VM stores no boot error, the warning
+carries none, and the close fails as before.
+
+A session whose sandbox removal is already pending, such as one whose
+retention ran out while the server was down, does not close this way. Its
+warning carries no `boot_error`, and an `acknowledged` close is a plain
+one: as its own outcome it retries the removal, which tries the capture
+first; as the other outcome it is refused with
+`session cleanup is pending`.
 
 ### Relaunching a closed session
 
