@@ -218,20 +218,61 @@ func TestKnowledgeEqualRuleRefused(t *testing.T) {
 	if err := db.CreateKnowledge(ctx, retry); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), first.ID) {
 		t.Errorf("an equal hold while the first is active = %v; want a conflict naming %s", err, first.ID)
 	}
+	later := time.Now().Add(20 * time.Hour)
+	renewed := hold()
+	renewed.ExpiresAt = &later
+	if _, err := db.SupersedeKnowledge(ctx, "w1", first.ID, renewed, "m-root"); err != nil {
+		t.Fatalf("renewing the hold with its own words = %v; want the hold superseded", err)
+	}
+	if _, err := db.InvalidateKnowledge(ctx, "w1", renewed.ID, KnowledgeActive, renewed.OwnerID, "m-root", "lifted"); err != nil {
+		t.Fatal(err)
+	}
+	again := mustCreateKnowledge(t, db, hold())
+	if _, err := db.ActivateKnowledge(ctx, "w1", again.ID, 1, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RestoreKnowledge(ctx, "w1", renewed.ID, "m-root"); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), again.ID) {
+		t.Errorf("restoring a hold beside an equal active one = %v; want a conflict naming %s", err, again.ID)
+	}
 	proposal := func(run domain.RunID) *KnowledgeItem {
 		return &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
 			Current: KnowledgeVersion{Body: "Run bun test before pushing", Source: MemoryFromAgent, AuthorID: "m-ada", RunID: run}}
 	}
-	mustCreateKnowledge(t, db, proposal("r1"))
+	fromR1 := mustCreateKnowledge(t, db, proposal("r1"))
 	if err := db.CreateKnowledge(ctx, proposal("r1")); !errors.Is(err, ErrConflict) {
 		t.Errorf("session r1 proposing its proposal again = %v; want a conflict", err)
 	}
-	if err := db.CreateKnowledge(ctx, proposal("r3")); err != nil {
+	fromR3 := proposal("r3")
+	if err := db.CreateKnowledge(ctx, fromR3); err != nil {
 		t.Errorf("session r3 proposing what r1 proposed = %v; want a proposal of its own, as r1's is private", err)
+	}
+	if _, err := db.ActivateKnowledge(ctx, "w1", fromR1.ID, 1, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ActivateKnowledge(ctx, "w1", fromR3.ID, 1, "m-root"); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), fromR1.ID) {
+		t.Errorf("activating r3's proposal beside r1's equal active rule = %v; want a conflict naming %s", err, fromR1.ID)
+	}
+	byPerson := &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Run bun test before pushing", Source: MemoryFromMember, AuthorID: "m-root"}}
+	if err := db.CreateKnowledge(ctx, byPerson); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), fromR1.ID) {
+		t.Errorf("a person writing r1's active rule, which reaches only w1, = %v; want a conflict naming %s", err, fromR1.ID)
 	}
 	scoped := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeRun, ScopeRef: "r2",
 		Current: KnowledgeVersion{Body: "Leave lib alone", Source: MemoryFromMember, AuthorID: "m-root"}})
 	if _, _, err := db.GetKnowledge(ctx, "w1", scoped.ID, []domain.WorkspaceID{"w1"}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a rule for session r2, which mounts w2, read with only w1 = %v; want not found", err)
+	}
+	if _, err := db.ActivateKnowledge(ctx, "w1", scoped.ID, 1, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteRun(ctx, "r2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SupersedeKnowledge(ctx, "w1", scoped.ID, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeRun, ScopeRef: "r2",
+		Current: KnowledgeVersion{Body: "Leave lib to its owners", Source: MemoryFromMember, AuthorID: "m-root"}}, "m-root"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("superseding the rule of deleted session r2 = %v; want not found", err)
+	}
+	if got, _, err := db.GetKnowledge(ctx, "w1", scoped.ID, nil); err != nil || got.State != KnowledgeActive {
+		t.Errorf("the rule after a refused supersede = %+v, %v; want it still active", got, err)
 	}
 }

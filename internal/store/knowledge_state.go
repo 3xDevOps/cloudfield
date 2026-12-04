@@ -80,6 +80,8 @@ func (d *DB) RestoreKnowledge(ctx context.Context, workspace domain.WorkspaceID,
 		state := KnowledgeActive
 		if knowledgePolicies[item.Type].proposed && item.Current.ApprovedBy == "" {
 			state = KnowledgeProposed
+		} else if err := refuseEqualActiveRule(ctx, tx, item); err != nil {
+			return err
 		}
 		return setKnowledgeState(ctx, tx, id, state, by, "", "")
 	})
@@ -99,7 +101,7 @@ func (d *DB) SupersedeKnowledge(ctx context.Context, workspace domain.WorkspaceI
 		case next.Type != item.Type || next.WorkspaceID != item.WorkspaceID:
 			return fmt.Errorf("store: supersede knowledge item %s: the new item must be a %s in its workspace", old, item.Type)
 		}
-		if err := createKnowledge(ctx, tx, next); err != nil {
+		if err := createKnowledge(ctx, tx, next, old); err != nil {
 			return err
 		}
 		now, err := encodeTime(time.Now().UTC())

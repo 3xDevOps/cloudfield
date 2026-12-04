@@ -338,7 +338,7 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 		return fmt.Errorf("store: create knowledge: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = createKnowledge(ctx, tx, item); err != nil {
+	if err = createKnowledge(ctx, tx, item, ""); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -347,36 +347,60 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 	return nil
 }
 
-// refuseEqualRule refuses a rule whose normalized text, directive flag and
-// scope equal an active rule's in its workspace, or a proposal the same
-// author wrote from the same session, so a retried write does not leave a
-// second hold behind. Another author's proposal, and a rule reaching past
-// reach, the new rule's, are never matched, so the conflict names only
-// what every reader of the new rule may read.
-func refuseEqualRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, reach *string) error {
+// refuseEqualRule refuses rule item, other than the rule exclude names,
+// when its current text, directive flag and scope equal an active rule's
+// in its workspace, or with ownProposals a proposal its author wrote from
+// the same session, so no write, activation or restore leaves a second
+// hold behind. Another author's proposal, and a rule reaching a workspace
+// a reader of item, with reach and its workspace, may not, are never
+// matched, so the conflict names only what every such reader may read.
+func refuseEqualRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, reach *string, exclude string, ownProposals bool) error {
 	if item.Type != KnowledgeRule {
 		return nil
 	}
+	var effective []domain.WorkspaceID
+	if reach != nil {
+		if err := json.Unmarshal([]byte(*reach), &effective); err != nil {
+			return fmt.Errorf("store: look for a rule equal to %s: %w", item.ID, err)
+		}
+	}
+	readers, err := reachArgs(append(effective, item.WorkspaceID))
+	if err != nil {
+		return fmt.Errorf("store: look for a rule equal to %s: %w", item.ID, err)
+	}
 	var id, state string
-	err := tx.QueryRowContext(ctx, `SELECT i.id, i.state FROM knowledge_items i
+	err = tx.QueryRowContext(ctx, `SELECT i.id, i.state FROM knowledge_items i
 		JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
-		WHERE i.workspace_id = ? AND i.type = 'rule' AND i.directive = ? AND i.scope_kind = ? AND i.scope_ref = ? AND v.hash = ?
+		WHERE i.workspace_id = ? AND i.id <> ? AND i.type = 'rule' AND i.directive = ? AND i.scope_kind = ? AND i.scope_ref = ? AND v.hash = ?
 			AND (i.expires_at IS NULL OR i.expires_at > ?) AND `+knowledgeReached+`
-			AND (i.state = 'active' OR (i.state = 'proposed' AND EXISTS (SELECT 1 FROM knowledge_versions p
+			AND (i.state = 'active' OR (? AND i.state = 'proposed' AND EXISTS (SELECT 1 FROM knowledge_versions p
 				WHERE p.item_id = i.id AND p.version = 1 AND p.author_member_id = ? AND p.run_id = ?)))
 		LIMIT 1`,
-		item.WorkspaceID, item.Directive, item.ScopeKind, item.ScopeRef, MemoryHash(item.Current.Body), time.Now().UnixNano(), reach,
-		item.Current.AuthorID, item.Current.RunID).Scan(&id, &state)
+		item.WorkspaceID, exclude, item.Directive, item.ScopeKind, item.ScopeRef, MemoryHash(item.Current.Body), time.Now().UnixNano(), readers[0],
+		ownProposals, item.Current.AuthorID, item.Current.RunID).Scan(&id, &state)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:
-		return fmt.Errorf("store: create knowledge: look for an equal rule: %w", err)
+		return fmt.Errorf("store: look for a rule equal to %s: %w", item.ID, err)
 	}
 	return fmt.Errorf("%w: an equal rule is already %s in this scope: %s", ErrConflict, state, id)
 }
 
-func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error {
+// refuseEqualActiveRule refuses to make stored rule item active, or give
+// it new active text, beside an equal active rule.
+func refuseEqualActiveRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error {
+	var reach *string
+	if err := tx.QueryRowContext(ctx, `SELECT reach FROM knowledge_items WHERE id = ?`, item.ID).Scan(&reach); err != nil {
+		return fmt.Errorf("store: read the reach of knowledge item %s: %w", item.ID, err)
+	}
+	return refuseEqualRule(ctx, tx, item, reach, item.ID, false)
+}
+
+// createKnowledge stores item; replacing names the item it replaces, which
+// an equal rule may duplicate. A run scope takes its session's reach, so
+// it is refused once that session is gone.
+func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, replacing string) error {
 	policy, err := checkKnowledge(item)
 	if err != nil {
 		return err
@@ -407,7 +431,10 @@ func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error
 	if err != nil {
 		return err
 	}
-	if err = refuseEqualRule(ctx, tx, item, reach); err != nil {
+	if reach == nil {
+		return fmt.Errorf("%w: session %s", ErrNotFound, reachOf)
+	}
+	if err = refuseEqualRule(ctx, tx, item, reach, replacing, true); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_items (id, type, directive, workspace_id, scope_kind, scope_ref, state, trust,
@@ -496,6 +523,11 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 	if item, err = readKnowledge(ctx, tx, workspace, id, nil); err != nil {
 		return nil, err
 	}
+	if item.State == KnowledgeActive {
+		if err = refuseEqualActiveRule(ctx, tx, item); err != nil {
+			return nil, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("store: revise knowledge item %s: commit: %w", id, err)
 	}
@@ -537,6 +569,9 @@ func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID
 	if item.Version != version {
 		return nil, fmt.Errorf("%w: %s %s changed since you reviewed it (now v%d); review v%d and activate it again",
 			ErrConflict, item.Type, id, item.Version, item.Version)
+	}
+	if err = refuseEqualActiveRule(ctx, tx, item); err != nil {
+		return nil, err
 	}
 	trust := item.Trust
 	if knowledgePolicies[item.Type].authority {
