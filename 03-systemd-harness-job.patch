@@ -1,6 +1,18 @@
 The hold of 2026-12-04 was conditional on #1923 merging with the isolation fix and the host-settings check; that has happened: #1923 merged as 0aee639fb.
 On main, internal/server/systemd_harness_integration_test.go masks systemd-journald-audit.socket (line 52) and compares the machine's kernel settings before and after in requireHostKernelUnchanged (line 202; read by readHostKernelSettings, line 183).
 This patch may be applied when the owner's liaison releases it.
+It was held because an earlier version of the harness, run in privileged
+containers, changed kernel settings of the machine it ran on. The harness
+on main masks the units that would change the machine's kernel, clock and
+devices (systemdMaskedUnits, systemd_harness_integration_test.go lines
+44-54, the journal's audit socket at line 52) and makes /proc/sys
+read-only in its containers except the container's own net keys
+(harness-init, line 62); startSystemdHost calls requireIsolated at every
+container start (lines 136, 147) to check both; and
+requireHostKernelUnchanged (line 202, called by
+TestIntegrationSystemdHostMove at systemd_hostmove_integration_test.go
+line 53) compares the machine's kernel settings (readHostKernelSettings,
+line 183) before and after the run and fails the test on any difference.
 
 Re-made on 2026-12-04 against main 50f8c2f55, because #1961 (714d07237)
 rewrote the comment at the top of ci.yml. #1961 also made the merge
@@ -30,18 +42,26 @@ For the owner's local agent
 2. Apply: after the liaison's release; #1923 has merged (0aee639fb).
 3. First run: the next nightly (or a push to main touching the harness)
    pulls ubuntu:22.04, debian:12, ubuntu:24.04, one a runner, builds a
-   systemd+Docker image on each (all three took about 13 minutes on one
-   machine; a runner's time is not measured); a failure there most
+   systemd+Docker image on each (about 16 minutes on one machine for all
+   three versions (982 s in #1923's last run); each runner runs one
+   version, and the slowest single version took 465 s; a runner's time is
+   not measured); a failure there most
    likely means the runner refuses systemd as init in a privileged
    container.
 4. By hand: nothing.
 5. Check: in the nightly CI run, the three "systemd harness" jobs are
    green and their logs show "--- PASS: TestIntegrationSystemdHostMove".
 
-After applying, one sentence in docs/testing.md ("How CI runs the
-suites", the list of jobs the queue leaves to the push to main) must
-be corrected by a session pull request, which the names build's lead
-will open.
+After applying, two places in docs/testing.md, section "How CI runs the
+suites", must be corrected by a pull request, which the names build's
+lead opens after the patch is applied. Both list the jobs the queue
+leaves to the push to main, and the harness is one more (on main at
+255b761fc; find them by their words if lines move):
+  - lines 1769-1770: "It leaves `arm64`, `edge-image`, `windows`, ..."
+    (the sentence on what the queue leaves to the push);
+  - lines 1782-1783: "the queue left to it (`arm64`, `edge-image`,
+    `windows`, `windows-install`, `release-build`) and `CI gate`"
+    (what the push runs after reusing a queue verdict).
 
 Session tokens lack GitHub's `workflow` scope, so this change under
 .github/workflows/ needs a person's hands. This file is one patch: the
