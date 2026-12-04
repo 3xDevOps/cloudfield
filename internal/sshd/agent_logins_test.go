@@ -309,7 +309,7 @@ func (f *fakeLoginSignIns) AddedLoginsRefusal(context.Context, domain.MemberID, 
 	return f.addedRefused
 }
 
-func (f *fakeLoginSignIns) LoginReplaceRefusal() string {
+func (f *fakeLoginSignIns) LoginReplaceRefusal(context.Context, domain.MemberID, string) string {
 	return f.replaceRefused
 }
 

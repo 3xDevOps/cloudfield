@@ -49,7 +49,7 @@ type LoginSignIns interface {
 	AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string
 	// LoginReplaceRefusal is why Sign in again cannot run here; empty when
 	// it can.
-	LoginReplaceRefusal() string
+	LoginReplaceRefusal(ctx context.Context, member domain.MemberID, agent string) string
 	// EndLoginSignIns ends member's running sign-ins before the member is
 	// removed or merged into another.
 	EndLoginSignIns(ctx context.Context, member domain.MemberID) error
@@ -130,7 +130,7 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	out.ShareNew = shareNew
 	if s.cfg.LoginSignIns != nil {
 		out.AddedRefused = s.cfg.LoginSignIns.AddedLoginsRefusal(ctx, member, p.Agent)
-		out.ReplaceRefused = s.cfg.LoginSignIns.LoginReplaceRefusal()
+		out.ReplaceRefused = s.cfg.LoginSignIns.LoginReplaceRefusal(ctx, member, p.Agent)
 	}
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {

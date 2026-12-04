@@ -99,7 +99,7 @@ type AgentLoginAutomaticParams struct {
 // did. AddedRefused, when set, is why no added login of the agent can
 // start the caller's sessions on this server, the server's words verbatim;
 // a sign-in of a new login is refused with them. ReplaceRefused, when set,
-// is why no login can be signed in again on this server, the server's
+// is why no added login can be signed in again on this server, the server's
 // words verbatim.
 type AgentLoginListResult struct {
 	Agent          string            `json:"agent"`

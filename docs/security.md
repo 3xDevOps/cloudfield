@@ -608,18 +608,18 @@ returns its content. `agent.login.list` gives an added login's signed-out
 reason as `problem`, the words a launch on it is refused with.
 
 On a server that runs sessions as VMs (`session-runtime vm`), the sign-in
-still runs in a Docker container, checked as above. A session's login files
-reach its guest through the VM's [file service](vm-guest.md#the-file-service):
-the server decides which login's directory each share serves, resolves the
-file beneath that directory on every request and enforces read-only there,
-and the VM's unit can reach no other login's directory. Before the session
-runs, the guest checks that each share is mounted at its target and that
-nothing covers it ([vm-guest.md](vm-guest.md#sessions-and-processes)), as
-Docker checks a container's subpath mounts; a launch, move or reopen whose
-check fails does not start. After that, root in the session can unmount a
-share and run the agent on its own home's login, which the session already
-held: Cloudfield then still shows the session on the added login, and the
-session reaches no other login.
+runs in a VM of its own, and a session's login files reach its guest
+through the VM's [file service](vm-guest.md#the-file-service): the server
+decides which login's directory each share serves, resolves the file
+beneath that directory on every request and enforces read-only there.
+Before the session or the sign-in runs, the guest checks that each share
+is mounted at its target and that nothing covers it
+([vm-guest.md](vm-guest.md#sessions-and-processes)), as Docker checks a
+container's subpath mounts; a launch, move or reopen whose check fails does
+not start. After the check, a session can still run the agent on its own
+home's login, which it already held: Cloudfield then still shows the
+session on the added login, and the session reaches no other member's
+login.
 
 Only the member signs a login in. `agent.login.add`, `agent.login.result`,
 `agent.login.cancel` and the sign-in's terminal refuse the assistant with

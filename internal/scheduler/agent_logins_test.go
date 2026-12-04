@@ -374,11 +374,14 @@ func TestSessionVMsRefuseSignInAgainBeforeReservingIt(t *testing.T) {
 	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
 		t.Fatalf("refusal on Docker sessions = %q; want none", refusal)
 	}
-	if refusal := e.sched.LoginReplaceRefusal(); refusal != "" {
+	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
 		t.Fatalf("Sign in again refusal on Docker sessions = %q; want none", refusal)
 	}
 	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
 		t.Fatalf("refusal of an added Codex login = %q; want %q", refusal, ErrNoAddedLogins)
+	}
+	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
+		t.Fatalf("Sign in again refusal of a Codex login = %q; want the added logins' %q", refusal, ErrNoAddedLogins)
 	}
 	work := e.addWork(t, false)
 	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
@@ -390,7 +393,7 @@ func TestSessionVMsRefuseSignInAgainBeforeReservingIt(t *testing.T) {
 		t.Fatalf("refusal of added logins on session VMs = %q; want none", refusal)
 	}
 	want := "sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again"
-	if refusal := e.sched.LoginReplaceRefusal(); refusal != want {
+	if refusal := e.sched.LoginReplaceRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
 		t.Fatalf("Sign in again refusal on session VMs = %q; want %q", refusal, want)
 	}
 	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, nil); !errors.Is(err, ErrReplaceOnVMs) || err.Error() != "scheduler: "+want {

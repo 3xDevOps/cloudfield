@@ -112,13 +112,26 @@ func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.Member
 	return ""
 }
 
-// LoginReplaceRefusal is why Sign in again cannot run on this server, in
-// words a person reads; empty when it can.
-func (s *Scheduler) LoginReplaceRefusal() string {
-	if s.sessionVMs() {
-		return ErrReplaceOnVMs.Error()
+// LoginReplaceRefusal is why Sign in again of member's added logins of
+// agent cannot run on this server, in words a person reads; empty when it
+// can.
+func (s *Scheduler) LoginReplaceRefusal(ctx context.Context, member domain.MemberID, agent string) string {
+	if err := s.refuseReplace(ctx, member, agent); err != nil {
+		return strings.TrimPrefix(err.Error(), "scheduler: ")
 	}
 	return ""
+}
+
+// refuseReplace refuses Sign in again where no added login can start a
+// session, then on a server that runs sessions as VMs.
+func (s *Scheduler) refuseReplace(ctx context.Context, member domain.MemberID, agent string) error {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+		return err
+	}
+	if s.sessionVMs() {
+		return fmt.Errorf("scheduler: %w", ErrReplaceOnVMs)
+	}
+	return nil
 }
 
 // refuseAddedLogins refuses a sign-in no added login of agent could start
@@ -160,11 +173,8 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 // the login's, which keeps its id, name, place and switches. replaced, when
 // set, is called with the login once that happened.
 func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
-	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+	if err := s.refuseReplace(ctx, member, agent); err != nil {
 		return "", err
-	}
-	if s.sessionVMs() {
-		return "", fmt.Errorf("scheduler: %w", ErrReplaceOnVMs)
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
 	if err != nil {
