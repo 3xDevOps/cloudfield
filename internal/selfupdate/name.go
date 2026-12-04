@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +27,10 @@ func CommandName(self string) string {
 	} else if !linksTo(link, self) {
 		return "aether"
 	}
-	if found, err := exec.LookPath("cloudfield"); err != nil || !sameFile(found, link) {
+	found, err := exec.LookPath("cloudfield")
+	// A Unix shell runs a cloudfield a relative PATH entry reaches, which
+	// LookPath reports with ErrDot.
+	if err != nil && (runtime.GOOS == "windows" || !errors.Is(err, exec.ErrDot)) || !sameFile(found, link) {
 		return "aether"
 	}
 	return "cloudfield"

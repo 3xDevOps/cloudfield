@@ -65,6 +65,21 @@ func TestCommandNameNeedsOurCloudfieldToRunFromTheShell(t *testing.T) {
 			t.Fatalf("CommandName = %q, want aether: no cloudfield runs from the shell", got)
 		}
 	})
+	t.Run("link reached through a relative PATH entry", func(t *testing.T) {
+		dir, self := installDir(t)
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+		legacy := t.TempDir()
+		if err := os.WriteFile(filepath.Join(legacy, "aether"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(filepath.Dir(dir))
+		t.Setenv("PATH", legacy+string(os.PathListSeparator)+filepath.Join(".", filepath.Base(dir)))
+		if got := CommandName(self); got != "cloudfield" {
+			t.Fatalf("CommandName = %q, want cloudfield: the shell runs the link, aether runs the legacy copy", got)
+		}
+	})
 	t.Run("another program earlier on PATH", func(t *testing.T) {
 		dir, self := installDir(t)
 		if err := Link(dir); err != nil {
