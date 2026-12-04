@@ -409,6 +409,11 @@ func serve(args []string) error {
 	configPath := fs.String("config", serversetup.DefaultConfigPath,
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
+		fs.PrintDefaults()
+		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n", envname.New(selfupdate.OptOutEnv))
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
