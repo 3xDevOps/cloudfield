@@ -1006,6 +1006,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
+	// Only now is every container that may mount a login known.
+	if err := s.ReconcileLogins(ctx, ""); err != nil {
+		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)
+	}
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)

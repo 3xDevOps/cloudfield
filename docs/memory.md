@@ -200,8 +200,25 @@ The CLI prints errors as `cloudfield: rpc error <code>: <message>`. Agents see
 | Search returns 1 to 100 notes | `memory.search: limit must be between 1 and 100; got 101` |
 | Unknown note | `memory.rm: store: not found: memory note note-0000000000` |
 
-`cloudfield memory add --pin` keeps the note when the pin is refused and says so:
+`cloudfield memory add --pin` keeps the note when the pin is refused or not
+stored and says so:
 `memory.add: note-ypysnvwf06 is stored but not pinned: memory.pin: ...`.
+
+When publishing a change event or listing similar notes fails after the
+note is stored, `memory.add` still returns the note and names the step in
+`warnings`. `cloudfield memory add` and
+`cloudfield-internal memory add` print each as a `warning:` line:
+
+```text
+added note-ypysnvwf06; searchable now, in briefs once pinned: cloudfield memory pin note-ypysnvwf06
+warning: Activity does not show that note-ypysnvwf06 was added: <cause>
+```
+
+The other warnings are `Activity does not show that <old> was replaced`,
+`Activity does not show that the pin moved to <id>`,
+`Activity does not show that <id> was pinned` (the note is pinned), and
+`similar notes could not be listed`. Use the returned note id; do not repeat
+the add.
 
 ## Remove what a bad session wrote
 

@@ -116,8 +116,7 @@ func TestUnknownReservationResolvesAtLaunch(t *testing.T) {
 
 	lookupErr := errors.New("runtime API unavailable")
 	flaky := &creationKeyFailureRuntime{Runtime: e.rt, findErr: lookupErr}
-	recovered := e.newScheduler(t, e.rt, newFakePTY())
-	recovered.cfg.Runtime = flaky
+	recovered := e.newScheduler(t, flaky, newFakePTY())
 	if err := recovered.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
@@ -261,8 +260,7 @@ func TestUnknownReservationResolvesAtHomeRestore(t *testing.T) {
 
 	lookupErr := errors.New("runtime API unavailable")
 	flaky := &creationKeyFailureRuntime{Runtime: e.rt, findErr: lookupErr}
-	recovered := e.newScheduler(t, e.rt, newFakePTY())
-	recovered.cfg.Runtime = flaky
+	recovered := e.newScheduler(t, flaky, newFakePTY())
 	if err := recovered.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}
