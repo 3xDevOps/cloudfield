@@ -191,6 +191,9 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	for _, s := range res.LeftAlone {
 		_, _ = fmt.Fprintf(&b, "%-14s %s: this server does not read this section\n", "left alone", quoted(s))
 	}
+	for range res.LeftAloneFlagged {
+		_, _ = fmt.Fprintf(&b, "%-14s a section whose name the secret scanner flags: this server does not read this section\n", "left alone")
+	}
 	if notes && preview {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
 	}

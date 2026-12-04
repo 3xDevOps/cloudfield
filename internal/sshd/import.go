@@ -93,7 +93,8 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		Items: []protocol.MemberImportItem{}, LeftAlone: []string{}}
 	for _, key := range leftAlone {
 		if portable.Secret(key) != "" {
-			key = "a section whose name the secret scanner flags"
+			out.LeftAloneFlagged++
+			continue
 		}
 		out.LeftAlone = append(out.LeftAlone, key)
 	}

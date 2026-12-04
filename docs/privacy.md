@@ -684,7 +684,8 @@ server's text, escaped the same way but not quoted.
   27,413 notes), or with a key a preference or note does not have, such
   as an id, is refused whole and nothing is written; the message never
   quotes the file. A section this server does not know is listed as
-  left alone. Import never deletes, replaces or pins anything and never
+  left alone, by its name in quotes, or as `a section whose name the
+  secret scanner flags`, unquoted and without the name. Import never deletes, replaces or pins anything and never
   runs anything from the file.
 
 Only you can import, into your own preferences and notes; the same callers

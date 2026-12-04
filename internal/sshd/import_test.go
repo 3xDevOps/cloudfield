@@ -510,7 +510,7 @@ func TestMemberImportNeverEchoesASecret(t *testing.T) {
 			t.Errorf("item %+v holds more than its place and reason", it)
 		}
 	}
-	if len(res.Items) != 7 || !slices.Equal(res.LeftAlone, []string{"a section whose name the secret scanner flags"}) {
+	if len(res.Items) != 7 || len(res.LeftAlone) != 0 || res.LeftAloneFlagged != 1 {
 		t.Fatalf("import = %+v", res)
 	}
 	raw, err := json.Marshal(res)

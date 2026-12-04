@@ -243,3 +243,16 @@ func TestImportPreviewShowsReasonsVisibly(t *testing.T) {
 		}
 	}
 }
+
+// A section whose name the scanner flags is counted, not named, and prints
+// as an unquoted marker, so a file's section with that sentence as its
+// name still prints quoted as the file's own.
+func TestImportPreviewMarksAFlaggedSection(t *testing.T) {
+	const sentence = "a section whose name the secret scanner flags"
+	res := protocol.MemberImportResult{LeftAlone: []string{sentence}, LeftAloneFlagged: 1}
+	want := "left alone     \"" + sentence + "\": this server does not read this section\n" +
+		"left alone     " + sentence + ": this server does not read this section\n"
+	if got, _ := renderImport(res, true); got != want {
+		t.Errorf("preview =\n%s\nwant\n%s", got, want)
+	}
+}
