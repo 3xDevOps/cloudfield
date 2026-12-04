@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -784,13 +785,26 @@ func (s *Scheduler) persistRetainedSidecar(sc sidecar) error {
 // detached, paused, committed, published, and retained in their exact
 // container; ordinary headless runs stop immediately.
 func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
-	if outcome != domain.RunMerged && outcome != domain.RunAbandoned {
-		return fmt.Errorf("%w: close outcome must be merged or abandoned, got %q", ErrInvalidTransition, outcome)
+	return s.closeByMember(ctx, run, humanClose(outcome, actor))
+}
+
+// CloseRunAnyway is CloseRun for a person who saw the close's warnings. A
+// close of a stopped VM whose boot to commit its work failed tries that boot
+// once more at once, and goes ahead without the work if it fails again.
+func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
+	spec := humanClose(outcome, actor)
+	spec.anyway = true
+	return s.closeByMember(ctx, run, spec)
+}
+
+func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec closeSpec) error {
+	if spec.outcome != domain.RunMerged && spec.outcome != domain.RunAbandoned {
+		return fmt.Errorf("%w: close outcome must be merged or abandoned, got %q", ErrInvalidTransition, spec.outcome)
 	}
-	if err := s.closeRun(ctx, run, humanClose(outcome, actor)); err != nil {
+	if err := s.closeRun(ctx, run, spec); err != nil {
 		return err
 	}
-	return s.dismissFinished(ctx, run, actor)
+	return s.dismissFinished(ctx, run, spec.actor)
 }
 
 // reportedOnlyRefusalLocked refuses a reportedOnly close of a run that is
@@ -982,10 +996,13 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	}
 
 	if retained && status == outcome {
-		if err := s.settleRetainedCompletion(ctx, entry); err != nil {
+		if err := s.settleRetainedCompletion(ctx, entry, spec.anyway); err != nil {
 			return err
 		}
-		if s.cfg.RunContainerTTL < 0 {
+		s.mu.Lock()
+		kept := entry.captureRetry.spent() && !entry.captureWaived
+		s.mu.Unlock()
+		if s.cfg.RunContainerTTL < 0 && !kept {
 			return s.expireRetainedLocked(ctx, entry, actor)
 		}
 		return nil
@@ -1129,7 +1146,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			if spec.note != "" {
 				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
 			}
-			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
+			if err := s.settleRetainedCompletion(ctx, entry, false); err != nil {
 				return err
 			}
 			if ttl < 0 {
@@ -1166,14 +1183,14 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 	if captureErr := s.captureFinishEvidence(ctx, run, outcome, "none"); captureErr != nil {
 		logEvidenceFailure(run, captureErr)
 		if entry != nil {
-			s.retainAfterEvidenceFailure(entry)
+			s.retainAfterEvidenceFailure(entry, captureErr)
 		} else {
 			s.persistEvidencePending(run, "none")
 		}
 		return captureErr
 	}
 	if err := s.StopDevelopmentRun(ctx, run); err != nil {
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupRuntimeError)
 		return err
 	}
@@ -1182,8 +1199,11 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 }
 
 // settleRetainedCompletion leaves the pending bit set until evidence and
-// development-resource cleanup are both durable. Callers own lifecycleMu.
-func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervised) (resultErr error) {
+// development-resource cleanup are both durable. anyway is a close a person
+// acknowledged: after a failed boot of the stopped VM, it tries the boot at
+// once and settles without the capture if that fails too (keepUncaptured).
+// Callers own lifecycleMu.
+func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervised, anyway bool) (resultErr error) {
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.retained || !entry.status.Terminal() {
 		s.mu.Unlock()
@@ -1192,6 +1212,8 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	pending, outcome, identity := entry.evidencePending, entry.status, entry.evidenceIdentity
 	paused := entry.paused
 	exited := entry.exitObserved
+	was := entry.cleanupError
+	anyway = anyway && strings.HasPrefix(was, domain.WorkNotCapturedPrefix)
 	s.mu.Unlock()
 	if !pending {
 		return nil
@@ -1209,8 +1231,19 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 		s.setPaused(entry, true)
 	}
 	cause = cleanupEvidenceError
-	if err := s.captureRetained(ctx, entry, outcome, identity); err != nil {
-		return err
+	s.mu.Lock()
+	entry.captureNow = anyway
+	s.mu.Unlock()
+	captureErr := s.captureRetained(ctx, entry, outcome, identity)
+	s.mu.Lock()
+	entry.captureNow = false
+	s.mu.Unlock()
+	if captureErr != nil && anyway {
+		captureErr = s.keepUncaptured(ctx, entry, captureErr)
+	}
+	if captureErr != nil {
+		cause = captureCause(captureErr, was)
+		return captureErr
 	}
 	cause = cleanupRuntimeError
 	if exited {
@@ -1227,14 +1260,20 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	if s.runs[entry.runID] != entry {
 		return retainedTransitionError()
 	}
+	// A sandbox kept without its capture stays until the session is
+	// deleted, and says so.
+	kept := ""
+	if entry.captureRetry.spent() && !entry.captureWaived {
+		kept = cleanupKeptError
+	}
 	sc := entry.sidecar()
 	sc.EvidencePending = false
-	sc.CleanupError = ""
+	sc.CleanupError = kept
 	if err := s.persistRetainedSidecar(sc); err != nil {
 		return err
 	}
 	entry.evidencePending = false
-	entry.cleanupError = ""
+	entry.cleanupError = kept
 	entry.finalizing = false
 	s.publishRetentionLocked(entry.runID)
 	return nil

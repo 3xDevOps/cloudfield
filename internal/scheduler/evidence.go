@@ -155,12 +155,19 @@ func (w *captureBootWait) Error() string {
 
 func (w *captureBootWait) Unwrap() error { return w.cause }
 
+// captureBootFailure is the error of a boot of a stopped VM to commit its
+// work that the VM itself failed.
+type captureBootFailure struct{ error }
+
+func (f *captureBootFailure) Unwrap() error { return f.error }
+
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
 // has no periodic boot to wait for: each try at it is a member's, and
-// boots. Caller holds s.mu.
+// boots, as does the one try of a close a person acknowledged. Caller holds
+// s.mu.
 func (s *Scheduler) captureBootPendingLocked(r *domain.Run, cause error) error {
-	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
+	if entry := s.runs[r.ID]; entry != nil && (entry.captureRetry.spent() || entry.captureNow) {
 		return nil
 	}
 	if retry, ok := s.captureBoots[r.ID]; ok && !retry.due(finishedAt(r), s.cfg.Now()) {
@@ -229,7 +236,7 @@ func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRun
 			}
 		}()
 		if bootErr := booter.BootForCapture(ctx, cid); bootErr != nil {
-			return fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
+			return &captureBootFailure{fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)}
 		}
 		if _, commitErr := s.commitAll(ctx, r.ID, msg+taskLine(r.Task)); commitErr != nil {
 			return fmt.Errorf("scheduler: commit the stopped VM's work: %w", commitErr)
@@ -847,7 +854,50 @@ func (e *supervised) evidenceCause(cause string) string {
 	return cause
 }
 
-func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised) {
+// captureCause is the public cleanup error of a capture that failed with
+// err: a failed boot of the stopped VM in its own words, which a later try
+// that only waited, for the boot's backoff or for host memory, keeps from
+// was.
+func captureCause(err error, was string) string {
+	var boot *captureBootFailure
+	switch {
+	case errors.As(err, &boot):
+		return publicRunStatusReason(domain.WorkNotCapturedPrefix + boot.Error())
+	case strings.HasPrefix(was, domain.WorkNotCapturedPrefix) &&
+		(errors.As(err, new(*captureBootWait)) || errors.Is(err, ErrMemoryPressure) || errors.Is(err, ErrCapacityUnknown)):
+		return was
+	}
+	return cleanupEvidenceError
+}
+
+// keepUncaptured ends the capture of a close a person acknowledged once the
+// boot of its stopped VM failed again, with err: the run's reason says the
+// work was not captured and why, and the tries are spent, so the sandbox,
+// whose disk may hold the work, stays until the session is deleted, and a
+// delete goes ahead after one more try. Any other failure is returned.
+func (s *Scheduler) keepUncaptured(ctx context.Context, entry *supervised, err error) error {
+	var boot *captureBootFailure
+	if ctx.Err() != nil || !errors.As(err, &boot) {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, gerr := s.cfg.Store.GetRun(ctx, entry.runID)
+	if gerr != nil {
+		return fmt.Errorf("%w; read the session to record its work as not captured: %w", err, gerr)
+	}
+	if !strings.Contains(r.Reason, domain.WorkNotCapturedPrefix) {
+		reason := withCleanupNote(r.Reason, domain.WorkNotCapturedPrefix+boot.Error())
+		if rerr := s.relabelLocked(ctx, entry.runID, r.WorkspaceID, r.Status, reason, ""); rerr != nil {
+			return fmt.Errorf("%w; record the work as not captured: %w", err, rerr)
+		}
+	}
+	slog.Warn("scheduler: close a session whose VM did not boot, without its work", "run", entry.runID, "error", err)
+	entry.captureRetry = cleanupRetry{attempts: captureTries, next: s.cfg.Now()}
+	return nil
+}
+
+func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {
 	if entry == nil {
 		return
 	}
@@ -862,7 +912,7 @@ func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised) {
 		entry.retainedUntil = &now
 	}
 	entry.evidencePending = true
-	entry.cleanupError = entry.evidenceCause(cleanupEvidenceError)
+	entry.cleanupError = entry.evidenceCause(captureCause(err, entry.cleanupError))
 	entry.finalizing = false
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist evidence-retained sidecar", "run", entry.runID, "error", err)

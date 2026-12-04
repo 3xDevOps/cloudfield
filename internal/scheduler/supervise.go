@@ -241,7 +241,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		slog.Warn("scheduler: record exit status", "run", entry.runID, "error", err)
 		// Without a durable terminal row, destruction would orphan the
 		// recoverable checkout and transcript.
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupStateError)
 		entry.lifecycleMu.Unlock()
 		return
@@ -268,18 +268,18 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	s.acp.ended(entry.runID)
 	if captureErr := s.captureFinishEvidence(ctx, entry.runID, to, identity); captureErr != nil {
 		logEvidenceFailure(entry.runID, captureErr)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, captureErr)
 		return
 	}
 	if err := s.MarkDevelopmentContainerEnded(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: record development container exit", "run", entry.runID, "error", err)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupStateError)
 		return
 	}
 	if err := s.StopDevelopmentRun(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: stop development resources", "run", entry.runID, "error", err)
-		s.retainAfterEvidenceFailure(entry)
+		s.retainAfterEvidenceFailure(entry, nil)
 		s.recordCleanupError(entry, cleanupRuntimeError)
 		return
 	}
@@ -378,7 +378,7 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 		}
 		if settle && !due {
 			entry.lifecycleMu.Lock()
-			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
+			if err := s.settleRetainedCompletion(ctx, entry, false); err != nil {
 				slog.Warn("scheduler: settle retained run", "run", entry.runID, "error", err)
 			}
 			entry.lifecycleMu.Unlock()
@@ -527,7 +527,7 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 			identity = evidenceCommitIdentity(run.LastCommit, "", -1)
 		}
 		if err = s.captureRetained(ctx, entry, run.Status, identity); err != nil {
-			s.retainAfterEvidenceFailure(entry)
+			s.retainAfterEvidenceFailure(entry, err)
 			return err
 		}
 		// The capture may have noted on the reason what it could not keep,

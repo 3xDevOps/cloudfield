@@ -34,7 +34,7 @@ describe('close dialog', () => {
     vi.mocked(api.runClose).mockReturnValueOnce(answer.promise)
     render(<CloseDialog />)
     fireEvent.click(await screen.findByRole('button', { name: 'Close as merged' }))
-    expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged')
+    expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', false)
     expect(useStore.getState().paletteDialog).toBeNull()
     expect(status()).toBe('merged')
     expect(toast.success).not.toHaveBeenCalled()
@@ -92,7 +92,7 @@ describe('close dialog', () => {
     expect(screen.getByRole('link', { name: 'Open the pull request' }).getAttribute('href')).toBe('https://github.com/acme/api/pull/7')
     expect(list.textContent).toContain('Waiting for it to finish: Coordinator. Closing wakes them with its outcome.')
     fireEvent.click(merged)
-    expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged')
+    expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', true)
   })
 
   it('makes abandoning the danger with any warning, merging never', async () => {

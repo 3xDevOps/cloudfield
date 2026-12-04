@@ -42,6 +42,7 @@ export function CloseDialog() {
 
   const finish = async (outcome: Outcome) => {
     if (!runID) return
+    const acknowledged = closeWarned(check, outcome)
     // Over another verb's pending prediction it waits for the server instead.
     if (!useStore.getState().predicting[runID]) {
       close()
@@ -49,13 +50,13 @@ export function CloseDialog() {
         toast.info(closeChangedText)
         return
       }
-      void perform(closeCommand(runID, outcome))
+      void perform(closeCommand(runID, outcome, acknowledged))
       return
     }
     setClosing(outcome)
     setError(null)
     try {
-      await api.runClose(runID, outcome)
+      await api.runClose(runID, outcome, acknowledged)
       close()
       toast.success(`Closed as ${outcome}`)
     } catch (err) {

@@ -890,6 +890,10 @@ func (f *fakeRuns) CloseRun(_ context.Context, run domain.RunID, actor domain.Me
 	return f.record(fmt.Sprintf("close:%s:%s:%s", run, actor, outcome))
 }
 
+func (f *fakeRuns) CloseRunAnyway(_ context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
+	return f.record(fmt.Sprintf("close-anyway:%s:%s:%s", run, actor, outcome))
+}
+
 func (f *fakeRuns) Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
 	if err := f.record(fmt.Sprintf("relaunch:%s:%s", run, actor)); err != nil {
 		return nil, err

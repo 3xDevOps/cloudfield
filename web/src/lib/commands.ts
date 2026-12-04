@@ -655,8 +655,8 @@ function finishedNow(): Partial<RunRecord> {
   return { state: '', stateChangedAt: new Date().toISOString(), stateChangedAtEstimated: true, stateChangedAtPredicted: true }
 }
 
-/** The Close dialog's choice; the server answers a repeat of a landed close as success. */
-export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Command {
+/** The Close dialog's choice; the server answers a repeat of a landed close as success. acknowledged: chosen over close warnings. */
+export function closeCommand(runID: string, outcome: 'merged' | 'abandoned', acknowledged = false): Command {
   return {
     id: `close-${outcome}`,
     label: outcome === 'merged' ? 'Merged' : 'Abandoned',
@@ -665,7 +665,7 @@ export function closeCommand(runID: string, outcome: 'merged' | 'abandoned'): Co
     predict: () => ({ runID, record: { status: outcome, ...finishedNow() } }),
     // A live run is detached, committed and published before the server answers.
     slow: true,
-    perform: (d) => d.api.runClose(runID, outcome),
+    perform: (d) => d.api.runClose(runID, outcome, acknowledged),
   }
 }
 

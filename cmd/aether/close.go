@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -28,7 +30,7 @@ func init() {
 func runClose(args []string) error {
 	fs := newFlagSet("close")
 	outcome := fs.String("outcome", "", "merged or abandoned")
-	force := fs.Bool("force", false, "on a terminal, close without asking even with close warnings")
+	force := fs.Bool("force", false, "close without asking even with close warnings, as answering yes does")
 	runID, err := parseLeadingArg(fs, args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, closeUsage)
@@ -65,17 +67,22 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 			}
 		}
 	}
+	acknowledged := force
 	if ask && interactive && !force {
 		_, _ = fmt.Fprint(errOut, "Close anyway? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
 			return fmt.Errorf("cloudfield close: %s was not closed", runID)
 		}
+		acknowledged = true
 	}
 	var res protocol.RunResult
-	if err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome}, &res); err != nil {
+	if err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome, Acknowledged: acknowledged}, &res); err != nil {
 		return runNotFound(runID, err)
 	}
 	_, _ = fmt.Fprintf(out, "session %s %s\n", res.Run.ID, res.Run.Status)
+	if i := strings.Index(res.Run.Reason, domain.WorkNotCapturedPrefix); i >= 0 {
+		_, _ = fmt.Fprintln(errOut, res.Run.Reason[i:])
+	}
 	return nil
 }
 

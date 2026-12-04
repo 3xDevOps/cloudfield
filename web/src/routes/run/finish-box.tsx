@@ -152,7 +152,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   const asMerged = mergedClose !== undefined
   const shown = check && { ...check, warnings: check.warnings.filter((w) => !(asMerged && w.kind === 'unmerged_work' && !w.subsession)) }
   const warned = Boolean(shown && (shown.error || shown.warnings.length > 0))
-  const command = mergedClose ?? complete
+  const command = mergedClose ? { ...closeCommand(run.id, 'merged', warned), disabled: mergedClose.disabled } : complete
 
   const press = useCallback(async () => {
     if (!check) return

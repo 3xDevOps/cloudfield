@@ -1013,7 +1013,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 				}
 				if sc.EvidencePending {
 					entry.lifecycleMu.Lock()
-					if err := s.settleRetainedCompletion(ctx, entry); err != nil {
+					if err := s.settleRetainedCompletion(ctx, entry, false); err != nil {
 						slog.Warn("scheduler: recover retained completion", "run", run, "error", err)
 					}
 					entry.lifecycleMu.Unlock()

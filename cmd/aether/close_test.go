@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -12,16 +13,16 @@ func TestCloseSessionWarns(t *testing.T) {
 	warned := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
 		{Kind: protocol.CloseWarningPullRequest, Detail: "Pull request acme/api#7 was open, not merged", URL: "https://github.com/acme/api/pull/7"}}}}}
 	for _, tc := range []struct {
-		name               string
-		force, interactive bool
-		answer             string
-		closed             bool
-		wantErr            string
+		name                 string
+		force, interactive   bool
+		answer               string
+		closed, acknowledged bool
+		wantErr              string
 	}{
 		{name: "no terminal", closed: true},
-		{name: "force", force: true, interactive: true, closed: true},
+		{name: "force", force: true, interactive: true, closed: true, acknowledged: true},
 		{name: "declined", interactive: true, answer: "n\n", wantErr: "cloudfield close: run-1 was not closed"},
-		{name: "confirmed", interactive: true, answer: "y\n", closed: true},
+		{name: "confirmed", interactive: true, answer: "y\n", closed: true, acknowledged: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check := &fakeReply{result: warned}
@@ -40,6 +41,9 @@ func TestCloseSessionWarns(t *testing.T) {
 			}
 			if closed := closeReply.params() != nil; closed != tc.closed {
 				t.Errorf("run.close called = %v, want %v", closed, tc.closed)
+			}
+			if acknowledged := strings.Contains(string(closeReply.params()), `"acknowledged":true`); acknowledged != tc.acknowledged {
+				t.Errorf("run.close params = %s, want acknowledged %v", closeReply.params(), tc.acknowledged)
 			}
 			if tc.closed && out.String() != "session run-1 merged\n" {
 				t.Errorf("stdout = %q, want only the result", out.String())
@@ -74,5 +78,19 @@ func TestCloseSessionWithoutCheck(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "Could not check what closing run-1 affects: ") || !strings.Contains(errOut.String(), "the server is older than this CLI") || closeReply.params() == nil {
 		t.Fatalf("stderr %q, closed %v", errOut.String(), closeReply.params() != nil)
+	}
+}
+
+// A close that went ahead without the work in a VM that did not boot says so.
+func TestCloseSessionSaysWhatWasNotCaptured(t *testing.T) {
+	reason := "closed; retained container; " + domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"
+	closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned", Reason: reason}}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: {result: protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}}, protocol.MethodRunClose: closeReply})
+	var out, errOut bytes.Buffer
+	if err := closeSession(c, "run-1", "abandoned", true, false, strings.NewReader(""), &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if want := domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF\n"; !strings.HasSuffix(errOut.String(), want) {
+		t.Fatalf("stderr %q, want it to end with %q", errOut.String(), want)
 	}
 }
