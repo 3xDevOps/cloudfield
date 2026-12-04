@@ -4,7 +4,7 @@
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
+import { claudeRow, memberWithStandIn, openAgents, pasteCode, replayedLink, signInDialog, startAdd, storedText } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
@@ -62,7 +62,7 @@ test('a sign-in left running is offered again after a reload, and returns to it'
   await dialog.getByRole('button', { name: 'Return to the sign-in' }).click()
   await expect(dialog.getByRole('heading', { name: 'Sign in to later' })).toBeVisible()
   await expect(dialog.locator('.xterm-rows')).toContainText('Paste code here if prompted')
-  await expectLink(dialog)
+  await expect(dialog.getByText(replayedLink)).toBeVisible()
   await pasteCode(dialog, 'sub-later')
   await expect(dialog.getByRole('heading', { name: 'Added later' })).toBeVisible({ timeout: 60_000 })
 })

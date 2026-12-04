@@ -25,8 +25,12 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
 
   const rows = dialog.locator('.xterm-rows')
   await expect(rows).toContainText('Paste code here if prompted')
-  const word = rows.getByText(/Opening/).first()
-  await word.dblclick()
+  // The xterm screen above the text rows takes the pointer, so select by position.
+  const word = (await rows.getByText(/Opening/).first().boundingBox())!
+  await page.mouse.move(word.x + 1, word.y + word.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(word.x + word.width - 1, word.y + word.height / 2, { steps: 5 })
+  await page.mouse.up()
   await dialog.getByRole('button', { name: 'Terminal tools', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Copy selection' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/Opening/)

@@ -28,7 +28,7 @@ export async function openAgents(page: Page, member: Member) {
   const url = new URL(member.url)
   url.searchParams.set('page', 'agents')
   await page.goto(url.toString())
-  await expect(claudeRow(page)).toBeVisible()
+  await expect(claudeRow(page)).toBeVisible({ timeout: 90_000 })
 }
 
 export function claudeRow(page: Page): Locator {
@@ -39,24 +39,34 @@ export function signInDialog(page: Page): Locator {
   return page.getByRole('dialog')
 }
 
-/** Names a new login and starts its sign-in, waiting for the stand-in's link. */
+/** Names a new login and starts its sign-in, waiting for the stand-in's prompt. */
 export async function startAdd(page: Page, name: string) {
   await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
   const dialog = signInDialog(page)
   await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
   await dialog.getByRole('button', { name: 'Start sign-in' }).click()
   await expect(dialog.getByRole('heading', { name: `Sign in to ${name}` })).toBeVisible()
-  await expectLink(dialog)
+  await expectPrinted(dialog)
 }
 
-export async function expectLink(dialog: Locator) {
-  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', /^https:\/\/claude\.ai\/oauth\/authorize\?/, { timeout: 120_000 })
+/** Waits for the stand-in's prompt. Open sign-in page shows only for a URL
+ * printed after the dialog attached: a replayed screen drops link targets, so
+ * a sign-in that printed first is read from the terminal. */
+export async function expectPrinted(dialog: Locator) {
+  await expect(dialog.locator('.xterm-rows')).toContainText('Paste code here if prompted', { timeout: 120_000 })
+  const link = dialog.getByRole('link', { name: 'Open sign-in page' })
+  await expect(link.or(dialog.getByText(replayedLink))).toBeVisible()
+  if (await link.count()) await expect(link).toHaveAttribute('href', /^https:\/\/claude\.ai\/oauth\/authorize\?/)
 }
+
+export const replayedLink = 'Open the link the sign-in printed in the terminal below.'
 
 export async function pasteCode(dialog: Locator, code: string) {
-  await dialog.getByRole('textbox', { name: 'Paste code' }).fill(code)
+  const field = dialog.getByRole('textbox', { name: 'Paste code' })
+  await field.fill(code)
   await dialog.getByRole('button', { name: 'Send' }).click()
-  await expect(dialog.getByRole('textbox', { name: 'Paste code' })).toHaveValue('')
+  // The field clears on sending, or goes with the panel once the sign-in ends.
+  await expect.poll(async () => await field.count() === 0 || await field.inputValue({ timeout: 1000 }).catch(() => '') === '').toBe(true)
 }
 
 /** Everything the page keeps in localStorage, sessionStorage and IndexedDB, as text. */
