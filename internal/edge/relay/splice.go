@@ -58,9 +58,9 @@ func (r *Relay) pipe(c *relayConn, dst, src net.Conn) {
 			}
 			// Counted before the write, so a peer never holds bytes the
 			// budget and the final flush have not seen.
-			month := r.count(n)
+			counted := r.count(n)
 			if w, werr := dst.Write(p[:n]); werr != nil {
-				r.giveBack(n-w, month)
+				r.giveBack(n-w, counted)
 				return
 			}
 		}
@@ -134,36 +134,46 @@ func (m *egressMeter) usage() int64 {
 	return m.used
 }
 
-// add counts n bytes in the month, which stops at the largest count the
-// store holds, and returns the month change they were counted in.
-func (m *egressMeter) add(n uint64) uint64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	add := int64(min(n, uint64(math.MaxInt64-m.used)))
-	m.used += add
-	m.pending += add
-	return m.changes
+// egressCount is where a count left its bytes: the month change they were
+// counted in, and how many of them the full month did not count.
+type egressCount struct {
+	month     uint64
+	uncounted uint64
 }
 
-// count adds n relayed bytes and returns the month change they were
-// counted in.
-func (r *Relay) count(n int) uint64 {
+// add counts n bytes in the month, which stops at the largest count the
+// store holds.
+func (m *egressMeter) add(n uint64) egressCount {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	add := min(n, uint64(math.MaxInt64-m.used))
+	m.used += int64(add)
+	m.pending += int64(add)
+	return egressCount{month: m.changes, uncounted: n - add}
+}
+
+func (r *Relay) count(n int) egressCount {
 	r.bytes.Add(uint64(n))
 	return r.egress.add(uint64(n))
 }
 
 // giveBack takes back n bytes a failed write did not deliver, unless the
-// month changed since they were counted.
-func (r *Relay) giveBack(n int, counted uint64) {
+// month changed since they were counted. The month's uncounted bytes are
+// the last ones, so they are the first not delivered.
+func (r *Relay) giveBack(n int, c egressCount) {
 	r.bytes.Add(^uint64(n - 1))
+	if uint64(n) <= c.uncounted {
+		return
+	}
+	back := int64(uint64(n) - c.uncounted)
 	m := &r.egress
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.changes != counted {
+	if m.changes != c.month {
 		return
 	}
-	m.used -= int64(n)
-	m.pending -= int64(n)
+	m.used -= back
+	m.pending -= back
 }
 
 func (r *Relay) throttled() bool {

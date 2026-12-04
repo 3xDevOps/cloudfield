@@ -548,10 +548,10 @@ func (h *httpConn) Read(p []byte) (int, error) {
 }
 
 func (h *httpConn) Write(p []byte) (int, error) {
-	month := h.r.count(len(p))
+	counted := h.r.count(len(p))
 	n, err := h.Conn.Write(p)
 	if n < len(p) {
-		h.r.giveBack(len(p)-n, month)
+		h.r.giveBack(len(p)-n, counted)
 	}
 	return n, err
 }

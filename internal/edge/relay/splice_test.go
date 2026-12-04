@@ -71,6 +71,35 @@ func TestFailedWriteGivesNothingBackToTheNextMonth(t *testing.T) {
 	}
 }
 
+// TestFailedWriteAtTheLargestCountGivesBackOnlyCountedBytes relays 10
+// bytes of which 2 are delivered, onto a month count already at or near
+// its largest: the give-back leaves the count where the delivered bytes
+// put it, never below.
+func TestFailedWriteAtTheLargestCountGivesBackOnlyCountedBytes(t *testing.T) {
+	for _, tc := range []struct {
+		before, want int64
+	}{
+		{math.MaxInt64, math.MaxInt64},
+		{math.MaxInt64 - 5, math.MaxInt64 - 3},
+	} {
+		e := newEnv(t)
+		e.r.egress.add(uint64(tc.before))
+		src, peer := net.Pipe()
+		t.Cleanup(func() { _ = src.Close() })
+		go func() {
+			_, _ = peer.Write([]byte("0123456789"))
+			_ = peer.Close()
+		}()
+		e.r.pipe(nil, shortWriter{}, src)
+		if got := e.r.Metrics().EgressThisMonth; got != tc.want {
+			t.Errorf("from %d: egress %d, want %d", tc.before, got, tc.want)
+		}
+		if got := pending(e.r); got != tc.want {
+			t.Errorf("from %d: pending %d, want %d", tc.before, got, tc.want)
+		}
+	}
+}
+
 func pending(r *Relay) int64 {
 	r.egress.mu.Lock()
 	defer r.egress.mu.Unlock()
