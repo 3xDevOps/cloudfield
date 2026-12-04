@@ -1,0 +1,51 @@
+== close as the person
+$ cloudfield close run-e49f3mqmej --outcome abandoned
+cloudfield: rpc error -32603: scheduler: capture evidence: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-e49f3mqmej stopped while booting
+[exit 1 after 1 s]
+$ cloudfield sessions run-e49f3mqmej
+run            run-e49f3mqmej
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-04T13:47:52.358844356Z; its container is stopped until cloudfield reopen run-e49f3mqmej wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-e49f3mqmej stopped while restoring monitor.log: cloud-hypervisor:   0.021018s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: DeviceManager(Disk
+wakes failing  since 2026-12-04T13:48:11.099605647Z
+workspace      proof (ws-xy6e3nryhc)
+branch         cloudfield/run-run-echo-uncommitted-workspace-p-e49f3mqmej
+state          abandoned
+agent          codex
+mode           enhanced
+$ cloudfield close run-e49f3mqmej --outcome abandoned (in a terminal; answered 'n' at the prompt)
+n
+Before closing run-e49f3mqmej:
+  cleanup_pending: Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-e49f3mqmej stopped while booting
+Close anyway? [y/N]: cloudfield: cloudfield close: run-e49f3mqmej was not closed
+[exit 1 after 1 s]
+$ cloudfield close run-e49f3mqmej --outcome abandoned
+Before closing run-e49f3mqmej:
+  cleanup_pending: Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-e49f3mqmej stopped while booting
+cloudfield: rpc error -32603: scheduler: capture evidence: guest: the VM is not running; Cloudfield boots the VM to commit it again at 2026-12-04T14:03:11Z
+[exit 1 after 0 s]
+$ cloudfield close run-e49f3mqmej --outcome abandoned --force
+Before closing run-e49f3mqmej:
+  cleanup_pending: Cleanup failed: work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-e49f3mqmej stopped while booting
+session run-e49f3mqmej abandoned
+work in the VM was not captured: scheduler: boot the stopped VM to commit its work: vm runtime: VM run-e49f3mqmej stopped while booting
+[exit 0 after 0 s]
+$ cloudfield sessions run-e49f3mqmej
+run            run-e49f3mqmej
+status         Closed
+reason         closed; retained container
+asleep         since 2026-12-04T13:47:52.358844356Z; its container is stopped until cloudfield reopen run-e49f3mqmej wakes it
+wake failed    wake the session: restore the saved session: vm runtime: VM run-e49f3mqmej stopped while restoring monitor.log: cloud-hypervisor:   0.021018s: <vmm> ERROR:vmm/src/lib.rs:2660 -- VM Restore failed: DeviceManager(Disk
+wakes failing  since 2026-12-04T13:48:11.099605647Z
+workspace      proof (ws-xy6e3nryhc)
+branch         cloudfield/run-run-echo-uncommitted-workspace-p-e49f3mqmej
+state          abandoned
+agent          codex
+mode           enhanced
+prw------- 1 root       root                 0 Dec  4 13:48 console.pipe
+srwxr-xr-x 1 1879048192 1879048192           0 Dec  4 13:48 home.sock
+lrwxrwxrwx 1 root       root                79 Dec  4 13:48 vsock.sock_1023 -> /var/lib/cloudfield-proof/run.BcKmtq/mnt/cloudfield/vm/run-e49f3mqmej/home.sock
+lrwxrwxrwx 1 root       root                99 Dec  4 13:48 vsock.sock_1025 -> /var/lib/cloudfield-proof/run.BcKmtq/mnt/cloudfield/scheduler/omp-broker/run-e49f3mqmej/broker.sock
+lrwxrwxrwx 1 root       root                80 Dec  4 13:48 vsock.sock_1026 -> /var/lib/cloudfield-proof/run.BcKmtq/mnt/cloudfield/sign/3be418f4d603/agent.sock
+lrwxrwxrwx 1 root       root                84 Dec  4 13:48 vsock.sock_1027 -> /var/lib/cloudfield-proof/run.BcKmtq/mnt/cloudfield/coord/run-e49f3mqmej/coord3.sock
