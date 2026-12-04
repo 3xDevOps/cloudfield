@@ -2036,12 +2036,20 @@ When the edge cannot store the directory (members and invitations) a server
 pushed, for example because the database is busy, it logs `relay: directory not
 stored; retrying` with the server id, the `delay` before the next attempt (5 s,
 doubling up to 60 s) and the error, and keeps the server connected. Until a store
-succeeds it admits clients by the directory it stored before: a member added
-since is refused, and a member removed since is refused by the server itself. A
-newer push replaces the one waiting. The retries end with the control
-connection; the server pushes its directory again when it reconnects. A
-directory the edge refuses closes the control connection with `relay: directory
-not stored; closing the control channel`.
+succeeds the edge admits accounts and lists the server by the directory it
+stored before. An account that directory names neither as a member nor by a live
+invitation, and that does not own the server, is refused with `not a member of
+this server` and does not see the server in its list. An account removed since
+is still admitted by the edge and still sees the server listed; the server
+refuses it itself. A newer push replaces the one waiting. When the control
+connection ends the edge drops the waiting push; the server pushes its directory
+again when it reconnects, and the edge stores that push at its usual pace of one
+store per server every 5 s, not after the old connection's delay. A malformed
+directory (more than 1000 entries, or an invalid
+entry) closes the control connection with `relay: control channel
+closed` and an `edgeproto: invalid directory` error. A directory of a server the
+edge no longer has claimed, for example after `aether-edge servers remove`,
+closes it with `relay: directory not stored; closing the control channel`.
 
 ### Egress budget
 

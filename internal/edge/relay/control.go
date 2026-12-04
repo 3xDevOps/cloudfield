@@ -665,7 +665,13 @@ func (r *Relay) replaceDirectory(reg *registration, m edgeproto.Directory) {
 	reg.directory, reg.hasDirectory = m.Entries, true
 }
 
+// queueDirectoryLocked ignores a push from a control channel the server
+// replaced: its frame can be read after the replacement, and would stand
+// in for the current channel's push.
 func (r *Relay) queueDirectoryLocked(reg *registration, entries []edgeproto.DirectoryEntry) {
+	if r.servers[reg.id] != reg {
+		return
+	}
 	w := r.directories[reg.id]
 	if w == nil {
 		w = &directoryWrite{}
@@ -716,11 +722,42 @@ func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
 				w.reg, w.entries, w.pending = reg, entries, true
 			}
 			r.mu.Unlock()
+			if !r.awaitDirectoryRetry(w, reg, wait) {
+				return
+			}
+			if reg.ctx.Err() != nil {
+				retry = r.directoryInterval
+			}
+			continue
 		}
 		if !sleep(r.ctx, wait) {
 			return
 		}
 	}
+}
+
+// awaitDirectoryRetry waits delay before storing reg's failed push again.
+// If reg ends first, its push is dropped and the wait shortens to at most
+// directoryInterval from then, so a push from the server's next control
+// channel keeps the ordinary pacing. It reports false once the relay
+// stops.
+func (r *Relay) awaitDirectoryRetry(w *directoryWrite, reg *registration, delay time.Duration) bool {
+	deadline := time.Now().Add(delay)
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-r.ctx.Done():
+		return false
+	case <-reg.ctx.Done():
+	}
+	r.mu.Lock()
+	if w.reg == reg {
+		w.reg, w.entries, w.pending = nil, nil, false
+	}
+	r.mu.Unlock()
+	return sleep(r.ctx, min(time.Until(deadline), r.directoryInterval))
 }
 
 func (r *Relay) storeDirectory(reg *registration, entries []edgeproto.DirectoryEntry) error {

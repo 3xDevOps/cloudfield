@@ -659,10 +659,15 @@ func waitClosed(t *testing.T, ws *websocket.Conn) error {
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	within(t, 5*time.Second, what, cond)
+}
+
+func within(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("%s: not true within 5s", what)
+			t.Fatalf("%s: not true within %s", what, limit)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
