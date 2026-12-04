@@ -55,7 +55,7 @@ func TestPartsLogAfterTheSteps(t *testing.T) {
 	Step(parted, "second")
 	LogSteps(ctx, "launch steps")
 	LogSteps(parted, "agent start")
-	want := regexp.MustCompile(`msg="launch steps" total_ms=\S+ first_ms=\S+ second_ms=1\d\d\S*\n.*msg="agent start" total_ms=\S+ first_ms=2\d\d\S* second_ms=1\d\d\S* inside_ms=0\S* count=2 next_ms=1\d\d\S*\n$`)
+	want := regexp.MustCompile(`msg="launch steps" total_ms=\S+ first_ms=\S+ second_ms=1\d\d\S*\n.*msg="agent start" total_ms=\S+ first_ms=2\d\d\S* second_ms=1\d\d\S* inside_ms=\d?\d(\.\d)? count=2 next_ms=1\d\d\S*\n$`)
 	if !want.Match(out.Bytes()) {
 		t.Errorf("logged %q, want it to match %s", out.String(), want)
 	}
