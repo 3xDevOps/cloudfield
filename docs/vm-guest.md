@@ -261,12 +261,29 @@ mounted. It is package `internal/guest/home`, API
 - The guest trusts what it learned of a name, including that it does not
   exist, and of a file's attributes for one second, so a new file or a
   change from another session shows in a listing or `stat` within it.
-  Opening a file gets the host's current version: the guest keeps its
-  cached pages and attributes only of a file the host has not changed
-  since the guest last opened it, as NFS's close-to-open consistency does.
-  An agent that reads a login another session just refreshed reads the
-  new login whole, unless another process in the VM still has the old one
-  open. An `O_APPEND` write appends at the host's end of the file.
+  Opening a file gets the host's current version, except as the next
+  point says: the guest keeps its cached pages and attributes only of a
+  file the host has not changed since the guest last opened it, as NFS's
+  close-to-open consistency does. An `O_APPEND` write appends at the
+  host's end of the file.
+- A file another session or the host replaces by rename can read wrong in
+  the VM. While the guest still trusts the old name, an open through it
+  reaches the old file's inode and usually gets the new file. One inode
+  has one size and one set of cached pages. `fstat` sends the guest no
+  file handle, so it can answer with the size of any older version still
+  on that inode: open in any process in the VM, the reader included, or
+  closed and not yet released by Linux. Linux keeps that size for up to a
+  second after the answer, and a read stops at it, so Node's
+  `readFileSync` and Go's `os.ReadFile` can get the new file cut short.
+  Shared pages can also give a reader the old file's bytes and a holder of
+  the old file the new file's bytes, even when both are the same size. A
+  pinned login, one file bound over its own path in the VM, is rewritten
+  in place by sessions rather than replaced. A rename over it on the host
+  still causes this, and not only within the second, because the bind
+  keeps one inode. In an Isolated VM's overlaid home, a
+  file looked up before the host replaced it keeps answering `ESTALE`
+  once the second has passed (#1732). #1594 has the cause, the measured
+  rates and the designs tried.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
