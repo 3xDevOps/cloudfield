@@ -1448,9 +1448,10 @@ released, posted as `run.inject` posts a prompt. If the post is refused or
 its receipt is `not_sent`, the answer is undone against what happened meanwhile:
 the question is `superseded` if the session filed a newer needs-input
 question, `dismissed` if it was archived, else open again; the error gives
-the delivery's failure and that state. An internal error during the post
-may come after the agent took the prompt, so the question stays answered and
-the error says to check the session before sending it again. A server restart after the answer is
+the delivery's failure and that state. An internal error during the post, or
+a receipt of `uncertain`, may come after the agent took the prompt, so the
+question stays answered and the error says to check the session before
+sending it again; for `uncertain` it names the room message and its failure. A server restart after the answer is
 recorded and before the prompt is posted leaves it answered with no prompt,
 so type the prompt instead. A connector needs `write` for a needs-input
 question and `control` for any other `blocking` one, and is refused every

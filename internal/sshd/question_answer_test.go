@@ -317,6 +317,28 @@ func TestNeedsInputAnswerWithUncertainDeliveryStaysAnswered(t *testing.T) {
 	}
 }
 
+// An answer whose post came back uncertain stays answered, and the error
+// names the room message to check.
+func TestNeedsInputAnswerWithAnUncertainReceiptStaysAnswered(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	e.srv.cfg.Services.Rooms = &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptUncertain, Message: &store.RoomMessage{
+		ID: "rm-uncertain", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "eu-west",
+		Failure: &store.RoomMessageFailure{Code: "write_uncertain", Message: "the terminal write failed part-way"}}}}
+	needs := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil ||
+		!strings.Contains(perr.Message, "may have reached session") || !strings.Contains(perr.Message, "room message rm-uncertain") ||
+		!strings.Contains(perr.Message, "write_uncertain: the terminal write failed part-way") {
+		t.Fatalf("answer with an uncertain receipt = %v, want it called uncertain, naming rm-uncertain", perr)
+	}
+	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionAnswered {
+		t.Fatalf("question = %+v, %v; want answered", q, err)
+	}
+}
+
 // An answer that lost to the default says when it was taken and that a
 // new answer is sent late while the session is live; only once it ended
 // does it say the default stands.

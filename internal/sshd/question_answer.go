@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -114,9 +115,9 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	// Delivered after admitRecipient released its locks: run.inject takes
 	// the run's control admission itself.
 	if q.Source == store.QuestionFromNeedsInput {
-		if perr = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
-			if perr.Code == protocol.CodeInternal {
-				perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
+		var undo bool
+		if perr, undo = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
+			if !undo {
 				return nil, perr
 			}
 			switch state, err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); {
@@ -134,26 +135,40 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 }
 
 // deliverNeedsInputAnswer posts text as the run's next prompt the way
-// run.inject does, and refuses when it was not sent. An internal error may
-// come after the agent took the prompt (rooms publish after delivering). Each answer is its own
-// post: rooms replay a key's first receipt, so a reopened question's next
-// answer would otherwise get the failed one back.
-func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.MemberID, q *store.Question, text string) *protocol.Error {
+// run.inject does, and refuses when it was not sent; undo is whether the
+// answer surely did not reach the agent. An internal error may come after
+// the agent took the prompt (rooms publish after delivering), as may an
+// uncertain receipt. Each answer is its own post: rooms replay a key's
+// first receipt, so a reopened question's next answer would otherwise get
+// the failed one back.
+func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.MemberID, q *store.Question, text string) (perr *protocol.Error, undo bool) {
 	inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
 	out, perr := s.runInject(ctx, member, inject)
 	if perr != nil {
-		return perr
+		if perr.Code == protocol.CodeInternal {
+			perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
+			return perr, false
+		}
+		return perr, true
 	}
 	posted, ok := out.(protocol.RunRoomPostResult)
-	if !ok || posted.Receipt != string(collab.ReceiptNotSent) {
-		return nil
+	if !ok {
+		return nil, false
 	}
-	why := "it was not sent"
+	why := ""
 	if f := posted.Message.Failure; f != nil {
 		why = f.Code + ": " + f.Message
 	}
-	return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-		"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, why)}
+	switch posted.Receipt {
+	case string(collab.ReceiptNotSent):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+			"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, cmp.Or(why, "it was not sent"))}, true
+	case string(collab.ReceiptUncertain):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+			"%s: the answer may have reached session %s, so question %s stays answered: its delivery, room message %s, is uncertain (%s); check the session before sending it again",
+			protocol.MethodQuestionAnswer, q.RunID, q.ID, posted.Message.ID, cmp.Or(why, "no failure recorded"))}, false
+	}
+	return nil, false
 }
 
 // admitRecipient runs act for the question's recipient: the member in
