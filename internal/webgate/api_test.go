@@ -471,8 +471,10 @@ func (c *deadlineConn) Read(p []byte) (int, error) {
 	if n > 0 {
 		c.mu.Lock()
 		c.read += n
-		c.pending = time.Now()
 		headerRead := c.read >= c.bodyStart
+		if headerRead && c.read < c.bodyEnd {
+			c.pending = time.Now()
+		}
 		c.mu.Unlock()
 		if headerRead {
 			select {
