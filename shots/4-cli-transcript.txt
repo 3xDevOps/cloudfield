@@ -1,0 +1,11 @@
+$ cloudfield terminal exec --help
+usage: cloudfield terminal exec <command>...
+
+example:
+  cloudfield terminal exec git status
+[exit 0]
+
+$ cloudfield agent login claude --as x
+cloudfield: session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one
+[exit 1]
+
