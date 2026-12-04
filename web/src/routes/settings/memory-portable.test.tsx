@@ -410,7 +410,7 @@ describe('import', () => {
   })
 
   it('shows what a stored pin of an imported note could not do', async () => {
-    const said = 'Activity does not show that note-new was pinned: bus down'
+    const said = 'Activity may not show that note-new was pinned: bus down'
     const memberImport = vi.fn(async (p: { dry_run?: boolean }) => preview([item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, pinned_for_me: true, ...(p.dry_run ? {} : { id: 'note-new' }) })]))
     const { client, dialog } = await pick(memberImport)
     vi.mocked(client.memoryPin).mockResolvedValueOnce({ item: memoryItem({ id: 'note-new' }), warnings: [said] })

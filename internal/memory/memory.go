@@ -608,12 +608,13 @@ func (s *Service) reach(ctx context.Context, members ...domain.MemberID) ([]doma
 
 // changed records a stored change of note id for the activity feed. run is
 // the run whose agent acted, empty for a member. The change is already
-// stored, so an event that is not published comes back as a warning that
-// says what Activity misses, never as an error that invites a retry.
+// stored, so a failed publish comes back as a warning, never as an error
+// that invites a retry. The warning says "may": a publish can fail after
+// its event row committed, so Activity may still show the change.
 func (s *Service) changed(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, action events.MemoryAction, id, what string) []string {
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
 		Payload: events.MemoryChangePayload{Action: action, NoteID: id, ActorID: actor}}); err != nil {
-		return []string{fmt.Sprintf("Activity does not show that %s: %v", what, err)}
+		return []string{fmt.Sprintf("Activity may not show that %s: %v", what, err)}
 	}
 	return nil
 }

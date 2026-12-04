@@ -41,7 +41,7 @@ func TestPinReturnsThePinnedNoteWhenTheEventFails(t *testing.T) {
 	id := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Use bun in web/; never npm."}).Item.ID
 
 	pinned, err := f.downBus().Pin(ctx, f.dana.ID, protocol.MemoryPinParams{WorkspaceID: ws, ID: id})
-	if want := []string{"Activity does not show that " + id + " was pinned: bus down"}; err != nil || pinned.Item.PinnedAt == nil || !slices.Equal(pinned.Warnings, want) {
+	if want := []string{"Activity may not show that " + id + " was pinned: bus down"}; err != nil || pinned.Item.PinnedAt == nil || !slices.Equal(pinned.Warnings, want) {
 		t.Fatalf("Pin = %+v, %v; want the pinned note with warnings %q", pinned, err, want)
 	}
 	if got := f.pinned(); !slices.Equal(got, []string{id}) {
@@ -60,7 +60,7 @@ func TestUnpinReturnsTheUnpinnedNoteWhenTheEventFails(t *testing.T) {
 	id := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Use bun in web/; never npm.", Pin: true}).Item.ID
 
 	unpinned, err := f.downBus().Unpin(ctx, f.dana.ID, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id})
-	if want := []string{"Activity does not show that " + id + " was unpinned: bus down"}; err != nil || unpinned.Item.PinnedAt != nil || !slices.Equal(unpinned.Warnings, want) {
+	if want := []string{"Activity may not show that " + id + " was unpinned: bus down"}; err != nil || unpinned.Item.PinnedAt != nil || !slices.Equal(unpinned.Warnings, want) {
 		t.Fatalf("Unpin = %+v, %v; want the unpinned note with warnings %q", unpinned, err, want)
 	}
 	if got := f.pinned(); len(got) != 0 {
@@ -93,12 +93,12 @@ func TestRemoveReturnsTheDeletedNotesWhenTheEventFails(t *testing.T) {
 	down := f.downBus()
 
 	removed, err := down.Remove(ctx, f.dana.ID, protocol.MemoryRmParams{WorkspaceID: ws, ID: one})
-	if want := []string{"Activity does not show that " + one + " was removed: bus down"}; err != nil || !slices.Equal(removed.IDs, []string{one}) || !slices.Equal(removed.Warnings, want) {
+	if want := []string{"Activity may not show that " + one + " was removed: bus down"}; err != nil || !slices.Equal(removed.IDs, []string{one}) || !slices.Equal(removed.Warnings, want) {
 		t.Fatalf("Remove = %+v, %v; want %s removed with warnings %q", removed, err, one, want)
 	}
 	byRun, err := down.Remove(ctx, f.dana.ID, protocol.MemoryRmParams{WorkspaceID: ws, RunID: string(run.ID)})
-	want := []string{"Activity does not show that " + wrote[0] + " was removed: bus down",
-		"Activity does not show that " + wrote[1] + " was removed: bus down"}
+	want := []string{"Activity may not show that " + wrote[0] + " was removed: bus down",
+		"Activity may not show that " + wrote[1] + " was removed: bus down"}
 	if err != nil || !slices.Equal(byRun.IDs, wrote) || !slices.Equal(byRun.Warnings, want) {
 		t.Fatalf("Remove --run = %+v, %v; want %v removed with warnings %q", byRun, err, wrote, want)
 	}

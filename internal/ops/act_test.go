@@ -278,9 +278,9 @@ func TestConnectorMemoryWrites(t *testing.T) {
 		t.Fatalf("duplicate add = %q %v", text, out)
 	}
 	f.answers[protocol.MethodMemoryAdd] = returns(protocol.MemoryAddResult{Item: protocol.MemoryItem{ID: "mem-8", Kind: "gotcha", WorkspaceID: "ws-1"},
-		Warnings: []string{"Activity does not show that mem-8 was added: bus down"}})
-	if text, out = run(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Podman."}); text != "Added gotcha note mem-8. Warning: Activity does not show that mem-8 was added: bus down" ||
-		fmt.Sprint(out["warnings"]) != "[Activity does not show that mem-8 was added: bus down]" {
+		Warnings: []string{"Activity may not show that mem-8 was added: bus down"}})
+	if text, out = run(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Podman."}); text != "Added gotcha note mem-8. Warning: Activity may not show that mem-8 was added: bus down" ||
+		fmt.Sprint(out["warnings"]) != "[Activity may not show that mem-8 was added: bus down]" {
 		t.Fatalf("add with a warning = %q %v", text, out)
 	}
 	if text, _ = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9." ||
@@ -291,16 +291,16 @@ func TestConnectorMemoryWrites(t *testing.T) {
 		t.Fatalf("denied unpin = %q", msg)
 	}
 	f.answers[protocol.MethodMemoryPin] = returns(protocol.MemoryPinResult{Item: protocol.MemoryItem{ID: "mem-9", PinnedAt: new("2026-10-26T10:00:00Z")},
-		Warnings: []string{"Activity does not show that mem-9 was pinned: bus down"}})
-	if text, out = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9. Warning: Activity does not show that mem-9 was pinned: bus down" ||
-		fmt.Sprint(out["warnings"]) != "[Activity does not show that mem-9 was pinned: bus down]" {
+		Warnings: []string{"Activity may not show that mem-9 was pinned: bus down"}})
+	if text, out = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9. Warning: Activity may not show that mem-9 was pinned: bus down" ||
+		fmt.Sprint(out["warnings"]) != "[Activity may not show that mem-9 was pinned: bus down]" {
 		t.Fatalf("pin with a warning = %q %v", text, out)
 	}
 	delete(f.errs, protocol.MethodMemoryUnpin)
 	f.answers[protocol.MethodMemoryUnpin] = returns(protocol.MemoryUnpinResult{Item: protocol.MemoryItem{ID: "mem-9"},
-		Warnings: []string{"Activity does not show that mem-9 was unpinned: bus down"}})
-	if text, out = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": false}); text != "Unpinned note mem-9. Warning: Activity does not show that mem-9 was unpinned: bus down" ||
-		fmt.Sprint(out["warnings"]) != "[Activity does not show that mem-9 was unpinned: bus down]" {
+		Warnings: []string{"Activity may not show that mem-9 was unpinned: bus down"}})
+	if text, out = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": false}); text != "Unpinned note mem-9. Warning: Activity may not show that mem-9 was unpinned: bus down" ||
+		fmt.Sprint(out["warnings"]) != "[Activity may not show that mem-9 was unpinned: bus down]" {
 		t.Fatalf("unpin with a warning = %q %v", text, out)
 	}
 	if _, out = run(t, cs, "aether_memory_search", map[string]any{"workspace_id": "ws-1", "id": "mem-9"}); strings.Contains(trusted(t, out), injection) {
