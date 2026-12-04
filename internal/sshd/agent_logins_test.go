@@ -275,6 +275,8 @@ type fakeLoginSignIns struct {
 	reconcileErr error
 	// addedRefused is what AddedLoginsRefusal answers.
 	addedRefused string
+	// inUseErr is what LoginInUse fails with, when set.
+	inUseErr error
 	// asked records the logins LoginInUse was asked about, and agents the
 	// agent each was for.
 	asked  []domain.Account
@@ -298,6 +300,9 @@ func (f *fakeLoginSignIns) LockLogins(member domain.MemberID) func() {
 func (f *fakeLoginSignIns) LoginInUse(_ context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error) {
 	f.asked = append(f.asked, account)
 	f.agents = append(f.agents, agent)
+	if f.inUseErr != nil {
+		return nil, f.inUseErr
+	}
 	return f.inUse, nil
 }
 
@@ -334,6 +339,32 @@ func TestRemovingALoginInUseNamesTheOwnersSessionsAndCountsTheRest(t *testing.T)
 	want := `login "work" is in use by your sessions ` + strings.Join(own, ", ") + ` (end them, or free the sandbox of one that has ended) and 1 of your teammates' sessions`
 	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, want) || !strings.Contains(perr.Message, "cloudfield account revoke <member-id>") || strings.Contains(perr.Message, "use for shares") {
 		t.Fatalf("removal of a login in use: %v; want %q and the revoke command", perr, want)
+	}
+}
+
+// When the scheduler cannot read a kept session container's record, a
+// removal and a check refuse with its reason alone, nothing added: the
+// scheduler leaves the record's path, which names a session, to its log
+// (TestLoginInUseFailsClosedOnAnUnreadSession).
+func TestAnUnreadKeptRecordRefusesARemovalAndACheckWithItsReasonAlone(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	const reason = "the server could not read the record of a kept session container, so that container may still mount this login; the server reads its records again every hour, and the server's operator, whose log names the file, repairs or removes it if this persists"
+	seam := &fakeLoginSignIns{inUseErr: errors.New(reason)}
+	e.srv.cfg.LoginSignIns = seam
+	for _, p := range []struct {
+		method string
+		params protocol.AgentLoginParams
+	}{
+		{protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: "claude", LoginID: "lgn-work000000"}},
+		{protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"}},
+	} {
+		if _, perr := e.call(t, e.member.ID, p.method, p.params); perr == nil || perr.Message != reason {
+			t.Fatalf("%s with an unread kept record: %v; want only %q", p.method, perr, reason)
+		}
+	}
+	if len(seam.volumes) != 0 {
+		t.Fatalf("the refused removal removed %v", seam.volumes)
 	}
 }
 
