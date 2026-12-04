@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,4 +82,58 @@ func TestTheLimitRefusingASpareClaimRefusesTheLaunch(t *testing.T) {
 		_, err := e.db.WithSpares().GetRun(t.Context(), spare)
 		return errors.Is(err, store.ErrNotFound)
 	})
+}
+
+// A relaunch the row's own check refuses leaves the closed session as it
+// was: no relaunch time, and its waits still on.
+func TestARelaunchTheRowRefusesLeavesTheSessionAsItWas(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	ctx := t.Context()
+	waits := &recordedWaits{}
+	e.sched.UseRunWaits(waits)
+	closed, _ := e.launchFake(t, "closed")
+	if err := e.sched.CloseRun(ctx, closed.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, closed.ID, domain.RunMerged)
+	e.launchFake(t, "open")
+	if err := e.db.SetMaxLiveSessionsPerMember(ctx, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.cfg.Store = limitRaceStore{Store: e.db}
+	var limit *store.LiveSessionLimitError
+	if _, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); !errors.As(err, &limit) {
+		t.Fatalf("Relaunch the row refuses = %v; want the limit", err)
+	}
+	e.sched.mu.Lock()
+	relaunched := e.sched.runs[closed.ID].relaunchedAt
+	e.sched.mu.Unlock()
+	if !relaunched.IsZero() {
+		t.Fatalf("the refused relaunch left the session relaunched at %s", relaunched)
+	}
+	if sc, err := e.sched.readSidecar(closed.ID); err != nil || sc.RelaunchedAt != nil {
+		t.Fatalf("sidecar after the refused relaunch = %+v, %v; want no relaunch time", sc.RelaunchedAt, err)
+	}
+	if ended := waits.ended(); len(ended) != 0 {
+		t.Fatalf("the refused relaunch ended the waits of %v", ended)
+	}
+}
+
+type recordedWaits struct {
+	mu   sync.Mutex
+	runs []domain.RunID
+}
+
+func (w *recordedWaits) EndRunWaits(_ context.Context, run domain.RunID, _ string, _ time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.runs = append(w.runs, run)
+	return nil
+}
+
+func (w *recordedWaits) ended() []domain.RunID {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.runs
 }
