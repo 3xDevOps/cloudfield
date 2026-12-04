@@ -203,10 +203,24 @@ func (e *Engine) PublishRefusalNote(r domain.PublishRefusal) string {
 		return fmt.Sprintf("Cloudfield did not publish branch %s: a member deleted it, and no ref of the workspace holds the session's HEAD %s. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.",
 			r.Branch, r.Head)
 	}
+	size, setting := fmt.Sprintf("%s (%d bytes)", readableSize(r.Size), r.Size), fmt.Sprintf("to at least %d bytes", r.Size)
+	if !r.Whole {
+		size, setting = "at least "+size, fmt.Sprintf("above %d bytes", r.Size)
+	}
+	return fmt.Sprintf("Cloudfield did not publish branch %s: its new commits are %s, over this workspace's %s bound. To publish them, an operator raises the bound on the server, setting it %s:\n%s\nThe commits are kept; the server publishes them within the hour after that, or when it next starts.",
+		r.Branch, size, readableSize(r.Bound), setting, e.PublishRefusalCommand(r))
+}
+
+// PublishRefusalCommand sets r's workspace bound to r's size, which lets
+// its commits through, or to "<bytes>" when that size is a lower bound.
+func (e *Engine) PublishRefusalCommand(r domain.PublishRefusal) string {
 	// The row's workspace is one a publish found, so its id is valid.
 	repo, _ := e.repoPath(r.Workspace)
-	return fmt.Sprintf("Cloudfield did not publish branch %s: its new commits are %s, over %s, this workspace's bound. The commits stay with the session's checkout, and the server, when it starts and then every hour, publishes them once the bound is raised. To raise it, an operator runs on the server: %s",
-		r.Branch, describeSize(r.Size, r.Whole), describeBound(r.Bound), raiseBoundCommand(repo))
+	value := "<bytes>"
+	if r.Whole {
+		value = strconv.FormatInt(r.Size, 10)
+	}
+	return setBoundCommand(repo, value)
 }
 
 // notice is the refusal as the session's page and its agent read it.

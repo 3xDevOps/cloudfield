@@ -973,6 +973,10 @@ func (g *fakeGit) PublishRefusalNote(r domain.PublishRefusal) string {
 	return "branch " + r.Branch + " not published: " + string(r.Outcome)
 }
 
+func (g *fakeGit) PublishRefusalCommand(r domain.PublishRefusal) string {
+	return "raise the bound of " + string(r.Workspace)
+}
+
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 	g.mu.Lock()
 	removeErr := g.removeErr
