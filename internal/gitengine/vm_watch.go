@@ -443,12 +443,6 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
 	}
-	// The fetch below moves objects in, creating object directories that a
-	// compaction's prune-packed deletes when empty. Taken before the
-	// snapshot lock: RemoveWorkspaceRepo takes that before it tries this.
-	write := e.repoWriteLock(meta.Workspace)
-	write.RLock()
-	defer write.RUnlock()
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()

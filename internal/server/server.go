@@ -402,6 +402,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 				slog.Warn("server: record run commit failed", "run", run, "error", recordErr)
 			}
 		},
+		WorkspaceIdle: func(ctx context.Context, ws domain.WorkspaceID) (bool, error) {
+			if s.sched == nil {
+				return false, nil
+			}
+			return s.sched.WorkspaceIdle(ctx, ws)
+		},
 	}); err != nil {
 		return nil, err
 	}

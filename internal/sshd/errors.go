@@ -87,7 +87,7 @@ func rpcError(err error) *protocol.Error {
 		case errors.Is(err, scheduler.ErrSignedOut), errors.Is(err, scheduler.ErrNoStartLogin), errors.Is(err, scheduler.ErrEnvironmentPays),
 			errors.Is(err, scheduler.ErrNoAddedLogins), errors.Is(err, scheduler.ErrReplaceOnVMs):
 			code = protocol.CodeInvalidState
-		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInUse), errors.Is(err, gitengine.ErrRepoBusy),
+		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInUse),
 			errors.Is(err, scheduler.ErrRunShellTabLimit), errors.Is(err, scheduler.ErrAgentInstallRunning),
 			errors.Is(err, ptyhost.ErrSessionReplaced):
 			code = protocol.CodeConflict

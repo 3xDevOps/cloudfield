@@ -273,7 +273,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 			t.Fatal(newErr)
 		}
 		t.Cleanup(func() { _ = e.Close() })
-		e.gcDelay = 20 * time.Millisecond
+		e.evidencePrunes.delay = 20 * time.Millisecond
 		return e
 	}
 	ctx := t.Context()
@@ -325,7 +325,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 	// debounce, so the burst runs under a debounce it cannot outlast, each
 	// removal must restart the first one's timer, and the test then fires it.
 	e.mu.Lock()
-	e.gcDelay = time.Hour
+	e.evidencePrunes.delay = time.Hour
 	e.mu.Unlock()
 	var burst *repoGC
 	var burstTimer *time.Timer
@@ -348,7 +348,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 		t.Fatalf("RemoveRunHistory: %v", removeErr)
 	}
 	e.mu.Lock()
-	e.gcDelay = 20 * time.Millisecond
+	e.evidencePrunes.delay = 20 * time.Millisecond
 	e.evidencePrunes.pending["ws1"].timer.Reset(0)
 	e.mu.Unlock()
 	waitUntil("the failed prune", func() bool {
@@ -356,7 +356,7 @@ func TestRunDeletionPrunesEvidenceOnceInTheBackground(t *testing.T) {
 		defer e.mu.Unlock()
 		return len(e.evidencePrunes.pending) == 0
 	})
-	time.Sleep(5 * e.gcDelay)
+	time.Sleep(5 * e.evidencePrunes.delay)
 	if n := gcRuns(); n != 1 {
 		t.Fatalf("gc runs after removing %d packets = %d, want 1", len(packets), n)
 	}

@@ -28,11 +28,6 @@ func (d *workspaceDeletion) Delete(ctx context.Context, workspace domain.Workspa
 		if err := d.store.CheckWorkspaceDeletion(ctx, workspace); err != nil {
 			return err
 		}
-		release, err := d.git.ReserveWorkspaceRepoRemoval(workspace)
-		if err != nil {
-			return err
-		}
-		defer release()
 		for _, run := range runs {
 			if err := d.runs.DeleteRun(ctx, run.ID, actor); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("workspace.delete: delete session %s: %w", run.ID, err)
