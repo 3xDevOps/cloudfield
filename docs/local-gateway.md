@@ -1484,8 +1484,10 @@ gives the survivor the absorbed member's keys: the survivor's retry with
 the same params replays the absorbed member's session, and other params
 are `-32003`. Under a key both members used, the survivor's own launch
 keeps it. A launch still between reserving its key and recording its
-session when the merge lands answers the recording error above, and the
-survivor's retry launches again.
+session when the merge lands fails: before its session exists it is
+refused because the member was merged, and after, it answers the
+recording error above, naming that session. Either way the reservation
+moves with no session, and the survivor's retry launches again.
 
 `run.pr.status` and `run.pr.feedback` default an omitted `expected` to the
 checkout's branch and head, and an omitted `target` to the pull request the
