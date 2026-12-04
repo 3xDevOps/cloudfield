@@ -118,11 +118,14 @@ limits what a flaw in them reaches:
   without its id keeps the id its `launch.json` names from other VMs. A
   launch fails when the record's id is outside the range or another VM's
   record holds it too, naming the id, or when another VM's record cannot
-  be read, naming that VM. A VM launched by a server still running after
-  its binary was replaced fails until that server restarts. Its `/proc`
-  lists only the processes it may trace (`ProtectProc=invisible`). Not
-  being root, it cannot grow a disk image into the blocks ext4 reserves
-  for root.
+  be read, naming that VM. A VM launched or woken by a server still
+  running after its binary was replaced fails until that server restarts.
+  A session whose launch failed then stays failed; launch a new one with
+  `cloudfield session` after the restart. A sleeping session whose wake
+  failed then stays asleep; `cloudfield resume <session-id>` wakes it after
+  the restart. A VM's `/proc` lists only the processes it may trace
+  (`ProtectProc=invisible`). Not being root, it cannot grow a disk image
+  into the blocks ext4 reserves for root.
 - After an update to this release, a VM session runs as its unit id from
   its next boot or wake; a session already running keeps the unit it was
   started with, as root, until then; on systemd before 257 such units are
