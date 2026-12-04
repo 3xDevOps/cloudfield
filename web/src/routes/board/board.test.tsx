@@ -857,7 +857,7 @@ describe('lanes view', () => {
     const dialog = await screen.findByRole('dialog', { name: /^waiting on you/ })
     expect(within(dialog).getByRole('button', { name: 'Reply' })).toBeDefined()
     expect(within(dialog).getByText('Claude Code · Needs you', { exact: true })).toBeDefined()
-    expect(within(dialog).getByText(/^Started .+ · running \S+$/)).toBeDefined()
+    expect(within(dialog).getByText(/^Created .+ · \S+ old$/)).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: stopped.id } })
   })
