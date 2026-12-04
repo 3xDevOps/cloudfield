@@ -304,7 +304,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		NestedDocker:     true,
 		Sudo:             plan.Sudo,
 	}
-	spec.Fingerprint = terminalFingerprint(spec, s.cfg.StandardImage)
+	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
 	createdUser := plan.User
@@ -334,11 +334,6 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 // container, and only the standard image can differ for a given container
 // otherwise. Env values are hashed, never stored.
 func terminalFingerprint(spec runtime.Spec, standardImage string) string {
-	// A release publishes cloudfield-* and aether-* at one digest, and a
-	// server may pick either name at each start.
-	if legacy := runtime.LegacyImageName(standardImage); legacy != "" {
-		standardImage = legacy
-	}
 	spec.Image, spec.Name, spec.CreationKey, spec.Fingerprint = standardImage, "", "", ""
 	data, err := json.Marshal(spec)
 	if err != nil {

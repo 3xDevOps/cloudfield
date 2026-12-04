@@ -1,9 +1,10 @@
 package runtime
 
 import (
-	"maps"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,15 +12,28 @@ import (
 	"github.com/moby/moby/client"
 )
 
+const (
+	cloudfieldStandard = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0"
+	aetherStandard     = "ghcr.io/3xdevops/aether-standard:v1.4.0"
+	releaseDigest      = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	otherDigest        = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+)
+
+var releaseAliases = []ImageAlias{{Name: cloudfieldStandard, Legacy: aetherStandard, Digest: releaseDigest}}
+
+type registryImage struct{ id, digest string }
+
 // imageDaemon is a Docker API with a local tag table and a registry that
-// answers pulls only while online.
+// answers pulls only while online. A pull records the registry digest in the
+// image's RepoDigests, as Docker does.
 type imageDaemon struct {
-	t        *testing.T
-	mu       sync.Mutex
-	online   bool
-	registry map[string]string
-	local    map[string]string
-	pulls    []string
+	t           *testing.T
+	mu          sync.Mutex
+	online      bool
+	registry    map[string]registryImage
+	local       map[string]string
+	repoDigests map[string][]string
+	pulls       []string
 }
 
 func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,16 +49,18 @@ func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"Id":"` + id + `","Config":{"User":"1000:1000"}}`))
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": id, "RepoDigests": f.repoDigests[id], "Config": map[string]string{"User": "1000:1000"}})
 	case r.Method == http.MethodPost && path == "/images/create":
-		ref := r.URL.Query().Get("fromImage") + ":" + r.URL.Query().Get("tag")
+		repo := r.URL.Query().Get("fromImage")
+		ref := repo + ":" + r.URL.Query().Get("tag")
 		f.pulls = append(f.pulls, ref)
-		id, ok := f.registry[ref]
+		image, ok := f.registry[ref]
 		if !f.online || !ok {
 			http.Error(w, `{"message":"registry unreachable"}`, http.StatusInternalServerError)
 			return
 		}
-		f.local[ref] = id
+		f.local[ref] = image.id
+		f.repoDigests[image.id] = append(f.repoDigests[image.id], repo+"@"+image.digest)
 		_, _ = w.Write([]byte("{}\n"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/tag"):
 		id, ok := f.local[strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/tag")]
@@ -60,10 +76,11 @@ func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func newImageDaemon(t *testing.T, local map[string]string) (*Docker, *imageDaemon) {
-	f := &imageDaemon{t: t, online: true, local: local, registry: map[string]string{
-		"ghcr.io/3xdevops/cloudfield-standard:v1.4.0": "sha256:standard",
-		"ghcr.io/3xdevops/aether-standard:v1.4.0":     "sha256:standard",
+// newImageDaemon returns the daemon and a client of it for each alias list.
+func newImageDaemon(t *testing.T, aliases ...[]ImageAlias) ([]*Docker, *imageDaemon) {
+	f := &imageDaemon{t: t, online: true, local: map[string]string{}, repoDigests: map[string][]string{}, registry: map[string]registryImage{
+		cloudfieldStandard: {"sha256:standard", releaseDigest},
+		aetherStandard:     {"sha256:standard", releaseDigest},
 	}}
 	api := httptest.NewServer(f)
 	t.Cleanup(api.Close)
@@ -72,82 +89,106 @@ func newImageDaemon(t *testing.T, local map[string]string) (*Docker, *imageDaemo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cli.Close() })
-	return &Docker{cli: cli}, f
+	clients := make([]*Docker, len(aliases))
+	for i, a := range aliases {
+		clients[i] = &Docker{cli: cli, aliases: a}
+	}
+	return clients, f
 }
 
-// A server that pulled cloudfield-standard online and then restarts without
-// its release manifest asks for aether-standard, which must be on the host.
+func (f *imageDaemon) setOnline(online bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.online = online
+}
+
+// A server that pulled cloudfield-standard and then starts without its release
+// manifest, offline, asks for aether-standard, which must be on the host;
+// the next start with the manifest finds cloudfield-standard again.
 func TestImageUserKeepsTheLegacyNameForAnOfflineRestart(t *testing.T) {
 	t.Parallel()
-	d, f := newImageDaemon(t, map[string]string{})
-	const cloudfield, legacy = "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", "ghcr.io/3xdevops/aether-standard:v1.4.0"
+	d, f := newImageDaemon(t, releaseAliases, nil)
+	withManifest, without := d[0], d[1]
 	for _, step := range []struct {
 		online bool
+		d      *Docker
 		ref    string
-	}{{true, cloudfield}, {false, legacy}, {true, cloudfield}, {false, legacy}} {
-		f.mu.Lock()
-		f.online = step.online
-		f.mu.Unlock()
-		user, err := d.ImageUser(t.Context(), step.ref)
+	}{{true, withManifest, cloudfieldStandard}, {false, without, aetherStandard}, {true, withManifest, cloudfieldStandard}, {false, without, aetherStandard}} {
+		f.setOnline(step.online)
+		user, err := step.d.ImageUser(t.Context(), step.ref)
 		if err != nil || user != "1000:1000" {
 			t.Fatalf("ImageUser(%s) online=%v = %q, %v", step.ref, step.online, user, err)
 		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.pulls) != 1 || f.pulls[0] != cloudfield {
-		t.Fatalf("pulls = %v, want one pull of %s", f.pulls, cloudfield)
-	}
-	if f.local[legacy] != "sha256:standard" {
-		t.Fatalf("local tags = %v, want %s on the pulled image", f.local, legacy)
+	if !slices.Equal(f.pulls, []string{cloudfieldStandard}) || f.local[aetherStandard] != "sha256:standard" {
+		t.Fatalf("pulls = %v, local tags = %v; want one pull of %s and %s on it", f.pulls, f.local, cloudfieldStandard, aetherStandard)
 	}
 }
 
-func TestImageUserTagsTheLegacyNameOfAFoundImageOnly(t *testing.T) {
+// A host that holds the release under its aether-* name at the approved digest
+// needs no registry for the cloudfield-* name.
+func TestImageUserTakesTheNewNameFromTheLegacyImageAtTheDigest(t *testing.T) {
 	t.Parallel()
-	d, f := newImageDaemon(t, map[string]string{
-		"ghcr.io/3xdevops/cloudfield-browser:v1.4.0":  "sha256:browser",
-		"ghcr.io/3xdevops/cloudfield-standard:v1.4.0": "sha256:standard",
-		"ghcr.io/3xdevops/aether-standard:v1.4.0":     "sha256:pinned",
-		"ghcr.io/3xdevops/aether-browser:v1.3.0":      "sha256:old",
-	})
-	f.mu.Lock()
-	f.online = false
-	f.mu.Unlock()
-	for _, ref := range []string{"ghcr.io/3xdevops/cloudfield-browser:v1.4.0", "ghcr.io/3xdevops/cloudfield-standard:v1.4.0", "ghcr.io/3xdevops/aether-browser:v1.3.0"} {
-		if _, err := d.ImageUser(t.Context(), ref); err != nil {
-			t.Fatalf("ImageUser(%s): %v", ref, err)
-		}
+	d, f := newImageDaemon(t, releaseAliases)
+	if _, err := d[0].ImageUser(t.Context(), aetherStandard); err != nil {
+		t.Fatal(err)
 	}
-	want := map[string]string{
-		"ghcr.io/3xdevops/cloudfield-browser:v1.4.0":  "sha256:browser",
-		"ghcr.io/3xdevops/aether-browser:v1.4.0":      "sha256:browser",
-		"ghcr.io/3xdevops/cloudfield-standard:v1.4.0": "sha256:standard",
-		"ghcr.io/3xdevops/aether-standard:v1.4.0":     "sha256:pinned",
-		"ghcr.io/3xdevops/aether-browser:v1.3.0":      "sha256:old",
+	f.setOnline(false)
+	f.mu.Lock()
+	f.pulls = nil
+	f.mu.Unlock()
+	if _, err := d[0].ImageUser(t.Context(), cloudfieldStandard); err != nil {
+		t.Fatalf("ImageUser(%s) offline: %v", cloudfieldStandard, err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !maps.Equal(f.local, want) || len(f.pulls) != 0 {
-		t.Fatalf("local tags = %v, pulls = %v; want %v and no pull", f.local, f.pulls, want)
+	if len(f.pulls) != 0 || f.local[cloudfieldStandard] != "sha256:standard" {
+		t.Fatalf("pulls = %v, local tags = %v; want no pull and %s tagged", f.pulls, f.local, cloudfieldStandard)
 	}
 }
 
-func TestLegacyImageName(t *testing.T) {
+// A local aether-* image at another digest is not the release's: the new name
+// is pulled and the old one keeps its image.
+func TestImageUserPullsWhenTheLegacyImageHasAnotherDigest(t *testing.T) {
 	t.Parallel()
-	for ref, want := range map[string]string{
-		"ghcr.io/3xdevops/cloudfield-standard:v1.4.0":                            "ghcr.io/3xdevops/aether-standard:v1.4.0",
-		"ghcr.io/3xdevops/cloudfield-browser:v1.4.0":                             "ghcr.io/3xdevops/aether-browser:v1.4.0",
-		"registry:5000/x/cloudfield-standard:v2":                                 "registry:5000/x/aether-standard:v2",
-		"ghcr.io/3xdevops/aether-standard:v1.4.0":                                "",
-		"ghcr.io/3xdevops/cloudfield-edge:v1.4.0":                                "",
-		"ghcr.io/3xdevops/cloudfield-standard@sha256:" + strings.Repeat("a", 64): "",
-		"ghcr.io/3xdevops/cloudfield-standard":                                   "",
-		"cloudfield-standard:v1.4.0":                                             "",
-		"sha256:" + strings.Repeat("b", 64):                                      "",
-	} {
-		if got := LegacyImageName(ref); got != want {
-			t.Errorf("LegacyImageName(%q) = %q, want %q", ref, got, want)
+	d, f := newImageDaemon(t, releaseAliases)
+	f.mu.Lock()
+	f.local[aetherStandard] = "sha256:other"
+	f.repoDigests["sha256:other"] = []string{"ghcr.io/3xdevops/aether-standard@" + otherDigest}
+	f.mu.Unlock()
+	if _, err := d[0].ImageUser(t.Context(), cloudfieldStandard); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.pulls, []string{cloudfieldStandard}) || f.local[aetherStandard] != "sha256:other" || f.local[cloudfieldStandard] != "sha256:standard" {
+		t.Fatalf("pulls = %v, local tags = %v; want a pull of %s and %s left alone", f.pulls, f.local, cloudfieldStandard, aetherStandard)
+	}
+}
+
+// Only the approved release names are aliased: a pinned image whose name
+// merely looks like one plants no aether-* tag.
+func TestImageUserAliasesNoPinnedImage(t *testing.T) {
+	t.Parallel()
+	d, f := newImageDaemon(t, releaseAliases)
+	pins := []string{"registry.example/x/cloudfield-standard:prod", "registry.example/x/cloudfield-browser:prod", "ghcr.io/3xdevops/cloudfield-standard:v1.3.0"}
+	f.mu.Lock()
+	for _, pin := range pins {
+		f.registry[pin] = registryImage{"sha256:pinned", releaseDigest}
+	}
+	f.mu.Unlock()
+	for _, pin := range pins {
+		if _, err := d[0].ImageUser(t.Context(), pin); err != nil {
+			t.Fatalf("ImageUser(%s): %v", pin, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for tag := range f.local {
+		if strings.Contains(tag, "/aether-") {
+			t.Fatalf("local tags = %v; a pinned image planted %s", f.local, tag)
 		}
 	}
 }

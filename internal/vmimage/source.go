@@ -19,21 +19,26 @@ import (
 )
 
 // resolve finds ref in its registry, anonymously as Docker pulls it, or for
-// an aether/ reference in Docker. cleanup removes the spooled docker save.
-func (s *Store) resolve(ctx context.Context, ref string) (v1.Image, func(), error) {
+// an aether/ reference in Docker. digest is the one the registry serves for
+// ref, "" for an image from Docker. cleanup removes the spooled docker save.
+func (s *Store) resolve(ctx context.Context, ref string) (img v1.Image, digest string, cleanup func(), err error) {
 	if runtime.LocalOnlyImage(ref) {
-		return s.fromDocker(ctx, ref)
+		img, cleanup, err = s.fromDocker(ctx, ref)
+		return img, "", cleanup, err
 	}
 	parsed, err := name.ParseReference(ref)
 	if err != nil {
-		return nil, nil, fmt.Errorf("vmimage: image reference %s: %w", ref, err)
+		return nil, "", nil, fmt.Errorf("vmimage: image reference %s: %w", ref, err)
 	}
-	img, err := remote.Image(parsed, remote.WithContext(ctx),
+	desc, err := remote.Get(parsed, remote.WithContext(ctx),
 		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: goruntime.GOARCH}))
-	if err != nil {
-		return nil, nil, fmt.Errorf("vmimage: pull %s: %w", ref, err)
+	if err == nil {
+		img, err = desc.Image()
 	}
-	return img, func() {}, nil
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("vmimage: pull %s: %w", ref, err)
+	}
+	return img, desc.Digest.String(), func() {}, nil
 }
 
 func (s *Store) fromDocker(ctx context.Context, ref string) (v1.Image, func(), error) {

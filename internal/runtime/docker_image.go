@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -25,34 +24,50 @@ func LocalOnlyImage(ref string) bool {
 	return strings.HasPrefix(ref, localImageRepo)
 }
 
-// LegacyImageName is the aether-* name of a cloudfield-standard or
-// cloudfield-browser tag, which a release publishes at the same digest, or ""
-// for any other reference.
-func LegacyImageName(ref string) string {
-	i := strings.LastIndex(ref, ":")
-	if i < 0 || strings.ContainsAny(ref[i:], "/@") || strings.Contains(ref, "@") {
-		return ""
+// ImageAlias is a session image this server's signed release manifest
+// publishes under two names at one registry digest: Name, which the server
+// runs, and Legacy, the aether-* name an older start or release runs.
+type ImageAlias struct{ Name, Legacy, Digest string }
+
+// ImageAliasOf returns the alias in aliases whose Name is ref.
+func ImageAliasOf(aliases []ImageAlias, ref string) (ImageAlias, bool) {
+	i := slices.IndexFunc(aliases, func(a ImageAlias) bool { return a.Name == ref })
+	if i < 0 {
+		return ImageAlias{}, false
 	}
-	dir, base := path.Split(ref[:i])
-	kind, ok := strings.CutPrefix(base, "cloudfield-")
-	if dir == "" || !ok || kind != "standard" && kind != "browser" {
-		return ""
-	}
-	return dir + "aether-" + kind + ref[i:]
+	return aliases[i], true
 }
 
-// keepLegacyName tags a local cloudfield-* session image under its aether-*
-// name when that name is missing, so a later start that cannot read the
-// release manifest, and so asks for aether-*, finds it without a pull.
+// keepLegacyName tags the local image of an approved alias's Name as its
+// Legacy name when that is missing, so a later start that cannot read the
+// release manifest, and so asks for Legacy, finds it without a pull.
 func (d *Docker) keepLegacyName(ctx context.Context, ref string) error {
-	legacy := LegacyImageName(ref)
-	if legacy == "" {
+	a, ok := ImageAliasOf(d.aliases, ref)
+	if !ok {
 		return nil
 	}
-	if exists, err := d.ImageExists(ctx, legacy); exists || err != nil {
+	if exists, err := d.ImageExists(ctx, a.Legacy); exists || err != nil {
 		return err
 	}
-	return d.TagImage(ctx, ref, legacy)
+	_, err := d.tagAtDigest(ctx, a.Name, a.Legacy, a.Digest)
+	return err
+}
+
+// tagAtDigest tags source as target when source was pulled at digest. The
+// manifest lists the digest a registry serves for the tag, which Docker
+// records in RepoDigests on a pull; the image ID is another digest.
+func (d *Docker) tagAtDigest(ctx context.Context, source, target, digest string) (bool, error) {
+	info, err := d.cli.ImageInspect(ctx, source)
+	if cerrdefs.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("runtime: inspect image %s: %w", source, err)
+	}
+	if !slices.ContainsFunc(info.RepoDigests, func(r string) bool { return strings.HasSuffix(r, "@"+digest) }) {
+		return false, nil
+	}
+	return true, d.TagImage(ctx, source, target)
 }
 
 // ImageExists reports whether the daemon holds ref locally, without pulling.

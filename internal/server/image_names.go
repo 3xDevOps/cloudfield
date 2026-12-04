@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -29,7 +30,27 @@ func UseReleaseImageNames(ctx context.Context, baseURL string) error {
 	}
 	DefaultStandardImage = cloudfieldStandardImageRepo + ":" + tag
 	DefaultBrowserImage = defaultBrowserImage(version.Version, cloudfieldBrowserImageRepo)
+	releaseImageAliases = []runtime.ImageAlias{
+		{Name: DefaultStandardImage, Legacy: standardImageRepo + ":" + tag, Digest: m.Images["cloudfield-standard"]},
+		{Name: DefaultBrowserImage, Legacy: browserImageRepo + ":" + tag, Digest: m.Images["cloudfield-browser"]},
+	}
 	return nil
+}
+
+// releaseImageAliases are the two names of this release's session images
+// that UseReleaseImageNames found in its signed manifest; none otherwise.
+var releaseImageAliases []runtime.ImageAlias
+
+// imageAliases are the release aliases of the images cfg runs; a pinned
+// image has none.
+func imageAliases(cfg Config) []runtime.ImageAlias {
+	var aliases []runtime.ImageAlias
+	for _, a := range releaseImageAliases {
+		if a.Name == cfg.StandardImage || a.Name == cfg.BrowserImage {
+			aliases = append(aliases, a)
+		}
+	}
+	return aliases
 }
 
 func publishesCloudfieldImages(m selfupdate.Manifest) bool {

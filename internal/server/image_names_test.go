@@ -1,9 +1,11 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -37,6 +39,16 @@ func TestUseReleaseImageNamesFollowsTheSignedManifest(t *testing.T) {
 			}
 			if DefaultStandardImage != wantStandard || DefaultBrowserImage != wantBrowser {
 				t.Fatalf("images = %s, %s; want %s, %s", DefaultStandardImage, DefaultBrowserImage, wantStandard, wantBrowser)
+			}
+			var wantAliases []runtime.ImageAlias
+			if name == "both names" {
+				wantAliases = []runtime.ImageAlias{
+					{Name: wantStandard, Legacy: standardImageRepo + ":v1.4.0", Digest: digestOf("5")},
+					{Name: wantBrowser, Legacy: browserImageRepo + ":v1.4.0", Digest: digestOf("b")},
+				}
+			}
+			if !slices.Equal(releaseImageAliases, wantAliases) {
+				t.Fatalf("aliases = %v, want %v", releaseImageAliases, wantAliases)
 			}
 		})
 	}
@@ -75,7 +87,28 @@ func TestUseReleaseImageNamesLeavesADevelopmentBuildAlone(t *testing.T) {
 	}
 }
 
+// A pinned image has no alias, even one named like a release image.
+func TestImageAliasesLeavePinnedImagesAlone(t *testing.T) {
+	defer restoreImageDefaults()()
+	standard := runtime.ImageAlias{Name: cloudfieldStandardImageRepo + ":v1.4.0", Legacy: standardImageRepo + ":v1.4.0", Digest: digestOf("5")}
+	browser := runtime.ImageAlias{Name: cloudfieldBrowserImageRepo + ":v1.4.0", Legacy: browserImageRepo + ":v1.4.0", Digest: digestOf("b")}
+	releaseImageAliases = []runtime.ImageAlias{standard, browser}
+	for _, c := range []struct {
+		standard, browser string
+		want              []runtime.ImageAlias
+	}{
+		{standard.Name, browser.Name, []runtime.ImageAlias{standard, browser}},
+		{"registry.example/x/cloudfield-standard:prod", browser.Name, []runtime.ImageAlias{browser}},
+		{standard.Name, "registry.example/x/cloudfield-browser:prod", []runtime.ImageAlias{standard}},
+		{cloudfieldStandardImageRepo + ":v1.3.0", cloudfieldBrowserImageRepo + ":v1.3.0", nil},
+	} {
+		if got := imageAliases(Config{StandardImage: c.standard, BrowserImage: c.browser}); !slices.Equal(got, c.want) {
+			t.Errorf("imageAliases(%s, %s) = %v, want %v", c.standard, c.browser, got, c.want)
+		}
+	}
+}
+
 func restoreImageDefaults() func() {
-	v, s, b := version.Version, DefaultStandardImage, DefaultBrowserImage
-	return func() { version.Version, DefaultStandardImage, DefaultBrowserImage = v, s, b }
+	v, s, b, a := version.Version, DefaultStandardImage, DefaultBrowserImage, releaseImageAliases
+	return func() { version.Version, DefaultStandardImage, DefaultBrowserImage, releaseImageAliases = v, s, b, a }
 }

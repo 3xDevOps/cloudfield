@@ -83,6 +83,8 @@ type Docker struct {
 	cgroupKnown      bool
 	cgroupParentName string
 
+	aliases []ImageAlias
+
 	cpuLimits sync.Map // container ID to float64 CPU limit in cores
 	settingUp sync.Map // IDs of containers whose setup script runs
 }
@@ -115,6 +117,13 @@ func WithNetworkMode(mode string) DockerOption {
 // default.
 func WithContainerRuntime(name string) DockerOption {
 	return func(d *Docker) { d.containerRuntime = name }
+}
+
+// WithImageAliases has the runtime keep each alias's Legacy name beside its
+// Name, and take a missing Name from a local Legacy image at the alias's
+// digest instead of pulling it.
+func WithImageAliases(aliases []ImageAlias) DockerOption {
+	return func(d *Docker) { d.aliases = slices.Clone(aliases) }
 }
 
 // NewDocker connects lazily: daemon reachability surfaces on first use.
@@ -190,6 +199,11 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 func (d *Docker) pull(ctx context.Context, ref string) error {
 	if LocalOnlyImage(ref) {
 		return fmt.Errorf("runtime: image %s is built locally and is missing from the daemon", ref)
+	}
+	if a, ok := ImageAliasOf(d.aliases, ref); ok {
+		if tagged, err := d.tagAtDigest(ctx, a.Legacy, ref, a.Digest); tagged || err != nil {
+			return err
+		}
 	}
 	rc, err := d.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {

@@ -973,7 +973,7 @@ func TestSweepCoversBothNamesOfTheSessionImages(t *testing.T) {
 	current := host + "cloudfield-standard:v2"
 	twin, unused, kept, busy := host+"aether-standard:v2", host+"aether-standard:v0", host+"aether-standard:v1", host+"aether-standard:v0.5"
 	oldBrowser, newBrowser := host+"aether-browser:v1.0.0", host+"cloudfield-browser:v1.0.1"
-	unusedNew := host + "cloudfield-standard:v1"
+	unusedNew := host + "cloudfield-standard:v0"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
 	e.sched.cfg.BrowserImage, e.sched.cfg.DefaultBrowserImage = newBrowser, newBrowser
 	e.rt.images = map[string]string{current: "image", twin: "image", unused: "image", kept: "image", busy: "image", oldBrowser: "image", newBrowser: "image", unusedNew: "image"}
@@ -1000,6 +1000,7 @@ func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
 	host := "registry.example/"
 	current, previous := host+"cloudfield-standard:v2", host+"aether-standard:v1"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "aether-standard:v2"}}
 	e.rt.images = map[string]string{current: "image", previous: "image"}
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: previous}); err != nil {
 		t.Fatal(err)
@@ -1024,14 +1025,53 @@ func TestSweepRemovesTheLegacyTagKeptBesideAPreviousVersion(t *testing.T) {
 	host := "registry.example/"
 	previous, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = previous, previous
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: previous, Legacy: host + "aether-standard:v1"}}
 	e.rt.images = map[string]string{previous: "old", host + "aether-standard:v1": "old"}
 	e.sched.sweepCaches(t.Context(), false)
 	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.sched.cfg.ImageAliases = []runtime.ImageAlias{{Name: current, Legacy: host + "aether-standard:v2"}}
 	e.rt.images[current], e.rt.images[host+"aether-standard:v2"] = "new", "new"
 	e.sched.sweepCaches(t.Context(), false)
 	for _, image := range []string{previous, host + "aether-standard:v1"} {
 		if e.rt.hasImage(image) {
 			t.Errorf("sweep kept %s after the update", image)
 		}
+	}
+}
+
+// The two names of a previous release are one image: the sweep keeps both
+// while either is used, even by a container Docker would let it untag one
+// name under, and removes both once nothing uses them.
+func TestSweepKeepsOrRemovesBothNamesTogether(t *testing.T) {
+	host := "registry.example/"
+	legacy, cloudfield, current := host+"aether-standard:v1", host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
+	for _, c := range []struct {
+		name string
+		use  func(*testing.T, *testEnv)
+		kept bool
+	}{
+		{"a terminal row uses the new name", func(t *testing.T, e *testEnv) {
+			if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: cloudfield}); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"a container uses the new name", func(_ *testing.T, e *testEnv) { e.rt.holdImage(cloudfield, true) }, true},
+		{"nothing uses either", func(*testing.T, *testEnv) {}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTestEnv(t, nil)
+			e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+			e.rt.images = map[string]string{legacy: "old", cloudfield: "old", current: "new"}
+			e.rt.imageLabels = map[string]map[string]string{}
+			writeImageRecord(t, e, legacy, cloudfield)
+			c.use(t, e)
+			e.sched.sweepCaches(t.Context(), false)
+			if e.rt.hasImage(legacy) != c.kept || e.rt.hasImage(cloudfield) != c.kept {
+				t.Fatalf("%s present = %v, %s present = %v; want both %v", legacy, e.rt.hasImage(legacy), cloudfield, e.rt.hasImage(cloudfield), c.kept)
+			}
+			if recorded := strings.Contains(readImageRecord(t, e), legacy); recorded != c.kept {
+				t.Fatalf("record = %q; want %s recorded = %v", readImageRecord(t, e), legacy, c.kept)
+			}
+		})
 	}
 }
