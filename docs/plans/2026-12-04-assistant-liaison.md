@@ -60,7 +60,8 @@ planning (release 5) is not part of finished.
 | R4 Conditional authority and fleet | Merge when the review gate and checks pass, bound to the exact head; fleet health; model routing and cost budgets; recommendations; the management-load figures | Fleet view, routing rules and budgets | Grant without conditional capabilities | ~5,700 lines, 5 PRs |
 | R5 Autonomous planning | Later; not part of finished | | | |
 
-Nightlies ship every merge, so each release's new behaviour ships default off.
+Any merge can reach people in the next nightly, so each release's new
+behaviour ships default off.
 R1's workspace setting `questions` is off by default. R2's **Use the
 Assistant**, the events queue and health pushes are off by default. The last
 pull request of each release switches them on, after that release's proof on
@@ -207,7 +208,8 @@ Rules, enforced in the store:
   defaulted at 01:05; the session was told its default stands`. A person may
   still answer a defaulted question while the run is live: state
   `answered_late`, and the mail says `<member> answered after your default:
-  <answer>`. A person may overrule a delegate's answer while the run is live:
+  <answer>`. A person may overrule a delegate's answer, or an answer a standing
+  instruction gave with no delegate, while the run is live:
   `answered` or `answered_by_standing` becomes `overruled` (only from those
   two states, only by a person), and the mail says `<member> overrules the answer of <time>: <answer>`.
 - A question with no default (every `needs-input` report) has no deadline.
@@ -335,7 +337,8 @@ Who may answer follows the run's owner and control (`admitRecipient` in
 that column decides whose Needs you lists the question. Every transfer of a
 run moves it to the new owner: #1866 does it for a handoff
 (`store.TransferRunWithHandoff`), PR 1.2 for `store.TransferRun`. PR 1.2's
-proof on a private instance shows a second member: the owner answers; a
+proof on a private instance shows a second member, with nobody holding
+control: the owner answers; a
 teammate who is neither owner nor controller is refused or sees no answer
 buttons; after a handoff the question is in the new owner's Needs you and not
 the old owner's, the new owner answers and the old owner is refused.
@@ -802,7 +805,7 @@ you).
 | Surface | Dashboard | Phone | Connector |
 | --- | --- | --- | --- |
 | Needs you (questions, picks, defaults) | R1 | R1 | `aether_needs_attention`, `aether_answer` |
-| Handled for you, Overrule | R2 | R2 | delegate answers listed by the R3 objectives tool (D12); Overrule is `aether_answer` on a question a delegate answered, which moves it from `answered` or `answered_by_standing` to `overruled` with the same scope as answering; with the Assistant off there is nothing to list |
+| Handled for you, Overrule | R2 | R2 | delegate answers listed by the R3 objectives tool (D12); Overrule is `aether_answer` on a question a delegate or a standing instruction answered, which moves it from `answered` or `answered_by_standing` to `overruled` with the same scope as answering; with the Assistant off there is nothing to list |
 | Authority, Pause | R2 | R2 | grant read and Pause in R3 (D12) |
 | Activity history | R2 | R2 | not offered: `audit.list` is refused to connectors by design (`internal/sshd/connector_scope.go`) |
 | Objectives | R3 | R3 | one objectives tool in R3 (D12) |
