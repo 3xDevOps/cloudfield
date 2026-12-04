@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -309,6 +310,13 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 		return r.vms.exec(ctx, key, argv, workDir)
 	}
 	return r.Docker.Exec(ctx, id, argv, workDir)
+}
+
+func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if key, ok := vmKey(id); ok {
+		return r.vms.signal(ctx, key, sig)
+	}
+	return r.Docker.Signal(ctx, id, sig)
 }
 
 func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
