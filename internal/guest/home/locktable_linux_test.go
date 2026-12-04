@@ -458,21 +458,21 @@ func TestFlockAnswersFollowTheConversionRules(t *testing.T) {
 	}
 }
 
-// A call sent to a run that ended and given up, whose program was told it
-// ran, leaves what the table holds to take in the new run: the program gave
-// it up, and the new run holds nothing to unlock.
-func TestGivenUpAcrossARunLeavesWhatTheProgramGaveUp(t *testing.T) {
+// A call that will get no answer, whose program was told it ran, leaves what
+// the table holds and reports a loss: an unlock, a LockRelease, a Release, a
+// flock unlock. The caller ends such calls before a new run.
+func TestCallWithoutAnAnswerLeavesWhatTheProgramGaveUp(t *testing.T) {
 	id := lockID{node: 7, owner: 1}
 	for _, c := range []struct {
 		name  string
-		end   func(tab *lockTable, c *lockCall)
+		end   func(tab *lockTable, c *lockCall) bool
 		held  []lockRange
 		flock bool
 	}{
-		{"an unlock of 0 to 4", func(tab *lockTable, c *lockCall) { tab.lostUnlock(c, 0, 4) }, []lockRange{{5, 9, unix.F_WRLCK}}, true},
-		{"a LockRelease", func(tab *lockTable, c *lockCall) { tab.lostUnlock(c, 0, offsetMax) }, nil, true},
-		{"a Release", func(tab *lockTable, c *lockCall) { tab.lostRelease(c) }, nil, false},
-		{"a flock unlock", func(tab *lockTable, c *lockCall) { tab.lostFlockUnlock(c) }, []lockRange{{0, 9, unix.F_WRLCK}}, false},
+		{"an unlock of 0 to 4", func(tab *lockTable, c *lockCall) bool { return tab.lostUnlock(c, 0, 4) }, []lockRange{{5, 9, unix.F_WRLCK}}, true},
+		{"a LockRelease", func(tab *lockTable, c *lockCall) bool { return tab.lostUnlock(c, 0, offsetMax) }, nil, true},
+		{"a Release", func(tab *lockTable, c *lockCall) bool { return tab.lostRelease(c) }, nil, false},
+		{"a flock unlock", func(tab *lockTable, c *lockCall) bool { return tab.lostFlockUnlock(c) }, []lockRange{{0, 9, unix.F_WRLCK}}, false},
 	} {
 		tab := lockTableFor(t)
 		tab.opened(1)
@@ -487,15 +487,39 @@ func TestGivenUpAcrossARunLeavesWhatTheProgramGaveUp(t *testing.T) {
 		default:
 			call = tab.begin(id)
 		}
+		if !c.end(tab, call) {
+			t.Errorf("%s without an answer was no loss", c.name)
+		}
 		tab.newRun("run-b")
-		c.end(tab, call)
 		if got := heldOf(tab, id); !slices.Equal(got, c.held) {
-			t.Errorf("%s given up: held %v, want %v", c.name, got, c.held)
+			t.Errorf("%s without an answer: held %v, want %v", c.name, got, c.held)
 		}
 		f := tab.files[1]
 		if flock := f != nil && len(f.flock.now().ranges) > 0; flock != c.flock {
-			t.Errorf("%s given up: flock held %v, want %v", c.name, flock, c.flock)
+			t.Errorf("%s without an answer: flock held %v, want %v", c.name, flock, c.flock)
 		}
+	}
+}
+
+// An unlock without an answer is placed just after its mark, before a take
+// answered later: the program that was told the take ran still holds it.
+func TestUnlockWithoutAnAnswerComesBeforeALaterTake(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	tab.opened(1)
+	take(tab, id, 1, 1, 0, 9, unix.F_RDLCK)
+	tab.flocked(tab.beginFlock(1), answer(2, 1), false, unix.F_RDLCK)
+	unlock, flockUnlock := tab.begin(id), tab.beginFlock(1)
+	take(tab, id, 1, 3, 0, 9, unix.F_WRLCK)
+	tab.flocked(tab.beginFlock(1), answer(4, 1), false, unix.F_WRLCK)
+	tab.lostUnlock(unlock, 0, 9)
+	tab.lostFlockUnlock(flockUnlock)
+	tab.newRun("run-b")
+	if got, want := heldOf(tab, id), []lockRange{{0, 9, unix.F_WRLCK}}; !slices.Equal(got, want) {
+		t.Errorf("held %v, want %v", got, want)
+	}
+	if r := tab.files[1].flock.now().ranges; len(r) != 1 || r[0].typ != unix.F_WRLCK {
+		t.Errorf("flock %v, want the exclusive flock answered after the unlock was sent", r)
 	}
 }
 
