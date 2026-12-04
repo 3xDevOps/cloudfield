@@ -1016,8 +1016,9 @@ frozen, paused, sleeping or stopped VM, in its first 30 seconds of readings, or 
 session in a Docker container. The waiting line cannot tell other work from
 the VM's own threads queueing for fewer free CPUs than they number: two busy
 threads in one cgroup on a one-CPU host read as 100% waited. A session's VM
-that is starting or waking is ahead of the others for CPU until its agent is
-there ([environments.md](environments.md#sessions-in-virtual-machines)), so
+that is starting or waking is ahead of the others for CPU until its agent
+has opened or its terminal has printed
+([environments.md](environments.md#sessions-in-virtual-machines)), so
 the others wait for it.
 
 `run.held` also says when the [memory brake](#recover-from-memory-pressure)

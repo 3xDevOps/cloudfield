@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
@@ -240,10 +241,44 @@ func counterDelta(from, to uint64) uint64 {
 	return to - from
 }
 
+// startOutputWait is how long a launch watches a terminal for its first
+// output; the runtime ends the start priority of a slower one by itself.
+const (
+	startOutputPoll = 50 * time.Millisecond
+	startOutputWait = time.Minute
+)
+
 // endStartPriority is called once cid's session has its agent, after a
-// launch or a wake.
+// launch, a wake or a relaunch.
 func (s *Scheduler) endStartPriority(cid runtime.ID) {
 	if vms, ok := s.cfg.Runtime.(runtime.StartPriorityRuntime); ok {
 		vms.EndStartPriority(cid)
 	}
+}
+
+// endStartPriorityAtOutput ends it once run's terminal has printed, the
+// only sign an agent that runs in the terminal gives of having started.
+func (s *Scheduler) endStartPriorityAtOutput(run domain.RunID, cid runtime.ID) {
+	if _, ok := s.cfg.Runtime.(runtime.StartPriorityRuntime); !ok {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx, cancel := context.WithTimeout(s.superCtx, startOutputWait)
+		defer cancel()
+		tick := time.NewTicker(startOutputPoll)
+		defer tick.Stop()
+		for {
+			if out, ok := s.cfg.PTY.LastOutput(ptyhost.RunSession(run)); !ok || !out.IsZero() {
+				s.endStartPriority(cid)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 }

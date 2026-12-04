@@ -493,16 +493,20 @@ What changes:
   CPUs: its unit starts with `CPUWeight=1000`, where every other VM unit
   has the default 100. While other sessions want more CPU than the server
   has, a starting VM gets ten times the share of a running one, up to its
-  own CPU limit, which is all that the start of a session asks for. Once the session's agent has
-  started, or a wake has taken it up again, the server puts the unit back
-  (`systemctl set-property --runtime <unit> CPUWeight=100`); a start that
-  has not got there after a minute is put back then, and a server that
-  starts puts back every VM an earlier server left raised. If that fails,
+  own CPU limit, which is all that the start of a session asks for. The
+  server puts the unit back
+  (`systemctl set-property --runtime <unit> CPUWeight=100`) once an
+  Enhanced session's agent has opened, once the terminal of any other
+  session has printed for the first time, or once a wake or a relaunch has
+  taken the session up again; a start that has not got there after a
+  minute is put back then, and a server that starts puts back every VM an
+  earlier server left raised. If that fails,
   the journal has `vm runtime: return a started VM to the CPU weight of the
   others; it keeps the CPUs ahead of them` with the error.
   `cat /sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/cpu.weight`
-  prints the weight in force. The weight orders VM units among themselves
-  only: `aether.slice` keeps its own weight against the rest of the server
+  prints the weight in force. The weight orders the units in `aether.slice`
+  among themselves only: the slice keeps its own weight against the rest of
+  the server
   ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
   of terminals, the assistant and the agent updater stay at 100, and so
   does the VM of a [spare session](enhanced-sessions.md#spare-sessions)

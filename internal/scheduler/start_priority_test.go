@@ -57,6 +57,22 @@ func TestALaunchAndAWakeEndTheStartPriorityOnceTheAgentIsThere(t *testing.T) {
 	}
 }
 
+func TestAStandardLaunchEndsTheStartPriorityAtItsTerminalsFirstOutput(t *testing.T) {
+	t.Parallel()
+	var vms *priorityRuntime
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		vms = &priorityRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = vms
+	})
+	_, c := e.launchFake(t, "")
+	time.Sleep(4 * startOutputPoll)
+	if got := vms.endedFor(); len(got) != 0 {
+		t.Fatalf("before the agent printed anything, the start priority was ended for %v", got)
+	}
+	c.output("ready")
+	waitFor(t, "the start priority ended", func() bool { return len(vms.endedFor()) == 1 })
+}
+
 func TestARelaunchOfASleepingSessionEndsTheStartPriority(t *testing.T) {
 	t.Parallel()
 	var vms *priorityRuntime

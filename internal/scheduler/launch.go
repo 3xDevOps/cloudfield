@@ -779,7 +779,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		_ = att.Close()
 		return nil, s.failContainer(ctx, entry, cid, "start terminal", perr)
 	}
-	s.acp.afterOpening(run.ID, func() { s.endStartPriority(cid) })
+	if driver == AgentDriver(s.acp) {
+		s.acp.afterOpening(run.ID, func() { s.endStartPriority(cid) })
+	} else {
+		s.endStartPriorityAtOutput(run.ID, cid)
+	}
 	runtime.Step(ctx, "agent")
 	return driver, nil
 }
