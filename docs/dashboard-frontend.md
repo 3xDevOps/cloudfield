@@ -8126,8 +8126,8 @@ it again, checks the file's SHA-256 in the browser and saves
 mismatch; closing the dialog first discards the download. With nothing to
 export it reads **Nothing to export yet**.
 **Import…** takes a file and shows `member.import`'s dry run item by item,
-in each group **Left out** first (warning text with its reason), then
-**New**, then **Already here**; each group shows 20 rows and **Show N more**
+each group in the file's order, a **Left out** row in warning text with
+its reason; each group shows 20 rows and **Show N more**
 the next 20, and its tally counts them all. A workspace name in the file
 that matched none, or several, of the member's workspaces in any dry run,
 as the server reports it, gets a select (20, then **Show N more**) that
