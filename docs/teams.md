@@ -149,7 +149,10 @@ member's home moves to `<data-dir>/merged/<merge id>/home` and their private
 signing key to `signing-key` beside it. Their added Claude Code logins
 ([agents.md](agents.md#several-logins)) move to the survivor after the
 survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
-check `cloudfield agent logins` afterwards. A name the survivor already uses
+check `cloudfield agent logins` afterwards. A login signed in again on a
+server that runs sessions as VMs is listed for the survivor but its files
+stay with the absorbed member, so launches on it fail until it is removed
+and added again ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)). A name the survivor already uses
 gets the first free suffix, `-2`, `-3` and so on, the name cut to fit 32
 characters. Both hold credentials, so remove the
 directory with `sudo rm -r` once nothing in it is needed. A merge is

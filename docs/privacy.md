@@ -845,7 +845,10 @@ on it, and a session on the login can learn whose it is
 ([security.md](security.md#several-logins)). `cloudfield agent logins remove
 <login>` deletes its files and its row, removing a member deletes theirs, and
 merging a member moves theirs to the survivor
-([teams.md](teams.md#link-or-merge-sign-ins)). When a member removal or a
+([teams.md](teams.md#link-or-merge-sign-ins)), except a login signed in
+again on a server that runs sessions as VMs, whose files stay with the
+absorbed member until the survivor removes it; if the survivor is removed
+instead, the next server start deletes them. When a member removal or a
 merge fails to delete or move the files, it still succeeds: the server logs a
 warning, and the next server start deletes or moves them.
 None of these signs the login out at Anthropic.
