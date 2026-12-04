@@ -1974,7 +1974,7 @@ with whatever the home then holds there; that holds in a shell too, the
 Environment terminal included, wherever the path is not mounted. `home.write`, `home.upload` over an
 existing one, `home.rename`, and `home.remove` of one, or of a folder holding
 one such as `.claude`, are refused with `-32001` and a message such as
-`.claude/.credentials.json is a login running sessions mount; Files cannot replace it without detaching them`.
+`.claude/.credentials.json is a login that sessions use; Files cannot replace it, as that would move a running session onto another login. Stop the sessions that use it, then replace it in the Environment terminal`.
 `home.read` of one returns `writable` false. `config.write` refuses
 `.claude/.config.json` with the same message after `config: `, and
 `cloudfield config push` leaves it out as an ignored file. The lock keeps credential bytes

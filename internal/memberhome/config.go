@@ -620,7 +620,7 @@ func (m *Manager) ConfigImport(ctx context.Context, member domain.MemberID, harn
 			continue
 		}
 		if m.homePinned(path.Join(rootRel, rel)) {
-			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login running sessions mount excluded"})
+			result.Excluded = append(result.Excluded, ConfigExcluded{Path: rel, Reason: "credential", Detail: "login that sessions use excluded"})
 			continue
 		}
 		if rel == ".aether-profile-ignore" || isDefaultIgnored(harnessName, rel) {

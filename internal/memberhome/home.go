@@ -93,10 +93,14 @@ func (m *Manager) homePinned(rel string) bool {
 	return slices.Contains(pinnedLoginPaths(), rel) || slices.Contains(m.definedLogins, rel)
 }
 
-// refusePinned names no shell to do it in: a shell without that mount
-// detaches it the same way, and one that pins the path gets EBUSY.
+// refusePinned sends the member to the terminal only once no session uses
+// the login: a shell without that mount detaches it the same way.
 func refusePinned(rel, verb string) error {
-	return refuse(ErrConfigDenied, "%s is a login running sessions mount; Files cannot %s it without detaching them", rel, verb)
+	return refuse(ErrConfigDenied, "%s is a login that sessions use; %s", rel, pinnedNextStep(verb))
+}
+
+func pinnedNextStep(verb string) string {
+	return fmt.Sprintf("Files cannot %[1]s it, as that would move a running session onto another login. Stop the sessions that use it, then %[1]s it in the Environment terminal", verb)
 }
 
 // homeHoldsCredentials reports whether renaming the directory rel would move
@@ -283,7 +287,7 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 			return refuseLocked(from, "rename or move")
 		}
 		if m.homeHoldsPinned(from) {
-			return refuse(ErrConfigDenied, "%s holds a login running sessions mount; Files cannot rename or move it without detaching them", from)
+			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", from, pinnedNextStep("rename or move"))
 		}
 		if homeHoldsCredentials(from) {
 			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
@@ -318,7 +322,7 @@ func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 		case m.homePinned(rel):
 			return refusePinned(rel, "delete")
 		case m.homeHoldsPinned(rel):
-			return refuse(ErrConfigDenied, "%s holds a login running sessions mount; Files cannot delete it without detaching them", rel)
+			return refuse(ErrConfigDenied, "%s holds a login that sessions use; %s", rel, pinnedNextStep("delete"))
 		}
 		parent, err := openHomeParent(home, rel)
 		if err != nil {

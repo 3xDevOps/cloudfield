@@ -194,7 +194,7 @@ func TestHomeRPCListsButNeverReadsCredentials(t *testing.T) {
 	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".netrc", To: "notes.txt"}, nil),
 		protocol.CodeDenied, ".netrc is a credential file; rename or move it in the Environment terminal")
 	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".config", To: "moved"}, nil),
-		protocol.CodeDenied, ".config holds a login running sessions mount; Files cannot rename or move it without detaching them")
+		protocol.CodeDenied, ".config holds a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
 	for _, dir := range []string{".ssh", ".config/gh"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
 			protocol.CodeDenied, dir+" holds credential files; rename or move it in the Environment terminal")
@@ -231,15 +231,15 @@ func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 
 	for _, rel := range pinned {
 		wantHomeError(t, c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: rel, Content: []byte("{}"), Overwrite: true}, nil),
-			protocol.CodeDenied, rel+" is a login running sessions mount; Files cannot replace it without detaching them")
+			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot replace it, as that would move a running session onto another login. Stop the sessions that use it, then replace it in the Environment terminal")
 		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: rel}, nil),
-			protocol.CodeDenied, rel+" is a login running sessions mount; Files cannot delete it without detaching them")
+			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
 	}
 	wantHomeError(t, c.Call(protocol.MethodHomeWrite, protocol.HomeWriteParams{Path: ".claude/.config.json", Content: "{}"}, nil),
-		protocol.CodeDenied, ".claude/.config.json is a login running sessions mount; Files cannot edit it without detaching them")
+		protocol.CodeDenied, ".claude/.config.json is a login that sessions use; Files cannot edit it, as that would move a running session onto another login. Stop the sessions that use it, then edit it in the Environment terminal")
 	for _, rel := range []string{".claude/.config.json", ".codex/auth.json"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: rel, To: "moved.json"}, nil),
-			protocol.CodeDenied, rel+" is a login running sessions mount; Files cannot rename or move it without detaching them")
+			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
 	}
 	var read protocol.ConfigFileReadResult
 	if err := c.Call(protocol.MethodHomeRead, protocol.HomePathParams{Path: ".claude/.config.json"}, &read); err != nil || read.Writable {
@@ -247,12 +247,12 @@ func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 	}
 	e.seed(t, ".config/anthropic/profile.json", "{}")
 	wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: ".config/anthropic"}, nil),
-		protocol.CodeDenied, ".config/anthropic is a login running sessions mount; Files cannot delete it without detaching them")
+		protocol.CodeDenied, ".config/anthropic is a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
 	for _, dir := range []string{".claude", ".gemini", ".codex", ".aider"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
-			protocol.CodeDenied, dir+" holds a login running sessions mount; Files cannot rename or move it without detaching them")
+			protocol.CodeDenied, dir+" holds a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
 		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: dir}, nil),
-			protocol.CodeDenied, dir+" holds a login running sessions mount; Files cannot delete it without detaching them")
+			protocol.CodeDenied, dir+" holds a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
 	}
 
 	for _, rel := range pinned {

@@ -69,7 +69,7 @@ func TestConfigRPCAuthorizationAndOwnLifecycle(t *testing.T) {
 	}
 
 	wantHomeError(t, admin.Call(protocol.MethodConfigWrite, protocol.ConfigWriteParams{Harness: "claude", Path: ".config.json", Content: "{}"}, nil),
-		protocol.CodeDenied, "config: .claude/.config.json is a login running sessions mount; Files cannot edit it without detaching them")
+		protocol.CodeDenied, "config: .claude/.config.json is a login that sessions use; Files cannot edit it, as that would move a running session onto another login. Stop the sessions that use it, then edit it in the Environment terminal")
 
 	// A member selector is not part of the protocol contract. Even an admin's
 	// extra JSON field cannot redirect the operation into Bob's home.
