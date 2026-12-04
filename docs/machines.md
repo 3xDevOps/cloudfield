@@ -133,26 +133,38 @@ slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
   `cloudfield-server host freeze-group --data-dir <data-dir>`. The freeze
   starts 30 to 34 seconds after the last answer (38 seconds measured with
   every CPU busy), whatever `systemctl daemon-reload` or `daemon-reexec`
-  runs meanwhile;
+  runs meanwhile. systemd counts a feed from when it reads it, so a
+  reload that is running when the last answer comes adds its own length;
 - `host serve` stops for any other reason (`systemctl stop aether-host`, a
   crash, a restart): the unit's `ExecStopPost=` and `OnFailure=` start
-  `aether-host-freeze.service` at once;
+  `aether-host-freeze.service` once the process has ended. systemd does not
+  watch a unit it is stopping, so a hung process that ignores `SIGTERM` is
+  killed after `TimeoutStopSec=5s`;
 - the watchdog cannot be fed: `host serve` freezes the slice and drops the
   link until a feed works;
 - the machine is about to sleep: `/usr/lib/systemd/system-sleep/aether-host`
   runs `host freeze-group --reason sleep`, because the watchdog does not
   count time asleep.
 
-After a freeze, `Restart=always` starts `host serve` again 5 seconds later,
-and it dials the primary again. While the slice reads frozen, or does not
-exist, `host serve` feeds the watchdog itself, so a host whose link stays
-down is killed once, not every 30 seconds.
+After a watchdog kill or a crash, `Restart=always` starts `host serve`
+again 5 seconds later, and it dials the primary again; after `systemctl
+stop aether-host` it stays stopped, with the slice frozen. While the slice
+reads frozen, or does not exist, and no VM is being created, booted, saved
+or restored, `host serve` feeds the watchdog itself, so a host whose link
+stays down is killed once, not every 30 seconds.
+
+The watchdog works only while systemd's service watchdogs are on, which is
+the default. With them off (`systemctl service-watchdogs no`, or
+`systemd.service_watchdogs=0` on the kernel command line), `host serve`
+refuses to start and says so; `sudo systemctl service-watchdogs yes` turns
+them on.
 
 `host join` writes `aether-host.service`, the freeze service and the sleep
 hook, and `host serve` writes them again when they differ. A host joined by
-an earlier release has `aether-host-freeze.timer`: `host serve` stops it,
-deletes it, writes the new unit, runs `systemctl daemon-reload`, freezes the
-slice and exits, and systemd starts it again with the watchdog. Run any
+an earlier release has `aether-host-freeze.timer`: `host serve` writes the
+new units, then stops and deletes the timer, runs `systemctl
+daemon-reload`, freezes the slice and exits, and systemd starts it again
+with the watchdog. A write that fails leaves the old timer running. Run any
 other way than by `aether-host.service` (with `--no-service`, or by hand),
 `host serve` runs no VM and freezes nothing.
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -57,17 +56,15 @@ func hostServe(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err = stopRetiredFreezeTimer(ctx); err != nil {
-		return err
-	}
-	changed, err := serversetup.InstallHostUnits(dir)
+	changed, err := serversetup.InstallHostUnits(dir, func() error {
+		_, stopErr := runSystemctl(ctx, "stop", serversetup.RetiredHostFreezeTimer)
+		return stopErr
+	})
 	if err != nil {
 		return err
 	}
-	if changed {
-		if out, err := exec.CommandContext(ctx, "systemctl", "daemon-reload").CombinedOutput(); err != nil {
-			return fmt.Errorf("systemctl daemon-reload: %w: %s", err, strings.TrimSpace(string(out)))
-		}
+	if err = reloadUnits(ctx, changed, runSystemctl); err != nil {
+		return err
 	}
 	if err := f.Start(ctx); err != nil {
 		return err
@@ -78,6 +75,9 @@ func hostServe(ctx context.Context, dir string) error {
 	if os.Getenv("WATCHDOG_USEC") == "" {
 		return fmt.Errorf("%s.service runs host serve without its watchdog; exiting so systemd starts it again under %s", serversetup.HostServiceName, serversetup.HostUnitPath)
 	}
+	if err := checkServiceWatchdogs(ctx, runSystemctl); err != nil {
+		return err
+	}
 	if err := f.LoadHolds(); err != nil {
 		return err
 	}
@@ -85,17 +85,48 @@ func hostServe(ctx context.Context, dir string) error {
 	return hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Guard: f})
 }
 
-// stopRetiredFreezeTimer stops an earlier release's freeze timer while its
-// file is there: once the file is gone, systemd no longer loads it.
-func stopRetiredFreezeTimer(ctx context.Context) error {
-	path := filepath.Join(filepath.Dir(serversetup.HostUnitPath), serversetup.RetiredHostFreezeTimer)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+// systemctlFunc runs systemctl and returns what it printed; tests
+// replace runSystemctl.
+type systemctlFunc func(ctx context.Context, args ...string) (string, error)
+
+func runSystemctl(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// reloadUnits reloads systemd when this start changed the host's unit
+// files or systemd says it has not loaded them: asked of systemd, so a
+// start that wrote them and died before the reload is reloaded by the
+// next.
+func reloadUnits(ctx context.Context, changed bool, systemctl systemctlFunc) error {
+	if !changed {
+		out, err := systemctl(ctx, "show", "--property=NeedDaemonReload", "--value", serversetup.HostServiceName+".service", serversetup.HostFreezeService)
+		if err != nil {
+			return err
+		}
+		changed = strings.Contains(out, "yes")
+	}
+	if !changed {
 		return nil
-	} else if err != nil {
+	}
+	_, err := systemctl(ctx, "daemon-reload")
+	return err
+}
+
+// checkServiceWatchdogs refuses a machine whose systemd ignores service
+// watchdogs (`systemctl service-watchdogs no`, or
+// systemd.service_watchdogs=0 on the kernel command line): it still gives
+// WATCHDOG_USEC, but nothing freezes the VMs when the link is lost.
+func checkServiceWatchdogs(ctx context.Context, systemctl systemctlFunc) error {
+	out, err := systemctl(ctx, "service-watchdogs")
+	if err != nil {
 		return err
 	}
-	if out, err := exec.CommandContext(ctx, "systemctl", "stop", serversetup.RetiredHostFreezeTimer).CombinedOutput(); err != nil {
-		return fmt.Errorf("systemctl stop %s: %w: %s", serversetup.RetiredHostFreezeTimer, err, strings.TrimSpace(string(out)))
+	if state := strings.TrimSpace(out); state != "yes" {
+		return fmt.Errorf("systemd's service watchdogs are off (systemctl service-watchdogs: %s), so nothing would freeze the session VMs when this host loses its primary; turn them on with: sudo systemctl service-watchdogs yes", state)
 	}
 	return nil
 }

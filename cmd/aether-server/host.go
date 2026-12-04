@@ -34,7 +34,7 @@ const hostUsage = `usage: cloudfield-server host join-code [--address <host:port
        cloudfield-server host status [--data-dir <dir>]
        cloudfield-server host list [--config <file>]
        cloudfield-server host remove <host-id> [--config <file>]
-       cloudfield-server host freeze-group [--data-dir <dir>] [--reason timer|sleep]`
+       cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]`
 
 // errHostNotLinked makes host status exit 3, as edge status does when not
 // connected.
@@ -247,10 +247,11 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 }
 
 func startHostService(w io.Writer, dataDir string) error {
-	if err := stopRetiredFreezeTimer(context.Background()); err != nil {
+	ctx := context.Background()
+	if _, err := serversetup.InstallHostUnits(dataDir, func() error {
+		_, err := runSystemctl(ctx, "stop", serversetup.RetiredHostFreezeTimer)
 		return err
-	}
-	if _, err := serversetup.InstallHostUnits(dataDir); err != nil {
+	}); err != nil {
 		return err
 	}
 	// restart, not enable --now: a running host serve read the old link.json.

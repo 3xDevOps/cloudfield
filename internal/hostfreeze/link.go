@@ -44,7 +44,8 @@ func (f *Freezer) SleepFreeze(ctx context.Context) error {
 // Start freezes the group as `host serve` starts: only the primary's thaw
 // on a link lets the VMs run. A freeze it cannot confirm leaves the VMs
 // fenced, which is enough to link. No operation of this agent runs yet,
-// so it does not wait for the lock: only a timer's freeze can hold it.
+// so it does not wait for the lock: only the freeze service's freeze can
+// hold it.
 func (f *Freezer) Start(ctx context.Context) error {
 	err := f.Freeze(ctx, "agent-start", false, 0)
 	if err != nil && f.fenced(ctx) {
@@ -112,14 +113,20 @@ func (f *Freezer) Down() {
 }
 
 // FeedWhileFrozen feeds the watchdog while the group reads frozen or does
-// not exist, until ctx ends: with no VM running there is nothing to stop,
-// so a host whose link is down is not killed over and over. A running
-// group is fed only by answered heartbeats.
+// not exist and no engine operation runs, until ctx ends: with no VM
+// running there is nothing to stop, so a host whose link is down is not
+// killed over and over. An operation may be creating the group's first VM,
+// so it is fed only by answered heartbeats then, as a running group is.
 func (f *Freezer) FeedWhileFrozen(ctx context.Context) {
 	for sleep(ctx, f.feedEvery) {
 		if _, err := os.Stat(f.group); !errors.Is(err, fs.ErrNotExist) && !f.frozen() {
 			continue
 		}
+		unlock, ok := f.tryExclusive()
+		if !ok {
+			continue
+		}
+		unlock()
 		if err := f.notify("WATCHDOG=1"); err != nil {
 			f.log(map[string]any{"event": "watchdog-failed", "error": err.Error()})
 		}

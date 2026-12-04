@@ -494,7 +494,7 @@ func TestOnlyTheLinkedPrimaryThaws(t *testing.T) {
 }
 
 // With no answer, the watchdog is fed only while no VM can run: the group
-// reads frozen or does not exist.
+// reads frozen or does not exist, and no engine operation runs.
 func TestFeedWhileFrozenFeedsOnlyAStoppedGroup(t *testing.T) {
 	f, h, group := newTestFreezer(t)
 	f.feedEvery = 10 * time.Millisecond
@@ -525,6 +525,22 @@ func TestFeedWhileFrozenFeedsOnlyAStoppedGroup(t *testing.T) {
 	}
 	if !fedAgain() {
 		t.Fatal("not fed with no group")
+	}
+	// A create in flight may make the group's first VM: no feed until it
+	// ends.
+	end, err := f.Operation("create", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	before := h.fed()
+	time.Sleep(200 * time.Millisecond)
+	if n := h.fed() - before; n != 0 {
+		t.Fatalf("fed %d times while an operation ran", n)
+	}
+	end()
+	if !fedAgain() {
+		t.Fatal("not fed once the operation ended")
 	}
 }
 
