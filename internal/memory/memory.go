@@ -153,18 +153,18 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 		runID = run.ID
 	}
 	var warnings []string
-	tell := func(action events.MemoryAction, id, what string) {
-		if pubErr := s.changed(ctx, workspace, runID, member, action, id); pubErr != nil {
+	tell := func(run domain.RunID, action events.MemoryAction, id, what string) {
+		if pubErr := s.changed(ctx, workspace, run, member, action, id); pubErr != nil {
 			warnings = append(warnings, fmt.Sprintf("Activity does not show that %s: %v", what, errors.Unwrap(pubErr)))
 		}
 	}
 	if !duplicate {
-		tell(events.MemoryActionAdd, note.ID, note.ID+" was added")
+		tell(runID, events.MemoryActionAdd, note.ID, note.ID+" was added")
 	}
 	if p.Supersedes != "" {
-		tell(events.MemoryActionSupersede, p.Supersedes, p.Supersedes+" was replaced")
+		tell(runID, events.MemoryActionSupersede, p.Supersedes, p.Supersedes+" was replaced")
 		if movedPin && !p.Pin {
-			tell(events.MemoryActionPin, note.ID, "the pin moved to "+note.ID)
+			tell(runID, events.MemoryActionPin, note.ID, "the pin moved to "+note.ID)
 		}
 	}
 	item := protocol.MemoryItemFromStore(note)
@@ -175,7 +175,7 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 			return protocol.MemoryAddResult{}, &protocol.Error{Code: rpcErr.Code,
 				Message: fmt.Sprintf("memory.add: %s is stored but not pinned: %s", note.ID, rpcErr.Message)}
 		}
-		tell(events.MemoryActionPin, pinned.ID, pinned.ID+" was pinned")
+		tell(pinned.RunID, events.MemoryActionPin, pinned.ID, pinned.ID+" was pinned")
 		item = protocol.MemoryItemFromStore(pinned)
 	}
 	similar, err := s.similar(ctx, member, workspace, item.ID, text)
