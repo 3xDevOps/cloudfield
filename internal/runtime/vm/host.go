@@ -120,8 +120,6 @@ func (h *Host) Destroy(ctx context.Context, key string) error {
 	return h.e.destroy(ctx, key)
 }
 
-// VsockPath is the host side of the VM's vsock device, which guest.Dial
-// takes.
 // StartNetwork records the primary's addresses, which no VM may reach,
 // and sets the VMs' network up again for VMs that outlived the agent.
 func (h *Host) StartNetwork(ctx context.Context, primary []netip.Addr) error {
@@ -141,6 +139,14 @@ func (h *Host) EgressCreationKey(_ context.Context, ip netip.Addr) (string, erro
 	return h.e.egressKey(ip)
 }
 
+// BlockNewConnections rejects, or stops rejecting, every new connection a
+// VM starts; open ones go on.
+func (h *Host) BlockNewConnections(ctx context.Context, block bool) error {
+	return h.e.blockNewConnections(ctx, block)
+}
+
+// VsockPath is the host side of the VM's vsock device, which guest.Dial
+// takes.
 func (h *Host) VsockPath(key string) (string, error) {
 	if err := checkKey(key); err != nil {
 		return "", err

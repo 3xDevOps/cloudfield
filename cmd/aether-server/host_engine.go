@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
@@ -59,20 +60,25 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if err = engine.StartNetwork(ctx, primary); err != nil {
 		return opts, closeCalls, err
 	}
+	// The link is down until host serve reaches the primary.
+	if err = engine.BlockNewConnections(ctx, true); err != nil {
+		return opts, closeCalls, err
+	}
 	pushed := egress.NewPushed()
 	proxy := egress.New(engine, pushed, noTimeline{})
 	proxy.Block(primary)
-	// As on a server: only egress-limited sessions need the proxy, and the
-	// next create of one tries again.
-	if err = proxy.Resume(ctx); err != nil {
-		slog.Warn("host serve: resume the egress proxy", "error", err)
+	// Nothing on a host prepares the proxy for a session as a server's
+	// launch does, so it listens from the start.
+	if _, err = proxy.Prepare(ctx); err != nil {
+		return opts, closeCalls, fmt.Errorf("host serve: start the egress proxy: %w", err)
 	}
 	measure := func() scheduler.MachineStatus { return scheduler.MeasureMachine(0, dir, 0, 0) }
 	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now())
 	if err != nil {
 		return opts, closeCalls, err
 	}
-	return hostlink.ServeOptions{Guard: linkGuard{f, pushed}, Calls: svc}, svc.Close, nil
+	guard := &linkGuard{Guard: f, pushed: pushed, blocker: engine, after: linkBlockAfter, down: true}
+	return hostlink.ServeOptions{Guard: guard, Calls: svc}, svc.Close, nil
 }
 
 // primaryAddrs resolves the primary this host joined.
@@ -92,24 +98,62 @@ func primaryAddrs(ctx context.Context, dir string) ([]netip.Addr, error) {
 	return addrs, nil
 }
 
-// linkGuard tells the pushed egress lists of the link as well as the
-// freeze: past the proxy's recheck interval down, no VM opens a connection.
-type linkGuard struct {
-	*hostfreeze.Freezer
-	pushed *egress.Pushed
+// linkBlockAfter is the egress proxy's recheck interval: past it with the
+// link down, the host cannot confirm what the primary allows.
+const linkBlockAfter = 10 * time.Second
+
+type connBlocker interface {
+	BlockNewConnections(ctx context.Context, block bool) error
 }
 
-func (g linkGuard) Up() error {
-	if err := g.Freezer.Up(); err != nil {
+// linkGuard tells the pushed egress lists and the VMs' network of the link
+// as well as the freeze: once the link has been down for after, no VM
+// opens a new connection until it is up again.
+type linkGuard struct {
+	hostlink.Guard
+	pushed  *egress.Pushed
+	blocker connBlocker
+	after   time.Duration
+
+	mu    sync.Mutex
+	down  bool
+	timer *time.Timer
+}
+
+func (g *linkGuard) Up() error {
+	if err := g.Guard.Up(); err != nil {
 		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.down = false
+	if g.timer != nil {
+		g.timer.Stop()
+	}
+	if err := g.blocker.BlockNewConnections(context.Background(), false); err != nil {
+		return fmt.Errorf("host serve: let the VMs open connections again: %w", err)
 	}
 	g.pushed.LinkUp()
 	return nil
 }
 
-func (g linkGuard) Down() {
+func (g *linkGuard) Down() {
 	g.pushed.LinkDown()
-	g.Freezer.Down()
+	g.Guard.Down()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.down = true
+	g.timer = time.AfterFunc(g.after, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !g.down {
+			return
+		}
+		// Nothing waits on this; the group freeze follows anyway.
+		if err := g.blocker.BlockNewConnections(context.Background(), true); err != nil {
+			slog.Error("host serve: the link is down and the VMs can still open connections", "error", err)
+		}
+	})
 }
 
 type pushedEgress struct{ *egress.Pushed }

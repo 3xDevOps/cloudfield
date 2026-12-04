@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
@@ -34,5 +37,59 @@ func TestAPushedEgressListReachesTheHostsProxy(t *testing.T) {
 	e.Remove("run-a")
 	if _, err = pushed.GetRun(t.Context(), "run-a"); err == nil {
 		t.Error("a removed session's list still answers")
+	}
+}
+
+type fakeGuard struct{ up, down int }
+
+func (g *fakeGuard) Up() error           { g.up++; return nil }
+func (g *fakeGuard) Answered() error     { return nil }
+func (g *fakeGuard) Down()               { g.down++ }
+func (g *fakeGuard) Unconfirmed() string { return "" }
+func (g *fakeGuard) Link() uint64        { return 1 }
+
+type fakeBlocker struct {
+	mu      sync.Mutex
+	blocked bool
+}
+
+func (b *fakeBlocker) BlockNewConnections(_ context.Context, block bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.blocked = block
+	return nil
+}
+
+func (b *fakeBlocker) is() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.blocked
+}
+
+func TestADownLinkBlocksNewVMConnectionsOnlyAfterItsGrace(t *testing.T) {
+	blocker := &fakeBlocker{blocked: true}
+	g := &linkGuard{Guard: &fakeGuard{}, pushed: egress.NewPushed(), blocker: blocker, after: 50 * time.Millisecond, down: true}
+	if err := g.Up(); err != nil || blocker.is() {
+		t.Fatalf("up = %v; blocked %v", err, blocker.is())
+	}
+	g.Down()
+	if blocker.is() {
+		t.Fatal("blocked at once; the grace is the egress proxy's recheck interval")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !blocker.is() {
+		t.Fatal("still open after the grace")
+	}
+	if err := g.Up(); err != nil || blocker.is() {
+		t.Fatalf("up again = %v; blocked %v", err, blocker.is())
+	}
+	// A link back within the grace never blocks.
+	g.Down()
+	if err := g.Up(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if blocker.is() {
+		t.Error("a link back within the grace was blocked")
 	}
 }

@@ -199,8 +199,10 @@ binary's names, and `host freeze-group` and
 `host serve` runs session VMs only as `aether-host.service` on a machine
 with `/dev/kvm`; without it, it logs `this machine runs no session VMs`
 and serves the link alone. The VMs live under `<data-dir>/vm` and cannot
-reach the primary's addresses; a session with egress control reaches only
-the hosts on the list the primary pushed for it. Each call the primary
+reach the primary's addresses, as `host serve` resolved them when it
+started; a session with egress control reaches only the hosts on the list
+the primary pushed for it. Once the link has been down for 10 seconds, no
+VM opens a new connection until the link is back. Each call the primary
 makes is written to `<data-dir>/host/journal.jsonl` before the host acts
 on it.
 
