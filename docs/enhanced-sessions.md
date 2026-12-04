@@ -174,8 +174,8 @@ by its member, among the largest storage owners.
   member: a workspace, an agent, the account whose default login it runs
   on, a permission tier and limits. A subsession is a kind of its own for
   each parent session, since it starts from that parent's branch. You keep
-  one spare for each kind you launched in the last 2 hours, at most 12, and
-  the server keeps at most 16 for all members. At 12, the spare of the kind
+  one spare for each kind you launched in the last 8 hours, at most 20, and
+  the server keeps at most 24 for all members. At 20, the spare of the kind
   you launched longest ago goes to make room for a newer kind.
 - **Which launches.** An Enhanced session in one repository, on your
   default login or on the default login of an account shared with you, from
@@ -190,7 +190,7 @@ by its member, among the largest storage owners.
   makes the spare you lack for the kind you launched last, then the next,
   one at a time. A launch that claims a spare starts its replacement at
   once. Opening the launch dialog in a workspace counts as a launch for the
-  kinds you launched there yourself: their 2 hours start again and a
+  kinds you launched there yourself: their 8 hours start again and a
   missing spare is made. A launch of yours while a spare still starts
   cancels that start, which begins again after the launch.
 - **What it costs while it waits.** Once its agent has started, the server
@@ -199,7 +199,7 @@ by its member, among the largest storage owners.
   waiting spare uses no CPU and keeps the memory it held. The claim runs it
   again and sets its clock. A spare is not a sleeping session: it is never
   saved to disk, `--vm-unload-after` does not apply to it, and it is
-  removed when its 2 hours end or the host needs its memory.
+  removed when its 8 hours end or the host needs its memory.
 - **Claim.** Your launch becomes the spare of its kind when the spare is
   the session that launch would start now: the same member, account,
   workspace, agent, permission tier, limits, base branch, profile snapshot
@@ -230,13 +230,30 @@ by its member, among the largest storage owners.
   which another start of yours holds until its VM has booted. A launch that
   finds the lock held leaves the spare and runs as it does without one. A
   subsession starts once the lock is free, and then claims its spare.
-- **Removal.** A spare is removed 2 hours after your last launch of its
+- **Removal.** A spare is removed 8 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
-  when the server starts, when its workspace is deleted, when the share of
+  when its workspace is deleted, when the share of
   the account it runs on is revoked or its login turned off for shares, and
   when you or the owner of the account it runs on are removed, merged into
   another member, change role or lose a workspace grant.
+- **Server restart.** A spare that waits with its vCPUs stopped stays as it
+  is while the server restarts or updates. The next server keeps it for the
+  same kind of launch after it has checked again what the start of a new
+  spare checks: you, the account's owner and the workspace exist, the agent
+  still starts an Enhanced session that takes an effort while it runs, the
+  account's default login is shared with you, signed in and not billed per
+  use, and you and the account's owner reach the workspace. It removes a
+  spare that fails a check, so a share revoked while no server ran leaves
+  none. It also removes one made more than 8 hours ago, one that was
+  still starting, being claimed or reserved for a subsession when the server
+  stopped, one past the limits above, and one whose VM a server with another
+  [guest protocol](vm-guest.md) started. The next server does not run a kept
+  spare's VM. The claim runs it, attaches to the agent the last server
+  started, and compares the spare with your launch as any claim does. The
+  VM keeps the helper of the server that started it, as a session that ran
+  through the update does. A kind of launch outlives a restart only with
+  its spare, whose 8 hours then count from when it was made.
 
 A spare never serves another member, account or workspace: the claim
 compares all three with the launch, checks your access to the workspace
@@ -247,7 +264,7 @@ prompt.
 What follows from an agent that started before the launch:
 
 - The [team memory brief](memory.md#what-sessions-see-automatically) and the
-  date in the agent's instructions are from the spare's start, up to 2
+  date in the agent's instructions are from the spare's start, up to 8
   hours before your launch.
 - The agent read the repository's instruction files and its git state at
   the spare's base. After a claim that moved the base, the checkout is

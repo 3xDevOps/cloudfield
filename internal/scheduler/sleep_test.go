@@ -97,9 +97,16 @@ func (e *testEnv) closeFrozen(t *testing.T, run domain.RunID) {
 // store and runtime, as a server restart does.
 func (e *testEnv) restartACP(t *testing.T) *Scheduler {
 	t.Helper()
+	return e.restartAfter(t, func() {})
+}
+
+// restartAfter is restartACP with down run while no server does.
+func (e *testEnv) restartAfter(t *testing.T, down func()) *Scheduler {
+	t.Helper()
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
+	down()
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir

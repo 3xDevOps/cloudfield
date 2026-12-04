@@ -1675,7 +1675,8 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 kind of launch`, `another member or account`, `another workspace`, `another
 agent or mode`, `another base branch`, `the member's profile changed`, `the
 member's caches are busy`, `the session's environment changed`, `resume its
-VM: ...`, `bring its checkout to the launch's base: ...`, `name its branch:
+VM: ...`, `attach to its sandbox: ...`, `reattach to its agent: ...`,
+`bring its checkout to the launch's base: ...`, `name its branch:
 ...` or `claim its session: ...` with the error of that step, or the error
 of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are
@@ -1696,6 +1697,20 @@ under the run ID that `spare session ready` names, so leave those IDs out
 when you measure what members waited for. A spare whose removal fails logs `scheduler: remove a spare session;
 trying again run=<run id> error=...` and is removed again on every poll
 (`--poll-interval`) until it is gone.
+
+A server that starts logs one line for each waiting spare the last server
+left ([Spare sessions](enhanced-sessions.md#spare-sessions)), with how long
+ago it was made or why it is removed:
+
+```
+INFO scheduler: recovery: kept a spare session the last server left member=<member id> run=<run id> age=<duration>
+INFO scheduler: recovery: removed a spare session the last server left member=<member id> run=<run id> reason="<the check that failed>"
+```
+
+The first claim or removal of a kept spare runs its VM again and attaches
+to its agent, and logs `scheduler: took up a spare session the last server
+left run=<run id> took=<duration> resume=<duration>` before the claim's
+own line. That time is inside the claim's `took`, whose `resume` is then 0.
 
 ## Enhanced sessions
 

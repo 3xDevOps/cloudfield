@@ -547,9 +547,13 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	if entry.spare != nil {
 		// Before the start adds what is the run's own to the plan. An
 		// update of the agent would change what the claim compares.
-		if entry.spare.spec, err = s.specDigest(ctx, run, actor, plan); err != nil {
-			return err
+		spec, specErr := s.specDigest(ctx, run, actor, plan)
+		if specErr != nil {
+			return specErr
 		}
+		s.mu.Lock()
+		entry.spare.spec = spec
+		s.mu.Unlock()
 	} else {
 		s.updateHarness(run, plan, profile)
 	}

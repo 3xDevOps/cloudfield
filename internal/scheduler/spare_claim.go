@@ -74,6 +74,10 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		return nil, nil
 	}
 	defer entry.lifecycleMu.Unlock()
+	if err := s.takeUpSpare(ctx, entry); err != nil {
+		miss(err.Error())
+		return nil, nil
+	}
 	// The run forgets its agent session until the task has reached it, so a
 	// server that restarts in between sends the task to a new one. The
 	// sidecar goes first: a row claimed beside a sidecar that still names
@@ -223,8 +227,10 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 	s.mu.Lock()
 	entry := s.runs[sp.run]
 	live := entry != nil && entry.spare == sp && !entry.status.Terminal() && !entry.paused && !entry.killRequested && !entry.finalizing
+	detached := sp.detached
 	s.mu.Unlock()
-	if _, liveErr, _ := s.acp.liveNow(sp.run); !run.Spare || !live || liveErr != nil {
+	// One the last server left has its agent attached to under the claim.
+	if _, liveErr, _ := s.acp.liveNow(sp.run); !run.Spare || !live || liveErr != nil && !detached {
 		return nil, nil, nil, "its session ended"
 	}
 	switch {
