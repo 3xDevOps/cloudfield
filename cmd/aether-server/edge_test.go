@@ -462,6 +462,64 @@ func TestEdgeTrustNeedsConfirmation(t *testing.T) {
 	}
 }
 
+// edge trust of the key already pinned, when its edge has signed an
+// enrollment, asks before the server accepts unsigned ones again, and
+// edge status shows which it does.
+func TestEdgeTrustAcceptsUnsignedEnrollmentsAgain(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(edgeproto.EdgeInfo{SigninOrigin: "https://auth.example.test", Key: pub,
+			Fingerprint: edgeproto.EdgeKeyFingerprint(pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
+	}))
+	defer edge.Close()
+	dir := t.TempDir()
+	if _, err := serverID(dir); err != nil {
+		t.Fatal(err)
+	}
+	state := edgeagent.OpenState(dir)
+	if err := state.Pin(pub); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:"))
+	record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
+	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte(`{"ready":"2026-11-30T10:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, edgeproto.PolicyApprovedDevices, time.Now())
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out.String())
+		}
+	}
+	status("edge signs   every enrollment since 2026-11-30; an unsigned one is refused\n")
+
+	var out bytes.Buffer
+	if err := edgeTrust(&out, strings.NewReader("y\n"), dir, edge.URL); err == nil {
+		t.Fatal("trust accepted unsigned enrollments without a typed yes")
+	}
+	if !strings.Contains(out.String(), "has signed every enrollment since 2026-11-30") {
+		t.Errorf("trust does not say since when the edge signs:\n%s", out.String())
+	}
+	if since, err := state.SignedSince(pub); err != nil || since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want kept without confirmation", since, err)
+	}
+	if err := edgeTrust(&out, strings.NewReader("yes\n"), dir, edge.URL); err != nil {
+		t.Fatal(err)
+	}
+	if since, err := state.SignedSince(pub); err != nil || !since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want none after a confirmed trust", since, err)
+	}
+	if pinned, _ := state.PinnedKey(); !pinned.Equal(pub) {
+		t.Fatal("trust of the pinned key changed the pin")
+	}
+	status("edge signs   no signed enrollment recorded; unsigned enrollments are accepted\n")
+}
+
 // newDeviceStore returns a store with octo's github identity bound to a
 // member, and that member's devices of the given statuses.
 func newDeviceStore(t *testing.T, statuses ...domain.DeviceStatus) (*store.DB, []*domain.Device) {

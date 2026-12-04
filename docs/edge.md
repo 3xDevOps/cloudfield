@@ -363,8 +363,8 @@ shows `ownership report refused: <reason>`.
 
 `sudo cloudfield-server edge status` prints the edge, policy, server id, the
 [connector](#mcp-connectors) URL (the universal one while the server is connected
-at edge protocol 3), the pinned edge key, the owner and the
-connection. `connection` reads `connected since <time>`, `stale: ...` when the
+at edge protocol 3), the pinned edge key, whether its edge signs enrollments, the
+owner and the connection. `connection` reads `connected since <time>`, `stale: ...` when the
 server process is gone or the edge has not answered for 40 seconds, or `never
 connected: ...` when the service has not started since `edge-url` was set. Then
 run `sudo systemctl status aether-server` and `sudo journalctl -u aether-server -n
@@ -397,6 +397,33 @@ edge key changed: pinned SHA256:<old>, edge presents SHA256:<new>; if the edge's
 The server has no owner under a key it was not claimed with, so it reports itself
 ownerless as it reconnects. A super admin's **Connect my GitHub account**, or `edge
 claim-code --admin <member id>`, gives it an owner again.
+
+An edge signs each enrollment with its key, for this server, the address the
+server dialed and a fresh nonce the server drew. The server records the first
+signed enrollment per pinned key in
+`<data-dir>/edge/keys/sha256-<fingerprint>/signs.json`, and from then on refuses
+an enrollment from that key without a valid signature, before it applies
+anything the edge sent: owner, state, relay addresses, notices. The same applies
+to `edge move` and `edge leave`. `edge status` shows it on the `edge signs` line:
+
+```
+edge signs   every enrollment since 2026-11-30; an unsigned one is refused
+edge signs   no signed enrollment recorded; unsigned enrollments are accepted
+```
+
+An edge release that does not sign keeps working with servers it never signed
+for. When an edge that has signed stops, the server keeps retrying, logs this, and
+`edge status` prints it after `disconnected since <time>:`
+
+```
+the edge at https://<edge-host> presented the pinned key SHA256:<key> but did not sign this enrollment with it (edgeproto: the notices are not signed); it has signed every enrollment since <date>, so this server refuses it. Ask the edge's operator; if they rolled the edge back to a release that does not sign, accept it with `sudo cloudfield-server edge trust`
+```
+
+A signature that does not verify reads `(edgeproto: the notices are not signed by
+the edge key for this server, address and nonce)` instead. Run `edge trust` only
+after the edge's operator confirms the rollback: for the key already pinned it
+shows the date, asks for `yes`, and removes `signs.json`. Pinning a key with `edge
+trust` removes that key's record too. The next signed enrollment records it again.
 
 ### Signing in and linking
 

@@ -251,6 +251,14 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	}
 	if pinned != nil {
 		_, _ = fmt.Fprintf(tw, "edge key\t%s\n", edgeproto.EdgeKeyFingerprint(pinned))
+		switch since, serr := state.SignedSince(pinned); {
+		case serr != nil:
+			_, _ = fmt.Fprintf(tw, "edge signs\tunreadable: %s\n", edgeagent.Clean(serr.Error()))
+		case since.IsZero():
+			_, _ = fmt.Fprintln(tw, "edge signs\tno signed enrollment recorded; unsigned enrollments are accepted")
+		default:
+			_, _ = fmt.Fprintf(tw, "edge signs\tevery enrollment since %s; an unsigned one is refused\n", since.Format(time.DateOnly))
+		}
 	} else {
 		_, _ = fmt.Fprintln(tw, "edge key\tnot pinned yet; the server pins it when it first connects")
 	}
@@ -427,7 +435,27 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	key := info.Key
 	offered := edgeproto.EdgeKeyFingerprint(key)
 	if pinned.Equal(key) {
+		since, serr := state.SignedSince(key)
+		if serr != nil {
+			return serr
+		}
 		_, _ = fmt.Fprintf(w, "the pinned edge key already is %s\n", offered)
+		if since.IsZero() {
+			return nil
+		}
+		_, _ = fmt.Fprintf(w, "The edge holding it has signed every enrollment since %s, and the server refuses one it does not sign.\n", since.Format(time.DateOnly))
+		_, _ = fmt.Fprint(w, "Type yes to accept unsigned enrollments from it until it signs one again: ")
+		answer, rerr := bufio.NewReader(in).ReadString('\n')
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return rerr
+		}
+		if strings.TrimSpace(answer) != "yes" {
+			return errors.New("unchanged; the server still refuses unsigned enrollments from this edge")
+		}
+		if err = state.ForgetSigned(key); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(w, "accepted; the server takes unsigned enrollments from this edge until it signs one again")
 		return nil
 	}
 	old := "none"

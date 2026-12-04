@@ -212,7 +212,8 @@ func (s *State) PinnedKey() (ed25519.PublicKey, error) {
 }
 
 // Pin replaces the pinned edge key. It deletes the notices stored for the
-// key it replaces and for key, so none survives a change of pin.
+// key it replaces and for key, so none survives a change of pin, and the
+// record that key signed an enrollment.
 func (s *State) Pin(key ed25519.PublicKey) error {
 	if len(key) != ed25519.PublicKeySize {
 		return fmt.Errorf("edgeagent: edge key is %d bytes, want %d", len(key), ed25519.PublicKeySize)
@@ -227,6 +228,9 @@ func (s *State) Pin(key ed25519.PublicKey) error {
 		return err
 	}
 	if err := s.forgetNotices(cur.Key, key); err != nil {
+		return err
+	}
+	if err := s.remove(keyDirFile(key, signedFile)); err != nil {
 		return err
 	}
 	return s.write(pinFile, pin{Key: key})

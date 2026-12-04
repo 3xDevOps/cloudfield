@@ -620,8 +620,8 @@ func TestMoveReadsBothProbesNotices(t *testing.T) {
 		{name: "the address in use retiring", at: from,
 			notice: edgeproto.Notice{State: edgeproto.NoticeRetiring, Origin: from.origin, Replacement: to.origin}, retiring: true},
 	} {
-		signedNotices(from, nil, nil)
-		signedNotices(to, nil, nil)
+		signedNotices(from, from.priv, nil)
+		signedNotices(to, to.priv, nil)
 		signedNotices(tc.at, tc.at.priv, edgeproto.Notices{tc.notice})
 		got, err := moveHeld(t, moveAgentAt(t, from.origin, from.pub), to.origin)
 		if tc.want != "" {

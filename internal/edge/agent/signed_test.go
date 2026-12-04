@@ -1,0 +1,252 @@
+package edgeagent
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"strings"
+	"testing"
+	"time"
+
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"golang.org/x/crypto/ssh"
+)
+
+const unsignedRefusal = "but did not sign this enrollment with it"
+
+// serverWith is a server on dir with hostKey, so it keeps its server id
+// across restarts.
+func serverWith(t *testing.T, edgeURL, dir string, sshd *fakeSSH, hostKey ssh.Signer) *Agent {
+	t.Helper()
+	a, err := New(Config{EdgeURL: edgeURL, DataDir: dir, SSH: sshd, HostKey: hostKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.minBackoff, a.maxBackoff = 10*time.Millisecond, 50*time.Millisecond
+	return a
+}
+
+// enrollUntilDirectory runs a server on dir with edge until it pushed its
+// directory, then stops it.
+func enrollUntilDirectory(t *testing.T, edge *fakeEdge, dir string, sshd *fakeSSH, hostKey ssh.Signer) {
+	t.Helper()
+	a := serverWith(t, edge.srv.URL, dir, sshd, hostKey)
+	stop, _ := run(t, a)
+	defer stop()
+	expect[edgeproto.Directory](t, edge.nextControl(t))
+}
+
+// noMessages fails when the server sent anything on ec before it closed.
+func noMessages(t *testing.T, ec *edgeControl) {
+	t.Helper()
+	deadline := time.After(waitFor)
+	for {
+		select {
+		case m, ok := <-ec.msgs:
+			if !ok {
+				return
+			}
+			t.Errorf("the server sent %T on an enrollment it refused", m)
+		case <-deadline:
+			t.Fatal("the server kept the refused enrollment open")
+		}
+	}
+}
+
+func TestFirstSignedEnrollmentIsRecorded(t *testing.T) {
+	edge := newFakeEdge(t)
+	signedNotices(edge, edge.priv, nil)
+	dir, hostKey := t.TempDir(), newHostKey(t)
+	before := time.Now().Add(-time.Second)
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	state := OpenState(dir)
+	first, err := state.SignedSince(edge.pub)
+	if err != nil || first.Before(before) {
+		t.Fatalf("signed since = %v, %v; want the first enrollment's time", first, err)
+	}
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	if again, err := state.SignedSince(edge.pub); err != nil || !again.Equal(first) {
+		t.Fatalf("signed since after a second enrollment = %v, %v; want %v kept", again, err, first)
+	}
+}
+
+func TestEdgeThatNeverSignedKeepsEnrolling(t *testing.T) {
+	edge := newFakeEdge(t)
+	signedNotices(edge, nil, nil)
+	dir, hostKey := t.TempDir(), newHostKey(t)
+	for range 2 {
+		enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	}
+	if since, err := OpenState(dir).SignedSince(edge.pub); err != nil || !since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want none", since, err)
+	}
+}
+
+// After an edge signed an enrollment, a ready from its key that is not
+// signed for this server, the origin it dialed and its nonce is refused
+// before the server applies any of it: the owner, the edge state and the
+// signed record stay, and nothing is sent to the edge.
+func TestUnsignedEnrollmentAfterASignedOneIsRefused(t *testing.T) {
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		sign func(e *fakeEdge, id string, nonce []byte) []byte
+	}{
+		{"no signature", func(*fakeEdge, string, []byte) []byte { return nil }},
+		{"another key", func(e *fakeEdge, id string, nonce []byte) []byte {
+			return edgeproto.SignNotices(other, id, e.origin, nonce, nil)
+		}},
+		{"another server", func(e *fakeEdge, _ string, nonce []byte) []byte {
+			return edgeproto.SignNotices(e.priv, "aaaaaaaaaaaaaaaaaaaaaaaaaa", e.origin, nonce, nil)
+		}},
+		{"another origin", func(e *fakeEdge, id string, nonce []byte) []byte {
+			return edgeproto.SignNotices(e.priv, id, "https://edge2.example.test", nonce, nil)
+		}},
+		{"another nonce", func(e *fakeEdge, id string, _ []byte) []byte {
+			return edgeproto.SignNotices(e.priv, id, e.origin, make([]byte, edgeproto.NonceSize), nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signed := newFakeEdge(t)
+			signed.state = edgeproto.StateClaimed
+			signedNotices(signed, signed.priv, nil)
+			dir, hostKey := t.TempDir(), newHostKey(t)
+			state := OpenState(dir)
+			owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}
+			setOwner(t, state, signed.pub, owner)
+			sshd := newFakeSSH()
+			sshd.entries = []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: owner.Provider, Subject: owner.Subject, Role: "admin"}}
+			enrollUntilDirectory(t, signed, dir, sshd, hostKey)
+			since, err := state.SignedSince(signed.pub)
+			if err != nil || since.IsZero() {
+				t.Fatalf("signed since = %v, %v; want the first enrollment recorded", since, err)
+			}
+
+			unsigned := newFakeEdgeWithKey(t, signed.priv)
+			unsigned.notices = func(id string, nonce []byte) (edgeproto.Notices, []byte) {
+				return nil, tc.sign(unsigned, id, nonce)
+			}
+			a := serverWith(t, unsigned.srv.URL, dir, sshd, hostKey)
+			stop, _ := run(t, a)
+			st := waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, unsignedRefusal) })
+			want := "the edge at " + unsigned.origin + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(signed.pub) + " " + unsignedRefusal
+			if !strings.HasPrefix(st.Error, want) || !strings.Contains(st.Error, "edge trust") {
+				t.Fatalf("status error = %q, want it to start %q and name edge trust", st.Error, want)
+			}
+			ec := unsigned.nextControl(t)
+			ec.send(edgeproto.Unenroll{})
+			noMessages(t, ec)
+			stop()
+			if got, err := state.Owner(); err != nil || got == nil || *got != owner {
+				t.Errorf("owner = %+v, %v; want %+v kept", got, err, owner)
+			}
+			if got, err := state.EdgeState(a.serverID); err != nil || got != edgeproto.StateClaimed {
+				t.Errorf("edge state = %q, %v; want claimed kept", got, err)
+			}
+			if got, err := state.SignedSince(signed.pub); err != nil || !got.Equal(since) {
+				t.Errorf("signed since = %v, %v; want %v kept", got, err, since)
+			}
+		})
+	}
+}
+
+// Only edge trust, through ForgetSigned or Pin, makes the server accept an
+// unsigned enrollment from an edge that has signed one.
+func TestEdgeTrustAcceptsUnsignedEnrollmentsAgain(t *testing.T) {
+	edge := newFakeEdge(t)
+	signedNotices(edge, edge.priv, nil)
+	dir, hostKey := t.TempDir(), newHostKey(t)
+	state := OpenState(dir)
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	signedNotices(edge, nil, nil)
+	a := serverWith(t, edge.srv.URL, dir, newFakeSSH(), hostKey)
+	stop, _ := run(t, a)
+	waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, unsignedRefusal) })
+	stop()
+	for len(edge.controls) > 0 {
+		<-edge.controls
+	}
+
+	if err := state.ForgetSigned(edge.pub); err != nil {
+		t.Fatal(err)
+	}
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+
+	signedNotices(edge, edge.priv, nil)
+	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
+	if since, err := state.SignedSince(edge.pub); err != nil || since.IsZero() {
+		t.Fatalf("signed since = %v, %v; want a signed enrollment recorded again", since, err)
+	}
+	if err := state.Pin(edge.pub); err != nil {
+		t.Fatal(err)
+	}
+	if since, err := state.SignedSince(edge.pub); err != nil || !since.IsZero() {
+		t.Fatalf("signed since after a pin = %v, %v; want none", since, err)
+	}
+}
+
+// edge move probes both addresses under the pinned key only, and refuses
+// the same way when either does not sign.
+func TestMoveRefusesAnUnsignedEnrollment(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		fromSigns, toSigns bool
+	}{
+		{"current address", false, true},
+		{"target", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			from := newFakeEdge(t)
+			to := newFakeEdgeWithKey(t, from.priv)
+			from.relayOrigins = []string{from.origin, to.origin}
+			to.relayOrigins = from.relayOrigins
+			a := moveAgentAt(t, from.origin, from.pub)
+			if err := a.state.recordSigned(from.pub, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range []struct {
+				edge  *fakeEdge
+				signs bool
+			}{{from, tc.fromSigns}, {to, tc.toSigns}} {
+				key := e.edge.priv
+				if !e.signs {
+					key = nil
+				}
+				signedNotices(e.edge, key, nil)
+			}
+			_, err := moveHeld(t, a, to.origin)
+			if err == nil || !strings.Contains(err.Error(), unsignedRefusal) {
+				t.Fatalf("move = %v, want refused as unsigned", err)
+			}
+		})
+	}
+}
+
+func TestLeaveRefusesAnUnsignedEnrollment(t *testing.T) {
+	edge := newFakeEdge(t)
+	signedNotices(edge, nil, nil)
+	dir := t.TempDir()
+	state := OpenState(dir)
+	owner := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1"}
+	setOwner(t, state, edge.pub, owner)
+	if err := state.recordSigned(edge.pub, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	a := newAgent(t, edge.srv.URL, dir, nil)
+	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), unsignedRefusal) {
+		t.Fatalf("leave = %v, want refused as unsigned", err)
+	}
+	noMessages(t, edge.nextControl(t))
+	if got, err := state.Owner(); err != nil || got == nil || *got != owner {
+		t.Errorf("owner = %+v, %v; want %+v kept", got, err, owner)
+	}
+	if _, ok, _ := state.ClaimCode(); !ok {
+		t.Error("claim code removed by a refused leave")
+	}
+}
