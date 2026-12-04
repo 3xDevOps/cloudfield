@@ -341,9 +341,9 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 
 // wakeLive starts or restores an open session's container and takes up its
 // agent again, as Relaunch reopens a closed one. A failure puts the run back
-// to sleep, with nothing half started. admitted says the wake got as far as
-// starting the container.
-func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, admitted bool, err error) {
+// to sleep, with nothing half started. It reports whether the wake got as
+// far as starting the container.
+func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, bool, error) {
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return woke{}, false, err
 	}
@@ -374,7 +374,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		return woke{}, false, err
 	}
 	runtime.Step(ctx, "admission")
-	how, err = s.startAsleep(ctx, entry)
+	how, err := s.startAsleep(ctx, entry)
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
 			// As for any container that disappears under a session.
