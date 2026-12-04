@@ -106,8 +106,13 @@ You do this once per agent, per person.
 2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
    the agent's own sign-in command (the **Sign in** column above, such as
-   `claude auth login`) in a new tab of your environment terminal. The
-   alternative, from your own computer:
+   `claude auth login`) in a new tab of your environment terminal. The dialog
+   does not forward ports: when the sign-in link redirects to a `localhost`
+   callback (a loopback OAuth link), sign in in the Environment page's terminal
+   tab on a gateway that can forward, where clicking the link starts the
+   forward, or run `cloudfield forward terminal <callback-port>` on your
+   computer before you open the link the dialog copied. The alternative, from
+   your own computer:
 
    ```sh
    cloudfield agent login <name>
