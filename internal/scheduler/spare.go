@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,9 +21,13 @@ import (
 )
 
 const (
-	// spareWindow is how long after their last launch a member keeps a
-	// spare, which also bounds how old its agent session can be.
-	spareWindow = 15 * time.Minute
+	// spareLife is how long after the last launch of its kind a spare is
+	// kept, which also bounds how old its agent session can be.
+	spareLife = 2 * time.Hour
+	// spareMemberLimit and spareHostLimit bound the spares one member and
+	// all members keep.
+	spareMemberLimit = 12
+	spareHostLimit   = 16
 	// spareMemoryBytes is the room above the memory guard's calm line a
 	// spare is made in. What its VM holds with the agent started is not
 	// measured.
@@ -35,98 +40,161 @@ type runHider interface {
 	Show(domain.RunID)
 }
 
-// spareTarget is the launch a member's spare is made for, their last one a
-// spare can stand in for.
+// spareTarget is a kind of launch a spare stands in for.
 type spareTarget struct {
 	workspace  domain.WorkspaceID
 	harness    string
+	account    domain.MemberID
 	permission domain.Permission
 	limits     domain.RunLimits
+	// parent is the session whose subsessions the spare serves, and
+	// baseBranch its branch, which they start from.
+	parent     domain.RunID
+	baseBranch string
 }
 
 // spare is a session made ahead of a launch: a hidden Enhanced run with no
-// task that a launch of its member claims. run and ready are guarded by
-// Scheduler.mu; spec is written once before the run's sandbox starts.
+// task that a launch of its member claims. run, ready, paused, since and
+// reserved are guarded by Scheduler.mu; spec is written once before the
+// run's sandbox starts.
 type spare struct {
 	member domain.MemberID
 	target spareTarget
+	// base is the commit a subsession's spare starts from.
+	base   string
 	cancel context.CancelFunc
 	done   chan struct{}
 	run    domain.RunID
-	// ready is set once the spare's agent session is open.
-	ready bool
+	// ready is set once the spare's agent session is open, and paused
+	// when its vCPUs were stopped then.
+	ready  bool
+	paused bool
+	since  time.Time
+	// reserved marks a spare a subsession was reserved under the session
+	// ID of: only that subsession's launch claims it.
+	reserved bool
 	// spec digests the sandbox the spare started in.
 	spec string
+}
+
+// spareSlot is what the spares follow of one kind of launch of a member.
+type spareSlot struct {
+	last time.Time
+	// base is the base commit of the last subsession launched.
+	base  string
+	spare *spare
 }
 
 // memberSpare is what the spares follow of one member.
 type memberSpare struct {
 	launching int
-	last      time.Time
-	target    *spareTarget
-	spare     *spare
+	slots     map[spareTarget]*spareSlot
 	// dropped counts the calls of DropSpares for the member.
 	dropped int
 }
 
-// spareable reports whether a spare can stand in for the launch of run: an
-// Enhanced session on the member's own default login, in one repository at
-// the workspace's base, that no connector, parent session or issue asked
-// for, of an agent that reads its instructions as a system prompt and takes
-// an effort on a live session.
-func spareable(run *domain.Run, opts domain.LaunchOptions, profile harness.Profile) bool {
-	return run.Mode == domain.LaunchACP && run.ACP && profile.ACPSystemPrompt && !profile.ACPEffortArgs &&
-		run.AccountMember() == run.MemberID && run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
-		len(run.Extras) == 0 && run.LinearIssueURL == "" && run.Via == "" && opts.FromCommit == "" && opts.ReservedRunID == ""
+// spareTargetOf returns the kind of launch run is, a subsession of parent
+// when that is set, and whether a spare can stand in for it: an Enhanced
+// session on a member's default login, in one repository, at the
+// workspace's base or its parent's commit, that no issue and no waiting
+// launch asked for, of an agent that takes an effort on a live session.
+func spareTargetOf(run *domain.Run, opts domain.LaunchOptions, profile harness.Profile, parent domain.RunID) (spareTarget, bool) {
+	target := spareTarget{
+		workspace: run.WorkspaceID, harness: run.Harness, account: run.AccountMember(),
+		// No tier named is the default tier.
+		permission: cmp.Or(run.Permission, domain.PermissionDefault), limits: run.Limits, parent: parent,
+	}
+	if parent != "" {
+		target.baseBranch = run.BaseBranch
+	}
+	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs &&
+		run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
+		len(run.Extras) == 0 && run.LinearIssueURL == "" && !opts.Intent && (opts.FromCommit == "") == (parent == "")
 }
 
-// launchBegan cancels member's spare while it still starts, since it holds
-// the member's cache lock, and keeps another from starting while the launch
-// runs. The returned func ends the launch: run is what it made, and target
-// the spare to keep for the member after it, nil for a launch no spare can
-// stand in for or one a schedule fired.
-func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, target *spareTarget) {
+// launchBegan cancels member's spares while they still start, since one
+// holds the member's cache lock, and keeps another from starting while the
+// launch runs. The returned func ends the launch: run is what it made, and
+// target the kind of launch to keep a spare for after it, nil for a launch
+// no spare can stand in for or one a schedule fired. A launch that comes
+// back for its spare starts none: a starting spare holds the cache lock
+// that launch waits for.
+func (s *Scheduler) launchBegan(member domain.MemberID) func(run *domain.Run, target *spareTarget, again bool) {
 	s.mu.Lock()
 	if s.members == nil {
 		s.members = make(map[domain.MemberID]*memberSpare)
 	}
 	m := s.members[member]
 	if m == nil {
-		m = &memberSpare{}
+		m = &memberSpare{slots: make(map[spareTarget]*spareSlot)}
 		s.members[member] = m
 	}
 	m.launching++
 	dropped := m.dropped
-	var starting *spare
-	if m.spare != nil && !m.spare.ready {
-		starting, m.spare = m.spare, nil
-		s.sparesKept.Add(-1)
+	var starting []*spare
+	for _, slot := range m.slots {
+		if slot.spare != nil && !slot.spare.ready {
+			starting = append(starting, slot.spare)
+			slot.spare = nil
+			s.sparesKept.Add(-1)
+		}
 	}
 	s.mu.Unlock()
-	if starting != nil {
-		s.goRemoveSpare(starting)
+	for _, sp := range starting {
+		s.goRemoveSpare(sp)
 	}
-	return func(run *domain.Run, target *spareTarget) {
+	return func(run *domain.Run, target *spareTarget, again bool) {
 		s.mu.Lock()
 		m.launching--
 		// A launch DropSpares ran during was admitted as what the member
 		// was before, so it leaves no target.
-		kept := run != nil && target != nil && m.dropped == dropped
-		if kept {
-			m.last, m.target = time.Now(), target
+		if run != nil && target != nil && m.dropped == dropped {
+			slot := m.slots[*target]
+			if slot == nil {
+				slot = &spareSlot{}
+				m.slots[*target] = slot
+			}
+			slot.last = time.Now()
+			if target.parent != "" {
+				slot.base = run.BaseCommit
+			}
 		}
 		s.mu.Unlock()
-		if kept {
-			// After the launch's agent has opened, so the spare's start
-			// takes nothing from it.
-			s.acp.afterOpening(run.ID, func() { s.goSpare(member) })
+		if run == nil {
+			if !again {
+				s.goSpares(member)
+			}
+			return
 		}
+		// After the launch's agent has opened, so a spare's start takes
+		// nothing from it.
+		s.acp.afterOpening(run.ID, func() { s.goSpares(member) })
 	}
 }
 
-// goSpare starts making member's spare when they launched within
-// spareWindow, have a target and no spare, and no launch of theirs runs.
-func (s *Scheduler) goSpare(member domain.MemberID) {
+// SpareAhead counts member as about to launch in workspace, as when they
+// open the launch dialog: the spares of their own launches there are kept
+// from now, and made when they have none.
+func (s *Scheduler) SpareAhead(member domain.MemberID, workspace domain.WorkspaceID) {
+	s.mu.Lock()
+	if m := s.members[member]; m != nil {
+		for target, slot := range m.slots {
+			// A zero last is a kind DropSpares forgot.
+			if target.workspace == workspace && target.parent == "" && !slot.last.IsZero() {
+				slot.last = time.Now()
+			}
+		}
+	}
+	s.mu.Unlock()
+	s.goSpares(member)
+}
+
+// goSpares starts making the spare member lacks for the kind of launch
+// they made last within spareLife, while no launch of theirs runs. One
+// starts at a time, as each holds the member's cache lock, and the next
+// once it is ready. At spareMemberLimit the spare of the kind launched
+// longest ago makes room for a newer kind.
+func (s *Scheduler) goSpares(member domain.MemberID) {
 	_, hides := s.cfg.Bus.(runHider)
 	_, caches := s.cfg.Runtime.(runtime.CacheRuntime)
 	if !hides || !caches || s.recovering.Load() {
@@ -134,27 +202,67 @@ func (s *Scheduler) goSpare(member domain.MemberID) {
 	}
 	s.mu.Lock()
 	m := s.members[member]
-	if s.superCtx.Err() != nil || m == nil || m.spare != nil || m.target == nil || m.launching > 0 || time.Since(m.last) >= spareWindow {
+	if s.superCtx.Err() != nil || m == nil || m.launching > 0 {
+		s.mu.Unlock()
+		return
+	}
+	var next, oldest *spareSlot
+	var target spareTarget
+	kept := 0
+	for t, slot := range m.slots {
+		switch sp := slot.spare; {
+		case sp != nil && !sp.ready:
+			s.mu.Unlock()
+			return
+		case sp != nil:
+			kept++
+			if !sp.reserved && (oldest == nil || slot.last.Before(oldest.last)) {
+				oldest = slot
+			}
+		case time.Since(slot.last) < spareLife && (next == nil || slot.last.After(next.last)):
+			next, target = slot, t
+		}
+	}
+	var evicted *spare
+	if next != nil && kept >= spareMemberLimit && oldest != nil && oldest.last.Before(next.last) {
+		evicted, oldest.spare = oldest.spare, nil
+		s.sparesKept.Add(-1)
+		kept--
+	}
+	if evicted != nil {
+		slog.Info("scheduler: removed a spare session for a newer kind of launch", "member", member, "run", evicted.run)
+		defer s.goRemoveSpare(evicted)
+	}
+	if next == nil || kept >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit {
 		s.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(s.superCtx)
-	sp := &spare{member: member, target: *m.target, cancel: cancel, done: make(chan struct{})}
-	m.spare = sp
+	sp := &spare{member: member, target: target, base: next.base, cancel: cancel, done: make(chan struct{})}
+	next.spare = sp
 	s.sparesKept.Add(1)
 	s.wg.Add(1)
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
-		defer close(sp.done)
-		defer cancel()
-		s.makeSpare(ctx, sp)
+		made := s.makeSpare(ctx, sp)
+		cancel()
+		close(sp.done)
+		if made {
+			s.goSpares(member)
+		}
 	}()
 }
 
-func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) {
-	_, err := s.launch(ctx, sp.target.workspace, sp.member, sp.member, "", sp.target.harness, domain.LaunchACP,
-		domain.LaunchOptions{Permission: sp.target.permission, Limits: sp.target.limits, RequestedAccount: sp.member}, sp)
+// makeSpare reports whether it made sp, which then waits with its vCPUs
+// stopped. A kind of launch whose spare cannot be made is forgotten until
+// the member's next launch of it.
+func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
+	began := time.Now()
+	_, err := s.launch(ctx, sp.target.workspace, sp.member, sp.target.account, "", sp.target.harness, domain.LaunchACP, domain.LaunchOptions{
+		Permission: sp.target.permission, Limits: sp.target.limits, RequestedAccount: sp.target.account,
+		FromCommit: sp.base, FromBranch: sp.target.baseBranch,
+	}, sp)
 	s.mu.Lock()
 	run := sp.run
 	s.mu.Unlock()
@@ -163,24 +271,65 @@ func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) {
 			_, err, _ = s.acp.liveNow(run)
 		}
 	}
+	// Stopped before a launch can take the spare, which resumes it.
+	paused := err == nil && s.pauseSpare(ctx, run)
 	s.mu.Lock()
 	m := s.members[sp.member]
-	kept := err == nil && m != nil && m.spare == sp
+	var slot *spareSlot
+	if m != nil {
+		slot = m.slots[sp.target]
+	}
+	kept := err == nil && slot != nil && slot.spare == sp
+	sp.paused = paused
 	if kept {
-		sp.ready = true
-	} else if m != nil && m.spare == sp {
-		m.spare = nil
+		sp.ready, sp.since = true, time.Now()
+	} else if slot != nil && slot.spare == sp {
+		slot.spare = nil
 		s.sparesKept.Add(-1)
+		if ctx.Err() == nil {
+			delete(m.slots, sp.target)
+		}
 	}
 	s.mu.Unlock()
 	if kept {
-		slog.Info("scheduler: spare session ready", "member", sp.member, "run", run)
-		return
+		slog.Info("scheduler: spare session ready", "member", sp.member, "run", run, "took", time.Since(began).Round(time.Millisecond), "paused", paused)
+		return true
 	}
 	if err != nil && ctx.Err() == nil {
 		slog.Info("scheduler: no spare session", "member", sp.member, "error", err)
 	}
 	s.removeSpareRun(run)
+	return false
+}
+
+// pauseSpare halts spare run's VM as an idle session's is halted, and
+// reports whether it did. The run is not recorded asleep: a spare is
+// claimed or removed, never woken, saved or unloaded.
+func (s *Scheduler) pauseSpare(ctx context.Context, run domain.RunID) bool {
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	// A run that ended since its agent opened has no VM to stop.
+	if !ok || entry == nil {
+		return false
+	}
+	if err := vms.Halt(ctx, entry.containerID); err != nil {
+		slog.Warn("scheduler: the spare session waits with its vCPUs running", "run", run, "error", err)
+		return false
+	}
+	return true
+}
+
+// spareParent returns the session whose subsessions spare run serves: the
+// instructions its agent starts with name that parent.
+func (s *Scheduler) spareParent(run domain.RunID) domain.RunID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil && entry.spare != nil {
+		return entry.spare.target.parent
+	}
+	return ""
 }
 
 // hideSpare records the run a spare was created as, before anything is
@@ -196,23 +345,121 @@ func (s *Scheduler) hideSpare(sp *spare, run domain.RunID) {
 func (s *Scheduler) spareReady(member domain.MemberID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := s.members[member]
-	return m != nil && m.spare != nil && m.spare.ready
+	if m := s.members[member]; m != nil {
+		for _, slot := range m.slots {
+			if slot.spare != nil && slot.spare.ready && !slot.spare.reserved {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// takeSpare gives the caller member's ready spare, which it must claim or
-// remove.
-func (s *Scheduler) takeSpare(member domain.MemberID) *spare {
+// takeSpare gives the caller member's ready spare for target, or the one a
+// subsession was reserved under the session ID reserved of, which it must
+// claim or remove.
+func (s *Scheduler) takeSpare(member domain.MemberID, target spareTarget, reserved domain.RunID) *spare {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.members[member]
-	if m == nil || m.spare == nil || !m.spare.ready {
+	if m == nil {
 		return nil
 	}
-	sp := m.spare
-	m.spare = nil
-	s.sparesKept.Add(-1)
-	return sp
+	for t, slot := range m.slots {
+		sp := slot.spare
+		if sp == nil || !sp.ready || sp.reserved != (reserved != "") || reserved != "" && sp.run != reserved || reserved == "" && t != target {
+			continue
+		}
+		slot.spare = nil
+		s.sparesKept.Add(-1)
+		return sp
+	}
+	return nil
+}
+
+// ReserveSpare returns the session ID of member's ready spare for a
+// subsession of parent with agent harness on account, which that
+// subsession is then reserved under so its launch claims the spare, or ""
+// when they have none.
+func (s *Scheduler) ReserveSpare(member domain.MemberID, parent domain.RunID, harness string, account domain.MemberID) domain.RunID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m := s.members[member]; m != nil {
+		for t, slot := range m.slots {
+			if sp := slot.spare; sp != nil && sp.ready && !sp.reserved && t.parent == parent && t.harness == harness && t.account == account {
+				sp.reserved = true
+				return sp.run
+			}
+		}
+	}
+	return ""
+}
+
+// DropReservedSpare removes the spare ReserveSpare returned as run, which
+// no subsession starts as. The member's next launch makes another.
+func (s *Scheduler) DropReservedSpare(member domain.MemberID, run domain.RunID) {
+	if sp := s.takeSpare(member, spareTarget{}, run); sp != nil {
+		slog.Info("scheduler: removed a spare session whose subsession did not start", "member", member, "run", run)
+		s.goRemoveSpare(sp)
+	}
+}
+
+// errSpareMissed is the launch of a subsession that cannot start yet under
+// the session ID of the spare it was reserved under.
+var errSpareMissed = errors.New("its spare session is not to be claimed now")
+
+// SpareMissed reports whether err is the launch of a subsession that did
+// not claim the spare it was reserved under, and is launched again once
+// AwaitSpare has returned. The spare differs from it and is being removed,
+// and it then starts cold under the same session ID; or the member's cache
+// lock was held, and it then claims the spare.
+func (s *Scheduler) SpareMissed(err error) bool { return errors.Is(err, errSpareMissed) }
+
+// AwaitSpare returns once spare session run is removed, or waits for its
+// subsession while its member's cache lock is free, or after
+// finalizeTimeout.
+func (s *Scheduler) AwaitSpare(ctx context.Context, run domain.RunID) {
+	ctx, cancel := context.WithTimeout(ctx, finalizeTimeout)
+	defer cancel()
+	for {
+		row, err := s.cfg.Store.GetRun(ctx, run)
+		if errors.Is(err, store.ErrNotFound) || err == nil && (!row.Spare || s.spareWaits(row.MemberID, run) && !s.cachesBusy(row.HomeMember())) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// spareWaits reports whether member keeps the ready spare run.
+func (s *Scheduler) spareWaits(member domain.MemberID, run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m := s.members[member]; m != nil {
+		for _, slot := range m.slots {
+			if slot.spare != nil && slot.spare.ready && slot.spare.run == run {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// cachesBusy reports whether member's cache lock is held, as by another
+// start of theirs, which may hold it through a VM boot. A claim needs the
+// lock and never waits for it under its caller's admission.
+func (s *Scheduler) cachesBusy(member domain.MemberID) bool {
+	if s.cfg.Homes == nil {
+		return false
+	}
+	unlock, free := s.cfg.Homes.TryLockCaches(member)
+	if free {
+		unlock()
+	}
+	return !free
 }
 
 // savedWaits reports whether a session the memory guard saved while it
@@ -279,6 +526,20 @@ func (s *Scheduler) removeSpareRun(run domain.RunID) {
 	}
 	ctx, cancel := context.WithTimeout(s.superCtx, finalizeTimeout)
 	defer cancel()
+	// A spare whose vCPUs are stopped runs again first, so its agent ends
+	// as a running session's does.
+	s.mu.Lock()
+	entry := s.runs[run]
+	paused := entry != nil && entry.spare != nil && entry.spare.paused
+	if paused {
+		entry.spare.paused = false
+	}
+	s.mu.Unlock()
+	if paused {
+		if err := s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, entry.containerID); err != nil {
+			slog.Warn("scheduler: resume a spare session to remove it", "run", run, "error", err)
+		}
+	}
 	row, err := s.cfg.Store.GetRun(ctx, run)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -361,10 +622,12 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 	}
 	var dropped []*spare
 	for _, m := range s.members {
-		if m.spare != nil && (match == nil || match(m.spare)) {
-			dropped = append(dropped, m.spare)
-			m.spare = nil
-			s.sparesKept.Add(-1)
+		for _, slot := range m.slots {
+			if slot.spare != nil && (match == nil || match(slot.spare)) {
+				dropped = append(dropped, slot.spare)
+				slot.spare = nil
+				s.sparesKept.Add(-1)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -395,17 +658,29 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 	return len(removed) > 0
 }
 
-// DropSpares removes the spare kept for member and forgets what it was made
-// for, so none is made again before their next launch. With wait it returns
-// once the spare's sandbox is gone.
+// DropSpares removes the spares kept for member and those their teammates
+// keep on member's account, and forgets what they were made for, so none is
+// made again before the next launch of that kind. With wait it returns once
+// their sandboxes are gone.
 func (s *Scheduler) DropSpares(ctx context.Context, member domain.MemberID, wait bool) {
 	s.mu.Lock()
+	for id, m := range s.members {
+		for target, slot := range m.slots {
+			if id != member && target.account != member {
+				continue
+			}
+			// One with a spare goes with the sweep after dropSpares has
+			// taken that.
+			if slot.last = (time.Time{}); slot.spare == nil {
+				delete(m.slots, target)
+			}
+		}
+	}
 	if m := s.members[member]; m != nil {
-		m.target = nil
 		m.dropped++
 	}
 	s.mu.Unlock()
-	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member })
+	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member || sp.target.account == member })
 }
 
 // removeWorkspaceSpares removes the spares made in workspace before it is
@@ -413,16 +688,21 @@ func (s *Scheduler) DropSpares(ctx context.Context, member domain.MemberID, wait
 func (s *Scheduler) removeWorkspaceSpares(ctx context.Context, workspace domain.WorkspaceID) {
 	s.mu.Lock()
 	for _, m := range s.members {
-		if m.target != nil && m.target.workspace == workspace {
-			m.target = nil
+		for target, slot := range m.slots {
+			if target.workspace != workspace {
+				continue
+			}
+			if slot.last = (time.Time{}); slot.spare == nil {
+				delete(m.slots, target)
+			}
 		}
 	}
 	s.mu.Unlock()
 	s.dropSpares(ctx, true, func(sp *spare) bool { return sp.target.workspace == workspace })
 }
 
-// sweepSpares removes the spare of a member who has not launched within
-// spareWindow and one whose run ended on its own, and tries again the
+// sweepSpares removes the spare of a kind of launch a member has not made
+// within spareLife and one whose run ended on its own, and tries again the
 // removals that failed.
 func (s *Scheduler) sweepSpares() {
 	var gone []*spare
@@ -434,16 +714,21 @@ func (s *Scheduler) sweepSpares() {
 	}
 	s.wg.Add(len(left))
 	for member, m := range s.members {
-		old := time.Since(m.last) >= spareWindow
-		switch sp := m.spare; {
-		case sp == nil:
-			if old && m.launching == 0 {
-				delete(s.members, member)
+		for target, slot := range m.slots {
+			old := time.Since(slot.last) >= spareLife
+			switch sp := slot.spare; {
+			case sp == nil:
+				if old {
+					delete(m.slots, target)
+				}
+			case sp.ready && (old || s.runs[sp.run] == nil || s.runs[sp.run].status.Terminal()):
+				gone = append(gone, sp)
+				slot.spare = nil
+				s.sparesKept.Add(-1)
 			}
-		case sp.ready && (old || s.runs[sp.run] == nil || s.runs[sp.run].status.Terminal()):
-			gone = append(gone, sp)
-			m.spare = nil
-			s.sparesKept.Add(-1)
+		}
+		if len(m.slots) == 0 && m.launching == 0 {
+			delete(s.members, member)
 		}
 	}
 	s.mu.Unlock()
