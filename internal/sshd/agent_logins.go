@@ -35,7 +35,7 @@ func init() {
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
-	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error)
 	StartLoginSignIn(ctx context.Context, member domain.MemberID, id domain.LoginID, cols, rows uint) (ptyhost.SessionKey, error)
 	LoginSignInResult(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) (domain.AgentLogin, error)
 	CancelLoginSignIn(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error
@@ -113,6 +113,11 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true}}
 	}
+	shareNew, err := s.cfg.Store.ShareNewLogins(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	out.ShareNew = shareNew
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		out.Logins = append(out.Logins, s.agentLoginWire(l))
@@ -185,8 +190,18 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr = s.mayLaunch(ctx, member, protocol.MethodAgentLoginAdd); perr != nil {
 		return nil, perr
 	}
+	var shared bool
+	var err error
+	if p.Shared != nil {
+		shared, err = *p.Shared, s.cfg.Store.SetShareNewLogins(ctx, member, *p.Shared)
+	} else {
+		shared, err = s.cfg.Store.ShareNewLogins(ctx, member)
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
 	via, _, _ := auditVia(ctx)
-	id, err := signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, func(login domain.AgentLogin) {
+	id, err := signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, func(login domain.AgentLogin) {
 		s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
 			Method: MethodAgentLoginAdded, Target: string(login.ID), Security: true})
 	})

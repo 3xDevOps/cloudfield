@@ -135,6 +135,11 @@ func refusedTerminal(opened *atomic.Int32, code int, message string) func() (*cl
 	}
 }
 
+// addedWork is what the CLI prints for the unshared subscription login
+// work the stand-in results add.
+const addedWork = "added login work: subscription, plan max\n" +
+	"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share work on\n"
+
 func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginResult: result})
@@ -148,7 +153,7 @@ func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	if got, want := errOut.String(), "cli: write terminal header: EOF\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if got, want := out.String(), "added login work: subscription, plan max\n"; got != want {
+	if got, want := out.String(), addedWork; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 }
@@ -176,7 +181,7 @@ func TestFollowSignInReportsASignInThatEndedOnce(t *testing.T) {
 	if err := followSignIn(&out, &errOut, c, "claude", "lgn-test1", ended); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || errOut.Len() != 0 {
+	if out.String() != addedWork || errOut.Len() != 0 {
 		t.Errorf("stdout %q, stderr %q; want the added login alone", out.String(), errOut.String())
 	}
 
@@ -223,7 +228,9 @@ func TestSignInEndedSaysHowToTurnOffAnAddedLoginsSwitches(t *testing.T) {
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
 				"Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n" +
 				"Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n"},
-		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"}, "added login quiet: subscription\n"},
+		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"},
+			"added login quiet: subscription\n" +
+				"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share quiet on\n"},
 	} {
 		var out bytes.Buffer
 		if err := signInEnded(&out, "claude", "lgn-test1", &tc.login, nil); err != nil {
@@ -412,7 +419,7 @@ func TestFollowSignInWaitsForASignInThatIsEnding(t *testing.T) {
 	if got, want := errOut.String(), "cli: terminal: ptyhost: terminal ended\nwaiting for the sign-in of login lgn-test1 to end; Ctrl-C stops waiting and leaves it running\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
 	}
-	if out.String() != "added login work: subscription, plan max\n" || opened.Load() != 1 {
+	if out.String() != addedWork || opened.Load() != 1 {
 		t.Errorf("opened %d times, stdout %q; want the added login after one open", opened.Load(), out.String())
 	}
 }

@@ -47,7 +47,7 @@ func (e *signInEnv) startSaving(t *testing.T, id domain.LoginID) (dir string, sa
 // nothing.
 func TestCancellingASignInThatNeverOpened(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", func(domain.AgentLogin) { t.Error("a cancelled sign-in reported a login added") })
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported a login added") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestCancellingASignInThatNeverOpened(t *testing.T) {
 // its container and directory go before cancel returns.
 func TestCancellingARunningSignInAddsNothing(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", func(domain.AgentLogin) { t.Error("a cancelled sign-in reported a login added") })
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported a login added") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestCancellingARunningSignInAddsNothing(t *testing.T) {
 func TestCancellingAFinishedSignInKeepsItsLogin(t *testing.T) {
 	e := newSignInEnv(t)
 	var added []domain.AgentLogin
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", func(l domain.AgentLogin) { added = append(added, l) })
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, func(l domain.AgentLogin) { added = append(added, l) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestASignInWhoseTranscriptStaysAddsNothing(t *testing.T) {
 // what was left, and the next reconcile removes the transcript.
 func TestASignInWhoseCleanupRanOutOfTimeKeepsItsDirectory(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

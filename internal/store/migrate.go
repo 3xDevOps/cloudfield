@@ -2912,6 +2912,11 @@ CREATE TABLE host_ops (
 CREATE INDEX idx_host_ops_run ON host_ops(run_id, generation, seq);
 CREATE INDEX idx_host_ops_open ON host_ops(host_id) WHERE state IN ('sent', 'unknown');
 `,
+	// v129: whether a member's next added login starts on for shares, the
+	// choice of their last add that made one; on until they choose.
+	`
+ALTER TABLE members ADD COLUMN share_new_logins INTEGER NOT NULL DEFAULT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
