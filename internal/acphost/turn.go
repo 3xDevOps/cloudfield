@@ -305,6 +305,7 @@ func awaitAccept(ctx context.Context, ack *turnAck) (Receipt, error) {
 			return Receipt{}, fmt.Errorf("acphost: %w: %w", domain.ErrPromptRefused, ack.err)
 		}
 	case <-grace.C:
+		return Receipt{Outcome: OutcomeSent, Grace: true}, nil
 	case <-ctx.Done():
 		return Receipt{}, ctx.Err()
 	}

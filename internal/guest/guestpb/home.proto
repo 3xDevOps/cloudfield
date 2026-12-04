@@ -26,6 +26,11 @@ service Home {
   rpc Fsync(HomeHandleRequest) returns (HomeErrnoReply);
   rpc Release(HomeHandleRequest) returns (HomeErrnoReply);
   rpc Statfs(HomeNodeRequest) returns (HomeStatfsReply);
+  rpc Lock(HomeLockRequest) returns (HomeErrnoReply);
+  rpc Getlk(HomeLockRequest) returns (HomeLockReply);
+  // LockRelease drops every byte-range lock of owner on the handle's file,
+  // as a close does.
+  rpc LockRelease(HomeLockRequest) returns (HomeErrnoReply);
 }
 
 // A path names a file from the root of the service: "" is the root, which
@@ -180,4 +185,41 @@ message HomeStatfsReply {
   uint32 bsize = 7;
   uint32 namelen = 8;
   uint32 frsize = 9;
+}
+
+// HomeLockRequest names a lock on the regular file a handle has open. The
+// service holds it as a host lock, so it conflicts with every other VM's
+// and every host process's lock on that file; on a read-only share it holds
+// only within this VM. Lock never waits: a conflict is errno EAGAIN. A
+// handle the service does not hold, as after it restarted, is errno EBADFD
+// and changes nothing: the guest opens the file again, then sets its locks
+// again.
+message HomeLockRequest {
+  HomeHandle handle = 1;
+  // owner is the guest kernel's lock owner. Byte ranges of one owner on one
+  // file never conflict with each other.
+  uint64 owner = 2;
+  // flock asks for a flock(2) lock of the handle instead of a byte range.
+  bool flock = 3;
+  // type is F_RDLCK, F_WRLCK or F_UNLCK.
+  uint32 type = 4;
+  // start and end are the first and last byte; end 2^63-1 runs to the end
+  // of the file. A flock ignores them.
+  uint64 start = 5;
+  uint64 end = 6;
+  // pid is the guest process asking, which a Getlk this lock blocks reports.
+  uint32 pid = 7;
+}
+
+// HomeLockReply is the first lock that conflicts with the one asked for,
+// type F_UNLCK for none. pid is the guest process of a lock this VM holds
+// with the same type and bytes, which blocks the asked lock too, and 0 when
+// none matches. It does not prove which lock the kernel reported: another
+// VM or a host process can hold an identical read lock.
+message HomeLockReply {
+  int32 errno = 1;
+  uint32 type = 2;
+  uint64 start = 3;
+  uint64 end = 4;
+  uint32 pid = 5;
 }

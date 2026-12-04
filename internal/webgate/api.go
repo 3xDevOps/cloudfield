@@ -31,6 +31,9 @@ const (
 	maxEditorWriteRequestBody = 6*(64<<20) + MaxRequestBody
 	// 120 s of 16 kHz PCM16 WAV is 5 MiB in base64, plus hints.
 	maxDictationRequestBody = 6 << 20
+	// A member.import request carries an export file of up to 4 MiB
+	// (portable.MaxBytes) in base64, plus its options.
+	maxMemberImportRequestBody = 4*(4<<20)/3 + MaxRequestBody
 	// One TLS record, so a reader taking a record per idle limit keeps an
 	// import's reply going on every protocol.
 	importReplyPiece = 16 << 10
@@ -40,6 +43,7 @@ const (
 // slots and its transfer deadlines, each with the noun its busy refusal uses.
 var importMethods = map[string]string{
 	protocol.MethodConfigImport: "configuration",
+	protocol.MethodMemberImport: "member",
 }
 
 func requestBodyLimit(method string) int64 {
@@ -52,6 +56,8 @@ func requestBodyLimit(method string) int64 {
 		return maxEditorWriteRequestBody
 	case protocol.MethodDictationTranscribe:
 		return maxDictationRequestBody
+	case protocol.MethodMemberImport:
+		return maxMemberImportRequestBody
 	default:
 		return MaxRequestBody
 	}

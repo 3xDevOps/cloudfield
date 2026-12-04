@@ -203,10 +203,10 @@ describe('sign-in dialog: add', () => {
 
   it('shows the server\'s refusal of added logins instead of the Name step', async () => {
     const user = userEvent.setup()
-    show({ agentLoginState: vi.fn(async () => state({ added_refused: "session VMs cannot verify an added login's mounts yet" })) })
+    show({ agentLoginState: vi.fn(async () => state({ added_refused: "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one" })) })
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog')
-    expect((await within(dialog).findByRole('alert')).textContent).toBe("session VMs cannot verify an added login's mounts yet")
+    expect((await within(dialog).findByRole('alert')).textContent).toBe("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
     expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
     expect(within(dialog).getByRole('heading', { name: 'Added logins cannot run on this server' })).toBeDefined()
     expect(within(dialog).queryByRole('list', { name: 'Steps' })).toBeNull()
@@ -267,8 +267,8 @@ describe('sign-in dialog: add', () => {
     const client = show({
       agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000009' })),
       agentLoginResult: vi.fn(async () => {
-        vi.mocked(client.agentLoginState).mockResolvedValue(state({ added_refused: "session VMs cannot verify an added login's mounts yet" }))
-        throw new ApiError(200, "session VMs cannot verify an added login's mounts yet", -32603)
+        vi.mocked(client.agentLoginState).mockResolvedValue(state({ added_refused: "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one" }))
+        throw new ApiError(200, "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one", -32603)
       }),
     })
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
@@ -278,7 +278,7 @@ describe('sign-in dialog: add', () => {
     await within(dialog).findByRole('heading', { name: 'Not added: spare' })
     await waitFor(() => expect(client.agentLoginState).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull())
-    expect(within(dialog).getByRole('alert').textContent).toBe("session VMs cannot verify an added login's mounts yet")
+    expect(within(dialog).getByRole('alert').textContent).toBe("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
   })
 
   it('cancels through the server, shows its refusal verbatim, and closes once it is cancelled', async () => {

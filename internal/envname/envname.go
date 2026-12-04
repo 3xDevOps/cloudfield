@@ -39,3 +39,12 @@ func Getenv(old string) string {
 func Legacy(old string) string {
 	return os.Getenv(old)
 }
+
+// SetName is the name of the variable Get reads old from: New(old) when it is
+// not empty, else old. A message about a set variable names it.
+func SetName(getenv func(string) string, old string) string {
+	if getenv(New(old)) != "" || getenv(old) == "" {
+		return New(old)
+	}
+	return old
+}

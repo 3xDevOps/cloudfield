@@ -31,7 +31,7 @@ func (g *countingGuard) Answered() error {
 	defer g.mu.Unlock()
 	g.answers++
 	if g.ups == 1 && g.answers == g.failAnswerAfter {
-		return errors.New("push the freeze timer back: start-limit-hit")
+		return errors.New("feed aether-host.service's watchdog: NOTIFY_SOCKET is not set")
 	}
 	return nil
 }

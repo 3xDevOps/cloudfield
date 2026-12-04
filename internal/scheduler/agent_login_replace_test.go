@@ -187,7 +187,8 @@ func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
 	if string(kept[:n]) != addedLoginFile {
 		t.Fatalf("the file a session held = %s; want what it held before", kept[:n])
 	}
-	if identity, err := e.logins.Identity(e.member.ID, "claude", work.ID); err != nil || identity.Plan != "max" || identity.Email != "ada@work.example.test" {
+	identity, err := e.logins.Identity(e.member.ID, "claude", work.ID)
+	if err != nil || identity.Plan != "max" || identity.Email != "ada@work.example.test" {
 		t.Fatalf("identity = %+v, %v", identity, err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -429,7 +430,7 @@ func TestSignInAgainKeepsTheOldProfileWhileTheLoginIsInUse(t *testing.T) {
 		}
 	})
 	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
-	if err := e.db.CreateRun(ctx, run); err != nil {
+	if err = e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	id, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false))

@@ -67,7 +67,7 @@ func TestRootGroupFreezeHoldsThroughAUnitKill(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	start := time.Now()
-	if err := f.Freeze(t.Context(), "timer", true, 0); err != nil {
+	if err := f.Freeze(t.Context(), "stopped", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("frozen in %s", time.Since(start))
