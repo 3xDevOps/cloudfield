@@ -307,8 +307,18 @@ func (r recordingBrowserRuntime) CreateBrowser(ctx context.Context, spec runtime
 		slog.Warn("scheduler: the image record cannot be used; the browser image is not recorded", "tag", spec.Image, "error", recordErr)
 		return id, nil
 	}
-	s.writeImageRecord(append(tags, spec.Image), data, missing)
+	s.writeImageRecord(withLegacyName(tags, spec.Image), data, missing)
 	return id, nil
+}
+
+// withLegacyName appends ref and the aether-* tag Docker keeps beside a
+// cloudfield-* one, so a later sweep removes both.
+func withLegacyName(tags []string, ref string) []string {
+	tags = append(tags, ref)
+	if legacy := runtime.LegacyImageName(ref); legacy != "" {
+		tags = append(tags, legacy)
+	}
+	return tags
 }
 
 // vmImageStore is a runtime with its own image store under this server's
@@ -441,7 +451,7 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 		return
 	}
 	if s.cfg.StandardImage == s.cfg.DefaultStandardImage {
-		recorded = append(recorded, s.cfg.StandardImage)
+		recorded = withLegacyName(recorded, s.cfg.StandardImage)
 	}
 	slices.Sort(recorded)
 	kept := make([]string, 0, len(recorded))

@@ -674,6 +674,9 @@ func TestEnsureTerminalKeepsContainerAcrossTheImagesTwoNames(t *testing.T) {
 		if next.ContainerID != first.ContainerID {
 			t.Fatalf("a server on %s replaced the kept container created from the other name of the same release", image)
 		}
+		if next.Image != first.Image {
+			t.Fatalf("a server on %s recorded the kept terminal's image as %q, want %q", image, next.Image, first.Image)
+		}
 	}
 }
 

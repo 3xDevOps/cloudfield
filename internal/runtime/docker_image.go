@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,36 @@ const localImageRepo = "aether/"
 // host, which no registry has.
 func LocalOnlyImage(ref string) bool {
 	return strings.HasPrefix(ref, localImageRepo)
+}
+
+// LegacyImageName is the aether-* name of a cloudfield-standard or
+// cloudfield-browser tag, which a release publishes at the same digest, or ""
+// for any other reference.
+func LegacyImageName(ref string) string {
+	i := strings.LastIndex(ref, ":")
+	if i < 0 || strings.ContainsAny(ref[i:], "/@") || strings.Contains(ref, "@") {
+		return ""
+	}
+	dir, base := path.Split(ref[:i])
+	kind, ok := strings.CutPrefix(base, "cloudfield-")
+	if dir == "" || !ok || kind != "standard" && kind != "browser" {
+		return ""
+	}
+	return dir + "aether-" + kind + ref[i:]
+}
+
+// keepLegacyName tags a local cloudfield-* session image under its aether-*
+// name when that name is missing, so a later start that cannot read the
+// release manifest, and so asks for aether-*, finds it without a pull.
+func (d *Docker) keepLegacyName(ctx context.Context, ref string) error {
+	legacy := LegacyImageName(ref)
+	if legacy == "" {
+		return nil
+	}
+	if exists, err := d.ImageExists(ctx, legacy); exists || err != nil {
+		return err
+	}
+	return d.TagImage(ctx, ref, legacy)
 }
 
 // ImageExists reports whether the daemon holds ref locally, without pulling.

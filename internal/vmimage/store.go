@@ -177,7 +177,17 @@ func (s *Store) pull(ctx context.Context, ref string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.tagLocked(ref, id)
+	tags, err := s.readTags()
+	if err != nil {
+		return err
+	}
+	tags[ref] = id
+	// A later start that cannot read the release manifest asks for the
+	// aether-* name of the same image.
+	if legacy := runtime.LegacyImageName(ref); legacy != "" && tags[legacy] == "" {
+		tags[legacy] = id
+	}
+	return s.writeTags(tags)
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;

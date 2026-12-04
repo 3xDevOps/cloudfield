@@ -1005,8 +1005,8 @@ func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sched.sweepCaches(t.Context(), false)
-	if got := readImageRecord(t, e); got != previous+"\n"+current+"\n" {
-		t.Fatalf("record = %q, want the terminal's aether-* image seeded", got)
+	if got := readImageRecord(t, e); got != previous+"\n"+host+"aether-standard:v2\n"+current+"\n" {
+		t.Fatalf("record = %q, want the terminal's aether-* image seeded and the current tag under both names", got)
 	}
 	if err := e.db.PutTerminal(t.Context(), &domain.Terminal{Member: e.member.ID, Image: current}); err != nil {
 		t.Fatal(err)
@@ -1014,5 +1014,24 @@ func TestSweepSeedsTheRecordFromTheOtherNameToo(t *testing.T) {
 	e.sched.sweepCaches(t.Context(), false)
 	if e.rt.hasImage(previous) {
 		t.Fatal("sweep kept the aether-* image nothing references any more")
+	}
+}
+
+// Docker keeps an aether-* tag beside each cloudfield-* one it pulls; the
+// sweep after an update removes both.
+func TestSweepRemovesTheLegacyTagKeptBesideAPreviousVersion(t *testing.T) {
+	e := newTestEnv(t, nil)
+	host := "registry.example/"
+	previous, current := host+"cloudfield-standard:v1", host+"cloudfield-standard:v2"
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = previous, previous
+	e.rt.images = map[string]string{previous: "old", host + "aether-standard:v1": "old"}
+	e.sched.sweepCaches(t.Context(), false)
+	e.sched.cfg.StandardImage, e.sched.cfg.DefaultStandardImage = current, current
+	e.rt.images[current], e.rt.images[host+"aether-standard:v2"] = "new", "new"
+	e.sched.sweepCaches(t.Context(), false)
+	for _, image := range []string{previous, host + "aether-standard:v1"} {
+		if e.rt.hasImage(image) {
+			t.Errorf("sweep kept %s after the update", image)
+		}
 	}
 }

@@ -200,7 +200,7 @@ func (d *Docker) pull(ctx context.Context, ref string) error {
 	if _, err := io.Copy(io.Discard, rc); err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
 	}
-	return nil
+	return d.keepLegacyName(ctx, ref)
 }
 
 // SysboxRegistered reports whether the daemon lists the sysbox-runc runtime.
@@ -1070,6 +1070,9 @@ func (d *Docker) ImageUser(ctx context.Context, ref string) (string, error) {
 	}
 	if err != nil {
 		return "", fmt.Errorf("runtime: inspect image %s: %w", ref, err)
+	}
+	if err = d.keepLegacyName(ctx, ref); err != nil {
+		return "", err
 	}
 	if info.Config == nil {
 		return "", nil

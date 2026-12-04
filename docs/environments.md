@@ -43,8 +43,13 @@ The server uses the image tagged for its own release, from
 before the `cloudfield-*` images does. The server reads the manifest once at
 start; when it cannot (`serve` logs `session images keep their aether-*
 names`, or `CLOUDFIELD_NO_UPDATE_CHECK` is set) it uses the `aether-standard`
-name. Both names carry the same image. A container keeps the name it started
-from, and the hourly cleanup removes an unused tag under either name. An admin
+name. Both names carry the same image: the server tags each `cloudfield-*`
+image it pulls as its `aether-*` twin too, in Docker and in the session VM
+image store, so a start
+that cannot read the manifest finds the image on the host without a pull. A
+change of name between starts keeps your environment and its unsaved changes.
+A container keeps the name it started from, and the hourly cleanup removes an
+unused tag under either name. An admin
 can point the server elsewhere with `--standard-image`. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
 `/bin/sh`, and glibc with bash, curl and tar (editors need them, see
 [terminal.md](terminal.md#editors)).
