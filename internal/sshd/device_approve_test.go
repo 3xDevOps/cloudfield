@@ -98,9 +98,11 @@ func TestApproveDeviceByID(t *testing.T) {
 	}
 }
 
-// Every device approval is in audit history with the device as target,
-// like a revocation: one that accepts an invitation, one by id, and those
-// refused; only those that approved something are security entries.
+// Every device approval is in audit history: one that accepts an
+// invitation, one by id, and those refused; only those that approved
+// something are security entries. The target is the device the server
+// found, never the caller's text: a pasted code, approval command or
+// unknown id leaves it empty, as does a device the refusal hides.
 func TestDeviceApprovalIsAudited(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -121,19 +123,41 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 	phone := device(phoneKey)
 	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: mallory().Login, Role: domain.RoleCollaborator})
 	malloryKey := newSigner(t)
-	approveAsAdmin(t, e, e.refusedForApproval(t, mallory(), malloryKey, "mallory-phone"))
+	malloryCode := e.refusedForApproval(t, mallory(), malloryKey, "mallory-phone")
 	malloryPhone := device(malloryKey)
+	raw, _ := json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(malloryPhone.ID)})
+	if _, perr := e.srv.dispatch(withDevice(phone.Member, phone), phone.Member, protocol.MethodMemberDeviceApprove, raw); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Fatalf("admin approving a device on another's invitation = %v, want CodeNotFound", perr)
+	}
+	approveAsAdmin(t, e, malloryCode)
+	malloryPhone = device(malloryKey)
 	laptopKey := newSigner(t)
 	laptopCode := e.refusedForApproval(t, octo, laptopKey, "laptop")
 	laptop := device(laptopKey)
+	// The command line a device nobody else can approve is shown, as a
+	// person would paste it.
+	shown := (&edgeproto.Refused{Kind: edgeproto.RefusedDevicePending, Device: "laptop", ApprovalCode: laptopCode}).Error()
+	var pasted string
+	for line := range strings.Lines(shown) {
+		if strings.Contains(line, "device approve "+laptopCode) {
+			pasted = strings.TrimSpace(line)
+			break
+		}
+	}
+	if pasted == "" {
+		t.Fatalf("refusal %q shows no approval command", shown)
+	}
 
-	raw, _ := json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)})
+	raw, _ = json.Marshal(protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)})
 	if _, perr := e.srv.dispatch(withDevice(malloryPhone.Member, malloryPhone), malloryPhone.Member, protocol.MethodMemberDeviceApprove, raw); perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("collaborator approving another member's device = %v, want CodeDenied", perr)
 	}
 	admin := controlClient(t, e)
 	if err := admin.Call(protocol.MethodMemberDeviceApprove, map[string]string{"device_id": laptopCode, "id": laptopCode}, nil); err == nil {
 		t.Fatal("approving with the approval code as device id succeeded")
+	}
+	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: pasted}, nil); err == nil {
+		t.Fatal("approving with the pasted approval command as device id succeeded")
 	}
 	if err := admin.Call(protocol.MethodMemberDeviceApprove, protocol.MemberDeviceApproveParams{DeviceID: string(laptop.ID)}, nil); err != nil {
 		t.Fatalf("approve by id: %v", err)
@@ -167,11 +191,13 @@ func TestDeviceApprovalIsAudited(t *testing.T) {
 	}
 	want := []row{
 		{e.member.ID, ViaCLI, string(phone.ID), 0, true},
+		{phone.Member, ViaCLI, "", protocol.CodeNotFound, false},
 		{e.member.ID, ViaCLI, string(malloryPhone.ID), 0, true},
 		{malloryPhone.Member, ViaCLI, string(laptop.ID), protocol.CodeDenied, false},
 		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
+		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
 		{e.member.ID, ViaCLI, string(laptop.ID), 0, true},
-		{e.member.ID, ViaCLI, "dev-unknown", protocol.CodeNotFound, false},
+		{e.member.ID, ViaCLI, "", protocol.CodeNotFound, false},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("member.device.approve audit rows =\n%+v\nwant\n%+v", got, want)

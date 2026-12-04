@@ -359,8 +359,14 @@ func (s *Server) memberDeviceApprove(ctx context.Context, member domain.MemberID
 		if p.Code != "" {
 			return nil, noDeviceWithCode(p.Code)
 		}
+		// Only a refusal that admits the device exists names it in the
+		// caller's audit entry.
+		if perr.Code == protocol.CodeDenied {
+			noteDevice(ctx, dev.ID)
+		}
 		return nil, perr
 	}
+	noteDevice(ctx, dev.ID)
 	if perr := awaitingApproval(dev); perr != nil {
 		return nil, perr
 	}
