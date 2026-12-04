@@ -209,3 +209,34 @@ func TestOwnersLocksThroughTwoWritableSharesAreApart(t *testing.T) {
 		t.Errorf("after the release through the first share: byte 0 %v, byte 5 %v; want F_UNLCK, F_WRLCK", first.GetType(), second.GetType())
 	}
 }
+
+// Calls with no handle answer as before and never stop the service: an
+// absent handle is compared with nothing. With id 0 held they reach its
+// open file, as on main, and Release with none releases it.
+func TestCallsWithoutAHandleAreAnswered(t *testing.T) {
+	dir, _ := lockDir(t)
+	s := lockVM(t, dir)
+	openToLock(t, s, 0, "0/a.txt", unix.O_RDWR)
+	ctx := t.Context()
+	read, _ := s.Read(ctx, &guestpb.HomeReadRequest{Path: "0/a.txt", Size: 64})
+	write, _ := s.Write(ctx, &guestpb.HomeWriteRequest{Path: "0/a.txt", Data: []byte("h")})
+	fsync, _ := s.Fsync(ctx, &guestpb.HomeHandleRequest{Path: "0/a.txt"})
+	attr, _ := s.Getattr(ctx, &guestpb.HomeNodeRequest{Path: "0/a.txt"})
+	set, _ := s.Setattr(ctx, &guestpb.HomeSetattrRequest{Path: "0/a.txt"})
+	closed, _ := s.Release(ctx, &guestpb.HomeHandleRequest{})
+	for name, errno := range map[string]int32{
+		"Read": read.GetErrno(), "Write": write.GetErrno(), "Fsync": fsync.GetErrno(), "Getattr": attr.GetErrno(), "Setattr": set.GetErrno(), "Release": closed.GetErrno(),
+	} {
+		if errno != 0 {
+			t.Errorf("%s with no handle = %v, want 0", name, syscall.Errno(errno))
+		}
+	}
+	taken, _ := s.Lock(ctx, &guestpb.HomeLockRequest{Type: unix.F_WRLCK})
+	probed, _ := s.Getlk(ctx, &guestpb.HomeLockRequest{Type: unix.F_WRLCK})
+	released, _ := s.LockRelease(ctx, &guestpb.HomeLockRequest{})
+	for name, errno := range map[string]int32{"Lock": taken.GetErrno(), "Getlk": probed.GetErrno(), "LockRelease": released.GetErrno()} {
+		if syscall.Errno(errno) != unix.EBADFD {
+			t.Errorf("%s with no handle = %v, want EBADFD", name, syscall.Errno(errno))
+		}
+	}
+}

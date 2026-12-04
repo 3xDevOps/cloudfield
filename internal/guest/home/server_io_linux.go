@@ -149,6 +149,9 @@ func (s *server) held(h *guestpb.HomeHandle) (*openFile, syscall.Errno) {
 // shares of one host file are two files to the guest, each with its own
 // locks. A handle without a node or a share is compared on neither.
 func elsewhere(h *guestpb.HomeHandle, sh *share, node uint64) bool {
+	if h == nil {
+		return false
+	}
 	return h.GetNode() != 0 && h.GetNode() != node || h.Share != nil && h.GetShare() != sh.index
 }
 
