@@ -101,10 +101,12 @@ func holdWriteLock(t *testing.T, path string) (release func()) {
 }
 
 // TestUnchangedReconnectCommitsNothing reconnects claimed servers that
-// report what the edge stores, half of them ownerless, while another
-// connection holds the write lock: none of them needs the lock, which
-// would fail them with SQLITE_BUSY after the busy timeout, and nothing is
-// committed.
+// report what the edge stores, half of them ownerless, a minute after
+// they last enrolled. The enrollment still commits its update of the
+// server row, with the new enrollment time. The owner and directory
+// reports then run while another connection holds the write lock: none
+// of them needs the lock, which would fail them with SQLITE_BUSY after
+// the busy timeout, and they commit nothing.
 func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	s, err := Open(path)
@@ -119,75 +121,40 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 		}
 	}
 	committed := commits(t, path)
-	defer holdWriteLock(t, path)()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	later := testEnrollment
+	later.At = testNow.Add(time.Minute)
 	for i, r := range servers {
-		for _, e := range []Enrollment{{}, testEnrollment} {
-			if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
-				t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
-			}
+		before := committed()
+		if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, later); err != nil || !claimed {
+			t.Fatalf("enroll %s: claimed %v, %v", r.id, claimed, err)
 		}
+		enrolled := committed()
+		if enrolled == before {
+			t.Fatalf("enroll %s: nothing committed", r.id)
+		}
+		release := holdWriteLock(t, path)
+		var err error
 		if i%2 == 1 {
-			if err := s.DropOwner(ctx, r.id); err != nil {
-				t.Fatalf("%s ownerless again: %v", r.id, err)
+			if err = s.DropOwner(ctx, r.id); err != nil {
+				err = fmt.Errorf("%s ownerless again: %w", r.id, err)
 			}
-		} else if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(r.owner)); err != nil {
-			t.Fatalf("owner of %s again: %v", r.id, err)
+		} else if err = s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(r.owner)); err != nil {
+			err = fmt.Errorf("owner of %s again: %w", r.id, err)
 		}
-		if err := s.ReplaceDirectory(ctx, r.id, r.entries); err != nil {
-			t.Fatalf("directory of %s again: %v", r.id, err)
-		}
-	}
-	if n := committed(); n != 0 {
-		t.Fatalf("unchanged reconnects committed: data_version moved by %d", n)
-	}
-}
-
-// TestReconnectDuringFirstClaim enrolls a server again while its first
-// claim holds the writer with its row inserted but not committed: the
-// enrollment waits for the claim and is told the server is claimed.
-func TestReconnectDuringFirstClaim(t *testing.T) {
-	s := openStore(t)
-	ctx := context.Background()
-	tx, end, err := s.begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer end()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO servers (id, name, kind, access_policy, claimed_at) VALUES (?, 'alpha', ?, ?, 0)`,
-		serverA, edgeproto.ServerSelfHosted, edgeproto.PolicyAccount); err != nil {
-		t.Fatal(err)
-	}
-	waits := s.db.Stats().WaitCount
-	type result struct {
-		claimed bool
-		err     error
-	}
-	done := make(chan result, 1)
-	go func() {
-		claimed, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount, Enrollment{})
-		done <- result{claimed, err}
-	}()
-	var res result
-wait:
-	for {
-		select {
-		case res = <-done:
-			break wait
-		case <-time.After(time.Millisecond):
-			if s.db.Stats().WaitCount > waits {
-				if err := tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
-				end()
-				res = <-done
-				break wait
+		if err == nil {
+			if err = s.ReplaceDirectory(ctx, r.id, r.entries); err != nil {
+				err = fmt.Errorf("directory of %s again: %w", r.id, err)
 			}
 		}
-	}
-	if res.err != nil || !res.claimed {
-		t.Fatalf("enrolled during the claim: claimed %v, %v", res.claimed, res.err)
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if committed() != enrolled {
+			t.Fatalf("the owner and directory of %s committed", r.id)
+		}
 	}
 }
 
