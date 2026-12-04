@@ -600,8 +600,6 @@ async function stack(run: string | undefined): Promise<void> {
     mkdirSync(bin, { recursive: true })
     copyFileSync(path.join(run, 'bin', 'acp-mock'), path.join(bin, 'acp-mock'))
     chmodSync(path.join(bin, 'acp-mock'), 0o755)
-    copyFileSync(path.join(skillDir, 'stand-ins', 'claude'), path.join(bin, 'claude'))
-    chmodSync(path.join(bin, 'claude'), 0o755)
     await alice.api.rpc('agent.register', {
       definition: { name: 'mock', executable: 'acp-mock', tui_args: ['acp-mock'], headless_args: ['acp-mock'], acp_args: ['acp-mock'] },
     })
@@ -906,6 +904,19 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   process.exit(res.status ?? 1)
 }
 
+// A stand-in claude makes Claude Code count as installed, so it changes the launch dialog's agent list: only the sign-in recipe asks for it.
+function standIn(runArg: string | undefined, name: string | undefined): void {
+  const { run, meta } = ownRun(runArg)
+  const state = ownState(run)
+  refuseUnlessLive(run, state)
+  if (name !== 'claude') fail('usage: control-cloudfield stand-in <run> claude')
+  const bin = path.join(state.server.data_dir, 'homes', state.member.id, '.local', 'bin')
+  const argv = asRoot(meta, ['install', '-m', '755', path.join(skillDir, 'stand-ins', 'claude'), path.join(bin, 'claude')])
+  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' })
+  if (res.status !== 0) fail(`${argv.join(' ')}: ${res.stderr}`)
+  console.log(`installed the stand-in claude at ${path.join(bin, 'claude')}`)
+}
+
 // launch's own abort passes pinned: it already chose the socket, and a context switched since must not stop its cleanup.
 async function cleanup(runArg: string | undefined, pinned = false): Promise<void> {
   const { run, meta } = ownRun(runArg)
@@ -1031,7 +1042,8 @@ switch (command) {
   case 'doctor': await doctor(args[0]); break
   case 'drive': await drive(args[0], args[1], args.slice(2)); break
   case 'cli': await cli(args[0], args.slice(1)); break
+  case 'stand-in': standIn(args[0], args[1]); break
   case 'cleanup': await cleanup(args[0]); break
   default:
-    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | cleanup <run>')
+    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | stand-in <run> claude | cleanup <run>')
 }

@@ -200,7 +200,7 @@ A Cloudfield session with Docker (Sysbox, or a daemon you started) runs all of t
 
 Every step below differs from a real installation. A behavior that depends on one is unverified until a run on a real host covers it:
 
-- A stand-in `claude` (`stand-ins/claude`, a POSIX `sh` script installed into the member's `~/.local/bin`) answers `claude auth login` and `--version` only; see [agent-sign-in.md](features/agent-sign-in.md).
+- A stand-in `claude` (`stand-ins/claude`, a POSIX `sh` script installed into the member's `~/.local/bin` by `$H stand-in <run> claude`, which only the sign-in recipe runs) answers `claude auth login` and `--version` only; see [agent-sign-in.md](features/agent-sign-in.md).
 - The mock agent (`acpmock`, scripted replies) stands in for Claude Code, Codex and the rest. No agent login, model call, agent install (`agent.install`) or harness update is exercised. It is registered with `agent.register`, not installed.
 - `busybox:1.36` stands in for the published standard image: no `apt-get`, `git` or language tools in sessions or the environment.
 - Container sessions stand in for VM sessions, and the sandbox's daemon runs `runc`, not `sysbox-runc`.
@@ -215,9 +215,9 @@ Every step below differs from a real installation. A behavior that depends on on
 
 | File | Invocation |
 | --- | --- |
-| `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
+| `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H stand-in <run> claude`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
-| `stand-ins/claude` | Copied by `launch` to the member's `~/.local/bin/claude`. |
+| `stand-ins/claude` | Copied by `$H stand-in <run> claude` to the member's `~/.local/bin/claude`; `launch` does not install it, because an installed `claude` joins the launch dialog's agent list. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
 

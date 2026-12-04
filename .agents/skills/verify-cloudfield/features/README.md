@@ -5,7 +5,7 @@ The maintained recipes for verifying what a Cloudfield user does. Read this inde
 ## Baseline preconditions
 
 - `$H launch` started a private instance and `$H doctor <run>` ends with `worth driving`.
-- The instance has member `alice` (`super_admin`, shown as `admin` in the dashboard), workspace `project` from `main`, the clone `<run>/repos/project` with `README.md` and `agent.sh`, agent `mock` installed with an Enhanced mode, and a stand-in `claude` in `~/.local/bin` ([agent-sign-in.md](agent-sign-in.md)).
+- The instance has member `alice` (`super_admin`, shown as `admin` in the dashboard), workspace `project` from `main`, the clone `<run>/repos/project` with `README.md` and `agent.sh`, and agent `mock` installed with an Enhanced mode.
 - Never drive an instance this helper did not launch (SKILL.md, "The hard rule").
 
 ## Driving conventions
