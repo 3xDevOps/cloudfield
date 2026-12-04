@@ -140,28 +140,15 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		if statErr != nil {
 			return fmt.Errorf("gitengine: inspect staged file %q: %w", path, statErr)
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			continue
-		}
-		file, openErr := rootfs.Open(root, path)
-		if errors.Is(openErr, fs.ErrNotExist) {
-			continue
-		}
-		if openErr != nil {
-			return fmt.Errorf("gitengine: open staged file %q: %w", path, openErr)
-		}
-		info, statErr = file.Stat()
-		if statErr != nil {
-			_ = file.Close()
-			return fmt.Errorf("gitengine: stat staged file %q: %w", path, statErr)
-		}
 		if !info.Mode().IsRegular() {
-			_ = file.Close()
 			continue
 		}
-		_ = file.Close()
-		if info.Size() < 0 {
-			return fmt.Errorf("gitengine: negative file size for %q", path)
+		info, statErr = regularFile(root, path)
+		if statErr != nil {
+			return statErr
+		}
+		if info == nil {
+			continue
 		}
 		size := uint64(info.Size())
 		if held.repo == "" && size > limit-total {
@@ -173,6 +160,42 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		return fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
 	}
 	return nil
+}
+
+// regularFile stats the regular file at path in root; nil for a missing
+// path, a symlink, a special file or a path under a symlink or a file,
+// which git add treats as gone.
+func regularFile(root *os.Root, path string) (os.FileInfo, error) {
+	file, err := rootfs.Open(root, path)
+	if errors.Is(err, fs.ErrNotExist) || err != nil && underNonDirectory(root, path) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: open staged file %q: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: stat staged file %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	if info.Size() < 0 {
+		return nil, fmt.Errorf("gitengine: negative file size for %q", path)
+	}
+	return info, nil
+}
+
+// underNonDirectory reports whether a parent of path in root is not a
+// directory, such as a directory replaced by a symlink to another one.
+func underNonDirectory(root *os.Root, path string) bool {
+	for dir := filepath.Dir(filepath.FromSlash(path)); dir != "." && dir != string(filepath.Separator); dir = filepath.Dir(dir) {
+		if info, err := root.Lstat(dir); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // checkSnapshotBounds checks tree, staged from checkout into index with its
@@ -389,6 +412,15 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	}
 	// Staging writes into a quarantine until the tree passes its bound, so a
 	// refused snapshot leaves none of its objects in the store.
+	held, err := e.heldRepo(run)
+	if err != nil {
+		return "", err
+	}
+	if held.repo != "" {
+		if err = e.checkNewContent(ctx, run, checkout, index, held, limit, limitErr); err != nil {
+			return "", err
+		}
+	}
 	quarantine, err := newQuarantine(store)
 	if err != nil {
 		return "", fmt.Errorf("gitengine: quarantine snapshot objects for session %s: %w", run, err)
