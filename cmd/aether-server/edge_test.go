@@ -71,7 +71,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 	}
 
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, nil); err != nil {
+	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
@@ -337,7 +337,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, nil); err != nil {
+	if err := edgeagent.OpenState(dir).Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -439,7 +439,7 @@ func TestEdgeTrustNeedsConfirmation(t *testing.T) {
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
 	state := edgeagent.OpenState(dir)
-	if err := state.Trust(old, nil, time.Time{}, nil); err != nil {
+	if err := state.Trust(old, nil, time.Time{}, time.Time{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -480,6 +480,11 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 		{"pinned key", "same", `{"ready":"2026-11-30T10:00:00Z"}`,
 			"key proof    first on 2026-11-30; a connection without it is refused\n",
 			"The edge first proved it holds this key on 2026-11-30, and since then the server refuses a connection without the proof."},
+		{"pinned key with signed control messages", "same", `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`,
+			"key proof    first on 2026-11-30; control messages signed since 2026-12-04; a connection with unsigned ones is refused\n",
+			"It has signed its control messages since 2026-12-04, and since then the server refuses a connection with unsigned ones."},
+		{"back to a key with signed control messages", "other", `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`, "",
+			"It has signed its control messages since 2026-12-04, and since then the server refuses a connection with unsigned ones. Pinning the key removes that record"},
 		{"unreadable record", "same", `{"ready":`,
 			"key proof    unreadable: ",
 			"The record of the edge's key proof cannot be read ("},
@@ -496,7 +501,7 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 			if tc.pinned == "other" {
 				pin = other
 			}
-			if err := state.Trust(pin, nil, time.Time{}, nil); err != nil {
+			if err := state.Trust(pin, nil, time.Time{}, time.Time{}, nil); err != nil {
 				t.Fatal(err)
 			}
 			record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
@@ -557,9 +562,9 @@ func (a *answerAfter) Read(p []byte) (int, error) {
 	return a.answer.Read(p)
 }
 
-// A key the running server pins, and proves, while edge trust waits for
-// the yes stays pinned with its record: edge trust changes nothing and
-// asks to run it again.
+// A key the running server pins and proves, or a first connection with
+// signed control messages it records, while edge trust waits for the yes
+// stays as recorded: edge trust changes nothing and asks to run it again.
 func TestEdgeTrustRefusesAPinMadeWhileItAsked(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -567,31 +572,52 @@ func TestEdgeTrustRefusesAPinMadeWhileItAsked(t *testing.T) {
 			Fingerprint: edgeproto.EdgeKeyFingerprint(pub), Version: edgeproto.Version, MinVersion: edgeproto.MinVersion})
 	}))
 	defer edge.Close()
-	dir := t.TempDir()
-	state := edgeagent.OpenState(dir)
 	id := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(pub), "SHA256:"))
-	record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
-	in := &answerAfter{answer: strings.NewReader("yes\n"), meanwhile: func() {
-		if err := state.Trust(pub, nil, time.Time{}, nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(record, []byte(`{"ready":"2026-11-30T10:00:00Z"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}}
-	var out bytes.Buffer
-	err := edgeTrust(&out, in, dir, edge.URL)
-	if want := "changed since edge trust showed them; nothing changed, run it again"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("trust = %v, want %q", err, want)
-	}
-	if !strings.Contains(out.String(), "pinned edge key:  none") {
-		t.Errorf("trust did not show that no key was pinned:\n%s", out.String())
-	}
-	if since, err := state.SignedSince(pub); err != nil || since.IsZero() {
-		t.Fatalf("signed since = %v, %v; want the record kept", since, err)
+	for _, tc := range []struct {
+		name, before, meanwhile, shown string
+	}{
+		{"a pin made", "", `{"ready":"2026-11-30T10:00:00Z"}`, "pinned edge key:  none"},
+		{"signed control messages recorded", `{"ready":"2026-11-30T10:00:00Z"}`, `{"ready":"2026-11-30T10:00:00Z","frames":"2026-12-04T10:00:00Z"}`,
+			"The edge first proved it holds this key on 2026-11-30, and since then the server refuses a connection without the proof.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			state := edgeagent.OpenState(dir)
+			record := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+id, "signs.json")
+			write := func(content string) {
+				if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(record, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.before != "" {
+				if err := state.Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
+					t.Fatal(err)
+				}
+				write(tc.before)
+			}
+			in := &answerAfter{answer: strings.NewReader("yes\n"), meanwhile: func() {
+				if tc.before == "" {
+					if err := state.Trust(pub, nil, time.Time{}, time.Time{}, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				write(tc.meanwhile)
+			}}
+			var out bytes.Buffer
+			err := edgeTrust(&out, in, dir, edge.URL)
+			if want := "changed since edge trust showed them; nothing changed, run it again"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("trust = %v, want %q", err, want)
+			}
+			if !strings.Contains(out.String(), tc.shown) {
+				t.Errorf("trust did not show %q:\n%s", tc.shown, out.String())
+			}
+			if got, err := os.ReadFile(record); err != nil || string(got) != tc.meanwhile {
+				t.Fatalf("record = %s, %v; want %s kept", got, err, tc.meanwhile)
+			}
+		})
 	}
 }
 

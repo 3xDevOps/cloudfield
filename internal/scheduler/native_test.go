@@ -56,7 +56,7 @@ func TestNativeCoordinationLaunchBoundaries(t *testing.T) {
 				settings := coord.file(run.ID, agentstatus.ClaudeSettingsName)
 				if name == "codex" {
 					attached := boundary == "interactive" || boundary == "taskless" || boundary == "disabled"
-					if got := len(argv) > 1 && argv[0] == coordtransport.BinaryPath && argv[1] == "codex-app-server"; got != attached {
+					if got := len(argv) > 1 && argv[0] == coordtransport.CloudfieldBinaryPath && argv[1] == "codex-app-server"; got != attached {
 						t.Fatalf("%s codex argv = %v, attached to the app-server %v, want %v", boundary, argv, got, attached)
 					}
 					wakes := boundary == "interactive" || boundary == "taskless"

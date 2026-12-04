@@ -38,8 +38,9 @@ func runLease(s *server, n int, now func() time.Time) {
 
 // leaseTicksAt counts one tick at each of times.
 func leaseTicksAt(s *server, times ...time.Time) {
-	next := 0
-	runLease(s, len(times), func() time.Time { next++; return times[next-1] })
+	for _, at := range times {
+		runLease(s, 1, func() time.Time { return at })
+	}
 }
 
 // lastTick is when s counted its last tick, or now for none.

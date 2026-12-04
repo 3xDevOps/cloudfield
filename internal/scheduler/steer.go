@@ -695,7 +695,12 @@ func (s *Scheduler) Paused(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && entry.paused && entry.asleepSince.IsZero()
+	return entry != nil && entry.pausedAwake()
+}
+
+// pausedAwake is Paused for an entry; the caller holds s.mu.
+func (e *supervised) pausedAwake() bool {
+	return e.paused && e.asleepSince.IsZero()
 }
 
 // Cause is what chose activity for the live run, empty for an unknown or

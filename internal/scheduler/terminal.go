@@ -304,7 +304,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		NestedDocker:     true,
 		Sudo:             plan.Sudo,
 	}
-	spec.Fingerprint = terminalFingerprint(spec, s.cfg.StandardImage)
+	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
 	createdUser := plan.User

@@ -82,7 +82,7 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	if entry == nil || entry.asleepSince.IsZero() || entry.sleeping && !entry.asleepRunning {
+	if entry == nil || !entry.asleep() {
 		return SleepState{}
 	}
 	since := entry.asleepSince
@@ -98,6 +98,11 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 		}
 	}
 	return state
+}
+
+// asleep is Sleep's predicate for an entry; the caller holds s.mu.
+func (e *supervised) asleep() bool {
+	return !e.asleepSince.IsZero() && (!e.sleeping || e.asleepRunning)
 }
 
 // NoteTyping records a member typing in run's composer, which keeps it awake.

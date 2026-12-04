@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,6 +29,35 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 	at, terr := encodeTime(now)
 	if terr != nil {
 		return fmt.Errorf("store: merge: %w", terr)
+	}
+	// Moving the absorbed member's member-scope rules to the survivor must
+	// not leave the survivor two equal active rules, one of which would
+	// stay active after the other is withdrawn.
+	rows, kerr := tx.QueryContext(ctx, `SELECT `+knowledgeCols+knowledgeFrom+`
+		WHERE i.type = 'rule' AND i.scope_kind = 'member' AND i.scope_ref = ? AND i.state = 'active'`, abs)
+	if kerr != nil {
+		return fmt.Errorf("store: merge: read the absorbed member's rules: %w", kerr)
+	}
+	var rules []*KnowledgeItem
+	for rows.Next() {
+		item, serr := scanKnowledge(rows)
+		if serr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("store: merge: read the absorbed member's rules: %w", serr)
+		}
+		rules = append(rules, item)
+	}
+	if kerr = errors.Join(rows.Err(), rows.Close()); kerr != nil {
+		return fmt.Errorf("store: merge: read the absorbed member's rules: %w", kerr)
+	}
+	for _, item := range rules {
+		if item.State != KnowledgeActive {
+			continue
+		}
+		item.ScopeRef = string(sur)
+		if kerr = refuseEqualActiveRule(ctx, tx, item); kerr != nil {
+			return fmt.Errorf("store: merge: rule %s: %w; withdraw one, then merge", item.ID, kerr)
+		}
 	}
 	if _, ierr := tx.ExecContext(ctx, `INSERT INTO run_auto_allow (run_id, state, set_by, set_at, source, client)
 		SELECT r.id, 'off', CASE WHEN covered THEN ?1 ELSE '' END, ?2, CASE WHEN covered THEN 'steer-lost' ELSE 'handoff' END, ''

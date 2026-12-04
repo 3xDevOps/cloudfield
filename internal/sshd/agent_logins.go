@@ -35,8 +35,8 @@ func init() {
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
-	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error)
-	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error)
 	// LockLogins orders removing one of member's logins with a sign-in
 	// replacing it and with building a session's mounts of it.
 	LockLogins(member domain.MemberID) (unlock func())
@@ -224,7 +224,7 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	var id domain.LoginID
 	var err error
 	if replaced.ID != "" {
-		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, audit(MethodAgentLoginReplaced))
+		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, p.Console, audit(MethodAgentLoginReplaced))
 	} else {
 		var shared bool
 		if p.Shared != nil {
@@ -235,7 +235,7 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 		if err != nil {
 			return nil, rpcError(err)
 		}
-		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, audit(MethodAgentLoginAdded))
+		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, p.Console, audit(MethodAgentLoginAdded))
 	}
 	if err != nil {
 		return nil, rpcError(err)

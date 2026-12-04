@@ -438,7 +438,7 @@ func TestAnAgentDefinitionWithItsOwnExecutableCarriesNoAddedLogin(t *testing.T) 
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	e.sched.harnesses["claude"] = HarnessSpec{Executable: "claude", TUIArgs: []string{"claude", "{task}"}, CredentialPaths: []string{".claude/.credentials.json"}}
 	const reason = "from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry"
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, nil); err == nil || !strings.Contains(err.Error(), reason) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, false, nil); err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatalf("a sign-in under the definition: %v; want refused", err)
 	}
 	if _, err := e.launchOn(t, work, ""); err == nil || !strings.Contains(err.Error(), reason) {
@@ -778,6 +778,20 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 	})
 	if inUse, err := e.sched.LoginInUse(ctx, work); err == nil || !strings.Contains(err.Error(), "could not be read") {
 		t.Fatalf("LoginInUse with a kept container whose session cannot be read = %v, %v; want refused", inUse, err)
+	}
+}
+
+// The CLI step that adds a signed-out login again carries --console for a
+// Console login, so it adds the login back as the kind it was.
+func TestReaddStepsAddAConsoleLoginBackAsConsole(t *testing.T) {
+	e := newLoginShareEnv(t)
+	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	api := e.addLogin(t, e.member.ID, "lgn-api0000000", "api", "")
+	if got := e.sched.readdSteps(work, "claude", "work"); !strings.HasSuffix(got, "then cloudfield agent login claude --as work") {
+		t.Fatalf("readdSteps of a subscription login = %q; want it to end with --as work", got)
+	}
+	if got := e.sched.readdSteps(api, "claude", "api"); !strings.HasSuffix(got, "then cloudfield agent login claude --as api --console") {
+		t.Fatalf("readdSteps of a Console login = %q; want it to end with --as api --console", got)
 	}
 }
 

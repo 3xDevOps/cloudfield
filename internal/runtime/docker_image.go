@@ -24,6 +24,52 @@ func LocalOnlyImage(ref string) bool {
 	return strings.HasPrefix(ref, localImageRepo)
 }
 
+// ImageAlias is a session image this server's signed release manifest
+// publishes under two names at one registry digest: Name, which the server
+// runs, and Legacy, the aether-* name an older start or release runs.
+type ImageAlias struct{ Name, Legacy, Digest string }
+
+// ImageAliasOf returns the alias in aliases whose Name is ref.
+func ImageAliasOf(aliases []ImageAlias, ref string) (ImageAlias, bool) {
+	i := slices.IndexFunc(aliases, func(a ImageAlias) bool { return a.Name == ref })
+	if i < 0 {
+		return ImageAlias{}, false
+	}
+	return aliases[i], true
+}
+
+// keepLegacyName tags the local image of an approved alias's Name as its
+// Legacy name when that is missing, so a later start that cannot read the
+// release manifest, and so asks for Legacy, finds it without a pull.
+func (d *Docker) keepLegacyName(ctx context.Context, ref string) error {
+	a, ok := ImageAliasOf(d.aliases, ref)
+	if !ok {
+		return nil
+	}
+	if exists, err := d.ImageExists(ctx, a.Legacy); exists || err != nil {
+		return err
+	}
+	_, err := d.tagAtDigest(ctx, a.Name, a.Legacy, a.Digest)
+	return err
+}
+
+// tagAtDigest tags source as target when source was pulled at digest. The
+// manifest lists the digest a registry serves for the tag, which Docker
+// records in RepoDigests on a pull; the image ID is another digest.
+func (d *Docker) tagAtDigest(ctx context.Context, source, target, digest string) (bool, error) {
+	info, err := d.cli.ImageInspect(ctx, source)
+	if cerrdefs.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("runtime: inspect image %s: %w", source, err)
+	}
+	if !slices.ContainsFunc(info.RepoDigests, func(r string) bool { return strings.HasSuffix(r, "@"+digest) }) {
+		return false, nil
+	}
+	return true, d.TagImage(ctx, source, target)
+}
+
 // ImageExists reports whether the daemon holds ref locally, without pulling.
 func (d *Docker) ImageExists(ctx context.Context, ref string) (bool, error) {
 	_, err := d.cli.ImageInspect(ctx, ref)

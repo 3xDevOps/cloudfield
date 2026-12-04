@@ -433,6 +433,18 @@ func (r *Runtime) EgressCreationKey(_ context.Context, ip netip.Addr) (string, e
 	return r.vms.egressKey(ip)
 }
 
+// Cgroups names a VM's unit, in which its monitor runs, and a container's
+// Docker cgroup.
+func (r *Runtime) Cgroups(ctx context.Context) func(runtime.ID) (string, error) {
+	docker := r.Docker.Cgroups(ctx)
+	return func(id runtime.ID) (string, error) {
+		if key, ok := vmKey(id); ok {
+			return "/" + runtime.SessionSlice + "/" + unitName(key), nil
+		}
+		return docker(id)
+	}
+}
+
 func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
 	if v, ok := r.onHost(id); ok {
 		return 0, v.notHere("read the init process of")
