@@ -46,7 +46,7 @@ instruction set 1 at submission; neither value is in the repository.
 | Category | Productivity |
 | Contact email | The publisher's support address; not in the repository |
 | Website | <https://github.com/3xDevOps/cloudfield> |
-| Release file | `aether-android.aab` from the GitHub release, [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
+| Release file | `aether-android.aab` from the GitHub release: the bundle holds only `ai.cloudfield.android` (`bundleCloudfieldRelease`, Makefile). See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
 
 Play's asset rules are at
 <https://support.google.com/googleplay/android-developer/answer/9866151>.
@@ -56,7 +56,7 @@ say the app is not on Play yet, `README.md` at the repository root and
 [docs/install.md](../../docs/install.md):
 
 ```
-Play store link: <https://play.google.com/store/apps/details?id=io.aether.android>   PLACEHOLDER - unpublished
+Play store link: <https://play.google.com/store/apps/details?id=ai.cloudfield.android>   PLACEHOLDER - unpublished
 ```
 
 ## Feature graphic
@@ -149,7 +149,7 @@ keys", and "You will automatically be registered if you distribute your app
 through Google Play"
 (<https://developer.android.com/developer-verification/guides>).
 
-1. After the first Play release, confirm `io.aether.android` shows
+1. After the first Play release, confirm `ai.cloudfield.android` shows
    **Registered** under Play Console > Android developer verification.
 2. The GitHub release APK is distributed off Play and is signed with the
    upload key, not Play's app signing key. The Android Developer Console "lets

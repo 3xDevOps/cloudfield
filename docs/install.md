@@ -21,7 +21,7 @@ Android app all connect to that server.
 | `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
 | Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cloudfield gui build`](#desktop-app) |
-| Android app | Android | The dashboard on a phone. | [`aether-android.apk`](#android-app) |
+| Android app | Android | The dashboard on a phone. | [`cloudfield-android.apk`](#android-app) |
 
 Clients reach the server over SSH, port 2222 by default. Without a direct or
 Tailscale route they go through the edge, a relay at `https://edge.cloudfield.ai`
@@ -573,7 +573,7 @@ Every [release](https://github.com/3xDevOps/cloudfield/releases) publishes
 CLI as `aether-linux-<arch>`, `aether-darwin-<arch>` and
 `aether-windows-<arch>.exe`; `aether-server-linux-<arch>`;
 `aether-edge-linux-<arch>`; `aether-desktop-windows-<arch>.zip`; and
-`aether-android.apk` and `.aab`. `aether-edge` also ships as the image
+`aether-android.apk`, `cloudfield-android.apk` and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
@@ -665,10 +665,12 @@ To diagnose startup failures, run `cloudfield gui` in a terminal.
 ## Android app
 
 The Android app shows the dashboard full screen on a phone. It is not on
-Google Play yet; every release carries `aether-android.apk`. What it stores and
+Google Play yet; every release carries `cloudfield-android.apk`, the app with
+package `ai.cloudfield.android`, and `aether-android.apk`, the older app
+([Move from the old app](#move-from-the-old-app)). What it stores and
 sends is in [privacy.md](privacy.md), its licences in [notices.md](notices.md).
 
-1. On the phone, download `aether-android.apk` from the
+1. On the phone, download `cloudfield-android.apk` from the
    [latest release](https://github.com/3xDevOps/cloudfield/releases/latest).
 2. When Android asks, allow your browser to install apps, then open the file.
 3. Choose how the app reaches your server: **Cloudfield Edge** or **Tailscale**.
@@ -691,9 +693,12 @@ nothing starts until you send it. Back walks the dashboard's history, returns
 to its home from a page a share or notification opened, and leaves the app
 only from home.
 
+### Move from the old app
+
 The app is moving from package `io.aether.android` to `ai.cloudfield.android`.
 Android treats them as two apps, so the old one cannot update into the new one.
-The old app, built from the same source, shows a **Cloudfield moved to a new
+Both can be installed at once; each keeps its own storage and device key. The
+old app, built from the same source, shows a **Cloudfield moved to a new
 app** banner at the bottom, hidden while the keyboard is open, with
 **Download the new app**, which opens
 `cloudfield-android.apk` from the release the old app is running. Install it
@@ -701,7 +706,17 @@ and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
 which may need approval; in **Tailscale** mode type the server's MagicDNS name
 again. Once it is installed the banner
 offers **Remove this app**, which opens the old app's App info. The old app
-keeps checking for updates against its own `aether-android.apk`.
+keeps checking for updates against its own `aether-android.apk`; the new app
+checks against `cloudfield-android.apk`. Turn on **Notify this device** in the
+new app, then remove the old one. The old phone entry stays on a server that
+lists devices until you remove it:
+
+```sh
+cloudfield device list
+cloudfield device revoke <device-id>
+```
+
+### Notifications, updates and signing
 
 To get notifications on the phone, install a UnifiedPush distributor such as
 ntfy, then turn on **Notify this device when a session needs me** in the

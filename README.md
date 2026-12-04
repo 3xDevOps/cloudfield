@@ -61,7 +61,7 @@ For manual installation or uninstallation, see [install.md](docs/install.md#manu
 
 
 >[!TIP]
->We also ship an Android APK. On **Android**, every release carries `aether-android.apk`, a phone app for
+>We also ship an Android APK. On **Android**, every release carries `cloudfield-android.apk`, a phone app for
 >the server-hosted dashboard; install it from the release page as described in
 >the [Android app guide](docs/install.md#android-app). It is not on Google Play
 >yet; the Play link replaces this sentence the day the listing goes live. What
