@@ -31,7 +31,8 @@ import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib
 import { noLongerAnswers, targetRoute } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
-import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed } from '@/routes/needs-you/attention'
+import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
+import { AnswerRefusals, AskCard } from '@/routes/needs-you/ask-card'
 import { DeviceCard } from '@/routes/board/device-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
@@ -525,6 +526,12 @@ function NeedsYou() {
   const error = useAttention((s) => s.error)
   const asks = items ? asking(items) : []
   const done = items ? finished(items) : []
+  const member = useStore((s) => s.info?.member.id)
+  const looked = useLastLooked(member)
+  const defaulted = useAttention((s) => s.defaulted)
+  const went = wentAhead(defaulted, looked)
+  useMarkLooked(member, looked)
+  const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
   const { devices, merges } = useAccountNeeds()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
@@ -578,10 +585,19 @@ function NeedsYou() {
           </div>
         )}
         {items && !error && !mergeError && !stale && asks.length === 0 && merges.length === 0 && devices.length === 0 && !edge && !(superAdmin && edgeError) && <EmptyState title="Nothing needs you" className="py-10">Requests from your sessions, devices and sign-in merges show up here.</EmptyState>}
+        <AnswerRefusals listed={[...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))} />
         {asks.length > 0 && (
           <ul aria-label="Needs you" className="flex flex-col gap-3">
-            {asks.map((item) => <AttentionCard key={item.run_id} item={item} />)}
+            {asks.map((item) => (item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />))}
           </ul>
+        )}
+        {went.length > 0 && (
+          <section aria-labelledby="needs-you-went-ahead" className="mt-6">
+            <SectionLabel as="h2" id="needs-you-went-ahead" className="px-1 pb-1">
+              Went ahead on their default · {went.length}
+            </SectionLabel>
+            <ul className="flex flex-col gap-3">{went.map((item) => <AskCard key={item.question!.id} item={item} wentAhead focused={item.question!.id === focus} />)}</ul>
+          </section>
         )}
         {done.length > 0 && (
           <section aria-labelledby="needs-you-finished" className="mt-6">

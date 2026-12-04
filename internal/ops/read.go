@@ -258,7 +258,9 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	}
 	waiting := map[string]string{}
 	for _, it := range items {
-		if it.Kind != protocol.AttentionKindReady {
+		// A session's own row is its priority need; its questions only
+		// stand for it when it has none.
+		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindReady && (it.Kind != protocol.AttentionKindAsk || !set) {
 			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
@@ -447,7 +449,12 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
 	}
+	var questions []attentionRow
 	for _, it := range items {
+		if it.RunID == r.ID && it.Kind == protocol.AttentionKindAsk {
+			questions = append(questions, attentionRowOf(it, l))
+			continue
+		}
 		if it.RunID == r.ID {
 			if it.Kind != protocol.AttentionKindReady {
 				row := attentionRowOf(it, l)
@@ -458,6 +465,10 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 			}
 			summary += " " + attentionLabel(it.Kind) + "."
 		}
+	}
+	if len(questions) > 0 {
+		out["questions"] = questions
+		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each as its answer_with says, by its answer_id.", len(questions))
 	}
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]

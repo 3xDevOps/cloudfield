@@ -722,6 +722,9 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 	if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, id, time.Now().UnixNano()); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
+	if _, err = tx.ExecContext(ctx, `UPDATE questions SET owner_member_id = ? WHERE run_id = ?`, to, id); err != nil {
+		return fmt.Errorf("store: transfer session questions: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}

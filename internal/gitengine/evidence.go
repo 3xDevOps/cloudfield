@@ -419,6 +419,9 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 		return err
 	}
 	defer release()
+	if err = e.pinRecordedTreesOnce(ctx, repo); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer

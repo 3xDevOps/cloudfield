@@ -894,6 +894,9 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			return "", nil
 		}
+		if err := s.git.PinRecordedTrees(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("server: pin recorded snapshot trees in workspace repositories; an evidence prune pins its own first", "error", err)
+		}
 		if err := s.git.ShareDetachedHistory(runCtx, workspaceOf); err != nil && runCtx.Err() == nil {
 			slog.Warn("server: share diff history with workspace repositories", "error", err)
 		}

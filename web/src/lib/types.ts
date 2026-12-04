@@ -106,8 +106,36 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'ask'
 
-/** One session that waits on the caller, under the first Needs you row that holds for it. */
+/**
+ * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
+ * `defaulted`: nobody answered by its deadline and the session went ahead on its default; a different answer still
+ * reaches it, as a late answer. `ended`: the session ended; `to_parent`: an answer then reaches its live parent session.
+ */
+export interface AttentionQuestion {
+  id: string
+  text: string
+  source: 'ask' | 'report' | 'needs-input'
+  options?: { id: string; label: string }[]
+  pick?: string
+  reason?: string
+  default?: string
+  deadline?: string
+  urgency: 'blocking' | 'soon' | 'fyi'
+  in_person?: boolean
+  state: 'open' | 'defaulted'
+  ended?: boolean
+  to_parent?: boolean
+  /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
+  answers?: boolean
+}
+
+export interface QuestionAnswerResult {
+  state: string
+}
+
+/** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
   run_id: string
@@ -120,6 +148,7 @@ export interface AttentionItem {
   stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
+  question?: AttentionQuestion
 }
 
 export interface RunInputRespondResult {
@@ -397,6 +426,8 @@ export interface Workspace {
   owner_member_id?: string
   /** The caller's role in this workspace; absent from a server older than workspace access. */
   role?: Member['role']
+  /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
+  questions?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */

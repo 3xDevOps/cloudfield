@@ -157,6 +157,9 @@ type Engine struct {
 	// heldPins caches, under mu, the objects each session's held pin keeps;
 	// a session's set changes only under its repository's fence.
 	heldPins map[domain.RunID]map[string]bool
+	// recordedPinned names, under mu, by directory name, the workspace
+	// repositories whose histories' recorded trees this engine has pinned.
+	recordedPinned map[string]bool
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
 	alternatesMu sync.Mutex
@@ -233,6 +236,7 @@ func New(cfg Config) (*Engine, error) {
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		heldPins:           make(map[domain.RunID]map[string]bool),
+		recordedPinned:     make(map[string]bool),
 		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
 		compactBatchBytes:  compactBatchBytes,

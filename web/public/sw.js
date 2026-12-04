@@ -119,8 +119,9 @@ self.addEventListener('notificationclick', (event) => {
         return
       }
       // The page routes itself: reloading it would lose its unsent drafts.
-      if (run) open.postMessage({ type: 'aether:open-run', run })
-      else if (workspace) open.postMessage({ type: 'aether:open-workspace', workspace })
+      // A url names the place the run's need is answered, such as Needs you at a question.
+      if (run && !url) open.postMessage({ type: 'aether:open-run', run })
+      else if (workspace && !url) open.postMessage({ type: 'aether:open-workspace', workspace })
       await open.focus()
       if (url && !(await acknowledged(open, { type: 'aether:open-url', url }))) {
         await open.navigate(url).catch(() => self.clients.openWindow(url))
