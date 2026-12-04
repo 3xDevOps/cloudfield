@@ -319,7 +319,9 @@ cloudfield agent login codex
 cloudfield agent list --json
 ```
 
-Sign-in works as in step 5, from **Agents** in the dashboard or the CLI. Agent names: `claude`, `codex`, `opencode`, `pi`,
+Sign-in works as in step 5, from **Agents** in the dashboard or the CLI; the
+dashboard's **Sign in** needs an agent with a login command, so sign a custom
+agent in from your Environment terminal. Agent names: `claude`, `codex`, `opencode`, `pi`,
 `omp`, `copilot`, `gemini`, `cursor`, `antigravity`
 ([harnesses.md](harnesses.md)).
 
@@ -332,25 +334,36 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
 **Done**:
 
 - **Agents**, **Sign in** on an installed agent's row, or **Sign in again**
-  once its login is signed out. This signs in the agent's default login.
+  once its login is signed out. This signs in the agent's default login. Only
+  an agent with a login command has it, as the shipped agents do; sign an agent
+  without one in from your Environment terminal with its own login command.
 - **Agents**, **Add login**: adds a Claude Code login beside the default one
-  ([Several logins](#several-logins)). **Sign in again** on a login's row signs
-  that login in again.
-- The launch dialog's **Login** field, **Add login…**: adds a login and picks it
-  for the session. A refusal naming a signed-out login has **Sign in to
-  `<name>` again** beside it, and a signed-out agent has **Sign in again**.
-- The signed-out band and a session that failed because the agent is not signed
-  in: **Sign in again**.
+  ([Several logins](#several-logins)). **Sign in again** on an added login's
+  row signs that login in again.
+- The launch dialog's **Login** field, **Add a login…**: adds a login and picks
+  it for the session. A refusal naming a signed-out added login has **Sign in
+  to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
+- The signed-out band, which reports the default login's problems only: **Sign
+  in again**.
+- A session that failed because the agent is not signed in: **Sign in to
+  `<name>` again** when it runs on your own added login, **Sign in again** on
+  your default login. On a teammate's login or account there is no button; the
+  text tells their owner where to sign in.
 
-The sign-in step shows the terminal the agent's login command runs in. Above
-it, **Open sign-in page** opens the link the command printed and **Copy link**
-copies it, so you can sign in on another device. When the page gives you a code,
-enter it in **Paste code** and choose **Send**. The default login runs its
+The sign-in step shows the agent's terminal: the dialog types the agent's own
+sign-in command, such as `claude auth login`, into it. For a sign-in link on a
+vendor's own sign-in host (Claude Code's and Codex's), **Open sign-in page**
+opens it and **Copy link** copies it, so you can sign in on another device;
+for any other agent, use the terminal. **Paste code** is only for Claude Code:
+enter the code the page gives you and choose **Send**. Codex shows a device
+code in the terminal, which you enter on the website. The default login runs its
 command in a new tab of your Environment terminal; an added login runs `claude
 auth login` in a container of its own, as the CLI does
-([Add a login](#add-a-login)). **Cancel sign-in** stops it; **Close** leaves it
-running, and **Agents** or the same entry offers **Return to the sign-in**
-from this or any other device. **Done** shows the login Cloudfield found.
+([Add a login](#add-a-login)). **Cancel sign-in** stops it. **Close** leaves it
+running. For an added login, **Agents** then shows **Return to the sign-in**,
+from this or any other device. A default login's sign-in keeps running in the
+Environment terminal tab the dialog names, and opening **Sign in** again starts
+a new one. **Done** shows the login Cloudfield found.
 
 The CLI does the same:
 
@@ -394,7 +407,9 @@ claude first`, and a server that advertises the `logins` feature; against an
 older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
 server update`, which a super admin runs. In the dashboard, **Add login** is
-disabled with the server's reason when the server refuses added logins.
+disabled with the server's reason when the server refuses added logins, and a
+member whose role may not launch sessions sees the server's refusal under
+**Sign-in not started** when they choose **Start sign-in**.
 
 In the dashboard, **Name** takes the login's name and shows the rule below as
 you type; **Use for shares** is set there, and **Start sign-in** starts it. The
@@ -502,8 +517,8 @@ add it again.
 A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
 returns as the login's `problem`. **Sign in again**, on the login's row on the
-**Agents** page, beside that refusal in the launch dialog, or on a session
-on the login that the agent refused, opens the same dialog as **Add login**
+**Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
+dialog, or on a session of yours on the login that the agent refused, opens the same dialog as **Add login**
 without the **Name** step: **Start sign-in**, then the terminal. It runs
 `agent.login.add` with `replace` set to the login's id and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it

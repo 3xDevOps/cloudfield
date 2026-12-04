@@ -639,7 +639,7 @@ See [memory.md](memory.md).
 ## Agent accounts
 
 Each member signs in to each agent once, in their own environment (**Agents** >
-**Sign in** in the dashboard, or `cloudfield agent add <name>`, then `cloudfield terminal`). That home is mounted into every session they
+**Sign in** in the dashboard for an agent with a login command, or `cloudfield agent add <name>`, then `cloudfield terminal`). That home is mounted into every session they
 launch. A member's **agent account** is that vendor login, their **default login**,
 and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).

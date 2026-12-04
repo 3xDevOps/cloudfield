@@ -105,7 +105,9 @@ You do this once per agent, per person.
 
 2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
-   the command below in a new tab of your environment terminal. From the CLI:
+   the agent's own sign-in command (the **Sign in** column above, such as
+   `claude auth login`) in a new tab of your environment terminal. The
+   alternative, from your own computer:
 
    ```sh
    cloudfield agent login <name>
@@ -246,7 +248,7 @@ While the server knows a login is signed out:
 | --- | --- |
 | Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
 | **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
-| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem, and no sign-in button; **Open Agents** goes to the page above |
+| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band still offers **Sign in again** there |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cloudfield agent login claude` |
