@@ -174,7 +174,10 @@ run the command once they confirm it.
 cloudfield agent add claude
 ```
 
-The agent signs in inside the human's environment on the server:
+The agent signs in inside the human's environment on the server. **Human:**
+sign it in from the dashboard, the main way: **Agents**, then **Sign in** on the
+agent's row ([Sign in from the dashboard](#sign-in-from-the-dashboard)). The CLI
+does the same:
 
 - Codex: `cloudfield agent login codex` prints a URL and a code. **Human:** open it
   and enter the code.
@@ -316,17 +319,55 @@ cloudfield agent login codex
 cloudfield agent list --json
 ```
 
-Sign-in works as in step 5. Agent names: `claude`, `codex`, `opencode`, `pi`,
+Sign-in works as in step 5, from **Agents** in the dashboard or the CLI. Agent names: `claude`, `codex`, `opencode`, `pi`,
 `omp`, `copilot`, `gemini`, `cursor`, `antigravity`
 ([harnesses.md](harnesses.md)).
+
+## Sign in from the dashboard
+
+The dashboard signs an agent in without a terminal of your own. It needs a
+gateway that serves the terminal socket, as `cloudfield gui` does; where it does
+not, the buttons below are absent and the CLI is the way. Every entry opens one
+sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
+**Done**:
+
+- **Agents**, **Sign in** on an installed agent's row, or **Sign in again**
+  once its login is signed out. This signs in the agent's default login.
+- **Agents**, **Add login**: adds a Claude Code login beside the default one
+  ([Several logins](#several-logins)). **Sign in again** on a login's row signs
+  that login in again.
+- The launch dialog's **Login** field, **Add login…**: adds a login and picks it
+  for the session. A refusal naming a signed-out login has **Sign in to
+  `<name>` again** beside it, and a signed-out agent has **Sign in again**.
+- The signed-out band and a session that failed because the agent is not signed
+  in: **Sign in again**.
+
+The sign-in step shows the terminal the agent's login command runs in. Above
+it, **Open sign-in page** opens the link the command printed and **Copy link**
+copies it, so you can sign in on another device. When the page gives you a code,
+enter it in **Paste code** and choose **Send**. The default login runs its
+command in a new tab of your Environment terminal; an added login runs `claude
+auth login` in a container of its own, as the CLI does
+([Add a login](#add-a-login)). **Cancel sign-in** stops it; **Close** leaves it
+running, and **Agents** or the same entry offers **Return to the sign-in**
+from this or any other device. **Done** shows the login Cloudfield found.
+
+The CLI does the same:
+
+```sh
+cloudfield agent login claude              # your default login
+cloudfield agent login claude --as work    # add a login named work
+cloudfield agent login claude --attach lgn-…
+```
 
 ## Several logins
 
 A **login** is one sign-in of an agent. Your **default login** is the one in
-your home, which `cloudfield agent login claude` signs in. Claude Code can
-also keep **added logins**, stored on the server outside your home, so that a
-session can start or continue on another of your subscriptions when one runs
-out:
+your home, which **Agents** > **Sign in** or `cloudfield agent login claude`
+signs in. Claude Code can also keep **added logins**, stored on the server
+outside your home, so that a session can start or continue on another of your
+subscriptions when one runs out. Add one with **Agents** > **Add login** or from
+the CLI:
 
 ```sh
 cloudfield agent login claude --as work     # add a login named work
@@ -352,7 +393,16 @@ also needs Claude Code installed in your environment, or the CLI stops with
 claude first`, and a server that advertises the `logins` feature; against an
 older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
-server update`, which a super admin runs.
+server update`, which a super admin runs. In the dashboard, **Add login** is
+disabled with the server's reason when the server refuses added logins.
+
+In the dashboard, **Name** takes the login's name and shows the rule below as
+you type; **Use for shares** is set there, and **Start sign-in** starts it. The
+sign-in step is described in [Sign in from the
+dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
+organisation Cloudfield read, where the login sits in your order, and the
+**Automatic** and **Use for shares** switches. The CLI output quoted below is
+the CLI's; the refusals and rules apply to both.
 
 A new login starts with **Automatic** on, at once: Cloudfield may start or
 move your sessions onto it. **Use for shares** decides whether the sessions
@@ -377,7 +427,7 @@ the setting it has, on unless you turned it off: `cloudfield agent logins`
 shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
 it off.
 
-`--as <name>` runs `claude auth login` in a container of its own, with your
+From the CLI, `--as <name>` runs `claude auth login` in a container of its own, with your
 home mounted and the new login's directory mounted over the files that hold
 your default login, so Claude Code saves the sign-in into the new login. The
 `claude` it runs is the one in your home's `~/.local/bin`: code planted in your
@@ -453,8 +503,9 @@ A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
 returns as the login's `problem`. **Sign in again**, on the login's row on the
 **Agents** page, beside that refusal in the launch dialog, or on a session
-on the login that the agent refused, runs the same sign-in as **Add login** (`agent.login.add`
-with `replace` set to the login's id) and, when it succeeds, keeps the
+on the login that the agent refused, opens the same dialog as **Add login**
+without the **Name** step: **Start sign-in**, then the terminal. It runs
+`agent.login.add` with `replace` set to the login's id and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it
 ends, so a rename or switch you change meanwhile stays. The CLI has no such
 command: `cloudfield agent logins remove <name>`, then `cloudfield agent
