@@ -168,10 +168,12 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 			}
 			text += ": " + quoted(it.Text)
 			if len(it.Files) > 0 {
-				text += " files"
+				var files strings.Builder
+				files.WriteString(" files")
 				for _, f := range it.Files {
-					text += " " + quoted(f)
+					files.WriteString(" " + quoted(f))
 				}
+				text += files.String()
 			}
 		case it.Workspace != "":
 			text = quoted(it.Text) + " in " + where
