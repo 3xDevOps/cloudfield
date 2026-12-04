@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -70,6 +71,9 @@ type swapRecord struct {
 	At           time.Time `json:"at"`
 	// Recorded is set once the outcome is in the store and on the feed.
 	Recorded bool `json:"recorded"`
+	// unbook gives back the room swap booked for Snapshot. It is set only
+	// on the record swap returns.
+	unbook func()
 }
 
 func recordPath(dir string) string   { return filepath.Join(dir, "swap.json") }
@@ -230,6 +234,16 @@ type Trial struct {
 
 	mu  sync.Mutex
 	rec *swapRecord
+
+	newNames atomic.Bool
+}
+
+// NewHostNames reports whether this start may write Cloudfield names that
+// outlive the process on the host. A trial start may not until it
+// commits: the binary its rollback restores cannot read them. Any other
+// start may at once. It never blocks, Commit included.
+func (t *Trial) NewHostNames() bool {
+	return t.newNames.Load()
 }
 
 // Boot reads the swap record under dir before anything else starts. A
@@ -245,10 +259,12 @@ func Boot(dir string, host Host) (*Trial, error) {
 	rec, err := loadRecord(dir)
 	if err != nil {
 		// Refusing to start over an unreadable record would turn a torn
-		// file into an outage; the start is simply not a trial.
+		// file into an outage; the start is simply not a trial. It may
+		// still be one, so it writes no new host names.
 		slog.Error("serverupdate: ignoring the swap record", "error", err)
 		return t, nil
 	}
+	defer func() { t.newNames.Store(t.rec == nil || t.rec.Phase != recordVerifying) }()
 	t.rec = rec
 	switch {
 	case rec == nil:
@@ -413,6 +429,7 @@ func (t *Trial) Commit(ctx context.Context, st store.Store, bus events.Bus) erro
 			return err
 		}
 		t.rec = &rec
+		t.newNames.Store(true)
 		if snapshot != "" {
 			if err := os.Remove(snapshot); err != nil && !errors.Is(err, os.ErrNotExist) {
 				slog.Warn("serverupdate: remove the pre-update database snapshot", "path", snapshot, "error", err)

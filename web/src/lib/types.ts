@@ -2236,7 +2236,7 @@ export interface ServerUpdateWaiting {
   shells: number
   /** Launches, wakes and reopens not finished: all an update under "available" waits for. */
   starting?: number
-  /** RFC3339 time an "available" update tries again after a starting session undid an attempt. */
+  /** RFC3339 time before which the server does not try again after it took an attempt back. */
   retry_at?: string
 }
 
@@ -2405,7 +2405,12 @@ export interface ServerCapacityDisk {
   name: string
   total_bytes: number
   free_bytes: number
+  /** What a launch leaves free, `save_band_bytes` of it for saving session VM memory. */
   reserve_bytes: number
+  /** Absent from a server older than the save band. */
+  save_band_bytes?: number
+  /** What is booked by the server's writes under way, such as a save of VM memory: each at its full size until it ends. Absent from a server older than the ledger. */
+  booked_bytes?: number
 }
 
 export interface ServerCapacityRefusal {

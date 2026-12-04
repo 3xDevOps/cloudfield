@@ -282,7 +282,7 @@ func bindShare(target string, s share, idmap *IDMap) error {
 
 // shareCapBits are shareCaps, in the order they can be dropped: CAP_SETPCAP
 // last, since dropping from the bounding set takes it.
-var shareCapBits = []uintptr{unix.CAP_SYS_ADMIN, unix.CAP_SETUID, unix.CAP_SETGID, unix.CAP_MKNOD, unix.CAP_SETFCAP, unix.CAP_SETPCAP}
+var shareCapBits = []uintptr{unix.CAP_SYS_ADMIN, unix.CAP_SETUID, unix.CAP_SETGID, unix.CAP_SETPCAP}
 
 // dropShareCaps takes the share's capabilities off every thread of the
 // monitor once its mounts are made and virtiofsd runs, so neither Cloud
@@ -315,11 +315,13 @@ func dropShareCaps() error {
 func startVirtiofsd(socket, root string) error {
 	// --modcaps drops virtiofsd's CAP_MKNOD and CAP_SETFCAP so a guest cannot
 	// create a host device node or a file-capability xattr through the share.
-	// It cannot strip set-user-ID bits; a nosuid data dir covers those, as
-	// under Docker (docs/security.md).
+	// virtiofsd fails to start if it asks for a capability outside the unit's
+	// set, which with these flags it does not. It cannot strip set-user-ID
+	// bits; a nosuid data dir covers those, as under Docker
+	// (docs/security.md).
 	cmd := exec.Command(virtiofsd, "--socket-path="+socket, "--shared-dir="+root,
 		"--announce-submounts", "--xattr", "--modcaps=-mknod:-setfcap",
-		"--inode-file-handles=prefer", "--sandbox=namespace")
+		"--inode-file-handles=never", "--sandbox=namespace")
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("vm monitor: start virtiofsd: %w", err)

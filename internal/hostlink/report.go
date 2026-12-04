@@ -14,9 +14,10 @@ import (
 const kvmDevice = "/dev/kvm"
 
 // measure is this machine as a server measures itself before it starts a
-// session. It runs no session VM yet, so their counts are zero.
+// session. It runs no session VM yet, so their counts are zero and no disk
+// is kept free for saving their memory.
 func measure(dataDir string, minFreeDisk int64) *hostpb.MachineReport {
-	m := scheduler.MeasureMachine(0, dataDir, minFreeDisk)
+	m := scheduler.MeasureMachine(0, dataDir, minFreeDisk, 0)
 	r := &hostpb.MachineReport{
 		MemTotalBytes:     m.MemoryTotalBytes,
 		MemAvailableBytes: m.MemoryAvailableBytes,

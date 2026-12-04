@@ -1,0 +1,1 @@
+{"at":"2026-12-03T03:21:20Z","kind":"env","v":{"args":"storm -name storm-ext4-drain -n 3000 -mode drain -runs 2 -out /workspace/research/2026-12-03-edge-at-scale/measure/out","go":"go1.27.0","gomaxprocs":2,"kernel":"6.18.63-aether","loadavg":"7.14 7.60 6.17 6/289 19804","nproc":2}}

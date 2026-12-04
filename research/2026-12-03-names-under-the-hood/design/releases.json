@@ -1,0 +1,1209 @@
+[
+ {
+  "name": "release files under cloudfield-* names, old copies of the nine that installed updaters fetch",
+  "members": [
+   "aether-linux-amd64",
+   "aether-linux-arm64",
+   "aether-darwin-amd64",
+   "aether-darwin-arm64",
+   "aether-windows-amd64.exe",
+   "aether-windows-arm64.exe",
+   "aether-server-linux-amd64",
+   "aether-server-linux-arm64",
+   "aether-android.apk",
+   "aether-edge-linux-amd64",
+   "aether-edge-linux-arm64",
+   "aether-desktop-windows-amd64.zip",
+   "aether-desktop-windows-arm64.zip",
+   "aether-android.aab",
+   "aether-vmlinux-x86_64"
+  ],
+  "class": "a",
+  "where_met": "GitHub release page, download URLs, checksums.txt, manual install in docs/install.md:366-399 and docs/edge.md:1021-1024",
+  "advice": "rename",
+  "advice_reason": "manifest assets map already names files and installed updaters accept extra entries (manifest.go:307-314, same at v0.8.7-beta.14); new code picks the new name when listed, old updaters find byte copies",
+  "risk": "high",
+  "cost_prs": 6,
+  "moves_with": [
+   "aether-release.json decision",
+   "checksums.txt contents",
+   "channel pointers (second set)",
+   "update command text",
+   "edge command name (group edge) for the two edge files"
+  ],
+  "release_step": "1",
+  "release_step_reason": "new code picks names from each release's manifest, and the copies keep every installed updater working, so it ships alone in R1",
+  "release_note": "Release files are now named cloudfield-*; installed updaters keep fetching the aether-* copies, published until <date>.",
+  "owner_decision": "When do the aether-* copies stop? (a) never: both names on every release, +9 files and +369 MB each, page shows aether forever; (b) floor: stop once R1 or later has been the stable pointer's release for 90 days and old-name download counts on the newest dual stable release have not grown for 30 days, old pointers frozen at the last dual release; (c) no copies: every installed updater stops at R1. Pick (b); the day counts are the owner's.",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: release binary and app file names (15 assets per release)",
+   "releases-updater.gaps.json: scratch file names the docs tell a person to create ... and the per-asset commands",
+   "releases-updater.gaps.json: wrong_claims aether-edge-linux-<arch> reader; person curling assets",
+   "release-history.json: aether-release.json (and .sig, checksums.txt) and the release file names",
+   "release-history.json: release-facts",
+   "installed-system.json: kernel release 6.18.63-aether (asset name part)"
+  ]
+ },
+ {
+  "name": "release files: old-name copies stop (floor)",
+  "members": [
+   "aether-linux-*",
+   "aether-darwin-*",
+   "aether-windows-*.exe",
+   "aether-server-linux-*",
+   "aether-android.apk",
+   "old channel pointer set frozen at the last dual release"
+  ],
+  "class": "a",
+  "where_met": "GitHub release page",
+  "advice": "rename",
+  "advice_reason": "only installs unused during the window are left; servers from v0.8.7 step through the frozen pointer, clients are told the two-step command by their server",
+  "risk": "high",
+  "cost_prs": 1,
+  "moves_with": [
+   "release files under cloudfield-* names",
+   "update command text",
+   "channel pointers"
+  ],
+  "release_step": "later",
+  "release_step_reason": "waits for owner decision 1's conditions (days on stable, flat old-name download counts)",
+  "release_note": "Releases from <tag> publish only cloudfield-* files; an install older than <R1> updates with two commands, see docs/install.md.",
+  "owner_decision": "When do the aether-* copies stop? (a) never: both names on every release, +9 files and +369 MB each, page shows aether forever; (b) floor: stop once R1 or later has been the stable pointer's release for 90 days and old-name download counts on the newest dual stable release have not grown for 30 days, old pointers frozen at the last dual release; (c) no copies: every installed updater stops at R1. Pick (b); the day counts are the owner's.",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: release binary and app file names (15 assets per release)"
+  ]
+ },
+ {
+  "name": "aether-release.json and aether-release.json.sig",
+  "members": [
+   "aether-release.json",
+   "aether-release.json.sig"
+  ],
+  "class": "a",
+  "where_met": "release page; install.sh and aether update messages; docs/install.md:1325-1337",
+  "advice": "leave",
+  "advice_reason": "if renamed and dropped at the floor, pre-v0.8.7 installs report up to date silently, later ones get a wrong error, and self-hosted edges on pre-R1 images stop updating; kept, every stranded install fails loudly naming the missing file",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "release files floor"
+  ],
+  "release_step": "never",
+  "release_step_reason": "kept by recommendation; option (b) would be 1 PR in R1 and the drop at the floor",
+  "release_note": "",
+  "owner_decision": "Keep aether-release.json and .sig? (a) keep for good: two aether names on every release page, every install that missed the window fails loudly, old edge images keep updating; (b) publish cloudfield-release.json copies from R1 and drop the old pair at the floor: no aether on the page, but pre-v0.8.7 installs then report up to date silently, later ones get a wrong error, and self-hosted edges on pre-R1 images stop updating. Pick (a).",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: aether-release.json",
+   "releases-updater.json: aether-release.json.sig",
+   "release-history.json: aether-release.json (and .sig, checksums.txt) and the release file names",
+   "coverage.json: conflicts aether-release.json, aether-release.json.sig"
+  ]
+ },
+ {
+  "name": "checksums.txt",
+  "members": [
+   "checksums.txt"
+  ],
+  "class": "a",
+  "where_met": "release page; sha256sum -c in docs/install.md:380",
+  "advice": "leave",
+  "advice_reason": "no aether in the name; its lines follow the release file names",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "release files under cloudfield-* names"
+  ],
+  "release_step": "never",
+  "release_step_reason": "nothing to rename",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: checksums.txt"
+  ]
+ },
+ {
+  "name": "channel pointer files",
+  "members": [
+   "stable.json",
+   "beta.json",
+   "nightly.json",
+   "and their .sig"
+  ],
+  "class": "a",
+  "where_met": "the channels prerelease in the release list",
+  "advice": "leave",
+  "advice_reason": "no aether in the names; a second set is added in R1 and the old set frozen at the floor so old servers step through the last dual release",
+  "risk": "medium",
+  "cost_prs": 0,
+  "moves_with": [
+   "release files under cloudfield-* names",
+   "release files floor"
+  ],
+  "release_step": "1",
+  "release_step_reason": "second set ships in R1 (counted in the release files row)",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: channel pointer files on the 'channels' release"
+  ]
+ },
+ {
+  "name": "manifest images keys and edge.image",
+  "members": [
+   "aether-browser",
+   "aether-standard",
+   "aether-edge",
+   "ghcr.io/3xdevops/aether-edge (edge.image)",
+   "-image aether-*= in release-build.yml:987"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "rename",
+  "advice_reason": "keys name the image repositories; no installed program checks them (only release-manifest and release-edge do); release-check only prints edge.image",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "registry images standard and browser",
+   "edge image (group edge)"
+  ],
+  "release_step": "1",
+  "release_step_reason": "changes in the images pull request",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "not staying: renamed with the images at no risk",
+  "how_to_see_it": "open aether-release.json from a release page",
+  "source_records": [
+   "releases-updater.json: manifest 'images' keys and 'edge.image' value",
+   "releases-updater.gaps.json: image keys passed to release-edge by the release workflow"
+  ]
+ },
+ {
+  "name": "registry images ghcr.io/3xdevops/aether-standard and aether-browser",
+  "members": [
+   "ghcr.io/3xdevops/aether-standard:<tag>",
+   "ghcr.io/3xdevops/aether-browser:<tag>",
+   "aether-standard:latest, :sha-*, per-arch staging tags"
+  ],
+  "class": "a",
+  "where_met": "docker ps and docker images on a server host, --standard-image default, docs/install.md:605, Packages list",
+  "advice": "rename",
+  "advice_reason": "each server pulls <repo>:<own version>, so every release already changes the reference; the server sweeps both repositories and the release refuses to publish an image that cannot be pulled anonymously",
+  "risk": "medium",
+  "cost_prs": 2,
+  "moves_with": [
+   "manifest images keys",
+   "nightly-prune package list"
+  ],
+  "release_step": "1",
+  "release_step_reason": "dual push lands first, then the server switch; no installed server reads the new name",
+  "release_note": "Session images are now ghcr.io/3xdevops/cloudfield-standard and cloudfield-browser; allow them in any registry mirror.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: ghcr.io/3xdevops/aether-standard",
+   "releases-updater.json: ghcr.io/3xdevops/aether-browser",
+   "release-history.json: ghcr.io/3xdevops/aether-standard, aether-browser, aether-edge (registry images)",
+   "installed-system.json: ghcr.io/3xdevops/aether-standard (session image), also aether-browser, aether-edge",
+   "coverage.json: conflicts ghcr.io/3xdevops/aether-standard, ghcr.io/3xdevops/aether-browser"
+  ]
+ },
+ {
+  "name": "registry image ghcr.io/3xdevops/aether-edge (name only)",
+  "members": [
+   "ghcr.io/3xdevops/aether-edge:<tag>",
+   ":nightly, :beta, :stable, :latest",
+   "@sha256 pins in compose files"
+  ],
+  "class": "a",
+  "where_met": "edge operators: compose files, docker images, docs/edge.md",
+  "advice": "alias and stop",
+  "advice_reason": "every edge host's installed edge-update.sh and compose file name it; rename only with group edge's runtime rename, then push every tag under both names with no end date",
+  "risk": "medium",
+  "cost_prs": 1,
+  "moves_with": [
+   "group edge: edge command, container, service, edge-update.sh",
+   "edge.image manifest value"
+  ],
+  "release_step": "later",
+  "release_step_reason": "waits for group edge's decision and its updater script on every edge host",
+  "release_note": "The edge image is also published as ghcr.io/3xdevops/cloudfield-edge; the old name keeps receiving every release.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: ghcr.io/3xdevops/aether-edge and its channel tags",
+   "release-history.json: ghcr.io/3xdevops/aether-standard, aether-browser, aether-edge (registry images)"
+  ]
+ },
+ {
+  "name": "installer variables and --help",
+  "members": [
+   "AETHER_VERSION",
+   "AETHER_BIN_DIR",
+   "AETHER_COMPONENTS",
+   "AETHER_ROLE",
+   "AETHER_REPO",
+   "AETHER_BASE_URL"
+  ],
+  "class": "a",
+  "where_met": "sh install.sh --help (install.sh:113-114, header :11-16), Get-Help install.ps1 (:22,27,32), provisioning scripts",
+  "advice": "rename",
+  "advice_reason": "both names are already read, new first; only the help names change, old names stay read for saved scripts",
+  "risk": "low",
+  "cost_prs": 1,
+  "moves_with": [
+   "help lines naming commands (groups client-user, server-data)"
+  ],
+  "release_step": "1",
+  "release_step_reason": "scripts are fetched from main; no release involved",
+  "release_note": "The installers' help names CLOUDFIELD_VERSION and its siblings; the AETHER_* names still work.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: installer environment and flags: AETHER_VERSION, ..."
+  ]
+ },
+ {
+  "name": "aether.exe.old",
+  "members": [
+   "aether.exe.old",
+   "aether.exe.old*"
+  ],
+  "class": "a",
+  "where_met": "the Windows install folder after an update; docs/install.md:336",
+  "advice": "leave",
+  "advice_reason": "it is <real file>.old and the real file aether.exe stays (plan decision 3, group client-user); another name would still sit beside aether.exe and an older build would not clean it",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "real file name aether.exe (group client-user)"
+  ],
+  "release_step": "never",
+  "release_step_reason": "moves only if the real file name moves",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: files the updaters write next to a binary: <dst>.old, ..."
+  ]
+ },
+ {
+  "name": "Windows OriginalFilename aether.exe",
+  "members": [
+   "OriginalFilename: aether.exe"
+  ],
+  "class": "a",
+  "where_met": "Properties -> Details of aether.exe",
+  "advice": "leave",
+  "advice_reason": "it must name the real file, which stays aether.exe; a resource naming another file than the one on disk is what renamed-binary detections look for (plausible, not verified)",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "real file name aether.exe (group client-user)"
+  ],
+  "release_step": "never",
+  "release_step_reason": "moves only if the real file name moves",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: Windows resources of aether.exe: InternalName, OriginalFilename and assemblyIdentity"
+  ]
+ },
+ {
+  "name": "update command text sent and printed",
+  "members": [
+   "protocol.UpdateCommand = aether update (data.command and message of -32005)",
+   "Android: install the latest aether-android.apk (in the same message)",
+   "cmd/aether/update.go updateCommand",
+   "cmd/aether/status.go next",
+   "selfupdate probe message",
+   "localgw macOS message",
+   "serverupdate.ManualCommands sudo aether update",
+   "dashboard manualCommand()"
+  ],
+  "class": "a",
+  "where_met": "every client older than its server (refusal printed verbatim); CLI, gateway and dashboard update hints",
+  "advice": "rename",
+  "advice_reason": "server picks cloudfield update for clients from v0.8.7-beta.15 on and aether update for older ones; a binary names cloudfield about itself when the link sits beside it",
+  "risk": "low",
+  "cost_prs": 2,
+  "moves_with": [
+   "release files floor (two-step text)",
+   "systemctl lines (group server-data)"
+  ],
+  "release_step": "1",
+  "release_step_reason": "text only; every client from v0.8.7-beta.15 has link-making code",
+  "release_note": "An outdated client is told to run cloudfield update; clients from before v0.8.7 still see aether update.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.gaps.json: the update command the product prints and sends"
+  ]
+ },
+ {
+  "name": "leftover text",
+  "members": [
+   "$env:TEMP\\aether-install.ps1",
+   "aether-release.pub",
+   "aether-release.sig.bin",
+   "# Aether installer"
+  ],
+  "class": "leftover-text",
+  "where_met": "README.md:52-53, docs/install.md:291-292, docs/quickstart.md:45-46, docs/install.md:1328,1333-1335, scripts/install.sh:2 (11 lines)",
+  "advice": "fix copy",
+  "advice_reason": "names a person creates or reads; no program reads them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "1",
+  "release_step_reason": "copy sweep",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.gaps.json: scratch file names the docs tell a person to create ..."
+  ]
+ },
+ {
+  "name": "InternalName and assemblyIdentity of aether.exe",
+  "members": [
+   "InternalName: aether",
+   "assemblyIdentity io.aether.client"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "nothing reads them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "no reader; changing them is free but nobody sees the result",
+  "how_to_see_it": "(Get-Item aether.exe).VersionInfo or a resource viewer; Explorer's Details tab is believed not to show them (not verified)",
+  "source_records": [
+   "releases-updater.json: Windows resources of aether.exe: InternalName, OriginalFilename and assemblyIdentity"
+  ]
+ },
+ {
+  "name": "process names install.ps1 looks up",
+  "members": [
+   "Get-Process -Name aether, aether-desktop",
+   "ProcessName -eq aether"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "must match the running exe names",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "exe names (groups client-user, desktop-phone-syncd)"
+  ],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "they follow the exe names; if those change, install.ps1 looks up both",
+  "how_to_see_it": "read scripts/install.ps1:745,770",
+  "source_records": [
+   "releases-updater.gaps.json: Windows process names 'aether' and 'aether-desktop' that install.ps1 looks up"
+  ]
+ },
+ {
+  "name": "installer test seams",
+  "members": [
+   "AETHER_TTY",
+   "AETHER_UNIT_PATH",
+   "AETHER_SYSTEM_BIN_DIR",
+   "AETHER_LATEST_URL",
+   "AETHER_API_URL",
+   "AETHER_INSTALL_UNSET"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "only the install tests set them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "undocumented; set only by install-test.sh and install-test.ps1 (INSTALL_UNSET is deleted unset to broadcast a settings change)",
+  "how_to_see_it": "read scripts/install.sh:48-50 and scripts/install.ps1:1067,1151,1153",
+  "source_records": [
+   "releases-updater.json: installer environment and flags: AETHER_VERSION, ..."
+  ]
+ },
+ {
+  "name": "AETHER_BIN set by install.ps1 for gui build",
+  "members": [
+   "AETHER_BIN"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "process-local",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "install.ps1 -Version <tag> may install a CLI from before internal/envname, which reads only AETHER_BIN",
+  "how_to_see_it": "Process Explorer on the installer's child process",
+  "source_records": [
+   "releases-updater.json: installer environment and flags: AETHER_VERSION, ...",
+   "coverage.json: conflicts aether_bin"
+  ]
+ },
+ {
+  "name": "AETHER_KEEP_OLD",
+  "members": [
+   "AETHER_KEEP_OLD"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "set and read by the updater itself",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "the Windows updater sets it on its own child (selfupdate.go:224) and reads it through envname (:260)",
+  "how_to_see_it": "Process Explorer during a Windows update",
+  "source_records": [
+   "releases-updater.json: AETHER_NO_UPDATE_CHECK, AETHER_PACKAGED, AETHER_KEEP_OLD (updater environment variables)"
+  ]
+ },
+ {
+  "name": "updater and installer temp names",
+  "members": [
+   ".aether.update-*",
+   ".aether.install.<pid>",
+   ".aether-update-probe-*",
+   ".aether-install-<guid>",
+   ".aether-install-<guid>.tmp",
+   ".<name>.* link temp"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "removed by the run that made them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "most derive from the real file name; nothing outside the run reads them; free to rename in the installer PR",
+  "how_to_see_it": "ls -a of the binary directory or %TEMP% after a killed update or install",
+  "source_records": [
+   "releases-updater.json: files the updaters write next to a binary: <dst>.old, ...",
+   "releases-updater.json: install.sh and install.ps1 temp and staging names",
+   "release-history.json: *.aether-conflict files and other .aether-* temporary names (.aether-update-probe-* only)"
+  ]
+ },
+ {
+  "name": "update.json and update.json.lock",
+  "members": [
+   "update.json",
+   "update.json.lock"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "no aether in the name",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [
+   "CLI config directory (group client-user)"
+  ],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "no aether in the name; its directory is group client-user's",
+  "how_to_see_it": "ls of the CLI config directory",
+  "source_records": [
+   "releases-updater.json: client update state file update.json (high-water mark) and its .lock"
+  ]
+ },
+ {
+  "name": "manifest signature format and key lists",
+  "members": [
+   "releaseKeys",
+   "nightlyKeys",
+   "ed25519 over the manifest bytes"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "no name exists",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "bare keys, no context string, no aether anywhere",
+  "how_to_see_it": "the error 'is not signed by a trusted release key'",
+  "source_records": [
+   "releases-updater.json: manifest signature format and trusted key list (no context string)"
+  ]
+ },
+ {
+  "name": "release signing secrets",
+  "members": [
+   "AETHER_RELEASE_SIGNING_KEY",
+   "AETHER_NIGHTLY_SIGNING_KEY"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "CI only",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "read only by CI; renaming means an admin re-creating secrets in two environments for no user-visible gain",
+  "how_to_see_it": "repository Settings -> Environments, or the error at .github/workflows/release.yml:71",
+  "source_records": [
+   "releases-updater.json: AETHER_RELEASE_SIGNING_KEY and AETHER_NIGHTLY_SIGNING_KEY",
+   "coverage.json: conflicts aether_release_signing_key"
+  ]
+ },
+ {
+  "name": "maintainer-only release and test names",
+  "members": [
+   "aether-android.jks",
+   "aether/browser:test",
+   "aether/agents:test",
+   "aether/edge:test",
+   "aether-edge:ci",
+   "aether-standard:ci",
+   "aether-standard:local",
+   "aether-smoke:ci",
+   "aether-smoke:local",
+   "dist/aether-android-unsigned.apk",
+   "dist/aether-android-debug.apk"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "nothing installed reads them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "built and read inside CI or a contributor's checkout",
+  "how_to_see_it": "make android, make browser-image, docs/testing.md",
+  "source_records": [
+   "releases-updater.json: release workflow, script and tool names containing aether (maintainer-facing only)",
+   "coverage.json: uncovered_names Docker image tags aether-smoke:ci, aether-smoke:local, aether-standard:ci, aether-standard:local"
+  ]
+ },
+ {
+  "name": "old repository name 3xDevOps/Aether in releases before v0.8.7 and the old install one-liner URL",
+  "members": [
+   "const Repo = 3xDevOps/Aether (before a98ee79a5)",
+   "https://raw.githubusercontent.com/3xDevOps/Aether/main/scripts/install.sh"
+  ],
+  "class": "c",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "compiled into installed binaries and copied into other people's pages",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "GitHub's redirect keeps both working; the old repository name must never be created again",
+  "how_to_see_it": "curl -sI https://github.com/3xDevOps/Aether/releases/latest (301 to cloudfield)",
+  "source_records": [
+   "releases-updater.json: Repo constant 3xDevOps/cloudfield and the old name 3xDevOps/Aether in older binaries",
+   "release-history.json: scripts/install.sh and install.ps1 as fetched and the repository name in URLs (3xDevOps/Aether)"
+  ]
+ },
+ {
+  "name": "real binary files aether, aether-server and their cloudfield links",
+  "members": [
+   "aether",
+   "aether-server",
+   "aether.exe"
+  ],
+  "class": "c",
+  "where_met": "see group client-user, server-data",
+  "advice": "see group client-user, server-data",
+  "advice_reason": "owned by group client-user, server-data",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group client-user, server-data",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: aether and aether-server as updater targets (real binary file names on disk) and their cloudfield links",
+   "release-history.json: aether / aether-server (real binary files) and cloudfield / cloudfield-server (links)"
+  ]
+ },
+ {
+  "name": "desktop zip internals",
+  "members": [
+   "aether-desktop.exe",
+   "aetherCliVersion"
+  ],
+  "class": "a",
+  "where_met": "see group desktop-phone-syncd",
+  "advice": "see group desktop-phone-syncd",
+  "advice_reason": "owned by group desktop-phone-syncd",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group desktop-phone-syncd",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: desktop zip internals: aether-desktop.exe, app.asar package.json key aetherCliVersion"
+  ]
+ },
+ {
+  "name": "server update files",
+  "members": [
+   "<path>.prev",
+   "server-update/update.lock",
+   "swap.json",
+   "check.json",
+   "aether.db.pre-update"
+  ],
+  "class": "c",
+  "where_met": "see group server-data",
+  "advice": "see group server-data",
+  "advice_reason": "owned by group server-data",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group server-data",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: <binary>.prev and update.lock/swap.json/check.json/aether.db.pre-update in the server update directory"
+  ]
+ },
+ {
+  "name": "macOS update staging directory",
+  "members": [
+   "<user cache>/aether/update"
+  ],
+  "class": "b",
+  "where_met": "see group client-user",
+  "advice": "see group client-user",
+  "advice_reason": "owned by group client-user",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group client-user",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: <user cache>/aether/update (privilege-split staging directory)",
+   "releases-updater.gaps.json: wrong_claims <user cache>/aether/update"
+  ]
+ },
+ {
+  "name": "AETHER_NO_UPDATE_CHECK and AETHER_PACKAGED",
+  "members": [
+   "AETHER_NO_UPDATE_CHECK",
+   "AETHER_PACKAGED"
+  ],
+  "class": "a",
+  "where_met": "see group client-user",
+  "advice": "see group client-user",
+  "advice_reason": "owned by group client-user",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group client-user",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: AETHER_NO_UPDATE_CHECK, AETHER_PACKAGED, AETHER_KEEP_OLD (updater environment variables)",
+   "installed-system.json: AETHER_NO_UPDATE_CHECK, AETHER_FAKE_AGENT",
+   "coverage.json: conflicts aether_no_update_check"
+  ]
+ },
+ {
+  "name": "server unit, slice and their text",
+  "members": [
+   "aether-server.service",
+   "aether.slice",
+   "cloudfield-server.service",
+   "Description=",
+   "Documentation=",
+   "EnvironmentFile=",
+   "StateDirectory="
+  ],
+  "class": "a",
+  "where_met": "see group server-data",
+  "advice": "see group server-data",
+  "advice_reason": "owned by group server-data",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group server-data",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: aether-server.service, aether.slice and `systemctl ... aether-server` as restarted by the updaters",
+   "releases-updater.json: text in the installed aether-server.service and aether.slice",
+   "release-history.json: aether-server.service (systemd unit name)",
+   "release-history.json: aether.slice",
+   "installed-system.json: aether-server.service (and cloudfield-server.service alias)"
+  ]
+ },
+ {
+  "name": "uninstall steps in docs/install.md",
+  "members": [
+   "aether-server.service",
+   "aether.slice",
+   "/var/lib/aether",
+   "/etc/aether",
+   "aether-daemon"
+  ],
+  "class": "a",
+  "where_met": "see group server-data",
+  "advice": "see group server-data",
+  "advice_reason": "owned by group server-data",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group server-data",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: no uninstall script: uninstall steps in docs/install.md name ..."
+  ]
+ },
+ {
+  "name": "Windows install folders",
+  "members": [
+   "%LOCALAPPDATA%\\Programs\\Aether",
+   "aether\\desktop-build",
+   "aether\\node",
+   "Aether Desktop",
+   "Aether.lnk"
+  ],
+  "class": "a",
+  "where_met": "see group client-user",
+  "advice": "see group client-user",
+  "advice_reason": "owned by group client-user",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group client-user",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: Windows install locations: %LOCALAPPDATA%\\Programs\\Aether, ..."
+  ]
+ },
+ {
+  "name": "Windows Scheduled Task aether-daemon",
+  "members": [
+   "aether-daemon"
+  ],
+  "class": "a",
+  "where_met": "see group desktop-phone-syncd",
+  "advice": "see group desktop-phone-syncd",
+  "advice_reason": "owned by group desktop-phone-syncd",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group desktop-phone-syncd",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: Windows scheduled task aether-daemon (named by the installer)"
+  ]
+ },
+ {
+  "name": "edge updater command, units, paths and settings",
+  "members": [
+   "aether-edge-update",
+   "aether-edge-update.service/.timer",
+   "/etc/aether-edge-update.env",
+   "AETHER_EDGE_UPDATE_*",
+   "AETHER_EDGE_DIGEST",
+   "Aether-Edge-Version"
+  ],
+  "class": "a",
+  "where_met": "see group edge",
+  "advice": "see group edge",
+  "advice_reason": "owned by group edge",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group edge",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: aether-edge-update (command), its systemd units, config and state paths",
+   "releases-updater.json: AETHER_EDGE_UPDATE_* settings, AETHER_EDGE_DIGEST and the Aether-Edge-Version header",
+   "release-history.json: aether-edge-update (installed updater copy, env, state, timer units)"
+  ]
+ },
+ {
+  "name": "packaging/edge/upgrade.json files keys",
+  "members": [
+   "packaging/edge/aether-edge.env.example",
+   "packaging/systemd/aether-edge.service"
+  ],
+  "class": "b",
+  "where_met": "see group edge",
+  "advice": "see group edge",
+  "advice_reason": "owned by group edge",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group edge",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: packaging/edge/upgrade.json 'files' keys"
+  ]
+ },
+ {
+  "name": "promotion predicate type and signer identity",
+  "members": [
+   "https://github.com/3xDevOps/aether/edge-promotion/v1",
+   "3xDevOps/aether workflow identity"
+  ],
+  "class": "c",
+  "where_met": "see group edge",
+  "advice": "see group edge",
+  "advice_reason": "owned by group edge",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group edge",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: https://github.com/3xDevOps/aether/edge-promotion/v1 (attestation predicate type)",
+   "releases-updater.json: attestation signer identity 3xDevOps/aether",
+   "release-history.json: promotion predicate type https://github.com/3xDevOps/aether/edge-promotion/v1 and the signer identity 3xDevOps/aether"
+  ]
+ },
+ {
+  "name": "edge image OCI labels, entrypoint and volume",
+  "members": [
+   "org.opencontainers.image.title=aether-edge",
+   "description=Aether edge: ...",
+   "/usr/local/bin/aether-edge",
+   "/var/lib/aether-edge"
+  ],
+  "class": "a",
+  "where_met": "see group edge",
+  "advice": "see group edge",
+  "advice_reason": "owned by group edge",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group edge",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "releases-updater.json: OCI image labels of the edge image",
+   "releases-updater.gaps.json: OCI config baked into the published aether-edge image"
+  ]
+ },
+ {
+  "name": "data and config paths",
+  "members": [
+   "/var/lib/aether",
+   "/etc/aether/server.conf",
+   "/etc/aether/aether-server.env",
+   "aether.db"
+  ],
+  "class": "a",
+  "where_met": "see group server-data",
+  "advice": "see group server-data",
+  "advice_reason": "owned by group server-data",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group server-data",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: /var/lib/aether",
+   "release-history.json: /etc/aether/server.conf",
+   "release-history.json: /etc/aether/aether-server.env",
+   "release-history.json: aether.db (and server-update/aether.db.pre-update, ...)"
+  ]
+ },
+ {
+  "name": "session and container names",
+  "members": [
+   "/usr/local/bin/aether-internal",
+   "/opt/aether, /run/aether, /aether-cache",
+   "aether.* labels",
+   "aether-run-*",
+   "aether-agents/aether-egress",
+   "aether/ local image prefix",
+   "AETHER_* set in sessions",
+   ".aether-profile-ignore",
+   ".aether/ in homes, /etc/sudoers.d/aether",
+   "aether-vm-*",
+   "aether.guest.v1",
+   "6.18.63-aether"
+  ],
+  "class": "a",
+  "where_met": "see group sessions-containers",
+  "advice": "see group sessions-containers",
+  "advice_reason": "owned by group sessions-containers",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group sessions-containers",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: records 9-14, 17, 28, 30, 39, 40",
+   "installed-system.json: kernel release 6.18.63-aether (local version)"
+  ]
+ },
+ {
+  "name": "AETHER_* variables read by programs",
+  "members": [
+   "AETHER_*"
+  ],
+  "class": "a",
+  "where_met": "see group client-user, server-data, sessions-containers",
+  "advice": "see group client-user, server-data, sessions-containers",
+  "advice_reason": "owned by group client-user, server-data, sessions-containers",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group client-user, server-data, sessions-containers",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: AETHER_* variables read by programs"
+  ]
+ },
+ {
+  "name": "client config, SSH names and banner",
+  "members": [
+   "CLI config directory",
+   "~/.ssh/aether_config",
+   "~/.ssh/aether_known_hosts",
+   "SSH user aether",
+   "SSH-2.0-Aether and subsystems"
+  ],
+  "class": "a",
+  "where_met": "see group client-user",
+  "advice": "see group client-user",
+  "advice_reason": "owned by group client-user",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group client-user",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: records 18, 19, 20, 38"
+  ]
+ },
+ {
+  "name": "git names",
+  "members": [
+   "remote aether",
+   "refs/aether/*",
+   "aether.* git config",
+   "aether/run- branch prefix"
+  ],
+  "class": "a",
+  "where_met": "see group git",
+  "advice": "see group git",
+  "advice_reason": "owned by group git",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group git",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: records 21, 22, 23"
+  ]
+ },
+ {
+  "name": "app and daemon names",
+  "members": [
+   "aether://",
+   "aether-daemon",
+   "com.aether.daemon",
+   "*.aether-conflict",
+   "dashboard storage keys",
+   "io.aether.android",
+   "io.aether.desktop"
+  ],
+  "class": "a",
+  "where_met": "see group desktop-phone-syncd",
+  "advice": "see group desktop-phone-syncd",
+  "advice_reason": "owned by group desktop-phone-syncd",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group desktop-phone-syncd",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: records 24, 25, 29, 41, 42"
+  ]
+ },
+ {
+  "name": "MCP and agent plugin names",
+  "members": [
+   "MCP server aether",
+   "aether_* tools",
+   "aether.ts",
+   "aether-mailbox"
+  ],
+  "class": "a",
+  "where_met": "see group connectors-listings",
+  "advice": "see group connectors-listings",
+  "advice_reason": "owned by group connectors-listings",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group connectors-listings",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: records 26, 27"
+  ]
+ },
+ {
+  "name": "edge runtime names",
+  "members": [
+   "aether-edge binary, unit, container, user",
+   "aether_edge_* metrics",
+   "__Host-aether_edge_* cookies",
+   "Aether-Edge-* headers",
+   "signing contexts",
+   "onaether.dev"
+  ],
+  "class": "a",
+  "where_met": "see group edge",
+  "advice": "see group edge",
+  "advice_reason": "owned by group edge",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "designed by group edge",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "release-history.json: records 31-37, 43"
+  ]
+ }
+]
