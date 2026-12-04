@@ -558,3 +558,25 @@ func TestPinRecordedTreesPinsOnceAndLeavesSharedHistories(t *testing.T) {
 		t.Fatalf("a second pass moved the held pin from %s to %s", pin, got)
 	}
 }
+
+func TestPinRecordedTreesPinsAHistoryWhoseDetachFailed(t *testing.T) {
+	e, repo, tree := recordedBeforeHeldPins(t, "ses1")
+	// A detach that failed after its fork-point pin leaves the pin, the
+	// checkout and the store still borrowing.
+	base := gitOutput(t, repo, "rev-parse", "refs/heads/main^{tree}")
+	gitOutput(t, repo, "update-ref", historyPinRoot+"ses1", base)
+	checkout, err := e.checkoutPath("ses1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(checkout, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.PinRecordedTrees(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pin, err := e.git(context.Background(), repo, "rev-parse", "--verify", "--quiet", heldPinRoot+"ses1")
+	if err != nil || !strings.Contains(gitOutput(t, repo, "ls-tree", pin), tree) {
+		t.Fatalf("held pin of a history whose detach failed: %q, %v; want the recorded tree %s", pin, err, tree)
+	}
+}

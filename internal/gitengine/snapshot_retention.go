@@ -671,8 +671,10 @@ func (e *Engine) borrowers() (map[string][]domain.RunID, error) {
 
 // pinRecordedTrees pins in repo, whose fence the caller holds, the trees the
 // refs of each of keys' histories name that repo has, as a receive pins
-// them since held pins. A history that holds a fork-point pin in repo has
-// its own copy of everything else (shareHistory) and is left as it is.
+// them since held pins. A history whose checkout was removed and that holds
+// a fork-point pin in repo has its own copy of everything else
+// (shareHistory) and is left as it is; a detach that failed leaves the pin
+// with the checkout while the store still borrows.
 func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domain.RunID) error {
 	for _, key := range keys {
 		store, err := e.snapshotStorePath(key)
@@ -690,11 +692,20 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 			}
 			continue
 		}
-		if shared, refErr := e.refExists(ctx, repo, historyPinRoot+string(key)); refErr != nil || shared {
+		checkout, err := e.checkoutPath(key)
+		if err != nil {
+			return err
+		}
+		if _, err = os.Stat(checkout); errors.Is(err, fs.ErrNotExist) {
+			shared, refErr := e.refExists(ctx, repo, historyPinRoot+string(key))
 			if refErr != nil {
 				return refErr
 			}
-			continue
+			if shared {
+				continue
+			}
+		} else if err != nil {
+			return err
 		}
 		recorded, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/")
 		if err != nil {
