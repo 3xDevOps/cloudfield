@@ -74,24 +74,34 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 	})
 
 	t.Run("approval", func(t *testing.T) {
-		if err := sched.ACPSetOption(ctx, run, "mode", "read-only"); err != nil {
-			t.Fatalf("set the read-only mode: %v", err)
-		}
-		// codex-acp 2.13.0 answers a change with the whole option list
-		// (b7ac0bf), which replaces the session's.
-		a.waitFor(ctx, t, "the whole option list after the mode change", func() bool {
+		options := func() (ids []string, mode any) {
 			var options []struct {
 				ID           string `json:"id"`
 				CurrentValue any    `json:"currentValue"`
 			}
 			_ = json.Unmarshal(state().ConfigOptions, &options)
-			mode, model := false, false
 			for _, o := range options {
-				mode = mode || o.ID == "mode" && o.CurrentValue == "read-only"
-				model = model || o.ID == "model"
+				ids = append(ids, o.ID)
+				if o.ID == "mode" {
+					mode = o.CurrentValue
+				}
 			}
-			return mode && model
+			slices.Sort(ids)
+			return ids, mode
+		}
+		before, _ := options()
+		if err := sched.ACPSetOption(ctx, run, "mode", "read-only"); err != nil {
+			t.Fatalf("set the read-only mode: %v", err)
+		}
+		a.waitFor(ctx, t, "the read-only mode", func() bool {
+			_, mode := options()
+			return mode == "read-only"
 		})
+		// codex-acp 2.13.0 answers a change with the whole option list
+		// (b7ac0bf), which replaces the session's.
+		if after, _ := options(); !slices.Equal(after, before) {
+			t.Errorf("options after the mode change %q, want the same as before, %q", after, before)
+		}
 		const command = "echo aether-approved"
 		turn := a.marker + "/approval"
 		r.model.script(turn, step{command: command, escalated: true}, step{command: reportCommand("answered", turn)})

@@ -567,38 +567,38 @@ func (a *realAgentRun) turnBodies(turn string) []string {
 	return out
 }
 
-// subagentPrompt waits for the newest snapshot of the call that launched the
-// subagent, whose input carries tag, to hold the whole prompt that started it:
-// Claude Code's subagent launch call, and for Codex, which Cloudfield does not
-// ask for subagent sessions (harness.Capabilities.HiddenSubagents), the
-// spawnAgent tool call codex-acp renders through CollabAgentReporter.
+// subagentPrompt waits for the call that launched the subagent, the one call
+// whose input ever carried tag, to hold the whole prompt that started it in its
+// newest snapshot: Claude Code's subagent launch call, and for Codex, which
+// Cloudfield does not ask for subagent sessions
+// (harness.Capabilities.HiddenSubagents), the spawnAgent tool call codex-acp
+// renders through CollabAgentReporter.
 func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, tag, prompt string) {
 	t.Helper()
-	var got []string
 	a.waitFor(ctx, t, "the subagent's prompt on the call that launched it", func() bool {
 		page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
 		if err != nil {
 			t.Fatalf("ACP history: %v", err)
 		}
-		last := map[string]string{}
-		tagged := map[string]bool{}
+		last := map[string]json.RawMessage{}
+		var tagged []string
 		for _, it := range page.Items {
-			var in struct {
-				Prompt string `json:"prompt"`
+			tc := it.ToolCall
+			if tc == nil {
+				continue
 			}
-			if tc := it.ToolCall; tc != nil && (a.agent == "codex" && tc.Title == "spawnAgent" || a.agent != "codex" && tc.Subagent != nil) {
-				_ = json.Unmarshal(tc.RawInput, &in)
-				last[tc.ID] = in.Prompt
-				tagged[tc.ID] = tagged[tc.ID] || strings.Contains(string(tc.RawInput), tag)
-			}
-		}
-		got = got[:0]
-		for id := range tagged {
-			if tagged[id] {
-				got = append(got, last[id])
+			last[tc.ID] = tc.RawInput
+			if strings.Contains(string(tc.RawInput), tag) && !slices.Contains(tagged, tc.ID) {
+				tagged = append(tagged, tc.ID)
 			}
 		}
-		return len(got) == 1 && got[0] == prompt
+		if len(tagged) != 1 {
+			return false
+		}
+		var in struct {
+			Prompt string `json:"prompt"`
+		}
+		return json.Unmarshal(last[tagged[0]], &in) == nil && in.Prompt == prompt
 	})
 }
 
