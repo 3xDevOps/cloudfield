@@ -373,7 +373,7 @@ func TestOriginRowsGoWithTheirParent(t *testing.T) {
 	if err := s.CreateSession(ctx, "sess", "sess-hash", id, testSignin, testNow, testNow.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DeleteAccount(ctx, me.Provider, me.Subject, testNow); err != nil {
+	if _, err := s.DeleteAccount(ctx, me.Provider, me.Subject, testClock); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range []string{"devices", "web_sessions"} {

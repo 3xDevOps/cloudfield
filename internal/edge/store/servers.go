@@ -348,8 +348,28 @@ func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeprot
 // its directory at every enrollment. Only a read that proves it skips the
 // writer.
 func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
+	return s.replaceDirectory(ctx, serverID, entries, nil)
+}
+
+// ErrDeletionOwed reports a retried directory that an account deletion
+// owed to its server overtook.
+var ErrDeletionOwed = errors.New("edgestore: an account deletion owed to the server came after this push")
+
+// ReplaceRetriedDirectory is ReplaceDirectory for a directory serverID
+// pushed at pushed whose store failed before. When an account deletion
+// owed to serverID was recorded at or after pushed it stores nothing and
+// returns ErrDeletionOwed: the deletion removed memberships the directory
+// would bring back. The check runs in the transaction that stores.
+func (s *Store) ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error {
+	return s.replaceDirectory(ctx, serverID, entries, &pushed)
+}
+
+func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed *time.Time) error {
 	if same, err := s.sameDirectory(ctx, serverID, entries); err == nil && same {
 		return nil
+	}
+	if s.directoryTx != nil {
+		s.directoryTx()
 	}
 	tx, end, err := s.begin(ctx)
 	if err != nil {
@@ -363,6 +383,16 @@ func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries [
 	}
 	if err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
+	}
+	if pushed != nil {
+		var owed bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pending_account_deletions
+			WHERE server_id = ? AND created_at >= ?)`, serverID, unix(*pushed)).Scan(&owed); err != nil {
+			return fmt.Errorf("edgestore: replace directory: read deletions owed: %w", err)
+		}
+		if owed {
+			return ErrDeletionOwed
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM directory_entries WHERE server_id = ?`, serverID); err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
