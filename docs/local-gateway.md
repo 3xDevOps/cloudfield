@@ -236,7 +236,8 @@ carry up to 64 MiB, and `workspace.import`, whose first fetch of a large reposit
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
-seconds.
+seconds. `agent.login.cancel` waits up to 6 minutes for the sign-in to end,
+so it gets those plus 60 seconds.
 Only that call's channel closes: a slow server
 handler is not a dead connection, so the connection, its streams and its
 other calls stay up. The keepalive below drops a dead one. A `run.launch`
@@ -1479,7 +1480,15 @@ whose launch failed before creating a session launches again; so does one
 after the server stopped in the instant between creating the session and
 recording it. When recording the session fails, the launch answers the store
 error naming the session it started: a retry with that key would launch
-again, so look the session up instead.
+again, so look the session up instead. A [member merge](teams.md#link-or-merge-sign-ins)
+gives the survivor the absorbed member's keys: the survivor's retry with
+the same params replays the absorbed member's session, and other params
+are `-32003`. Under a key both members used, the survivor's own launch
+keeps it. A launch still between reserving its key and recording its
+session when the merge lands fails: it is refused because the member was
+merged, or it answers the recording error above. Either way the
+reservation moves with no session, and the survivor's retry launches
+again.
 
 `run.pr.status` and `run.pr.feedback` default an omitted `expected` to the
 checkout's branch and head, and an omitted `target` to the pull request the

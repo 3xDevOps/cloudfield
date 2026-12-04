@@ -181,10 +181,11 @@ func loginsRoot(l *memberhome.Logins) string {
 	return l.Root()
 }
 
-// addedLoginProblem is why an added login cannot sign its agent in, read
-// from its own files; empty when it can.
-func (s *Scheduler) addedLoginProblem(account domain.Account, agent string) (string, error) {
-	identity, err := s.cfg.Logins.Inspect(account.Member, agent, account.Login)
+// AddedLoginProblem is why an added login cannot sign its agent in, read
+// from its own files; empty when it can. It is one of a fixed set of
+// sentences and never carries what the files hold.
+func AddedLoginProblem(logins *memberhome.Logins, account domain.Account, agent string) (string, error) {
+	identity, err := logins.Inspect(account.Member, agent, account.Login)
 	if err != nil {
 		return "", err
 	}
@@ -192,7 +193,7 @@ func (s *Scheduler) addedLoginProblem(account domain.Account, agent string) (str
 	case memberhome.LoginConsole:
 		return "", nil
 	case memberhome.LoginSubscription:
-		data, err := s.cfg.Logins.ReadCredential(account.Member, agent, account.Login, 1<<20)
+		data, err := logins.ReadCredential(account.Member, agent, account.Login, 1<<20)
 		if err != nil {
 			return "", err
 		}
@@ -316,7 +317,7 @@ func (s *Scheduler) addedLoginRefusal(ctx context.Context, member domain.MemberI
 	if refusal, err := s.addedLoginUnmountable(account, agent, isolated); err != nil || refusal != "" {
 		return refusal, err
 	}
-	return s.addedLoginProblem(account, agent)
+	return AddedLoginProblem(s.cfg.Logins, account, agent)
 }
 
 // addedLoginUnmountable is why a session, Isolated or not, cannot mount
@@ -366,7 +367,7 @@ func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID,
 	if refusal != "" {
 		return fmt.Errorf("scheduler: login %s: %s", account.Login, refusal)
 	}
-	problem, err := s.addedLoginProblem(account, agent)
+	problem, err := AddedLoginProblem(s.cfg.Logins, account, agent)
 	if err != nil {
 		return err
 	}

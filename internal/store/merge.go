@@ -89,6 +89,9 @@ type MergeSettings struct {
 	ProfileHeads       []MergeProfileHead       `json:"profile_heads"`
 	AccountSharedWith  []domain.MemberID        `json:"account_shared_with"`
 	MirrorWorkspaces   []domain.WorkspaceID     `json:"mirror_workspaces"`
+	// ShareNewLogins is not discarded: the merged member keeps it off when
+	// either side chose off.
+	ShareNewLogins bool `json:"share_new_logins"`
 }
 
 // MergeSnapshot is one member as a merge plan read it. Devices carry no
@@ -491,6 +494,9 @@ func mergeSnapshot(ctx context.Context, tx *sql.Tx, id domain.MemberID) (*MergeS
 	snap := &MergeSnapshot{Member: *m}
 	s := &snap.Settings
 	s.DisplayName, s.Color, s.GitName, s.GitEmail, s.Image = m.DisplayName, m.Color, m.GitName, m.GitEmail, m.Image
+	if err = tx.QueryRowContext(ctx, `SELECT share_new_logins FROM members WHERE id = ?`, id).Scan(&s.ShareNewLogins); err != nil {
+		return nil, fmt.Errorf("store: plan merge: share new logins: %w", err)
+	}
 	if snap.Logins, err = mergeLogins(ctx, tx, id); err != nil {
 		return nil, fmt.Errorf("store: plan merge: logins: %w", err)
 	}

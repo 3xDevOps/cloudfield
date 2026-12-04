@@ -559,7 +559,23 @@ and reads them through paths that refuse a symlink
 Claude Code writes there. A login's tokens are bearer secrets. They exist
 there, in the sign-in's container while it runs, and in the container of every
 session on the login, a closed session's kept container included. The server
-reads a login to learn its usage and its kind; no RPC returns its content.
+reads a login to learn its usage, its kind and whether it is signed out; no RPC
+returns its content. `agent.login.list` gives an added login's signed-out
+reason as `problem`, the words a launch on it is refused with.
+
+Only the member signs a login in. `agent.login.add`, `agent.login.result`,
+`agent.login.cancel` and the sign-in's terminal refuse the assistant with
+`only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
+assistant cannot`, and its tools offer no `agent.login` method. No connector
+can call an `agent.login` method or open a terminal, and a session's
+coordination socket serves none. The sign-in's terminal transcript holds what
+the agent printed, which can include a pasted code the agent echoed; it is
+removed when the sign-in ends, with the sign-in's container and, unless the
+login was added, its directory. A container that cannot be removed keeps both
+until the server's next start. `agent.login.cancel` ends a running sign-in
+that way, waits for the end, and fails naming what it could not remove. The
+[audit history](connectors.md#audit-history) records a login added, renamed or
+removed by its id.
 
 What the two switches stop is in [agents.md](agents.md#manage-logins). With
 **Use for shares** off, Cloudfield also hands a session on the login to no one
@@ -1037,7 +1053,8 @@ a shell, file transfer and port forwarding inside a session's sandbox.
 > for the rest.
 
 The desktop app opens only exact editor links to a session, such as
-`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`.
+`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`. It accepts the
+host suffix `.cloudfield` in place of `.aether` and nothing else.
 
 ### SSH port forwarding
 

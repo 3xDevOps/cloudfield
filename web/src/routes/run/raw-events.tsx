@@ -40,7 +40,7 @@ function RawEvents({ run, client }: { run: RunRecord; client: Api }) {
       <ol>
         {[...feed].reverse().map((event) => <FeedEntry key={event.id} event={event} />)}
       </ol>
-      {feed.length === 0 && !loading && <p className="text-ui text-muted">Nothing recorded for this session yet.</p>}
+      {feed.length === 0 && !loading && !error && <p className="text-ui text-muted">Nothing recorded for this session yet.</p>}
       {truncated && <p className="text-ui-sm text-muted">Stopped after {pageBudget} entries, so part of this stretch is not shown.</p>}
       {older && (
         <div>
