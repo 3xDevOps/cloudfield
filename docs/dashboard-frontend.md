@@ -7620,7 +7620,9 @@ after the agent exits reaches a shell. The description above names the
 command. Opened with `switching`, it first calls `agent.login.check`:
 "Checking the sessions on your default login…", then the refusal verbatim
 with **Retry** and **Cancel**, or the choice; method not found (an older
-server) passes. **Start again** checks again. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
+server) passes. **Start sign-in** checks again, showing a refusal the same
+way, and types the command only once the check passes; **Start again**
+checks again too. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
 command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
 later if the tab is still open. When the tab exits the dialog reads `agent.list` again and

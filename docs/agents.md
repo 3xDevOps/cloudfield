@@ -410,8 +410,8 @@ cloudfield: rpc error -32003: your default login is in use by your sessions run-
 
 A spare session, made ahead of a launch and hidden from everyone, does not
 count, nor does another agent's session on your account: it reads other
-files. The check runs before the sign-in, and again on **Start again**; a
-session started while the sign-in runs is not refused. The CLI checks only a default login that is
+files. The dialog checks when it opens, again on **Start sign-in**, and on
+**Start again**; a session started while the sign-in runs is not refused. The CLI checks only a default login that is
 signed in with no problem, and the dialog only from **Switch account**: the
 other entries (**Sign in again** on a signed-out login, a session's Chat, the
 Usage page) answer a refused sign-in, and the sessions waiting for it would

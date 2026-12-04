@@ -826,6 +826,24 @@ describe('sign-in dialog: switching the default login', () => {
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
   })
 
+  it('checks again on Start sign-in, as a session may have started since the dialog opened, and opens the terminal only once that passes', async () => {
+    const user = userEvent.setup()
+    const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error(refusal)).mockResolvedValue({}) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
+    await user.click(await within(dialog).findByRole('radio', { name: 'Anthropic Console' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(`${refusal}Retry`)
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
+    expect(tabSockets()).toHaveLength(0)
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(4)
+    accept(tabSockets()[0]!)
+    expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login --console; exit\r'])
+  })
+
   it('checks nothing for a sign-in that is not switching, and runs on a server without agent.login.check', async () => {
     const client = show({ agentList: vi.fn(async () => [claude]), agentLoginCheck: vi.fn<Api['agentLoginCheck']>(async () => { throw new ApiError(200, 'unknown method agent.login.check', -32601) }) })
     act(() => openSignIn({ agent: 'claude', mode: 'again' }))

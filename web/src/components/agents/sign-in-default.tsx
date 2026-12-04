@@ -82,11 +82,19 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const steps = ['Sign in', 'Done']
   // Switching waits for agent.login.check: 'checking', null once it answers, else its refusal verbatim. An older server has no check.
   const [check, setCheck] = useState<string | null>(target.switching ? 'checking' : null)
-  const runCheck = useCallback(() => {
+  // A session may start between the dialog opening and Start, so Start checks again and runs onPass once the check passes.
+  const runCheck = useCallback((onPass?: () => void) => {
     setCheck('checking')
     client.agentLoginCheck(target.agent).then(
-      () => setCheck(null),
-      (err: unknown) => setCheck(err instanceof ApiError && err.code === codeMethodNotFound ? null : message(err)),
+      () => {
+        setCheck(null)
+        onPass?.()
+      },
+      (err: unknown) => {
+        const passed = err instanceof ApiError && err.code === codeMethodNotFound
+        setCheck(passed ? null : message(err))
+        if (passed) onPass?.()
+      },
     )
   }, [client, target.agent])
   useEffect(() => {
@@ -193,7 +201,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
           {check === 'checking'
             ? <p role="status" className="text-ui-sm text-muted">Checking the sessions on your default login…</p>
             : (
-                <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={runCheck}>Retry</Button>}>
+                <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => runCheck()}>Retry</Button>}>
                   <span className="font-code"><ServerText text={check} /></span>
                 </Callout>
               )}
@@ -224,8 +232,12 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         <div className={dialogFooterClass}>
           <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
           <Button disabled={!kind || !command} onClick={() => {
-            setChosen(kind)
-            setStartedCommand(command!)
+            const start = () => {
+              setChosen(kind)
+              setStartedCommand(command!)
+            }
+            if (target.switching) runCheck(start)
+            else start()
           }}>Start sign-in</Button>
         </div>
       </>
