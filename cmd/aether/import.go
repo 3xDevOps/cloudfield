@@ -227,7 +227,7 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
 	}
 	if files && preview {
-		b.WriteString("Agent files are instructions your agents read in later sessions, some in every session, and an agent can act on them without you asking, including running the shell commands a skill or command contains. Read them in the export file before you import.\n")
+		b.WriteString("Agent files are instructions your agents read in later sessions, some in every session, and an agent can act on them without you asking, including running the shell commands a skill or command contains. Read them in the export file before you import. A subagent, skill or command whose frontmatter declares hooks, mcpServers, permissionMode or allowed-tools is left out.\n")
 	}
 	if memory && preview {
 		b.WriteString("Agent memory is notes an agent wrote, perhaps another person's agent; yours can read them and act on them in later sessions.\n")

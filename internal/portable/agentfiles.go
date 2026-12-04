@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,11 +31,13 @@ type AgentFile struct {
 
 // Slot is an allow-list entry: Pattern is a path relative to the agent's
 // directory in which "*" stands for one name and "*.md" for one name
-// ending in .md. Memory marks what the agent wrote itself. Only paths that
-// match a slot are opened on export and written on import.
+// ending in .md. Memory marks what the agent wrote itself; Frontmatter
+// marks files whose frontmatter the agent reads as settings. Only paths
+// that match a slot are opened on export and written on import.
 type Slot struct {
 	Agent, Pattern string
 	Memory         bool
+	Frontmatter    bool
 }
 
 // Slots is the allow list, from each agent's own documentation:
@@ -44,9 +47,9 @@ type Slot struct {
 var Slots = []Slot{
 	{Agent: "claude", Pattern: "CLAUDE.md"},
 	{Agent: "claude", Pattern: "rules/*.md"},
-	{Agent: "claude", Pattern: "commands/*.md"},
-	{Agent: "claude", Pattern: "agents/*.md"},
-	{Agent: "claude", Pattern: "skills/*/*.md"},
+	{Agent: "claude", Pattern: "commands/*.md", Frontmatter: true},
+	{Agent: "claude", Pattern: "agents/*.md", Frontmatter: true},
+	{Agent: "claude", Pattern: "skills/*/*.md", Frontmatter: true},
 	{Agent: "claude", Pattern: "projects/*/memory/*.md", Memory: true},
 	{Agent: "codex", Pattern: "AGENTS.md"},
 	{Agent: "codex", Pattern: "AGENTS.override.md"},
@@ -139,19 +142,80 @@ func pathSecret(path string) string {
 	return Secret(path + "\n" + strings.ReplaceAll(path, "/", "\n"))
 }
 
+// grantKeys are the frontmatter keys with which Claude Code runs a command
+// or allows a tool without asking. They match by foldKey, so that no
+// variant of one passes.
+var grantKeys = []string{"hooks", "mcpServers", "permissionMode", "allowed-tools"}
+
+func foldKey(key string) string {
+	return strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(key))
+}
+
+// Frontmatter is why a is left out for its frontmatter, empty when it is
+// kept: on a Frontmatter slot, a file whose first non-blank line starts
+// with "---" must close that block with a "---" line, and each other line
+// in it must be blank, a comment, indented by spaces under a key, or a
+// plain key at column 0 that is none of grantKeys.
+func (a AgentFile) Frontmatter() string {
+	if s, _ := SlotOf(a.Agent, a.Path); !s.Frontmatter {
+		return ""
+	}
+	lines := strings.Split(strings.TrimPrefix(string(a.Content()), "\ufeff"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "---") {
+		return ""
+	}
+	if strings.TrimRight(lines[0], " \t\r") != "---" {
+		return "its frontmatter cannot be read: text follows the opening ---"
+	}
+	declared, keyed := []string{}, false
+	for _, line := range lines[1:] {
+		line = strings.TrimRight(line, " \t\r")
+		switch {
+		case line == "---":
+			if len(declared) > 0 {
+				return "its frontmatter declares " + strings.Join(declared, ", ") + ", with which Claude Code runs commands or allows tools without asking"
+			}
+			return ""
+		case line == "" || line[0] == '#':
+			continue
+		case line[0] == ' ' && keyed:
+			continue
+		}
+		key, _, ok := strings.Cut(line, ":")
+		if !ok || !plainKey(key) {
+			return "its frontmatter cannot be read: a line is not a plain key at column 0 or a value indented under one"
+		}
+		keyed = true
+		for _, g := range grantKeys {
+			if foldKey(key) == foldKey(g) && !slices.Contains(declared, g) {
+				declared = append(declared, g)
+			}
+		}
+	}
+	return "its frontmatter cannot be read: the --- block does not end"
+}
+
+func plainKey(key string) bool {
+	return key != "" && strings.Trim(key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == ""
+}
+
 // Binary reports whether content is not text a home editor file may hold:
 // it has a NUL byte or is not valid UTF-8.
 func Binary(content []byte) bool { return bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) }
 
-// AddAgentFile adds content as agent's file at path unless it is binary or
-// the scanner finds something in it, which leaves it out by its label.
+// AddAgentFile adds content as agent's file at path unless it is binary,
+// the scanner finds something in it or its frontmatter leaves it out,
+// which leaves it out by its label.
 func (f *File) AddAgentFile(agent, path string, content []byte) {
 	a := NewAgentFile(agent, path, content)
 	if Binary(content) {
 		f.Leave(Label(agent, path), "binary file")
 		return
 	}
-	if f.clean(Label(agent, path), a.Secret()) {
+	if f.clean(Label(agent, path), cmp.Or(a.Secret(), a.Frontmatter())) {
 		f.Files = append(f.Files, a)
 	}
 }

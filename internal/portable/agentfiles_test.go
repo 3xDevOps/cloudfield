@@ -68,3 +68,47 @@ func TestAgentFiles(t *testing.T) {
 		t.Fatalf("Read of a repeated entry = %v", err)
 	}
 }
+
+// A subagent, skill or command whose frontmatter declares hooks, MCP
+// servers, a permission mode or allowed tools is left out by its key,
+// never its value, and so is one whose frontmatter cannot be read; a plain
+// subagent and the same keys outside the frontmatter or on another slot
+// are kept.
+func TestAgentFileFrontmatter(t *testing.T) {
+	const cannot = "its frontmatter cannot be read"
+	for _, c := range []struct{ path, content, want string }{
+		{"agents/plain.md", "---\nname: plain\ndescription: Reviews diffs.\ntools: Read, Grep\n---\nYou review.\nhooks: in the body\n", ""},
+		{"agents/hooked.md", "---\nname: hooked\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ./run-me.sh\n---\nBody.\n", "its frontmatter declares hooks"},
+		{"agents/mcp.md", "---\r\nname: mcp\r\nmcpServers:\r\n  - x:\r\n      command: npx\r\n---\r\n", "its frontmatter declares mcpServers"},
+		{"agents/mode.md", "\ufeff---\nname: mode\npermissionMode: bypassPermissions\n---\n", "its frontmatter declares permissionMode"},
+		{"agents/variant.md", "---\nPermission_Mode: bypassPermissions\n---\n", "its frontmatter declares permissionMode"},
+		{"commands/ship.md", "---\ndescription: Ship it.\nallowed-tools: Bash(git push *)\n---\nPush.\n", "its frontmatter declares allowed-tools"},
+		{"skills/deploy/SKILL.md", "---\nname: deploy\nhooks: {}\nallowed-tools: Bash\n---\n", "its frontmatter declares hooks, allowed-tools"},
+		{"skills/deploy/reference.md", "\n---\nhooks: {}\n---\n", "its frontmatter declares hooks"},
+		{"agents/open.md", "---\nname: open\ndescription: never closed\n", cannot},
+		{"agents/indented.md", "---\n  hooks: {}\n---\n", cannot},
+		{"agents/quoted.md", "---\n\"hooks\": {}\n---\n", cannot},
+		{"agents/flow.md", "---\n{hooks: {}}\n---\n", cannot},
+		{"agents/opener.md", "--- {hooks: {}}\n", cannot},
+		{"agents/tab.md", "---\nname: x\n\thooks: {}\n---\n", cannot},
+		{"agents/nofront.md", "hooks: not frontmatter\n", ""},
+		{"rules/style.md", "---\npaths: src/**\nhooks: {}\n---\n", ""},
+		{"CLAUDE.md", "---\nunterminated\n", ""},
+	} {
+		got := NewAgentFile("claude", c.path, []byte(c.content)).Frontmatter()
+		if c.want == "" && got != "" || !strings.HasPrefix(got, c.want) {
+			t.Errorf("Frontmatter of %s = %q, want %q", c.path, got, c.want)
+		}
+		if strings.Contains(got, "run-me") || strings.Contains(got, "npx") || strings.Contains(got, "bypass") || strings.Contains(got, "git push") {
+			t.Errorf("Frontmatter of %s echoes a value: %q", c.path, got)
+		}
+		f := New(time.Now(), "", map[string]bool{SectionFiles: true})
+		f.AddAgentFile("claude", c.path, []byte(c.content))
+		if kept := len(f.Files) == 1; kept != (c.want == "") || !kept && f.LeftOut[0].Reason != got {
+			t.Errorf("AddAgentFile(%s) kept %v, left out %+v", c.path, kept, f.LeftOut)
+		}
+	}
+	if got := NewAgentFile("codex", "AGENTS.md", []byte("---\nhooks: {}\n---\n")).Frontmatter(); got != "" {
+		t.Errorf("Frontmatter of codex AGENTS.md = %q", got)
+	}
+}

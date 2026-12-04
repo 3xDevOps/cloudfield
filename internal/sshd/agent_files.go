@@ -180,10 +180,12 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 		content := a.Content()
 		it := protocol.MemberImportItem{Item: fmt.Sprintf("file %d", i+1), Path: path.Join(agentRoot(a.Agent), a.Path),
 			Size: len(content), SHA256: a.SHA256, Memory: slot.Memory}
-		reason := a.Secret()
+		reason, frontmatter := a.Secret(), a.Frontmatter()
 		switch {
 		case reason != "":
 			it = hidden(it, reason)
+		case frontmatter != "":
+			it.Outcome, it.Reason = protocol.ImportLeave, frontmatter
 		case slot.Memory && !p.AgentMemory:
 			it.Outcome, it.Reason = protocol.ImportLeave, "agent memory; add --agent-memory to write it"
 		case !slot.Memory && !p.AgentFiles:

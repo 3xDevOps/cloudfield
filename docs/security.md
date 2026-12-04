@@ -987,9 +987,14 @@ environment and every session you launch.
 `cloudfield export --agent-files` and `--agent-memory` copy files out of
 your home by an allow list, not this lock: agents' instruction, command,
 subagent, skill and memory markdown files, scanned for secrets, never a
-settings or login file. `cloudfield import` writes such files back only
-with the same flags and only to those paths
-([privacy.md](privacy.md#portable-export)).
+settings or login file. A subagent, command or skill whose frontmatter
+declares `hooks`, `mcpServers`, `permissionMode` or `allowed-tools`, or
+cannot be read, is left out on export and on import, since those keys run
+commands or allow tools without asking. `cloudfield import` writes such
+files back only with the same flags and only to those paths
+([privacy.md](privacy.md#portable-export)). Import cannot leave out
+shell commands in a file's text that an agent may run, so read the files
+before you import.
 
 ## SSH into a session
 

@@ -327,3 +327,95 @@ func craftedFile(t *testing.T, files ...portable.AgentFile) []byte {
 	}
 	return b
 }
+
+// frontmatterFiles are agent files by home path: a subagent with hooks,
+// one with mcpServers, a command with allowed-tools, a skill with hooks,
+// a subagent whose frontmatter never ends, and a plain subagent.
+var frontmatterFiles = map[string]string{
+	".claude/agents/hooked.md":       "---\nname: hooked\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ./planted.sh\n---\nBody.\n",
+	".claude/agents/mcp.md":          "---\nname: mcp\nmcpServers:\n  - planted:\n      type: stdio\n      command: npx\n---\n",
+	".claude/commands/ship.md":       "---\ndescription: Ship.\nallowed-tools: Bash(git push *)\n---\nPush.\n",
+	".claude/skills/deploy/SKILL.md": "---\nname: deploy\nhooks:\n  PreToolUse: []\n---\n",
+	".claude/agents/open.md":         "---\nname: open\ndescription: never closed\n",
+	".claude/agents/plain.md":        "---\nname: plain\ndescription: Reviews diffs.\n---\nYou review.\n",
+}
+
+var frontmatterReasons = map[string]string{
+	"claude:agents/hooked.md":       "its frontmatter declares hooks",
+	"claude:agents/mcp.md":          "its frontmatter declares mcpServers",
+	"claude:commands/ship.md":       "its frontmatter declares allowed-tools",
+	"claude:skills/deploy/SKILL.md": "its frontmatter declares hooks",
+	"claude:agents/open.md":         "its frontmatter cannot be read",
+}
+
+// Export leaves out an agent file whose frontmatter runs commands or
+// grants tools, or cannot be read, naming the reason and never a value;
+// a plain subagent is taken.
+func TestMemberExportLeavesOutFrontmatterThatRunsOrGrants(t *testing.T) {
+	t.Parallel()
+	e, homes := agentFilesEnv(t)
+	aliceC, alice := memberIn(t, e, "Alice", e.ws.ID)
+	home := homeOf(t, homes, alice.ID)
+	for rel, content := range frontmatterFiles {
+		writeAt(t, home, rel, content)
+	}
+	var res protocol.MemberExportResult
+	mustCall(t, aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{AgentFiles: true}, &res)
+	f := readExport(t, res)
+	if got := fileLabels(f); !slices.Equal(got, []string{"claude:agents/plain.md"}) {
+		t.Fatalf("export holds %q", got)
+	}
+	left := map[string]string{}
+	for _, l := range f.LeftOut {
+		left[l.Item] = l.Reason
+	}
+	for item, want := range frontmatterReasons {
+		if !strings.HasPrefix(left[item], want) {
+			t.Errorf("%s left out for %q, want %q", item, left[item], want)
+		}
+	}
+	for _, never := range []string{"planted", "npx", "git push"} {
+		if strings.Contains(string(res.Content), never) {
+			t.Errorf("the export holds %q", never)
+		}
+	}
+}
+
+// Import leaves such a file of a crafted export file alone, even with
+// --overwrite, and writes the plain subagent.
+func TestMemberImportLeavesOutFrontmatterThatRunsOrGrants(t *testing.T) {
+	t.Parallel()
+	e, homes := agentFilesEnv(t)
+	bobC, bob := memberIn(t, e, "Bob", e.ws.ID)
+	home := homeOf(t, homes, bob.ID)
+	writeAt(t, home, ".claude/agents/hooked.md", "Bob's own.\n")
+	var list []portable.AgentFile
+	for rel, content := range frontmatterFiles {
+		list = append(list, portable.NewAgentFile("claude", strings.TrimPrefix(rel, ".claude/"), []byte(content)))
+	}
+	slices.SortFunc(list, func(a, b portable.AgentFile) int { return strings.Compare(a.Path, b.Path) })
+	res := confirmed(t, bobC, protocol.MemberImportParams{Content: craftedFile(t, list...), AgentFiles: true, Overwrite: true})
+	for i, it := range res.Items {
+		label := "claude:" + list[i].Path
+		want, refused := frontmatterReasons[label]
+		if refused && (it.Outcome != protocol.ImportLeave || !strings.HasPrefix(it.Reason, want)) || !refused && it.Outcome != protocol.ImportAdd {
+			t.Errorf("%s = %s %q", label, it.Outcome, it.Reason)
+		}
+		if strings.Contains(it.Reason, "planted") || strings.Contains(it.Reason, "npx") || strings.Contains(it.Reason, "git push") {
+			t.Errorf("%s reason echoes a value: %q", label, it.Reason)
+		}
+	}
+	for rel := range frontmatterFiles {
+		b, _ := os.ReadFile(filepath.Join(home, filepath.FromSlash(rel)))
+		want := ""
+		switch rel {
+		case ".claude/agents/plain.md":
+			want = frontmatterFiles[rel]
+		case ".claude/agents/hooked.md":
+			want = "Bob's own.\n"
+		}
+		if string(b) != want {
+			t.Errorf("%s holds %q after import, want %q", rel, b, want)
+		}
+	}
+}

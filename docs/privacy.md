@@ -630,6 +630,16 @@ directories in your home, from this allow list and nothing else:
 
 No name may start with a dot. No settings, MCP, hook, workflow, login or
 transcript file is on the list, and no other agent has files on it yet.
+A subagent, command or skill file can carry those settings in its YAML
+frontmatter, the block between `---` lines at its top: `hooks` runs shell
+commands, `mcpServers` starts MCP servers, `permissionMode` can skip
+permission prompts, and `allowed-tools` lets tools run without asking
+([sub-agents](https://code.claude.com/docs/en/sub-agents),
+[skills](https://code.claude.com/docs/en/skills)). Such a file is left out
+and listed under `left_out` with the key, never its value, and so is one
+whose frontmatter does not end or has a line that is not a plain key at
+column 0 or a value indented under one. Keys are matched ignoring case,
+`-` and `_`. Codex's `AGENTS.md` has no frontmatter.
 A symlink is never followed, and a file over 256 KiB or not text is not
 taken; each is listed under `left_out`. A file the secret scanner flags is
 left out by its path, never its content. The file stores each as the
@@ -711,7 +721,9 @@ as above.
   `--agent-files` or `--agent-memory`; without it the file is listed as
   left out. An entry names only the agent and a path the allow list above
   matches; any other, such as `settings.json`, a path with `..` or a login
-  file, refuses the whole file. Each goes to that path in your own home,
+  file, refuses the whole file. A subagent, command or skill whose
+  frontmatter the export would have left out is left out here too, even
+  with `--overwrite`. Each goes to that path in your own home,
   never through a symlink; a new file gets mode 0644 and the home's owner.
   The preview lists where, the size, and `would write` or `would replace`.
   The same content already there is skipped; different content is left
