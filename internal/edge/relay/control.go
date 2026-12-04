@@ -549,32 +549,9 @@ func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
 	case m.Owner != edgeproto.AccountPrincipal(g.account):
 		return reportRefused("the owner is not the account connection %s was opened for", m.ConnID)
 	}
-	// The server spent its claim code before it reported, so the claim is
-	// recorded even once a newer connection replaced reg and cancelled
-	// reg.ctx.
-	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
-	defer cancel()
-	release, err := r.turn(ctx, reg.id)
-	if err != nil {
-		return reportRefused("wait for the running enrollment, leave or removal: %v", err)
-	}
-	defer release()
-	err = r.recordOwner(reg, func(context.Context) error {
-		ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
-		defer cancel()
+	return r.recordOwner(reg, func(ctx context.Context) error {
 		return r.dir.RecordClaim(ctx, reg.id, reg.name, reg.policy, g.account, reg.origin, reg.agentVersion)
 	})
-	if err != nil {
-		return err
-	}
-	r.mu.Lock()
-	cur := r.servers[reg.id]
-	stale := cur != nil && cur != reg && !cur.claimed
-	r.mu.Unlock()
-	if stale {
-		cur.cancel(errClaimRecorded)
-	}
-	return nil
 }
 
 // ownerChanged runs after a transfer or an ownerless report was recorded,
@@ -631,7 +608,14 @@ func (r *Relay) recordOwner(reg *registration, record func(ctx context.Context) 
 			reg.directory, reg.hasDirectory = nil, false
 		}
 	}
+	cur := r.servers[reg.id]
+	stale := cur != nil && cur != reg && !cur.claimed
 	r.mu.Unlock()
+	if stale {
+		// The server enrolled again before this report was recorded and
+		// was told it is unclaimed.
+		cur.cancel(errClaimRecorded)
+	}
 	return nil
 }
 
@@ -814,12 +798,11 @@ func (r *Relay) admitted(ctx context.Context, c *relayConn) (refusal, err error)
 	return nil, err
 }
 
-// serverTurn puts one server's enrollments, leaves, owner removals and
-// first-claim reports in sequence: each decides the server's claim, from
-// the claim it reads, records or removes to the registration it installs,
-// ends or checks is current, while it holds the turn. held has room for
-// the one holder; users counts the holder and those waiting, so the last
-// one out forgets the turn.
+// serverTurn puts one server's enrollments, leaves and owner removals in
+// sequence: each decides the server's claim, from the claim it reads or
+// removes to the registration it installs or ends, while it holds the
+// turn. held has room for the one holder; users counts the holder and
+// those waiting, so the last one out forgets the turn.
 type serverTurn struct {
 	held  chan struct{}
 	users int

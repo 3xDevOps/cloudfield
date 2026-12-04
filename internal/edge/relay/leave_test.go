@@ -2,7 +2,6 @@ package relay
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -298,78 +297,6 @@ func TestRemoveAfterATransfer(t *testing.T) {
 	if removals != 0 || !claimed || unenrolled {
 		t.Fatalf("removals %d, claimed %v, registration unenrolled %v: want the transferred server kept and not told", removals, claimed, unenrolled)
 	}
-}
-
-// TestClaimDuringALeaveConnectionsEnrollment has an unclaimed server's
-// running control channel report its first claim after a newer control
-// channel of the server, such as `cloudfield-server edge leave` opens,
-// read the server unclaimed and before it installed its registration.
-// The report waits for that enrollment, then the claim is recorded and
-// the newer channel, told unclaimed, is closed so that it reconnects. The
-// server reconnects claimed and its leave removes the claim.
-func TestClaimDuringALeaveConnectionsEnrollment(t *testing.T) {
-	e := newEnv(t)
-	signer := newSigner(t)
-	a := enroll(t, e, signer)
-	a.attach = true
-	go a.run()
-	acct := account("7")
-	open := claimOpen(t, e, a, acct)
-	waiting := waitTurn(e)
-	claiming := make(chan struct{}, 1)
-	e.dir.mu.Lock()
-	e.dir.claimHook = func() { claiming <- struct{}{} }
-	e.dir.mu.Unlock()
-	read, proceed := holdEnrollment(e, edgeproto.PolicyAccount)
-
-	newer := dialControl(t, e)
-	hello := helloFor(t, signer, e.origin, challenge(t, newer).Nonce)
-	hello.AccessPolicy = edgeproto.PolicyAccount
-	send(t, newer, hello)
-	if wantRead(t, read) {
-		t.Fatal("the newer channel read the server claimed before the claim")
-	}
-	send(t, a.ws, edgeproto.Claimed{ConnID: open.ConnID, Owner: edgeproto.AccountPrincipal(acct)})
-	select {
-	case <-waiting:
-	case <-claiming:
-		t.Fatal("the claim was recorded while the newer channel's enrollment held the turn")
-	case <-time.After(5 * time.Second):
-		t.Fatal("the claim report did not wait for the newer channel's enrollment")
-	}
-	close(proceed)
-	m, err := recv(t.Context(), newer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantReady(t, m, edgeproto.StateUnclaimed)
-	for err == nil {
-		_, err = recv(t.Context(), newer)
-	}
-	if !strings.Contains(err.Error(), errClaimRecorded.Error()) {
-		t.Fatalf("newer channel told unclaimed closed with %v, want %v", err, errClaimRecorded)
-	}
-	if err := a.closedWith(t); !strings.Contains(err.Error(), errReplaced.Error()) {
-		t.Fatalf("the reporting channel closed with %v, want %v", err, errReplaced)
-	}
-	if _, stored := e.dir.owner(a.id); !stored {
-		t.Fatal("the claim the server reported is not stored")
-	}
-
-	leaver := enroll(t, e, signer)
-	if leaver.ready.State != edgeproto.StateClaimed {
-		t.Fatalf("reconnect after the claim: ready %s, want claimed", leaver.ready.State)
-	}
-	e.r.mu.Lock()
-	reg := e.r.servers[a.id]
-	live := reg != nil && reg.ctx.Err() == nil && reg.claimed
-	e.r.mu.Unlock()
-	if !live {
-		t.Fatal("no live claimed registration after the reconnect")
-	}
-	go leaver.run()
-	send(t, leaver.ws, edgeproto.Unenroll{})
-	wantLeft(t, e, leaver)
 }
 
 // TestEnrollmentsOfOneServerInSequence has a server enroll twice at once

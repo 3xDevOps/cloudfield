@@ -126,10 +126,6 @@ type Config struct {
 	// RegionalProbeInterval overrides edgeproto.PingInterval between two
 	// probes of the regional relays. Zero keeps it.
 	RegionalProbeInterval time.Duration
-	// TurnWait, when set, runs when an enrollment, leave, removal or
-	// first-claim report of serverID starts waiting for another to end.
-	// Tests set it.
-	TurnWait func(serverID string)
 }
 
 const (
@@ -222,8 +218,8 @@ type Relay struct {
 	// running; true when another was asked for meanwhile.
 	revoking map[string]bool
 	// turnsMu guards turns, which holds, per server id, the serverTurn
-	// its enrollments, leaves, removals and claim reports share while any
-	// of them runs or waits.
+	// its enrollments, leaves and removals share while any of them runs
+	// or waits.
 	turnsMu sync.Mutex
 	turns   map[string]*serverTurn
 	// turnWait, when set, runs when one of them starts waiting for its
@@ -365,7 +361,6 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		directories:       map[string]*directoryWrite{},
 		revoking:          map[string]bool{},
 		turns:             map[string]*serverTurn{},
-		turnWait:          cfg.TurnWait,
 		connectors:        cfg.Connectors,
 		connectorUsed:     map[connectorUse]time.Time{},
 		connectorPruneAt:  connectorPruneMin,

@@ -100,8 +100,6 @@ type harness struct {
 	// directory, when set, wraps the relay's view of the edge's account
 	// service.
 	directory func(relay.Directory) relay.Directory
-	// turnWait, when set, is the relay's TurnWait.
-	turnWait func(serverID string)
 
 	mu        sync.Mutex
 	skew      time.Duration
@@ -215,7 +213,6 @@ func (h *harness) startEdge() {
 	relayCfg.ReturnWait = returnWait
 	relayCfg.RegionalRelays = h.regionals
 	relayCfg.RegionalProbeInterval = 200 * time.Millisecond
-	relayCfg.TurnWait = h.turnWait
 	if h.directory != nil {
 		relayCfg.Directory = h.directory(relayCfg.Directory)
 	}

@@ -57,9 +57,7 @@ type fakeDir struct {
 	// removedHook, when set, runs at the end of every Unenroll and Remove
 	// that removed the server.
 	removedHook func()
-	// claimHook, when set, runs at the start of every RecordClaim.
-	claimHook  func()
-	unenrolled []string
+	unenrolled  []string
 	// claimRefusal, when set, is AdmitClaim's answer; claimAddrs are the
 	// addresses AdmitClaim was called with.
 	claimRefusal error
@@ -189,12 +187,6 @@ func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) erro
 }
 
 func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
-	d.mu.Lock()
-	hook := d.claimHook
-	d.mu.Unlock()
-	if hook != nil {
-		hook()
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
