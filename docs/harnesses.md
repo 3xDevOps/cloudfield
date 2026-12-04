@@ -1222,9 +1222,10 @@ mounts.
 - Only Claude Code and oh-my-pi can switch a running session between Standard
   and Enhanced ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
 - An Enhanced Codex subagent nests in the timeline with the task it was
-  given as its Prompt, but it does not keep the session working: the session
-  can read idle while the subagent works. A subagent spawned just as the
-  server restarts can show no Prompt.
+  given as its Prompt, kept across a server or adapter restart, but it does
+  not keep the session working: the session can read idle while the
+  subagent works. A subagent spawned just as the server restarts can show no
+  Prompt.
 - Antigravity has no hooks and no idle wake. A
   [subsession](teams.md#subsessions) refuses it Standard, so it runs
   Background there.
