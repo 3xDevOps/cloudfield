@@ -68,7 +68,21 @@ func main() {
 		t.Fatalf("locate Windows PowerShell for shortcut consumer: %v", err)
 	}
 	script := filepath.Join(root, "launch-shortcut.ps1")
-	const scriptContents = "$ErrorActionPreference = 'Stop'\n[Console]::Error.WriteLine(\"powershell started $((Get-Date).ToString('o'))\")\n$process = Start-Process -FilePath $args[0] -Wait -PassThru\nif ($null -eq $process) { throw 'Start-Process returned no process' }\n[Console]::Error.WriteLine(\"Start-Process returned, process exited with $($process.ExitCode) $((Get-Date).ToString('o'))\")\nif ($process.ExitCode -ne 0) { exit $process.ExitCode }\n"
+	const scriptContents = `$ErrorActionPreference = 'Stop'
+function Step($text) { [Console]::Error.WriteLine("$text $((Get-Date).ToString('o'))") }
+Step 'powershell started'
+Import-Module Microsoft.PowerShell.Management
+Step 'module loaded'
+$info = New-Object System.Diagnostics.ProcessStartInfo
+$info.FileName = $args[0]
+$info.UseShellExecute = $true
+$process = [System.Diagnostics.Process]::Start($info)
+if ($null -eq $process) { throw 'ShellExecute returned no process' }
+Step "ShellExecute returned pid $($process.Id)"
+$process.WaitForExit()
+Step "pid $($process.Id) exited with $($process.ExitCode)"
+if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+`
 	if err := os.WriteFile(script, []byte(scriptContents), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +93,18 @@ func main() {
 	launch := exec.CommandContext(launchCtx, powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script, shortcut)
 	launch.Dir = launcherDir
 	launch.WaitDelay = 2 * time.Second
-	if output, err := launch.CombinedOutput(); err != nil {
+	output, err := launch.CombinedOutput()
+	if err != nil {
 		elapsed := time.Since(launchStart)
+		var processes string
 		if ctxErr := launchCtx.Err(); ctxErr != nil {
 			err = fmt.Errorf("%w (%v)", err, ctxErr)
+			listCtx, cancelList := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancelList()
+			for _, image := range []string{"powershell.exe", "fixture*", "OpenWith.exe"} {
+				list, listErr := exec.CommandContext(listCtx, "tasklist.exe", "/fo", "csv", "/fi", "IMAGENAME eq "+image).CombinedOutput()
+				processes += fmt.Sprintf("\ntasklist for %s after the timeout (err %v):\n%s", image, listErr, list)
+			}
 		}
 		var marker string
 		if info, statErr := os.Stat(filepath.Join(workingDir, markerName)); statErr != nil {
@@ -90,8 +112,9 @@ func main() {
 		} else {
 			marker = "written " + info.ModTime().Format(time.RFC3339Nano)
 		}
-		t.Fatalf("launch shortcut through Start-Process at %s failed after %s: %v; fixture marker: %s\n%s", launchStart.Format(time.RFC3339Nano), elapsed, err, marker, output)
+		t.Fatalf("launch shortcut through ShellExecute at %s failed after %s: %v; fixture marker: %s\n%s%s", launchStart.Format(time.RFC3339Nano), elapsed, err, marker, output, processes)
 	}
+	t.Logf("launched shortcut in %s:\n%s", time.Since(launchStart), output)
 
 	contents, err := os.ReadFile(filepath.Join(workingDir, markerName))
 	if err != nil {
