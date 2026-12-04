@@ -355,6 +355,7 @@ func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index
 		"-c", "core.quotePath=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.fsmonitor=false",
+		"-c", "core.splitIndex=false",
 		"-c", "diff.external=",
 	}
 	if len(args) > 0 && args[0] == "diff" {
@@ -419,9 +420,15 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	index := filepath.Join(checkout, ".git", "index")
-	out, over, err := e.gitWorktree(ctx, checkout, store, index, limit, args...)
-	return out, over, err
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return "", false, err
+	}
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,
@@ -464,4 +471,66 @@ func (e *Engine) checkoutRunID(checkout string) (domain.RunID, error) {
 		return "", fmt.Errorf("gitengine: checkout path has invalid session id: %w", err)
 	}
 	return domain.RunID(rel), nil
+}
+
+// writeCheckoutRef sets the checkout's ref to commit without git, as a loose
+// ref file written through the checkout's root and never through a link. It
+// fails when the ref's value is not old, or the ref exists while old is
+// empty. No reflog entry is written.
+func (e *Engine) writeCheckoutRef(checkout, ref, commit, old string) (err error) {
+	if !validCheckoutRef(ref) || !validObjectID(commit) || (old != "" && !validObjectID(old)) {
+		return fmt.Errorf("gitengine: write checkout ref %q: %w", ref, ErrInvalidObjectID)
+	}
+	root, err := e.openCheckoutRoot(checkout)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir := root
+	parts := strings.Split(".git/"+ref, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if mkErr := dir.Mkdir(part, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, mkErr)
+		}
+		next, openErr := rootfs.OpenRoot(dir, part)
+		if dir != root {
+			_ = dir.Close()
+		}
+		if openErr != nil {
+			return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, openErr)
+		}
+		dir = next
+	}
+	defer func() { _ = dir.Close() }()
+	name := parts[len(parts)-1]
+	lock, err := dir.OpenFile(name+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("gitengine: lock checkout ref %s: %w", ref, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = lock.Close()
+			_ = dir.Remove(name + ".lock")
+		}
+	}()
+	current, err := e.resolveCheckoutRef(checkout, ref)
+	if errors.Is(err, os.ErrNotExist) {
+		current, err = "", nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: read checkout ref %s: %w", ref, err)
+	}
+	if current != old {
+		return fmt.Errorf("gitengine: checkout ref %s is %q, expected %q", ref, current, old)
+	}
+	if _, err = lock.WriteString(commit + "\n"); err != nil {
+		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
+	}
+	if err = lock.Close(); err != nil {
+		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
+	}
+	if err = dir.Rename(name+".lock", name); err != nil {
+		return fmt.Errorf("gitengine: write checkout ref %s: %w", ref, err)
+	}
+	return nil
 }

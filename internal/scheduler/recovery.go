@@ -441,6 +441,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 			}
 			return nil, rolledBack
 		}
+		defer s.endStartPriority(cid)
 		resumed = true
 	} else if paused {
 		if resumeErr := s.cfg.Runtime.Resume(ctx, cid); resumeErr != nil {
@@ -1578,6 +1579,13 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.didNotSurvive(ctx, r, cid)
 		return
 	case inspectErr == nil:
+		// A spare the last server left halted is no session asleep in
+		// memory: it runs again, to be removed as one that ran.
+		if vms, halts := s.cfg.Runtime.(runtime.HaltRuntime); halts && r.Spare && vms.Halted(ctx, cid) {
+			if err := vms.Unhalt(ctx, cid); err != nil {
+				slog.Warn("scheduler: recovery: run a halted spare session again", "run", r.ID, "error", err)
+			}
+		}
 		s.attachAndSupervise(ctx, r, sc, cid)
 		return
 	case ctx.Err() != nil:

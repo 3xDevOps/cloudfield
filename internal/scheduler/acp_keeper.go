@@ -177,7 +177,9 @@ func (d *acpDriver) forget(entry *supervised, exec runtime.ManagedExec) {
 func (r *acpRun) release() {
 	if r.keeper != nil {
 		_ = r.keeper.Close()
-		_ = r.bridge.Detach()
+		if r.bridge != nil {
+			_ = r.bridge.Detach()
+		}
 	}
 }
 
@@ -189,8 +191,35 @@ func (r *acpRun) exit() *acpkeeper.Exit {
 	return r.keeper.Exit()
 }
 
-// attachKeeper connects to the run's keeper through a bridge exec as the
-// next generation. The bridge ends with the attachment.
+// dialKeeper connects to the keeper that listens on socket in container cid.
+// A runtime that reaches a container's sockets carries the connection itself.
+// Any other, and a session VM booted by a server from before that, runs a
+// bridge exec named by key with env, and dialKeeper returns it with the tail
+// of its stderr; the bridge ends with the connection.
+func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecRuntime, cid runtime.ID, socket, key string, env []string) (io.ReadWriteCloser, runtime.ManagedExec, *tailBuffer, error) {
+	if sockets, ok := s.cfg.Runtime.(runtime.SocketRuntime); ok {
+		conn, err := sockets.DialSocket(ctx, cid, socket)
+		if !errors.Is(err, errors.ErrUnsupported) {
+			return conn, nil, nil, err
+		}
+	}
+	bridge, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
+		Argv:        acpkeeper.AttachArgv(coordtransport.CLIPath, socket),
+		User:        keeperUser,
+		CreationKey: key,
+		Env:         env,
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("start the keeper bridge: %w", err)
+	}
+	att := bridge.Attachment()
+	stderr := &tailBuffer{max: acpStderrTail}
+	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
+	return bridgeConn{att}, bridge, stderr, nil
+}
+
+// attachKeeper connects to the run's keeper as the next generation. bridge
+// is the exec that carries the attachment, nil when the runtime does.
 func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string) (*acpkeeper.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
 	record := entry.agentKeeper
@@ -204,25 +233,20 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 	if err := d.persist(entry, func() { entry.agentKeeper = &next }); err != nil {
 		return nil, nil, fmt.Errorf("record the keeper generation: %w", err)
 	}
-	bridge, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
-		Argv:        acpkeeper.AttachArgv(coordtransport.CLIPath, next.Socket),
-		User:        keeperUser,
-		CreationKey: "acp-attach-" + rand.Text(),
-		Env:         protect,
-	})
+	conn, bridge, stderr, err := d.s.dialKeeper(ctx, managed, cid, next.Socket, "acp-attach-"+rand.Text(), protect)
 	if err != nil {
-		return nil, nil, fmt.Errorf("start the keeper bridge: %w", err)
+		return nil, nil, fmt.Errorf("connect to the keeper: %w", err)
 	}
-	att := bridge.Attachment()
-	stderr := &tailBuffer{max: acpStderrTail}
-	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
-	client, err := acpkeeper.Attach(ctx, bridgeConn{att}, acpkeeper.Hello{
+	client, err := acpkeeper.Attach(ctx, conn, acpkeeper.Hello{
 		Gen: next.Gen, Token: next.Token,
 		Timing: func(line string) { slog.Info("scheduler: agent timing", "run", entry.runID, "line", line) },
 	})
 	if err != nil {
 		d.stopBridge(entry.runID, bridge)
-		return nil, nil, adapterError(err, stderr)
+		if stderr != nil {
+			err = adapterError(err, stderr)
+		}
+		return nil, nil, err
 	}
 	return client, bridge, nil
 }
@@ -287,27 +311,34 @@ func (d *acpDriver) stopExec(exec runtime.ManagedExec) error {
 
 // stopStaleExec stops the keeper, or the adapter an older server ran without
 // one, that an earlier open or server process started and that is not
-// reattached.
-func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) {
+// reattached. One it ran out of time to ask about may still run, so it stays
+// recorded and the open fails rather than start a second agent beside it.
+func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error {
 	d.s.mu.Lock()
 	stale := entry.agentExec
 	d.s.mu.Unlock()
 	if stale == nil {
-		return
+		return nil
 	}
 	if managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok {
 		if exec, err := managed.RecoverExec(ctx, *stale); err == nil {
 			if stopErr := d.stopExec(exec); stopErr != nil {
 				slog.Warn("scheduler: stop the earlier ACP server", "run", entry.runID, "error", stopErr)
 			}
+		} else if ctx.Err() != nil {
+			return fmt.Errorf("%w: find the earlier ACP server to stop it: %w", errKeeperUnreached, err)
 		} else {
 			slog.Info("scheduler: earlier ACP server is gone", "run", entry.runID, "error", err)
 		}
 	}
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = nil, nil })
+	return nil
 }
 
 func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {
+	if bridge == nil {
+		return
+	}
 	if err := d.stopExec(bridge); err != nil {
 		slog.Warn("scheduler: stop the ACP keeper bridge", "run", run, "error", err)
 	}

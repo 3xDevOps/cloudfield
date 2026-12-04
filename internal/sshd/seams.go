@@ -236,10 +236,14 @@ type RunController interface {
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
-	// DropSpares removes the spare session kept ready for member's next
-	// launch, which no member can see or stop; with wait it returns once
-	// the spare's sandbox is gone.
+	// DropSpares removes the spare sessions kept ready for member's next
+	// launches and for their teammates' on member's account, which no
+	// member can see or stop; with wait it returns once their sandboxes
+	// are gone.
 	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
+	// SpareAhead counts member as about to launch in workspace, so the
+	// spare sessions of their launches there are made or kept.
+	SpareAhead(member domain.MemberID, workspace domain.WorkspaceID)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
 	// DraftEnvironment returns a recipe drafted from what member's

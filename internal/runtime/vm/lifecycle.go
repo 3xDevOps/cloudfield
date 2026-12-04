@@ -136,6 +136,22 @@ func (e *engine) stop(ctx context.Context, key string, grace time.Duration) erro
 	return e.shutDown(ctx, rec, true)
 }
 
+// signal has the helper, which runs as root, signal Main: an exec runs as
+// the session user, who may not signal the helper.
+func (e *engine) signal(ctx context.Context, key string, sig syscall.Signal) error {
+	if _, err := e.requireRunning(ctx, key, "signal"); err != nil {
+		return err
+	}
+	h, err := e.helper(key)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+		return fmt.Errorf("vm runtime: signal the main process of VM %s: %w", key, err)
+	}
+	return nil
+}
+
 // endMain ends Main and reports its exit code, and whether the helper
 // confirmed that it ended.
 func endMain(ctx context.Context, main process, grace time.Duration) (int, bool) {
@@ -219,8 +235,9 @@ func (e *engine) endLinger(key string, boot int, d time.Duration) {
 }
 
 // settle schedules the end of every VM that was lingering when the server
-// stopped, and removes the cache disk an earlier server left with a stopped
-// one. It promotes none: a server start must not copy every such disk at
+// stopped, removes the cache disk an earlier server left with a stopped
+// one, and lowers the CPU weight of a VM whose start that server never
+// ended. It promotes none: a server start must not copy every such disk at
 // once, nor put one that stopped long ago over its pool's newest cache.
 func (e *engine) settle(ctx context.Context) {
 	keys, err := e.keys()
@@ -229,6 +246,7 @@ func (e *engine) settle(ctx context.Context) {
 		return
 	}
 	for _, key := range keys {
+		e.lowerLeftCPUWeight(key)
 		e.settleVM(ctx, key)
 	}
 }

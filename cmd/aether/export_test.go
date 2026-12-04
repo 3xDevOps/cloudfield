@@ -23,7 +23,8 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 	content := []byte("{\n  \"format\": \"cloudfield-export\"\n}\n")
 	sum := sha256.Sum256(content)
 	result := protocol.MemberExportResult{Content: content, Size: len(content), SHA256: hex.EncodeToString(sum[:]),
-		Sections: []string{portable.SectionNotes}, Notes: 2, NoteWorkspaces: 1, Scan: portable.Scan{Scanner: "gitleaks", Version: "8.30.1"},
+		Sections: []string{portable.SectionNotes, portable.SectionRecipe}, Notes: 2, NoteWorkspaces: 1, Scan: portable.Scan{Scanner: "gitleaks", Version: "8.30.1"},
+		Recipe:        &protocol.MemberExportFile{Label: "~/.aether/environment.sh", Size: 1204},
 		LeftOut:       []portable.LeftOut{{Item: "gotcha note in api, added 2026-12-01", Reason: "secret detected at 0:13 (generic-api-key)"}},
 		NeverIncluded: portable.NeverIncluded}
 	reply := &fakeReply{result: result}
@@ -36,6 +37,7 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "notes                2 in 1 workspace (typed by you)\n" +
+		"environment recipe   1 script, 1204 bytes\n" +
 		"left out             agent files, agent memory (add --agent-files, --agent-memory)\n" +
 		"left out             gotcha note in api, added 2026-12-01: secret detected at 0:13 (generic-api-key)\n" +
 		"never included       agent logins, tokens, signing keys, workspace secrets, notes other members wrote\n" +
@@ -46,7 +48,7 @@ func TestExportWritesTheFileOnce(t *testing.T) {
 		t.Fatalf("output =\n%s\nwant\n%s", out, want)
 	}
 	var params protocol.MemberExportParams
-	if err = json.Unmarshal(reply.params(), &params); err != nil || len(params.Only) != 1 || params.Only[0] != "notes" || params.DryRun {
+	if err = json.Unmarshal(reply.params(), &params); err != nil || len(params.Only) != 1 || params.Only[0] != "notes" || params.DryRun || !params.Recipe {
 		t.Fatalf("params = %s, %v", reply.params(), err)
 	}
 	got, err := os.ReadFile(name)
@@ -109,5 +111,23 @@ func TestExportListsAgentFiles(t *testing.T) {
 	if _, err := captureStdout(t, func() error { return runExport([]string{"--agent-files", "--out", "x.json"}) }); err == nil ||
 		!strings.Contains(err.Error(), "the server is older than this CLI") {
 		t.Fatalf("--agent-files against an older server = %v", err)
+	}
+}
+
+// With no recipe the output says how to get one; a recipe left out is
+// named once, by the left out line.
+func TestExportSaysWhenThereIsNoRecipe(t *testing.T) {
+	for _, c := range []struct {
+		leftOut []portable.LeftOut
+		want    string
+	}{
+		{nil, "environment recipe   none: no ~/.aether/environment.sh; cloudfield env draft writes one\n"},
+		{[]portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "binary file"}}, "left out             ~/.aether/environment.sh: binary file\n"},
+	} {
+		fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodMemberExport: {result: protocol.MemberExportResult{Sections: []string{portable.SectionRecipe}, LeftOut: c.leftOut}}})
+		out, err := captureStdout(t, func() error { return runExport([]string{"--only", "recipe", "--dry-run", "--out", "x.json"}) })
+		if err != nil || !strings.Contains(out, c.want) || strings.Count(out, "environment.sh") != 1 {
+			t.Errorf("output =\n%s\nwant it to hold\n%s", out, c.want)
+		}
 	}
 }

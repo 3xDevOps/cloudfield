@@ -8,12 +8,16 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
+
+// neutralCheckoutConfig goes before every git command the server runs with
+// a session checkout as its repository.
+var neutralCheckoutConfig = []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
 
 // Git config keys recorded in each run checkout at creation. They describe
 // the checkout to whoever works inside it; the server never reads run
@@ -345,7 +349,17 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if e.IsVMCheckout(run) {
 		return e.vmCommit(ctx, run, message, author, signingKey)
 	}
-	if rmErr := os.Remove(filepath.Join(checkout, ".git", "info", "attributes")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+	ckIndex, ckObjects, err := e.checkoutGitFiles(checkout)
+	if err != nil {
+		return "", err
+	}
+	gitRoot, _, err := e.openCheckoutGit(checkout)
+	if err != nil {
+		return "", err
+	}
+	rmErr := gitRoot.Remove("info/attributes")
+	_ = gitRoot.Close()
+	if rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: drop checkout attributes override: %w", rmErr)
 	}
 	store, err := e.snapshotStorePath(run)
@@ -354,22 +368,18 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	// The commit is read from the checkout's own object database, so the
 	// blobs staging hashes are written there, not to the scratch store.
-	if _, _, addErr := e.gitWorktreeObjects(ctx, checkout, store, filepath.Join(checkout, ".git", "index"),
-		filepath.Join(checkout, ".git", "objects"), 0, "add", "-A"); addErr != nil {
+	if _, _, addErr := e.gitWorktreeObjects(ctx, checkout, store, ckIndex, ckObjects, 0, "add", "-A"); addErr != nil {
 		return "", addErr
 	}
 	// The empty tree exists implicitly in every repository, whatever its
 	// object format, so it is resolved here rather than hardcoded.
-	emptyTree, err := e.git(ctx, checkout, "hash-object", "-t", "tree", os.DevNull)
+	emptyTree, err := e.gitIn(ctx, checkout, e.gitEnv(), slices.Concat(neutralCheckoutConfig, []string{"hash-object", "-t", "tree", os.DevNull})...)
 	if err != nil {
 		return "", err
 	}
 	env := append(e.gitEnv(), "GIT_ATTR_SOURCE="+emptyTree)
-	// core.fsmonitor in the checkout's config would be executed by commit;
-	// false disables it. Hooks likewise come from writable config.
-	neutral := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
 	git := func(args ...string) (string, error) {
-		return e.gitIn(ctx, checkout, env, append(neutral, args...)...)
+		return e.gitIn(ctx, checkout, env, slices.Concat(neutralCheckoutConfig, args)...)
 	}
 	// Only the index decides whether there is work: a worktree comparison
 	// here would run without the fork point's attributes.

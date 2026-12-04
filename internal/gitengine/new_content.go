@@ -22,17 +22,21 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
 
 // heldContent names the workspace repository whose objects a snapshot or
-// evidence capture does not count. The zero value counts every blob: inside
-// a VM there is no workspace repository, and the server checks a VM's trees
-// the same way.
+// evidence capture does not count: repo on the server, or, inside a VM, the
+// checkout relay whose server answers for it. The zero value counts every
+// blob, as a guest older than that answer does.
 type heldContent struct {
 	repo      string
+	relay     domain.RunID
 	workspace domain.WorkspaceID
 	branch    string
+	// asked is set once the relay's count asked its first question.
+	asked *bool
 }
 
 // treeEntry is one blob a capture would retain: its id when known, the path
@@ -55,14 +59,23 @@ const (
 	hashChunk      = 1 << 20
 )
 
+// none reports whether held names no repository, so every blob counts.
+func (h heldContent) none() bool {
+	return h.repo == "" && h.relay == ""
+}
+
 func (e *Engine) heldRepo(run domain.RunID) (heldContent, error) {
-	if e.cfg.Relay != nil {
-		return heldContent{}, nil
-	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return heldContent{}, err
 	}
+	if e.cfg.Relay != nil {
+		return heldContent{relay: run, workspace: meta.Workspace, branch: meta.BaseBranch, asked: new(bool)}, nil
+	}
+	return e.heldBy(meta)
+}
+
+func (e *Engine) heldBy(meta runMeta) (heldContent, error) {
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
 		return heldContent{}, err
@@ -70,17 +83,51 @@ func (e *Engine) heldRepo(run domain.RunID) (heldContent, error) {
 	return heldContent{repo: repo, workspace: meta.Workspace, branch: meta.BaseBranch}, nil
 }
 
-// newFileBytes hashes files, read through root, as Git would store them,
-// largest first, and sums those whose blob repo lacks. It stops as soon as
-// that sum passes limit, so the sum is then a lower bound. A file that
-// changes while it is read counts as new. A file whose stat matches its
-// entry in known is not read again. The ids of files of at least hashChunk
-// it read or reused are returned for the next call.
-func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, files []treeEntry, limit uint64, known map[string]treeEntry) (uint64, []treeEntry, map[string]treeEntry, error) {
-	format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
-	if err != nil {
-		return 0, nil, nil, err
+// ErrServerOutdated is what a relay answers when no server can say what the
+// workspace repository holds, as a server older than held queries cannot.
+var ErrServerOutdated = errors.New("the Cloudfield server is older than this session's guest and cannot say which content " +
+	"the workspace repository already holds, so every file counts. The work is not lost: update the Cloudfield server, then try again")
+
+// unanswered makes a count no server could answer a refusal for size.
+func unanswered(err, limitErr error, limit uint64) error {
+	if errors.Is(err, ErrServerOutdated) {
+		return fmt.Errorf("%w: retained Git input exceeds %d bytes; %w", limitErr, limit, err)
 	}
+	return err
+}
+
+// lacked returns which of ids held's repository lacks. Inside a VM it asks
+// the server, at most guest.MaxHeldQuery ids at a time; the first question
+// of held's count starts the count.
+func (e *Engine) lacked(ctx context.Context, held heldContent, ids []string) (map[string]bool, error) {
+	if held.relay == "" {
+		return e.missingObjects(ctx, held.repo, ids)
+	}
+	missing := make(map[string]bool)
+	for len(ids) > 0 {
+		batch := ids[:min(len(ids), guest.MaxHeldQuery)]
+		ids = ids[len(batch):]
+		start := !*held.asked
+		*held.asked = true
+		answer, err := e.cfg.Relay.Missing(ctx, held.relay, batch, start)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range answer {
+			missing[id] = true
+		}
+	}
+	return missing, nil
+}
+
+// newFileBytes hashes files, read through root, as Git would store them in
+// format, largest first, and sums those whose blob held's repository lacks.
+// It stops as soon as that sum passes limit, so the sum is then a lower
+// bound. A file that changes while it is read counts as new. A file whose
+// stat matches its entry in known is not read again. The ids of files of at
+// least hashChunk it read or reused are returned for the next call.
+func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, held heldContent, format string, files []treeEntry, limit uint64, known map[string]treeEntry) (uint64, []treeEntry, map[string]treeEntry, error) {
+	var err error
 	slices.SortStableFunc(files, func(a, b treeEntry) int { return cmp.Compare(b.size, a.size) })
 	var need uint64
 	var found []treeEntry
@@ -111,9 +158,9 @@ func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, f
 				}
 			}
 		}
-		missing, err := e.missingObjects(ctx, repo, ids)
-		if err != nil {
-			return 0, nil, nil, err
+		missing, lackErr := e.lacked(ctx, held, ids)
+		if lackErr != nil {
+			return 0, nil, nil, lackErr
 		}
 		for _, file := range batch {
 			if validObjectID(file.id) && !missing[file.id] {
@@ -151,7 +198,7 @@ func knownID(known map[string]treeEntry, file treeEntry) (string, bool) {
 // reads a file whose size did not change to compare its content. A file
 // written in the second the index was written may not show in its stat, so
 // it is listed too.
-func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, checkout, index string, listingLimit int, limitErr error) ([]string, error) {
+func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, root *os.Root, checkout, index string, listingLimit int, limitErr error) ([]string, error) {
 	listing, over, err := e.gitStaged(ctx, checkout, index, listingLimit, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, fmt.Errorf("gitengine: list evidence input for session %s: %w", run, err)
@@ -190,7 +237,10 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, checkout, i
 			}
 			break
 		}
-		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), filepath.FromSlash(entry.path)))
+		if parseErr = checkStagedPath(entry.path); parseErr != nil {
+			break
+		}
+		info, statErr := root.Lstat(filepath.FromSlash(entry.path))
 		if statErr != nil || !info.Mode().IsRegular() {
 			continue
 		}

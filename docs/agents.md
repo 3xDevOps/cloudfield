@@ -174,7 +174,10 @@ run the command once they confirm it.
 cloudfield agent add claude
 ```
 
-The agent signs in inside the human's environment on the server:
+The agent signs in inside the human's environment on the server. **Human:**
+sign it in from the dashboard, the main way: **Agents**, then **Sign in** on the
+agent's row ([Sign in from the dashboard](#sign-in-from-the-dashboard)). The CLI
+does the same:
 
 - Codex: `cloudfield agent login codex` prints a URL and a code. **Human:** open it
   and enter the code.
@@ -316,17 +319,70 @@ cloudfield agent login codex
 cloudfield agent list --json
 ```
 
-Sign-in works as in step 5. Agent names: `claude`, `codex`, `opencode`, `pi`,
+Sign-in works as in step 5, from **Agents** in the dashboard or the CLI; the
+dashboard's **Sign in** needs an agent with a login command, so sign a custom
+agent in from your Environment terminal. Agent names: `claude`, `codex`, `opencode`, `pi`,
 `omp`, `copilot`, `gemini`, `cursor`, `antigravity`
 ([harnesses.md](harnesses.md)).
+
+## Sign in from the dashboard
+
+The dashboard signs an agent in without a terminal of your own. It needs a
+gateway that serves the terminal socket, as `cloudfield gui` does; where it does
+not, the buttons below are absent and the CLI is the way. Every entry opens one
+sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
+**Done**:
+
+- **Agents**, **Sign in** on an installed agent's row, or **Sign in again**
+  once its login is signed out. This signs in the agent's default login. Only
+  an agent with a login command has it, as the shipped agents do; sign an agent
+  without one in from your Environment terminal with its own login command.
+- **Agents**, **Add login**: adds a Claude Code login beside the default one
+  ([Several logins](#several-logins)). **Sign in again** on an added login's
+  row signs that login in again.
+- The launch dialog's **Login** field, **Add a login…**: adds a login and picks
+  it for the session. A refusal naming a signed-out added login has **Sign in
+  to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
+- The signed-out band, which reports the default login's problems only: **Sign
+  in again**.
+- The Chat of an Enhanced session that has not ended and was refused by
+  authentication, when the refused login is yours (the session's account member,
+  else its launcher, is you): **Sign in to `<name>` again** for your added
+  login, **Sign in again** for your default login. Anyone else gets no button;
+  the text tells its owner where to sign in.
+
+The sign-in step shows the agent's terminal: the dialog types the agent's own
+sign-in command, such as `claude auth login`, into it. For a sign-in link on a
+vendor's own sign-in host (Claude Code's and Codex's), **Open sign-in page**
+opens it and **Copy link** copies it, so you can sign in on another device;
+for any other agent, use the terminal. **Paste code** is only for Claude Code:
+enter the code the page gives you and choose **Send**. Codex shows a device
+code in the terminal, which you enter on the website. The default login runs its
+command in a new tab of your Environment terminal; an added login runs `claude
+auth login` in a container of its own, as the CLI does
+([Add a login](#add-a-login)). **Cancel sign-in** stops it. **Close** leaves it
+running. For an added login, **Agents** then shows **Return to the sign-in**,
+from this or any other device, and choosing **Add login** again while it runs
+offers the same button. A default login's sign-in keeps running in the
+Environment terminal tab the dialog names, and opening **Sign in** again starts
+a new one. **Done** shows the login Cloudfield found.
+
+The CLI does the same:
+
+```sh
+cloudfield agent login claude              # your default login
+cloudfield agent login claude --as work    # add a login named work
+cloudfield agent login claude --attach lgn-…
+```
 
 ## Several logins
 
 A **login** is one sign-in of an agent. Your **default login** is the one in
-your home, which `cloudfield agent login claude` signs in. Claude Code can
-also keep **added logins**, stored on the server outside your home, so that a
-session can start or continue on another of your subscriptions when one runs
-out:
+your home, which **Agents** > **Sign in** or `cloudfield agent login claude`
+signs in. Claude Code can also keep **added logins**, stored on the server
+outside your home, so that a session can start or continue on another of your
+subscriptions when one runs out. Add one with **Agents** > **Add login** or from
+the CLI:
 
 ```sh
 cloudfield agent login claude --as work     # add a login named work
@@ -337,9 +393,10 @@ cloudfield session "fix the flaky test" --agent claude --login work
 Notes, reasons and prompts name a login as its member's name with an added
 login's name after it, `Ada (work)`; a default login is the member's name
 alone. The dashboard's **Agents** page lists the same logins with the same
-controls, and the launch dialog's **Login** field names one. The CLI prints a
-server's refusal as `rpc error <code>: <message>`; the quotes below are the
-message.
+controls, and the launch dialog's **Login** field names one or, with **Add a
+login…**, adds one and picks it. The CLI prints a
+server's refusal as `rpc error <code>: <message>`, and the dashboard shows the
+same message after `agent.login.result: `; the quotes below are the message.
 
 ### Add a login
 
@@ -351,7 +408,18 @@ also needs Claude Code installed in your environment, or the CLI stops with
 claude first`, and a server that advertises the `logins` feature; against an
 older one it stops with `--as: server <version> lacks the "logins" feature, so
 it keeps only the login in your home; update the server with cloudfield
-server update`, which a super admin runs.
+server update`, which a super admin runs. In the dashboard, **Add login** is
+disabled with the server's reason when the server refuses added logins, and a
+member whose role may not launch sessions sees the server's refusal under
+**Sign-in not started** when they choose **Start sign-in**.
+
+In the dashboard, **Name** takes the login's name and shows the rule below as
+you type; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
+sign-in step is described in [Sign in from the
+dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
+organisation Cloudfield read, where the login sits in your order, and the
+**Automatic** and **Use for shares** switches. The CLI output quoted below is
+the CLI's; the refusals and rules apply to both.
 
 A new login starts with **Automatic** on, at once: Cloudfield may start or
 move your sessions onto it. **Use for shares** decides whether the sessions
@@ -376,15 +444,16 @@ the setting it has, on unless you turned it off: `cloudfield agent logins`
 shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
 it off.
 
-`--as <name>` runs `claude auth login` in a container of its own, with your
-home mounted and the new login's directory mounted over the files that hold
-your default login, so Claude Code saves the sign-in into the new login. The
+From the CLI, `--as <name>` runs `claude auth login` in a sandbox of its own (a
+container, or a VM on a server that runs sessions as VMs), with your home
+mounted and the new login's directory mounted over the files that hold your
+default login, so Claude Code saves the sign-in into the new login. The
 `claude` it runs is the one in your home's `~/.local/bin`: code planted in your
 home runs during the sign-in and can capture the new login
 ([security.md](security.md#several-logins)). It prints:
 
 ```text
-adding login work as lgn-…: claude auth login runs in a container of its own; follow its prompts
+adding login work as lgn-…: claude auth login runs in a sandbox of its own; follow its prompts
 if this terminal goes before the sign-in ends, return to it with: cloudfield agent login claude --attach lgn-…
 ```
 
@@ -455,9 +524,11 @@ if the login is not listed, add it again.
 
 A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
-returns as the login's `problem`. **Sign in again** on the
-**Agents** page runs the same sign-in as **Add login** (`agent.login.add`
-with `replace` set to the login's id) and, when it succeeds, keeps the
+returns as the login's `problem`. **Sign in again**, on the login's row on the
+**Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
+dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
+without the **Name** step: **Start sign-in**, then the terminal. It runs
+`agent.login.add` with `replace` set to the login's id and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it
 ends, so a rename or switch you change meanwhile stays. The CLI has no such
 command: `cloudfield agent logins remove <name>`, then `cloudfield agent
@@ -482,42 +553,14 @@ you signed in; nothing was added`. A session running on the login, yours or
 a teammate's, keeps the old sign-in's files and runs on until it ends. A
 session started afterwards gets the new sign-in. A closed session reopened
 while it is still paused resumes with the old files; one restarted after it
-went to sleep mounts the new ones. Start a new session to be sure of the new
-sign-in.
-
-### Sign a login in again
-
-A launch on a signed-out added login is refused with the reason
-([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
-returns as the login's `problem`. **Sign in again** on the
-**Agents** page runs the same sign-in as **Add login** (`agent.login.add`
-with `replace` set to the login's id) and, when it succeeds, keeps the
-login's id, name, place in your order and both switches as they are when it
-ends, so a rename or switch you change meanwhile stays. The CLI has no such
-command: `cloudfield agent logins remove <name>`, then `cloudfield agent
-login claude --as <name>` adds it again as a new login, last in its place,
-with new switches, and is refused while a session holds it.
-
-The sign-in must be of the login's kind and, when the login recorded an email
-and organisation, of that account; otherwise nothing changes and it fails
-with `this sign-in is a console login and your login "work" was added as a
-subscription login, so it was not signed in again; add it as a new login`, or
-`this sign-in is <email> in organisation <name>, not <email> in organisation
-<name>, the account your login "work" holds, so it was not signed in again;
-add it as a new login`. A login that recorded no email or organisation takes
-any sign-in of its kind and is turned off for shares, as `cloudfield agent
-logins share <name> off` does; check the account `cloudfield agent logins`
-shows before turning it on. The check for an account you already have skips
-the login being signed in again.
-
-Cancelled, failed or timed out, it leaves the login's files as they were. A
-login removed while it ran is not added back: `login work was removed while
-you signed in; nothing was added`. A session running on the login, yours or
-a teammate's, keeps the old sign-in's files and runs on until it ends. A
-session started afterwards gets the new sign-in. A closed session reopened
-while it is still paused resumes with the old files; one restarted after it
-went to sleep mounts the new ones. Start a new session to be sure of the new
-sign-in.
+went to sleep mounts the new ones. On a server that runs sessions as VMs
+(`session-runtime vm`), the new sign-in goes to a new directory, so a
+session that went to sleep, a container kept from before the server
+switched to VMs included, wakes with the old files too; the old directory is
+removed once no session or kept VM is on the login. A login signed in
+again that way gets a new directory at every later sign-in again too, also
+after the server switches back to containers. Start a new session to be
+sure of the new sign-in.
 
 ### Manage logins
 
@@ -734,7 +777,6 @@ usable again at 2026-11-27T18:00:00Z`
 | A `~/.claude/settings.json` the server cannot read: not a regular file, another hard link, not JSON, or over 1 MiB | The first row's refusal, with `~/.claude/settings.json may sign the agent in and cannot be read: <error>` in place of `a workspace or server variable signs the agent in` | It may hold either of the above. Fix the file the error names, or launch on the default login. |
 | An agent definition (`--agent-definitions`) that gives `claude` its own executable | `scheduler: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry, or the entry, to use added logins` | The definition has no sign-in command and no account configuration to mount a login into. |
 | An [Isolated](security.md#permission-tiers) session on an added Console login | `scheduler: login lgn-…: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login` | The session could change the login's directory for later sessions. A Console default login runs Isolated as before. |
-| Session VMs (`session-runtime vm`) | Adding a login, or signing one in again, is refused before a sign-in is reserved or a container built: `session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one`. `cloudfield agent login claude --as <name>` prints it before anything else and exits non-zero; the dashboard's **Add login** shows it under the name you typed, as **Sign-in not started**, whatever name that is. `agent.login.list` carries the same words as `added_refused`, which is empty wherever an added login can run. A launch on a login added before the server ran VMs is refused with `scheduler: session VMs cannot verify an added login's mounts yet, so they do not run on one; launch on the default login` | Cloudfield cannot yet check a VM's mounts. |
 
 Anthropic's pages show how to stay [signed in to several accounts, each in
 its own configuration directory](https://code.claude.com/docs/en/authentication),

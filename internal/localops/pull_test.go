@@ -65,7 +65,7 @@ func TestPullFetchLandsTrackingRef(t *testing.T) {
 	requireGit(t)
 	local, remote := scratchRepos(t, "run-branch")
 
-	ref, output, err := pullFetch(local, remote, "run-branch")
+	ref, output, err := pullFetch(local, "aether", remote, "run-branch")
 	if err != nil {
 		t.Fatalf("pullFetch: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestPullCreatesBranchWhenNotCurrent(t *testing.T) {
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
 
-	result, err := pull(local, remote, "run-branch")
+	result, err := pull(local, "aether", remote, "run-branch")
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestPullCreatesTrackingBranchWhenRemoteExists(t *testing.T) {
 	git(t, local, "switch", "-c", "main")
 	git(t, local, "remote", "add", "aether", remote)
 
-	if _, err := pull(local, remote, "run-branch"); err != nil {
+	if _, err := pull(local, "aether", remote, "run-branch"); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
 	if got := git(t, local, "for-each-ref", "--format=%(upstream:short)", "refs/heads/run-branch"); got != "aether/run-branch" {
@@ -137,7 +137,7 @@ func TestPullFastForwardsCurrentBranchAndReportsDirty(t *testing.T) {
 		t.Fatal("remote commit did not advance")
 	}
 
-	result, err := pull(local, remote, "run-branch")
+	result, err := pull(local, "aether", remote, "run-branch")
 	if err != nil {
 		t.Fatalf("Pull current branch: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestPullFastForwardsCurrentBranchAndReportsDirty(t *testing.T) {
 	if writeErr := writeTestFile(filepath.Join(local, "uncommitted.txt"), "dirty\n"); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	result, err = pull(local, remote, "run-branch")
+	result, err = pull(local, "aether", remote, "run-branch")
 	if err != nil {
 		t.Fatalf("Pull dirty current branch: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestPullSwitchRefusesDirtyWorktree(t *testing.T) {
 	if err := writeTestFile(filepath.Join(local, "uncommitted.txt"), "dirty\n"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pull(local, remote, "run-branch"); err != nil {
+	if _, err := pull(local, "aether", remote, "run-branch"); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
 	if err := SwitchPull(local, "run-branch"); err == nil || !strings.Contains(err.Error(), "working tree has uncommitted changes; commit or stash them first") {
@@ -184,7 +184,7 @@ func TestPullFetchFailureCarriesOutput(t *testing.T) {
 	requireGit(t)
 	local, _ := scratchRepos(t, "main")
 
-	_, _, err := pullFetch(local, filepath.Join(t.TempDir(), "missing"), "main")
+	_, _, err := pullFetch(local, "aether", filepath.Join(t.TempDir(), "missing"), "main")
 	if err == nil {
 		t.Fatal("pullFetch succeeded against a missing remote")
 	}
@@ -194,13 +194,13 @@ func TestPullFetchFailureCarriesOutput(t *testing.T) {
 }
 
 func TestPullRequiresBranch(t *testing.T) {
-	if _, err := Pull(t.TempDir(), "aether", "host:2222", protocol.RunPullResult{}); err == nil {
+	if _, err := Pull(cli.Config{Addr: "host:2222"}, t.TempDir(), protocol.RunPullResult{}); err == nil {
 		t.Fatal("Pull accepted coordinates without a branch")
 	}
 }
 
 func TestFetchCommandShapesFetch(t *testing.T) {
-	cmd, err := fetchCommand("/repo", cli.GitURL("alice", "host:2222", "ws_1"), "aether/run_1")
+	cmd, err := fetchCommand("/repo", "aether", cli.GitURL("alice", "host:2222", "ws_1"), "aether/run_1")
 	if err != nil {
 		t.Fatalf("fetchCommand: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestPullRefusesARunBranchHeldByAnotherWorktree(t *testing.T) {
 	local, remote := scratchRepos(t, "run-branch")
 	git(t, local, "switch", "-c", "main")
 	git(t, local, "remote", "add", "aether", remote)
-	if _, err := pull(local, remote, "run-branch"); err != nil {
+	if _, err := pull(local, "aether", remote, "run-branch"); err != nil {
 		t.Fatalf("first pull: %v", err)
 	}
 	before := git(t, local, "rev-parse", "run-branch")
@@ -240,7 +240,7 @@ func TestPullRefusesARunBranchHeldByAnotherWorktree(t *testing.T) {
 	git(t, remote, "add", "second.txt")
 	git(t, remote, "commit", "-m", "second")
 
-	_, err := pull(local, remote, "run-branch")
+	_, err := pull(local, "aether", remote, "run-branch")
 	if err == nil {
 		t.Fatal("pull moved a branch another worktree has checked out")
 	}

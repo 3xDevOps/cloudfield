@@ -42,7 +42,12 @@ type (
 )
 
 func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, error) {
-	ctx := context.WithValue(c.t.Context(), connKey{}, c.conn)
+	return c.doIn(c.t.Context(), c.conn, boot, n, below, attempt, req)
+}
+
+// doIn makes the call under ctx, as read from connection conn.
+func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below uint64, attempt int, req any) (any, error) {
+	ctx = context.WithValue(ctx, connKey{}, conn)
 	if n != 0 {
 		ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(OpIDKey, boot+"-"+strconv.FormatUint(n, 10),
 			AttemptKey, strconv.Itoa(attempt), DoneBelowKey, strconv.FormatUint(below, 10), ServiceKey, c.heard))
@@ -54,8 +59,14 @@ func (c *keptCall) do(boot string, n, below uint64, attempt int, req any) (any, 
 		method, handler = "Open", func(ctx context.Context, _ any) (any, error) { return c.s.Open(ctx, r) }
 	case *guestpb.HomeWriteRequest:
 		method, handler = "Write", func(ctx context.Context, _ any) (any, error) { return c.s.Write(ctx, r) }
+	case *guestpb.HomeReadRequest:
+		method, handler = "Read", func(ctx context.Context, _ any) (any, error) { return c.s.Read(ctx, r) }
+	case *guestpb.HomeLockRenewRequest:
+		method, handler = "LockRenew", func(ctx context.Context, _ any) (any, error) { return c.s.LockRenew(ctx, r) }
 	case *guestpb.HomeRenameRequest:
 		method, handler = "Rename", func(ctx context.Context, _ any) (any, error) { return c.s.Rename(ctx, r) }
+	case *guestpb.HomeHandleRequest:
+		method, handler = "Release", func(ctx context.Context, _ any) (any, error) { return c.s.Release(ctx, r) }
 	case *guestpb.HomeLockRequest:
 		method, handler = "Lock", func(ctx context.Context, _ any) (any, error) { return c.s.Lock(ctx, r) }
 	case lockRelease:

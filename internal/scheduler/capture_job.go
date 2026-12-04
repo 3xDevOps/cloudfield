@@ -178,7 +178,7 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 	defer s.needGuest(cid)()
 	msg := "wip: "
 	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
-		msg = "aether: "
+		msg = completedCommitPrefix
 	}
 	// The VM is removed with the session; one left running only waits for
 	// that.

@@ -35,34 +35,83 @@ type Notice struct {
 	Date        string `json:"date,omitempty"`
 }
 
-// Notices decodes leniently, so a later edge's notices never refuse the
-// ready they came in: an entry that does not decode or validate is
-// dropped, and a list of more than MaxRelayOrigins entries is dropped
-// whole. A list that lost an entry no longer matches its signature.
-type Notices []Notice
+// Notices is Ready's notice list, encoded as a JSON array. Sent holds
+// every entry as sent, those a later edge adds with a state this build
+// does not know included: the list the signature covers. Decoding never
+// refuses the ready; Err says why the list cannot be checked against its
+// signature instead: the member is not an array or comes more than once,
+// it has more than MaxRelayOrigins entries, or an entry is not a notice
+// object. Sent is then nil.
+type Notices struct {
+	Sent []Notice
+	Err  error
+}
 
-// UnmarshalJSON keeps the valid entries of data and never fails. It
-// decodes one entry at a time and stops at the first past the cap, so a
-// long list costs no more than a full one.
+// IsZero reports an empty list, which a ready leaves out.
+func (n Notices) IsZero() bool { return len(n.Sent) == 0 }
+
+// MarshalJSON encodes Sent after checking every entry is a valid notice
+// and there are at most MaxRelayOrigins.
+func (n Notices) MarshalJSON() ([]byte, error) {
+	if len(n.Sent) > MaxRelayOrigins {
+		return nil, fmt.Errorf("%d notices, limit %d", len(n.Sent), MaxRelayOrigins)
+	}
+	for _, x := range n.Sent {
+		if err := x.validate(); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(n.Sent)
+}
+
+// UnmarshalJSON decodes data into Sent or Err and never fails. It decodes
+// one entry at a time and stops at the first past the cap, so a long list
+// costs no more than a full one. A member decoded before, under any
+// spelling encoding/json matches, makes the list Err.
 func (n *Notices) UnmarshalJSON(data []byte) error {
-	*n = nil
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+	if n.Sent != nil || n.Err != nil {
+		*n = Notices{Err: errors.New("edgeproto: the ready holds the notices member more than once")}
 		return nil
 	}
-	var out Notices
-	for i := 0; dec.More(); i++ {
+	n.Sent, n.Err = decodeNotices(data)
+	return nil
+}
+
+func decodeNotices(data []byte) ([]Notice, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return nil, errors.New("edgeproto: the notices are not a list")
+	}
+	sent := []Notice{}
+	for i := 1; dec.More(); i++ {
+		if i > MaxRelayOrigins {
+			return nil, fmt.Errorf("edgeproto: the ready holds more than %d notices", MaxRelayOrigins)
+		}
 		var raw json.RawMessage
-		if i == MaxRelayOrigins || dec.Decode(&raw) != nil {
-			return nil
+		if err := dec.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("edgeproto: notice %d: %w", i, err)
 		}
 		var x Notice
-		if json.Unmarshal(raw, &x) == nil && x.validate() == nil {
+		if raw[0] != '{' {
+			return nil, fmt.Errorf("edgeproto: notice %d is not an object", i)
+		}
+		if err := json.Unmarshal(raw, &x); err != nil {
+			return nil, fmt.Errorf("edgeproto: notice %d: %w", i, err)
+		}
+		sent = append(sent, x)
+	}
+	return sent, nil
+}
+
+// Known returns the entries of Sent this build knows, in the order sent.
+func (n Notices) Known() []Notice {
+	var out []Notice
+	for _, x := range n.Sent {
+		if x.validate() == nil {
 			out = append(out, x)
 		}
 	}
-	*n = out
-	return nil
+	return out
 }
 
 // OptionalBytes is a base64 field a peer may leave out: a value that is
@@ -121,8 +170,8 @@ func ValidDate(s string) bool {
 // noticesMessage is what the edge key signs for a notice list:
 // "aether-edge-notices-v1\x00" || server id || "\x00" || origin || "\x00"
 // || nonce, then for each notice state || "\x00" || origin || "\x00" ||
-// replacement || "\x00" || date || "\x00". The nonce has a fixed size and
-// no other field can hold a NUL byte.
+// replacement || "\x00" || date || "\x00". The nonce has a fixed size,
+// and VerifyNotices refuses a NUL byte in any other field.
 func noticesMessage(serverID, origin string, nonce []byte, notices []Notice) []byte {
 	msg := []byte(noticesContext)
 	msg = append(msg, serverID...)
@@ -147,7 +196,9 @@ func SignNotices(edgeKey ed25519.PrivateKey, serverID, origin string, nonce []by
 }
 
 // VerifyNotices checks that the edge key signed notices for the server
-// serverID, which dialed origin and drew nonce for this handshake.
+// serverID, which dialed origin and drew nonce for this handshake. It
+// does not validate the entries, so a list with entries a later edge
+// added verifies as sent.
 func VerifyNotices(edgeKey ed25519.PublicKey, serverID, origin string, nonce []byte, notices []Notice, signature []byte) error {
 	switch {
 	case len(edgeKey) != ed25519.PublicKeySize:
@@ -158,8 +209,10 @@ func VerifyNotices(edgeKey ed25519.PublicKey, serverID, origin string, nonce []b
 		return errors.New("edgeproto: the notices are not signed")
 	}
 	for _, n := range notices {
-		if err := n.validate(); err != nil {
-			return fmt.Errorf("edgeproto: %w", err)
+		for _, f := range []string{n.State, n.Origin, n.Replacement, n.Date} {
+			if strings.IndexByte(f, 0) >= 0 {
+				return fmt.Errorf("edgeproto: notice field %q holds a NUL byte", f)
+			}
 		}
 	}
 	if !ed25519.Verify(edgeKey, noticesMessage(serverID, origin, nonce, notices), signature) {

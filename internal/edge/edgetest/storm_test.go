@@ -87,17 +87,16 @@ func seedStorm(t *testing.T, path string, n int) []stormServer {
 }
 
 // stormSession is s's control connection as the agent holds it
-// (internal/edge/agent/session.go): the challenge, a signed hello and
-// ready, reported on ready; then, once gate closes, its owner
-// (OwnerTransferred, answered by the edge) and its directory. It reports
-// on enrolled once the owner's answer came, then answers pings until the
-// edge drains it, and counts in closed a control channel that ends any
-// other way.
-func stormSession(ctx context.Context, h *harness, s stormServer, ready chan<- error, gate <-chan struct{}, enrolled chan<- error, closed *atomic.Int32) {
+// (internal/edge/agent/session.go): the challenge, a signed hello, ready,
+// then its owner (OwnerTransferred, answered by the edge) and its
+// directory. It reports on enrolled once the owner's answer came, then
+// answers pings until the edge drains it, and counts in closed a control
+// channel that ends any other way.
+func stormSession(ctx context.Context, h *harness, s stormServer, enrolled chan<- error, closed *atomic.Int32) {
 	host := strings.TrimPrefix(h.relayURL, "http://")
 	c, _, err := websocket.Dial(ctx, "ws://"+h.backAddr+edgeproto.PathServerControl, &websocket.DialOptions{Host: host})
 	if err != nil {
-		ready <- fmt.Errorf("%s: dial: %w", s.name, err)
+		enrolled <- fmt.Errorf("%s: dial: %w", s.name, err)
 		return
 	}
 	defer c.CloseNow() //nolint:errcheck // the session's end
@@ -144,19 +143,15 @@ func stormSession(ctx context.Context, h *harness, s stormServer, ready chan<- e
 		if ready, ok := m.(edgeproto.Ready); !ok || ready.State != edgeproto.StateClaimed {
 			return fmt.Errorf("edge sent %T %+v, want ready and claimed", m, m)
 		}
-		return nil
-	}
-	report := func() error {
 		transfer := edgeproto.OwnerTransferred{ID: edgeproto.NewConnID(), Owner: edgeproto.AccountPrincipal(s.owner)}
-		if err := send(transfer); err != nil {
+		if err = send(transfer); err != nil {
 			return err
 		}
-		if err := send(edgeproto.Directory{Entries: s.entries}); err != nil {
+		if err = send(edgeproto.Directory{Entries: s.entries}); err != nil {
 			return err
 		}
 		for {
-			m, err := read()
-			if err != nil {
+			if m, err = read(); err != nil {
 				return fmt.Errorf("read the owner's answer: %w", err)
 			}
 			if res, ok := m.(edgeproto.OwnerTransferResult); ok && res.ID == transfer.ID {
@@ -168,16 +163,6 @@ func stormSession(ctx context.Context, h *harness, s stormServer, ready chan<- e
 		}
 	}
 	if err := handshake(); err != nil {
-		ready <- fmt.Errorf("%s: %w", s.name, err)
-		return
-	}
-	ready <- nil
-	select {
-	case <-gate:
-	case <-ctx.Done():
-		return
-	}
-	if err := report(); err != nil {
 		enrolled <- fmt.Errorf("%s: %w", s.name, err)
 		return
 	}
@@ -218,14 +203,13 @@ func (d storedDirectories) ReplaceDirectory(ctx context.Context, serverID string
 }
 
 // TestStormUnchangedReconnects restarts the edge under 400 claimed servers
-// that changed nothing and lets them all reconnect at once; each
-// enrollment writes its server row. Then it holds the database's write
-// lock from outside while every server sends what the agent sends next,
-// its owner and its directory in the order it was stored: every owner is
-// answered and every directory push stored while the lock is still held,
-// no control channel closes, and those reports commit nothing. A report
-// that needed a write would wait for the lock and fail at the 5 s busy
-// timeout.
+// that changed nothing, and holds the database's write lock from outside
+// while they all reconnect at once, sending what the agent sends, the
+// directory in the order it was stored: every one is back and has its
+// directory push stored while the lock is still held, no control channel
+// closes, and the edge commits nothing. A reconnect that needed a write
+// would wait for the lock and fail at the 5 s busy timeout, so none would
+// be back.
 func TestStormUnchangedReconnects(t *testing.T) {
 	h := newHarness(t)
 	path := filepath.Join(h.edgeDir, "edge.db")
@@ -234,43 +218,6 @@ func TestStormUnchangedReconnects(t *testing.T) {
 	h.directory = func(d relay.Directory) relay.Directory { return storedDirectories{d, stored} }
 	h.stopEdge()
 	h.startEdge()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ready := make(chan error, len(servers))
-	gate := make(chan struct{})
-	enrolled := make(chan error, len(servers))
-	var closed atomic.Int32
-	var sessions sync.WaitGroup
-	start := time.Now()
-	for _, s := range servers {
-		sessions.Go(func() { stormSession(ctx, h, s, ready, gate, enrolled, &closed) })
-	}
-	await := func(ch <-chan error, what string) {
-		t.Helper()
-		deadline := time.NewTimer(waitTimeout)
-		defer deadline.Stop()
-		done, failed := 0, 0
-		for done+failed < len(servers) {
-			select {
-			case err := <-ch:
-				if err != nil {
-					if failed++; failed <= 3 {
-						t.Error(err)
-					}
-					continue
-				}
-				done++
-			case <-deadline.C:
-				t.Fatalf("%d of %d servers %s within %v, %d failed", done, len(servers), what, waitTimeout, failed)
-			}
-		}
-		if failed > 0 {
-			t.Fatalf("%d of %d servers failed: %s", failed, len(servers), what)
-		}
-		t.Logf("%d servers %s in %v", done, what, time.Since(start))
-	}
-	await(ready, "enrolled")
 
 	watch, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?mode=ro")
 	if err != nil {
@@ -315,15 +262,41 @@ func TestStormUnchangedReconnects(t *testing.T) {
 	}
 	defer release()
 
-	start = time.Now()
-	close(gate)
-	await(enrolled, "had their owner answered while the write lock was held")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	enrolled := make(chan error, len(servers))
+	var closed atomic.Int32
+	var sessions sync.WaitGroup
+	gate := time.Now()
+	for _, s := range servers {
+		sessions.Go(func() { stormSession(ctx, h, s, enrolled, &closed) })
+	}
+	deadline := time.NewTimer(waitTimeout)
+	defer deadline.Stop()
+	back, failed := 0, 0
+	for back+failed < len(servers) {
+		select {
+		case err := <-enrolled:
+			if err != nil {
+				if failed++; failed <= 3 {
+					t.Error(err)
+				}
+				continue
+			}
+			back++
+		case <-deadline.C:
+			t.Fatalf("%d of %d servers back within %v of reconnecting while the write lock was held, %d failed", back, len(servers), waitTimeout, failed)
+		}
+	}
+	if failed > 0 {
+		t.Fatalf("%d of %d servers failed to reconnect while the write lock was held", failed, len(servers))
+	}
+	t.Logf("%d servers back in %v", back, time.Since(gate))
+
 	want := make(map[string]bool, len(servers))
 	for _, s := range servers {
 		want[s.id] = true
 	}
-	deadline := time.NewTimer(waitTimeout)
-	defer deadline.Stop()
 	for len(want) > 0 {
 		select {
 		case id := <-stored:
@@ -332,20 +305,20 @@ func TestStormUnchangedReconnects(t *testing.T) {
 			t.Fatalf("%d of %d directory pushes stored within %v while the write lock was held", len(servers)-len(want), len(servers), waitTimeout)
 		}
 	}
-	t.Logf("%d directory pushes stored in %v", len(servers), time.Since(start))
+	t.Logf("%d directory pushes stored in %v", len(servers), time.Since(gate))
 	if n := closed.Load(); n != 0 {
 		t.Fatalf("%d control channels closed while the write lock was held", n)
 	}
 	release()
 	// Stopping the edge drains every server and closes its store, which
-	// waits for every write in progress, so any write the reports caused
-	// is committed by now.
+	// waits for every write in progress, so any write the reconnects
+	// caused is committed by now.
 	h.stopEdge()
 	sessions.Wait()
 	if n := closed.Load(); n != 0 {
 		t.Errorf("%d control channels closed before the edge drained them", n)
 	}
 	if after := dataVersion(); after != before {
-		t.Errorf("the owner and directory reports committed to the edge's database (data_version %d, then %d)", before, after)
+		t.Errorf("the reconnects committed to the edge's database (data_version %d, then %d)", before, after)
 	}
 }

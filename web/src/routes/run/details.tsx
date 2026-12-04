@@ -300,6 +300,7 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
   const controllerID = agent.localControl ? selfID : status?.controller?.member_id
+  const watching = status?.watchers.filter((id) => id !== controllerID) ?? []
   const containerBytes = useStore((s) => s.info?.disk?.containers?.find((c) => c.owner_kind === 'run' && c.owner_id === run.id)?.bytes)
   const login = runLoginName(run)
   const payer = useRunPayer(run)
@@ -327,8 +328,8 @@ function Facts({ run, agent, agentName, inset }: { run: RunRecord; agent: AgentT
         )}
         <Row label="In control">{controllerID ? <Person id={controllerID} /> : 'Nobody'}</Row>
         <Row label="Watching">
-          {status && status.watchers.length > 0
-            ? <span className="flex flex-wrap gap-2">{status.watchers.map((id) => <Person key={id} id={id} />)}</span>
+          {watching.length > 0
+            ? <span className="flex flex-wrap gap-2">{watching.map((id) => <Person key={id} id={id} />)}</span>
             : 'Nobody else'}
         </Row>
         <Row label="Sandbox">{container(run)}</Row>

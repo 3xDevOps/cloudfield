@@ -22,6 +22,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// A repeated hang-up waits long enough for a shell's exit work, which a
+// second SIGHUP cuts short, and then comes every hangUpRepeat.
+const (
+	firstHangUpRepeat = 2 * time.Second
+	hangUpRepeat      = 500 * time.Millisecond
+)
+
 type controlCall struct {
 	request   Request
 	response  chan State
@@ -32,6 +39,10 @@ func (c controlCall) reply(state State) {
 	c.response <- state
 	<-c.delivered
 }
+
+// Tests set reapTimeout to zero to stand in for a supervisor that gets no CPU
+// between the SIGKILL and its next kill tick.
+var reapTimeout = ReapTimeout
 
 // Run owns exactly one child process group. With tty, the child inherits
 // Docker's real terminal and becomes its foreground process group, so
@@ -70,7 +81,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	if err = os.Mkdir(stateDir(key), 0o700); err != nil {
 		return 125, fmt.Errorf("reserve single-use execution identity: %w", err)
 	}
-	socket := filepath.Join(stateDir(key), "control.sock")
+	socket := ControlSocket(key)
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		return 125, err
@@ -100,6 +111,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 	var killing bool
 	var rootReaped bool
 	var rootCode int
+	var nextHangUp time.Time
 
 	finish := func(code int, cause error) (int, error) {
 		state.Running, state.Exited, state.ExitCode = false, true, &code
@@ -118,7 +130,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 			return err
 		}
 		killing = true
-		killDeadline = time.Now().Add(ReapTimeout)
+		killDeadline = time.Now().Add(reapTimeout)
 		return nil
 	}
 	// Any infrastructure error after Start still cleans up our descendants.
@@ -128,7 +140,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 				_ = beginKill()
 			}
 			if killDeadline.IsZero() {
-				killDeadline = time.Now().Add(ReapTimeout)
+				killDeadline = time.Now().Add(reapTimeout)
 			}
 			for time.Now().Before(killDeadline) {
 				_ = signalChildren(unix.SIGKILL)
@@ -221,6 +233,9 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 							break
 						}
 					}
+					if tty && nextHangUp.IsZero() {
+						nextHangUp = time.Now().Add(firstHangUpRepeat)
+					}
 				}
 			default:
 				response.Error = "unknown execution control operation"
@@ -266,6 +281,14 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 					}
 				}
 			}
+			// Bash can lose a SIGHUP that lands just before it blocks on
+			// input, so the hang-up repeats until the root exits.
+			if !killing && !nextHangUp.IsZero() && !time.Now().Before(nextHangUp) {
+				if err := unix.Kill(-child.Process.Pid, unix.SIGHUP); err != nil && !errors.Is(err, unix.ESRCH) {
+					return 125, err
+				}
+				nextHangUp = time.Now().Add(hangUpRepeat)
+			}
 			if !killing {
 				if err := reapAdopted(child.Process.Pid); err != nil {
 					return 125, err
@@ -277,9 +300,6 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 			// recycled elsewhere in the container can never be targeted.
 			if err := signalChildren(unix.SIGKILL); err != nil {
 				return 125, err
-			}
-			if !time.Now().Before(killDeadline) {
-				return 125, errors.New("owned descendants did not exit after SIGKILL")
 			}
 			for {
 				var status unix.WaitStatus
@@ -306,6 +326,9 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 						rootCode = 128 + int(status.Signal())
 					}
 				}
+			}
+			if !time.Now().Before(killDeadline) {
+				return 125, errors.New("owned descendants did not exit after SIGKILL")
 			}
 		}
 	}

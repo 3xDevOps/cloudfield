@@ -244,7 +244,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		d.notice(entry.runID, "error", "Enhanced agent exited", cause.Error())
 	}
 	if d.oneShot(entry) {
-		d.endOneShot(entry, false, idle)
+		d.endOneShot(entry, r, false, idle)
 		return
 	}
 	d.report(entry.runID, idle)
@@ -332,7 +332,7 @@ func (d *acpDriver) stopAdapter(ctx context.Context, run domain.RunID) error {
 	entry := d.s.runs[run]
 	d.s.mu.Unlock()
 	if err == nil && entry != nil {
-		d.stopStaleExec(ctx, entry)
+		err = d.stopStaleExec(ctx, entry)
 	}
 	return err
 }
@@ -468,4 +468,5 @@ func (d *acpDriver) shutdown() {
 		})
 	}
 	wg.Wait()
+	d.reminders.Wait()
 }

@@ -366,7 +366,7 @@ func TestAddedLoginSignInNeedsAServerThatKeepsLogins(t *testing.T) {
 // reason, read from agent.login.list before any terminal advice or sign-in;
 // --attach and the default login do not read it.
 func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
-	const reason = "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one"
+	const reason = "only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login"
 	agents := &fakeReply{result: protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", LoginCommand: "claude auth login", Installed: true}}}}
 	info := &fakeReply{result: protocol.ServerInfoResult{ServerVersion: "v0.10.0", Features: []string{protocol.FeatureLogins}}}
 	refusing := fakeControlMethods(t, map[string]*fakeReply{

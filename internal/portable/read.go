@@ -28,8 +28,9 @@ const (
 // holds, in a section it reads, a key that section does not have, a key
 // twice, or a key not spelled exactly as Encode writes it. It returns,
 // sorted, the top-level keys it does not know: sections of a newer
-// Cloudfield, left alone. An error never quotes the file.
-func Read(b []byte) (*File, []string, error) {
+// Cloudfield, left alone, and the recipe unless recipe is set, which a
+// client that shows no recipe leaves unset. An error never quotes the file.
+func Read(b []byte, recipe bool) (*File, []string, error) {
 	if len(b) > MaxBytes {
 		return nil, nil, fmt.Errorf("the file is %d bytes, over the %d-byte limit of an export file", len(b), MaxBytes)
 	}
@@ -42,6 +43,12 @@ func Read(b []byte) (*File, []string, error) {
 	var top map[string]json.RawMessage
 	if err := strict(b, &top); err != nil {
 		return nil, nil, fmt.Errorf("not a Cloudfield export file: %w", err)
+	}
+	if key, at := repeatedKey(b); at >= 0 {
+		if !slices.Contains(topKeys, key) {
+			return nil, nil, fmt.Errorf("the export file holds a key twice, before byte %d", at)
+		}
+		return nil, nil, fmt.Errorf("the export file holds its %s twice, before byte %d", key, at)
 	}
 	var f File
 	if err := json.Unmarshal(top["format"], &f.Format); err != nil || f.Format != Format {
@@ -62,7 +69,10 @@ func Read(b []byte) (*File, []string, error) {
 		}
 	}
 	known := map[string]any{"format": nil, "version": nil, "exported_at": &f.ExportedAt, "server_version": &f.ServerVersion,
-		"scan": &f.Scan, SectionPreferences: &f.Preferences, SectionNotes: &f.Notes, SectionFiles: &f.Files, "left_out": &f.LeftOut, "never_included": &f.NeverIncluded}
+		"scan": &f.Scan, SectionPreferences: &f.Preferences, SectionNotes: &f.Notes, SectionFiles: &f.Files, SectionRecipe: &f.Recipe, "left_out": &f.LeftOut, "never_included": &f.NeverIncluded}
+	if !recipe {
+		delete(known, SectionRecipe)
+	}
 	var unknown []string
 	for key, raw := range top {
 		dst, ok := known[key]
@@ -80,11 +90,42 @@ func Read(b []byte) (*File, []string, error) {
 			return nil, nil, fmt.Errorf("the export file's %s: %w", key, err)
 		}
 	}
-	if err := checkFiles(f.Files); err != nil {
+	if err := errors.Join(checkFiles(f.Files), checkRecipe(f.Recipe)); err != nil {
 		return nil, nil, err
 	}
 	slices.Sort(unknown)
 	return &f, unknown, nil
+}
+
+// topKeys are the top-level keys a version 1 file may hold; an error names
+// only these, never a key from the file.
+var topKeys = []string{"format", "version", "exported_at", "server_version", "scan", SectionPreferences, SectionNotes, SectionFiles, SectionRecipe, "left_out", "never_included"}
+
+// repeatedKey is a top-level key b holds twice and the offset just past
+// its second copy, or -1. Decoding into a map keeps the last copy, while a
+// person reading the file sees the first.
+func repeatedKey(b []byte) (string, int64) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return "", -1
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok {
+			return "", -1
+		}
+		if seen[key] {
+			return key, dec.InputOffset()
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return "", -1
+		}
+	}
+	return "", -1
 }
 
 // loneSurrogate is the offset of a \u escape of a UTF-16 surrogate that is

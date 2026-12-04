@@ -317,6 +317,9 @@ cloudfield env save
 ```
 
 On another server, put the file in your home there and do the same.
+`cloudfield export` carries the recipe, and `cloudfield import` writes it
+into your home there and never runs it
+([privacy.md](privacy.md#portable-export)).
 
 A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
 logins, outside [egress control](#egress-control). Anyone who can write your
@@ -489,6 +492,30 @@ What changes:
   applies inside the guest. Processes start at an open-file limit of 1024
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
+- A session's VM starts, and wakes from disk, ahead of the other VMs for
+  the server's CPUs: its unit starts with `CPUWeight=1000`, where every
+  other VM unit has the default 100. A VM paused in memory wakes at 100:
+  its unit never stopped. While other sessions want more CPU than the server
+  has, a starting VM gets ten times the share of a running one, up to its
+  own CPU limit, which is all that the start of a session asks for. The
+  server puts the unit back
+  (`systemctl set-property --runtime <unit> CPUWeight=100`) once an
+  Enhanced session's agent has opened, once the terminal of any other
+  session has printed for the first time, or once a wake or a relaunch has
+  taken the session up again; a start that has not got there after a
+  minute is put back then, and a server that starts puts back every VM an
+  earlier server left raised. If that fails,
+  the journal has `vm runtime: return a started VM to the CPU weight of the
+  others; it keeps the CPUs ahead of them` with the error.
+  `cat /sys/fs/cgroup/aether.slice/aether-vm-<run id>.service/cpu.weight`
+  prints the weight in force. The weight orders the units in `aether.slice`
+  among themselves only: the slice keeps its own weight against the rest of
+  the server
+  ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
+  of terminals, the assistant and the agent updater stay at 100, and so
+  does the VM of a [spare session](enhanced-sessions.md#spare-sessions)
+  until a launch claims it: it starts right after a launch, and nobody
+  waits for it.
 - `/tmp`, nested Docker's images and containers, and what an Isolated
   session writes to its home share the session's data disk, as the
   environment terminal's `/tmp` and nested Docker share its VM's: 32 GiB plus the
@@ -777,12 +804,25 @@ cloudfield workspace env set NODE_ENV=test API_URL=https://api.example.test
 cloudfield workspace env unset NODE_ENV
 ```
 
-A name cannot be empty or contain `=`. The server sets some variables after the
-workspace's, including `HOME`, `TERM`, `SSH_AUTH_SOCK` (the commit signing
-agent, [security.md](security.md#github-credentials-and-signing-keys)), the
-`AETHER_*` identifiers and the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity,
-so a workspace variable with one of those names has no effect. A `PATH`
-variable is kept, with `~/.local/bin` put in front.
+A name cannot be empty or contain `=`, and cannot be either name of a variable
+Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, `CLOUDFIELD_RUN_ID`
+or `AETHER_ENHANCED`. Setting one, as a variable or a secret, is refused:
+
+```
+cloudfield: rpc error -32602: AETHER_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions
+```
+
+A variable or secret of such a name saved before this check, or sent in the
+`environment` of `workspace.add` or `workspace.import`, is kept but not passed
+into sessions. `cloudfield workspace env list` and the dashboard show that
+note under it; unset it to remove it.
+
+The server also sets some variables after the workspace's, including `HOME`,
+`TERM`, `SSH_AUTH_SOCK` (the commit signing agent,
+[security.md](security.md#github-credentials-and-signing-keys)) and the
+`GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity, so a workspace variable with one
+of those names has no effect. A `PATH` variable is kept, with `~/.local/bin`
+put in front.
 
 ### Secrets
 

@@ -75,10 +75,17 @@ func (s *Service) dispatch(ctx context.Context) error {
 	return nil
 }
 
-// launch re-admits a reserved child exactly as a run launch is admitted,
-// then hands it to the scheduler under its reserved ID.
+// launch starts a reserved child, again while its attempt asks for that.
 func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 	defer s.setInFlight(c.RunID, false)
+	for s.attempt(ctx, c) {
+	}
+}
+
+// attempt re-admits a reserved child exactly as a run launch is admitted,
+// then hands it to the scheduler under its reserved ID. It reports whether
+// the launch is to be tried again at once.
+func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (again bool) {
 	// An attempt that ended any other way than waiting again did not show
 	// the server full: the next one waiting is tried without the delay.
 	waits := false
@@ -87,11 +94,19 @@ func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 			s.retryNow()
 		}
 	}()
+	// A spare the child was reserved under goes with a child that ends here.
+	cancel := func(reason string) {
+		if s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, reason, domain.ChildLaunching) == nil {
+			s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
+			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
+		}
+	}
 	refuse := func(reason string) {
 		if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildRefused, reason, domain.ChildLaunching); err != nil {
 			slog.Warn("subsessions: refuse subsession", "child", c.RunID, "error", err)
 			return
 		}
+		s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
 		s.countWaitEnd(ctx, c, "refused", s.cfg.Now())
 		s.publish(ctx, c.ParentRunID, "")
 		// A child that never started has no run to send from.
@@ -101,17 +116,13 @@ func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 	p, err := s.resolve(ctx, c.ParentRunID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		if s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "the parent session was deleted", domain.ChildLaunching) == nil {
-			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
-		}
+		cancel("the parent session was deleted")
 		return
 	case err != nil:
 		refuse(err.Error())
 		return
 	case p.parent.Status.Terminal() && !c.Detached:
-		if s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildCancelled, "the parent session ended before it started", domain.ChildLaunching) == nil {
-			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
-		}
+		cancel("the parent session ended before it started")
 		return
 	case p.refusal != "":
 		refuse(p.refusal)
@@ -211,6 +222,13 @@ func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 			}
 		},
 	})
+	if err != nil && !created && s.cfg.Runs.SpareMissed(err) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
+		// The removal of the spare it missed is waited for with the lock
+		// released: every launch on the server takes that lock.
+		unlock()
+		s.cfg.Runs.AwaitSpare(ctx, c.RunID)
+		return ctx.Err() == nil
+	}
 	if err != nil && !created {
 		// Queued again before the lock goes, so a cancel behind it finds
 		// the subsession in the queue.
@@ -228,6 +246,7 @@ func (s *Service) launch(ctx context.Context, c *domain.ChildReservation) {
 		s.countWaitEnd(ctx, c, "started", startedAt)
 	}
 	s.Kick()
+	return false
 }
 
 const (

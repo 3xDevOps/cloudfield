@@ -417,6 +417,8 @@ export interface WorkspaceVariable {
   name: string
   value?: string
   secret?: boolean
+  /** What to show beside the variable, from the server. */
+  note?: string
 }
 
 export interface WorkspaceEnvironment {
@@ -1660,6 +1662,7 @@ export interface EdgeRefusal {
     | 'claim-failed'
     | 'join-wrong'
     | 'invitation-needs-link'
+    | 'admit-failed'
     | 'not-signed-in'
     | 'token-revoked'
     | 'server-not-connected'

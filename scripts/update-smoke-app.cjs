@@ -19,6 +19,13 @@ let browser
 let origin
 
 async function explain() {
+  const targets = await fetch(`http://${new URL(endpoint).host}/json/list`, { signal: AbortSignal.timeout(10000) })
+    .then((response) => response.json())
+    .then(
+      (list) => JSON.stringify(list.map((t) => ({ type: t.type, title: t.title.replace(/\?.*/, ''), url: t.url.replace(/\?.*/, '') }))),
+      (error) => `${error.name}: ${error.message}`,
+    )
+  log(`CDP targets from /json/list: ${targets}`)
   if (!browser) return
   const cdp = await bounded('CDP Browser.getVersion', 10000, browser.newBrowserCDPSession().then((s) => s.send('Browser.getVersion')))
     .then((version) => `answers (${version.product})`, (error) => error.message)

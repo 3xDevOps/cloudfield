@@ -186,7 +186,7 @@ func (s *Scheduler) assistantContainerPlan(ctx context.Context, member domain.Me
 		bins = append(bins, path.Join(AssistantInstallPath, agent, "node_modules", ".bin"))
 	}
 	return runtime.Spec{
-		Name:             "aether-assistant-" + string(member),
+		Name:             "assistant-" + string(member),
 		Image:            image,
 		Env:              map[string]string{"HOME": home, "PATH": strings.Join(append(bins, assistantPath), ":")},
 		WorkingDir:       AssistantCwd,
@@ -315,7 +315,7 @@ func (s *Scheduler) installAssistant(ctx context.Context, member domain.MemberID
 		return fmt.Errorf("scheduler: hand the assistant's install to its user: %w", err)
 	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
-		Name:             "aether-assistant-install-" + string(member),
+		Name:             "assistant-install-" + string(member),
 		Image:            s.cfg.StandardImage,
 		Env:              map[string]string{"HOME": "/tmp", "PATH": assistantPath},
 		Command:          assistantIdle,

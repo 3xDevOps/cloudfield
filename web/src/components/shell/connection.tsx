@@ -35,6 +35,7 @@ const unreachableLayer: Record<Exclude<UnreachableKind, 'network'>, string> = {
   'not-member': 'Authorization',
   'device-revoked': 'Authorization',
   'device-pending': 'Authorization',
+  'admit-failed': 'Authorization',
   'server-refused': 'Authorization',
   refused: 'Authorization',
   identity: 'Authorization',
@@ -111,6 +112,8 @@ function kindSentence(
       return isApprovalCode(approvalCode)
         ? `${server} has not approved this device - run sudo aether-server device approve ${shellQuote(approvalCode)} on that host`
         : `${server} has not approved this device - an admin approves it from Needs you, or you do from an approved device`
+    case 'admit-failed':
+      return `${server} failed while admitting this device - connect again`
     case 'server-refused':
       return `${server} refused this device`
     case 'refused':
