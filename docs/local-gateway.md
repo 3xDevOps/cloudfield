@@ -934,8 +934,9 @@ main agent's turn ends with no background task it waits for: a dialog blocks
 the turn it opens in, so none is open then.
 The pending set is persisted independently from the last execution report and
 survives server restart for still-live sessions. A terminated session's set is
-hidden and never saved. A **Relaunch** that thaws the same frozen Standard
-agent brings its requests back, sudo requests included, with the same ids. A
+hidden and never saved; closing a session with open requests, sudo requests
+included, publishes `{"pending_inputs":[]}`. A **Relaunch** that thaws the
+same frozen Standard agent brings its requests back, sudo requests included, with the same ids. A
 Relaunch that starts the agent again from a closed VM's disks, a server
 restart while the session is closed, and a move to another account, which
 starts a new agent, all discard it; stale saved snapshots cannot restore a
@@ -1482,7 +1483,9 @@ a dashboard action with its hold and review. An unknown request is
 A sudo request is answered whoever holds control. `allow-once` needs the
 session's owner or an admin, `-32001` otherwise; `deny-once` needs only Steer.
 One already decided, withdrawn or timed out is `-32000`, so the gateway does
-not replay `run.input.respond`.
+not replay `run.input.respond`. One of a closed session is `-32001` `session
+<id> is closed; relaunch it to answer its sudo request`; the request stays
+open, within its 10 minutes, for a Relaunch that thaws the same agent.
 
 `question.answer` and `question.dismiss` admit only the question's recipient:
 the member in control of the session while one is (`control_held` for anyone

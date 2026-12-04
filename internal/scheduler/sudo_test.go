@@ -203,3 +203,59 @@ func TestSudoRefusesAnIsolatedRun(t *testing.T) {
 		t.Fatalf("Sudo = %v, execs %+v", err, rt.ran())
 	}
 }
+
+func TestClosingASessionClearsItsSudoRequestFromRunInput(t *testing.T) {
+	t.Parallel()
+	e, _, run := newSudoEnv(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	_, done := startSudo(t, e, ctx, run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	defer func() {
+		cancel()
+		<-done
+	}()
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+	if err = e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-sub.Events():
+		if p, ok := ev.Payload.(events.RunInputPayload); !ok || len(p.PendingInputs) != 0 {
+			t.Fatalf("the close published %+v, want no request", ev.Payload)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("the close published no run.input")
+	}
+}
+
+// The request stays for a Relaunch that thaws the same agent, where it can
+// be answered again.
+func TestASudoDecisionAfterTheCloseIsRefused(t *testing.T) {
+	t.Parallel()
+	e, rt, run := newSudoEnv(t)
+	request, done := startSudo(t, e, t.Context(), run.ID, protocol.RunSudoParams{Argv: []string{"apt-get", "install", "-y", "jq"}, Dir: "/"})
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	err := e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID)
+	var perr *protocol.Error
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeDenied ||
+		perr.Message != "session "+string(run.ID)+" is closed; relaunch it to answer its sudo request" {
+		t.Fatalf("decision on the closed session = %v, want it refused", err)
+	}
+	if len(rt.ran()) != 0 {
+		t.Fatalf("execs = %+v, want none in the closed session", rt.ran())
+	}
+	if _, err = e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.DecideSudo(t.Context(), run.ID, request.ID, true, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || got.code != 7 || len(rt.ran()) != 1 {
+		t.Fatalf("Sudo after the relaunch = %+v, execs %+v", got, rt.ran())
+	}
+}

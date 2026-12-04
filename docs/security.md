@@ -377,6 +377,10 @@ is the agent's: read it before you allow it.
 - When the shim goes away (the agent's tool timed out, Ctrl-C), a waiting
   request is withdrawn and a running command's process group is killed.
   Processes a command leaves behind when it ends by itself keep running.
+- Closing the session hides a waiting request, and a decision sent for it
+  is refused with `session <id> is closed; relaunch it to answer its sudo
+  request`. A Relaunch that thaws the same agent within the 10 minutes shows
+  it again.
 - The shim accepts `sudo [-u user] [-E] [-H] [-n] [--] command [args...]`.
   `-E` and `-H` change nothing. `-n` fails instead of asking, with `sudo: a
   person must allow this command; -n cannot wait for one`. Any other flag

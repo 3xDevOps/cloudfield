@@ -160,7 +160,8 @@ func (s *Scheduler) withdrawSudo(ctx context.Context, entry *supervised, req *su
 }
 
 // DecideSudo answers run's sudo request for member; the first decision wins.
-// Whether member may allow it is the caller's to check.
+// A closed session's request is refused and kept: a Relaunch that thaws its
+// agent shows it again. Whether member may allow it is the caller's to check.
 func (s *Scheduler) DecideSudo(ctx context.Context, run domain.RunID, request string, allow bool, member domain.MemberID) error {
 	m, err := s.cfg.Store.GetMember(ctx, member)
 	if err != nil {
@@ -175,6 +176,9 @@ func (s *Scheduler) DecideSudo(ctx context.Context, run domain.RunID, request st
 	i := slices.IndexFunc(entry.sudo, func(r *sudoRequest) bool { return r.input.ID == request })
 	if i < 0 {
 		return ErrSudoNotPending
+	}
+	if entry.status.Terminal() || entry.retained {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("session %s is closed; relaunch it to answer its sudo request", run)}
 	}
 	req := entry.sudo[i]
 	entry.sudo = slices.Delete(entry.sudo, i, i+1)
