@@ -395,8 +395,8 @@ login's name after it, `Ada (work)`; a default login is the member's name
 alone. The dashboard's **Agents** page lists the same logins with the same
 controls, and the launch dialog's **Login** field names one or, with **Add a
 login…**, adds one and picks it. The CLI prints a
-server's refusal as `rpc error <code>: <message>`; the quotes below are the
-message.
+server's refusal as `rpc error <code>: <message>`, and the dashboard shows the
+same message after `agent.login.result: `; the quotes below are the message.
 
 ### Add a login
 
@@ -414,7 +414,7 @@ member whose role may not launch sessions sees the server's refusal under
 **Sign-in not started** when they choose **Start sign-in**.
 
 In the dashboard, **Name** takes the login's name and shows the rule below as
-you type; **Use for shares** is set there, and **Start sign-in** starts it. The
+you type; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
 sign-in step is described in [Sign in from the
 dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
 organisation Cloudfield read, where the login sits in your order, and the
@@ -518,40 +518,6 @@ and the error names both failures, says the sign-in may still be running, and
 gives the `--attach` command again. The server keeps a running sign-in and its
 outcome in memory: after a server restart, run `cloudfield agent logins` and,
 if the login is not listed, add it again.
-
-### Sign a login in again
-
-A launch on a signed-out added login is refused with the reason
-([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
-returns as the login's `problem`. **Sign in again** on the
-**Agents** page runs the same sign-in as **Add login** (`agent.login.add`
-with `replace` set to the login's id) and, when it succeeds, keeps the
-login's id, name, place in your order and both switches as they are when it
-ends, so a rename or switch you change meanwhile stays. The CLI has no such
-command: `cloudfield agent logins remove <name>`, then `cloudfield agent
-login claude --as <name>` adds it again as a new login, last in its place,
-with new switches, and is refused while a session holds it.
-
-The sign-in must be of the login's kind and, when the login recorded an email
-and organisation, of that account; otherwise nothing changes and it fails
-with `this sign-in is a console login and your login "work" was added as a
-subscription login, so it was not signed in again; add it as a new login`, or
-`this sign-in is <email> in organisation <name>, not <email> in organisation
-<name>, the account your login "work" holds, so it was not signed in again;
-add it as a new login`. A login that recorded no email or organisation takes
-any sign-in of its kind and is turned off for shares, as `cloudfield agent
-logins share <name> off` does; check the account `cloudfield agent logins`
-shows before turning it on. The check for an account you already have skips
-the login being signed in again.
-
-Cancelled, failed or timed out, it leaves the login's files as they were. A
-login removed while it ran is not added back: `login work was removed while
-you signed in; nothing was added`. A session running on the login, yours or
-a teammate's, keeps the old sign-in's files and runs on until it ends. A
-session started afterwards gets the new sign-in. A closed session reopened
-while it is still paused resumes with the old files; one restarted after it
-went to sleep mounts the new ones. Start a new session to be sure of the new
-sign-in.
 
 ### Sign a login in again
 
