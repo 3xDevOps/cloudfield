@@ -118,7 +118,7 @@ func TestDialContinuesWithoutUnresponsiveAgent(t *testing.T) {
 		result <- dialResult{conn: conn, err: err}
 	}()
 
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(dialTimeout)
 	defer timer.Stop()
 	var dialed dialResult
 	select {
@@ -138,6 +138,43 @@ func TestDialContinuesWithoutUnresponsiveAgent(t *testing.T) {
 	_ = dialed.conn.Close()
 	if err := <-serverDone; err != nil {
 		t.Fatalf("server handshake: %v", err)
+	}
+}
+
+type deadlineConn struct {
+	net.Conn
+	deadlines []time.Time
+}
+
+func (c *deadlineConn) SetDeadline(t time.Time) error {
+	c.deadlines = append(c.deadlines, t)
+	return c.Conn.SetDeadline(t)
+}
+
+const agentStepBound = 500 * time.Millisecond
+
+func TestAgentSignersBoundsAgentExchange(t *testing.T) {
+	client, server := net.Pipe()
+	_ = server.Close()
+	conn := &deadlineConn{Conn: client}
+	var budget time.Duration
+	setDialAgent(t, func(timeout time.Duration) (net.Conn, error) {
+		budget = timeout
+		return conn, nil
+	})
+
+	before := time.Now()
+	_, _, _ = agentSigners()
+	elapsed := time.Since(before)
+
+	if budget <= 0 || budget > agentStepBound {
+		t.Fatalf("agent dial budget = %v, want (0, %v]", budget, agentStepBound)
+	}
+	if len(conn.deadlines) == 0 || conn.deadlines[0].IsZero() {
+		t.Fatalf("agent deadlines = %v, want a deadline before the first exchange", conn.deadlines)
+	}
+	if got, limit := conn.deadlines[0].Sub(before), agentStepBound+elapsed; got <= 0 || got > limit {
+		t.Fatalf("agent deadline %v after the call, want (0, %v]", got, limit)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -105,13 +104,11 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == string(run.ID) }) {
 				continue
 			}
-			item, ok, err := s.endedItem(ctx, run)
+			item, err := s.endedItem(ctx, run)
 			if err != nil {
 				return nil, rpcError(err)
 			}
-			if ok {
-				items = append(items, item)
-			}
+			items = append(items, item)
 		}
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
@@ -133,22 +130,8 @@ const endedShownFor = 7 * 24 * time.Hour
 
 // endedItem is the row of a session of the viewer's that the server ended
 // and no member has opened since: it failed with no report from its agent,
-// or a server restart interrupted it. Its owner believes it is working. A
-// subsession whose parent is still open is that parent's to deal with: the
-// parent was told when it ended.
-func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, bool, error) {
-	if run.Spare || run.Status == domain.RunFailed && run.OutcomeUnseen {
-		return protocol.AttentionItem{}, false, nil
-	}
-	if run.OutcomeHeld() {
-		parent, err := s.cfg.Store.GetRun(ctx, run.ParentRunID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return protocol.AttentionItem{}, false, err
-		}
-		if err == nil && !parent.Status.Terminal() {
-			return protocol.AttentionItem{}, false, nil
-		}
-	}
+// or a server restart interrupted it. Its owner believes it is working.
+func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, error) {
 	lead := "Ended by a server restart"
 	if run.Status == domain.RunFailed {
 		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
@@ -157,18 +140,18 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	// that no merged pull request of the session's own repository holds. An
 	// open pull request of another repository says nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
-	item := func() (protocol.AttentionItem, bool, error) {
+	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
-		}, true, nil
+		}, nil
 	}
 	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return item()
 	}
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
-		return protocol.AttentionItem{}, false, err
+		return protocol.AttentionItem{}, err
 	}
 	// A merged pull request covers the branch only when it merged after the
 	// last recorded commit, as the close check on the session's page has it.

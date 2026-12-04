@@ -231,7 +231,9 @@ func (s *Server) serveTerminal(ctx context.Context, member domain.MemberID, st *
 		admissionErr = s.startAssistantLogin(ctx, member, req.AssistantLogin, cols, rows, &key)
 	}
 	if admissionErr == nil && req.AgentLogin != "" {
-		if signIns, perr := s.loginSignIns(); perr != nil {
+		if perr := signInInPerson(ctx, "agent sign-in terminal"); perr != nil {
+			admissionErr = perr
+		} else if signIns, perr := s.loginSignIns(); perr != nil {
 			admissionErr = perr
 		} else if perr = s.mayLaunch(ctx, member, "agent sign-in"); perr != nil {
 			admissionErr = perr
