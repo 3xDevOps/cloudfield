@@ -948,9 +948,10 @@ paused and can take no more memory, with `systemctl set-property --runtime
 (`TestKVMSaveOfAFullVMNeverReachesTheUnitsMemoryLimit`). It does not write
 the unit's `memory.max` itself: systemd writes `MemoryMax` back from its
 own record whenever it applies the unit's settings again. `systemctl
-daemon-reload` does that, and so does the start of a unit with a CPU
-setting beside a VM that has no CPU limit, when no other unit in the slice
-has one. With the limit lifted in systemd's record, both leave it lifted
+daemon-reload` does that, and so does a `systemctl set-property` of any
+other setting of the unit, as the one that ends a starting session's CPU
+weight ([environments.md](environments.md#sessions-in-virtual-machines)).
+With the limit lifted in systemd's record, both leave it lifted
 (`TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`).
 
 A saved VM's unit ends, and the lifted limit ends with it: systemd keeps

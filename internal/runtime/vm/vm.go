@@ -34,16 +34,17 @@ type Runtime struct {
 }
 
 var (
-	_ runtime.Runtime             = (*Runtime)(nil)
-	_ runtime.ManagedExecRuntime  = (*Runtime)(nil)
-	_ runtime.SudoRuntime         = (*Runtime)(nil)
-	_ runtime.CapacityRuntime     = (*Runtime)(nil)
-	_ runtime.InitPIDRuntime      = (*Runtime)(nil)
-	_ runtime.MemoryEventsRuntime = (*Runtime)(nil)
-	_ runtime.MemoryUseRuntime    = (*Runtime)(nil)
-	_ runtime.BrowserRuntime      = (*Runtime)(nil)
-	_ runtime.SaveRuntime         = (*Runtime)(nil)
-	_ runtime.HaltRuntime         = (*Runtime)(nil)
+	_ runtime.Runtime              = (*Runtime)(nil)
+	_ runtime.ManagedExecRuntime   = (*Runtime)(nil)
+	_ runtime.SudoRuntime          = (*Runtime)(nil)
+	_ runtime.CapacityRuntime      = (*Runtime)(nil)
+	_ runtime.InitPIDRuntime       = (*Runtime)(nil)
+	_ runtime.MemoryEventsRuntime  = (*Runtime)(nil)
+	_ runtime.MemoryUseRuntime     = (*Runtime)(nil)
+	_ runtime.BrowserRuntime       = (*Runtime)(nil)
+	_ runtime.SaveRuntime          = (*Runtime)(nil)
+	_ runtime.StartPriorityRuntime = (*Runtime)(nil)
+	_ runtime.HaltRuntime          = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs

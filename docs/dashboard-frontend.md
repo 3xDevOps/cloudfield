@@ -2336,7 +2336,8 @@ has the colour coding.
 (with one open, one click on another lane, mark or link moves it there,
 clicking its own lane again closes it, and dragging the track or a pinned
 button closes it):
-"agent · state · elapsed", the title, the reason, next step, branch and diff,
+"agent · state", the title, when it was created and its age (or how long it lasted),
+the reason, next step, branch and diff,
 unread mail, pending inputs, overlaps and the state span under the pointer,
 then the card's primary action (Reply opens the same composer as a card),
 **Open session** and, for Enhanced sessions, **Show agents**, then the
