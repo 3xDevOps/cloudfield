@@ -4,6 +4,7 @@ import { eventLabel } from '@/lib/events'
 import type { Event, RunMessage, TimelinePage, TimelineQuery } from '@/lib/types'
 import { ActivityRoute } from '@/routes/activity'
 import { EventFeed } from '@/routes/activity/event-feed'
+import { RawEventsDialog } from '@/routes/run/raw-events'
 import { olderFeed, openFeed } from '@/routes/team/sync'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -634,5 +635,25 @@ describe('activity reader', () => {
 
     expect(useStore.getState().feed).toHaveLength(0)
     expect(useStore.getState().feedLoading).toBe(true)
+  })
+})
+
+describe('raw events', () => {
+  it('shows the read error and no empty-state line when the opening probe fails', async () => {
+    const client = feedApi()
+    seed()
+    useStore.setState({ feedFilters: { ...emptyFilters, workspaceID: workspace.id } })
+    await openFeed(useStore, client)
+    expect(useStore.getState().feed.length).toBeGreaterThan(0)
+
+    const failing = fakeApi({
+      workspaceTimeline: vi.fn(async () => {
+        throw new Error('502 Bad Gateway')
+      }),
+    })
+    render(<RawEventsDialog run={toRecord(run({ id: 'run_2' }))} open onOpenChange={() => {}} returnTo={null} client={failing} />)
+
+    expect(await screen.findByText(/502 Bad Gateway/)).toBeTruthy()
+    expect(screen.queryByText('Nothing recorded for this session yet.')).toBeNull()
   })
 })
