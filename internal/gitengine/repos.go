@@ -148,8 +148,16 @@ func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string
 // branch moves only from the tip checked, never over one a member moved
 // elsewhere or deleted. It fails, saying why, while a checkout holds
 // commits it cannot publish, and does nothing for a checkout that is gone.
+// A VM's publish has no bound and cleanup does not keep its checkout, so a
+// VM's HEAD is published as before the bound.
 func (e *Engine) PublishKept(ctx context.Context, run domain.RunID) error {
 	one := func(key domain.RunID) error {
+		if e.IsVMCheckout(key) {
+			if _, err := e.publishRunBranch(ctx, key); err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+				return err
+			}
+			return nil
+		}
 		checkout, err := e.checkoutPath(key)
 		if err != nil {
 			return err
