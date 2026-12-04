@@ -151,6 +151,8 @@ func (c *deadlineConn) SetDeadline(t time.Time) error {
 	return c.Conn.SetDeadline(t)
 }
 
+const agentStepBound = 500 * time.Millisecond
+
 func TestAgentSignersBoundsAgentExchange(t *testing.T) {
 	client, server := net.Pipe()
 	_ = server.Close()
@@ -165,13 +167,13 @@ func TestAgentSignersBoundsAgentExchange(t *testing.T) {
 	_, _, _ = agentSigners()
 	elapsed := time.Since(before)
 
-	if budget <= 0 || budget > sshAgentTimeout {
-		t.Fatalf("agent dial budget = %v, want (0, %v]", budget, sshAgentTimeout)
+	if budget <= 0 || budget > agentStepBound {
+		t.Fatalf("agent dial budget = %v, want (0, %v]", budget, agentStepBound)
 	}
 	if len(conn.deadlines) == 0 || conn.deadlines[0].IsZero() {
 		t.Fatalf("agent deadlines = %v, want a deadline before the first exchange", conn.deadlines)
 	}
-	if got, limit := conn.deadlines[0].Sub(before), sshAgentTimeout+elapsed; got <= 0 || got > limit {
+	if got, limit := conn.deadlines[0].Sub(before), agentStepBound+elapsed; got <= 0 || got > limit {
 		t.Fatalf("agent deadline %v after the call, want (0, %v]", got, limit)
 	}
 }
