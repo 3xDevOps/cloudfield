@@ -221,11 +221,14 @@ type Service struct {
 	recording atomic.Bool
 	// seen holds, by server id, the stale enrollment times that the next
 	// flushEnrolled records; stopFlush ends the goroutine StartRecording
-	// starts to flush them, which closes flushed as it returns.
+	// starts to flush them, which closes flushed as it returns. That
+	// goroutine flushes at each flushTick, which only tests set, or every
+	// enrolledFlushInterval.
 	seenMu    sync.Mutex
 	seen      map[string]edgestore.Seen
 	stopFlush chan struct{}
 	flushed   chan struct{}
+	flushTick <-chan time.Time
 	// retired holds the hosts of the retired pairs by host name;
 	// retiredHosts lists them in the order Config names them.
 	retired      map[string]*retiredHost
@@ -387,7 +390,7 @@ func (s *Service) StartRecording(ctx context.Context) error {
 	}
 	if !s.recording.Load() {
 		s.stopFlush, s.flushed = make(chan struct{}), make(chan struct{})
-		go s.flushEnrolledEvery(enrolledFlushInterval)
+		go s.flushEnrolledEvery(s.flushTick)
 	}
 	s.recording.Store(true)
 	return nil
@@ -429,15 +432,18 @@ func (s *Service) flushEnrolled(ctx context.Context) error {
 	return err
 }
 
-func (s *Service) flushEnrolledEvery(interval time.Duration) {
+func (s *Service) flushEnrolledEvery(tick <-chan time.Time) {
 	defer close(s.flushed)
-	t := time.NewTicker(interval)
-	defer t.Stop()
+	if tick == nil {
+		t := time.NewTicker(enrolledFlushInterval)
+		defer t.Stop()
+		tick = t.C
+	}
 	for {
 		select {
 		case <-s.stopFlush:
 			return
-		case <-t.C:
+		case <-tick:
 			if err := s.flushEnrolled(context.Background()); err != nil {
 				slog.Warn("edge: record enrollment times", "err", err)
 			}
@@ -445,14 +451,18 @@ func (s *Service) flushEnrolledEvery(interval time.Duration) {
 	}
 }
 
-// Close records the enrollment times still queued and the end of a
-// recording run StartRecording began, and closes the store.
+// Close records the enrollment times still queued and then the end of a
+// recording run StartRecording began, and closes the store. When those
+// times are not recorded, the run stays without a clean stop, so the
+// next one begins a new recording period.
 func (s *Service) Close() error {
 	var err error
 	if s.recording.Swap(false) {
 		close(s.stopFlush)
 		<-s.flushed
-		err = errors.Join(s.flushEnrolled(context.Background()), s.store.StopRecording(context.Background(), s.now()))
+		if err = s.flushEnrolled(context.Background()); err == nil {
+			err = s.store.StopRecording(context.Background(), s.now())
+		}
 	}
 	return errors.Join(err, s.store.Close())
 }

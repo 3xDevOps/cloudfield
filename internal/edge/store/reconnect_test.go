@@ -501,8 +501,9 @@ func TestRealChangeIsStored(t *testing.T) {
 // neither origin nor build while another connection holds the write
 // lock, with origins recorded: within the hour of their stored
 // enrollment time and past it, nothing commits, and only the reconnects
-// past it report the time stale. RefreshEnrolled then records all 100
-// times in one commit.
+// past it report the time stale. A RefreshEnrolled whose last update
+// fails records none of the 100 times; without the failure it records
+// all of them in one commit.
 func TestEnrollmentTimeBatched(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	s, err := Open(path)
@@ -536,10 +537,25 @@ func TestEnrollmentTimeBatched(t *testing.T) {
 	if n := committed(); n != 0 {
 		t.Fatalf("data_version moved by %d before RefreshEnrolled", n)
 	}
+	last := seen[len(seen)-1].ID
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_last BEFORE UPDATE OF enrolled_at ON servers
+		WHEN NEW.id = '`+last+`' BEGIN SELECT RAISE(ABORT, 'test: refresh of the last server fails'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshEnrolled(ctx, seen); err == nil {
+		t.Fatalf("RefreshEnrolled with the update of %s failing: no error", last)
+	}
+	if got := readServerState(t, s, servers[0].id); !sameState(got, stateOf(servers[0], testEnrollment, servers[0].entries, servers[0].owner)) {
+		t.Fatalf("%s after a RefreshEnrolled whose last update failed: %+v, want it rolled back", servers[0].id, got)
+	}
+	if _, err := s.db.ExecContext(ctx, `DROP TRIGGER fail_last`); err != nil {
+		t.Fatal(err)
+	}
+	before := committed()
 	if err := s.RefreshEnrolled(ctx, seen); err != nil {
 		t.Fatal(err)
 	}
-	if n := committed(); n != 1 {
+	if n := committed() - before; n != 1 {
 		t.Fatalf("RefreshEnrolled of %d servers: data_version moved by %d, want 1", len(seen), n)
 	}
 	for _, r := range servers {
@@ -553,8 +569,10 @@ func TestEnrollmentTimeBatched(t *testing.T) {
 
 // TestLateRefreshChangesNothing records a refresh queued at the relay
 // origin the server then moved away from, the move itself timed earlier
-// as when two enrollments of one server overlap, and a refresh older
-// than one already recorded: neither changes the stored enrollment.
+// as when two enrollments of one server overlap, a refresh older than
+// one already recorded, and a refresh seconds after one recorded, as
+// when a batch queued while the one before waited for the writer: none
+// changes the stored enrollment.
 func TestLateRefreshChangesNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	s, err := Open(path)
@@ -563,8 +581,8 @@ func TestLateRefreshChangesNothing(t *testing.T) {
 	}
 	defer s.Close() //nolint:errcheck // test cleanup
 	ctx := context.Background()
-	servers := seedReconnecting(t, s, 2)
-	moved, refreshed := servers[0], servers[1]
+	servers := seedReconnecting(t, s, 3)
+	moved, refreshed, again := servers[0], servers[1], servers[2]
 	stale := testEnrollment.At.Add(2 * time.Hour)
 	move := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: testEnrollment.AgentVersion, At: stale.Add(-time.Second)}
 	if _, _, err := s.EnrollServer(ctx, moved.id, moved.name, edgeproto.PolicyAccount, move); err != nil {
@@ -572,12 +590,18 @@ func TestLateRefreshChangesNothing(t *testing.T) {
 	}
 	newer := testEnrollment
 	newer.At = stale.Add(time.Minute)
-	if err := s.RefreshEnrolled(ctx, []Seen{{ID: refreshed.id, RelayOrigin: testRelay, At: newer.At}}); err != nil {
+	recorded := testEnrollment
+	recorded.At = stale
+	if err := s.RefreshEnrolled(ctx, []Seen{
+		{ID: refreshed.id, RelayOrigin: testRelay, At: newer.At},
+		{ID: again.id, RelayOrigin: testRelay, At: recorded.At},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RefreshEnrolled(ctx, []Seen{
 		{ID: moved.id, RelayOrigin: testRelay, At: stale},
 		{ID: refreshed.id, RelayOrigin: testRelay, At: stale},
+		{ID: again.id, RelayOrigin: testRelay, At: stale.Add(5 * time.Second)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -586,6 +610,9 @@ func TestLateRefreshChangesNothing(t *testing.T) {
 	}
 	if got := readServerState(t, s, refreshed.id); !sameState(got, stateOf(refreshed, newer, refreshed.entries, refreshed.owner)) {
 		t.Errorf("refreshed server after an older refresh: %+v, want %+v", got, newer)
+	}
+	if got := readServerState(t, s, again.id); !sameState(got, stateOf(again, recorded, again.entries, again.owner)) {
+		t.Errorf("server refreshed again 5 s after a refresh: %+v, want %+v", got, recorded)
 	}
 }
 

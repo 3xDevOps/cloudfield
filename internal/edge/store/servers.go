@@ -107,9 +107,10 @@ type Seen struct {
 }
 
 // RefreshEnrolled records, in one transaction, each enrollment time in
-// seen that is newer than the server's stored one, while the server's
-// stored relay origin is still the one it enrolled at: a refresh that
-// comes after a move or a newer enrollment changes nothing.
+// seen that is more than enrolledInterval newer than the server's stored
+// one, while the server's stored relay origin is still the one it
+// enrolled at: a refresh that comes after a move, a newer enrollment or
+// another refresh within the interval changes nothing.
 func (s *Store) RefreshEnrolled(ctx context.Context, seen []Seen) error {
 	if len(seen) == 0 {
 		return nil
@@ -122,7 +123,7 @@ func (s *Store) RefreshEnrolled(ctx context.Context, seen []Seen) error {
 	for _, e := range seen {
 		if _, err := tx.ExecContext(ctx, `UPDATE servers SET enrolled_at = ?
 			WHERE id = ? AND relay_origin = ? AND (enrolled_at IS NULL OR enrolled_at < ?)`,
-			unix(e.At), e.ID, e.RelayOrigin, unix(e.At)); err != nil {
+			unix(e.At), e.ID, e.RelayOrigin, unix(e.At.Add(-enrolledInterval))); err != nil {
 			return fmt.Errorf("edgestore: refresh enrollment time of %s: %w", e.ID, err)
 		}
 	}

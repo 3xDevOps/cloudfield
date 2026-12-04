@@ -34,7 +34,9 @@ func (h *harness) column(t *testing.T, query string, args ...any) string {
 	return v.String
 }
 
-// newRecordingHarness is newPairsHarness with RecordOrigins set.
+// newRecordingHarness is newPairsHarness with RecordOrigins set, whose
+// queued enrollment times are recorded only when the test calls
+// flushEnrolled or Close.
 func newRecordingHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t, func(cfg *Config, p *fakeProvider) {
@@ -43,6 +45,7 @@ func newRecordingHarness(t *testing.T) *harness {
 		cfg.MorePairs = []Pair{{SigninOrigin: testSignin2, RelayOrigin: testRelay2, GitHub: app}}
 		cfg.RecordOrigins = true
 	})
+	h.svc.flushTick = make(chan time.Time)
 	if err := h.svc.StartRecording(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -186,15 +189,26 @@ func TestEnrollmentRecordsOrigin(t *testing.T) {
 	if got := h.column(t, `SELECT relay_origin FROM connector_use WHERE server_id = ?`, id); got != testRelay2 {
 		t.Errorf("connector use records %q", got)
 	}
-	enrolledAt := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id)
-	h.clock.Advance(time.Hour + time.Second)
-	seen := h.clock.Now().UnixNano()
-	if claimed, err := relay.Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, testRelay, "v2.1.0"); err != nil || !claimed {
-		t.Fatalf("enroll again past the hour: %v %v", claimed, err)
+	enrollPastTheHour := func() int64 {
+		t.Helper()
+		enrolledAt := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id)
+		h.clock.Advance(time.Hour + time.Second)
+		if claimed, err := relay.Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, testRelay, "v2.1.0"); err != nil || !claimed {
+			t.Fatalf("enroll again past the hour: %v %v", claimed, err)
+		}
+		if got := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id); got != enrolledAt {
+			t.Errorf("an enrollment that changed nothing but its time wrote it at once: %s, was %s", got, enrolledAt)
+		}
+		return h.clock.Now().UnixNano()
 	}
-	if got := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id); got != enrolledAt {
-		t.Errorf("an enrollment that changed nothing but its time wrote it at once: %s, was %s", got, enrolledAt)
+	seen := enrollPastTheHour()
+	if err := h.svc.flushEnrolled(context.Background()); err != nil {
+		t.Fatal(err)
 	}
+	if got := h.column(t, `SELECT enrolled_at = ? FROM servers WHERE id = ?`, seen, id); got != "1" {
+		t.Errorf("a flush did not record the queued enrollment time")
+	}
+	seen = enrollPastTheHour()
 	if err := h.svc.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +217,26 @@ func TestEnrollmentRecordsOrigin(t *testing.T) {
 	}
 	if got := h.column(t, `SELECT stopped_at = ? FROM origin_recording`, h.clock.Now().UnixNano()); got != "1" {
 		t.Errorf("a recording edge's close did not record when it stopped")
+	}
+}
+
+// TestFailedCloseFlushLeavesRunUnclean closes a recording edge whose
+// final flush of a queued enrollment time fails: Close returns the error
+// and does not record a clean stop.
+func TestFailedCloseFlushLeavesRunUnclean(t *testing.T) {
+	h := newRecordingHarness(t)
+	id := testServerID(t)
+	h.claim(t, id, "workstation", edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "1", Login: "owner"})
+	h.clock.Advance(time.Hour + time.Second)
+	if claimed, err := (relayDirectory{h.svc}).Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, testRelay, "v1.0.0"); err != nil || !claimed {
+		t.Fatalf("enroll again past the hour: %v %v", claimed, err)
+	}
+	h.exec(t, `CREATE TRIGGER fail_refresh BEFORE UPDATE OF enrolled_at ON servers BEGIN SELECT RAISE(ABORT, 'test: refresh fails'); END`)
+	if err := h.svc.Close(); err == nil || !strings.Contains(err.Error(), "test: refresh fails") {
+		t.Fatalf("close with a failing final flush: %v", err)
+	}
+	if got := h.column(t, `SELECT stopped_at FROM origin_recording`); got != "" {
+		t.Errorf("a close whose final flush failed recorded a clean stop at %s", got)
 	}
 }
 
