@@ -195,6 +195,30 @@ describe('export', () => {
     expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes', 'recipe'], recipe: true })
   })
 
+  it('saves nothing when only the file size changed since its dry run, and shows the new size', async () => {
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? plan({ size: 600 }) : { ...plan({ size: file.length }), content_base64: b64, sha256: sum }))
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    await within(dialog).findByText(/· 600 B$/)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('the export changed since it was shown, so nothing was saved; check what it holds now and download again')
+    expect(saveFile).not.toHaveBeenCalled()
+    expect(within(dialog).getByText(new RegExp(`· ${file.length} B$`))).toBeDefined()
+  })
+
+  it('says there is nothing to download when the only thing shown is gone at Download', async () => {
+    const only = plan({ preferences: 0, notes: 0, note_workspaces: 0, left_out: [], sections: ['preferences', 'notes', 'recipe'] })
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? { ...only, recipe: { label: recipePath, size: 40 } } : { ...only, content_base64: b64, sha256: sum }))
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Download' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('the export changed since it was shown, so nothing was saved; it now holds nothing to export')
+    expect(saveFile).not.toHaveBeenCalled()
+    expect(within(dialog).getByRole('button', { name: 'Nothing to export yet' }).hasAttribute('disabled')).toBe(true)
+  })
+
   it('counts a recipe-only export as something to download', async () => {
     const memberExport = vi.fn(async () => plan({ preferences: 0, notes: 0, note_workspaces: 0, left_out: [], recipe: { label: recipePath, size: 40 } }))
     render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)

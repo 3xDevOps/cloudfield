@@ -141,7 +141,7 @@ const sectionRows: { section: PortableSection; label: string; help: string }[] =
 
 /** What the dialog shows of an export, to compare the downloaded file with the dry run shown. */
 function holds(r: MemberExportResult): string {
-  return JSON.stringify([r.sections, r.preferences, r.notes, r.note_workspaces, r.recipe?.size ?? null, r.left_out])
+  return JSON.stringify([r.size, r.sections, r.preferences, r.notes, r.note_workspaces, r.recipe?.size ?? null, r.left_out])
 }
 
 /** A server older than the recipe section refuses `only` naming it with portable.Select's message. */
@@ -190,7 +190,8 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
       if (!open.current) return
       if (current.result && holds(result) !== holds(current.result)) {
         setAnswer({ asked: current.asked, result: { ...result, content_base64: undefined, sha256: undefined } })
-        throw new Error('the export changed since it was shown, so nothing was saved; check what it holds now and download again')
+        const none = result.preferences + result.notes === 0 && !result.recipe
+        throw new Error(`the export changed since it was shown, so nothing was saved; ${none ? 'it now holds nothing to export' : 'check what it holds now and download again'}`)
       }
       const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
