@@ -3,6 +3,7 @@ package edgetest
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -258,7 +259,11 @@ func (p *proxy) verifyFromEdge(l *controlLink, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if !edgeproto.IsSignedFrame(data) {
-		return nil, fmt.Errorf("the edge sent message %d to server %s unsigned: %s", l.fromEdge, serverID, data)
+		var typed struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(data, &typed)
+		return nil, fmt.Errorf("the edge sent message %d to server %s unsigned, of type %q", l.fromEdge, serverID, typed.Type)
 	}
 	frame, err := edgeproto.VerifyFrame(l.key.Public().(ed25519.PublicKey), serverID, l.origin, l.nonce, l.protocol, l.fromEdge, data)
 	if err != nil {
