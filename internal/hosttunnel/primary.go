@@ -273,7 +273,7 @@ func (p *Primary) Stream(ctx context.Context, host domain.HostID, nc ssh.NewChan
 	}
 	go ssh.DiscardRequests(reqs)
 	if s.hold(ch) && s.hold(conn) {
-		pipe(ctx, ch, conn)
+		Pipe(ctx, ch, conn)
 		return
 	}
 	_ = ch.Close()

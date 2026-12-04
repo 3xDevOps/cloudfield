@@ -38,7 +38,7 @@ func (f *fakeUnits) Stop(_ context.Context, name string) error {
 func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 	data := t.TempDir()
 	units := &fakeUnits{}
-	m := New(data, "/usr/local/bin/aether-server", units, 1<<30)
+	m := New(data, "/usr/local/bin/aether-server", units, 1<<30, nil)
 	cfg := home.Config{UID: 1000, GID: 1000, Shares: []home.Share{
 		{Source: "/srv/homes/m1"}, {Source: "/srv/homes/m1", Subpath: ".claude.json"}, {Source: "/srv/coord", ReadOnly: true},
 	}}
@@ -102,7 +102,7 @@ func TestStartServesTheHomeFromAUnitOfItsOwn(t *testing.T) {
 func TestRefusedStartLeavesTheRunningUnitsConfig(t *testing.T) {
 	data := t.TempDir()
 	units := &fakeUnits{}
-	m := New(data, "/usr/local/bin/aether-server", units, 0)
+	m := New(data, "/usr/local/bin/aether-server", units, 0, nil)
 	const run = "run-7k2m9q4xbd"
 	if err := m.Start(t.Context(), run, home.Config{UID: 1000, Shares: []home.Share{{Source: "/srv/homes/m1"}}}); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestRefusedStartLeavesTheRunningUnitsConfig(t *testing.T) {
 func TestStartRefusesANameThatIsNotASessionID(t *testing.T) {
 	data := t.TempDir()
 	units := &fakeUnits{}
-	m := New(data, "/usr/local/bin/aether-server", units, 0)
+	m := New(data, "/usr/local/bin/aether-server", units, 0, nil)
 	for _, id := range []string{"", "../run-x", "run/x", "Run-X", ".", "run-x.service"} {
 		if err := m.Start(t.Context(), id, home.Config{}); err == nil {
 			t.Errorf("Start(%q) started a unit", id)

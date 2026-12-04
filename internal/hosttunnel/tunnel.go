@@ -35,11 +35,11 @@ func parseTarget(extra []byte) (Target, error) {
 	return t, nil
 }
 
-// pipe copies between a and b, passing each side's end of input on as
+// Pipe copies between a and b, passing each side's end of input on as
 // the local relays do, so a client that half-closes still gets its reply.
 // It closes both once both directions end, or at once when ctx, the
 // link's, ends: a cut link must not leave a stream on a stalled socket.
-func pipe(ctx context.Context, a, b io.ReadWriteCloser) {
+func Pipe(ctx context.Context, a, b io.ReadWriteCloser) {
 	closeBoth := func() {
 		_ = a.Close()
 		_ = b.Close()

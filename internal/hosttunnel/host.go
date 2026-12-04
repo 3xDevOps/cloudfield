@@ -70,7 +70,7 @@ func (h *Host) Guest(ctx context.Context, nc ssh.NewChannel) {
 		return
 	}
 	go ssh.DiscardRequests(reqs)
-	pipe(ctx, ch, conn)
+	Pipe(ctx, ch, conn)
 }
 
 // Linked takes the way to open streams on a new link until ctx ends.
@@ -144,7 +144,7 @@ func (h *Host) carry(conn net.Conn, t Target) {
 		_ = conn.Close()
 		return
 	}
-	pipe(ctx, ch, conn)
+	Pipe(ctx, ch, conn)
 }
 
 type listeners []net.Listener

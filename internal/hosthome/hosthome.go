@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 )
@@ -43,19 +44,25 @@ type Units interface {
 	Stop(ctx context.Context, name string) error
 }
 
-// Manager starts and stops the home units of one primary.
+// Manager starts and stops the home units of one primary, and the bridge
+// that carries each unit's socket to its VM over the host link.
 type Manager struct {
 	dataDir string
 	server  string
 	units   Units
 	minFree int64
+	dialer  Dialer
+
+	mu      sync.Mutex
+	bridges map[string]*bridge
 }
 
 // New returns a Manager whose units run server (this binary) and leave
 // minFree bytes free on the data filesystem, as the server's
-// --min-free-disk.
-func New(dataDir, server string, units Units, minFree int64) *Manager {
-	return &Manager{dataDir: dataDir, server: server, units: units, minFree: minFree}
+// --min-free-disk. dialer opens the stream to a VM's home port; a nil
+// dialer serves the unit with no bridge, as a one-machine primary does.
+func New(dataDir, server string, units Units, minFree int64, dialer Dialer) *Manager {
+	return &Manager{dataDir: dataDir, server: server, units: units, minFree: minFree, dialer: dialer, bridges: map[string]*bridge{}}
 }
 
 type config struct {
@@ -101,6 +108,11 @@ func (m *Manager) Start(ctx context.Context, runID string, cfg home.Config) erro
 	if err = m.units.Start(ctx, unitName(runID), []string{m.server, Command, path}, m.properties(d, path, cfg)); err != nil {
 		return fmt.Errorf("hosthome: start the home of %s: %w", runID, err)
 	}
+	if m.dialer != nil {
+		if err = m.openBridge(runID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -124,6 +136,7 @@ func (m *Manager) Stop(ctx context.Context, runID string) error {
 	if err := checkRun(runID); err != nil {
 		return err
 	}
+	m.closeBridge(runID)
 	if err := m.units.Stop(ctx, unitName(runID)); err != nil {
 		return fmt.Errorf("hosthome: stop the home of %s: %w", runID, err)
 	}
