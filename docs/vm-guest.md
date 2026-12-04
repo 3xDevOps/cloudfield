@@ -713,7 +713,17 @@ holds the helper until the child's exec, so a child that reached the
 [file service](#the-file-service) the helper serves would hang the VM; for
 the same reason the helper keeps no file on the file service open across
 a spawn, since the child's exec would close it and wait on the helper. A
-start that does not report back within 10 seconds is killed and fails. With
+start that does not report back within 10 seconds is killed and fails with
+gRPC status `DEADLINE_EXCEEDED` and exit code 126: nothing of the program
+runs. The helper waits for a start without holding its process table, so a
+slow one holds up no other spawn. A guest still loading its memory after a
+restore, or short of CPU, can take that long, so the server starts a process
+of a managed execution (a keeper, a terminal, or, in a VM whose helper
+predates `Connect`, the control command that asks about one) again until its
+own deadline, and never reads such a failure as the execution being gone. A call with no deadline, as a close or a kill
+makes, starts it once and goes on to end the session. A helper from before
+this status reports the same failure as `FAILED_PRECONDITION` with the words
+`the program did not start within`, which the server reads the same way. With
 `no_new_privileges`, as Docker's `no-new-privileges` security option,
 neither the process nor its descendants can gain privileges through a
 set-user-ID program or file capabilities; Go cannot set this between fork and
@@ -739,7 +749,10 @@ socket's peer closed the connection. A socket nobody listens on fails with
 ([enhanced-sessions.md](enhanced-sessions.md#restarts-and-failures)) this
 way, and asks the supervisor of a command it started (`aether-internal
 dev-exec run`) to start, report on or stop that command, on the
-supervisor's control socket. Before `Connect`, each of those ran a
+supervisor's control socket. A report or a stop the guest does not answer
+within 15 seconds is asked for again until the server's own deadline, and
+is never read as the command being gone; a call with no deadline, as a
+close or a kill makes, asks once. Before `Connect`, each of those ran a
 process of the 65 MB server binary through `Spawn`, twice for a keeper
 attachment, and a wake that waited over 10 seconds for one in a guest
 short of CPU restarted the agent. A VM keeps the helper it booted with:

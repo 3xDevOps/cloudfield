@@ -697,6 +697,12 @@ type fakeHelper struct {
 	browser      string
 	browserSpec  guest.BrowserSpec
 	browserCalls []string
+	// slowStarts is how many of the next Spawns the helper gives up on, as
+	// in a guest too slow to start a program within the helper's limit.
+	slowStarts int
+	// slowConnects is how many of the next Connects get no answer before
+	// their context ends, and connects counts every Connect.
+	slowConnects, connects int
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
@@ -747,6 +753,11 @@ func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, 
 	if _, ok := g.procs[spec.ID]; ok {
 		return nil, errors.New("already exists")
 	}
+	if g.slowStarts > 0 {
+		g.slowStarts--
+		time.Sleep(5 * time.Millisecond)
+		return nil, &guest.StartError{Code: 126, TimedOut: true, Err: fmt.Errorf("guest: spawn %s: start %s: the program did not start within 10s", spec.ID, spec.Argv[0])}
+	}
 	out := g.output[spec.Argv[0]]
 	if len(spec.Argv) >= 8 && spec.Argv[1] == devexec.Command && spec.Argv[2] == "control" {
 		out = g.control(spec.Argv[3], spec.Argv[4], spec.Argv[5], spec.Argv[6])
@@ -791,11 +802,19 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 
 // Connect reaches a running supervisor's control socket once sockets is
 // set; without it the helper predates the call.
-func (g *fakeHelper) Connect(_ context.Context, _, path string) (process, error) {
+func (g *fakeHelper) Connect(ctx context.Context, _, path string) (process, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.sockets {
 		return nil, errors.ErrUnsupported
+	}
+	g.connects++
+	if g.slowConnects > 0 {
+		g.slowConnects--
+		g.mu.Unlock()
+		<-ctx.Done()
+		g.mu.Lock()
+		return nil, fmt.Errorf("guest: connect to %s: %w", path, ctx.Err())
 	}
 	for id, p := range g.procs {
 		if argv := p.spec.Argv; len(argv) > 4 && argv[1] == devexec.Command && devexec.ControlSocket(argv[3]) == path && !p.exited() {

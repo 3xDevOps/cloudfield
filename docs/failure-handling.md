@@ -1531,8 +1531,8 @@ launch retried on an older image, is on the line twice.
 
 A wake that fails logs what its line would hold, and `error=`, on its
 failure line instead: at INFO for the first failure, and at DEBUG for each
-after it until a wake succeeds, as an owed wake is tried again every 30
-seconds. `attempt` counts the wakes this server process tried since the
+after it until a wake succeeds, as an owed wake is tried again
+([A wake that keeps failing](#a-wake-that-keeps-failing)). `attempt` counts the wakes this server process tried since the
 session fell asleep, failed ones included.
 
 ```
@@ -1802,6 +1802,39 @@ error under **Asleep since**. A container's wake never starts a new
 conversation: when the agent cannot restore its own, every wake fails with
 the agent's error; launch a new session on the session's branch, which is
 kept with its checkout.
+
+### A wake that keeps failing
+
+A wake that fails after the container or VM started puts the session back
+to sleep: a VM restored with its processes is saved again with them. The
+wakes Cloudfield makes on its own then wait: 30 seconds after the first
+failure, twice as long after each further one, up to 10 minutes. Those are
+the wake for unread mail or a met wait condition, which the server asks for
+every 30 seconds, the memory guard's wake of a VM it saved and the wake
+that closes a session idle for days. A wake you ask for is always tried at
+once: a message, **Wake**, `cloudfield resume`, `cloudfield ssh`, a terminal
+or a model change. The error under **Asleep since**, and `wake failed` in
+`cloudfield sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
+not wake the session on its own again before <time>; a message, or a wake
+you ask for, tries at once.` Mail and wait notices stay unread in the
+session's inbox until a wake succeeds, and are delivered then, once. A wake
+refused for memory or disk does not count: nothing was started. The count
+starts again when the server restarts.
+
+A wake of a saved VM takes up the agent that was running in it. The guest of
+a VM that was just restored loads its memory as it is touched, and on a busy
+host waits for CPU, so its answer about the agent's keeper can take long:
+the server gives it 2 minutes, apart from the 1 minute a restarted agent has
+to open its conversation. When that runs out the wake fails with `reattach
+to the agent's keeper: <error>` and the agent keeps running in the VM, which
+is saved again. Only a keeper that answers that it or its agent is gone has
+the server start the agent again (**Agent restarted**).
+
+A VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) only runs again:
+its agent never left the server, so its wake reattaches to nothing and
+cannot fail this way. If the VM does not run again, the server wakes it as
+a saved one, under the same limits, and a failure then counts once and
+saves the VM to disk.
 
 A wake takes as long as starting the container and restoring the agent's
 conversation: in the real-agent test, a message to a sleeping Claude Code
