@@ -659,3 +659,21 @@ func TestAStartingGitServiceKeepsAMembersPushPastTheForkPoint(t *testing.T) {
 		t.Fatalf("%s = %s after the service started, want the member's %s", p.branch, got, member)
 	}
 }
+
+// A VM's publish of a HEAD a member's push has since passed returns the
+// branch's tip, the member's, which the branch is at.
+func TestAVMPublishPastWhichAMemberPushedReturnsTheBranchTip(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	head := commitRandomIn(t, p.checkout, "small.bin", 100)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, head)
+	}
+	work := t.TempDir()
+	runGit(t, work, "clone", "--quiet", "--branch", p.branch, p.repo, work)
+	member := commitRandomIn(t, work, "member.bin", 100)
+	runGit(t, work, "push", "--quiet", "origin", p.branch)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != member {
+		t.Fatalf("PublishRunBranch past a member's push = %q, %v; want the member's %s", got, err, member)
+	}
+}

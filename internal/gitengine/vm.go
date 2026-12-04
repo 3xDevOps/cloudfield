@@ -309,7 +309,7 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return head, e.publishVMHead(ctx, run, meta, head)
+	return e.publishVMHead(ctx, run, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot

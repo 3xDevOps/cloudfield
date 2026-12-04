@@ -402,7 +402,8 @@ func TestAVMImportReservesTheDiskItWrites(t *testing.T) {
 	}
 	imported := make(chan error, 1)
 	go func() {
-		imported <- e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, bound)
+		_, importErr := e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, bound)
+		imported <- importErr
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, statErr := os.Stat(started); statErr == nil {
