@@ -253,22 +253,24 @@ func TestFindNamesOFDLocksOnlyThroughMonitors(t *testing.T) {
 		"OFDLCK ADVISORY  READ  -1 ID 500 500",
 		"OFDLCK ADVISORY  READ  -1 ID 600 600",
 	}
-	h.locks(rows...)
+	h.locks(append(rows, "OFDLCK ADVISORY  READ  -1 ID 700 700")...)
 	// Read again after the monitors, the table has a second read lock at
 	// 500, which VM a took after the first read while another holder kept
-	// the first.
+	// the first, and none at 700, which VM a's monitor shows: its row in
+	// the first read may have been another holder's. It has two at 300,
+	// which both VMs' monitors show, one of them newer than the first read.
 	beforeRecheck = func(path string) {
 		if path == filepath.Join(h.proc, "locks") {
-			h.locks(append(rows, "OFDLCK ADVISORY  READ  -1 ID 500 500")...)
+			h.locks(append(rows, "OFDLCK ADVISORY  READ  -1 ID 500 500", "OFDLCK ADVISORY  READ  -1 ID 300 300")...)
 		}
 	}
 	read124 := lock("fcntl", false, 124, 124)
 	// VM a's monitor shows the read lock at 124 on two descriptors, a
-	// classic lock of the OFD lock's shape at 0-9, and the read locks at 300
-	// and 500.
+	// classic lock of the OFD lock's shape at 0-9, and the read locks at
+	// 300, 500 and 700.
 	h.process(201, "/vm-a.service", "aether-server")
 	h.descriptor(201, 7, "/data/homes/ada/db", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 124 124\n")
-	h.descriptor(201, 8, "/data/homes/ada/db", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 124 124\nlock:\t2: POSIX  ADVISORY  WRITE 201 ID 0 9\nlock:\t3: OFDLCK ADVISORY  READ  -1 ID 300 300\nlock:\t4: OFDLCK ADVISORY  READ  -1 ID 500 500\n")
+	h.descriptor(201, 8, "/data/homes/ada/db", "lock:\t1: OFDLCK ADVISORY  READ  -1 ID 124 124\nlock:\t2: POSIX  ADVISORY  WRITE 201 ID 0 9\nlock:\t3: OFDLCK ADVISORY  READ  -1 ID 300 300\nlock:\t4: OFDLCK ADVISORY  READ  -1 ID 500 500\nlock:\t5: OFDLCK ADVISORY  READ  -1 ID 700 700\n")
 	// VM b's monitor shows the read locks at 124 and 300: two monitors for
 	// one row at 300.
 	h.process(202, "/vm-b.service", "aether-server")
@@ -293,7 +295,7 @@ func TestFindNamesOFDLocksOnlyThroughMonitors(t *testing.T) {
 	if !slices.Equal(got.Held[0], []Lock{read124}) || !slices.Equal(got.Held[2], []Lock{read124}) || len(got.Held) != 2 {
 		t.Errorf("held = %+v, want the read lock at 124 for VMs a and b only", got.Held)
 	}
-	want := []Lock{lock("fcntl", true, 0, 9), lock("fcntl", false, 300, 300), lock("fcntl", false, 400, 400), lock("fcntl", false, 500, 500), lock("fcntl", false, 600, 600)}
+	want := []Lock{lock("fcntl", true, 0, 9), lock("fcntl", false, 300, 300), lock("fcntl", false, 400, 400), lock("fcntl", false, 500, 500), lock("fcntl", false, 600, 600), lock("fcntl", false, 700, 700)}
 	if !slices.Equal(got.Unknown, want) {
 		t.Errorf("unknown = %+v, want %+v", got.Unknown, want)
 	}
@@ -346,9 +348,11 @@ func TestFindStaysWithinItsLimits(t *testing.T) {
 	if _, err := h.target.lockLines(ctx); err == nil {
 		t.Error("canceled read of /proc/locks succeeded")
 	}
-	h.write("locks", strings.Repeat("1: FLOCK  ADVISORY  WRITE 9 fe:20:1 0 EOF\n", maxLines+1))
-	if _, err := h.target.Find(context.Background(), nil); err == nil {
-		t.Error("Find over the line limit succeeded")
+	// Over the limit, the pid with the most rows is named; OFD rows name none.
+	h.write("locks", strings.Repeat("1: OFDLCK ADVISORY  READ  -1 fe:20:1 0 EOF\n", 150000)+
+		"1: FLOCK  ADVISORY  WRITE 8 fe:20:1 0 EOF\n"+strings.Repeat("1: FLOCK  ADVISORY  WRITE 9 fe:20:1 0 EOF\n", maxLines-150000))
+	if _, err := h.target.Find(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "pid 9 holds 49999 of the first 200000") {
+		t.Errorf("Find over the line limit = %v, want the pid with the most rows named", err)
 	}
 	h.write(filepath.Join("self", "mountinfo"), strings.Repeat("21 1 254:1 / / rw - ext4 /dev/vda rw\n", maxLines)+"37 21 254:32 / /home rw - xfs /dev/vdc rw\n")
 	if _, err := NewTarget(h.proc, h.file); err == nil {

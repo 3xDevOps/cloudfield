@@ -123,9 +123,9 @@ func NewTarget(proc string, f *os.File) (*Target, error) {
 // is placed by its cgroup, and must name one live process, in one cgroup,
 // that started before the table was read, before and after, whose own
 // fdinfo shows the lock. An OFD lock names no pid: it is named only for a
-// VM whose monitor's descriptors show it, while the table, read before and
-// again after the monitors, has as many locks of its kind, mode and range
-// as monitors show. A lock no holder is found for is in Unknown, never
+// VM whose monitor's descriptors show it, while the table has at least as
+// many locks of its kind, mode and range as monitors show, and exactly as
+// many read again after the monitors. A lock no holder is found for is in Unknown, never
 // dropped.
 func (t *Target) Find(ctx context.Context, candidates []Candidate) (Holders, error) {
 	s := &scan{t: t, ctx: ctx, candidates: candidates, budgets: make([]budget, len(candidates)), places: map[int]place{}}
@@ -198,8 +198,9 @@ func (s *scan) byPid(h *Holders, rows []lockLine) {
 // byMonitor names the VMs whose monitors show the OFD rows, each monitor
 // once per kind, mode and range, however many descriptors show it. A
 // monitor's lock may be newer than the row it matches, so the table is
-// read again after the monitors: a shape is named only when neither read
-// has fewer rows of it, nor the second more, than monitors show it.
+// read again after the monitors: a shape is named only when the first read
+// has at least as many rows of it as monitors show it, and the second
+// exactly as many.
 func (s *scan) byMonitor(h *Holders, rows []lockLine) {
 	count := countOFD(rows)
 	claimants := map[Lock][]int{}
@@ -233,7 +234,7 @@ func (s *scan) byMonitor(h *Holders, rows []lockLine) {
 	named := map[Lock]int{}
 	for _, r := range rows {
 		c := claimants[r.Lock]
-		if r.ofd && named[r.Lock] == 0 && again != nil && len(c) > 0 && len(c) <= count[r.Lock] && again[r.Lock] <= len(c) {
+		if r.ofd && named[r.Lock] == 0 && again != nil && len(c) > 0 && len(c) <= count[r.Lock] && again[r.Lock] == len(c) {
 			for _, i := range c {
 				h.Held[i] = append(h.Held[i], r.Lock)
 			}
@@ -396,16 +397,23 @@ func (t *Target) lockLines(ctx context.Context) ([]lockLine, error) {
 	}
 	defer func() { _ = f.Close() }()
 	var out []lockLine
+	rows, top := map[int]int{}, 0
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for n := 0; sc.Scan(); n++ {
 		if n >= maxLines {
-			return nil, fmt.Errorf("hostproc: /proc/locks has over %d locks", maxLines)
+			return nil, fmt.Errorf("hostproc: /proc/locks has over %d locks; pid %d holds %d of the first %d", maxLines, top, rows[top], maxLines)
 		}
 		if n%1024 == 0 && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if l, ok := parseLock(sc.Text()); ok && t.is(l) {
+		l, ok := parseLock(sc.Text())
+		if ok && l.pid > 0 {
+			if rows[l.pid]++; rows[l.pid] > rows[top] {
+				top = l.pid
+			}
+		}
+		if ok && t.is(l) {
 			out = append(out, l)
 		}
 	}
