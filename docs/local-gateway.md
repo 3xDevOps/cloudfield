@@ -2005,6 +2005,16 @@ Environment terminal included, wherever the path is not mounted. `home.write`, `
 existing one, `home.rename`, and `home.remove` of one, or of a folder holding
 one such as `.claude`, are refused with `-32001` and a message such as
 `.claude/.credentials.json is a login that sessions use; Files cannot replace it, as that would move a running session onto another login. Stop the sessions that use it, then replace it in the Environment terminal`.
+On Docker Engine 26.0 or newer the terminal mounts
+`.claude/.credentials.json`, `.gemini/oauth_creds.json`,
+`.claude/.claude.json` and a non-empty `.claude/.config.json` over
+themselves, so deleting or renaming one there fails with "Device or resource
+busy". A delete or rename of one of those, or a delete of a folder holding
+one, ends after `onto another login` instead: for Claude Code's with `To
+change that login, run cloudfield agent login claude`
+([agents.md](agents.md)), and for Gemini's with no step, since `cloudfield
+agent login gemini` starts Gemini, which offers a sign-in only when it has no
+login.
 `home.read` of one returns `writable` false. `config.write` refuses
 `.claude/.config.json` with the same message after `config: `, and
 `cloudfield config push` leaves it out as an ignored file. The lock keeps credential bytes
