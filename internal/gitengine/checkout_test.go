@@ -534,6 +534,7 @@ func TestLaunchCloneDoesNotRetryOtherErrors(t *testing.T) {
 	for _, stderr := range []string{
 		"fatal: repository '/repos/ws1.git' does not exist",
 		"fatal: failed to create link '/checkouts/run/.git/objects/pack/pack-X.pack': Invalid cross-device link",
+		"fatal: Invalid path '/repos/ws1.git/refs/heads/x': No such file or directory",
 	} {
 		e := newUnitEngine(t)
 		seedEvidenceWorkspace(t, e, "ws1")
