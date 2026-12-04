@@ -1,0 +1,19 @@
+DIR /srv/aether-data/vmspeed/wt-cpu-first/tmp/aether-kvm.VxVcaX tree w1000 load 27.47 18.30 17.52 1/1366 761974 2026-12-04T07:27:53+00:00
+=== RUN   TestKVMBenchWakeUnderLoad
+    kvm_zbench_test.go:100: subject ready (0): 0
+        -rwxr-xr-x 1 root root 81258690 Dec  4 07:27 /proc/1/exe
+        aether-server dev (unknown)
+        exit 0
+    kvm_zbench_test.go:104: before the runs: busy VMs use 9.4 cores (2.0 1.7 2.5 1.7 1.6); loadavg 31.18 19.98 18.10 42/1599 766779; some avg10=75.83 avg60=58.51 avg300=36.58 total=20911811030
+    kvm_zbench_test.go:136: RUN 0 busy=5 restore_ms=298 work_ms=402 total_ms=700 weight=1000 restore_cpu_ms=167 restore_cpu_wait_ms=15 work_cpu_ms=413 work_cpu_wait_ms=29
+    kvm_zbench_test.go:136: RUN 1 busy=5 restore_ms=361 work_ms=522 total_ms=883 weight=1000 restore_cpu_ms=181 restore_cpu_wait_ms=32 work_cpu_ms=372 work_cpu_wait_ms=50
+    kvm_zbench_test.go:136: RUN 2 busy=5 restore_ms=422 work_ms=635 total_ms=1057 weight=1000 restore_cpu_ms=192 restore_cpu_wait_ms=51 work_cpu_ms=455 work_cpu_wait_ms=86
+    kvm_zbench_test.go:136: RUN 3 busy=5 restore_ms=464 work_ms=659 total_ms=1123 weight=1000 restore_cpu_ms=189 restore_cpu_wait_ms=37 work_cpu_ms=567 work_cpu_wait_ms=134
+    kvm_zbench_test.go:136: RUN 4 busy=5 restore_ms=646 work_ms=582 total_ms=1228 weight=1000 restore_cpu_ms=204 restore_cpu_wait_ms=65 work_cpu_ms=483 work_cpu_wait_ms=96
+    kvm_zbench_test.go:136: RUN 5 busy=5 restore_ms=571 work_ms=612 total_ms=1184 weight=1000 restore_cpu_ms=221 restore_cpu_wait_ms=44 work_cpu_ms=576 work_cpu_wait_ms=95
+    kvm_zbench_test.go:140: after the runs: busy VMs use 7.7 cores (1.2 1.1 2.0 2.1 1.3); loadavg 41.24 25.03 19.96 42/1775 778548; some avg10=78.64 avg60=70.64 avg300=44.53 total=20961630449
+    kvm_zbench_test.go:143: SUMMARY busy=5 runs=6 wake (restore, helper answers): min 299ms median 465ms max 646ms; wake and the work after it: min 701ms median 1.124s max 1.228s
+--- PASS: TestKVMBenchWakeUnderLoad (95.86s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/runtime/vm	95.863s
+EXIT 0 load 38.98 24.83 19.93 4/1578 778680 2026-12-04T07:29:30+00:00

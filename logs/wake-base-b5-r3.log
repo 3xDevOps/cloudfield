@@ -1,0 +1,19 @@
+DIR /srv/aether-data/vmspeed/wt-cpu-first/tmp/aether-kvm.nzb1Vc tree base load 38.00 29.60 22.56 1/1655 821318 2026-12-04T07:32:48+00:00
+=== RUN   TestKVMBenchWakeUnderLoad
+    kvm_zbench_test.go:100: subject ready (0): 0
+        -rwxr-xr-x 1 root root 81243260 Dec  4 07:32 /proc/1/exe
+        aether-server dev (unknown)
+        exit 0
+    kvm_zbench_test.go:104: before the runs: busy VMs use 11.3 cores (2.6 1.7 2.8 2.0 2.2); loadavg 36.85 30.12 22.99 41/1849 826599; some avg10=82.01 avg60=70.51 avg300=54.83 total=21101971989
+    kvm_zbench_test.go:136: RUN 0 busy=5 restore_ms=531 work_ms=1012 total_ms=1543 weight=100 restore_cpu_ms=227 restore_cpu_wait_ms=79 work_cpu_ms=798 work_cpu_wait_ms=546
+    kvm_zbench_test.go:136: RUN 1 busy=5 restore_ms=1010 work_ms=582 total_ms=1593 weight=100 restore_cpu_ms=180 restore_cpu_wait_ms=244 work_cpu_ms=360 work_cpu_wait_ms=137
+    kvm_zbench_test.go:136: RUN 2 busy=5 restore_ms=511 work_ms=664 total_ms=1175 weight=100 restore_cpu_ms=212 restore_cpu_wait_ms=46 work_cpu_ms=534 work_cpu_wait_ms=121
+    kvm_zbench_test.go:136: RUN 3 busy=5 restore_ms=490 work_ms=1323 total_ms=1814 weight=100 restore_cpu_ms=188 restore_cpu_wait_ms=82 work_cpu_ms=666 work_cpu_wait_ms=618
+    kvm_zbench_test.go:136: RUN 4 busy=5 restore_ms=700 work_ms=894 total_ms=1595 weight=100 restore_cpu_ms=184 restore_cpu_wait_ms=76 work_cpu_ms=549 work_cpu_wait_ms=292
+    kvm_zbench_test.go:136: RUN 5 busy=5 restore_ms=508 work_ms=1052 total_ms=1560 weight=100 restore_cpu_ms=189 restore_cpu_wait_ms=56 work_cpu_ms=685 work_cpu_wait_ms=286
+    kvm_zbench_test.go:140: after the runs: busy VMs use 11.2 cores (1.8 2.1 2.5 2.5 2.2); loadavg 40.62 32.58 24.32 43/1781 837821; some avg10=85.95 avg60=79.51 avg300=60.66 total=21157415850
+    kvm_zbench_test.go:143: SUMMARY busy=5 runs=6 wake (restore, helper answers): min 491ms median 531ms max 1.011s; wake and the work after it: min 1.175s median 1.593s max 1.814s
+--- PASS: TestKVMBenchWakeUnderLoad (99.29s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/runtime/vm	99.299s
+EXIT 0 load 40.62 32.58 24.32 1/1564 837868 2026-12-04T07:34:28+00:00

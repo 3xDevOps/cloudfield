@@ -1,0 +1,41 @@
+DIR /srv/aether-data/vmspeed/wt-cpu-first/tmp/aether-kvm.lML91m tree base load 2.92 6.78 6.51 2/2038 64176 2026-12-04T06:26:09+00:00
+=== RUN   TestKVMBenchLaunchUnderLoad
+    kvm_zbench_test.go:153: before the runs: busy VMs use 0.0 cores (); loadavg 2.92 6.78 6.51 2/2098 65172; some avg10=0.34 avg60=3.92 avg300=9.93 total=20088460504
+2026/12/04 06:26:14 INFO scheduler: skipping the memory pressure check; the server has no cgroup of its own with memory.pressure cgroup_root=/srv/aether-data/vmspeed/wt-cpu-first/tmp/aether-kvm.lML91m/procfs3196084513
+2026/12/04 06:26:16 INFO scheduler: launch steps run=run-8v9hzb2gyk total_ms=2430.6 admission_ms=5.9 base_ms=0 checkout_ms=0.7 cache_lock_ms=0.1 plan_ms=1527.9 image_ms=0.1 disks_ms=98.7 checkout_disk_ms=0 prepare_ms=9.7 helper_disk_ms=158.9 network_ms=26.2 unit_ms=109.9 hypervisor_ms=18.8 guest_boot_ms=412.4 guest_setup_ms=33.5 helper_boot_ms=10.7 agent_ms=16.6
+2026/12/04 06:26:16 WARN scheduler: restored a member home a container had taken run=run-8v9hzb2gyk member=mem-bge9n45qy8 was="0:0 0700" now=1000:1000
+2026/12/04 06:26:17 INFO scheduler: agent start run=run-8v9hzb2gyk total_ms=2783.7 admission_ms=5.9 base_ms=0 checkout_ms=0.7 cache_lock_ms=0.1 plan_ms=1527.9 image_ms=0.1 disks_ms=98.7 checkout_disk_ms=0 prepare_ms=9.7 helper_disk_ms=158.9 network_ms=26.2 unit_ms=109.9 hypervisor_ms=18.8 guest_boot_ms=412.4 guest_setup_ms=33.5 helper_boot_ms=10.7 agent_ms=16.6 agent_start_ms=353.7
+    kvm_zbench_test.go:157: RUN 0 busy=0 launch_ms=2431 ready_ms=2785 weight=100->100 run=run-8v9hzb2gyk
+2026/12/04 06:26:17 INFO connection closed run=run-8v9hzb2gyk cause="peer connection closed"
+2026/12/04 06:26:18 WARN scheduler: container disappeared while waiting run=run-8v9hzb2gyk error="vm runtime: VM \"run-8v9hzb2gyk\": runtime: container not found"
+2026/12/04 06:26:18 WARN scheduler: stop pty session run=run-8v9hzb2gyk error="stop the agent's ACP server (exec managed-1e4d2d695b510b8f): runtime: managed execution unavailable: guest: status managed-1e4d2d695b510b8f: rpc error: code = Canceled desc = grpc: the client connection is closing"
+2026/12/04 06:26:21 INFO scheduler: launch steps run=run-6qavzce6ba total_ms=848.2 admission_ms=5.5 base_ms=0 checkout_ms=0.7 cache_lock_ms=0.1 plan_ms=25.5 image_ms=0.1 disks_ms=102.2 checkout_disk_ms=0 prepare_ms=10.6 helper_disk_ms=0.2 network_ms=28.4 unit_ms=123.2 hypervisor_ms=19.1 guest_boot_ms=472 guest_setup_ms=31.8 helper_boot_ms=11.3 agent_ms=16.7
+2026/12/04 06:26:21 INFO scheduler: agent start run=run-6qavzce6ba total_ms=1174.5 admission_ms=5.5 base_ms=0 checkout_ms=0.7 cache_lock_ms=0.1 plan_ms=25.5 image_ms=0.1 disks_ms=102.2 checkout_disk_ms=0 prepare_ms=10.6 helper_disk_ms=0.2 network_ms=28.4 unit_ms=123.2 hypervisor_ms=19.1 guest_boot_ms=472 guest_setup_ms=31.8 helper_boot_ms=11.3 agent_ms=16.7 agent_start_ms=327
+    kvm_zbench_test.go:157: RUN 1 busy=0 launch_ms=848 ready_ms=1176 weight=100->100 run=run-6qavzce6ba
+2026/12/04 06:26:22 INFO connection closed run=run-6qavzce6ba cause="peer connection closed"
+2026/12/04 06:26:22 WARN scheduler: container disappeared while waiting run=run-6qavzce6ba error="vm runtime: VM \"run-6qavzce6ba\": runtime: container not found"
+2026/12/04 06:26:22 WARN scheduler: stop pty session run=run-6qavzce6ba error="stop the agent's ACP server (exec managed-8d19fe80cf699326): runtime: managed execution unavailable: guest: status managed-8d19fe80cf699326: rpc error: code = Canceled desc = grpc: the client connection is closing"
+2026/12/04 06:26:25 INFO scheduler: launch steps run=run-v7rd35c0gk total_ms=830.5 admission_ms=5 base_ms=0 checkout_ms=0.5 cache_lock_ms=0.1 plan_ms=32 image_ms=0.1 disks_ms=98.2 checkout_disk_ms=0 prepare_ms=10.8 helper_disk_ms=0.2 network_ms=31.3 unit_ms=125.5 hypervisor_ms=19.1 guest_boot_ms=442.4 guest_setup_ms=36.1 helper_boot_ms=11.7 agent_ms=16.8
+2026/12/04 06:26:25 INFO scheduler: agent start run=run-v7rd35c0gk total_ms=1183.8 admission_ms=5 base_ms=0 checkout_ms=0.5 cache_lock_ms=0.1 plan_ms=32 image_ms=0.1 disks_ms=98.2 checkout_disk_ms=0 prepare_ms=10.8 helper_disk_ms=0.2 network_ms=31.3 unit_ms=125.5 hypervisor_ms=19.1 guest_boot_ms=442.4 guest_setup_ms=36.1 helper_boot_ms=11.7 agent_ms=16.8 agent_start_ms=354.1
+    kvm_zbench_test.go:157: RUN 2 busy=0 launch_ms=830 ready_ms=1186 weight=100->100 run=run-v7rd35c0gk
+2026/12/04 06:26:26 INFO connection closed run=run-v7rd35c0gk cause="peer connection closed"
+2026/12/04 06:26:27 WARN scheduler: container disappeared while waiting run=run-v7rd35c0gk error="vm runtime: VM \"run-v7rd35c0gk\": runtime: container not found"
+2026/12/04 06:26:27 WARN scheduler: stop pty session run=run-v7rd35c0gk error="stop the agent's ACP server (exec managed-ee3220e7be9b4bff): runtime: managed execution unavailable: guest: status managed-ee3220e7be9b4bff: rpc error: code = Canceled desc = grpc: the client connection is closing"
+2026/12/04 06:26:29 INFO scheduler: launch steps run=run-w642cyzynb total_ms=815.7 admission_ms=5.1 base_ms=0 checkout_ms=0.5 cache_lock_ms=0.1 plan_ms=25.2 image_ms=0.1 disks_ms=102.5 checkout_disk_ms=0 prepare_ms=11.6 helper_disk_ms=0.2 network_ms=21.7 unit_ms=127.3 hypervisor_ms=19.3 guest_boot_ms=441.9 guest_setup_ms=32 helper_boot_ms=11.2 agent_ms=16.6
+2026/12/04 06:26:30 INFO scheduler: agent start run=run-w642cyzynb total_ms=1155.5 admission_ms=5.1 base_ms=0 checkout_ms=0.5 cache_lock_ms=0.1 plan_ms=25.2 image_ms=0.1 disks_ms=102.5 checkout_disk_ms=0 prepare_ms=11.6 helper_disk_ms=0.2 network_ms=21.7 unit_ms=127.3 hypervisor_ms=19.3 guest_boot_ms=441.9 guest_setup_ms=32 helper_boot_ms=11.2 agent_ms=16.6 agent_start_ms=340.2
+    kvm_zbench_test.go:157: RUN 3 busy=0 launch_ms=816 ready_ms=1158 weight=100->100 run=run-w642cyzynb
+2026/12/04 06:26:30 INFO connection closed run=run-w642cyzynb cause="peer connection closed"
+2026/12/04 06:26:31 WARN scheduler: container disappeared while waiting run=run-w642cyzynb error="vm runtime: VM \"run-w642cyzynb\": runtime: container not found"
+2026/12/04 06:26:31 WARN scheduler: stop pty session run=run-w642cyzynb error="stop the agent's ACP server (exec managed-381c646b42e9f241): runtime: managed execution unavailable: guest: status managed-381c646b42e9f241: rpc error: code = Canceled desc = grpc: the client connection is closing"
+2026/12/04 06:26:34 INFO scheduler: launch steps run=run-186jb3d1ze total_ms=832.1 admission_ms=5.1 base_ms=0 checkout_ms=0.7 cache_lock_ms=0.1 plan_ms=32.3 image_ms=0 disks_ms=102.1 checkout_disk_ms=0 prepare_ms=13.5 helper_disk_ms=0.3 network_ms=25.1 unit_ms=128.7 hypervisor_ms=19.4 guest_boot_ms=442.5 guest_setup_ms=32.8 helper_boot_ms=12.1 agent_ms=16.6
+2026/12/04 06:26:34 INFO scheduler: agent start run=run-186jb3d1ze total_ms=1181 admission_ms=5.1 base_ms=0 checkout_ms=0.7 cache_lock_ms=0.1 plan_ms=32.3 image_ms=0 disks_ms=102.1 checkout_disk_ms=0 prepare_ms=13.5 helper_disk_ms=0.3 network_ms=25.1 unit_ms=128.7 hypervisor_ms=19.4 guest_boot_ms=442.5 guest_setup_ms=32.8 helper_boot_ms=12.1 agent_ms=16.6 agent_start_ms=349.6
+    kvm_zbench_test.go:157: RUN 4 busy=0 launch_ms=832 ready_ms=1183 weight=100->100 run=run-186jb3d1ze
+2026/12/04 06:26:35 INFO connection closed run=run-186jb3d1ze cause="peer connection closed"
+2026/12/04 06:26:35 WARN scheduler: container disappeared while waiting run=run-186jb3d1ze error="vm runtime: VM \"run-186jb3d1ze\": runtime: container not found"
+2026/12/04 06:26:35 WARN scheduler: stop pty session run=run-186jb3d1ze error="stop the agent's ACP server (exec managed-37b003f7dbd1a013): runtime: managed execution unavailable: guest: status managed-37b003f7dbd1a013: rpc error: code = Canceled desc = grpc: the client connection is closing"
+    kvm_zbench_test.go:164: after the runs: busy VMs use 0.0 cores (); loadavg 2.18 6.24 6.33 2/1875 69956; some avg10=0.11 avg60=2.61 avg300=9.10 total=20088621986
+    kvm_zbench_test.go:167: SUMMARY busy=0 runs=5 launch returned: min 816ms median 832ms max 2.431s; agent ready and task answered: min 1.158s median 1.183s max 2.785s
+--- PASS: TestKVMBenchLaunchUnderLoad (29.96s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/scheduler	29.963s
+EXIT 0 load 2.18 6.24 6.33 4/1854 70070 2026-12-04T06:26:40+00:00

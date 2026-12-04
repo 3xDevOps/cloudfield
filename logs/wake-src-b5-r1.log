@@ -1,0 +1,19 @@
+DIR /srv/aether-data/vmspeed/wt-cpu-first/tmp/aether-kvm.dVlhc0 tree src load 32.76 11.85 8.40 1/2212 552448 2026-12-04T07:10:02+00:00
+=== RUN   TestKVMBenchWakeUnderLoad
+    kvm_zbench_test.go:100: subject ready (0): 0
+        -rwxr-xr-x 1 root root 81254242 Dec  4 07:10 /proc/1/exe
+        aether-server dev (unknown)
+        exit 0
+    kvm_zbench_test.go:104: before the runs: busy VMs use 11.4 cores (2.3 2.9 1.9 2.5 1.8); loadavg 34.36 14.15 9.27 42/2503 557661; some avg10=76.74 avg60=63.47 avg300=26.60 total=20447753924
+    kvm_zbench_test.go:136: RUN 0 busy=5 restore_ms=355 work_ms=467 total_ms=822 weight=10000 restore_cpu_ms=167 restore_cpu_wait_ms=35 work_cpu_ms=504 work_cpu_wait_ms=94
+    kvm_zbench_test.go:136: RUN 1 busy=5 restore_ms=287 work_ms=578 total_ms=865 weight=10000 restore_cpu_ms=157 restore_cpu_wait_ms=30 work_cpu_ms=405 work_cpu_wait_ms=96
+    kvm_zbench_test.go:136: RUN 2 busy=5 restore_ms=396 work_ms=694 total_ms=1091 weight=10000 restore_cpu_ms=197 restore_cpu_wait_ms=63 work_cpu_ms=476 work_cpu_wait_ms=183
+    kvm_zbench_test.go:136: RUN 3 busy=5 restore_ms=467 work_ms=558 total_ms=1025 weight=10000 restore_cpu_ms=188 restore_cpu_wait_ms=64 work_cpu_ms=506 work_cpu_wait_ms=109
+    kvm_zbench_test.go:136: RUN 4 busy=5 restore_ms=304 work_ms=680 total_ms=985 weight=10000 restore_cpu_ms=164 restore_cpu_wait_ms=46 work_cpu_ms=565 work_cpu_wait_ms=97
+    kvm_zbench_test.go:136: RUN 5 busy=5 restore_ms=423 work_ms=566 total_ms=989 weight=10000 restore_cpu_ms=180 restore_cpu_wait_ms=43 work_cpu_ms=562 work_cpu_wait_ms=60
+    kvm_zbench_test.go:140: after the runs: busy VMs use 11.2 cores (1.8 3.2 1.7 3.0 1.6); loadavg 38.96 19.74 11.57 42/2379 568729; some avg10=80.65 avg60=76.24 avg300=38.04 total=20502774387
+    kvm_zbench_test.go:143: SUMMARY busy=5 runs=6 wake (restore, helper answers): min 287ms median 396ms max 468ms; wake and the work after it: min 823ms median 990ms max 1.091s
+--- PASS: TestKVMBenchWakeUnderLoad (97.05s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/runtime/vm	97.061s
+EXIT 0 load 38.96 19.74 11.57 3/2192 568848 2026-12-04T07:11:41+00:00

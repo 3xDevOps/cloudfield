@@ -1,0 +1,18 @@
+DIR /srv/aether-data/vmspeed/wt-cpu-first/tmp/aether-kvm.7vcm4s tree src load 15.18 16.37 10.92 4/2060 580375 2026-12-04T07:12:41+00:00
+=== RUN   TestKVMBenchWakeUnderLoad
+    kvm_zbench_test.go:100: subject ready (0): 0
+        -rwxr-xr-x 1 root root 81254242 Dec  4 07:12 /proc/1/exe
+        aether-server dev (unknown)
+        exit 0
+    kvm_zbench_test.go:104: before the runs: busy VMs use 0.0 cores (); loadavg 14.20 16.15 10.87 2/2085 582032; some avg10=0.20 avg60=25.14 avg300=30.37 total=20503602448
+    kvm_zbench_test.go:136: RUN 0 busy=0 restore_ms=219 work_ms=345 total_ms=564 weight=10000 restore_cpu_ms=266 restore_cpu_wait_ms=0 work_cpu_ms=447 work_cpu_wait_ms=1
+    kvm_zbench_test.go:136: RUN 1 busy=0 restore_ms=235 work_ms=378 total_ms=614 weight=10000 restore_cpu_ms=250 restore_cpu_wait_ms=1 work_cpu_ms=387 work_cpu_wait_ms=1
+    kvm_zbench_test.go:136: RUN 2 busy=0 restore_ms=273 work_ms=408 total_ms=681 weight=10000 restore_cpu_ms=303 restore_cpu_wait_ms=1 work_cpu_ms=492 work_cpu_wait_ms=2
+    kvm_zbench_test.go:136: RUN 3 busy=0 restore_ms=234 work_ms=418 total_ms=653 weight=10000 restore_cpu_ms=240 restore_cpu_wait_ms=0 work_cpu_ms=514 work_cpu_wait_ms=1
+    kvm_zbench_test.go:136: RUN 4 busy=0 restore_ms=270 work_ms=415 total_ms=686 weight=10000 restore_cpu_ms=275 restore_cpu_wait_ms=1 work_cpu_ms=502 work_cpu_wait_ms=2
+    kvm_zbench_test.go:140: after the runs: busy VMs use 0.0 cores (); loadavg 6.50 13.75 10.33 2/1755 590283; some avg10=0.04 avg60=10.60 avg300=25.41 total=20503812871
+    kvm_zbench_test.go:143: SUMMARY busy=0 runs=5 wake (restore, helper answers): min 219ms median 236ms max 273ms; wake and the work after it: min 565ms median 653ms max 686ms
+--- PASS: TestKVMBenchWakeUnderLoad (57.80s)
+PASS
+ok  	github.com/3xDevOps/cloudfield/internal/runtime/vm	57.809s
+EXIT 0 load 6.50 13.75 10.33 2/1673 590292 2026-12-04T07:13:40+00:00
