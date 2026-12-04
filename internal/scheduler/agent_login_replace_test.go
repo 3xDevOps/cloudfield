@@ -529,13 +529,16 @@ func TestSignInAgainOnSessionVMsGivesTheLoginANewDirectory(t *testing.T) {
 	if err := e.sched.ReconcileLogins(ctx, e.member.ID); err != nil || oldNow() != addedLoginFile {
 		t.Fatalf("after a reconcile while the session runs: %v; want the old directory kept", err)
 	}
-	ended := time.Now()
-	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, &ended); err != nil {
-		t.Fatal(err)
-	}
 	// A sign-in again holds the member's logins lock while Renew names the
 	// new directory, so a reconcile waits for it before telling old from new.
+	// Taken before the session ends, the lock also holds back the reconcile
+	// the sign-in's end may still be running.
 	unlock := e.sched.LockLogins(e.member.ID)
+	ended := time.Now()
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunCompleted, "", "", nil, &ended); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- e.sched.ReconcileLogins(ctx, e.member.ID) }()
 	select {
