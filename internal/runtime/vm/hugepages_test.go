@@ -1,4 +1,4 @@
-package serversetup
+package vm
 
 import (
 	"errors"

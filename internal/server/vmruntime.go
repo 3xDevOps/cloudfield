@@ -37,7 +37,7 @@ func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, min
 	if err != nil {
 		return nil, nil, fmt.Errorf("server: open the VM image store: %w", err)
 	}
-	changed, err := serversetup.AllowGuestHugePages(serversetup.HugePagesDir)
+	changed, err := vm.AllowGuestHugePages(vm.HugePagesDir)
 	for _, c := range changed {
 		slog.Info("session VMs: changed a huge page setting of the host", "setting", c)
 	}

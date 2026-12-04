@@ -14,14 +14,13 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/serversetup"
 )
 
 // TestKVMGuestMemoryUsesHugePages boots an 8 GiB VM under the host policy
-// never and under the one serversetup.AllowGuestHugePages sets: with it the
-// host backs the guest's memory with 2 MiB pages, holds at most an eighth
-// more of it, and the boot costs less CPU. The log has both boots' times and
-// how long each guest took to write 600 MiB of /dev/shm, new and again.
+// never and under the one AllowGuestHugePages sets: with it the host backs
+// the guest's memory with 2 MiB pages, holds at most an eighth more of it,
+// and the boot costs less CPU. The log has both boots' times and how long
+// each guest took to write 600 MiB of /dev/shm, new and again.
 func TestKVMGuestMemoryUsesHugePages(t *testing.T) {
 	e := kvmEngine(t)
 	unitStat := func(key, file, name string) uint64 {
@@ -84,12 +83,12 @@ func TestKVMGuestMemoryUsesHugePages(t *testing.T) {
 	}
 
 	policy := hugePagePolicy(t)
-	t.Cleanup(func() { _, _ = serversetup.AllowGuestHugePages(serversetup.HugePagesDir) })
+	t.Cleanup(func() { _, _ = AllowGuestHugePages(HugePagesDir) })
 	if err := os.WriteFile(policy, []byte("never"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	plain := measure("never")
-	if changed, err := serversetup.AllowGuestHugePages(serversetup.HugePagesDir); err != nil || len(changed) != 1 {
+	if changed, err := AllowGuestHugePages(HugePagesDir); err != nil || len(changed) != 1 {
 		t.Fatalf("AllowGuestHugePages changed %q: %v", changed, err)
 	}
 	fast := measure("advise")
@@ -115,7 +114,7 @@ func TestKVMGuestMemoryUsesHugePages(t *testing.T) {
 // khugepaged, and the administrator's refusal is not the test's to replace.
 func hugePagePolicy(t *testing.T) string {
 	t.Helper()
-	policy := filepath.Join(serversetup.HugePagesDir, "shmem_enabled")
+	policy := filepath.Join(HugePagesDir, "shmem_enabled")
 	if was, err := os.ReadFile(policy); err != nil {
 		t.Fatal(err)
 	} else if strings.Contains(string(was), "[deny]") {
@@ -131,13 +130,13 @@ func median[T cmp.Ordered](v []T) T {
 
 // TestKVMReturnedGuestMemoryStaysWithTheHost frees all but one page in each
 // 2 MiB of 1 GiB a guest filled, then has khugepaged, sped up, walk the
-// guest's memory twice: under the settings serversetup.AllowGuestHugePages
-// leaves the host keeps what the guest returned. The log has what the host
-// holds after two more walks at the kernel's max_ptes_none.
+// guest's memory twice: under the settings AllowGuestHugePages leaves the
+// host keeps what the guest returned. The log has what the host holds after
+// two more walks at the kernel's max_ptes_none.
 func TestKVMReturnedGuestMemoryStaysWithTheHost(t *testing.T) {
 	e := kvmEngine(t)
 	hugePagePolicy(t)
-	khugepaged := filepath.Join(serversetup.HugePagesDir, "khugepaged")
+	khugepaged := filepath.Join(HugePagesDir, "khugepaged")
 	set := func(name, value string) {
 		t.Helper()
 		path := filepath.Join(khugepaged, name)
