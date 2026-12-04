@@ -22,21 +22,25 @@ func TestKVMCheckHomeBinds(t *testing.T) {
 	}
 	cases := []struct {
 		name  string
+		state bool
 		after func(t *testing.T, home, root string)
 		want  string
 	}{
-		{"both mounted", func(*testing.T, string, string) {}, ""},
-		{"login never mounted", func(t *testing.T, home, _ string) {
+		{"both mounted", false, func(*testing.T, string, string) {}, ""},
+		{"login never mounted", false, func(t *testing.T, home, _ string) {
 			unmount(t, filepath.Join(home, ".claude/.credentials.json"))
 		}, "is not a mount point"},
-		{"directory above covered", func(t *testing.T, home, _ string) {
+		{"directory above covered", false, func(t *testing.T, home, _ string) {
 			dir := filepath.Join(home, ".claude")
 			mount(t, "tmpfs", dir, "tmpfs", 0)
 			writeFile(t, filepath.Join(dir, ".credentials.json"), "home's own")
 		}, "another mount covers it"},
-		{"login covered at its target", func(t *testing.T, home, root string) {
+		{"login covered at its target", false, func(t *testing.T, home, root string) {
 			mount(t, filepath.Join(root, "0", "other"), filepath.Join(home, ".claude/.credentials.json"), "", unix.MS_BIND)
 		}, "another mount covers it"},
+		{"covered by a later state mount", true, func(t *testing.T, home, _ string) {
+			mount(t, "tmpfs", filepath.Join(home, ".claude"), "tmpfs", 0)
+		}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -54,6 +58,9 @@ func TestKVMCheckHomeBinds(t *testing.T) {
 					t.Fatal(err)
 				}
 				mount(t, filepath.Join(root, m.Source), m.Target, "", unix.MS_BIND)
+			}
+			if c.state {
+				mounts = append(mounts, guest.Mount{Volume: guest.VolumeState, Source: "claude", Target: filepath.Join(home, ".claude")})
 			}
 			c.after(t, home, root)
 			err := checkHomeBinds(root, "/proc/self/mountinfo", mounts)

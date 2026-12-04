@@ -19,11 +19,13 @@ import (
 // covered by a later one, on its target or a directory above it, would show
 // the session what lies beneath instead: for an added login, the home's own
 // sign-in under the added login's name. Which file each share holds is the
-// host's to decide; this proves only that the guest shows it.
+// host's to decide; this proves only that the guest shows it. A later state
+// mount covers a login on purpose, once it seeded its copy
+// (runtime.ValidateMounts), so a mount beneath one is not checked.
 func checkHomeBinds(root, mountinfo string, mounts []guest.Mount) error {
 	var points map[string]bool
-	for _, m := range mounts {
-		if m.Volume != guest.VolumeHome || m.Overlay {
+	for i, m := range mounts {
+		if m.Volume != guest.VolumeHome || m.Overlay || underState(m.Target, mounts[i+1:]) {
 			continue
 		}
 		if points == nil {
@@ -59,6 +61,15 @@ func checkHomeBind(root string, m guest.Mount, points map[string]bool) error {
 		return fmt.Errorf("%s in the guest is device %d inode %d, not file-service share %s (device %d inode %d): another mount covers it", m.Target, have.Dev, have.Ino, m.Source, want.Dev, want.Ino)
 	}
 	return nil
+}
+
+func underState(target string, later []guest.Mount) bool {
+	for _, m := range later {
+		if m.Volume == guest.VolumeState && (target == m.Target || strings.HasPrefix(target, m.Target+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 // shareStat stats the share's entry beneath the file service's root, as

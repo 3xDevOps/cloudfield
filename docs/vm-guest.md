@@ -492,8 +492,10 @@ after the one before succeeded:
    directory above it, would show the session what lies beneath: for an
    added login, the home's own sign-in under the added login's name. `Boot`
    then fails with `FailedPrecondition`, naming the target, and nothing of
-   the session runs. Which file each share holds is the host's to decide;
-   the check proves only that the guest shows it when the session starts.
+   the session runs. A `home` mount at or beneath a later `state` mount is
+   not checked: the state mount covers a login on purpose, once it seeded its
+   copy. Which file each share holds is the host's to decide; the check
+   proves only that the guest shows it when the session starts.
    It runs once per boot: a woken VM keeps its mounts, and root in the
    session can unmount them afterwards.
 2. With `nested_docker`, and when the image has `dockerd` and `docker` on
