@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -23,6 +24,10 @@ const (
 	// evidencePrunePending marks a workspace repository whose removed
 	// evidence refs still await a gc. It is a file so it survives restarts.
 	evidencePrunePending = "aether-evidence-prune"
+	// evidencePruneKeep holds, while the gc runs, a second name of each
+	// loose object file that has more than one link, so the prune keeps
+	// those files as the startup compaction does (#1811).
+	evidencePruneKeep    = "aether-evidence-prune-keep"
 	evidencePruneDelay   = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
 
@@ -419,17 +424,99 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 		return err
 	}
 	defer release()
+	keep := filepath.Join(repo, evidencePruneKeep)
+	if err = holdLinkedLoose(repo, keep); err != nil {
+		return errors.Join(err, restoreLinkedLoose(repo, keep))
+	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	// gc's repack, pack-objects and prune children outlive a killed gc and
 	// would keep rewriting the repository after the locks are released.
-	if runErr := runInProcessGroup(cmd); runErr != nil {
-		return fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+	runErr := runInProcessGroup(cmd)
+	if runErr != nil {
+		runErr = fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+	}
+	if err = errors.Join(runErr, restoreLinkedLoose(repo, keep)); err != nil {
+		return err
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: clear pending evidence prune: %w", removeErr)
+	}
+	return nil
+}
+
+// holdLinkedLoose links each of repo's loose object files that has more
+// than one link into keep, named by its object id. A name a stopped prune
+// left in keep stays.
+func holdLinkedLoose(repo, keep string) error {
+	if err := os.MkdirAll(keep, 0o700); err != nil {
+		return fmt.Errorf("gitengine: keep linked loose objects: %w", err)
+	}
+	objects := filepath.Join(repo, "objects")
+	dirs, err := os.ReadDir(objects)
+	if err != nil {
+		return fmt.Errorf("gitengine: keep linked loose objects: %w", err)
+	}
+	for _, dir := range dirs {
+		name := dir.Name()
+		if !dir.IsDir() || len(name) != 2 {
+			continue
+		}
+		files, readErr := os.ReadDir(filepath.Join(objects, name))
+		if readErr != nil {
+			return fmt.Errorf("gitengine: keep linked loose objects: %w", readErr)
+		}
+		for _, file := range files {
+			id := name + file.Name()
+			if !validObjectID(id) {
+				continue
+			}
+			info, infoErr := file.Info()
+			if errors.Is(infoErr, fs.ErrNotExist) {
+				continue
+			}
+			if infoErr != nil {
+				return fmt.Errorf("gitengine: keep linked loose objects: %w", infoErr)
+			}
+			if linkCount(info) <= 1 {
+				continue
+			}
+			linkErr := os.Link(filepath.Join(objects, name, file.Name()), filepath.Join(keep, id))
+			if linkErr != nil && !errors.Is(linkErr, fs.ErrExist) {
+				return fmt.Errorf("gitengine: keep linked loose objects: %w", linkErr)
+			}
+		}
+	}
+	return nil
+}
+
+// restoreLinkedLoose gives every file in keep back its name in repo's
+// objects where that name is gone, then removes keep.
+func restoreLinkedLoose(repo, keep string) error {
+	held, err := os.ReadDir(keep)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+	}
+	for _, file := range held {
+		id := file.Name()
+		if !validObjectID(id) {
+			continue
+		}
+		dir := filepath.Join(repo, "objects", id[:2])
+		if err = os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+		}
+		if err = os.Link(filepath.Join(keep, id), filepath.Join(dir, id[2:])); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+		}
+	}
+	if err = os.RemoveAll(keep); err != nil {
+		return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
 	}
 	return nil
 }
