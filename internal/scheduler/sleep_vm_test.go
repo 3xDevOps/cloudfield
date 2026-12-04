@@ -71,6 +71,16 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 
 func (r *saveRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
 
+func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	use := map[runtime.ID]uint64{}
+	for id := range r.containers {
+		use[id] = 1 << 20
+	}
+	return use, nil
+}
+
 func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -169,17 +179,17 @@ func newSaveEnv(t *testing.T, resumable bool, mutate ...func(*Config)) (*testEnv
 			m(cfg)
 		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	return e, rt, sr
 }
 
-// onGuestCPU answers the sleep's CPU probe with percent.
-func (e *testEnv) onGuestCPU(percent string) {
+// idleGuestCPU answers the sleep's CPU probe with an idle guest.
+func (e *testEnv) idleGuestCPU() {
 	e.rt.mu.Lock()
 	defer e.rt.mu.Unlock()
 	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, guestCPUScript) {
-			return 0, percent + "\n", nil
+			return 0, "0\n", nil
 		}
 		return 0, "", nil
 	}
@@ -899,6 +909,9 @@ func TestARelaunchedStandardVMReopensItsConversationInsteadOfRunningItsTask(t *t
 	}
 }
 
+// A failed Relaunch of a closed VM rolls back and can be retried. Its
+// agent starts again from the disks, so a request the closed agent had open
+// is gone, even from the sidecar the rollback saves.
 func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	t.Parallel()
 	e, _, sr := newSaveEnv(t, false)
@@ -907,6 +920,9 @@ func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
 		t.Fatal(err)
 	}
+	e.sched.mu.Lock()
+	e.sched.runs[run.ID].pendingInputs = []domain.RunInputRequest{{ID: "permission-1", SessionID: "session-1", Kind: "permission"}}
+	e.sched.mu.Unlock()
 	e.rt.mu.Lock()
 	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
 		return nil, errors.New("attach refused")
@@ -917,6 +933,12 @@ func TestARelaunchOfAClosedVMThatFailsCanBeRetried(t *testing.T) {
 	}
 	if state := e.sched.Sleep(run.ID); state.AsleepSince == nil || sr.isSaved(e.cid(t, run.ID)) || containerState(e.container(t, run.ID)) != "stopped" {
 		t.Fatalf("the failed Relaunch left the closed VM %s, %+v; want it stopped on its disks again", containerState(e.container(t, run.ID)), state)
+	}
+	e.sched.mu.Lock()
+	kept := e.sched.runs[run.ID].pendingInputs
+	e.sched.mu.Unlock()
+	if sc, err := e.sched.readSidecar(run.ID); err != nil || len(sc.PendingInputs) != 0 || len(kept) != 0 {
+		t.Fatalf("after the failed Relaunch: requests %v in memory, sidecar %+v (%v); want none", kept, sc.PendingInputs, err)
 	}
 	e.rt.mu.Lock()
 	e.rt.attachHook = nil

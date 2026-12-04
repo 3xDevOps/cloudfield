@@ -125,9 +125,20 @@ type Engine struct {
 	// snapshotLocks serialize every writer of a run's persistent snapshot
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
+	// captureIDs keeps, under mu, the blob ids of files of at least
+	// hashChunk each run's last snapshot preflight read, by path, with the
+	// stat they were read at.
+	captureIDs map[domain.RunID]map[string]treeEntry
 	// repoMaintenanceMu prevents internal repository writers from racing
 	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
+	// repoLocks holds one lock per workspace repository. A clone of the
+	// repository, which links or copies each object file it lists, holds it
+	// shared; the evidence gc, which deletes object files, holds it alone.
+	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
+	// mu, and nothing holding it waits for those: the gc only tries it under
+	// the engine locks (pruneEvidence). mu guards the map.
+	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.
 	alternatesMu sync.Mutex
@@ -138,8 +149,9 @@ type Engine struct {
 	vmReceiveMu       sync.Mutex
 	vmReceiveReserved int64
 	// evidencePrunes holds each workspace's debounced object prune. mu
-	// guards it and may be taken under fileWriteMu and repoMaintenanceMu,
-	// never the reverse. Close cancels pruneCtx and waits for prunesRunning.
+	// guards it and may be taken under repoLocks, fileWriteMu and
+	// repoMaintenanceMu, never the reverse. Close cancels pruneCtx and
+	// waits for prunesRunning.
 	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
 	evidencePruneDelay time.Duration
 	pruneCtx           context.Context
@@ -190,6 +202,8 @@ func New(cfg Config) (*Engine, error) {
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
+		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
 		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
 		evidencePruneDelay: evidencePruneDelay,
 		pruneCtx:           pruneCtx,
@@ -428,6 +442,17 @@ func (e *Engine) existingRepoPath(ws domain.WorkspaceID) (string, error) {
 	return path, nil
 }
 
+func (e *Engine) repoLock(ws domain.WorkspaceID) *sync.RWMutex {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lock := e.repoLocks[ws]
+	if lock == nil {
+		lock = &sync.RWMutex{}
+		e.repoLocks[ws] = lock
+	}
+	return lock
+}
+
 // checkoutPath validates run and returns the checkout path without checking
 // existence.
 func (e *Engine) checkoutPath(run domain.RunID) (string, error) {
@@ -509,14 +534,22 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 
 // gitEnv is the sanitized environment for every git invocation: PATH for
 // tool discovery, no user or system config, no inherited GIT_* variables;
-// Config.GitConfig is the only configuration it adds.
+// the configuration it adds is Config.GitConfig, then settings, then the
+// two that turn off automatic maintenance.
 //
 // GIT_TERMINAL_PROMPT stops git itself from asking; the askpass pair stops
 // ssh-keygen from asking. A member home is agent-writable, so the signing
 // key CommitAll is handed can be a passphrase-protected one, and without
 // these the server blocks on /dev/tty forever whenever it was started from
 // a terminal.
-func (e *Engine) gitEnv() []string {
+//
+// A fetch or push runs git maintenance, which takes objects/maintenance.lock
+// and repacks. git 2.56 runs it detached, so it outlives the fetch, and a
+// concurrent clone --local of that repository fails to link a file it
+// removes. git 2.43's receive-pack runs gc --auto itself unless
+// receive.autoGC is false. These come last so Config.GitConfig and the
+// caller's settings cannot turn them back on.
+func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.TempDir(),
@@ -526,7 +559,7 @@ func (e *Engine) gitEnv() []string {
 		"SSH_ASKPASS=/bin/false",
 		"SSH_ASKPASS_REQUIRE=force",
 		"LC_ALL=C",
-	}, ConfigEnv(e.cfg.GitConfig)...)
+	}, ConfigEnv(slices.Concat(e.cfg.GitConfig, settings, []string{"maintenance.auto=false", "receive.autoGC=false"}))...)
 }
 
 // ConfigEnv gives git the settings, each "key=value", through its

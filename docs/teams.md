@@ -528,9 +528,14 @@ server's [session limits](environments.md#resource-limits-and-launch-admission) 
 When a session is handed off or finishes, Cloudfield saves an **evidence packet**: the
 objective, base and final git revisions, changed files and a transcript copy. It
 records what Cloudfield observed and does not prove a command succeeded or that
-anyone reviewed the result. Packets expire after 30 days, and a session whose
-checkout exceeds 64 MiB gets no finish packet. If saving fails, Cloudfield keeps
-the checkout and transcript instead of deleting them.
+anyone reviewed the result. Packets expire after 30 days. A packet may add at
+most 64 MiB of file content the workspace repository does not already hold;
+content already there, such as the base branch or anything pushed to the
+workspace, counts nothing; in a VM session every file counts. A session over
+that limit gets no packet, and the
+refusal names the bytes, the limit and the largest new files (see
+[failure handling](failure-handling.md#what-stays-after-a-session-ends)). If saving
+fails, Cloudfield keeps the checkout and transcript instead of deleting them.
 
 ```sh
 cloudfield close <session> --outcome merged|abandoned   # close a finished session after reviewing it
@@ -727,11 +732,13 @@ lists exactly what is shared.
 
 An owner can keep several Claude Code logins
 ([agents.md](agents.md#several-logins)). A share reaches every one of them the
-owner left on for shares and automatic, until the owner turns one off. A
-login billed per use is added off for shares, so a share reaches it only once
-its owner turns it on; one added by a server without the
-`logins-per-use-unshared` feature keeps the setting it has, on unless its
-owner turned it off:
+owner left on for shares and automatic, until the owner turns one off. The
+owner chooses Use for shares as they add a login, on until they first turn
+it off, and Cloudfield keeps their last choice for their next add
+([agents.md](agents.md#add-a-login)). A login billed per use is added off
+for shares whatever they chose, so a share reaches it only once its owner
+turns it on; one added by a server without the `logins-per-use-unshared`
+feature keeps the setting it has, on unless its owner turned it off:
 
 ```sh
 cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it

@@ -526,8 +526,10 @@ What changes:
   started on them), if another session's went back after this one started,
   if the stop had to kill the VM, or if the start or a server restart came
   before the write finished. Nor did they if writing them could leave
-  the data filesystem with less free than its reserve (`--min-free-disk`)
-  plus 4 GiB, the level below which the server starts deleting stopped
+  the data filesystem, after every write the server has under way, with less
+  free than its growth line plus 4 GiB
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)),
+  the level below which the server starts deleting stopped
   sessions' state: the member's newest caches stay as they were, and the
   server log gives the sizes. Nor did they while the server was writing
   another session's, of any member: nothing waits for that write, so
@@ -677,7 +679,8 @@ What changes:
   until it next starts from its disk; every such cold start also takes the
   current browser image, so a VM running across an upgrade keeps its older
   browser until then.
-- An idle session's VM is saved to disk with every process
+- An idle session's VM is paused in memory, then saved to disk, with every
+  process
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)), and closing a
   session stops its VM, which keeps its disks except the cache disk
   ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). Closing a
@@ -853,6 +856,16 @@ the same names, and the setup script gets them too. HTTPS passes through
 `CONNECT` untouched; plain HTTP, such as apt, is forwarded. A tool that ignores
 the proxy variables cannot connect, and the session's browser companion, which
 shares its network without a proxy, reaches only the session's own servers.
+
+Every server on one Docker daemon shares `aether-egress`, so only one proxy can
+hold its gateway's port 3128. A server binds it when it launches a session
+with egress control, and at startup only when a container on `aether-egress`
+is one of its own sessions; a server with none, such as a test server, leaves
+the port to the server whose sessions need it. Two servers that both have
+sessions with egress control cannot share one daemon: the second one's
+launch fails with `prepare the egress proxy: egress: listen on <gateway>:3128:
+bind: address already in use`, and while one server holds the port, the
+other's sessions get `502` `cloudfield: look up session <session-id>: ...`.
 
 The proxy resolves each name itself and never connects to a loopback, private,
 link-local, tailnet (`100.64.0.0/10`) or cloud metadata address, or to the

@@ -307,6 +307,12 @@ func newEnvWith(t *testing.T, budget int64, egress *fakeEgress, regionals ...str
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newEnvKeyed(t, key, budget, egress, regionals...)
+}
+
+// newEnvKeyed is newEnvWith with key as the edge key.
+func newEnvKeyed(t *testing.T, key ed25519.PrivateKey, budget int64, egress *fakeEgress, regionals ...string) *env {
+	t.Helper()
 	mux := http.NewServeMux()
 	ts := httptest.NewUnstartedServer(mux)
 	port := ts.Listener.Addr().(*net.TCPAddr).Port
@@ -325,6 +331,7 @@ func newEnvWith(t *testing.T, budget int64, egress *fakeEgress, regionals ...str
 		edgeKey: key,
 	}
 	e.origin = "http://localhost:" + strconv.Itoa(port)
+	var err error
 	e.r, err = New(t.Context(), Config{
 		Origin:         e.origin,
 		EdgeKey:        key,

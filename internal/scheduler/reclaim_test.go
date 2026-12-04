@@ -47,6 +47,7 @@ func TestReclaimDiskIgnoresAFloorLargerThanTheDisk(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
 	run := closeRetained(t, e, "unreachable floor")
 	e.sched.cfg.MinFreeBytes = 200 << 30
+	useLedger(e.sched, 0)
 	var free atomic.Uint64
 	free.Store(50 << 30)
 	setFreeBytes(e, &free)
@@ -60,7 +61,11 @@ func TestReclaimDiskIgnoresAFloorLargerThanTheDisk(t *testing.T) {
 // then the checkout disks kept for the next launch, then closed sessions'
 // sandboxes.
 func TestReclaimDiskRunsByWatermarks(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	dropped := 0
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.RunContainerTTL = time.Hour
+		cfg.Runtime = &keptDiskRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), dropped: func() { dropped++ }}
+	})
 	scratch := filepath.Join(e.sched.scratchRoot(), "run-orphan")
 	old := time.Now().Add(-2 * scratchOrphanAge)
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
@@ -69,8 +74,6 @@ func TestReclaimDiskRunsByWatermarks(t *testing.T) {
 	if err := os.Chtimes(scratch, old, old); err != nil {
 		t.Fatal(err)
 	}
-	dropped := 0
-	e.sched.cfg.Runtime = &keptDiskRuntime{fakeRuntime: e.rt, dropped: func() { dropped++ }}
 	run := closeRetained(t, e, "closed session")
 	var free atomic.Uint64
 	free.Store(16 << 30)
@@ -123,9 +126,11 @@ func (r *keptDiskRuntime) DropKeptCheckoutDisks() error {
 }
 
 func TestReclaimDiskDropsKeptCheckoutDisksBeforeAClosedSession(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
 	var free atomic.Uint64
-	e.sched.cfg.Runtime = &keptDiskRuntime{fakeRuntime: e.rt, dropped: func() { free.Store(80 << 30) }}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.RunContainerTTL = time.Hour
+		cfg.Runtime = &keptDiskRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), dropped: func() { free.Store(80 << 30) }}
+	})
 	run := closeRetained(t, e, "closed session")
 	free.Store(1 << 30)
 	setFreeBytes(e, &free)
@@ -165,8 +170,7 @@ func TestReclaimDiskSkipsRunNoLongerRetained(t *testing.T) {
 }
 
 func TestReclaimDiskRemovesLegacyCachesOnlyUnderPressureWhileRunIsOpen(t *testing.T) {
-	e := newTestEnv(t, nil)
-	e.sched.cfg.Runtime = &cacheImageRuntime{fakeRuntime: e.rt}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)} })
 	e.launchFake(t, "open session")
 	home, err := e.sched.cfg.Homes.Path(e.member.ID)
 	if err != nil {

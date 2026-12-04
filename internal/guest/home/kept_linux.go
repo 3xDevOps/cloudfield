@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"hash/maphash"
 	"path"
 	"strconv"
@@ -31,6 +32,7 @@ const maxKept = 65536
 var mutating = map[string]bool{
 	"Setattr": true, "Mknod": true, "Symlink": true, "Link": true, "Remove": true,
 	"Rename": true, "Open": true, "Write": true, "Release": true, "Fsync": true,
+	"Lock": true, "LockRelease": true,
 }
 
 // sameTwice reports whether a second run of a mutating call leaves what one
@@ -38,11 +40,13 @@ var mutating = map[string]bool{
 //
 //	runs again                      fails with EIO
 //	Lookup, Getattr, Readlink,
-//	Readdir, Read, Statfs (always)
+//	Readdir, Read, Statfs,
+//	Getlk (always)
 //	Write                           Write on an O_APPEND handle
 //	Open                            Open with O_EXCL or O_APPEND
 //	Setattr of the size or times    Setattr of the mode
-//	Fsync, Release                  Mknod, Symlink, Link, Remove, Rename
+//	Fsync, Release                  Mknod, Symlink, Link, Remove, Rename,
+//	                                Lock, LockRelease
 func sameTwice(req any) bool {
 	switch r := req.(type) {
 	case *guestpb.HomeWriteRequest:
@@ -67,6 +71,13 @@ func sameTwice(req any) bool {
 // save, and runs again only when sameTwice. A repeat whose result it did
 // not keep, past maxKept, or that differs from the call kept under its
 // number, fails rather than run twice.
+//
+// One run of the service serves lock calls to one boot of the guest, the
+// boot of the first stamped lock call; it refuses every other lock call,
+// stamped by another boot or not stamped, with ENOLCK before anything else
+// sees it. From that call on, the results of that boot's mutating calls are
+// kept in a table of their own, which a call of another boot never clears;
+// every other boot's results are kept as before.
 type kept struct {
 	seed maphash.Seed
 	// service names this run of the service to the guest.
@@ -74,18 +85,32 @@ type kept struct {
 	// conns numbers the connections in the order the service starts serving them.
 	conns atomic.Uint64
 
-	mu    sync.Mutex
-	boot  string
+	mu sync.Mutex
+	// boot is the boot of the last stamped call, whose results table keeps
+	// unless it is the lock boot.
+	boot string
+	table
+	// lockBoot is the boot whose lock calls run, once claimed, and
+	// lockTable keeps its calls.
+	lockBoot  [8]byte
+	claimed   bool
+	lockTable table
+}
+
+// table holds one boot's kept results.
+type table struct {
 	below uint64
-	// conn is the newest connection a call of boot came on. The guest
+	// conn is the newest connection a call of the boot came on. The guest
 	// dials anew only after its connection failed, so a call read from an
 	// older one is stale: its operation was repeated or has ended.
 	conn    uint64
 	results map[uint64]*result
-	// unkeptLow and unkeptHigh span the operations of this boot that ran
+	// unkeptLow and unkeptHigh span the operations of the boot that ran
 	// without their results kept, both 0 for none.
 	unkeptLow, unkeptHigh uint64
 }
+
+var lockCalls = map[string]bool{"Lock": true, "Getlk": true, "LockRelease": true}
 
 type result struct {
 	sum   uint64
@@ -114,7 +139,10 @@ func (k *kept) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context 
 func (k *kept) HandleRPC(context.Context, stats.RPCStats) {}
 
 func newKept() *kept {
-	return &kept{seed: maphash.MakeSeed(), service: rand.Text(), results: map[uint64]*result{}}
+	return &kept{
+		seed: maphash.MakeSeed(), service: rand.Text(),
+		table: table{results: map[uint64]*result{}}, lockTable: table{results: map[uint64]*result{}},
+	}
 }
 
 func operationOf(ctx context.Context) (operation, bool) {
@@ -154,6 +182,12 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 	_ = grpc.SetHeader(ctx, metadata.Pairs(ServiceKey, k.service))
 	method := path.Base(info.FullMethod)
 	op, ok := operationOf(ctx)
+	if lockCalls[method] && (!ok || !k.claim(op.boot)) {
+		if method == "Getlk" {
+			return &guestpb.HomeLockReply{Errno: int32(unix.ENOLCK)}, nil
+		}
+		return &guestpb.HomeErrnoReply{Errno: int32(unix.ENOLCK)}, nil
+	}
 	if !ok {
 		return handler(ctx, req)
 	}
@@ -183,57 +217,88 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 	return reply, err
 }
 
+// claim reports whether boot's lock calls run, making boot the lock boot
+// when none is yet. The lock boot takes the table along if it owns it.
+func (k *kept) claim(boot string) bool {
+	b := bootKey(boot)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.claimed {
+		k.lockBoot, k.claimed = b, true
+		if k.boot == boot {
+			k.lockTable, k.table, k.boot = k.table, table{results: map[uint64]*result{}}, ""
+		}
+	}
+	return k.lockBoot == b
+}
+
+func bootKey(boot string) [8]byte {
+	var b [8]byte
+	_, _ = hex.Decode(b[:], []byte(boot))
+	return b
+}
+
 // admit returns the result to answer op from and whether op runs to fill
 // it; no result and no run refuses op.
 func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.follow(op)
+	t := k.follow(op)
 	// The guest never repeats an operation below done-below, so the stamp
 	// of such a repeat proves nothing.
-	again := same || op.heard == k.service && op.n >= k.below
-	r, held := k.results[op.n]
+	again := same || op.heard == k.service && op.n >= t.below
+	r, held := t.results[op.n]
 	switch {
 	// A first attempt can arrive after its repeat, when the connection that
 	// carried it was read late.
 	case held && r.sum == sum:
 		return r, false
-	case op.conn < k.conn:
+	case op.conn < t.conn:
 		return nil, false
-	case op.attempt > 1 && (held || !again || k.unkeptHigh != 0 && op.n >= k.unkeptLow && op.n <= k.unkeptHigh):
+	case op.attempt > 1 && (held || !again || t.unkeptHigh != 0 && op.n >= t.unkeptLow && op.n <= t.unkeptHigh):
 		return nil, false
 	}
 	// A first attempt replaces a result kept under its number: a VM
 	// restored twice from one snapshot numbers its operations again.
 	r = &result{sum: sum, done: make(chan struct{})}
 	switch {
-	case held || len(k.results) < maxKept:
-		k.results[op.n] = r
-	case k.unkeptHigh == 0:
-		k.unkeptLow, k.unkeptHigh = op.n, op.n
+	case held || len(t.results) < maxKept:
+		t.results[op.n] = r
+	case t.unkeptHigh == 0:
+		t.unkeptLow, t.unkeptHigh = op.n, op.n
 	default:
-		k.unkeptLow, k.unkeptHigh = min(k.unkeptLow, op.n), max(k.unkeptHigh, op.n)
+		t.unkeptLow, t.unkeptHigh = min(t.unkeptLow, op.n), max(t.unkeptHigh, op.n)
 	}
 	return r, true
 }
 
-// follow drops what op's boot and done-below say is never asked for again.
-// k.mu is held.
-func (k *kept) follow(op operation) {
+// follow drops what op's boot and done-below say is never asked for again,
+// and returns the table that keeps op. k.mu is held.
+func (k *kept) follow(op operation) *table {
 	if op.boot != k.boot {
-		k.boot, k.below, k.conn, k.unkeptLow, k.unkeptHigh = op.boot, 0, 0, 0, 0
+		k.boot = op.boot
+		k.table = table{results: k.results}
 		clear(k.results)
 	}
-	k.conn = max(k.conn, op.conn)
-	if op.below > k.below {
-		k.below = op.below
-		for n := range k.results {
-			if n < k.below {
-				delete(k.results, n)
+	t := &k.table
+	if k.claimed && bootKey(op.boot) == k.lockBoot {
+		t = &k.lockTable
+	}
+	t.follow(op)
+	return t
+}
+
+func (t *table) follow(op operation) {
+	t.conn = max(t.conn, op.conn)
+	if op.below > t.below {
+		t.below = op.below
+		for n := range t.results {
+			if n < t.below {
+				delete(t.results, n)
 			}
 		}
-		if k.below > k.unkeptHigh {
-			k.unkeptLow, k.unkeptHigh = 0, 0
+		if t.below > t.unkeptHigh {
+			t.unkeptLow, t.unkeptHigh = 0, 0
 		}
 	}
 }

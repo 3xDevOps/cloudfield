@@ -236,8 +236,8 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	// Read in the hold that installs reg: a carried connection that ends
 	// later reads reg in endCarried, and so tells the server on reg.
 	var carried []*relayConn
-	for _, c := range r.conns {
-		if c.serverID == id && c.carrier != "" {
+	for c := range r.byServer[id] {
+		if c.carrier != "" {
 			carried = append(carried, c)
 		}
 	}
@@ -323,8 +323,8 @@ func (r *Relay) unregister(reg *registration, cause error) {
 	}
 	delete(r.servers, reg.id)
 	carries := false
-	for _, c := range r.conns {
-		carries = carries || c.serverID == reg.id && c.carrier != ""
+	for c := range r.byServer[reg.id] {
+		carries = carries || c.carrier != ""
 	}
 	if carries {
 		var t *time.Timer
@@ -336,8 +336,8 @@ func (r *Relay) unregister(reg *registration, cause error) {
 				return
 			}
 			delete(r.carriedDrops, reg.id)
-			for _, c := range r.conns {
-				if c.serverID == reg.id && c.carrier != "" {
+			for c := range r.byServer[reg.id] {
+				if c.carrier != "" {
 					c.cancel(errNotCarried)
 				}
 			}
@@ -785,8 +785,8 @@ var errUnchecked = errors.New("the edge could not check this connection's access
 func (r *Relay) revoke(serverID string) {
 	r.mu.Lock()
 	var conns []*relayConn
-	for _, c := range r.conns {
-		if c.serverID == serverID && c.kind == edgeproto.KindSSH {
+	for c := range r.byServer[serverID] {
+		if c.kind == edgeproto.KindSSH {
 			conns = append(conns, c)
 		}
 	}

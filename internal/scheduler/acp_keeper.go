@@ -53,6 +53,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 		// A container started for a Standard run lacks both.
 		Env: append([]string{coordtransport.EnhancedEnv + "=1", "NO_BROWSER=1"}, protect...),
 	})
+	runtime.Part(ctx, "keeper_exec")
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
 	}
@@ -66,6 +67,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 		return nil, err
 	}
 	stderr, copied, err := keeperReady(ctx, exec, record.Token)
+	runtime.Part(ctx, "keeper_ready")
 	if err != nil {
 		err = fmt.Errorf("start %s under its keeper: %w", name, err)
 		if stopErr := d.stopExec(exec); stopErr != nil {
@@ -134,6 +136,7 @@ func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed ru
 		return nil, nil, nil, err
 	}
 	keeper, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
+	runtime.Part(ctx, "bridge")
 	if err != nil {
 		err = fmt.Errorf("attach to %s's keeper: %w", name, err)
 		if stopErr := d.stopExec(exec); stopErr != nil {
@@ -213,7 +216,10 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 	att := bridge.Attachment()
 	stderr := &tailBuffer{max: acpStderrTail}
 	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
-	client, err := acpkeeper.Attach(ctx, bridgeConn{att}, acpkeeper.Hello{Gen: next.Gen, Token: next.Token})
+	client, err := acpkeeper.Attach(ctx, bridgeConn{att}, acpkeeper.Hello{
+		Gen: next.Gen, Token: next.Token,
+		Timing: func(line string) { slog.Info("scheduler: agent timing", "run", entry.runID, "line", line) },
+	})
 	if err != nil {
 		d.stopBridge(entry.runID, bridge)
 		return nil, nil, adapterError(err, stderr)
@@ -230,10 +236,12 @@ func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed run
 		return nil, nil, nil, errors.New("the run records no ACP keeper exec")
 	}
 	exec, err := managed.RecoverExec(ctx, *identity)
+	runtime.Part(ctx, "keeper_recover")
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("recover the keeper exec: %w", err)
 	}
 	client, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
+	runtime.Part(ctx, "bridge")
 	if err != nil {
 		return nil, nil, nil, err
 	}

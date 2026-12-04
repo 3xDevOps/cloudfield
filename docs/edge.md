@@ -447,8 +447,11 @@ falls back to the edge. The direct path admits approved devices only, so under
 
 `cloudfield link` points the repository's `aether` remote at
 `<server id>.edge.aether.invalid` and sets `core.sshCommand` to `cloudfield
-edge-ssh`, so `git push aether` goes through the edge. If the repository already
-sets a different `core.sshCommand`, it prints the line to add instead.
+edge-ssh`, so `git push aether` goes through the edge. It names the binary by
+the same path as `cloudfield ssh-config` ([terminal.md](terminal.md)). A
+value an earlier `aether` or `cloudfield` binary wrote is replaced. If the
+repository already sets a different `core.sshCommand`, it prints the line to
+add instead.
 
 A pending device, or one registered under `account` when the server now
 requires approval, fails with:
@@ -1138,6 +1141,19 @@ cosign verify-attestation --new-bundle-format \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/3xDevOps/(aether|cloudfield)/\.github/workflows/promote-edge\.yml@refs/heads/main$' \
   ghcr.io/3xdevops/aether-edge@sha256:<digest>
+```
+
+Each architecture's image of a release also carries an SPDX SBOM of what it
+contains, attested by `release-build.yml`. Releases built before
+`release-build.yml` attested it have none. Take a `linux/amd64` or
+`linux/arm64` digest from `docker buildx imagetools inspect
+ghcr.io/3xdevops/aether-edge:<release-tag>`; this verifies the SBOM and
+prints it:
+
+```sh
+gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest> \
+  --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
+  --format json --jq '.[0].verificationResult.statement.predicate'
 ```
 
 ### Configuration

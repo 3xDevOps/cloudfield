@@ -9,6 +9,7 @@ import type {
   AgentRemoveResult,
   AgentInfo,
   AgentLogin,
+  AgentLoginListResult,
   LinearIssue,
   LinearStatus,
   LinearTeam,
@@ -99,6 +100,10 @@ import type {
   WatchCreateParams,
   WatchGetResult,
   WatchListParams,
+  MemberExportResult,
+  MemberImportParams,
+  MemberImportResult,
+  PortableSection,
   PreferenceAddParams,
   PreferenceDeleteResult,
   PreferenceExpect,
@@ -1074,11 +1079,19 @@ export const api = {
       ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
     }).then((r) => r.agents),
   agentLoginList: (agent: string) =>
-    call<{ agent: string; logins: AgentLogin[] }>('agent.login.list', { agent }).then((r) => r.logins),
-  /** Reserves the sign-in that agentLoginSocket then runs. */
-  agentLoginAdd: (agent: string, name: string) => call<{ login_id: string }>('agent.login.add', { agent, name }),
+    call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
+  /** The logins with the running sign-in and the remembered share choice. */
+  agentLoginState: (agent: string) => call<AgentLoginListResult>('agent.login.list', { agent }),
+  /**
+   * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
+   * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
+   */
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string } = {}) =>
+    call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
+  /** Ends the sign-in and waits until what it made is removed. */
+  agentLoginCancel: (agent: string, loginID: string) => call<unknown>('agent.login.cancel', { agent, login_id: loginID }),
   agentLoginRename: (agent: string, loginID: string, name: string) => call<unknown>('agent.login.rename', { agent, login_id: loginID, name }),
   agentLoginRemove: (agent: string, loginID: string) => call<unknown>('agent.login.remove', { agent, login_id: loginID }),
   /** Names every login once, `default` included, first to last. */
@@ -1125,6 +1138,8 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
+  memberExport: (params: { only: PortableSection[]; dry_run?: boolean }) => call<MemberExportResult>('member.export', params),
+  memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   watchList: (params: WatchListParams = {}) => call<{ watches: Watch[] }>('watch.list', params).then((r) => r.watches),
   watchGet: (watchID: string) => call<WatchGetResult>('watch.get', { watch_id: watchID }),
   watchUpdate: (params: WatchUpdateParams) => call<WatchResult>('watch.update', params),

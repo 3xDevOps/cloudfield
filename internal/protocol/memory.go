@@ -110,10 +110,12 @@ type MemoryAddParams struct {
 
 // MemoryAddResult is the stored note, or the live note with the same text
 // when Duplicate is set, and up to MemoryMaxSimilar other live notes like it.
+// Warnings name what failed after the note was stored.
 type MemoryAddResult struct {
 	Item      MemoryItem   `json:"item"`
 	Duplicate bool         `json:"duplicate,omitempty"`
 	Similar   []MemoryItem `json:"similar,omitempty"`
+	Warnings  []string     `json:"warnings,omitempty"`
 }
 
 // MemorySearchParams matches Words against titles, bodies and files, best

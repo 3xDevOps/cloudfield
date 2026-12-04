@@ -67,10 +67,10 @@ func waitSleepSaved(t *testing.T, sub events.Subscription, run domain.RunID) {
 // it, and the memory guard saves it once the disk has room. Either way a
 // run.sleep event says so once recovery settled it.
 func TestRecoverySavesAVMAnOlderServerLeftPausedOnlyWhenItFitsOnDisk(t *testing.T) {
-	// A 100 GiB disk has room for 1 GiB with 80 GiB free and none with 9.5,
+	// A 100 GiB disk has room for 1 GiB with 80 GiB free and none with 5.5,
 	// as in TestTheMemoryGuardSkipsSavesThatFailedOrWouldNotFitOnDisk.
-	const room, full = 80 << 30, 19 << 29
-	const restored, resumed = "had saved this session to disk and restored it", "had left this sleeping session's VM running, not saved to disk"
+	const room, full = 80 << 30, 11 << 29
+	const restored, resumed = "had saved this session to disk and restored it", "had left this sleeping session's VM in memory, not saved to disk"
 	cases := map[string]struct {
 		free       uint64
 		guardSaves bool
@@ -127,7 +127,7 @@ func TestRecoverySavesAVMAnOlderServerLeftPausedOnlyWhenItFitsOnDisk(t *testing.
 
 // Recovery takes up its runs at once. With room on the data disk for the
 // memory of one of two paused VMs only, it saves one and leaves the other
-// paused: a save that has yet to write counts against the room of the next.
+// paused: what a save has booked and yet to write is no room for the next.
 func TestRecoverySavesOnlyThePausedVMsThatFitOnDiskTogether(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnv(t)
@@ -144,21 +144,22 @@ func TestRecoverySavesOnlyThePausedVMsThatFitOnDiskTogether(t *testing.T) {
 		}
 		return n
 	}
-	// 10.5 GiB free of 100 GiB has room for 1 GiB once, and a save takes
-	// its GiB as it ends.
+	// 6.5 GiB free of 100 GiB has room for 1 GiB once above the 5 GiB it
+	// keeps, and a save takes its GiB as it ends.
 	var measured atomic.Int64
 	e.cfg.filesystemCapacity = func(string) (disk.Usage, error) {
 		measured.Add(1)
-		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 21<<29 - savedVMs()<<30}, nil
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: 13<<29 - savedVMs()<<30}, nil
 	}
-	// The first save is held until the disk was measured for both VMs.
+	// The first save is held until the disk was measured for both VMs: it
+	// measures twice itself, to ask and to book.
 	started, release := make(chan struct{}, len(cids)), make(chan struct{})
 	mr.saveMu.Lock()
 	mr.saving, mr.release = started, release
 	mr.saveMu.Unlock()
 	go func() {
 		defer close(release)
-		for len(started) == 0 || measured.Load() < int64(len(cids)) {
+		for len(started) == 0 || measured.Load() <= int64(len(cids)) {
 			select {
 			case <-t.Context().Done():
 				return

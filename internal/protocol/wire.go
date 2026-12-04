@@ -90,12 +90,14 @@ type Run struct {
 	// to know", never "not paused", or clients cannot seed pause state.
 	Paused bool `json:"paused"`
 	// AsleepSince is when idleness stopped the live session's container, or
-	// saved its VM, set while it sleeps; AsleepSaved while the saved VM
-	// keeps every process, Waking while a wake starts it, WakeError is the
+	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
+	// every process, AsleepInMemory while it keeps them in memory, not yet
+	// saved to disk, Waking while a wake starts it, WakeError is the
 	// last wake's failure and WakeErrorSince when the wakes that failed
 	// without a break began.
 	AsleepSince    *string `json:"asleep_since,omitempty"`
 	AsleepSaved    bool    `json:"asleep_saved,omitempty"`
+	AsleepInMemory bool    `json:"asleep_in_memory,omitempty"`
 	Waking         bool    `json:"waking,omitempty"`
 	WakeError      string  `json:"wake_error,omitempty"`
 	WakeErrorSince *string `json:"wake_error_since,omitempty"`
@@ -430,6 +432,11 @@ const FeatureLogins = "logins"
 // FeatureLoginsPerUseUnshared marks a server that adds a login billed per
 // use with Use for shares off. An older server adds every login shared.
 const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
+
+// FeatureLoginsShareChoice marks a server whose agent.login.add takes
+// shared and whose agent.login.list returns share_new. An older server
+// ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
+const FeatureLoginsShareChoice = "logins-share-choice"
 
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown

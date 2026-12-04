@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
 func TestCachePromotionKeepsTheReserveFree(t *testing.T) {
@@ -46,8 +48,13 @@ func TestCachePromotionKeepsTheReserveFree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A reserve no filesystem meets stands in for a full one.
-	s.minFree = math.MaxInt64
+	// A 100 GiB filesystem keeps 5 GiB, and disk reclaim frees up to 9 GiB:
+	// one byte under that has no room for an optional copy.
+	var free atomic.Uint64
+	s.ledger = disk.NewLedger(func() (disk.Usage, error) {
+		return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free.Load()}, nil
+	}, 0, 0)
+	free.Store(9<<30 - 1)
 	for name, cache := range map[string]Disk{"pool1": session, "pool2": empty} {
 		if snapshot, err = s.SnapshotCache(cache); err != nil {
 			t.Fatal(err)
@@ -66,12 +73,27 @@ func TestCachePromotionKeepsTheReserveFree(t *testing.T) {
 		t.Errorf("a skipped promotion left %d entries in the store's work directory", len(left))
 	}
 
-	s.minFree = 1
+	// Room another write has booked, here a save of VM memory, is not room.
+	free.Store(80 << 30)
+	saving, err := s.ledger.Book(disk.Save, 71<<30, "a memory save")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err = s.SnapshotCache(session); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PromoteCache("pool1", snapshot); err == nil || !strings.Contains(err.Error(), "and 76235669504 bytes booked by writes under way; a cache publication needs") {
+		t.Errorf("promoting into room a memory save booked = %v, want it skipped with what is booked", err)
+	}
+	saving()
 	if snapshot, err = s.SnapshotCache(session); err == nil {
 		err = s.PromoteCache("pool1", snapshot)
 	}
 	if err != nil {
 		t.Fatalf("promoting with room: %v", err)
+	}
+	if booked := s.ledger.Booked(); booked != 0 {
+		t.Errorf("a finished promotion left %d bytes booked", booked)
 	}
 	if after, _ := s.readNewest(pool); after.Path == newest.Path {
 		t.Error("a promotion with room did not replace the pool's newest cache")
@@ -83,7 +105,7 @@ func TestCachePromotionKeepsTheReserveFree(t *testing.T) {
 
 	// The earlier session is deleted: no disk links the cache it read
 	// over, which is no longer the pool's newest.
-	s.minFree = math.MaxInt64
+	free.Store(9<<30 - 1)
 	if snapshot, err = s.SnapshotCache(last); err != nil {
 		t.Fatal(err)
 	}

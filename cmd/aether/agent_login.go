@@ -100,7 +100,7 @@ func agentLogin(args []string) error {
 // asked for by the flag added, needs a server that keeps added logins: an
 // older one ignores the login in the terminal request and opens the
 // member's own terminal, where a code typed would sign in the default
-// login.
+// login. --as stops on the server's reason no added login can run there.
 func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, bool, error) {
 	if added != "" {
 		var info protocol.ServerInfoResult
@@ -109,6 +109,15 @@ func loginAgent(c *protocol.Client, name, added string) (protocol.AgentInfo, boo
 		}
 		if err := requireLogins(info, added); err != nil {
 			return protocol.AgentInfo{}, false, err
+		}
+	}
+	if added == "--as" {
+		var list protocol.AgentLoginListResult
+		if err := c.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: name}, &list); err != nil {
+			return protocol.AgentInfo{}, false, err
+		}
+		if list.AddedRefused != "" {
+			return protocol.AgentInfo{}, false, errors.New(list.AddedRefused)
 		}
 	}
 	return lookupAgent(c, name)

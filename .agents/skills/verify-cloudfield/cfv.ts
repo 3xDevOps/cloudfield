@@ -20,6 +20,7 @@ import { seedRepo } from '../../../web/e2e/harness/git'
 import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
 import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
 import { memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
+import { confinedPath, exportImportArgs } from './cliargs'
 
 const skillDir = import.meta.dir
 const helper = path.join(skillDir, 'control-cloudfield')
@@ -29,13 +30,13 @@ const uid = process.getuid?.() ?? 0
 const evidenceRoot = `/tmp/cloudfield-verify-evidence-${uid}`
 const claimsDir = '/tmp/aether-e2e-ports'
 const defaultSocket = 'unix:///var/run/docker.sock'
-// The server's image sweep untags these repositories; the browser one only on a release-tagged build.
-const sweptRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
+// Images of these repositories on the daemon mean another server uses it. The sweep itself untags only the default standard tags its own record lists, and no browser tag.
+const serverRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
 const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
-  'memory', 'terminal', 'env', 'wait', 'logs',
+  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import',
 ])
 // Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
 const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
@@ -310,14 +311,22 @@ function pinDocker(): void {
 async function otherServers(): Promise<string[]> {
   const found: string[] = []
   for (const id of listNames(['ps', '-aq', '--filter', 'label=aether.managed=true'])) {
-    const [name, ...sources] = docker(['inspect', '--format', '{{.Name}}{{range .Mounts}}{{"\\n"}}{{.Source}}{{end}}', id]).split('\n')
+    let inspected: string
+    try {
+      inspected = docker(['inspect', '--format', '{{.Name}}{{range .Mounts}}{{"\\n"}}{{.Source}}{{end}}', id])
+    } catch (err) {
+      // A container whose state the daemon lost is listed by `docker ps` but cannot be inspected or removed.
+      found.push(`container ${id} carries aether.managed=true and cannot be inspected: ${((err as { stderr?: string }).stderr ?? String(err)).trim()}`)
+      continue
+    }
+    const [name, ...sources] = inspected.split('\n')
     if (!sources.some((s) => testRunPrefixes.some((p) => s.startsWith(p)))) {
       found.push(`container ${name.replace(/^\//, '')} carries aether.managed=true and mounts nothing under ${testRunPrefixes.map((p) => p + '*').join(' or ')}`)
     }
   }
-  for (const repo of sweptRepos) {
+  for (const repo of serverRepos) {
     for (const image of listNames(['images', repo, '--format', '{{.Repository}}:{{.Tag}}'])) {
-      found.push(`image ${image} is present; the private server's image sweep would untag it unless a container uses it`)
+      found.push(`image ${image} is present, a sign that another Cloudfield server uses this daemon`)
     }
   }
   if (listNames(['network', 'ls', '--format', '{{.Name}}']).includes('aether-egress')) {
@@ -336,6 +345,24 @@ function evidenceDir(): string {
   if (problem) fail(`${problem}; the evidence root must be yours alone`)
   chmodSync(evidenceRoot, 0o700)
   return evidenceRoot
+}
+
+// The only directory `cloudfield export` writes to and `cloudfield import` reads from, and where a drive's files live.
+function runFiles(run: string): string {
+  const dir = path.join(run, 'files')
+  if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 })
+  const problem = ownedByCaller(dir, 'directory')
+  if (problem) fail(`${problem}; refusing`)
+  if ((lstatSync(dir).mode & 0o077) !== 0) fail(`${dir} is open to other users; refusing`)
+  return dir
+}
+
+function confined<T>(what: () => T): T {
+  try {
+    return what()
+  } catch (err) {
+    fail(`refusing: ${(err as Error).message}`)
+  }
 }
 
 async function launch(): Promise<void> {
@@ -735,7 +762,10 @@ async function drive(runArg: string | undefined, script: string | undefined, res
 
   const pw = createRequire(path.join(repoRoot, 'web', 'package.json'))('@playwright/test')
   const device = viewport === 'desktop' ? pw.devices['Desktop Chrome'] : pw.devices['Pixel 7']
-  const browser = await pw.chromium.launch()
+  const files = runFiles(run)
+  const downloads = path.join(run, 'downloads')
+  if (!existsSync(downloads)) mkdirSync(downloads, { mode: 0o700 })
+  const browser = await pw.chromium.launch({ downloadsPath: downloads })
   const context = await browser.newContext({ ...device, colorScheme: 'dark', recordVideo: { dir: out, size: device.viewport } })
   // The same limits as web/playwright.config.ts.
   context.setDefaultTimeout(30_000)
@@ -757,6 +787,7 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     open: async (query = '') => {
       await page.goto(query ? `${state.gateway.url}&${query}` : state.gateway.url)
     },
+    file: (name: string) => confinedPath(files, name, 'write'),
     rpc: <T>(method: string, params: unknown = {}) => api.rpc<T>(method, params),
     local: <T>(verb: string, params: unknown = {}) => {
       if (!readOnlyLocal.has(verb)) throw new Error(`local('${verb}') is refused: it re-links the gateway, pushes, forwards or reaches an outside service; drives may call ${[...readOnlyLocal].join(', ')}`)
@@ -842,6 +873,10 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
       + 'To allow another, check it takes no host path or outside address, add it to allowedCommands in cfv.ts and to the feature file that drives it')
   }
   if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
+  if (args[1] === 'export' || args[1] === 'import') {
+    const files = runFiles(run)
+    args.splice(1, args.length - 1, ...confined(() => exportImportArgs(args[1] as 'export' | 'import', args.slice(2), files)))
+  }
   const home = path.join(run, 'alice', 'home')
   const env = [
     `HOME=${home}`,
@@ -858,11 +893,30 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   // env changes directory after sudo: root may have made the clone's parents unsearchable to you.
   const argv = asRoot(meta, ['env', '-i', '-C', state.repo, ...env, ...args])
   const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
+  // A file the CLI wrote as root (mode 600) goes back to you, so copy-file, a drive's upload and cleanup can read it.
+  const out = args[1] === 'export' && args.includes('--out') ? args[args.indexOf('--out') + 1] : undefined
+  if (out && meta.sudo && existsSync(out) && lstatSync(out).isFile() && lstatSync(out).uid !== uid) {
+    const owned = spawnSync('sudo', ['-n', 'chown', '-h', `${meta.owner.uid}:${meta.owner.gid}`, out], { encoding: 'utf8' })
+    if (owned.status !== 0) console.error(`control-cloudfield: chown ${out} back to you failed: ${owned.stderr.trim()}`)
+  }
   const output = redact((res.stdout ?? '') + (res.stderr ?? ''), state.gateway.token)
   process.stdout.write(output)
   const entry = `$ ${redact(args.join(' '), state.gateway.token)}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
   writeFileSync(path.join(meta.evidence, 'cli-transcript.txt'), entry, { flag: 'a', mode: 0o600 })
   process.exit(res.status ?? 1)
+}
+
+// Copies one file from a run's files/ to another run's, both launched by you, never replacing one.
+function copyFile(fromArg: string | undefined, name: string | undefined, toArg: string | undefined): void {
+  if (!name || !toArg) fail('usage: control-cloudfield copy-file <from-run> <file-name> <to-run>')
+  const from = ownRun(fromArg)
+  const to = ownRun(toArg)
+  if (from.run === to.run) fail('copy-file copies between two runs; name another run')
+  const src = confined(() => confinedPath(runFiles(from.run), name, 'read'))
+  const dst = path.join(runFiles(to.run), path.basename(src))
+  confined(() => copyFileSync(src, dst, constants.COPYFILE_EXCL))
+  chmodSync(dst, 0o600)
+  console.log(`copied ${src} to ${dst}`)
 }
 
 // launch's own abort passes pinned: it already chose the socket, and a context switched since must not stop its cleanup.
@@ -957,6 +1011,19 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
       console.error(`evidence: could not copy ${file} to ${meta.evidence}: ${String(err)}`)
     }
   }
+  // Export files hold test data only; they are part of the proof.
+  const files = path.join(run, 'files')
+  if (existsSync(files) && !ownedByCaller(files, 'directory')) {
+    const kept = path.join(meta.evidence, 'files')
+    for (const entry of readdirSync(files).filter((e) => lstatSync(path.join(files, e)).isFile())) {
+      try {
+        mkdirSync(kept, { recursive: true, mode: 0o700 })
+        copyFileSync(path.join(files, entry), path.join(kept, entry))
+      } catch (err) {
+        left.push(`files/${entry} was not copied to ${kept}: ${(err as Error).message}`)
+      }
+    }
+  }
   if (left.length > 0) {
     console.error(`control-cloudfield: cleanup is not finished; kept ${run} so it can run again. Left:\n${left.map((l) => `  - ${l}\n`).join('')}Fix the cause and run \`${helper} cleanup ${run}\` again.`)
     process.exit(1)
@@ -990,7 +1057,8 @@ switch (command) {
   case 'doctor': await doctor(args[0]); break
   case 'drive': await drive(args[0], args[1], args.slice(2)); break
   case 'cli': await cli(args[0], args.slice(1)); break
+  case 'copy-file': copyFile(args[0], args[1], args[2]); break
   case 'cleanup': await cleanup(args[0]); break
   default:
-    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | cleanup <run>')
+    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | cleanup <run>')
 }

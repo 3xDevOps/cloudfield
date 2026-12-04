@@ -340,16 +340,16 @@ func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, kind 
 
 // runItems settles a session's own notifications: one is worth telling
 // while the session still stands in the need it announced, and a result
-// while nobody has opened it. A paused session's waits for it to resume.
+// while nobody has opened it. A held session's waits for the hold to end.
 type runItems struct{ s *Service }
 
 func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, error) {
-	if r.s.runs.Paused(item.RunID) {
-		return "", ErrNotYet
-	}
-	run, n, err := r.s.read(ctx, item.RunID)
+	run, n, held, err := r.s.read(ctx, item.RunID)
 	if err != nil {
 		return "", err
+	}
+	if held {
+		return "", ErrNotYet
 	}
 	if n == nil || n.key != item.Key {
 		return "Resolved before the digest was sent", nil

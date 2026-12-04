@@ -64,7 +64,20 @@ type dockerEra struct {
 	unowned []string
 }
 
-func newDockerEra(t *testing.T, e *testEnv) dockerEra {
+func newDockerEraEnv(t *testing.T, mutate func(*Config)) (*testEnv, *replacedRuntime) {
+	t.Helper()
+	rt := &replacedRuntime{}
+	e := newTestEnv(t, func(cfg *Config) {
+		rt.cacheImageRuntime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
+		cfg.Runtime = rt
+		if mutate != nil {
+			mutate(cfg)
+		}
+	})
+	return e, rt
+}
+
+func newDockerEra(t *testing.T, e *testEnv, rt *replacedRuntime) dockerEra {
 	t.Helper()
 	other := &domain.Member{DisplayName: "Bo", PublicKey: testPublicKey(t), Color: "#3cb44b", Role: domain.RoleCollaborator}
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
@@ -85,11 +98,10 @@ func newDockerEra(t *testing.T, e *testEnv) dockerEra {
 	e.rt.mu.Unlock()
 	e.rt.holdImage(era.heldTag, true)
 	e.rt.holdImage(era.heldUntagged, true)
-	era.rt = &replacedRuntime{
-		cacheImageRuntime: &cacheImageRuntime{fakeRuntime: e.rt},
-		kept:              map[string]string{key: era.heldTag, otherKey: era.heldUntagged},
-	}
-	e.sched.cfg.Runtime = era.rt
+	rt.mu.Lock()
+	rt.kept = map[string]string{key: era.heldTag, otherKey: era.heldUntagged}
+	rt.mu.Unlock()
+	era.rt = rt
 	return era
 }
 
@@ -103,8 +115,8 @@ func (era dockerEra) requireKept(t *testing.T, when string, images ...string) {
 }
 
 func TestSweepRemovesUntaggedSavedImagesNoContainerUses(t *testing.T) {
-	e := newTestEnv(t, nil)
-	era := newDockerEra(t, e)
+	e, rt := newDockerEraEnv(t, nil)
+	era := newDockerEra(t, e, rt)
 	e.sched.sweepCaches(t.Context(), false)
 	if era.rt.hasImage(era.orphan) {
 		t.Fatal("one cleanup pass kept an untagged saved image no container uses")
@@ -113,8 +125,8 @@ func TestSweepRemovesUntaggedSavedImagesNoContainerUses(t *testing.T) {
 }
 
 func TestSweepLeavesImagesAReplacedContainerHolds(t *testing.T) {
-	e := newTestEnv(t, nil)
-	era := newDockerEra(t, e)
+	e, rt := newDockerEraEnv(t, nil)
+	era := newDockerEra(t, e, rt)
 	handler := &recordingSlogHandler{}
 	previous := slog.Default()
 	slog.SetDefault(slog.New(handler))
@@ -138,8 +150,8 @@ func TestSweepLeavesImagesAReplacedContainerHolds(t *testing.T) {
 }
 
 func TestReclaimDiskRemovesReplacedTerminalsLastOneAtATime(t *testing.T) {
-	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
-	era := newDockerEra(t, e)
+	e, rt := newDockerEraEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
+	era := newDockerEra(t, e, rt)
 	run := closeRetained(t, e, "closed session")
 	var free atomic.Uint64
 	// enough frees the disk once reclaim has brought it about.
@@ -203,8 +215,8 @@ func TestReclaimDiskRemovesReplacedTerminalsLastOneAtATime(t *testing.T) {
 // A reset or a removal ends a member's environment container, and so the
 // one the server kept in Docker for a switch back, running or not.
 func TestResetAndMemberRemovalRemoveTheReplacedTerminal(t *testing.T) {
-	e := newTestEnv(t, nil)
-	era := newDockerEra(t, e)
+	e, rt := newDockerEraEnv(t, nil)
+	era := newDockerEra(t, e, rt)
 	era.rt.setRunning(true)
 	if err := e.sched.ResetEnvironment(t.Context(), e.member.ID); err != nil {
 		t.Fatal(err)

@@ -180,8 +180,9 @@ type Config struct {
 	// checkout is kept before the GC reclaims it (negative disables GC).
 	// RunContainerTTL retains exact containers after TUI Close, or an agent-finished
 	// TUI run (negative disables retention). RunSleepAfter stops an idle
-	// Enhanced session's container after that long, and VMSleepAfter saves
-	// an idle session VM (zero never does).
+	// Enhanced session's container after that long, and VMSleepAfter puts
+	// an idle session VM to sleep (zero never does), paused in memory for
+	// VMUnloadAfter before it is saved to disk (zero saves it at once).
 	// MinFreeDiskBytes overrides the automatic data/runtime filesystem
 	// reserve. Negative disables disk admission, not host memory checks.
 	StallThreshold   time.Duration
@@ -192,6 +193,7 @@ type Config struct {
 	RunContainerTTL  time.Duration
 	RunSleepAfter    time.Duration
 	VMSleepAfter     time.Duration
+	VMUnloadAfter    time.Duration
 	MinFreeDiskBytes int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
@@ -337,6 +339,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 
+	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, cfg.SessionRuntime)
+	if err != nil {
+		return nil, err
+	}
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
@@ -359,7 +365,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			checkouts := func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
 				return s.git.VMCheckoutDisk(ctx, path, target, uid, gid)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ids, s.docker, checkouts)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, checkouts)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -461,7 +467,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	var egressProxy scheduler.EgressProxy
 	if s.docker != nil {
-		s.egress = []*egress.Proxy{egress.New(s.docker, s.db.WithSpares(), s.bus)}
+		s.egress = []*egress.Proxy{egress.NewShared(s.docker, s.db.WithSpares(), s.bus)}
 		// Docker's proxy keeps serving the sessions started on Docker before
 		// session-runtime was vm.
 		if vms, ok := s.rt.(*vm.Runtime); ok {
@@ -509,7 +515,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunContainerTTL:      cfg.RunContainerTTL,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
+		VMUnloadAfter:        cfg.VMUnloadAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
+		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
 		RunMemoryBytes:       cfg.RunMemoryBytes,
 		RunPidsLimit:         cfg.RunPidsLimit,
@@ -609,6 +617,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:        s.bus,
 		Events:     s.log,
 		Runs:       s.sched,
+		Ledger:     ledger,
 		Runtime:    s.rt,
 		Git:        s.git,
 		PTY:        s.pty,
