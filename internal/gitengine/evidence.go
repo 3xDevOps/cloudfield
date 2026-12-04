@@ -366,10 +366,36 @@ func (e *Engine) runEvidencePrune(ws domain.WorkspaceID, p *evidencePrune) {
 // It holds RemoveEvidence's locks, so clearing the pending marker cannot
 // drop a removal made while the gc ran.
 func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error {
-	e.fileWriteMu.Lock()
+	// The prune never waits for the workspace's clones while it holds an
+	// engine-wide lock, nor for an engine-wide lock while it holds back the
+	// workspace's launches. It waits for each kind holding nothing, only
+	// tries the other, and goes round again until one try succeeds: a
+	// stream of launches leaves the engine locks to try, and a busy engine
+	// lock leaves the moments the workspace has no clone running.
+	lock := e.repoLock(ws)
+	for {
+		lock.Lock()
+		if e.fileWriteMu.TryLock() {
+			if e.repoMaintenanceMu.TryLock() {
+				break
+			}
+			e.fileWriteMu.Unlock()
+		}
+		lock.Unlock()
+		e.fileWriteMu.Lock()
+		e.repoMaintenanceMu.Lock()
+		if lock.TryLock() {
+			break
+		}
+		e.repoMaintenanceMu.Unlock()
+		e.fileWriteMu.Unlock()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+	}
 	defer e.fileWriteMu.Unlock()
-	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
+	defer lock.Unlock()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -543,10 +569,10 @@ func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) err
 
 func (e *Engine) commitEvidence(ctx context.Context, repo, tree, base string, run domain.RunID, packetID string) (string, error) {
 	env := append(e.gitEnv(),
-		"GIT_AUTHOR_NAME=Cloudfield",
-		"GIT_AUTHOR_EMAIL=aether@localhost",
-		"GIT_COMMITTER_NAME=Cloudfield",
-		"GIT_COMMITTER_EMAIL=aether@localhost",
+		"GIT_AUTHOR_NAME="+committerName,
+		"GIT_AUTHOR_EMAIL="+committerEmail,
+		"GIT_COMMITTER_NAME="+committerName,
+		"GIT_COMMITTER_EMAIL="+committerEmail,
 	)
 	commit, err := e.gitIn(ctx, repo, env, "commit-tree", tree, "-p", base,
 		"-m", fmt.Sprintf("aether evidence %s for session %s", packetID, run))

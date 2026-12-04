@@ -792,7 +792,7 @@ func TestGitServiceAnswersTheServersCheckoutCalls(t *testing.T) {
 			t.Fatalf("commit's parent is %s, want %s", parent, head)
 		}
 		object := runGit(t, p.checkout, "cat-file", "commit", commit)
-		for _, want := range []string{"author Member <member@localhost>", "committer Cloudfield <aether@localhost>", "gpgsig -----BEGIN SSH SIGNATURE", "\n\naether: a task\n"} {
+		for _, want := range []string{"author Member <member@localhost>", "committer Cloudfield <cloudfield@localhost>", "gpgsig -----BEGIN SSH SIGNATURE", "\n\naether: a task\n"} {
 			if !strings.Contains(object+"\n", want) {
 				t.Errorf("commit lacks %q:\n%s", want, object)
 			}

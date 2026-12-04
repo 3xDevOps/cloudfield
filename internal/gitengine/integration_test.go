@@ -227,6 +227,38 @@ func TestTransportImportPushFetch(t *testing.T) {
 	}
 }
 
+func TestAPushThroughReceivePackLeavesItsPacksToTheEngine(t *testing.T) {
+	e := newTestEngine(t, nil)
+	e.cfg.GitConfig = []string{"receive.unpackLimit=1", "gc.autoPackLimit=1", "gc.autoDetach=false"}
+	url := serveTransport(t, e)
+	seedWorkspace(t, e, url, "wspacks")
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitc(t, filepath.Dir(clone), "clone", url("wspacks"), clone)
+	for _, line := range []string{"three\n", "four\n"} {
+		f, err := os.OpenFile(filepath.Join(clone, "file.txt"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString(line)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		gitc(t, clone, "commit", "-am", line)
+		gitc(t, clone, "push", url("wspacks"), "main")
+	}
+	repo, err := e.existingRepoPath("wspacks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(repo, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 3 {
+		t.Fatalf("packs after three pushes = %d, %v; want 3, one per push and none repacked", len(packs), err)
+	}
+}
+
 func TestCheckoutLifecycle(t *testing.T) {
 	e := newTestEngine(t, nil)
 	url := serveTransport(t, e)
@@ -279,7 +311,7 @@ func TestCheckoutLifecycle(t *testing.T) {
 	if author, _ := e.git(ctx, checkout, "log", "-1", "--format=%an <%ae>"); author != owner.String() {
 		t.Errorf("commit author = %q, want %q", author, owner)
 	}
-	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Cloudfield <aether@localhost>" {
+	if committer, _ := e.git(ctx, checkout, "log", "-1", "--format=%cn <%ce>"); committer != "Cloudfield <cloudfield@localhost>" {
 		t.Errorf("commit committer = %q", committer)
 	}
 	if body, _ := e.git(ctx, checkout, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)"); body != "Bob <bob@example.com>" {

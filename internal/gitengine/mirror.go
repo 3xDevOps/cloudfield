@@ -578,12 +578,10 @@ func (e *Engine) fetchMirror(ctx context.Context, repo string, req MirrorRequest
 		// URL-scoped authentication cannot follow a repository URL rewrite to
 		// another host or path. Clear inherited headers and credential helpers.
 		// The encoded secret is never an argv entry or an on-disk Git setting.
-		env = append(env,
-			"GIT_CONFIG_COUNT=3",
-			"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=",
-			"GIT_CONFIG_KEY_1=http."+req.SourceURL+".extraHeader",
-			"GIT_CONFIG_VALUE_1=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+req.GitHubToken)),
-			"GIT_CONFIG_KEY_2=credential.helper", "GIT_CONFIG_VALUE_2=",
+		env = e.gitEnv(
+			"http.extraHeader=",
+			"http."+req.SourceURL+".extraHeader=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+req.GitHubToken)),
+			"credential.helper=",
 		)
 		args = append(args, "-c", "http."+req.SourceURL+".followRedirects=false",
 			"-c", "http."+req.SourceURL+".sslVerify=true",
