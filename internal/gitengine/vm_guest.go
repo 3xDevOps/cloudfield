@@ -123,7 +123,19 @@ func (e *Engine) stageCommitLocked(ctx context.Context, key domain.RunID, checko
 	if err = os.Remove(index + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("gitengine: clear the stale commit index lock of %s: %w", key, err)
 	}
-	if err = e.copyCheckoutIndex(checkout, index); err != nil {
+	// The checkout's disk was built on the host, so its index matches no
+	// file's stat here and git would hash every tracked file at each
+	// staging. The store's copy of that index keeps this refresh until the
+	// checkout's index changes; the staging is right without it.
+	_, _ = e.gitCheckout(ctx, key, checkout, "update-index", "-q", "--refresh")
+	if err = os.Remove(index); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("gitengine: clear the commit index of %s: %w", key, err)
+	}
+	// An index too large for the store's copy is staged as it is.
+	if _, err = e.seedCheckoutIndex(ctx, key, checkout, index); errors.Is(err, ErrSnapshotStorageLimit) {
+		err = e.copyCheckoutIndex(checkout, index)
+	}
+	if err != nil {
 		return "", fmt.Errorf("gitengine: copy the index of %s: %w", key, err)
 	}
 	if _, _, err = e.gitStaged(ctx, checkout, index, 0, "add", "-A"); err != nil {
