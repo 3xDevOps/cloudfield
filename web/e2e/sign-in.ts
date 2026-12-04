@@ -2,7 +2,9 @@
 // stand-in `claude` (.agents/skills/verify-cloudfield/stand-ins/claude),
 // which prints a claude.ai link, waits for a pasted code and writes a
 // made-up login whose kind the code's prefix picks: `sub-`, `console-`,
-// `apikey-` or `none-`. No real account is used.
+// `apikey-` or `none-`. It takes `sub-` only as `claude auth login`, and
+// `console-` and `apikey-` only as `claude auth login --console`, so a
+// spec chooses the dialog's account kind to match. No real account is used.
 
 import { copyFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -39,11 +41,21 @@ export function signInDialog(page: Page): Locator {
   return page.getByRole('dialog')
 }
 
-/** Names a new login and starts its sign-in, waiting for the sign-in page it printed. */
-export async function startAdd(page: Page, name: string) {
+/** The dialog's Sign in with choices: 'Claude subscription' runs claude auth login, 'Anthropic Console' adds --console. */
+export type SignInKind = 'Claude subscription' | 'Anthropic Console'
+
+export async function chooseKind(dialog: Locator, kind: SignInKind) {
+  const radio = dialog.getByRole('radiogroup', { name: 'Sign in with' }).getByRole('radio', { name: kind })
+  await radio.click()
+  await expect(radio).toBeChecked()
+}
+
+/** Names a new login and starts its sign-in as `kind`, waiting for the sign-in page it printed. */
+export async function startAdd(page: Page, name: string, kind: SignInKind = 'Claude subscription') {
   await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
   const dialog = signInDialog(page)
   await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
+  await chooseKind(dialog, kind)
   await dialog.getByRole('button', { name: 'Start sign-in' }).click()
   await expect(dialog.getByRole('heading', { name: `Sign in to ${name}` })).toBeVisible()
   await expectLink(dialog)

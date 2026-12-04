@@ -82,6 +82,8 @@ test("the signed-out band's Sign in again opens the dialog in place, and the ban
   await expect(band).toContainText('Claude Code is signed out', { timeout: 60_000 })
   await band.getByRole('button', { name: 'Sign in to Claude Code again' }).click()
   const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code again' })
+  await expect(dialog.getByRole('radio', { name: 'Claude subscription' })).toBeChecked()
+  await dialog.getByRole('button', { name: 'Start sign-in' }).click()
   await expectLink(dialog)
   expect(new URL(page.url()).searchParams.get('page')).not.toBe('agents')
   const terminal = dialog.locator('.xterm')
