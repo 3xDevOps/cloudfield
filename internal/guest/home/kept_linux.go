@@ -106,17 +106,41 @@ type table struct {
 	conn    uint64
 	results map[uint64]*result
 	// unkeptLow and unkeptHigh span the operations of the boot that ran
-	// without their results kept, both 0 for none.
+	// without their results kept, both 0 for none. claimLow and claimHigh
+	// keep that span as it was when the boot claimed the locks: a Release
+	// in it may have run, so its repeat is refused even as the lock boot's.
 	unkeptLow, unkeptHigh uint64
+	claimLow, claimHigh   uint64
 }
 
 var lockCalls = map[string]bool{"Lock": true, "Getlk": true, "LockRelease": true, "LockRenew": true}
+
+// unkeptRefusal answers a call of the lock boot that changes its locks
+// when the call's result cannot be kept: run unkept, a lost answer would
+// leave the guest unable to learn what it changed (#1840). A Release gets
+// EBUSY, which it never answers otherwise: the guest keeps the handle and
+// sends a new operation after a pause, as after a waiter's EBUSY.
+var unkeptRefusal = map[string]unix.Errno{"Lock": unix.ENOLCK, "LockRelease": unix.ENOLCK, "Release": unix.EBUSY}
 
 type result struct {
 	sum   uint64
 	done  chan struct{}
 	reply any
 	err   error
+	// stale, when the call's handler set it, gives a repeat the answer to
+	// get in place of reply once what reply told the guest no longer holds.
+	stale func() any
+}
+
+type resultKey struct{}
+
+func (r *result) answer() (any, error) {
+	if r.stale != nil {
+		if a := r.stale(); a != nil {
+			return a, nil
+		}
+	}
+	return r.reply, r.err
 }
 
 type operation struct {
@@ -199,7 +223,7 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 	}
 	lock, _ := req.(*guestpb.HomeLockRequest)
 	wait := method == "Lock" && lock.GetWait()
-	r, run := k.admit(op, k.sum(method, req), sameTwice(req))
+	r, run := k.admit(op, k.sum(method, req), sameTwice(req), unkeptRefusal[method])
 	switch {
 	case r == nil && !run:
 		// The guest logs it; a line here per refusal would let the VM fill
@@ -209,18 +233,19 @@ func (k *kept) intercept(ctx context.Context, req any, info *grpc.UnaryServerInf
 		// A repeat does not hold a stream for the rest of the slice.
 		select {
 		case <-r.done:
-			return r.reply, r.err
+			return r.answer()
 		default:
 			return &guestpb.HomeErrnoReply{Errno: int32(unix.EINPROGRESS)}, nil
 		}
 	case !run:
 		select {
 		case <-r.done:
-			return r.reply, r.err
+			return r.answer()
 		case <-ctx.Done():
 			return nil, status.FromContextError(ctx.Err()).Err()
 		}
 	}
+	ctx = context.WithValue(ctx, resultKey{}, r)
 	if wait {
 		ctx = context.WithValue(ctx, supersededKey{}, func() bool {
 			k.mu.Lock()
@@ -244,6 +269,7 @@ func (k *kept) claim(boot string) bool {
 		k.lockBoot, k.claimed = b, true
 		if k.boot == boot {
 			k.lockTable, k.table, k.boot = k.table, table{results: map[uint64]*result{}}, ""
+			k.lockTable.claimLow, k.lockTable.claimHigh = k.lockTable.unkeptLow, k.lockTable.unkeptHigh
 		}
 	}
 	return k.lockBoot == b
@@ -265,11 +291,15 @@ func superseded(ctx context.Context) bool {
 }
 
 // admit returns the result to answer op from and whether op runs to fill
-// it; no result and no run refuses op.
-func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
+// it; no result and no run refuses op. A call of the lock boot with a
+// refusal never runs unkept: past maxKept it is answered the refusal,
+// lock_seq 0, and changes nothing, so its number stays free for a repeat,
+// also inside the span of other calls that ran unkept.
+func (k *kept) admit(op operation, sum uint64, same bool, refusal unix.Errno) (*result, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	t := k.follow(op)
+	lock := refusal != 0 && t == &k.lockTable
 	// The guest never repeats an operation below done-below, so the stamp
 	// of such a repeat proves nothing.
 	again := same || op.heard == k.service && op.n >= t.below
@@ -281,7 +311,7 @@ func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 		return r, false
 	case op.conn < t.conn:
 		return nil, false
-	case op.attempt > 1 && (held || !again || t.unkeptHigh != 0 && op.n >= t.unkeptLow && op.n <= t.unkeptHigh):
+	case op.attempt > 1 && (held || !again || within(op.n, t.claimLow, t.claimHigh) || !lock && within(op.n, t.unkeptLow, t.unkeptHigh)):
 		return nil, false
 	}
 	// A first attempt replaces a result kept under its number: a VM
@@ -290,6 +320,10 @@ func (k *kept) admit(op operation, sum uint64, same bool) (*result, bool) {
 	switch {
 	case held || len(t.results) < maxKept:
 		t.results[op.n] = r
+	case lock:
+		r.reply = &guestpb.HomeErrnoReply{Errno: int32(refusal)}
+		close(r.done)
+		return r, false
 	case t.unkeptHigh == 0:
 		t.unkeptLow, t.unkeptHigh = op.n, op.n
 	default:
@@ -326,7 +360,15 @@ func (t *table) follow(op operation) {
 		if t.below > t.unkeptHigh {
 			t.unkeptLow, t.unkeptHigh = 0, 0
 		}
+		if t.below > t.claimHigh {
+			t.claimLow, t.claimHigh = 0, 0
+		}
 	}
+}
+
+// within reports whether n is in the span low to high, none when high is 0.
+func within(n, low, high uint64) bool {
+	return high != 0 && n >= low && n <= high
 }
 
 // sum tells a repeat from another call under the same number. A write's
