@@ -38,7 +38,8 @@ type Hello struct {
 	Gen   uint64
 	Token string
 	// Timing, when set, gets the adapter's timing lines the keeper sends,
-	// at most timingLines of them whatever the guest sends.
+	// at most timingLines of them, each cut to stderrTail, whatever the
+	// guest sends.
 	Timing func(line string)
 }
 
@@ -268,7 +269,7 @@ func (c *Client) read() {
 		case frameTiming:
 			if c.timing != nil && c.timed < timingLines {
 				c.timed++
-				c.timing(string(f.Data))
+				c.timing(string(f.Data[:min(len(f.Data), stderrTail)]))
 			}
 		}
 	}

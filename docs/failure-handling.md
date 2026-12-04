@@ -1539,7 +1539,7 @@ read is absent, and a session in a Docker container has neither VM figure.
 
 Claude Code's adapter times its own phases of opening a conversation on its
 stderr. The keeper passes those lines on and the server logs them, at most
-64 for each time it connects to the keeper:
+64 for each time it connects to the keeper, each cut to 4 KiB:
 
 ```sh
 sudo journalctl -u aether-server | grep 'scheduler: agent timing'

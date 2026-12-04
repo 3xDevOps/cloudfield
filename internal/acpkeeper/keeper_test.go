@@ -971,3 +971,30 @@ func TestTimingLinesReachTheAttacher(t *testing.T) {
 		t.Fatalf("the attacher got %d timing lines, want %d", n, timingLines)
 	}
 }
+
+// The attacher cuts a long timing line itself: the keeper runs in the
+// guest, which can replace it.
+func TestAttacherCutsALongTimingLine(t *testing.T) {
+	t.Parallel()
+	c, s := net.Pipe()
+	t.Cleanup(func() { _ = s.Close() })
+	go func() {
+		var hello frame
+		if json.NewDecoder(s).Decode(&hello) != nil {
+			return
+		}
+		_ = encodeFrame(s, frame{T: frameWelcome, V: Version, State: &State{}})
+		_ = encodeFrame(s, frame{T: frameTiming, Data: []byte(timingPrefix + strings.Repeat("x", stderrTail))})
+	}()
+	got := make(chan string, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	client, err := Attach(ctx, c, Hello{Gen: 1, Token: token, Timing: func(line string) { got <- line }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if line := next(t, got); len(line) != stderrTail {
+		t.Fatalf("the attacher got a timing line of %d bytes, want it cut to %d", len(line), stderrTail)
+	}
+}
