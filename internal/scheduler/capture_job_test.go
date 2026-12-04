@@ -338,3 +338,19 @@ func TestAFailedCaptureBootIsLogged(t *testing.T) {
 		return handler.hasMessage("scheduler: the boot to commit a stopped VM's work failed")
 	})
 }
+
+// The memory guard leaves alone a closed session's VM while its capture
+// boot runs: stopping it would end the boot.
+func TestTheMemoryGuardLeavesAVMDuringItsCaptureBoot(t *testing.T) {
+	t.Parallel()
+	e, _, run := sleepingVMThatNeverAnswers(t, time.Minute)
+	if err := e.closeAnswered(t, run); err == nil {
+		t.Fatal("close went ahead while the capture boot ran")
+	}
+	e.waitTerminal(t, run)
+	for _, c := range e.sched.memoryCandidates(t.Context()) {
+		if c.e.runID == run {
+			t.Fatalf("the memory guard would save or stop %+v while its capture boot runs", c)
+		}
+	}
+}

@@ -267,8 +267,9 @@ func (c memoryCandidate) rank() int {
 // them: closed ones and those of runs recorded asleep, the longest asleep
 // first, then open ones whose agent is idle, the longest idle first, then
 // the rest, the one holding the most memory first. A run that must stay
-// awake whatever the host is short of, a Background one, one being saved
-// and one whose save failed within memorySaveRetry are left out.
+// awake whatever the host is short of, a Background one, one being saved,
+// one whose capture job runs and one whose save failed within
+// memorySaveRetry are left out.
 func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate) {
 	type open struct {
 		e        *supervised
@@ -283,7 +284,7 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 	for _, e := range s.runs {
 		enhanced := e.acp && e.launchMode == domain.LaunchACP
 		_, saving := s.saver(e.containerID)
-		if !saving || e.sleeping || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry {
+		if !saving || e.sleeping || e.memorySaving > 0 || !enhanced && e.launchMode != domain.LaunchTUI || now.Sub(e.saveFailedAt) < memorySaveRetry || s.captureJobRunningLocked(e.runID) {
 			continue
 		}
 		switch {
