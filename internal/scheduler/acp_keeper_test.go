@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -275,6 +276,68 @@ func TestAKilledAgentThatResumesKeepsItsConversationWhenTheRestoreFails(t *testi
 	}
 	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.HarnessSessionID != conversation {
 		t.Fatalf("the run records conversation %q, %v, want the killed agent's %s", row.HarnessSessionID, err, conversation)
+	}
+}
+
+// The launch's attach to the session is held until the server is attached
+// to the agent's keeper, which a keeper started only after the launch
+// attached never is.
+func TestEnhancedLaunchStartsItsKeeperBesideTheRestOfTheLaunch(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			rt.mu.Lock()
+			attached := len(rt.attached)
+			rt.mu.Unlock()
+			if attached > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				return nil, errors.New("the keeper had not started when the launch attached")
+			}
+		}
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	rt.mu.Lock()
+	keepers, bridges := len(rt.specs), len(rt.bridges)
+	rt.mu.Unlock()
+	if keepers != 1 || bridges != 1 {
+		t.Fatalf("%d keepers and %d bridges started, want the one of each the launch started ahead", keepers, bridges)
+	}
+}
+
+// A launch that fails after its keeper started leaves no keeper start
+// behind for a later open of the run to take.
+func TestEnhancedLaunchThatFailsDropsTheKeeperItStartedAhead(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	e.rt.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
+		return nil, errors.New("fake runtime: attach failed")
+	}
+	if _, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP); err == nil || !strings.Contains(err.Error(), "attach failed") {
+		t.Fatalf("Launch: %v, want the attach's failure", err)
+	}
+	e.sched.acp.mu.Lock()
+	ahead := len(e.sched.acp.ahead)
+	e.sched.acp.mu.Unlock()
+	rt.mu.Lock()
+	attached := slices.Clone(rt.attached)
+	rt.mu.Unlock()
+	if ahead != 0 {
+		t.Fatalf("%d keeper starts are left for an open that will not come", ahead)
+	}
+	for _, b := range attached {
+		select {
+		case <-b.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the failed launch stayed attached to the keeper it started")
+		}
 	}
 }
 

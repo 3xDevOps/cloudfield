@@ -28,7 +28,12 @@ type service struct {
 	bootID    string
 	bootError string
 	// mounts are the configured mounts Boot checks before the session runs.
-	mounts   []guest.Mount
+	mounts []guest.Mount
+	// steps are the helper's own steps as PID 1, nil outside it.
+	steps *bootSteps
+	// swapped waits for the swap file and DAMON_RECLAIM, which the helper
+	// sets up while it already serves, and returns their failure.
+	swapped  func() error
 	powerOff func() error
 	setClock func(time.Time) error
 	reclaim  func()

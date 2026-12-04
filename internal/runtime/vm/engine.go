@@ -812,7 +812,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	}
 	runtime.Step(ctx, "guest_setup")
 	e.setFlag(e.booting, rec.Key, true)
-	err = h.Boot(upCtx, guest.BootSpec{
+	bootSteps, err := h.Boot(upCtx, guest.BootSpec{
 		Main: guest.ProcessSpec{
 			ID: guest.MainID, Argv: argv, Env: rec.Env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
 			NoNewPrivileges: !rec.Sudo,
@@ -831,6 +831,9 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		return stopped(fmt.Errorf("vm runtime: boot VM %s: %w", rec.Key, err))
 	}
 	runtime.Step(ctx, "helper_boot")
+	for _, s := range bootSteps {
+		runtime.Within(ctx, "boot_"+s.Name, s.Took)
+	}
 	return nil
 }
 

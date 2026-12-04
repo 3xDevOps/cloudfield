@@ -11,7 +11,6 @@ import (
 	"path"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -68,6 +67,7 @@ type acpDriver struct {
 	ops     map[domain.RunID]*opLock
 	waiters map[domain.RunID]*waiter
 	opening map[domain.RunID]*opening
+	ahead   map[domain.RunID]*keeperAhead
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
@@ -113,6 +113,7 @@ func newACPDriver(s *Scheduler) *acpDriver {
 		waiters: make(map[domain.RunID]*waiter),
 		behind:  make(map[domain.RunID][]acphost.Queued),
 		opening: make(map[domain.RunID]*opening),
+		ahead:   make(map[domain.RunID]*keeperAhead),
 	}
 }
 
@@ -500,6 +501,8 @@ func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acp
 // the adapter under a new one. One that ctx's end cut short proves nothing
 // about the keeper, which stays recorded for the next open.
 func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) error {
+	ahead := d.takeKeeperAhead(entry.runID)
+	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
 	if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", err)
 	}
@@ -515,36 +518,11 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		d.setRun(entry.runID, &acpRun{err: errors.New("the container is paused")})
 		return nil
 	}
-	run, err := d.s.cfg.Store.GetRun(ctx, entry.runID)
-	if err != nil {
-		return fmt.Errorf("load session: %w", err)
-	}
-	profile, argv, err := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	a, err := d.agentCommand(ctx, entry.runID)
 	if err != nil {
 		return err
 	}
-	adapter := argv[domain.LaunchACP]
-	if len(adapter) == 0 {
-		return fmt.Errorf("agent %q has no ACP command", run.Harness)
-	}
-	if profile.ACPEffortArgs {
-		adapter = append(slices.Clone(adapter), profile.EffortLaunchArgs(run.Effort)...)
-	}
-	var cli, version string
-	if tui := argv[domain.LaunchTUI]; len(tui) > 0 {
-		cli = tui[0]
-	}
-	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
-		var readErr error
-		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
-			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", entry.runID, "error", readErr)
-		}
-	}
-	command := profile.ACPCommand(adapter, cli, version)
-	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
-	if !ok {
-		return fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
-	}
+	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
 	// A restart during a launch's open, or a move after one that failed,
 	// leaves no session to restore: the run's first one is still owed, with
 	// its mode, model, effort and task, whatever a keeper of the unfinished
@@ -566,10 +544,6 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		return err
 	}
 	runtime.Part(ctx, "agent_prep")
-	var protect []string
-	if profile.ShellPrefixEnv != "" {
-		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
-	}
 	var exec, bridge runtime.ManagedExec
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
@@ -601,11 +575,23 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	case keeper != nil:
 		_, _ = stderr.Write([]byte(keeper.State().Stderr))
 	default:
-		if err = d.restoreHome(ctx, entry); err != nil {
-			return err
+		if ahead != nil {
+			<-ahead.done
+			ahead.cancel()
+			runtime.Part(ctx, "keeper_wait")
+			runtime.JoinParts(ctx, ahead.ctx)
+			if ahead.err != nil {
+				return ahead.err
+			}
+			exec, keeper, bridge, err = ahead.exec, ahead.keeper, ahead.bridge, ahead.startErr
+			ahead = nil
+		} else {
+			if err = d.restoreHome(ctx, entry); err != nil {
+				return err
+			}
+			d.stopStaleExec(ctx, entry)
+			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
 		}
-		d.stopStaleExec(ctx, entry)
-		exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
 		if err == nil {
 			break
 		}

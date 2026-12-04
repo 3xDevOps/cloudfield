@@ -707,16 +707,16 @@ func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
 	return guest.Info{BootID: "b1", Protocol: guest.Protocol, BootError: g.bootError}, nil
 }
 
-func (g *fakeHelper) Boot(ctx context.Context, spec guest.BootSpec) error {
+func (g *fakeHelper) Boot(ctx context.Context, spec guest.BootSpec) ([]guest.BootStep, error) {
 	if g.bootHangs {
 		<-ctx.Done()
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.boots = append(g.boots, spec)
 	if g.bootErr != nil {
-		return g.bootErr
+		return nil, g.bootErr
 	}
 	if main := g.procs[guest.MainID]; main == nil || main.exited() {
 		main = newFakeProc(spec.Main, "", 0, g.ignoreTE)
@@ -726,7 +726,7 @@ func (g *fakeHelper) Boot(ctx context.Context, spec guest.BootSpec) error {
 			main.exit(n)
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, error) {

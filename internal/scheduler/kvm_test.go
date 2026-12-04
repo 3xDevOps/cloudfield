@@ -234,8 +234,9 @@ func TestKVMEnhancedStartLogsWhereItsTimeGoes(t *testing.T) {
 		}
 	}
 	logged("scheduler: agent timing", `line="[session/create] `)
-	logged("scheduler: agent start", "host_cpu_some_avg10=", "running_vms=", "vm_cpu_ms=", "vm_cpu_wait_ms=", "agent_ms=", "agent_start_ms=",
-		"agent_prep_ms=", "keeper_exec_ms=", "keeper_ready_ms=", "bridge_ms=", "initialize_ms=", "session_new_ms=", "prompt_ms=", "prompt_accepted=")
+	logged("scheduler: agent start", "host_cpu_some_avg10=", "running_vms=", "vm_cpu_ms=", "vm_cpu_wait_ms=",
+		"helper_boot_ms=", "boot_kernel_ms=", "boot_volumes_ms=", "boot_sockets_ms=", "boot_swap_ms=", "agent_ms=", "agent_start_ms=",
+		"agent_prep_ms=", "keeper_wait_ms=", "keeper_exec_ms=", "keeper_ready_ms=", "bridge_ms=", "initialize_ms=", "session_new_ms=", "prompt_ms=", "prompt_accepted=")
 }
 
 // kvmTurn sends prompt and returns what the agent said in the turn it

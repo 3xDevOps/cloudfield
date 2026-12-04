@@ -43,7 +43,7 @@ func TestKVMLaunchAndWakeLogTheirSteps(t *testing.T) {
 	const key = "run-vmtest-steps"
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
-		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
+		Image: "docker.io/library/ubuntu:24.04", CreationKey: key, Command: []string{"/bin/sh", "-c", "cat /proc/swaps >/swaps-at-start; exec sleep infinity"},
 		CPULimit: 1, MemoryLimitBytes: 512 << 20,
 	}
 	ctx := runtime.WithSteps(t.Context())
@@ -54,7 +54,14 @@ func TestKVMLaunchAndWakeLogTheirSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.LogSteps(ctx, "launch steps")
-	steps("launch steps", []string{"image", "disks", "checkout_disk", "prepare", "helper_disk", "network", "unit", "hypervisor", "guest_boot", "guest_setup", "helper_boot"})
+	steps("launch steps", []string{
+		"image", "disks", "checkout_disk", "prepare", "helper_disk", "network", "unit", "hypervisor", "guest_boot", "guest_setup", "helper_boot",
+		"boot_kernel", "boot_root", "boot_system", "boot_volumes", "boot_programs", "boot_checkouts", "boot_network", "boot_cgroups", "boot_sockets", "boot_swap", "boot_damon",
+	})
+	// The helper makes the swap file after it began to serve.
+	if out, _ := vmRun(t, e, key, "cat /swaps-at-start"); !strings.Contains(out, "/run/aether-guest/data/swap") {
+		t.Errorf("the main process started without the session's swap: /proc/swaps then read %q", out)
+	}
 
 	if err := e.save(t.Context(), key); err != nil {
 		t.Fatal(err)
