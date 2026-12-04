@@ -86,7 +86,7 @@ export interface SessionToolCall {
   /** The agent's own tool name, such as Claude Code's `Bash` or `Agent`. */
   tool_name?: string
   /** Set on a call that launches a subagent. */
-  subagent?: { description?: string; type?: string; stopped?: boolean }
+  subagent?: { description?: string; type?: string; session?: string; stopped?: boolean }
   /** The Claude Code background task the call started; a later snapshot of
    * the call settles it. */
   task?: { id: string; type?: string; status: 'running' | 'completed' | 'failed' | 'stopped'; workflow?: WorkflowProgress }

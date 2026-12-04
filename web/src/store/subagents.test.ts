@@ -82,6 +82,30 @@ describe('indexing subagents', () => {
     expect(run([read(1, 'ghost', 'r1')])).toEqual(['unknown'])
   })
 
+  it('keeps a child session one agent across parent turns', () => {
+    const child = (turn: number, status: string, stopped = false) =>
+      tool(turn, 'subagent:c', 'think', 'Worker', status, { subagent: { description: 'Worker', session: 'c', stopped } })
+    const { index: idx } = index([item('turn_start', 1), child(1, 'in_progress'), read(1, 'subagent:c', 'r1'), child(1, 'completed'), item('turn_end', 1),
+      item('turn_start', 2), child(2, 'in_progress'), read(2, 'subagent:c', 'r2')])
+    expect(Object.keys(idx.agents)).toEqual(['subagent:c'])
+    expect(idx.agents['subagent:c']!.items.map((it) => it.tool_call?.id)).toEqual(['r1', 'r2'])
+    expect(agentState(idx.agents['subagent:c']!)).toBe('running')
+  })
+
+  it('takes a child session\'s own state over its parent turn, and times its interruption', () => {
+    const child = (turn: number, status: string, stopped = false) =>
+      tool(turn, 'subagent:c', 'think', 'Worker', status, { subagent: { description: 'Worker', session: 'c', stopped } })
+    const running = child(1, 'in_progress')
+    const interrupted = child(1, 'in_progress', true)
+    const ended = item('turn_end', 1)
+    const stopped = index([item('turn_start', 1), running, interrupted, ended]).index.agents['subagent:c']!
+    expect(agentState(stopped)).toBe('stopped')
+    expect(stopped.stoppedAt).toBe(interrupted.time)
+    const woken = index([item('turn_start', 1), running, interrupted, ended, item('turn_start', 2), child(2, 'in_progress')]).index.agents['subagent:c']!
+    expect(agentState(woken)).toBe('running')
+    expect(woken.stoppedAt).toBeUndefined()
+  })
+
   it('takes a background task state over the call status and settles when the task ends', () => {
     const workflow = (status: string, task: NonNullable<SessionToolCall['task']>['status']) =>
       launch(1, 'w', status, { tool_name: 'Workflow', subagent: undefined, task: { id: 't1', type: 'local_workflow', status: task },

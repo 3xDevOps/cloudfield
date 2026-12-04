@@ -26,6 +26,8 @@ export interface Subagent {
   settledSeq?: number
   turnEndedAt?: string
   turnEndedSeq?: number
+  /** When the newest snapshot first said the child's own turn was cancelled. */
+  stoppedAt?: string
   items: SessionItem[]
   children: string[]
   latest?: SessionItem
@@ -141,7 +143,8 @@ export function indexItems(index: AgentIndex, items: SessionItem[], older = fals
   for (const item of items) {
     const call = item.tool_call
     const known = call && calls.get(call.id)
-    const reused = known && item.turn > known.turn && !known.open && (!older || fresh.has(call.id))
+    // A child session the agent announced stays one agent across turns.
+    const reused = known && item.turn > known.turn && !known.open && !call.subagent?.session && (!older || fresh.has(call.id))
     if (reused && isLaunch(call) && agents[resolve(aliases, call.id, item.seq)]?.launchSeq !== undefined) {
       aliases = writable(aliases, index.aliases)
       aliases.set(call.id, { key: `${call.id}@${item.seq}`, seq: item.seq })
@@ -182,6 +185,8 @@ export function indexItems(index: AgentIndex, items: SessionItem[], older = fals
         if (call.tool_name === 'Workflow') agent.workflow = true
         if (runsInBackground(call)) agent.background = true
         if (agent.callSeq === undefined || item.seq > agent.callSeq || (item.seq === agent.callSeq && agent.callTruncated)) {
+          if (!call.subagent?.stopped) agent.stoppedAt = undefined
+          else if (!agent.call?.subagent?.stopped) agent.stoppedAt = item.time
           agent.call = call
           agent.callSeq = item.seq
           agent.callTruncated = Boolean(item.truncated)
@@ -320,7 +325,9 @@ export function agentState(agent: Subagent): AgentState {
     if (!agent.workflow && !agent.background) return 'done'
     return (agent.activeSeq ?? -1) > (agent.settledSeq ?? Infinity) ? 'running' : 'launched'
   }
+  // A child session reports its own state: no parent turn end overrides it.
   if (agent.call.subagent?.stopped) return 'stopped'
+  if (agent.call.subagent?.session && status === 'in_progress') return 'running'
   return agent.turnEndedSeq !== undefined && (agent.activeSeq ?? -1) < agent.turnEndedSeq ? 'stopped' : 'running'
 }
 

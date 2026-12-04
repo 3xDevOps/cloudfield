@@ -79,7 +79,7 @@ export function AgentElapsed({ agent, state }: { agent: Subagent; state: AgentSt
   if (!agent.startedAt) return null
   if (state === 'running') return <RunningElapsed startedAt={agent.startedAt} />
   if (state === 'launched' || state === 'unknown') return null
-  const end = agent.settledAt ?? (state === 'stopped' ? agent.turnEndedAt : undefined)
+  const end = agent.settledAt ?? (state === 'stopped' ? (agent.stoppedAt ?? agent.turnEndedAt) : undefined)
   return <>{end ? duration(Date.parse(end) - Date.parse(agent.startedAt)) : null}</>
 }
 
