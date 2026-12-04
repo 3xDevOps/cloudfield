@@ -51,7 +51,8 @@ var configIgnores = withDefaultIgnores(map[string][]string{
 	"claude": {
 		"transcripts/", "sessions/", "session-env/", "cache/", "backups/",
 		"plugins/cache/", "plugins/marketplaces/", "plugins/synced/",
-		"skills/synced/",
+		"skills/synced/", "plugins/.trash/", "plugins/plugin-directory-cache-*.json",
+		"telemetry/",
 	},
 	// Codex's state databases carry a schema version in their names.
 	"codex": {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -214,24 +215,63 @@ func TestRegionalPassFixture(t *testing.T) {
 }
 
 // TestRegionalInfoFixture keeps the field names of the regional relay's
-// info body, which an edge of another build reads.
+// info body, which an edge of another build reads: info.json as a relay
+// before Fingerprints writes it, info-two-keys.json as a relay holding two
+// keys does, with the first in the field older edges read.
 func TestRegionalInfoFixture(t *testing.T) {
-	data, err := os.ReadFile("testdata/v1/regional/info.json")
-	if err != nil {
-		t.Fatal(err)
+	k1, k2 := EdgeKeyFingerprint(edgeKey(1).Public().(ed25519.PublicKey)), EdgeKeyFingerprint(edgeKey(2).Public().(ed25519.PublicKey))
+	for file, want := range map[string]RegionalInfo{
+		"info.json": {Release: "v0.0.0-test", Origin: testRelay, Fingerprint: k1,
+			Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Draining: true, RelayedBytes: 12345},
+		"info-two-keys.json": {Release: "v0.0.0-test", Origin: testRelay, Fingerprint: k1, Fingerprints: []string{k1, k2},
+			Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), RelayedBytes: 12345},
+	} {
+		data, err := os.ReadFile("testdata/v1/regional/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, bytes.TrimSpace(data)) {
+			t.Errorf("RegionalInfo encodes as\n%s\nwant the fixture %s\n%s", got, file, data)
+		}
+		var back RegionalInfo
+		if err := json.Unmarshal(data, &back); err != nil || !reflect.DeepEqual(back, want) {
+			t.Errorf("%s decodes as %+v, %v, want %+v", file, back, err, want)
+		}
 	}
-	key := edgeKey(1).Public().(ed25519.PublicKey)
-	want := RegionalInfo{Release: "v0.0.0-test", Origin: testRelay, Fingerprint: EdgeKeyFingerprint(key),
-		Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Draining: true, RelayedBytes: 12345}
-	got, err := json.Marshal(want)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// TestRegionalInfoCheck accepts a relay that holds this edge's key alone
+// or beside another, in either order, and refuses one that holds neither.
+// A relay before Fingerprints is read by Fingerprint alone.
+func TestRegionalInfoCheck(t *testing.T) {
+	a, b, c := edgeKey(1).Public().(ed25519.PublicKey), edgeKey(2).Public().(ed25519.PublicKey), edgeKey(3).Public().(ed25519.PublicKey)
+	fa, fb := EdgeKeyFingerprint(a), EdgeKeyFingerprint(b)
+	info := func(fps ...string) RegionalInfo {
+		return RegionalInfo{Origin: testRelay, Fingerprint: fps[0], Fingerprints: fps}
 	}
-	if !bytes.Equal(got, bytes.TrimSpace(data)) {
-		t.Errorf("RegionalInfo encodes as\n%s\nwant the fixture\n%s", got, data)
-	}
-	var back RegionalInfo
-	if err := json.Unmarshal(data, &back); err != nil || back != want {
-		t.Errorf("fixture decodes as %+v, %v, want %+v", back, err, want)
+	older := RegionalInfo{Origin: testRelay, Fingerprint: fa}
+	for _, tt := range []struct {
+		name string
+		info RegionalInfo
+		key  ed25519.PublicKey
+		ok   bool
+	}{
+		{"one key", info(fa), a, true},
+		{"the first of two", info(fa, fb), a, true},
+		{"the second of two", info(fa, fb), b, true},
+		{"the second of two, the other order", info(fb, fa), a, true},
+		{"neither of two", info(fa, fb), c, false},
+		{"another key", info(fa), b, false},
+		{"an older relay holding the key", older, a, true},
+		{"an older relay holding another", older, b, false},
+	} {
+		err := tt.info.Check(testRelay, tt.key)
+		if tt.ok != (err == nil) || err != nil && !errors.Is(err, ErrOtherEdgeKey) {
+			t.Errorf("%s: Check = %v, want ok %v", tt.name, err, tt.ok)
+		}
 	}
 }

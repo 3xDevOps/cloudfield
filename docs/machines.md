@@ -60,8 +60,10 @@ port (2222 unless you set `addr`).
      soon as it authenticates: if the first hello fails after that, the
      command says so and carries on, and `host serve` says hello again;
    - installs and restarts `aether-host.service`, which runs
-     `cloudfield-server host serve --data-dir <data-dir>`. With
-     `--no-service` it does neither, and you run `host serve` yourself;
+     `cloudfield-server host serve --data-dir <data-dir>`, with the units
+     that freeze the session VMs when the link is lost
+     ([below](#when-a-host-loses-its-primary)). With `--no-service` it does
+     neither, and you run `host serve` yourself;
    - prints this machine's key fingerprint.
 
    The data directory is `/var/lib/aether` unless you pass `--data-dir`. A
@@ -111,6 +113,58 @@ connected and 3 when not:
 ```sh
 sudo cloudfield-server host status
 ```
+
+## When a host loses its primary
+
+A host's session VMs run only while its primary can see them. Every VM unit
+runs in the systemd slice `aether.slice`, and a host freezes that whole
+slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
+
+- `host serve` starts: the VMs stay frozen until the primary thaws them
+  over the link. This release's primary does not send that thaw yet, so
+  `aether.slice` stays frozen on a joined host; the thaw arrives with the
+  primary's `Group` call, before the first VM launch on a host;
+- no heartbeat was answered for 30 seconds: `host serve` restarts
+  `aether-host-freeze.timer` at every answer, and when it stops (its
+  process died, or the link is down or stalled) the timer runs
+  `aether-host-freeze.service`, which runs
+  `cloudfield-server host freeze-group --data-dir <data-dir>`;
+- the timer cannot be restarted: `host serve` freezes the slice and drops
+  the link until a restart works;
+- the machine is about to sleep: `/usr/lib/systemd/system-sleep/aether-host`
+  runs `host freeze-group --reason sleep`, because the timer does not count
+  time asleep.
+
+`host join` writes the timer, its service and the sleep hook beside
+`aether-host.service`, and `host serve` writes them again when they differ.
+Run any other way than by `aether-host.service` (with `--no-service`, or
+by hand), `host serve` runs no VM and freezes nothing.
+
+A freeze counts when the slice's `cgroup.events` reads `frozen 1`, or its
+`cgroup.freeze` reads `1` and every VM unit's `cgroup.events` reads
+`frozen 1`. When neither shows within 5 seconds, the host drops every
+packet to and from the VMs' network devices (the nft table
+`inet aether_host_fence`), and the timer's freeze keeps trying for 10
+minutes. Until a freeze is confirmed or the primary thaws the VMs,
+`host status` prints `session VMs: freeze not confirmed, since <time>:
+<error>` (the error says whether the fence failed too). Once the link is
+back, the host sends the same text to the primary in the
+`fence_unconfirmed` field of each report; the primary does not show it
+yet.
+
+A freeze that comes while the host creates, boots, stops, pauses, resumes,
+saves, restores or destroys a VM cuts the VMs' network at once and freezes
+when that operation ends, or when the operation's own time limit passes if
+it is still running then;
+before a sleep it freezes at once. Only the primary's thaw over a live
+link lifts the freeze and the fence. Each freeze, fence and thaw is a line
+in `<data-dir>/host/freeze.jsonl`.
+
+A server never freezes its slice: the freeze refuses a server's data
+directory, a machine with `/etc/systemd/system/aether-server.service` and
+one where root runs `cloudfield-server serve` under either of the
+binary's names, and `host freeze-group` and
+`aether-host.service` stop with that error.
 
 ## A host's session VMs
 
