@@ -82,9 +82,9 @@ func hostServe(ctx context.Context, dir string) error {
 		return err
 	}
 	go f.FeedWhileFrozen(ctx)
-	opts, closeCalls, err := hostEngine(ctx, dir, f)
-	if err != nil {
-		return err
+	opts, closeCalls, startErr := hostEngine(ctx, dir, f)
+	if startErr != nil {
+		return startErr
 	}
 	return errors.Join(hostlink.Serve(ctx, dir, 0, opts), closeCalls())
 }
