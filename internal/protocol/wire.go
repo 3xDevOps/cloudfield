@@ -834,13 +834,13 @@ type RunInjectParams struct {
 	ControlGeneration uint64 `json:"control_generation,omitempty"`
 }
 
-// RunCloseParams.Outcome is "merged" or "abandoned". Acknowledged says a
-// person saw run.close_check's warnings and closes anyway: a session whose
-// stopped VM failed to boot to commit its work then closes without it.
+// RunCloseParams.Outcome is "merged" or "abandoned". Acknowledged is the
+// boot_error of run.close_check's warning a person was shown: while the
+// session still holds that error, it closes without the work in its VM.
 type RunCloseParams struct {
 	RunID        string `json:"run_id"`
 	Outcome      string `json:"outcome"`
-	Acknowledged bool   `json:"acknowledged,omitempty"`
+	Acknowledged string `json:"acknowledged,omitempty"`
 }
 
 type RunHandoffParams struct {

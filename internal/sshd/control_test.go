@@ -224,7 +224,7 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "merged"}, &cr); err != nil {
 		t.Fatalf("run.close: %v", err)
 	}
-	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "abandoned", Acknowledged: true}, &cr); err != nil {
+	if err := c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: string(e.run.ID), Outcome: "abandoned", Acknowledged: "boot failed"}, &cr); err != nil {
 		t.Fatalf("acknowledged run.close: %v", err)
 	}
 	if err := c.Call(protocol.MethodRunDelete, protocol.RunIDParams{RunID: string(e.run.ID)}, nil); err != nil {
@@ -244,7 +244,7 @@ func TestControlRunLifecycleMethods(t *testing.T) {
 		"pause:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"resume:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"close:" + string(e.run.ID) + ":" + string(e.member.ID) + ":merged",
-		"close-anyway:" + string(e.run.ID) + ":" + string(e.member.ID) + ":abandoned",
+		"close-anyway:" + string(e.run.ID) + ":" + string(e.member.ID) + ":abandoned:boot failed",
 		"delete:" + string(e.run.ID) + ":" + string(e.member.ID),
 		"relaunch:" + string(e.run.ID) + ":" + string(e.member.ID),
 	}

@@ -95,7 +95,9 @@ func TestCloseSessionSaysWhatWasNotCaptured(t *testing.T) {
 // Only a close made over the warning that names the boot's error
 // acknowledges it: not other warnings, and not a check that failed.
 func TestCloseSessionAcknowledgesOnlyTheShownBootError(t *testing.T) {
-	boot := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"}
+	stored := domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"
+	boot := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + stored, BootError: stored}
+	pending := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup of its container and checkout is still pending"}
 	pr := protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, Detail: "Pull request acme/api#7 was open, not merged"}
 	failed := &protocol.Error{Code: protocol.CodeInternal, Message: "store: database is locked"}
 	for _, tc := range []struct {
@@ -107,6 +109,8 @@ func TestCloseSessionAcknowledgesOnlyTheShownBootError(t *testing.T) {
 	}{
 		{name: "boot error, force", warning: &boot, force: true, acknowledged: true},
 		{name: "boot error, yes", warning: &boot, acknowledged: true},
+		{name: "pending cleanup, force", warning: &pending, force: true},
+		{name: "pending cleanup, yes", warning: &pending},
 		{name: "other warning, force", warning: &pr, force: true},
 		{name: "other warning, yes", warning: &pr},
 		{name: "failed check, force", checkErr: failed, force: true},
@@ -123,7 +127,7 @@ func TestCloseSessionAcknowledgesOnlyTheShownBootError(t *testing.T) {
 			if err := closeSession(c, "run-1", "abandoned", tc.force, true, strings.NewReader("y\n"), &out, &errOut); err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(string(closeReply.params()), `"acknowledged":true`); got != tc.acknowledged {
+			if got := strings.Contains(string(closeReply.params()), `"acknowledged":"`+stored+`"`); got != tc.acknowledged || !tc.acknowledged && strings.Contains(string(closeReply.params()), "acknowledged") {
 				t.Errorf("run.close params = %s, want acknowledged %v", closeReply.params(), tc.acknowledged)
 			}
 		})

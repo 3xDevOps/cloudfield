@@ -171,10 +171,9 @@ func (f *captureBootFailure) firstLine() string {
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
 // has no periodic boot to wait for: each try at it is a member's, and
-// boots, as does the one try of a close a person acknowledged. Caller holds
-// s.mu.
+// boots. Caller holds s.mu.
 func (s *Scheduler) captureBootPendingLocked(r *domain.Run, cause error) error {
-	if entry := s.runs[r.ID]; entry != nil && (entry.captureRetry.spent() || entry.captureNow) {
+	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
 		return nil
 	}
 	if retry, ok := s.captureBoots[r.ID]; ok && !retry.due(finishedAt(r), s.cfg.Now()) {
@@ -736,8 +735,9 @@ func logEvidenceFailure(run domain.RunID, err error) {
 }
 
 const (
-	captureKeptNote   = "Kept this session's sandbox: its final state could not be captured in %d tries, and the sandbox may hold the only copy of its work. Cloudfield stopped retrying. Deleting the session tries the capture once more, then removes the sandbox and what it holds whether that try worked or failed. While the host is too short of memory to boot the VM for that try, the delete is refused. Last error: %s"
-	captureWaivedNote = "Stopped capturing this session's final state after %d tries. Its checkout stays on the server and is captured before checkout cleanup removes it, so the sandbox goes without an evidence packet. Last error: %s"
+	captureKeptNote    = "Kept this session's sandbox: its final state could not be captured in %d tries, and the sandbox may hold the only copy of its work. Cloudfield stopped retrying. Deleting the session tries the capture once more, then removes the sandbox and what it holds whether that try worked or failed. While the host is too short of memory to boot the VM for that try, the delete is refused. Last error: %s"
+	captureGivenUpNote = "Kept this session's sandbox: its VM did not boot to commit its work, and the session was closed without it. Cloudfield stopped retrying. Deleting the session tries the capture once more, then removes the sandbox and what it holds whether that try worked or failed. While the host is too short of memory to boot the VM for that try, the delete is refused. Boot error: %s"
+	captureWaivedNote  = "Stopped capturing this session's final state after %d tries. Its checkout stays on the server and is captured before checkout cleanup removes it, so the sandbox goes without an evidence packet. Last error: %s"
 )
 
 // captureFailure is the error of a capture of the final state a session's
@@ -891,29 +891,30 @@ func captureCause(err error, was string) string {
 	return cleanupEvidenceError
 }
 
-// closedUncaptured is the error of a close a person acknowledged whose
-// capture keepUncaptured gave up: the close itself may end.
-type closedUncaptured struct{ error }
-
-func (c *closedUncaptured) Unwrap() error { return c.error }
-
-// keepUncaptured gives up the capture of a close a person acknowledged once
-// the boot of its stopped VM failed again with err, as the tries running out
-// does for a VM in captureRetained: the sandbox stays until the session is
-// deleted and the timeline says why. Any other failure is returned as is.
-func (s *Scheduler) keepUncaptured(ctx context.Context, entry *supervised, err error) error {
-	var boot *captureBootFailure
-	if ctx.Err() != nil || !errors.As(err, &boot) {
+// giveUpCapture gives up the capture of entry's sandbox for a close a person
+// acknowledged after its VM failed to boot to commit its work: the state is
+// the one captureRetained leaves once the tries run out on a VM, so the
+// sandbox stays until the session is deleted, and the timeline says why.
+func (s *Scheduler) giveUpCapture(ctx context.Context, entry *supervised) error {
+	s.mu.Lock()
+	if s.runs[entry.runID] != entry {
+		s.mu.Unlock()
+		return retainedTransitionError()
+	}
+	before := entry.captureRetry
+	entry.captureRetry.attempts = max(before.attempts, captureTries)
+	if err := s.persistRetainedSidecar(entry.sidecar()); err != nil {
+		entry.captureRetry = before
+		s.mu.Unlock()
 		return err
 	}
-	s.mu.Lock()
-	before, tries := entry.captureRetry, s.captureBoots[entry.runID].attempts
-	entry.captureRetry.attempts = max(before.attempts, captureTries)
+	bootErr := strings.TrimPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix)
+	s.publishRetentionLocked(entry.runID)
 	s.mu.Unlock()
 	if !before.spent() {
-		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureKeptNote, tries, captureErrorText(err)))
+		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(captureGivenUpNote, bootErr))
 	}
-	return &closedUncaptured{err}
+	return nil
 }
 
 func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {

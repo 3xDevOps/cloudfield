@@ -788,12 +788,14 @@ func (s *Scheduler) CloseRun(ctx context.Context, run domain.RunID, actor domain
 	return s.closeByMember(ctx, run, humanClose(outcome, actor))
 }
 
-// CloseRunAnyway is CloseRun for a person who saw the close's warnings. A
-// close of a stopped VM whose boot to commit its work failed tries that boot
-// once more at once, and goes ahead without the work if it fails again.
-func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error {
+// CloseRunAnyway is CloseRun for a person shown bootError, the session's
+// cleanup error naming a failed boot of its stopped VM to commit its work.
+// While the session still holds that error, the close gives the capture up
+// without booting again (giveUpCapture) and goes ahead; otherwise it is
+// CloseRun.
+func (s *Scheduler) CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error {
 	spec := humanClose(outcome, actor)
-	spec.anyway = true
+	spec.acknowledged = bootError
 	return s.closeByMember(ctx, run, spec)
 }
 
@@ -945,6 +947,17 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 		status, workspace = fresh.Status, fresh.WorkspaceID
 	}
+	if live && entry.retained && spec.acknowledged != "" && spec.acknowledged == entry.cleanupError &&
+		strings.HasPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix) && (!entry.destroyPending || status == outcome) {
+		s.mu.Unlock()
+		if err := s.giveUpCapture(ctx, entry); err != nil {
+			return err
+		}
+		if status == outcome {
+			return nil
+		}
+		s.mu.Lock()
+	}
 	if live && entry.destroyPending {
 		s.mu.Unlock()
 		if status == outcome {
@@ -996,10 +1009,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 	}
 
 	if retained && status == outcome {
-		if err := s.settleRetainedCompletion(ctx, entry, spec.anyway); err != nil {
-			if errors.As(err, new(*closedUncaptured)) {
-				return nil
-			}
+		if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 			return err
 		}
 		if s.cfg.RunContainerTTL < 0 {
@@ -1146,7 +1156,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 			if spec.note != "" {
 				s.publishTimeline(ctx, workspace, run, "", events.TimelineNote, spec.note)
 			}
-			if err := s.settleRetainedCompletion(ctx, entry, false); err != nil {
+			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				return err
 			}
 			if ttl < 0 {
@@ -1199,11 +1209,8 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 }
 
 // settleRetainedCompletion leaves the pending bit set until evidence and
-// development-resource cleanup are both durable. anyway is a close a person
-// acknowledged: after a failed boot of the stopped VM, it tries the boot at
-// once and, if that fails too, gives the capture up (keepUncaptured).
-// Callers own lifecycleMu.
-func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervised, anyway bool) (resultErr error) {
+// development-resource cleanup are both durable. Callers own lifecycleMu.
+func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervised) (resultErr error) {
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.retained || !entry.status.Terminal() {
 		s.mu.Unlock()
@@ -1213,7 +1220,6 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 	paused := entry.paused
 	exited := entry.exitObserved
 	was := entry.cleanupError
-	anyway = anyway && strings.HasPrefix(was, domain.WorkNotCapturedPrefix)
 	s.mu.Unlock()
 	if !pending {
 		return nil
@@ -1231,19 +1237,9 @@ func (s *Scheduler) settleRetainedCompletion(ctx context.Context, entry *supervi
 		s.setPaused(entry, true)
 	}
 	cause = cleanupEvidenceError
-	s.mu.Lock()
-	entry.captureNow = anyway
-	s.mu.Unlock()
-	captureErr := s.captureRetained(ctx, entry, outcome, identity)
-	s.mu.Lock()
-	entry.captureNow = false
-	s.mu.Unlock()
-	if captureErr != nil && anyway {
-		captureErr = s.keepUncaptured(ctx, entry, captureErr)
-	}
-	if captureErr != nil {
-		cause = captureCause(captureErr, was)
-		return captureErr
+	if err := s.captureRetained(ctx, entry, outcome, identity); err != nil {
+		cause = captureCause(err, was)
+		return err
 	}
 	cause = cleanupRuntimeError
 	if exited {

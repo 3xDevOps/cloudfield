@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -68,12 +67,18 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 			}
 		}
 	}
-	// Only a close over the session's own cleanup warning, which names
-	// the error of a VM that did not boot, acknowledges it.
-	shown := slices.ContainsFunc(warnings, func(w protocol.CloseWarning) bool {
-		return w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == ""
-	})
-	acknowledged := shown && force
+	// Only a close over the warning that named the boot error
+	// acknowledges it, by repeating it.
+	shown := ""
+	for _, w := range warnings {
+		if w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == "" {
+			shown = w.BootError
+		}
+	}
+	acknowledged := ""
+	if force {
+		acknowledged = shown
+	}
 	if ask && interactive && !force {
 		_, _ = fmt.Fprint(errOut, "Close anyway? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {

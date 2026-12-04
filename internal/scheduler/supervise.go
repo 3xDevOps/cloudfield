@@ -378,7 +378,7 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 		}
 		if settle && !due {
 			entry.lifecycleMu.Lock()
-			if err := s.settleRetainedCompletion(ctx, entry, false); err != nil {
+			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				slog.Warn("scheduler: settle retained run", "run", entry.runID, "error", err)
 			}
 			entry.lifecycleMu.Unlock()

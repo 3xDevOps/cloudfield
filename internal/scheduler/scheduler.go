@@ -685,9 +685,6 @@ type supervised struct {
 	// The sidecar keeps both across a restart; a relaunch clears them.
 	captureRetry  cleanupRetry
 	captureWaived bool
-	// captureNow lets the capture boot of a close a person acknowledged
-	// skip the boot's backoff.
-	captureNow bool
 	// relaunching counts the Relaunch calls under way, whose capacity
 	// reservation may run a disk reclaim that must leave this run's
 	// container.

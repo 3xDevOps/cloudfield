@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -77,20 +78,25 @@ func TestACloseOfAVMThatCannotBootShowsTheBootError(t *testing.T) {
 	}
 }
 
-// An acknowledged close boots once more at once; when that fails too, the
-// close goes ahead and leaves the sandbox as a capture given up after its
-// tries does: kept, its disk with it, until the session is deleted.
+func (e *testEnv) acknowledge(t *testing.T, run domain.RunID) error {
+	t.Helper()
+	return e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, e.cleanupError(t, run))
+}
+
+// An acknowledged close boots no more: it leaves the sandbox as a capture
+// given up after its tries does, kept with its disk until the session is
+// deleted, and goes ahead.
 func TestAnAcknowledgedCloseOfAVMThatCannotBootKeepsItsDisk(t *testing.T) {
 	t.Parallel()
 	e, vr, capture, run, advance, _ := closeAVMThatCannotBoot(t)
 	sub := e.subscribe(t)
-	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+	if err := e.acknowledge(t, run); err != nil {
 		t.Fatalf("acknowledged close: %v", err)
 	}
-	if vr.boots.Load() != 2 {
-		t.Fatalf("%d capture boots, want one more try despite the backoff", vr.boots.Load())
+	if vr.boots.Load() != 1 {
+		t.Fatalf("%d capture boots, want the acknowledged close to boot none", vr.boots.Load())
 	}
-	if note := timelineNote(t, sub, run, bootFailure); !strings.HasPrefix(note, "Kept this session's sandbox") || strings.Contains(note, "console.log") {
+	if note := timelineNote(t, sub, run, bootFailure); !strings.HasPrefix(note, "Kept this session's sandbox: its VM did not boot") || strings.Contains(note, "console.log") {
 		t.Fatalf("timeline note %q, want the kept-sandbox note with the boot error's first line", note)
 	}
 	e.sched.mu.Lock()
@@ -115,7 +121,7 @@ func TestAnAcknowledgedCloseOfAVMThatCannotBootKeepsItsDisk(t *testing.T) {
 	if e.rt.byName(string(run)) == nil {
 		t.Fatal("the VM went with its disk after the close")
 	}
-	if capture.packetCount() != 0 || vr.boots.Load() != 2 {
+	if capture.packetCount() != 0 || vr.boots.Load() != 1 {
 		t.Fatalf("%d packets and %d boots after the close", capture.packetCount(), vr.boots.Load())
 	}
 	if err := e.sched.DeleteRun(t.Context(), run, e.member.ID); err != nil {
@@ -126,46 +132,127 @@ func TestAnAcknowledgedCloseOfAVMThatCannotBootKeepsItsDisk(t *testing.T) {
 	}
 }
 
-// A boot that works on the acknowledged try captures the work as usual.
-func TestAnAcknowledgedCloseCapturesWhenTheBootWorks(t *testing.T) {
+// A VM that would boot by now is left to the delete, whose own try captures
+// its work.
+func TestAnAcknowledgedCloseLeavesTheCaptureToTheDelete(t *testing.T) {
 	t.Parallel()
 	e, vr, capture, run, _, _ := closeAVMThatCannotBoot(t)
 	vr.mu.Lock()
 	vr.bootErr = nil
 	vr.mu.Unlock()
-	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+	if err := e.acknowledge(t, run); err != nil {
 		t.Fatalf("acknowledged close: %v", err)
 	}
-	if got := e.git.commitsFor(run); len(got) != 1 || vr.boots.Load() != 2 || capture.packetCount() != 1 {
-		t.Fatalf("commits %q, %d capture boots, %d packets; want the work committed by the second boot and captured", got, vr.boots.Load(), capture.packetCount())
+	if vr.boots.Load() != 1 || capture.packetCount() != 0 {
+		t.Fatalf("%d capture boots, %d packets after the acknowledged close; want none", vr.boots.Load(), capture.packetCount())
 	}
-	got, err := e.db.GetRun(t.Context(), run)
-	if err != nil {
-		t.Fatal(err)
+	if err := e.sched.DeleteRun(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("delete: %v", err)
 	}
-	if strings.Contains(got.Reason, domain.WorkNotCapturedPrefix) {
-		t.Fatalf("reason %q says the captured work was not captured", got.Reason)
+	if got := e.git.commitsFor(run); len(got) != 1 || vr.boots.Load() != 2 {
+		t.Fatalf("commits %q after %d capture boots; want the delete's boot to commit the work", got, vr.boots.Load())
 	}
 }
 
-// Only a failed boot lets an acknowledged close go without the capture: one
-// that waits for host memory is refused as before.
-func TestAnAcknowledgedCloseWaitsForHostMemory(t *testing.T) {
+// A helper that never answers holds a boot for 90 seconds, past the
+// dashboard's 60-second wait for run.close; an acknowledged close does not
+// wait for one.
+func TestAnAcknowledgedCloseDoesNotWaitForABoot(t *testing.T) {
 	t.Parallel()
-	e, vr, _, run, _, short := closeAVMThatCannotBoot(t)
+	e, vr, _, run, _, _ := closeAVMThatCannotBoot(t)
+	vr.mu.Lock()
+	vr.bootHook = func() error {
+		time.Sleep(10 * time.Second)
+		return errors.New(bootFailure)
+	}
+	vr.mu.Unlock()
+	start := time.Now()
+	if err := e.acknowledge(t, run); err != nil {
+		t.Fatalf("acknowledged close: %v", err)
+	}
+	if took := time.Since(start); took > 5*time.Second || vr.boots.Load() != 1 {
+		t.Fatalf("acknowledged close took %v and %d boots; want no boot", took, vr.boots.Load())
+	}
+}
+
+// An acknowledgement of anything but the stored boot error, such as the
+// warning of a cleanup still pending, is a plain close: it waits for host
+// memory to boot the VM, and gives nothing up.
+func TestAnAcknowledgementOfAnotherWarningIsAPlainClose(t *testing.T) {
+	t.Parallel()
+	e, vr, _, run, advance, short := closeAVMThatCannotBoot(t)
+	advance(cleanupRetryMax)
 	short.Store(true)
-	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); !errors.Is(err, ErrCapacityUnknown) {
-		t.Fatalf("acknowledged close while host memory is unknown = %v, want %v", err, ErrCapacityUnknown)
+	pending := "Cleanup of its container and checkout is still pending"
+	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, pending); !errors.Is(err, ErrCapacityUnknown) {
+		t.Fatalf("close acknowledging %q while host memory is unknown = %v, want %v", pending, err, ErrCapacityUnknown)
 	}
-	if vr.boots.Load() != 1 {
-		t.Fatalf("%d capture boots, want none without the memory", vr.boots.Load())
+	e.sched.mu.Lock()
+	spent := e.sched.runs[run].captureRetry.spent()
+	e.sched.mu.Unlock()
+	if spent || vr.boots.Load() != 1 {
+		t.Fatalf("capture given up %t after %d boots; want it still tried", spent, vr.boots.Load())
 	}
-	got, err := e.db.GetRun(t.Context(), run)
+}
+
+// An acknowledged close whose record cannot be written fails.
+func TestAnAcknowledgedCloseThatCannotBeRecordedFails(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a directory whatever its mode")
+	}
+	e, _, _, run, _, _ := closeAVMThatCannotBoot(t)
+	bootErr := e.cleanupError(t, run)
+	if err := os.Chmod(e.cfg.StateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, bootErr)
+	if cerr := os.Chmod(e.cfg.StateDir, 0o700); cerr != nil {
+		t.Fatal(cerr)
+	}
+	if err == nil {
+		t.Fatal("an acknowledged close whose record failed reported success")
+	}
+	e.sched.mu.Lock()
+	spent := e.sched.runs[run].captureRetry.spent()
+	e.sched.mu.Unlock()
+	if spent {
+		t.Fatal("the capture was given up although its record failed")
+	}
+}
+
+// After a restart whose recovery made the sandbox's removal pending, as one
+// whose retention ran out, an acknowledged close still goes ahead and keeps
+// the VM.
+func TestAnAcknowledgedCloseAfterARestartKeepsTheVM(t *testing.T) {
+	t.Parallel()
+	e, _, capture, run, advance, _ := closeAVMThatCannotBoot(t)
+	bootErr := e.cleanupError(t, run)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	restarted, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(got.Reason, domain.WorkNotCapturedPrefix) {
-		t.Fatalf("reason %q records the work as not captured before the boot was tried", got.Reason)
+	t.Cleanup(func() { _ = restarted.Close() })
+	restarted.UseEvidence(capture)
+	startScheduler(t, restarted)
+	<-restarted.RecoveryReady()
+	// As recovery marks a sandbox whose retention ran out while the server
+	// was down.
+	restarted.mu.Lock()
+	restarted.markRetainedDestroyDueLocked(restarted.runs[run])
+	restarted.mu.Unlock()
+	if err := restarted.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, bootErr); err != nil {
+		t.Fatalf("acknowledged close after the restart: %v", err)
+	}
+	advance(cleanupRetryMax)
+	restarted.sweepRetained(t.Context())
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("the VM went after the acknowledged close")
 	}
 }
 
@@ -174,7 +261,7 @@ func TestAnAcknowledgedCloseWaitsForHostMemory(t *testing.T) {
 func TestDiskReclaimKeepsAVMClosedWithoutItsWork(t *testing.T) {
 	t.Parallel()
 	e, _, _, run, _, _ := closeAVMThatCannotBoot(t)
-	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+	if err := e.acknowledge(t, run); err != nil {
 		t.Fatalf("acknowledged close: %v", err)
 	}
 	r, err := e.db.GetRun(t.Context(), run)
@@ -196,7 +283,7 @@ var consoleTail = "\nconsole.log:\n" + strings.Repeat("[    0.712345] Speculativ
 func TestARestartKeepsAVMClosedWithoutItsWork(t *testing.T) {
 	t.Parallel()
 	e, vr, capture, run, advance, _ := closeAVMThatCannotBoot(t)
-	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+	if err := e.acknowledge(t, run); err != nil {
 		t.Fatalf("acknowledged close: %v", err)
 	}
 	if err := e.sched.Close(); err != nil {
@@ -228,7 +315,7 @@ func TestARestartKeepsAVMClosedWithoutItsWork(t *testing.T) {
 func TestARelabelKeepsTheWorkNotCapturedNote(t *testing.T) {
 	t.Parallel()
 	e, _, _, run, _, _ := closeAVMThatCannotBoot(t)
-	if err := e.sched.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned); err != nil {
+	if err := e.acknowledge(t, run); err != nil {
 		t.Fatalf("acknowledged close: %v", err)
 	}
 	if err := e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged); err != nil {

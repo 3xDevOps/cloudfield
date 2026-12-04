@@ -79,9 +79,9 @@ type closeSpec struct {
 	// note is written on the timeline of a live session this close ends
 	// with its work committed and its sandbox kept, and of no other.
 	note string
-	// anyway is a person's close after seeing its warnings
+	// acknowledged is the boot error a person was shown before closing
 	// (CloseRunAnyway).
-	anyway bool
+	acknowledged string
 }
 
 func (c closeSpec) cause() finishCause {
