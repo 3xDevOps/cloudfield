@@ -13,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	profilesvc "github.com/3xDevOps/cloudfield/internal/profile"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
 )
@@ -366,6 +367,38 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 		}
 		return atomicConfigWrite(home, home, rel, content, mode, "", info)
 	})
+}
+
+// HomeLockTarget opens the regular file at raw for a lookup of the locks on
+// it; the caller closes it. A credential file is opened too: the lookup
+// never reads it. A file on another mount than the home's, such as one an
+// operator bound under it, is refused: its locks are not the home's.
+func (m *Manager) HomeLockTarget(member domain.MemberID, raw string) (*os.File, error) {
+	var out *os.File
+	err := m.inHome(member, raw, false, func(home *os.Root, rel string) error {
+		root, err := home.Open(".")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		f, _, err := openConfigFile(home, rel)
+		if err != nil {
+			return err
+		}
+		rootMount, rootErr := hostproc.MountID("/proc", root)
+		fileMount, fileErr := hostproc.MountID("/proc", f)
+		if err = errors.Join(rootErr, fileErr); err != nil || rootMount != fileMount {
+			_ = f.Close()
+			if err != nil {
+				// %v: a missing fdinfo of this process is no missing file.
+				return fmt.Errorf("read the mount of %s: %v", rel, err)
+			}
+			return refuse(ErrConfigDenied, "%s is on another mount than the home", rel)
+		}
+		out = f
+		return nil
+	})
+	return out, err
 }
 
 // HomeDownload returns the bytes of one regular file up to ConfigMaxFileBytes.
