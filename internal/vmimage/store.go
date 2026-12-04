@@ -207,7 +207,7 @@ func (s *Store) NewRootDisk(ctx context.Context, base Base, path string) (Disk, 
 	if err != nil {
 		return Disk{}, fmt.Errorf("vmimage: root disk: %w", err)
 	}
-	pin := rootPin(path, base.ID)
+	pin := RootPin(path, base.ID)
 	_, statErr := os.Lstat(pin)
 	made := statErr != nil
 	if err = s.pin(base.Path, pin); err != nil {
@@ -246,8 +246,8 @@ func newOverlay(ctx context.Context, backing, path string) error {
 	return run(ctx, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", backing, "-u", path, strconv.FormatInt(info.Size(), 10))
 }
 
-// rootPin is the hard link to base id that the disk at path is made from.
-func rootPin(path, id string) string { return path + "." + dirName(id) + ".base" }
+// RootPin is the hard link to base id that the disk at path is made from.
+func RootPin(path, id string) string { return path + "." + dirName(id) + ".base" }
 
 // prunePins removes the base links next to the root disk at path but keep.
 func prunePins(path, keep string) error {

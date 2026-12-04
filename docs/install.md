@@ -1466,6 +1466,13 @@ instead. `--allow-downgrade` never crosses a database schema: a release whose
 schema is below the database's fails with `this database is at schema <n> and
 <tag> only knows schema <m>; it could not open it`.
 
+A release from before the VM records moved out of each VM's directory
+([security](security.md#the-agent-container)) reads `vm.json`
+there, which this release keeps current. After updating forward again, a VM
+that existed before the downgrade keeps the record this release last wrote,
+so what the earlier release changed is lost: a VM it put to sleep starts
+from its disks, and a VM it booted is seen as it was before the downgrade.
+
 ### Update a client
 
 ```sh

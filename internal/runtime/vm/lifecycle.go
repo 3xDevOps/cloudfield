@@ -532,6 +532,13 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 	if loadErr == nil && !up {
 		e.retireCache(rec)
 	}
+	// The copy goes first and the directory last: a destroy cut short
+	// leaves either the VM whole or a directory with no record.
+	for _, path := range []string{e.path(key, recordFile), e.recordPath(key)} {
+		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
+		}
+	}
 	if err = os.RemoveAll(e.dir(key)); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
 	}
