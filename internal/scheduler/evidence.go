@@ -177,12 +177,8 @@ func (f *captureBootFailure) firstLine() string {
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
 // has no periodic boot to wait for: each try at it is a member's, and
-// boots. A capture boot that runs, or failed with no caller waiting, is the
-// next capture's to take. Caller holds s.mu.
+// boots. Caller holds s.mu.
 func (s *Scheduler) captureBootPendingLocked(r *domain.Run, cause error) error {
-	if s.captureJobs[r.ID] != nil {
-		return nil
-	}
 	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
 		return nil
 	}
@@ -248,10 +244,7 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	}
 	// A VM whose boot to commit is under way or backing off still holds the
 	// work; trying the capture again now would only fail the same way.
-	s.mu.Lock()
-	err = s.captureBootPendingLocked(r, guest.ErrVMNotRunning)
-	s.mu.Unlock()
-	if err != nil {
+	if err = s.captureJobPending(ctx, r, guest.ErrVMNotRunning); err != nil {
 		return fmt.Errorf("scheduler: capture evidence: %w", err)
 	}
 	related, unresolved, roomSource := s.roomEvidenceWithFact(ctx, r.WorkspaceID, run)
@@ -863,6 +856,10 @@ func (s *Scheduler) retainAfterEvidenceFailure(entry *supervised, err error) {
 	entry.evidencePending = true
 	entry.cleanupError = entry.evidenceCause(captureCause(err, entry.cleanupError))
 	entry.finalizing = false
+	if entry.kept != nil {
+		close(entry.kept)
+		entry.kept = nil
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist evidence-retained sidecar", "run", entry.runID, "error", err)
 	}

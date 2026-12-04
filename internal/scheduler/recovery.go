@@ -1313,6 +1313,9 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	return nil
 }
 func (s *Scheduler) preserveRecoveryWork(ctx context.Context, run domain.RunID, task string) error {
+	if err := s.awaitCaptureJob(ctx, run); err != nil {
+		return err
+	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: load run before recovery snapshot", "run", run, "error", err)

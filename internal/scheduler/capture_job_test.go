@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -18,12 +19,13 @@ func neverAnswers(ctx context.Context) error {
 	return fmt.Errorf("vm runtime: helper of VM run did not answer: guest: info: %w", ctx.Err())
 }
 
-// sleepingVMThatNeverAnswers is a sleeping session whose VM cannot wake and
-// whose capture boot never answers; that boot gives up after limit.
-func sleepingVMThatNeverAnswers(t *testing.T, limit time.Duration) (*testEnv, *checkoutVMs, domain.RunID) {
+// sleepingVMThatCannotWake is a sleeping session whose VM cannot wake, so
+// ending it boots the VM to commit its work; that boot gives up after
+// limit.
+func sleepingVMThatCannotWake(t *testing.T, limit time.Duration) (*testEnv, *checkoutVMs, *vmCheckoutGit, domain.RunID) {
 	t.Helper()
-	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
-		cfg.captureAnswer = 200 * time.Millisecond
+	e, vr, vg, _ := newVMEnv(t, func(cfg *Config) {
+		cfg.captureAnswer = 2 * time.Second
 		cfg.CaptureBootLimit = limit
 	})
 	run := e.launchACP(t, "say pong")
@@ -32,10 +34,40 @@ func sleepingVMThatNeverAnswers(t *testing.T, limit time.Duration) (*testEnv, *c
 	vr.saveMu.Lock()
 	vr.restoreErr = errors.New("restore: monitor exited")
 	vr.saveMu.Unlock()
+	return e, vr, vg, run.ID
+}
+
+// sleepingVMThatNeverAnswers is sleepingVMThatCannotWake whose capture boot
+// never answers.
+func sleepingVMThatNeverAnswers(t *testing.T, limit time.Duration) (*testEnv, *checkoutVMs, domain.RunID) {
+	t.Helper()
+	e, vr, _, run := sleepingVMThatCannotWake(t, limit)
 	vr.mu.Lock()
 	vr.bootHook = neverAnswers
 	vr.mu.Unlock()
-	return e, vr, run.ID
+	return e, vr, run
+}
+
+// publicationHeld makes vg hold the publication after a capture boot until
+// its ctx ends or release closes, and fail it then; deadline receives that
+// publication's ctx deadline, zero for none.
+func publicationHeld(vg *vmCheckoutGit) (release chan struct{}, deadline chan time.Time) {
+	release, deadline = make(chan struct{}), make(chan time.Time, 1)
+	vg.mu.Lock()
+	vg.publishHook = func(ctx context.Context) error {
+		at, _ := ctx.Deadline()
+		select {
+		case deadline <- at:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return errors.New("fake git: push of an extra repository failed")
+	}
+	vg.mu.Unlock()
+	return release, deadline
 }
 
 // answered is call's error, failing the test when call does not return
@@ -143,4 +175,175 @@ func TestADeleteDuringTheCaptureBootKeepsTheVM(t *testing.T) {
 	if e.rt.byName(string(run)) == nil {
 		t.Fatal("the delete removed the VM while its capture boot ran")
 	}
+}
+
+// A capture of a session while its capture boot runs, as a sweep's or a
+// second close's, waits for that boot instead of reading the git service of
+// a VM that is still booting.
+func TestACaptureDuringTheCaptureBootReadsNoGuest(t *testing.T) {
+	t.Parallel()
+	e, _, run := sleepingVMThatNeverAnswers(t, time.Minute)
+	if err := e.closeAnswered(t, run); err == nil {
+		t.Fatal("close went ahead while the capture boot ran")
+	}
+	e.waitTerminal(t, run)
+	err := answered(t, "capture", func() error { return e.sched.captureFinishEvidence(t.Context(), run, domain.RunAbandoned, "none") })
+	if err == nil || !strings.Contains(err.Error(), "gives up by") {
+		t.Fatalf("capture while the capture boot runs = %v, want the running boot's", err)
+	}
+}
+
+// A close of a sleeping session whose wake never gets an answer from its VM
+// answers while the wake goes on.
+func TestACloseOfAVMThatNeverWakesAnswersInTime(t *testing.T) {
+	t.Parallel()
+	e, vr, _, run := sleepingVMThatCannotWake(t, time.Minute)
+	vr.saveMu.Lock()
+	vr.restoreErr, vr.restoreHang = nil, true
+	vr.saveMu.Unlock()
+	if err := e.closeAnswered(t, run); err == nil || !strings.Contains(err.Error(), "still waking") {
+		t.Fatalf("close while the wake runs = %v, want that the wake is under way", err)
+	}
+}
+
+// A delete of a live session whose exit needs a capture boot answers while
+// that boot runs, and keeps the VM.
+func TestADeleteOfALiveSessionAnswersDuringItsCaptureBoot(t *testing.T) {
+	t.Parallel()
+	e, _, run := sleepingVMThatNeverAnswers(t, time.Minute)
+	err := answered(t, "delete", func() error { return e.sched.DeleteRun(t.Context(), run, e.member.ID) })
+	if err == nil || !strings.Contains(err.Error(), "gives up by") {
+		t.Fatalf("delete of a live session during its capture boot = %v, want when the boot gives up", err)
+	}
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("the delete removed the VM while its capture boot ran")
+	}
+}
+
+// A removal pending since before the capture boot does not destroy the VM
+// while the boot publishes its work.
+func TestARemovalPendingDuringTheCapturePublicationKeepsTheVM(t *testing.T) {
+	t.Parallel()
+	e, _, vg, run := sleepingVMThatCannotWake(t, time.Minute)
+	publicationHeld(vg)
+	if err := e.closeAnswered(t, run); err == nil || !strings.Contains(err.Error(), "committing its work") {
+		t.Fatalf("close while the capture publishes = %v, want that it commits", err)
+	}
+	e.waitTerminal(t, run)
+	e.sched.mu.Lock()
+	e.sched.runs[run].destroyPending = true
+	e.sched.mu.Unlock()
+	if err := answered(t, "release", func() error { return e.sched.Release(t.Context(), run, e.member.ID) }); err == nil {
+		t.Fatal("release went ahead while the capture published")
+	}
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("the release removed the VM while its capture published")
+	}
+}
+
+// A delete that finds no owner of the session's sandbox, as after a close
+// of an unsupervised session, keeps its checkout and history while the
+// capture boot runs.
+func TestADeleteWithoutAnOwnerDuringTheCaptureBootKeepsTheVM(t *testing.T) {
+	t.Parallel()
+	e, _, run := sleepingVMThatNeverAnswers(t, time.Minute)
+	if err := e.closeAnswered(t, run); err == nil {
+		t.Fatal("close went ahead while the capture boot ran")
+	}
+	e.waitTerminal(t, run)
+	e.sched.mu.Lock()
+	delete(e.sched.runs, run)
+	e.sched.mu.Unlock()
+	e.sched.removeSidecar(run)
+	err := answered(t, "delete", func() error { return e.sched.DeleteRun(t.Context(), run, e.member.ID) })
+	if err == nil || !strings.Contains(err.Error(), "gives up by") {
+		t.Fatalf("delete during the capture boot = %v, want it refused with when the boot gives up", err)
+	}
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("the delete removed the VM while its capture boot ran")
+	}
+}
+
+// The commit and publication after a capture boot have a deadline, which a
+// close waiting for them names.
+func TestTheCommitAfterACaptureBootGivesUp(t *testing.T) {
+	t.Parallel()
+	e, _, vg, run := sleepingVMThatCannotWake(t, time.Minute)
+	_, deadline := publicationHeld(vg)
+	err := e.closeAnswered(t, run)
+	at := <-deadline
+	if at.IsZero() || time.Until(at) > finalizeTimeout {
+		t.Fatalf("the publication after the capture boot runs until %v, want within %v", at, finalizeTimeout)
+	}
+	if err == nil || !strings.Contains(err.Error(), "committing its work, and gives up by") {
+		t.Fatalf("close while the capture publishes = %v, want when that gives up", err)
+	}
+}
+
+// A close acknowledging a boot error while a later capture boot runs gives
+// nothing up: that boot's outcome is not yet known.
+func TestAnAcknowledgedCloseDuringTheCaptureBootGivesNothingUp(t *testing.T) {
+	t.Parallel()
+	e, vr, _, run, advance, _ := closeAVMThatCannotBoot(t)
+	e.sched.cfg.captureAnswer = 2 * time.Second
+	vr.mu.Lock()
+	vr.bootHook = neverAnswers
+	vr.mu.Unlock()
+	advance(cleanupRetryMax)
+	if err := e.closeAnswered(t, run); err == nil || !strings.Contains(err.Error(), "booting the VM") {
+		t.Fatalf("close while a capture boot is due = %v, want the boot under way", err)
+	}
+	err := answered(t, "acknowledged close", func() error { return e.acknowledge(t, run) })
+	if err == nil || !strings.Contains(err.Error(), "booting the VM") {
+		t.Fatalf("acknowledged close during the capture boot = %v, want it refused while the boot runs", err)
+	}
+}
+
+// A capture boot that fails after its callers left is the outcome of the
+// next capture, which does not go ahead on the commit it made.
+func TestAFailedPublicationAfterTheCallersLeftFailsTheNextCapture(t *testing.T) {
+	t.Parallel()
+	e, _, vg, run := sleepingVMThatCannotWake(t, time.Minute)
+	release, _ := publicationHeld(vg)
+	if err := e.closeAnswered(t, run); err == nil {
+		t.Fatal("close went ahead while the capture published")
+	}
+	e.waitTerminal(t, run)
+	close(release)
+	waitFor(t, "the capture boot ended", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		job := e.sched.captureJobs[run]
+		if job == nil {
+			return false
+		}
+		select {
+		case <-job.done:
+			return true
+		default:
+			return false
+		}
+	})
+	err := answered(t, "delete", func() error { return e.sched.DeleteRun(t.Context(), run, e.member.ID) })
+	if err == nil || !strings.Contains(err.Error(), "publish the stopped VM's work") {
+		t.Fatalf("delete after the capture boot failed to publish = %v, want that failure", err)
+	}
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("the delete removed the VM whose work was not published")
+	}
+}
+
+// A capture boot that fails with no caller waiting logs its whole error.
+func TestAFailedCaptureBootIsLogged(t *testing.T) {
+	handler := &recordingSlogHandler{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	e, _, run := sleepingVMThatNeverAnswers(t, 3*time.Second)
+	if err := e.closeAnswered(t, run); err == nil {
+		t.Fatal("close went ahead while the capture boot ran")
+	}
+	waitFor(t, "the failed capture boot logged", func() bool {
+		return handler.hasMessage("scheduler: the boot to commit a stopped VM's work failed")
+	})
 }

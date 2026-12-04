@@ -539,7 +539,10 @@ type supervised struct {
 	cleanupError string
 	done         chan struct{}
 	doneOnce     sync.Once
-	waitStarted  bool
+	// kept, made by a delete that waits for done, closes when a failed
+	// capture keeps the sandbox instead. Guarded by Scheduler.mu.
+	kept        chan struct{}
+	waitStarted bool
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.

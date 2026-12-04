@@ -421,6 +421,9 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 	if entry == nil {
 		return nil
 	}
+	if err := s.awaitCaptureJob(ctx, entry.runID); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.destroyPending {
 		s.mu.Unlock()
@@ -507,6 +510,9 @@ func (s *Scheduler) waitAfterDestroyFailure(ctx context.Context, entry *supervis
 // expireRetainedLocked is called with entry.lifecycleMu held. actor is the
 // member whose close or kill expires the container, if any.
 func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised, actor domain.MemberID) error {
+	if err := s.awaitCaptureJob(ctx, entry.runID); err != nil {
+		return &captureFailure{error: err}
+	}
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.retained {
 		s.mu.Unlock()
@@ -553,12 +559,6 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 		}
 	}
 
-	s.mu.Lock()
-	running := s.runningCaptureLocked(entry.runID)
-	s.mu.Unlock()
-	if running != nil {
-		return &captureFailure{error: running}
-	}
 	if err := s.destroyDevelopmentContainer(ctx, entry.runID, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 		// Keep every ownership reference and make this owner due now. The
 		// bounded sweep will retry without allowing cleanup to race a live

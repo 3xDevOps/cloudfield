@@ -645,17 +645,41 @@ func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) er
 // wakeBeforeEnd wakes a sleeping session VM before a kill or close takes its
 // lifecycle lock, so its processes end, and its work is committed, in a
 // running VM as in any running session. A wake that fails leaves the run to
-// endAsleepVM, so the kill or close goes ahead.
-func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) {
+// endAsleepVM, so the kill or close goes ahead. The wake runs on the
+// server: one still under way after captureAnswerWait fails the call, and
+// goes on for a later call to find done.
+func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) error {
 	s.mu.Lock()
 	asleep := !entry.asleepSince.IsZero() && !entry.retained && !entry.status.Terminal()
 	cid := entry.containerID
 	s.mu.Unlock()
 	if _, saving := s.saver(cid); !saving || !asleep {
-		return
+		return nil
 	}
-	if err := s.WakeRun(ctx, entry.runID, actor); err != nil {
-		slog.Warn("scheduler: wake a sleeping session to end it; ending it asleep", "run", entry.runID, "error", err)
+	s.mu.Lock()
+	if err := s.superCtx.Err(); err != nil {
+		s.mu.Unlock()
+		return fmt.Errorf("scheduler: wake session %s to end it; the server is stopping: %w", entry.runID, err)
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	woke := make(chan error, 1)
+	go func() {
+		defer s.wg.Done()
+		woke <- s.WakeRun(s.superCtx, entry.runID, actor)
+	}()
+	answer := time.NewTimer(s.cfg.captureAnswer)
+	defer answer.Stop()
+	select {
+	case err := <-woke:
+		if err != nil {
+			slog.Warn("scheduler: wake a sleeping session to end it; ending it asleep", "run", entry.runID, "error", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("scheduler: wake session %s to end it: %w", entry.runID, ctx.Err())
+	case <-answer.C:
+		return fmt.Errorf("scheduler: wake session %s to end it: Cloudfield is still waking its VM; try again once it is awake", entry.runID)
 	}
 }
 

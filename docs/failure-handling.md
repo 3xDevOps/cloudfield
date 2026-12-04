@@ -1899,7 +1899,9 @@ What applies to both steps:
   `--run-sleep-after` is, and keeps its disks, except the cache disk, without its memory
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
-  for a running one.
+  for a running one. The close or kill waits 20 seconds for that wake;
+  past that it fails with `Cloudfield is still waking its VM; try again
+  once it is awake`, and the wake goes on.
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser
@@ -2133,14 +2135,18 @@ vCPUs started. The boot runs on the server, not in the call that needs it:
 one per session at a time, and one on the server at a time. A close, kill,
 release or delete that needs it waits for it for 20 seconds from its start;
 past that, the call fails with `Cloudfield is booting the VM to commit its
-work, and gives up by <time>` (or that it is committing the work, or waits
-for another session's boot that gives up by `<time>`) and the boot goes on.
-A later call while it runs waits for the same boot, and once it ended takes
-its outcome. A delete or a removal of the sandbox is refused while it
-runs. The boot gives up once the guest's helper has not answered in 90
-seconds, the VM runtime's wait for a booting guest, including any wait
-for the VM's lock; that timeout is a failed boot like any other. A server
-shutdown that ends it records nothing. The boot passes the
+work, and gives up by <time>` (or that it is committing the work and
+gives up by `<time>`, or waits for another session's boot that gives up by
+`<time>`) and the boot goes on. A later call while it runs waits for the
+same boot, and once it ended takes its outcome, failure included. While it
+runs, nothing else reads the VM's checkout or removes its VM, checkout or
+history: a close, kill, release, delete, acknowledged close or periodic
+retry gets the same answer, and an acknowledged close gives nothing up.
+The boot gives up once the guest's helper has not answered in 90 seconds,
+the VM runtime's wait for a booting or restored guest, including any wait
+for the VM's lock; that timeout is a failed boot like any other. The commit
+and publication after it get 60 seconds, as a finishing session's do. A
+server shutdown that ends it records nothing. The boot passes the
 memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
 to free checkouts. While it does not fit, it waits for the next try. A

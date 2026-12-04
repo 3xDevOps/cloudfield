@@ -504,6 +504,9 @@ func (s *Scheduler) stopDevelopmentTerminals(ctx context.Context, id domain.RunI
 }
 
 func (s *Scheduler) destroyDevelopmentContainer(ctx context.Context, id domain.RunID, cid containerruntime.ID) error {
+	if err := s.awaitCaptureJob(ctx, id); err != nil {
+		return err
+	}
 	if err := s.closeDevelopmentAdmission(id, cid); err != nil {
 		return err
 	}

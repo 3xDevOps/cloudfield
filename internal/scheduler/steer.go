@@ -38,6 +38,9 @@ func (e *supervised) lockLifecycle(ctx context.Context) error {
 }
 
 func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+	if err := s.awaitCaptureJob(ctx, run); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil {
@@ -52,7 +55,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		return s.killUnsupervised(ctx, run, actor, by, allowed)
 	}
 	s.mu.Unlock()
-	s.wakeBeforeEnd(ctx, entry, actor)
+	if err := s.wakeBeforeEnd(ctx, entry, actor); err != nil {
+		return err
+	}
 
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
@@ -354,10 +359,14 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		pendingDestroy := entry != nil && entry.destroyPending
 		terminal := entry != nil && entry.status.Terminal()
 		retained := entry != nil && entry.retained
-		var done <-chan struct{}
+		var done, kept <-chan struct{}
 		if entry != nil {
 			done = entry.done
 			workspace = entry.workspaceID
+			if entry.kept == nil {
+				entry.kept = make(chan struct{})
+			}
+			kept = entry.kept
 		}
 		s.mu.Unlock()
 
@@ -386,8 +395,12 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 				}
 			}
 			if done != nil {
+				// An exit whose capture fails keeps the sandbox instead of
+				// releasing it.
 				select {
 				case <-done:
+				case <-kept:
+					continue
 				case <-ctx.Done():
 					return "", ctx.Err()
 				}
@@ -420,6 +433,9 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			continue
 		}
 		break
+	}
+	if err := s.awaitCaptureJob(ctx, run); err != nil {
+		return "", err
 	}
 
 	removeSources := func(cleanupCtx context.Context) error {
@@ -842,6 +858,9 @@ func (s *Scheduler) reportedOnlyRefusalLocked(ctx context.Context, run domain.Ru
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	closeReason := spec.retained
+	if err := s.awaitCaptureJob(ctx, run); err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {
@@ -923,7 +942,9 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		}
 	}
 
-	s.wakeBeforeEnd(ctx, entry, actor)
+	if err := s.wakeBeforeEnd(ctx, entry, actor); err != nil {
+		return err
+	}
 	if err := entry.lockLifecycle(ctx); err != nil {
 		return err
 	}
