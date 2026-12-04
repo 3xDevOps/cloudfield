@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"regexp"
@@ -93,6 +94,35 @@ func TestGitHubFieldsKeepsOnlyGitHubCom(t *testing.T) {
 	}
 	if _, _, err = GitHubFields([]byte("- made-up-token\n")); err == nil || strings.Contains(err.Error(), "made-up") {
 		t.Fatalf("a YAML list = %v, want an error without the content", err)
+	}
+}
+
+// A hosts.yml not in the shape gh writes is refused, never expanded, and
+// its content stays out of the error: an alias cannot make user show
+// another value, nor a merge key pull another host's token.
+func TestGitHubFieldsRefusesWhatGhDoesNotWrite(t *testing.T) {
+	bomb := "a: &a [made-up-x, made-up-x, made-up-x, made-up-x, made-up-x, made-up-x, made-up-x, made-up-x, made-up-x]\n"
+	for i := range 9 {
+		bomb += fmt.Sprintf("%c: &%c [*%c, *%c, *%c, *%c, *%c, *%c, *%c, *%c, *%c]\n", 'b'+i, 'b'+i, 'a'+i, 'a'+i, 'a'+i, 'a'+i, 'a'+i, 'a'+i, 'a'+i, 'a'+i, 'a'+i)
+	}
+	bomb += "github.com:\n  oauth_token: made-up-gh\n  user: *j\n"
+	for name, hosts := range map[string]string{
+		"an alias bomb":       bomb,
+		"an alias for user":   "github.com:\n  oauth_token: &t made-up-gh\n  user: *t\n",
+		"a merge key":         "ghe.example.com: &other\n  oauth_token: made-up-ghe\ngithub.com:\n  <<: *other\n  user: octo-test\n",
+		"an anchor":           "github.com: &g\n  oauth_token: made-up-gh\n",
+		"a list":              "github.com:\n  oauth_token: made-up-gh\n  extra: [made-up-a]\n",
+		"a tag":               "github.com:\n  oauth_token: !!str made-up-gh\n",
+		"a repeated key":      "github.com:\n  user: octo-test\n  user: made-up-other\n  oauth_token: made-up-gh\n",
+		"a noncomparable key": "github.com:\n  ? [made-up-a]\n  : made-up-b\n  oauth_token: made-up-gh\n",
+		"too deep":            "github.com:\n  users:\n    octo-test:\n      x:\n        oauth_token: made-up-gh\n",
+		"too large":           "github.com:\n  oauth_token: made-up-gh\n  user: " + strings.Repeat("x", githubMaxBytes) + "\n",
+		"deep nesting":        "github.com: " + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + "\n",
+	} {
+		fields, _, err := GitHubFields([]byte(hosts))
+		if err == nil || fields != nil || strings.Contains(err.Error(), "made-up") {
+			t.Errorf("%s = %v, %v; want refused without the content", name, fields, err)
+		}
 	}
 }
 

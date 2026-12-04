@@ -10,9 +10,12 @@ const MethodMemberSignInsExport = "member.signins.export"
 // MemberSignInsExportParams carries the passphrase the file is encrypted
 // with, of at least 15 characters; the server never stores, logs or
 // returns it. DryRun lists what the file would hold and needs none.
+// Inventory is the dry run's: an export whose sign-ins no longer match it
+// is refused with CodeConflict.
 type MemberSignInsExportParams struct {
 	Passphrase string `json:"passphrase,omitempty"`
 	DryRun     bool   `json:"dry_run,omitempty"`
+	Inventory  string `json:"inventory,omitempty"`
 }
 
 // MemberSignIn is one sign-in of the file. Agent is claude, codex, github
@@ -32,9 +35,11 @@ type MemberSignIn struct {
 
 // MemberSignInsExportResult is the ASCII-armored age file, its SHA-256 and
 // what it holds: SignIns, the sign-ins LeftOut and why, and what it never
-// includes. SlackError is why the Slack notice of the export failed, which
-// did not hold the file back.
+// includes. Inventory is a digest of the sign-ins listed, with the names
+// of the fields each carries. SlackError is why the Slack notice of the
+// export failed, which did not hold the file back.
 type MemberSignInsExportResult struct {
+	Inventory     string             `json:"inventory"`
 	Content       []byte             `json:"content_base64,omitempty"`
 	Size          int                `json:"size,omitempty"`
 	SHA256        string             `json:"sha256,omitempty"`

@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -64,6 +67,9 @@ func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID
 	if p.DryRun {
 		return out, nil
 	}
+	if p.Inventory != out.Inventory {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: method + ": your sign-ins changed since the list; run the export again"}
+	}
 	s.sealWaiting.Add(1)
 	select {
 	case s.sealing <- struct{}{}:
@@ -107,12 +113,29 @@ func (s *Server) auditSignInsExport(ctx context.Context, member domain.MemberID,
 		Method: protocol.MethodMemberSignInsExport, Target: digest, Security: true})
 }
 
+// fieldNames names the fields a sign-in carries, with the keys of each
+// that is an object, sorted.
+func fieldNames(fields map[string]json.RawMessage) []string {
+	var names []string
+	for name, raw := range fields {
+		names = append(names, name)
+		var object map[string]json.RawMessage
+		if json.Unmarshal(raw, &object) == nil {
+			for key := range maps.Keys(object) {
+				names = append(names, name+"."+key)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // readSignIns reads member's sign-ins from their login places: the named
 // fields of each, what the server recorded of its account, and what is
-// left out and why.
-func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signinfile.Payload, protocol.MemberSignInsExportResult, error) {
-	payload := signinfile.Payload{Format: signinfile.Format, ExportedAt: time.Now().UTC(), SignIns: []signinfile.SignIn{}}
-	out := protocol.MemberSignInsExportResult{SignIns: []protocol.MemberSignIn{}, LeftOut: []portable.LeftOut{}, NeverIncluded: signInsNeverIncluded}
+// left out and why, with the digest of what it lists.
+func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (payload signinfile.Payload, out protocol.MemberSignInsExportResult, err error) {
+	payload = signinfile.Payload{Format: signinfile.Format, ExportedAt: time.Now().UTC(), SignIns: []signinfile.SignIn{}}
+	out = protocol.MemberSignInsExportResult{SignIns: []protocol.MemberSignIn{}, LeftOut: []portable.LeftOut{}, NeverIncluded: signInsNeverIncluded}
 	add := func(in signinfile.SignIn, kind, account string, moves bool, dropped int) {
 		payload.SignIns = append(payload.SignIns, in)
 		login := in.Slot
@@ -123,6 +146,15 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 	}
 	leave := func(item, reason string) {
 		out.LeftOut = append(out.LeftOut, portable.LeftOut{Item: item, Reason: reason})
+	}
+	inventory := sha256.New()
+	defer func() { out.Inventory = hex.EncodeToString(inventory.Sum(nil)) }()
+	addListed := add
+	add = func(in signinfile.SignIn, kind, account string, moves bool, dropped int) {
+		addListed(in, kind, account, moves, dropped)
+		listed := out.SignIns[len(out.SignIns)-1]
+		line, _ := json.Marshal([]any{listed.Agent, in.Slot, listed.Login, kind, account, fieldNames(in.Fields)})
+		inventory.Write(append(line, '\n'))
 	}
 	homes := s.cfg.Homes
 	home := func(rel string) ([]byte, bool) {
@@ -393,20 +425,25 @@ func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID
 	}
 	return svc.Inform(ctx, member, "sign-ins", push.Notice{
 		Title: "Your sign-ins were exported",
-		Body: fmt.Sprintf("At %s from %s. If it was not you, sign out of each service and in again, and read cloudfield audit.",
+		Body: fmt.Sprintf("At %s from %s. Not you? Revoke the API keys and GitHub token at their providers and sign out of the agents; signing in again does not end a copied key.",
 			time.Now().UTC().Format("2006-01-02 15:04 UTC"), s.callerText(ctx)),
 	})
 }
 
+// releaseVersion is a release version as Cloudfield names one; a client
+// says its own, so text of any other shape is not shown.
+var releaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+
 // callerText is how the call behind ctx came, as a person reads it: the
-// dashboard, or a cloudfield client and its release.
+// dashboard, or a cloudfield client and the release it gives, when that
+// is a release version of at most 40 bytes.
 func (s *Server) callerText(ctx context.Context) string {
 	via, _, _ := auditVia(ctx)
 	if via != ViaCLI {
 		return "the dashboard this server hosts"
 	}
-	from := "a cloudfield client (the CLI, the desktop app or cloudfield gui)"
-	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && id.client.Version != "" {
+	from := "a cloudfield client"
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && len(id.client.Version) <= 40 && releaseVersion.MatchString(id.client.Version) {
 		from += " at release " + id.client.Version
 	}
 	return from

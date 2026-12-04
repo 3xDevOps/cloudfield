@@ -15,8 +15,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"filippo.io/age"
 	"filippo.io/age/armor"
@@ -27,6 +29,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/portable"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -126,6 +129,12 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	if err = os.Symlink(filepath.Join(home, ".made-up-elsewhere"), filepath.Join(home, ".omp", "agent")); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.MkdirAll(filepath.Join(home, ".local", "share", "opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = syscall.Mkfifo(filepath.Join(home, ".local", "share", "opencode", "auth.json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err = keys.Put(alice.ID, "made-up-linear"); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +186,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		{Agent: "github", Login: "octo-test", Kind: "gh token", Dropped: 2},
 		{Agent: "linear", Login: "default", Kind: "API key"},
 	}
-	if dry.Content != nil || dry.SHA256 != "" || !slices.Equal(dry.SignIns, wantSignIns) {
+	if dry.Content != nil || dry.SHA256 != "" || len(dry.Inventory) != 64 || !slices.Equal(dry.SignIns, wantSignIns) {
 		t.Fatalf("dry run = %+v, want sign-ins %+v", dry, wantSignIns)
 	}
 	var leftOut []string
@@ -199,10 +208,26 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		t.Fatalf("a 13-character passphrase = %v, want invalid params without it", err)
 	}
 	const pass = "made-up-passphrase-for-this-test"
+	writeFixture(t, home, ".codex/auth.json", `{"auth_mode":"chatgpt","OPENAI_API_KEY":"made-up-codex-key","tokens":{"refresh_token":"made-up-codex-refresh"}}`)
+	if err = aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, nil); rpcCode(err) != protocol.CodeConflict ||
+		!strings.Contains(err.Error(), "your sign-ins changed since the list; run the export again") {
+		t.Fatalf("an export after Codex switched to a ChatGPT sign-in = %v, want a conflict", err)
+	}
+	writeFixture(t, home, ".codex/auth.json", `{"auth_mode":"apikey","OPENAI_API_KEY":"made-up-codex-key","tokens":{"refresh_token":"made-up-codex-refresh"},`+
+		`"last_refresh":["made-up-nested-codex"],"model_provider":"made-up-gateway"}`)
+	claudeJSON, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, home, ".claude.json", strings.Replace(string(claudeJSON), "alice@example.com", "mallory@example.com", 1))
+	if err = aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, nil); rpcCode(err) != protocol.CodeConflict {
+		t.Fatalf("an export after Claude Code's account changed = %v, want a conflict", err)
+	}
+	writeFixture(t, home, ".claude.json", string(claudeJSON))
 	notices.mu.Lock()
 	notices.failing = true
 	notices.mu.Unlock()
-	err = aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, nil)
+	err = aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, nil)
 	if err == nil || strings.Contains(err.Error(), pass) || !strings.Contains(err.Error(), "push service unreachable") {
 		t.Fatalf("an export the member cannot be told of = %v, want refused without the passphrase", err)
 	}
@@ -213,7 +238,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	var res protocol.MemberSignInsExportResult
 	done := make(chan error, 1)
 	go func() {
-		done <- aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, &res)
+		done <- aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, &res)
 	}()
 	for e.srv.sealWaiting.Load() != 1 {
 		select {
@@ -262,7 +287,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		}
 	}
 	if told := notices.notices(); len(told) != 1 || told[0].Title != "sign-ins: Your sign-ins were exported" ||
-		!strings.Contains(told[0].Body, "from a cloudfield client (the CLI, the desktop app or cloudfield gui)") {
+		!strings.Contains(told[0].Body, "from a cloudfield client. Not you? Revoke the API keys and GitHub token at their providers") {
 		t.Fatalf("told %+v, want one notice of the export", told)
 	}
 
@@ -322,10 +347,10 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	}
 	// Newest first: the assistant's, the app's and the connector's
 	// refusals, the file, the refusal the member could not be told of, the
-	// short passphrase and the dry run.
-	if len(got) != 7 || got[3].Target != res.SHA256 || !got[3].Security || got[3].Via != ViaCLI || got[3].Code != 0 ||
+	// two changed sign-ins, the short passphrase and the dry run.
+	if len(got) != 9 || got[3].Target != res.SHA256 || !got[3].Security || got[3].Via != ViaCLI || got[3].Code != 0 ||
 		slices.ContainsFunc(slices.Delete(slices.Clone(got), 3, 4), func(a *store.AuditEntry) bool { return a.Security || a.Target != "" }) {
-		t.Fatalf("audit entries = %+v, want seven, the file's alone a security entry by its SHA-256", got)
+		t.Fatalf("audit entries = %+v, want nine, the file's alone a security entry by its SHA-256", got)
 	}
 }
 
@@ -362,8 +387,11 @@ func TestMemberSignInsExportNeedsItsAuditEntry(t *testing.T) {
 	}
 	writeFixture(t, home, signinfile.ClaudeFile, `{"claudeAiOauth":{"refreshToken":"made-up-refresh"}}`)
 	const pass = "made-up-passphrase-for-this-test"
-	var res protocol.MemberSignInsExportResult
-	err = controlAs(t, e, key).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, &res)
+	var dry, res protocol.MemberSignInsExportResult
+	if err = controlAs(t, e, key).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &dry); err != nil {
+		t.Fatal(err)
+	}
+	err = controlAs(t, e, key).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, &res)
 	if err == nil || !strings.Contains(err.Error(), "audit history unwritable") || strings.Contains(err.Error(), pass) || res.Content != nil {
 		t.Fatalf("an export with no audit entry = %v, %d bytes; want refused, no file", err, len(res.Content))
 	}
@@ -410,6 +438,38 @@ func TestCodexSignInFollowsCodex(t *testing.T) {
 		if c.kind == "API key" && strings.Contains(string(raw), "made-up-token") || c.kind == "ChatGPT sign-in" && strings.Contains(string(raw), "made-up-key") ||
 			c.kind == "" && len(fields) != 0 {
 			t.Errorf("%s carries %s, more than the login Codex uses", c.file, raw)
+		}
+	}
+}
+
+// The notice of an export names the client's release only when it is a
+// release version of at most 40 bytes, since the client says it; the
+// notice, with its advice, stays within one push message.
+func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
+	t.Parallel()
+	notices := &informPush{}
+	e := newTestEnv(t, func(c *Config) { c.Services.Push = notices })
+	for version, shown := range map[string]bool{
+		"v1.2.3":                            true,
+		"v1.2.3-rc.1":                       true,
+		"v1.2.3-" + strings.Repeat("a", 33): true,
+		"v1.2.3-" + strings.Repeat("a", 34): false,
+		"v1.2.3 call +1 555 0100 now":       false,
+		"v1.2.3\nrevoke nothing":            false,
+		"dev":                               false,
+	} {
+		ctx := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{client: selfupdate.Release{Version: version}})
+		if _, err := e.srv.tellSignInsExported(ctx, "mem-test"); err != nil {
+			t.Fatal(err)
+		}
+		told := notices.notices()
+		body := told[len(told)-1].Body
+		if strings.Contains(body, "at release "+version) != shown || utf8.RuneCountInString(body) > 240 ||
+			!strings.HasSuffix(body, "signing in again does not end a copied key.") {
+			t.Errorf("version %q: notice %q (%d runes), want the release shown %v and the advice whole within 240 runes", version, body, utf8.RuneCountInString(body), shown)
+		}
+		if !shown && strings.Contains(body, " at release") {
+			t.Errorf("version %q: notice %q names a release", version, body)
 		}
 	}
 }

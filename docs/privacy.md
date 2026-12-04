@@ -849,7 +849,9 @@ terminal and shows a made one only on one: with stdin or stderr redirected,
 `--logins` refuses at the prompt, and a failed write of the passphrase stops
 the export before anything is written. `--dry-run`, and the list printed
 before the prompt, work with output redirected. `--out` cannot be the
-sign-ins file's own name, compared without case.
+sign-ins file's own name, compared without case. When a session changes a
+login between the list and the passphrase, the server refuses with
+`your sign-ins changed since the list; run the export again`.
 It travels to the server in the request, over your own
 authenticated connection; the server encrypts the file in memory, writes
 nothing to the data directory or your home, and does not store, log or
@@ -880,11 +882,22 @@ and every added Claude Code login:
   another OS user's or a background program on a shared machine
   ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)). Tag a
   machine you share, or do not share the device you sign in from.
+- A device admitted as you through an edge under `edge-access account`,
+  where signing in with your GitHub account is enough
+  ([edge.md](edge.md#access-policies)).
+
+To recover from a lost device, revoke it (`cloudfield device revoke <id>`,
+and on the edge too: [edge.md](edge.md#revoking-access)), then rotate your
+Linear key in Linear and the API keys and GitHub token an export carries.
 
 Before the file is returned, the server tells you on every device you turned
 notifications on for, and in Slack when you linked it, regardless of quiet
-hours: "Your sign-ins were exported", the time, and whether the call came
-through a `cloudfield` client, with its release, or the server's dashboard.
+hours: "Your sign-ins were exported", the time, whether the call came
+through a `cloudfield` client or the server's dashboard, and what to do if
+it was not you: revoke the API keys and GitHub token at their providers and
+sign out of the agents, since signing in again does not end a copied key.
+The client's release is named only when it says one shaped like `v1.2.3`,
+since the client itself reports it.
 When the server cannot look up your devices in its own store, no file is
 returned. When Slack refuses the notice, the file is still returned and
 `cloudfield export --logins` prints `slack notice failed: <error>` after it.

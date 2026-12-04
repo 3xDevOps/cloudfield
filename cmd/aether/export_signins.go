@@ -92,7 +92,7 @@ func exportWithSignIns(c *protocol.Client, w, tty io.Writer, path string, p prot
 		return err
 	}
 	var res protocol.MemberSignInsExportResult
-	if err = c.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, &res); err != nil {
+	if err = c.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: preview.Inventory}, &res); err != nil {
 		return fmt.Errorf("%w; %s was written, the sign-ins file was not", err, path)
 	}
 	sum := sha256.Sum256(res.Content)
@@ -158,6 +158,9 @@ func signInsPassphrase(tty io.Writer) (string, error) {
 			return "", fmt.Errorf("show the made passphrase: %w; nothing was written", err)
 		}
 	} else {
+		if !utf8.ValidString(pass) {
+			return "", errors.New("the passphrase is not valid UTF-8, so the file would be sealed with another one; type it in a UTF-8 terminal or press Enter to have one made; nothing was written")
+		}
 		if utf8.RuneCountInString(pass) < signinfile.MinPassphrase {
 			return "", fmt.Errorf("a passphrase you type needs at least %d characters, a floor that does not stop guessing on a stolen file; press Enter to have one made; nothing was written", signinfile.MinPassphrase)
 		}

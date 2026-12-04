@@ -20,10 +20,11 @@ import (
 )
 
 // signInsServer serves member.export and member.signins.export as a
-// server would, and records each passphrase sent.
+// server would, and records each passphrase and inventory sent.
 type signInsServer struct {
 	mu       sync.Mutex
 	sent     []string
+	listed   []string
 	refuse   *protocol.Error
 	slackErr string
 	readable []byte
@@ -33,6 +34,7 @@ type signInsServer struct {
 func (s *signInsServer) replies() map[string]*fakeReply {
 	sum := sha256.Sum256(s.readable)
 	preview := protocol.MemberSignInsExportResult{
+		Inventory: "inventory-test",
 		SignIns: []protocol.MemberSignIn{
 			{Agent: "claude", Login: "default", Kind: "subscription", Account: "max, ada@example.com", Moves: true, Dropped: 2},
 			{Agent: "linear", Login: "default", Kind: "API key"},
@@ -52,6 +54,7 @@ func (s *signInsServer) replies() map[string]*fakeReply {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.sent = append(s.sent, p.Passphrase)
+			s.listed = append(s.listed, p.Inventory)
 			if s.refuse != nil {
 				return s.refuse
 			}
@@ -97,7 +100,7 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := strings.TrimPrefix(strings.SplitN(tty.String(), "\n", 2)[0], "passphrase: ")
-	if len(srv.sent) != 1 || srv.sent[0] != made || len(strings.Split(made, "-")) != 10 || strings.Contains(out.String(), made) {
+	if len(srv.sent) != 1 || srv.sent[0] != made || srv.listed[0] != "inventory-test" || len(strings.Split(made, "-")) != 10 || strings.Contains(out.String(), made) {
 		t.Fatalf("sent %q, terminal %q, output %q", srv.sent, tty.String(), out.String())
 	}
 	wantStart := "This writes your sign-ins to a second file, encrypted with a passphrase.\n" +
@@ -127,6 +130,7 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 		want    string
 	}{
 		{[]string{"fourteen-chars"}, "a passphrase you type needs at least 15 characters"},
+		{[]string{"made-up-passphrase-\xff"}, "the passphrase is not valid UTF-8"},
 		{[]string{"made-up-passphrase-one", "made-up-passphrase-two"}, "the two passphrases differ; nothing was written"},
 	} {
 		typed(t, refused.answers...)

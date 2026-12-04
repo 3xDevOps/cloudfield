@@ -429,6 +429,11 @@ What it does not protect:
   sign-ins. Tag a machine you share
   ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)), or do
   not share the device you sign in from.
+- A device admitted as you through an edge under `edge-access account` is
+  you too, and can export your sign-ins, your Linear key included. After
+  losing a device, revoke it on the server and the edge
+  ([edge.md](edge.md#revoking-access)), then rotate your Linear key and the
+  API keys and GitHub token an export carries.
 - The server cannot tell the dashboard `cloudfield gui` serves from the CLI
   on the same device, so "only from the dashboard" for the member setting is
   kept by the CLI offering no command for it, not enforced against that
