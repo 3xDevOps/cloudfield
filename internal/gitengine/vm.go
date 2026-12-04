@@ -271,9 +271,13 @@ func ChownCheckout(dir string, uid, gid int) error {
 	})
 }
 
-// publishVM publishes the run branch at the HEAD of the checkout in the VM.
+// publishVM publishes the run branch at the HEAD of the checkout in the VM,
+// or at the final commit recorded for a VM that does not run.
 func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) (string, error) {
 	g, err := e.vmGit(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) && meta.FinalHead != "" {
+		return meta.FinalHead, e.publishVMHead(ctx, run, meta, meta.FinalHead)
+	}
 	if err != nil {
 		return "", err
 	}

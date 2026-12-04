@@ -98,18 +98,50 @@ func (r *checkoutVMs) powerOff(c *fakeContainer, code int) {
 
 // vmCheckoutGit is fakeGit for checkouts on their VM's disk: a commit needs
 // the VM's git service, and records the tree evidence retains once the VM is
-// down, until the session runs again.
+// down, until the session runs again. With committed set, a checkout holds
+// nothing uncommitted, so a save seals it.
 type vmCheckoutGit struct {
 	*fakeGit
 	rt         *checkoutVMs
 	failCommit atomic.Bool
+	committed  atomic.Bool
 
 	mu    sync.Mutex
 	final map[domain.RunID]bool
 }
 
+func (g *vmCheckoutGit) CheckoutSettled(context.Context, domain.RunID) bool {
+	return g.committed.Load()
+}
+
+func (g *vmCheckoutGit) SealCheckout(_ context.Context, run domain.RunID) (bool, error) {
+	if !g.rt.serves(run) {
+		return false, fmt.Errorf("fake git: session %s: %w", run, guest.ErrVMNotRunning)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.final[run] = true
+	return true, nil
+}
+
+func (g *vmCheckoutGit) CheckoutSealed(run domain.RunID) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.final[run]
+}
+
+func (g *vmCheckoutGit) UnsealCheckout(run domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.final, run)
+	return nil
+}
+
 func (g *vmCheckoutGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	if !g.rt.serves(run) {
+		if g.CheckoutSealed(run) {
+			return "", nil
+		}
 		return "", fmt.Errorf("fake git: session %s: %w", run, guest.ErrVMNotRunning)
 	}
 	if g.failCommit.CompareAndSwap(true, false) {

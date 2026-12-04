@@ -3,6 +3,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
@@ -34,6 +37,14 @@ const (
 // need, and Docker.
 func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
+	return kvmSchedulerOn(t, false, mutate)
+}
+
+// kvmSchedulerOn is kvmScheduler. With disks, each session's checkout lives
+// on a disk of its VM and the real git engine serves it, as on a server
+// that runs sessions in VMs, so the VM can be saved.
+func kvmSchedulerOn(t *testing.T, disks bool, mutate func(*Config)) (*testEnv, *vm.Runtime) {
+	t.Helper()
 	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
 		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER to boot real VMs")
@@ -50,11 +61,19 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vms, err := vm.New(vm.Config{
+	var checkouts *gitengine.Engine
+	var sched *Scheduler
+	vmCfg := vm.Config{
 		Docker: docker, DataDir: dir, Images: images,
 		Monitor: []string{server, vm.MonitorCommand}, Helper: server, ProgramUnit: memberhome.ProgramUnit, MinFreeDisk: -1,
 		HostCheck: func() error { return nil },
-	})
+	}
+	if disks {
+		vmCfg.CheckoutDisks = func(ctx context.Context, path, target string, uid, gid int) (string, guest.Checkout, bool, error) {
+			return checkouts.VMCheckoutDisk(ctx, path, target, uid, gid)
+		}
+	}
+	vms, err := vm.New(vmCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,16 +83,42 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 		cfg.ServerBinary = server
 		cfg.StandardImage = "docker.io/library/ubuntu:24.04"
 		cfg.RunCPULimit, cfg.RunMemoryBytes, cfg.RunPidsLimit = 1, kvmSessionMemory, 512
+		if disks {
+			// The git service in the VM needs git in the image.
+			cfg.StandardImage = cmp.Or(os.Getenv("AETHER_TEST_IMAGE"), "docker.io/library/buildpack-deps:bookworm-scm")
+			checkouts, err = gitengine.New(gitengine.Config{
+				ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: cfg.Bus,
+				VM: &gitengine.VM{Disks: images, Guest: vms.Git},
+				OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
+					_ = sched.RecordCommit(context.Background(), run, commit, at)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = checkouts.Close() })
+			cfg.Git = checkouts
+		}
 		if mutate != nil {
 			mutate(cfg)
 		}
 	})
+	sched = e.sched
 	return e, vms
 }
 
 // kvmEnhancedSession launches an Enhanced session of the mock agent in a
 // real VM, as the server runs one, and returns once its task's turn ended.
 func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
+	t.Helper()
+	e := kvmEnhancedScheduler(t, false, mutate...)
+	run, cid := e.kvmLaunch(t)
+	return e, run, cid
+}
+
+// kvmEnhancedScheduler is kvmSchedulerOn with the mock agent installed in
+// the member's home as Claude Code's adapter.
+func kvmEnhancedScheduler(t *testing.T, disks bool, mutate ...func(*Config)) *testEnv {
 	t.Helper()
 	agent := filepath.Join(t.TempDir(), "acp-mock")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
@@ -82,7 +127,7 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 	if out, buildErr := build.CombinedOutput(); buildErr != nil {
 		t.Fatalf("build the mock agent: %v\n%s", buildErr, out)
 	}
-	e, vms := kvmScheduler(t, func(cfg *Config) {
+	e, _ := kvmSchedulerOn(t, disks, func(cfg *Config) {
 		// Claude Code's profile, so the session is set up as one of its
 		// sessions is, with the mock as its adapter.
 		cfg.Harnesses = map[string]HarnessSpec{
@@ -107,6 +152,14 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 	if err = os.WriteFile(filepath.Join(home, ".local/bin/acp-mock"), bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	return e
+}
+
+// kvmLaunch launches an Enhanced session of the mock agent and returns once
+// its task's turn ended.
+func (e *testEnv) kvmLaunch(t *testing.T) (*domain.Run, runtime.ID) {
+	t.Helper()
+	vms := e.cfg.Runtime
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	launch := time.Now()
@@ -131,7 +184,7 @@ func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domai
 		t.Fatal(err)
 	}
 	t.Logf("launch to the end of the task's turn: %s; the session then holds %s bytes", launched.Round(time.Millisecond), strings.TrimSpace(memory))
-	return e, run, cid
+	return run, cid
 }
 
 // TestKVMTerminalTmpWorksForEveryUser opens the member's environment

@@ -194,7 +194,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
 	defer cancel()
 	var detachErr, saveErr error
-	aborted := false
+	aborted, sealed := false, false
 	if frozen {
 		saveErr = s.whileLettingGo(saveCtx, entry, func() error {
 			err := saver.Save(saveCtx, cid)
@@ -207,8 +207,10 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	} else {
 		s.mu.Lock()
 		// A save the memory guard or admission makes is for memory the host
-		// lacks: a wake waits for it, and is admitted like any other.
-		if entry.memorySaving == 0 {
+		// lacks: a wake waits for it, and is admitted like any other. It
+		// does not wait for the guest to stage a checkout either.
+		forMemory := entry.memorySaving > 0
+		if !forMemory {
 			entry.abortSleep = cancel
 			if entry.wakeWaits && s.superCtx.Err() == nil {
 				cancel()
@@ -216,6 +218,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		}
 		s.mu.Unlock()
 		detachErr = s.detachForSave(saveCtx, entry)
+		sealed = !forMemory && s.sealForSave(saveCtx, entry)
 		saveErr = saver.Save(saveCtx, cid)
 		// A save cut short by a wake says so; one that failed otherwise
 		// while a wake came in keeps its own error for the log.
@@ -247,11 +250,70 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		s.endSleep(entry, true)
 		return saveErr
 	}
+	if sealed {
+		if err := s.unsealAwake(ctx, entry); err != nil {
+			s.endSleep(entry, true)
+			return errors.Join(saveErr, err)
+		}
+	}
 	if err := s.reattach(ctx, entry, true); err != nil {
 		s.endSleep(entry, true)
 		return errors.Join(saveErr, err)
 	}
 	return errors.Join(saveErr, s.unmarkAsleep(entry))
+}
+
+// sealTimeout bounds what a save waits for the guest to stage its checkouts.
+// It is short because the staging spends the VM's CPU as the wake it
+// spares does: a guest that needs longer is thawed and woken to end.
+const sealTimeout = 3 * time.Second
+
+// sealForSave freezes the session's processes in entry's VM, which is about
+// to be saved, and has the git engine record that its checkouts hold
+// nothing uncommitted, so a kill or close of the saved session needs no
+// wake. It reports whether that is recorded; a session with uncommitted
+// work, or whose guest cannot freeze it, runs on until the save pauses it,
+// and is woken to end as before. The wake thaws a session saved frozen.
+// Only checkouts the diff watch, just stopped, left settled are tried: the
+// staging of any other costs the guest what the wake spends again.
+func (s *Scheduler) sealForSave(ctx context.Context, entry *supervised) bool {
+	s.mu.Lock()
+	run, cid := entry.runID, entry.containerID
+	s.mu.Unlock()
+	if !s.cfg.Git.CheckoutSettled(ctx, run) {
+		return false
+	}
+	sealCtx, cancel := context.WithTimeout(ctx, sealTimeout)
+	defer cancel()
+	if err := s.cfg.Runtime.Pause(sealCtx, cid); err != nil {
+		slog.Debug("scheduler: freeze a session for its save; ending it asleep will wake it", "run", run, "error", err)
+		return false
+	}
+	sealed, err := s.cfg.Git.SealCheckout(sealCtx, run)
+	// A wake that ends the save ends this too.
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("scheduler: record the checkout of a session being saved; ending it asleep will wake it", "run", run, "error", err)
+	}
+	if !sealed {
+		if err = s.cfg.Runtime.Resume(context.WithoutCancel(ctx), cid); err != nil {
+			slog.Warn("scheduler: thaw a session being saved; its wake thaws it", "run", run, "error", err)
+		}
+	}
+	return sealed
+}
+
+// unsealAwake takes back what sealForSave did for a VM that runs on.
+func (s *Scheduler) unsealAwake(ctx context.Context, entry *supervised) error {
+	s.mu.Lock()
+	run, cid := entry.runID, entry.containerID
+	s.mu.Unlock()
+	if err := s.cfg.Git.UnsealCheckout(run); err != nil {
+		return err
+	}
+	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
+		return fmt.Errorf("thaw the session: %w", err)
+	}
+	return nil
 }
 
 // whileLettingGo runs work, which saves entry's VM, while it lets go of
@@ -401,6 +463,10 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	s.mu.Lock()
 	cid, closed := entry.containerID, entry.retained
 	s.mu.Unlock()
+	// The session's processes run again from here, whatever follows.
+	if err := s.cfg.Git.UnsealCheckout(entry.runID); err != nil {
+		return woke{}, err
+	}
 	if run, runErr := s.cfg.Store.GetRun(ctx, entry.runID); runErr == nil {
 		s.resupplyCacheMount(ctx, run, cid)
 	} else {
@@ -692,14 +758,21 @@ func (s *Scheduler) saveAsleepRunning(ctx context.Context, entry *supervised) er
 
 // wakeBeforeEnd wakes a sleeping session VM before a kill or close takes its
 // lifecycle lock, so its processes end, and its work is committed, in a
-// running VM as in any running session. A wake that fails leaves the run to
-// endAsleepVM, so the kill or close goes ahead.
+// running VM as in any running session. A VM saved to disk holds nothing a
+// wake would add once its checkouts are sealed and its disks hold every
+// write it made, and is left to endAsleepVM. So is one whose wake fails,
+// and the kill or close goes ahead.
 func (s *Scheduler) wakeBeforeEnd(ctx context.Context, entry *supervised, actor domain.MemberID) {
 	s.mu.Lock()
 	asleep := !entry.asleepSince.IsZero() && !entry.retained && !entry.status.Terminal()
+	saved := entry.asleepSaved && entry.waking == nil
 	cid := entry.containerID
 	s.mu.Unlock()
-	if _, saving := s.saver(cid); !saving || !asleep {
+	saver, saving := s.saver(cid)
+	if !saving || !asleep {
+		return
+	}
+	if saved && saver.SavedSynced(cid) && s.cfg.Git.CheckoutSealed(entry.runID) {
 		return
 	}
 	if err := s.WakeRun(ctx, entry.runID, actor); err != nil {

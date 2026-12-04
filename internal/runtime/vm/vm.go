@@ -610,6 +610,17 @@ func (r *Runtime) SavedMemory(id runtime.ID) (uint64, error) {
 	return r.vms.savedMemory(key)
 }
 
+func (r *Runtime) SavedSynced(id runtime.ID) bool {
+	key, ok := vmKey(id)
+	if !ok {
+		return false
+	}
+	unlock := r.vms.lock(key)
+	defer unlock()
+	rec, err := r.vms.load(key)
+	return err == nil && rec.Saved && rec.CacheSynced
+}
+
 func (r *Runtime) Restore(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		return r.remote.call(ctx, v, "restore")

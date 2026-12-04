@@ -2001,7 +2001,28 @@ What applies to both steps:
   `--run-sleep-after` is, and keeps its disks, except the cache disk, without its memory
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
-  for a running one.
+  for a running one, with one exception: a session asleep on disk whose
+  checkouts the save recorded as holding nothing uncommitted ends as it
+  lies, and its VM is not restored.
+- To know that, a save the idle sweep makes compares, for each checkout,
+  the last diff snapshot, which it takes as it lets go of the diff watch,
+  with the commit the session branch is published at. Only when they are
+  the same tree does it freeze the session's processes in the guest and
+  have the guest stage each checkout as it does for the final commit. When
+  every staged tree is the tree of its `HEAD`, the server publishes the
+  session branch and records the commit, the guest writes its disks and is
+  paused, and the wake thaws the processes. A session whose snapshot shows
+  uncommitted work, or whose last snapshot was not recorded, as one over
+  the snapshot size limit is not, is saved as before, with no freeze and
+  no staging, and woken to end. So is one whose guest cannot freeze it or
+  whose staging finds a change made after the snapshot or takes over 3
+  seconds, which is thawed at once; one whose guest did not write its disks before the pause; and one
+  a server restart found asleep in memory. A save the server makes because
+  the host is short of memory, for the memory guard or to admit a launch
+  or a wake, never freezes or stages: it frees the memory first, and the
+  session is woken to end. A process that root in the VM moved out of the
+  session's cgroup is not frozen, and a file it writes to the checkout
+  between the staging and the pause is in the saved memory only.
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser

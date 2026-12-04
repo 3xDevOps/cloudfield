@@ -104,6 +104,8 @@ type MemoryUseRuntime interface {
 // SavedMemory the memory a Restore loads back, 0 for one not saved, once a
 // save or restore under way has finished; with an error, the most it may.
 // Restore of a container that holds no saved state fails with ErrNotSaved.
+// SavedSynced reports a saved container whose disks hold every write it
+// made before the save, so discarding the saved state loses no file.
 // SetCommand replaces the main command the next Start of a stopped
 // container runs, so one that starts again from its disk does not run its
 // launch command, with the task, again.
@@ -112,6 +114,7 @@ type SaveRuntime interface {
 	Save(context.Context, ID) error
 	Restore(context.Context, ID) error
 	SavedMemory(ID) (uint64, error)
+	SavedSynced(ID) bool
 	SetCommand(context.Context, ID, []string) error
 }
 

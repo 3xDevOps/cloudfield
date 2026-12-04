@@ -714,7 +714,8 @@ What changes:
   session stops its VM, which keeps its disks except the cache disk
   ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). Closing a
   session while it is asleep wakes it first, so its final commit has its
-  uncommitted changes.
+  uncommitted changes; one the idle sweep saved to disk with nothing
+  uncommitted is not woken.
 - Switching to `vm` moves no running session: a session already in a
   container keeps it, through the restart and its sleeps and relaunches, and
   gets a VM only when it needs a new container.

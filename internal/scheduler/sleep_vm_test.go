@@ -99,6 +99,8 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 
 func (r *saveRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
 
+func (r *saveRuntime) SavedSynced(id runtime.ID) bool { return r.isSaved(id) }
+
 func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

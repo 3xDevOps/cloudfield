@@ -1486,8 +1486,12 @@ free. Each receive of a VM's objects reserves the disk it may write against
 a server-wide counter, so several at once - and the second copy a published
 branch makes into the workspace repository - hold to that floor together
 rather than each spending the same free space.
-The server records the committed tree; while the VM does not run,
-evidence retains that tree. Without one, since only the VM can read the
+The server records the committed tree and commit; while the VM does not
+run, evidence retains that tree, a commit finds nothing to add, and the
+branch is published at that commit from the server's store. The save of an
+idle session whose checkouts hold nothing uncommitted records them too,
+with the session frozen
+([Sessions in VMs](failure-handling.md#sessions-in-vms)). Without a record, since only the VM can read the
 checkout's disk, the server boots the VM with an idle main process and no
 setup script to make the commit
 ([What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)). Pausing a VM whose

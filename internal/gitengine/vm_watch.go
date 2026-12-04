@@ -52,7 +52,9 @@ type vmWatch struct {
 	// completely, so an honest session keeps its overlap and totals.
 	lastFiles  []events.FileDiffStat
 	historyGap bool
-	lastWarn   time.Time
+	// refused is whether the last snapshot the VM reported went unrecorded.
+	refused  bool
+	lastWarn time.Time
 	// held answers the VM's held events of one count; the next count's
 	// first event starts a new budget of ids. heldIDs and heldAt bound them
 	// all to the watch's snapshot rate: one count's ids per snapshot.
@@ -89,7 +91,7 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 	// The session runs again, so its last commit no longer stands for its
 	// checkout.
 	if meta.FinalTree != "" {
-		if err = e.recordFinalTree(run, ""); err != nil {
+		if err = e.recordFinal(run, "", ""); err != nil {
 			return err
 		}
 	}
@@ -132,8 +134,10 @@ func (w *vmWatch) changedAt() (time.Time, bool) {
 }
 
 // stop with final asks the VM for one last snapshot first, which this
-// watch records before the VM's flush returns.
+// watch records before the VM's flush returns. CheckoutSettled reads the
+// tree it leaves.
 func (w *vmWatch) stop(final bool) {
+	flushed := false
 	if final {
 		w.flushing.Store(true)
 		select {
@@ -149,9 +153,17 @@ func (w *vmWatch) stop(final bool) {
 		if err != nil {
 			slog.Warn("gitengine: last diff snapshot of a session VM failed", "run", string(w.run), "error", err)
 		}
+		flushed = err == nil
 	}
 	w.cancel()
 	<-w.finished
+	w.e.mu.Lock()
+	defer w.e.mu.Unlock()
+	if flushed && !w.refused && !w.historyGap {
+		w.e.settled[w.run] = w.lastTree
+	} else {
+		delete(w.e.settled, w.run)
+	}
 }
 
 func (w *vmWatch) loop() {
@@ -219,6 +231,9 @@ func (w *vmWatch) follow() (bool, error) {
 			failure = w.record(ev.Diff)
 		default:
 			failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head)
+		}
+		if ev.Diff != nil {
+			w.refused = failure != nil
 		}
 		if failure != nil {
 			if now := time.Now(); now.Sub(w.lastWarn) >= diffWarnInterval {

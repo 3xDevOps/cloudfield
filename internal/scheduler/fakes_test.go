@@ -886,6 +886,11 @@ func (g *fakeGit) IsVMCheckout(domain.RunID) bool { return false }
 
 func (g *fakeGit) HostCheckout(domain.RunID) bool { return true }
 
+func (g *fakeGit) CheckoutSettled(context.Context, domain.RunID) bool       { return false }
+func (g *fakeGit) SealCheckout(context.Context, domain.RunID) (bool, error) { return false, nil }
+func (g *fakeGit) CheckoutSealed(domain.RunID) bool                         { return false }
+func (g *fakeGit) UnsealCheckout(domain.RunID) error                        { return nil }
+
 func (g *fakeGit) baseCommitFor(run domain.RunID) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -1086,3 +1086,65 @@ func TestStoppedVMSessionIsShownFromItsLastSnapshot(t *testing.T) {
 		t.Fatalf("patch of a removed checkout without its workspace = %+v, %v", patch, err)
 	}
 }
+
+// A checkout with uncommitted work is not sealed, and none of that work is
+// copied to the server. One the agent committed
+// is: its branch is published, and with the VM down a commit adds nothing,
+// the branch is published again and evidence is captured, each as with the
+// VM up. Unsealed, the commit needs the VM again.
+func TestSealedCheckoutEndsWithoutItsVM(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sealed, err := p.host.SealCheckout(ctx, testRun); err != nil || sealed || p.host.CheckoutSealed(testRun) {
+		t.Fatalf("seal of a checkout with uncommitted work = %v, %v, then sealed %v; want it left unsealed", sealed, err, p.host.CheckoutSealed(testRun))
+	}
+	store := filepath.Join(filepath.Dir(p.repo), "..", "checkouts", string(testRun)+".diffsnap")
+	blob := runGit(t, p.checkout, "hash-object", "work.txt")
+	if out, err := exec.Command("git", "-C", store, "cat-file", "-t", blob).CombinedOutput(); err == nil {
+		t.Fatalf("the seal copied the uncommitted work.txt to the server's store as a %s; want it left in the VM", out)
+	}
+	runGit(t, p.checkout, "add", "-A")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "agent work")
+	head, tree := runGit(t, p.checkout, "rev-parse", "HEAD"), runGit(t, p.checkout, "rev-parse", "HEAD^{tree}")
+	if sealed, err := p.host.SealCheckout(ctx, testRun); err != nil || !sealed || !p.host.CheckoutSealed(testRun) {
+		t.Fatalf("seal of a committed checkout = %v, %v, then sealed %v", sealed, err, p.host.CheckoutSealed(testRun))
+	}
+	if got := runGit(t, p.repo, "rev-parse", "refs/heads/"+p.branch); got != head {
+		t.Fatalf("the seal published the branch at %s, want the checkout's HEAD %s", got, head)
+	}
+	end := func(packet string) (commit, published, evidence string) {
+		t.Helper()
+		commit, err := p.host.CommitAll(ctx, testRun, "wip: a task", domain.GitIdentity{}, nil)
+		if err != nil {
+			t.Fatalf("%s: commit: %v", packet, err)
+		}
+		if published, err = p.host.PublishRunBranch(ctx, testRun); err != nil {
+			t.Fatalf("%s: publish: %v", packet, err)
+		}
+		revision, err := p.host.CaptureEvidence(ctx, testRun, packet)
+		if err != nil {
+			t.Fatalf("%s: evidence: %v", packet, err)
+		}
+		return commit, published, revision.Tree
+	}
+	p.down.Store(true)
+	commit, published, evidence := end("asleep")
+	if commit != "" || published != head || evidence != tree {
+		t.Fatalf("ended with its VM down: commit %q, branch published at %s, evidence tree %s; want no commit, %s and %s", commit, published, evidence, head, tree)
+	}
+	p.down.Store(false)
+	if c, pub, ev := end("awake"); c != commit || pub != published || ev != evidence {
+		t.Fatalf("ended with its VM up: commit %q, branch published at %s, evidence tree %s; want what its end with the VM down gave", c, pub, ev)
+	}
+
+	if err := p.host.UnsealCheckout(testRun); err != nil || p.host.CheckoutSealed(testRun) {
+		t.Fatalf("unseal = %v, then sealed %v", err, p.host.CheckoutSealed(testRun))
+	}
+	p.down.Store(true)
+	if _, err := p.host.CommitAll(ctx, testRun, "wip: a task", domain.GitIdentity{}, nil); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Fatalf("commit of an unsealed checkout with its VM down = %v, want the VM asked for", err)
+	}
+}
