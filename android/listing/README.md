@@ -46,7 +46,7 @@ instruction set 1 at submission; neither value is in the repository.
 | Category | Productivity |
 | Contact email | The publisher's support address; not in the repository |
 | Website | <https://github.com/3xDevOps/cloudfield> |
-| Release file | `aether-android.aab` from the GitHub release: the bundle holds only `ai.cloudfield.android` (`bundleCloudfieldRelease`, Makefile). See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
+| Release file | `aether-android.aab` from a GitHub release from `v0.11.0-nightly.15` on: that bundle holds only `ai.cloudfield.android` (`bundleCloudfieldRelease`, Makefile). The same file name on `v0.10.0` and older holds `io.aether.android`; never upload it. See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
 
 Play's asset rules are at
 <https://support.google.com/googleplay/android-developer/answer/9866151>.
@@ -157,6 +157,10 @@ through Google Play"
    App Signing is kept, register the upload key's certificate as a second key
    for the package before the 2027 global rollout. Otherwise the two channels
    are one key and one registration.
+3. While releases still carry `aether-android.apk`, `io.aether.android` is a
+   second package, distributed only off Play, so Play does not register it.
+   Register it and its release signing certificate in the Android Developer
+   Console as well, and keep it out of the Play listing.
 
 ## Policy positions
 

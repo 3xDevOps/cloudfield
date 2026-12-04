@@ -573,7 +573,8 @@ Every [release](https://github.com/3xDevOps/cloudfield/releases) publishes
 CLI as `aether-linux-<arch>`, `aether-darwin-<arch>` and
 `aether-windows-<arch>.exe`; `aether-server-linux-<arch>`;
 `aether-edge-linux-<arch>`; `aether-desktop-windows-<arch>.zip`; and
-`aether-android.apk`, `cloudfield-android.apk` and `aether-android.aab`. `aether-edge` also ships as the image
+`aether-android.apk`, `cloudfield-android.apk` (from `v0.11.0-nightly.15` on)
+and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
@@ -665,13 +666,18 @@ To diagnose startup failures, run `cloudfield gui` in a terminal.
 ## Android app
 
 The Android app shows the dashboard full screen on a phone. It is not on
-Google Play yet; every release carries `cloudfield-android.apk`, the app with
-package `ai.cloudfield.android`, and `aether-android.apk`, the older app
-([Move from the old app](#move-from-the-old-app)). What it stores and
-sends is in [privacy.md](privacy.md), its licences in [notices.md](notices.md).
+Google Play yet. Releases from `v0.11.0-nightly.15` on carry
+`cloudfield-android.apk`, the app with package `ai.cloudfield.android`, and
+`aether-android.apk`, the older app with package `io.aether.android`
+([Move from the old app](#move-from-the-old-app)); `v0.10.0` and older carry
+only `aether-android.apk`. What it stores and sends is in
+[privacy.md](privacy.md), its licences in [notices.md](notices.md).
 
-1. On the phone, download `cloudfield-android.apk` from the
-   [latest release](https://github.com/3xDevOps/cloudfield/releases/latest).
+1. On the phone, open the
+   [latest release](https://github.com/3xDevOps/cloudfield/releases/latest)
+   and download `cloudfield-android.apk`. If that release lists only
+   `aether-android.apk`, download that one and move to the new app once a
+   release carries it.
 2. When Android asks, allow your browser to install apps, then open the file.
 3. Choose how the app reaches your server: **Cloudfield Edge** or **Tailscale**.
 
@@ -707,9 +713,16 @@ which may need approval; in **Tailscale** mode type the server's MagicDNS name
 again. Once it is installed the banner
 offers **Remove this app**, which opens the old app's App info. The old app
 keeps checking for updates against its own `aether-android.apk`; the new app
-checks against `cloudfield-android.apk`. Turn on **Notify this device** in the
-new app, then remove the old one. The old phone entry stays on a server that
-lists devices until you remove it:
+checks against `cloudfield-android.apk`. An old app without the banner, such
+as one from `v0.10.0`, moves the same way by hand: download
+`cloudfield-android.apk` from a release that lists it.
+
+Turn on **Notify this device** in the new app, then remove the old one. In
+**Cloudfield Edge** mode the old app stays a device on the server. Before you
+sign in with the new app, run `cloudfield device list` and note the old
+phone's ID: both phones can carry the same label. Once the new app works,
+revoke only that ID. Revoking takes effect at once, with no confirmation, and
+the entry stays in the list as `revoked`:
 
 ```sh
 cloudfield device list
