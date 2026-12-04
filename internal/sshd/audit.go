@@ -52,6 +52,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodMemberRole:           true,
 	protocol.MethodMemberApprove:        true,
 	protocol.MethodMemberRemove:         true,
+	protocol.MethodMemberDeviceApprove:  true,
 	protocol.MethodMemberDeviceRevoke:   true,
 	protocol.MethodMemberIdentityRemove: true,
 	protocol.MethodMemberMergeAccept:    true,
@@ -81,11 +82,12 @@ var assistantReads = map[string]bool{
 type auditNoteKey struct{}
 
 // auditNote is what the call behind a dispatch learns for its audit entry:
-// whether it changed something, and the first workspace the server
-// resolved for it.
+// whether it changed something, the first workspace the server resolved
+// for it, and the device it found.
 type auditNote struct {
 	changed   bool
 	workspace domain.WorkspaceID
+	device    domain.DeviceID
 	// always marks an answer that also turned auto-allow on, or a launch
 	// that chose it, which is audited whoever made it.
 	always bool
@@ -97,6 +99,13 @@ type auditNote struct {
 func noteChange(ctx context.Context) {
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
 		note.changed = true
+	}
+}
+
+// noteDevice records dev as the device the call behind ctx found.
+func noteDevice(ctx context.Context, dev domain.DeviceID) {
+	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
+		note.device = dev
 	}
 }
 
@@ -181,8 +190,18 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole, protocol.MethodMemberApprove,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke, protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID
+	case protocol.MethodMemberDeviceApprove:
+		// Never the caller's text, which can hold a live approval code.
+		target = ""
+		if note != nil {
+			target = string(note.device)
+		}
 	case protocol.MethodMemberDeviceRevoke:
 		target = ids.DeviceID
+		// A refused call may carry a live approval code as its device id.
+		if store.IsApprovalCode(target) {
+			target = ""
+		}
 	case protocol.MethodMemberMergeAccept:
 		target = cmp.Or(res.Merge.AbsorbedID, ids.ProposalID)
 	case protocol.MethodSlackUnlink:
@@ -194,7 +213,9 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
 	}
-	if workspace == "" && ids.RunID != "" {
+	// A device approval acts on no run; a run_id beside it would show the
+	// entry to that run's workspace admins.
+	if workspace == "" && ids.RunID != "" && method != protocol.MethodMemberDeviceApprove {
 		if r, err := s.cfg.Store.GetRun(ctx, domain.RunID(ids.RunID)); err == nil {
 			workspace = string(r.WorkspaceID)
 		}
