@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path"
@@ -563,7 +564,10 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 	}
 	if !s.retainedListed.Load() {
 		if unread, _ := s.retainedUnread.Load().(string); unread != "" {
-			return nil, fmt.Errorf("the server could not read the record of a kept session container, so that container may still mount this login: %s; the server reads its records again every hour, and the server's operator repairs or removes that file if this persists", unread)
+			// The record's path names a session, perhaps a teammate's: the
+			// operator reads it in the log, the caller only the reason.
+			slog.Warn("scheduler: login in use refused on an unread kept session record", "record", unread)
+			return nil, errors.New("the server could not read the record of a kept session container, so that container may still mount this login; the server reads its records again every hour, and the server's operator, whose log names the file, repairs or removes it if this persists")
 		}
 		return nil, errors.New("the server has not yet read the record of every kept session container, so one may still mount this login; try again in a moment")
 	}
