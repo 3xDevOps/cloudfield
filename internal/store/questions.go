@@ -99,7 +99,7 @@ type QuestionStore interface {
 	CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool, error)
 	QuestionByID(ctx context.Context, id string) (*Question, error)
 	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *RunMessage, error)
-	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error
+	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
 	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error
@@ -391,13 +391,35 @@ func insertQuestionReply(ctx context.Context, tx *sql.Tx, m *RunMessage) (bool, 
 	return true, nil
 }
 
-// ReopenQuestion undoes by's answer whose delivery failed.
-func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE questions SET state = 'open', answer = '', answered_by = '', answered_through = '', closed_at = NULL
-		WHERE id = ? AND state = 'answered' AND answered_by = ?`, id, by); err != nil {
-		return fmt.Errorf("store: reopen question %s: %w", id, err)
+// ReopenQuestion undoes by's answer whose delivery failed, against what
+// happened meanwhile: superseded once its run filed a newer needs-input
+// question, dismissed once the run was archived, else open. It returns
+// the state the question is in afterwards.
+func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error) {
+	ts, err := encodeTime(at)
+	if err != nil {
+		return "", fmt.Errorf("store: reopen question %s: %w", id, err)
 	}
-	return nil
+	const (
+		newer    = `EXISTS (SELECT 1 FROM questions n WHERE n.run_id = questions.run_id AND n.source = 'needs-input' AND n.rowid > questions.rowid)`
+		archived = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND archived_at IS NOT NULL)`
+	)
+	var state string
+	err = d.db.QueryRowContext(ctx, `UPDATE questions SET
+		state = CASE WHEN `+newer+` THEN 'superseded' WHEN `+archived+` THEN 'dismissed' ELSE 'open' END,
+		closed_at = CASE WHEN `+newer+` OR `+archived+` THEN ?1 ELSE NULL END,
+		answer = '', answered_by = '', answered_through = ''
+		WHERE id = ?2 AND state = 'answered' AND answered_by = ?3 RETURNING state`, ts, id, by).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		var q *Question
+		if q, err = d.QuestionByID(ctx, id); err == nil {
+			return q.State, nil
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: reopen question %s: %w", id, err)
+	}
+	return state, nil
 }
 
 // ErrQuestionRunLive refuses to dismiss a question whose run is live: the

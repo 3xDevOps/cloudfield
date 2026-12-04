@@ -201,9 +201,9 @@ func (s *Service) Question(ctx context.Context, id string) (*store.Question, err
 }
 
 // ReopenQuestion undoes by's answer to a needs-input question whose
-// delivery as the next prompt failed.
-func (s *Service) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error {
-	return s.cfg.Questions.ReopenQuestion(ctx, id, by)
+// delivery as the next prompt failed, and returns its state afterwards.
+func (s *Service) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error) {
+	return s.cfg.Questions.ReopenQuestion(ctx, id, by, s.now())
 }
 
 // DismissQuestion closes by's open question of a run that ended.

@@ -179,6 +179,17 @@ func TestQuestionIsItsRecipientsToAnswer(t *testing.T) {
 		perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "belongs to "+e.member.DisplayName+" and nobody controls it") {
 		t.Fatalf("a collaborator's answer with nobody in control = %v, want a refusal naming the owner", perr)
 	}
+	needs := &store.Question{RunID: run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n1",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), needs, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("a collaborator's answer to a needs-input question = %v, want CodeDenied", perr)
+	}
+	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionOpen {
+		t.Fatalf("needs-input question after a refused answer = %+v, %v; want open", q, err)
+	}
 	writer, _, err := e.srv.Local(bob.ID).ACP(t.Context(), protocol.ACPStreamRequest{RunID: string(run.ID), Write: true, ControlSessionID: "bob-tab"})
 	if err != nil {
 		t.Fatal(err)
@@ -193,23 +204,30 @@ func TestQuestionIsItsRecipientsToAnswer(t *testing.T) {
 	}
 
 	ended := askOwner(t, svc, e.run.ID, "k2", protocol.CoordQuestionChoice{})
+	endedNeeds := &store.Question{RunID: e.run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:n2",
+		Text: "Which region?", Urgency: protocol.QuestionUrgencyBlocking}
+	if _, err := e.db.CreateQuestion(t.Context(), endedNeeds, 0); err != nil {
+		t.Fatal(err)
+	}
 	e.run.Status = domain.RunCompleted
 	if err := e.db.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
-	dismiss := func(member domain.MemberID) *protocol.Error {
-		_, perr := callJSON(t, e, member, protocol.MethodQuestionDismiss, protocol.QuestionDismissParams{QuestionID: ended})
+	dismiss := func(member domain.MemberID, id string) *protocol.Error {
+		_, perr := callJSON(t, e, member, protocol.MethodQuestionDismiss, protocol.QuestionDismissParams{QuestionID: id})
 		return perr
 	}
-	if perr := dismiss(bob.ID); perr == nil || perr.Code != protocol.CodeDenied {
-		t.Fatalf("a collaborator's dismiss = %v, want CodeDenied", perr)
-	}
-	if perr := dismiss(e.member.ID); perr != nil {
-		t.Fatalf("the owner's dismiss = %v", perr)
+	for _, id := range []string{ended, endedNeeds.ID} {
+		if perr := dismiss(bob.ID, id); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("a collaborator's dismiss of %s = %v, want CodeDenied", id, perr)
+		}
+		if perr := dismiss(e.member.ID, id); perr != nil {
+			t.Fatalf("the owner's dismiss of %s = %v", id, perr)
+		}
 	}
 }
 
-// Turning questions on with steer_others repeated, as the CLI sends it,
+// Turning questions on without steer_others, as the CLI sends it,
 // changes no one's right to steer, so whoever controls a session keeps
 // control.
 func TestQuestionsSettingKeepsControl(t *testing.T) {
@@ -221,7 +239,7 @@ func TestQuestionsSettingKeepsControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = writer.Close() }()
-	on := map[string]any{"workspace_id": string(e.ws.ID), "steer_others": "", "questions": true}
+	on := map[string]any{"workspace_id": string(e.ws.ID), "questions": true}
 	if err := controlClient(t, e).Call(protocol.MethodWorkspaceSettings, on, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -331,10 +349,10 @@ func TestWorkspaceSettingsQuestions(t *testing.T) {
 		t.Fatalf("workspace = %+v, %v; result %+v; want questions on and steer_others kept", ws, err, sr.Workspace)
 	}
 
-	// The CLI repeats steer_others; the result always carries questions,
-	// so it can tell a server without the setting.
+	// The result always carries questions, so the CLI can tell a server
+	// without the setting.
 	var raw json.RawMessage
-	off := map[string]any{"workspace_id": string(e.ws.ID), "steer_others": domain.SteerOthersAdminsOnly, "questions": false}
+	off := map[string]any{"workspace_id": string(e.ws.ID), "questions": false}
 	if err = controlClient(t, e).Call(protocol.MethodWorkspaceSettings, off, &raw); err != nil || !strings.Contains(string(raw), `"questions":false`) {
 		t.Fatalf("workspace.settings questions off = %s, %v; want the questions field", raw, err)
 	}

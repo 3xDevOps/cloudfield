@@ -1473,8 +1473,8 @@ not replay `run.input.respond`.
 
 `question.answer` and `question.dismiss` admit only the question's recipient:
 the member in control of the session while one is (`control_held` for anyone
-else), else its current owner. A `needs-input` question's answer is instead
-posted as `run.inject` posts a prompt, with its admission.
+else), else its current owner. A `needs-input` question's answer is then
+posted as `run.inject` posts a prompt.
 An answer that lost to another answer, the default, supersession or dismissal
 is `-32003`, so the gateway replays neither `question.answer` nor
 `question.dismiss`.

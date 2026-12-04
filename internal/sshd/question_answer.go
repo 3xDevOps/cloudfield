@@ -24,7 +24,7 @@ func init() {
 type QuestionService interface {
 	Question(ctx context.Context, id string) (*store.Question, error)
 	AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error)
-	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error
+	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID) (*store.Question, error)
 }
 
@@ -70,9 +70,9 @@ func questionTarget(s *Server, ctx context.Context, raw json.RawMessage) (permis
 	return target, nil
 }
 
-// questionAnswer is question.answer. A needs-input question's answer is
-// the session's next prompt, as run.inject delivers it; any other's is
-// mail, under the control admission run.input.respond uses.
+// questionAnswer is question.answer, for the question's recipient. A
+// needs-input question's answer is the session's next prompt, as
+// run.inject delivers it; any other's is mail.
 func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	const method = protocol.MethodQuestionAnswer
 	p, perr := decodeParams[protocol.QuestionAnswerParams](raw)
@@ -107,20 +107,21 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		answered, err = svc.AnswerQuestion(ctx, answer)
 		return err
 	}
-	if q.Source == store.QuestionFromNeedsInput {
-		err = act()
-	} else {
-		err = s.admitRecipient(ctx, member, q.RunID, method, act)
-	}
+	err = s.admitRecipient(ctx, member, q.RunID, method, act)
 	if perr = s.questionChangeError(ctx, method, q, answered, err); perr != nil {
 		return nil, perr
 	}
+	// Delivered after admitRecipient released its locks: run.inject takes
+	// the run's control admission itself.
 	if q.Source == store.QuestionFromNeedsInput {
 		if perr = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
-			if err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); err != nil {
+			switch state, err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); {
+			case err != nil:
 				perr.Message += fmt.Sprintf("; question %s stays answered: %v", q.ID, err)
-			} else {
+			case state == protocol.QuestionOpen:
 				perr.Message += fmt.Sprintf("; question %s is open again", q.ID)
+			default:
+				perr.Message += fmt.Sprintf("; question %s is now %s", q.ID, state)
 			}
 			return nil, perr
 		}
@@ -230,11 +231,7 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 		dismissed, err = svc.DismissQuestion(ctx, q.ID, member)
 		return err
 	}
-	if q.Source == store.QuestionFromNeedsInput {
-		err = act()
-	} else {
-		err = s.admitRecipient(ctx, member, q.RunID, method, act)
-	}
+	err = s.admitRecipient(ctx, member, q.RunID, method, act)
 	if perr = s.questionChangeError(ctx, method, q, dismissed, err); perr != nil {
 		return nil, perr
 	}

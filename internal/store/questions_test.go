@@ -198,6 +198,54 @@ func TestQuestionsOfEndedRunsAreDismissed(t *testing.T) {
 	}
 }
 
+// A needs-input answer whose delivery failed goes back to what the
+// question is now: open while still current, superseded once the run
+// asked a newer needs-input question, dismissed once the run was
+// archived; and the state it ends in is returned.
+func TestReopenQuestionResolvesAgainstWhatHappenedMeanwhile(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ws := questionsWorkspace(t, db)
+	m := mustCreateMember(t, db)
+	now := time.Now().UTC()
+	needsInput := func(run domain.RunID, text string) *Question {
+		q := &Question{RunID: run, Source: QuestionFromNeedsInput, IdempotencyKey: "needs-input:" + text, Text: text, Urgency: "blocking"}
+		if _, err := db.CreateQuestion(ctx, q, 0); err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	answer := func(q *Question) {
+		if _, _, err := db.CloseQuestion(ctx, QuestionClose{ID: q.ID, To: "answered", Answer: "eu-west", AnsweredBy: m.ID, At: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	q := needsInput(run.ID, "Which region?")
+	answer(q)
+	if state, err := db.ReopenQuestion(ctx, q.ID, m.ID, now); err != nil || state != "open" {
+		t.Fatalf("reopen while current = %q, %v; want open", state, err)
+	}
+	answer(q)
+	needsInput(run.ID, "Which zone?")
+	if state, err := db.ReopenQuestion(ctx, q.ID, m.ID, now); err != nil || state != "superseded" {
+		t.Fatalf("reopen after a newer needs-input = %q, %v; want superseded", state, err)
+	}
+	if state, err := db.ReopenQuestion(ctx, q.ID, m.ID, now); err != nil || state != "superseded" {
+		t.Fatalf("reopen of a question no longer answered = %q, %v; want its state, superseded", state, err)
+	}
+
+	archived := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
+	q = needsInput(archived.ID, "Which region?")
+	answer(q)
+	if _, err := db.db.ExecContext(ctx, `UPDATE runs SET status = 'completed', archived_at = 1 WHERE id = ?`, archived.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := db.ReopenQuestion(ctx, q.ID, m.ID, now); err != nil || state != "dismissed" {
+		t.Fatalf("reopen after the run was archived = %q, %v; want dismissed", state, err)
+	}
+}
+
 // The same text asked in person is a new question, not the open one a
 // connector may answer.
 func TestInPersonAskIsNotTheOpenQuestion(t *testing.T) {

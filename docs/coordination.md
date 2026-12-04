@@ -1349,17 +1349,19 @@ cloudfield workspace settings --questions on
 ```
 
 With them off, `coord.ask` to owner is refused with `CodeUnavailable` naming
-the setting, `coord.status` does not list the `coord.ask.owner` capability,
-`coord.report` ignores `questions` and files nothing, `aether_ask` and
-`aether_report` do not offer the fields, the role card has no line on asking the
-owner, and no deadline is taken. `question.answer` and `question.dismiss` are
+the setting, `coord.status` lists neither the `coord.ask.owner` nor the
+`coord.report.questions` capability, `coord.report` ignores `questions` and
+files nothing, `aether_ask` and `aether_report` do not offer the fields,
+`cloudfield-internal ask --help` and `report --help` print today's text, the
+role card has no line on asking the owner, and no deadline is taken. `question.answer` and `question.dismiss` are
 refused with `CodeUnavailable` naming the setting, for questions asked while it
 was on too; a session's next report still supersedes its earlier needs-input
 question, so turning the setting on again brings no stale one back. A session
 reads the setting when it asks or reports; its role card and MCP tools follow
 it from the session's next launch. `cloudfield workspace settings --questions`
-sends the workspace's current `steer_others` along and refuses, changing
-nothing, when the server's workspaces carry no `questions` field:
+sends no `steer_others` unless `--message-others` is given, so who may steer
+stays as the server holds it, and refuses, changing nothing, when the
+server's workspaces carry no `questions` field:
 `this server does not support the questions setting`.
 With them on:
 
@@ -1408,8 +1410,9 @@ takes, and nothing changes.
 `ask --owner` is refused with `CodeInvalidParams` without a default, and
 where mail does not wake the session: a protected session, a Background
 session, or a Standard launch without a mail wake (see
-[Agent instructions](#agent-instructions)); their `coord.status` does not list
-`coord.ask.owner`. Those sessions report
+[Agent instructions](#agent-instructions)); their `coord.status` lists
+`coord.report.questions` but not `coord.ask.owner`, so they file questions
+with a report and do not ask on their own. Those sessions report
 `needs-input`, which suits only a question without which nothing can proceed.
 A session holds at most 3 open questions; a live subsession's count against
 its lead, and those of sessions that ended count against nobody. A fourth is
@@ -1433,24 +1436,26 @@ next prompt, as before. The session's next report of any outcome marks it
 `superseded`.
 
 Members answer with `question.answer` (`question_id` and `option_id`, or
-`text` in words). A needs-input question's answer is posted as `run.inject`
-posts a prompt, with its admission. If the post fails or its receipt is
-`not_sent`, the question is open again and the error gives the delivery's
-failure; a server restart after the answer is recorded and before the prompt
-is posted leaves it answered with no prompt, so type the prompt instead. Any
-other question is its recipient's: the member in control of the session while
-one is (`control_held` for anyone else), else the session's current owner
-(`CodeDenied` for anyone else), who must still have Steer; this is checked
-under the locks a handoff and a control change take, as the answer is
-recorded. A connector needs `write` for a needs-input
+`text` in words). A question is its recipient's: the member in control of the
+session while one is (`control_held` for anyone else), else the session's
+current owner (`CodeDenied` for anyone else), who must still have Steer; this
+is checked under the locks a handoff and a control change take, as the answer
+is recorded. A needs-input question's answer is then, with those locks
+released, posted as `run.inject` posts a prompt. If the post fails or its
+receipt is `not_sent`, the answer is undone against what happened meanwhile:
+the question is `superseded` if the session filed a newer needs-input
+question, `dismissed` if it was archived, else open again; the error gives
+the delivery's failure and that state. A server restart after the answer is
+recorded and before the prompt is posted leaves it answered with no prompt,
+so type the prompt instead. A connector needs `write` for a needs-input
 question and `control` for any other `blocking` one, and is refused every
 `in_person` question; the Assistant cannot answer questions. An answer that
 loses returns `CodeConflict`: `question q-… is already answered since <time>
 by <member>`. One that lost to the default while the session is live says
 `question q-… took its default at <time>; answering again sends your answer to
 the session as a late answer`. `question.dismiss` closes an open question of a
-session that ended (`dismissed`), with the same recipient rule except for a
-needs-input question, and archiving a session dismisses its open questions.
+session that ended (`dismissed`), with the same recipient rule, and archiving
+a session dismisses its open questions.
 
 ### Subsessions
 
