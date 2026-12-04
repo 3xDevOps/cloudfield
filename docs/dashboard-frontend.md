@@ -7456,7 +7456,9 @@ protocol error code.
 ("Added second in your Claude Code login order") and its live **Automatic** and **Use
 for shares** switches, the same calls as on its row; a login billed per use
 says why it is off for shares. A sign-in that added nothing shows the
-server's words verbatim, with **Start again**.
+server's words verbatim at once. **Start again** waits for an
+`agent.login.list` read made after the sign-in ended; a failed read shows
+its error verbatim with **Retry** instead.
 A guide the server names in its words (`docs/<file>.md#<anchor>`) is a link
 to that guide on GitHub (`ui/server-text.tsx`).
 
@@ -7486,8 +7488,8 @@ one): **Add login** and each added login's **Sign in again** show
 disabled with that reason verbatim beside them, the dialog opened in add
 or again mode shows it in place of its first step with **Close**, and a
 sign-in that ended refused offers no **Start again**. The default login's
-**Sign in** stays. **Start again** also stays off for a login no longer in
-the list.
+**Sign in** stays. **Start again** of a **Sign in again** shows only while
+that read still lists the login.
 
 A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab

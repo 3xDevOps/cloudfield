@@ -138,9 +138,19 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const { busy: cancelling, error: cancelError, cancel } = useCancelSignIn(client, loginAgent, closeSignIn)
   // While the intro offers a running sign-in, its end on another device drops the offer.
   const offered = phase.step === 'name' ? signIn?.login_id : undefined
+  // Start again after a sign-in ended waits for a list read after the end, so it never acts on a list from before it.
+  const [afterEnd, setAfterEnd] = useState<'reading' | 'read' | 'failed'>('reading')
+  const readAfterEnd = () => {
+    setAfterEnd('reading')
+    void reload().then((landed) => setAfterEnd(landed ? 'read' : 'failed'))
+  }
   useSignInResult(client, loginAgent, running?.id ?? offered, (outcome) => {
-    if (running) setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, outcome })
-    else if (offered) setOver(offered)
+    if (running) {
+      setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, outcome })
+      readAfterEnd()
+      return
+    }
+    if (offered) setOver(offered)
     void reload()
   })
 
@@ -192,7 +202,20 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             </div>
           </>
         ) : 'refused' in outcome && (
-          <NothingAdded text={outcome.refused} onClose={closeSignIn} onAgain={addedRefused ? undefined : () => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }} />
+          <>
+            {afterEnd === 'failed' && (
+              <Callout tone="failed" title="Your logins were not read" actions={<Button size="sm" variant="secondary" onClick={readAfterEnd}>Retry</Button>}>
+                <span className="font-code">{readError}</span>
+              </Callout>
+            )}
+            <NothingAdded
+              text={outcome.refused}
+              onClose={closeSignIn}
+              onAgain={afterEnd === 'read' && !addedRefused && (!replaces || logins?.some((login) => login.id === replaces))
+                ? () => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }
+                : undefined}
+            />
+          </>
         )}
       </>
     )

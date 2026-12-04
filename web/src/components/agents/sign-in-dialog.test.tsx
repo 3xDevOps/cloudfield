@@ -195,7 +195,7 @@ describe('sign-in dialog: add', () => {
     const steps = within(dialog).getByRole('list', { name: 'Steps' })
     expect(steps.textContent).not.toContain('Done')
     expect(steps.querySelector('[aria-current="step"]')!.textContent).toBe('Not added, failed')
-    await user.click(within(dialog).getByRole('button', { name: 'Start again' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Start again' }))
     expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeDefined()
   })
 
@@ -208,6 +208,51 @@ describe('sign-in dialog: add', () => {
     expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
     await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).find((button) => button.textContent === 'Close')!)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('offers no Start again for a Sign in again whose login was removed meanwhile', async () => {
+    const user = userEvent.setup()
+    const removed = 'login work was removed while you signed in; nothing was added'
+    const client = show({
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000010' })),
+      agentLoginResult: vi.fn(async () => {
+        vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback] }))
+        throw new ApiError(200, removed, -32603)
+      }),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id, name: 'work' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
+    await within(dialog).findByRole('heading', { name: 'Not signed in again: work' })
+    await waitFor(() => expect(client.agentLoginState).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull()
+    expect(within(dialog).getByRole('alert').textContent).toBe(removed)
+  })
+
+  it('offers Start again after a refusal only once the list is read again, and shows a failed read with Retry', async () => {
+    const user = userEvent.setup()
+    const refusal = 'the sign-in ended before Claude Code saved a login; nothing was added'
+    let fail = (_: Error) => {}
+    const client = show({
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000011' })),
+      agentLoginResult: vi.fn(async () => {
+        vi.mocked(client.agentLoginState).mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+        throw new ApiError(200, refusal, -32603)
+      }),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Name' }), 'spare')
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(refusal)
+    expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull()
+    await act(async () => fail(new Error('agent.login.list: the server is restarting')))
+    expect(await within(dialog).findByText('agent.login.list: the server is restarting')).toBeDefined()
+    expect(within(dialog).queryByRole('button', { name: 'Start again' })).toBeNull()
+    vi.mocked(client.agentLoginState).mockResolvedValue(state())
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('button', { name: 'Start again' })).toBeDefined()
   })
 
   it('offers no Start again once the server refuses added logins', async () => {
