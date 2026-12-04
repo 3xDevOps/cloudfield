@@ -25,12 +25,11 @@ export async function openConnectorsDialogsAfterLoad(page: Page, aether: Aether,
   if (saved) {
     await page.goto(url)
     await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
-    await page.evaluate(() => {
-      for (const k of Object.keys(localStorage).filter((k) => k.startsWith('aether.snapshot.v1:'))) {
-        const entry = JSON.parse(localStorage.getItem(k) as string) as { identity: string }
-        localStorage.setItem(k, JSON.stringify({ ...entry, identity: 'previous-member' }))
-      }
-    })
+    const planted = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('aether.snapshot.v1:')).map((k) => [k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) as string), identity: 'previous-member' })]))
+    // Written in the incoming document: the old one's pagehide saves the live identity over it.
+    await page.addInitScript((entries) => {
+      for (const [k, v] of entries) localStorage.setItem(k, v)
+    }, planted)
   }
   let release!: () => void
   const held = new Promise<void>((resolve) => { release = resolve })
@@ -41,6 +40,7 @@ export async function openConnectorsDialogsAfterLoad(page: Page, aether: Aether,
   await page.goto(url)
   const section = page.locator('#connectors')
   await expect(section.getByText('Loading…')).toBeVisible()
+  if (saved) await expect(page.getByText(/Saved state from/).first()).toBeVisible()
   await expect(section.getByRole('button', { name: /^(Move|Reconnect) / })).toHaveCount(0)
   release()
   const dialog = page.getByRole('alertdialog')
