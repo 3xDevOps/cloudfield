@@ -351,7 +351,9 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 // item, refusing it unless the item is still at version from. Approval
 // never carries over to new text: an item with authority takes a new
 // version only from a person, with approvedBy the person who makes that
-// text active, recorded on it; any other revision passes no approver. The
+// text active, recorded on it; any other revision passes no approver. An
+// active item without authority takes the trust of the new text's
+// source, as CreateKnowledge sets it; a proposal keeps its own. The
 // item's reach widens to the reviser's session, so it never reaches a
 // reader the new text could not.
 func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, from int, v KnowledgeVersion, approvedBy domain.MemberID) (*KnowledgeItem, error) {
@@ -381,6 +383,13 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 	if err = checkKnowledgeVersion(item.Type, knowledgePolicies[item.Type], &v); err != nil {
 		return nil, err
 	}
+	trust := item.Trust
+	if item.State == KnowledgeActive && !authority {
+		trust = KnowledgeTrustAgent
+		if v.Source == MemoryFromMember {
+			trust = KnowledgeTrustConfirmed
+		}
+	}
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return nil, err
@@ -397,10 +406,10 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 			return nil, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_items SET version = ?1, updated_at = ?2,
+	if _, err = tx.ExecContext(ctx, `UPDATE knowledge_items SET version = ?1, updated_at = ?2, trust = ?5,
 			reach = CASE WHEN reach IS NULL OR ?3 IS NULL THEN NULL ELSE (SELECT json_group_array(value) FROM (
 				SELECT value FROM json_each(reach) UNION SELECT value FROM json_each(?3))) END
-		WHERE id = ?4`, from+1, now, reach, id); err != nil {
+		WHERE id = ?4`, from+1, now, reach, id, trust); err != nil {
 		return nil, fmt.Errorf("store: revise knowledge item %s: %w", id, err)
 	}
 	if item, err = readKnowledge(ctx, tx, workspace, id, nil); err != nil {

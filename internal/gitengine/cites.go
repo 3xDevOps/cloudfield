@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path"
+	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // CitedBlobs returns the object id of each path as a regular file in
 // commit of the workspace's repository, "" where the repository, the
-// commit or the file is missing. An error means git could not answer.
+// commit or the file is missing. A cited path is looked up cleaned, so
+// ./a.go is a.go and docs/ is the directory docs, never a file; one with
+// a .. component is not resolved. An error means git could not answer.
 func (e *Engine) CitedBlobs(ctx context.Context, ws domain.WorkspaceID, commit string, paths []string) ([]string, error) {
 	blobs := make([]string, len(paths))
 	if !validObjectID(commit) {
@@ -30,11 +35,12 @@ func (e *Engine) CitedBlobs(ctx context.Context, ws domain.WorkspaceID, commit s
 		}
 		return nil, err
 	}
-	for i, path := range paths {
-		if path == "" || ValidatePath(path) != nil {
+	for i, cited := range paths {
+		name := path.Clean(cited)
+		if name == "." || slices.Contains(strings.Split(cited, "/"), "..") || ValidatePath(name) != nil {
 			continue
 		}
-		entry, err := e.fileEntryAt(ctx, repo, commit, path)
+		entry, err := e.fileEntryAt(ctx, repo, commit, name)
 		if errors.Is(err, ErrInvalidPath) {
 			continue
 		}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,9 +14,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// The step records a blob for each file git finds and "" for the rest,
-// leaves a version git could not answer for pending, and a later run
-// resolves only that one.
+// The step records a blob for each file git finds and "" for the rest. It
+// scans past versions git cannot answer for, however many, leaving them
+// pending, skips a version removed while it runs, and a later run looks
+// up only what is still pending.
 func TestResolveKnowledgeCitesResumes(t *testing.T) {
 	ctx := context.Background()
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
@@ -36,13 +38,23 @@ func TestResolveKnowledgeCitesResumes(t *testing.T) {
 		return note.ID
 	}
 	found := add("Found and missing.", "c-good", "a.go", "gone.go")
-	broken := add("Git fails here.", "c-broken", "a.go")
+	removed := add("Removed while the step runs.", "c-removed", "a.go")
+	var broken []string
+	for i := range 12 {
+		broken = append(broken, add(fmt.Sprintf("Git fails here %d.", i), "c-broken", "a.go"))
+	}
+	after := add("After the failures.", "c-good", "a.go")
 	uncited := add("Cites nothing.", "c-good")
 	calls := 0
 	git := func(_ context.Context, _ domain.WorkspaceID, commit string, paths []string) ([]string, error) {
 		calls++
-		if commit == "c-broken" {
+		switch commit {
+		case "c-broken":
 			return nil, errors.New("git: object store unreadable")
+		case "c-removed":
+			if rmErr := db.DeleteMemory(ctx, ws.ID, removed, nil); rmErr != nil {
+				t.Fatal(rmErr)
+			}
 		}
 		blobs := make([]string, len(paths))
 		for i, p := range paths {
@@ -53,8 +65,8 @@ func TestResolveKnowledgeCitesResumes(t *testing.T) {
 		return blobs, nil
 	}
 	recorded, err := resolveKnowledgeCites(ctx, db, git)
-	if recorded != 1 || err == nil || !strings.Contains(err.Error(), "object store unreadable") {
-		t.Fatalf("first run = %d recorded, %v; want 1 and the git error", recorded, err)
+	if recorded != 2 || err == nil || strings.Count(err.Error(), "object store unreadable") != 10 || !strings.Contains(err.Error(), "2 more versions could not be looked up") {
+		t.Fatalf("first run = %d recorded, %v; want 2, ten git errors named and two counted", recorded, err)
 	}
 	blobsOf := func(id string) []string {
 		t.Helper()
@@ -64,23 +76,19 @@ func TestResolveKnowledgeCitesResumes(t *testing.T) {
 		}
 		return versions[0].Blobs
 	}
-	if got := blobsOf(found); !slices.Equal(got, []string{"blob-a", ""}) {
-		t.Errorf("blobs of %s = %q; want the found file's blob and an unresolved citation", found, got)
-	}
-	if got := blobsOf(broken); got != nil {
-		t.Errorf("blobs of the version git failed on = %q; want none recorded", got)
-	}
-	if got := blobsOf(uncited); got != nil {
-		t.Errorf("blobs of a version citing nothing = %q; want none", got)
+	for id, want := range map[string][]string{found: {"blob-a", ""}, after: {"blob-a"}, broken[0]: nil, broken[11]: nil, uncited: nil} {
+		if got := blobsOf(id); !slices.Equal(got, want) {
+			t.Errorf("blobs of %s = %q; want %q", id, got, want)
+		}
 	}
 	git2 := func(ctx context.Context, ws domain.WorkspaceID, _ string, paths []string) ([]string, error) {
 		return git(ctx, ws, "c-good", paths)
 	}
 	calls = 0
-	if recorded, err = resolveKnowledgeCites(ctx, db, git2); recorded != 1 || err != nil || calls != 1 {
-		t.Fatalf("second run = %d recorded after %d lookups, %v; want only the pending version", recorded, calls, err)
+	if recorded, err = resolveKnowledgeCites(ctx, db, git2); recorded != 12 || err != nil || calls != 12 {
+		t.Fatalf("second run = %d recorded after %d lookups, %v; want only the 12 pending versions", recorded, calls, err)
 	}
-	if got := blobsOf(broken); !slices.Equal(got, []string{"blob-a"}) {
+	if got := blobsOf(broken[11]); !slices.Equal(got, []string{"blob-a"}) {
 		t.Errorf("blobs after the second run = %q; want resolved", got)
 	}
 }

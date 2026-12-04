@@ -41,11 +41,11 @@ func TestCitedBlobsLeavesMissingCitationsUnresolved(t *testing.T) {
 	}
 	commit, blob := revParse("HEAD"), revParse("HEAD:docs/a.md")
 
-	got, err := e.CitedBlobs(ctx, "ws1", commit, []string{"docs/a.md", "docs/gone.md", "docs", "../x"})
+	got, err := e.CitedBlobs(ctx, "ws1", commit, []string{"docs/a.md", "docs/gone.md", "docs", "../x", "./docs/a.md", "docs/", "docs/../docs/a.md", "."})
 	if err != nil {
 		t.Fatalf("CitedBlobs: %v", err)
 	}
-	if want := []string{blob, "", "", ""}; !slices.Equal(got, want) {
+	if want := []string{blob, "", "", "", blob, "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("CitedBlobs = %q; want the file's blob and the rest unresolved %q", got, want)
 	}
 	for name, c := range map[string]struct {

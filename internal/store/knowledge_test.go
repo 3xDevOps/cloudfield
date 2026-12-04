@@ -533,3 +533,48 @@ func TestKnowledgeHidesReplacementOutOfReach(t *testing.T) {
 		}
 	}
 }
+
+// An active item without authority takes the trust of its newest text's
+// source, so deleting the session that wrote version 1 keeps knowledge a
+// person rewrote and erases knowledge an agent rewrote. A proposal keeps
+// its trust until a person activates it.
+func TestKnowledgeRevisionTrustFollowsSource(t *testing.T) {
+	db := seedKnowledgeV130(t, "")
+	ctx := context.Background()
+	fact := func(source MemorySource, body string) *KnowledgeItem {
+		return mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeFact, ScopeKind: KnowledgeScopeWorkspace,
+			Current: KnowledgeVersion{Body: body, Source: source, AuthorID: "m-ada", RunID: "r1"}})
+	}
+	byAgent := fact(MemoryFromAgent, "The agent wrote this first.")
+	byMember := fact(MemoryFromMember, "A person wrote this first.")
+	proposal := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Proposed by an agent.", Source: MemoryFromAgent, RunID: "r1"}})
+	for _, c := range []struct {
+		item   *KnowledgeItem
+		source MemorySource
+		want   KnowledgeTrust
+	}{
+		{byAgent, MemoryFromMember, KnowledgeTrustConfirmed},
+		{byMember, MemoryFromAgent, KnowledgeTrustAgent},
+		{proposal, MemoryFromMember, KnowledgeTrustAgent},
+	} {
+		got, err := db.ReviseKnowledge(ctx, "w1", c.item.ID, 1, KnowledgeVersion{Body: "Rewritten: " + c.item.Current.Body, Source: c.source, AuthorID: "m-root"}, "")
+		if err != nil {
+			t.Fatalf("ReviseKnowledge(%s): %v", c.item.ID, err)
+		}
+		if got.Trust != c.want || got.State != c.item.State {
+			t.Errorf("%s %s rewritten by %s = %s %s; want %s, still %s", c.item.State, c.item.ID, c.source, got.State, got.Trust, c.want, c.item.State)
+		}
+	}
+	if err := db.DeleteRun(ctx, "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnIDs(t, db, `SELECT id FROM knowledge_items`); !slices.Equal(got, sortedIDs(byAgent.ID, proposal.ID)) {
+		t.Errorf("items after deleting r1 = %v; want the person's rewrite and the proposal", got)
+	}
+}
+
+func sortedIDs(ids ...string) []string {
+	slices.Sort(ids)
+	return ids
+}
