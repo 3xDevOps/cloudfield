@@ -22,7 +22,12 @@ import {
   type TakeoverAction,
   type TakeoverState,
 } from '@/routes/terminal/attach'
-import { initialTerminal, type TerminalRunFence, type TerminalState } from '@/store/terminal'
+import {
+  initialTerminal,
+  type TerminalRunFence,
+  type TerminalState,
+  type TerminalWriteIntent,
+} from '@/store/terminal'
 import { useStore } from '@/store'
 
 const endedStatuses: readonly RunStatus[] = [
@@ -35,7 +40,8 @@ const endedStatuses: readonly RunStatus[] = [
 
 const startingStatuses: readonly RunStatus[] = ['queued', 'provisioning']
 
-type ControlRequest = 'manual' | 'automatic' | 'reask'
+/** `taken` is left only by the person's own Take control. */
+type ControlIntent = 'auto' | 'waiting' | 'asking' | 'write' | 'watch' | 'taken'
 
 export interface RunTerminalSessionInput {
   runID: string
@@ -121,6 +127,17 @@ function fenceMatches<T extends TerminalRunFence>(
   )
 }
 
+function carriedIntent(
+  stored: TerminalWriteIntent | undefined,
+  input: FenceInput,
+): ControlIntent | undefined {
+  if (!stored) return undefined
+  const intent = stored.write ? 'write' : stored.taken ? 'taken' : 'watch'
+  // A takeover outlives an authority change such as toggling Protect.
+  const authorityKey = intent === 'taken' ? stored.authorityKey : input.authorityKey
+  return fenceMatches(stored, { ...input, authorityKey }) ? intent : undefined
+}
+
 function currentFence(input: FenceInput): TerminalRunFence | null {
   if (input.identityKey === null || !input.run) return null
   return {
@@ -161,15 +178,12 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   const [takeoverError, setTakeoverError] = useState<string>()
   const attachmentRef = useRef<Attachment | null>(null)
   const takeoverRequestedRef = useRef(false)
-  const controlRequestRef = useRef<ControlRequest>('manual')
-  const askWhenFreeRef = useRef(false)
-  const takenOverRef = useRef(false)
   const controllerID = run?.controller_member_id
+  const controllerRevisionRef = useRef(0)
+  const askedRevisionRef = useRef(0)
   const terminalRef = useRef<Terminal | null>(terminal)
-  const intentMatches = fenceMatches(storedWriteIntent, input)
-  const explicitWriteRef = useRef<boolean | null>(
-    intentMatches ? storedWriteIntent.write : null,
-  )
+  const carried = carriedIntent(storedWriteIntent, input)
+  const intentRef = useRef<ControlIntent>(carried ?? 'auto')
   const structuralReplayRef = useRef<StructuralReplayOwner | null>(null)
   const replayRevisionRef = useRef(0)
   const acceptedReplayRef = useRef(false)
@@ -211,20 +225,20 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   // The write preference survives a route change only while all
   // fences still identify the same authenticated run and authority context.
   useLayoutEffect(() => {
-    if (intentMatches) return
-    explicitWriteRef.current = null
-    if (storedWriteIntent) clearWriteIntent(runID)
-  }, [clearWriteIntent, intentMatches, runID, storedWriteIntent])
+    if (!storedWriteIntent || carried !== undefined) return
+    intentRef.current = 'auto'
+    clearWriteIntent(runID)
+  }, [carried, clearWriteIntent, runID, storedWriteIntent])
 
-  const rememberWriteIntent = useCallback(
-    (write: boolean) => {
-      explicitWriteRef.current = write
+  const setIntent = useCallback(
+    (intent: ControlIntent) => {
+      intentRef.current = intent
       const fence = currentFence(refs.current)
-      if (fence === null) {
+      if (fence === null || (intent !== 'write' && intent !== 'watch' && intent !== 'taken')) {
         clearWriteIntent(runID)
         return
       }
-      setWriteIntent(runID, { ...fence, write })
+      setWriteIntent(runID, { ...fence, write: intent === 'write', ...(intent === 'taken' ? { taken: true } : {}) })
     },
     [clearWriteIntent, refs, runID, setWriteIntent],
   )
@@ -300,64 +314,62 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     [clearControlSession, refs, runID, setControlSession],
   )
 
-  const requestControl = useCallback((write: boolean, kind: ControlRequest) => {
+  const requestAutomatic = useCallback((write: boolean) => {
     const attachment = attachmentRef.current
     if (!attachment) return
-    controlRequestRef.current = kind
+    if (write && (intentRef.current !== 'auto' || attachment.controlMetadata?.().has_control)) return
     attachment.setControl(write)
   }, [])
 
-  const requestAutomatic = useCallback((write: boolean) => {
-    if (write && takenOverRef.current) return
-    requestControl(write, write ? 'automatic' : 'manual')
-  }, [requestControl])
-
   const askIfFree = useCallback(() => {
-    if (!askWhenFreeRef.current || takenOverRef.current || !refs.current.automaticWrite) return
-    if (refs.current.run?.controller_member_id !== '' || attachmentRef.current?.isEnded() !== false) return
-    askWhenFreeRef.current = false
-    explicitWriteRef.current = null
-    requestControl(true, 'reask')
-  }, [refs, requestControl])
+    const attachment = attachmentRef.current
+    if (intentRef.current !== 'waiting' || !refs.current.automaticWrite) return
+    if (refs.current.run?.controller_member_id !== '' || !attachment || attachment.isEnded()) return
+    setIntent('asking')
+    askedRevisionRef.current = controllerRevisionRef.current
+    attachment.setControl(true)
+  }, [refs, setIntent])
+
+  // An `asking` refusal asks again only when the controller changed since, so
+  // a stale controller in the store cannot make it loop.
+  const refusedAsOccupied = useCallback(() => {
+    const recheck = intentRef.current === 'auto' || controllerRevisionRef.current !== askedRevisionRef.current
+    setIntent('waiting')
+    if (recheck) askIfFree()
+  }, [askIfFree, setIntent])
 
   const updateControl = useCallback(
     (metadata: ControlMetadata) => {
       setControlMetadata(metadata)
-      if (metadata.has_control) {
-        askWhenFreeRef.current = false
-        takenOverRef.current = false
+      if (metadata.has_control && (intentRef.current === 'waiting' || intentRef.current === 'asking')) {
+        setIntent('auto')
       }
       setTerminal(runID, { write: metadata.has_control })
       rememberControlSession(metadata.control_session_id)
     },
-    [rememberControlSession, runID, setTerminal],
+    [rememberControlSession, runID, setIntent, setTerminal],
   )
 
   const onControlResult = useCallback(
     (result: ControlResult) => {
-      const kind = result.request_id === undefined ? undefined : controlRequestRef.current
-      if (kind !== undefined) controlRequestRef.current = 'manual'
       updateControl(result)
       if (result.ok) {
         if (result.has_control && takeoverRequestedRef.current) {
           takeoverRequestedRef.current = false
-          rememberWriteIntent(true)
+          setIntent('write')
         }
         setTerminal(runID, { message: null, refused: false })
         return
       }
-      if ((kind === 'automatic' || kind === 'reask') && result.code === codeConflict) {
-        explicitWriteRef.current = false
-        askWhenFreeRef.current = true
-        if (kind === 'automatic') askIfFree()
-        return
-      }
+      const intent = intentRef.current
       if (result.revocation_reason === 'takeover') {
-        takenOverRef.current = true
-        askWhenFreeRef.current = false
+        setIntent('taken')
+      } else if (result.code === codeConflict && (intent === 'auto' || intent === 'asking' || intent === 'waiting')) {
+        if (!result.has_control && intent !== 'waiting') refusedAsOccupied()
+        return
+      } else if (intent === 'write') {
+        setIntent('auto')
       }
-      explicitWriteRef.current = null
-      clearWriteIntent(runID)
       if (result.code === codeDenied) {
         setTerminal(runID, {
           write: false,
@@ -371,7 +383,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         })
       }
     },
-    [askIfFree, clearWriteIntent, rememberWriteIntent, runID, setTerminal, updateControl],
+    [refusedAsOccupied, runID, setIntent, setTerminal, updateControl],
   )
 
   const relaunchIfEnded = useCallback(() => {
@@ -521,36 +533,21 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
             gate.unmute()
           })
         setSessionMissing(code === codeUnavailable)
-        if (code === codeDenied) {
-          explicitWriteRef.current = null
-          clearWriteIntent(runID)
-        }
+        if (code === codeDenied && intentRef.current === 'write') setIntent('auto')
         setTerminal(runID, { message, refused: true, write: false })
       },
       onWriteDenied: () => {
-        // False, not null: null falls through to automatic write and the
-        // next attach would ask again. A denial stays a mirror.
-        explicitWriteRef.current = false
-        clearWriteIntent(runID)
+        // A denial stays a mirror; automatic write would ask again.
+        setIntent('watch')
         setTerminal(runID, { steerDenied: true, write: false })
       },
       onControlLost: (cause) => {
-        const automatic = cause === 'occupied' && explicitWriteRef.current === null
-        const kind = controlRequestRef.current
-        controlRequestRef.current = 'manual'
-        if (cause === 'displaced') {
-          takenOverRef.current = true
-          askWhenFreeRef.current = false
-        }
-        // An occupied lease must reconnect as a mirror. Leaving the ref null
-        // makes an owner ask for write again and conflict in a loop.
-        explicitWriteRef.current = false
-        clearWriteIntent(runID)
+        const intent = intentRef.current
         setControlMetadata(undefined)
         setTerminal(runID, { steerDenied: false, write: false })
-        if (!automatic || takenOverRef.current) return
-        askWhenFreeRef.current = true
-        if (kind !== 'reask') askIfFree()
+        if (cause === 'displaced') setIntent('taken')
+        else if (intent === 'auto' || intent === 'asking') refusedAsOccupied()
+        else if (intent === 'write') setIntent('auto')
       },
       onGeometry: refs.current.setGeometry,
       sessionPending: () => {
@@ -558,7 +555,10 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         return status !== undefined && !isEnded(status)
       },
       geometry: refs.current.geometry,
-      wantsWrite: () => !takenOverRef.current && (explicitWriteRef.current ?? refs.current.automaticWrite),
+      wantsWrite: () => {
+        const intent = intentRef.current
+        return intent === 'write' || ((intent === 'auto' || intent === 'asking') && refs.current.automaticWrite)
+      },
       follows: () => refs.current.phone,
       screen: () => true,
       interactive: () => true,
@@ -572,11 +572,11 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   }, [
     beginStructuralReplay,
     clearControlSession,
-    clearWriteIntent,
-    askIfFree,
     gate,
+    refusedAsOccupied,
     run,
     runID,
+    setIntent,
     setTerminal,
     terminal,
     updateControl,
@@ -610,11 +610,12 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   // A reload would otherwise leave the old page's lease held for the server's reconnect window.
   useEffect(() => {
     const release = () => {
-      if (attachmentRef.current?.controlMetadata?.().has_control) requestControl(false, 'manual')
+      const attachment = attachmentRef.current
+      if (attachment?.controlMetadata?.().has_control) attachment.setControl(false)
     }
     window.addEventListener('pagehide', release)
     return () => window.removeEventListener('pagehide', release)
-  }, [requestControl])
+  }, [])
 
   useEffect(() => {
     const previous = previousStatusRef.current
@@ -651,8 +652,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     const previousAuthority = previousAuthorityRef.current
     previousAuthorityRef.current = authorityKey
     if (previousAuthority === authorityKey) return
-    explicitWriteRef.current = null
-    clearWriteIntent(runID)
+    setIntent(intentRef.current === 'taken' ? 'taken' : 'auto')
     previousAutomaticRef.current = automaticWrite
     setControlMetadata(undefined)
     if (takeover && takeover.requester_session_id === controlMetadata?.control_session_id) {
@@ -670,8 +670,8 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   }, [
     authorityKey,
     automaticWrite,
-    clearWriteIntent,
     runID,
+    setIntent,
     setTerminal,
     state.steerDenied,
     takeover,
@@ -695,11 +695,15 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     previousPhoneRef.current = phone
     const attachment = attachmentRef.current
     if (!attachment || attachment.isEnded()) return
-    if (automaticChanged && explicitWriteRef.current === null) requestAutomatic(automaticWrite)
+    if (automaticChanged && intentRef.current === 'auto') requestAutomatic(automaticWrite)
+    if (automaticChanged && automaticWrite) askIfFree()
     if (phoneChanged) attachment.reopen({ resume: true })
-  }, [automaticWrite, phone, requestAutomatic])
+  }, [askIfFree, automaticWrite, phone, requestAutomatic])
 
-  useEffect(() => askIfFree(), [askIfFree, controllerID])
+  useEffect(() => {
+    controllerRevisionRef.current++
+    askIfFree()
+  }, [askIfFree, controllerID])
 
   const send = useCallback((data: string) => {
     if (authorityChanged || !state.write || gate.muted()) return
@@ -711,15 +715,14 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   }, [])
 
   const takeControl = useCallback(() => {
-    askWhenFreeRef.current = false
-    rememberWriteIntent(true)
-    requestControl(true, 'manual')
-  }, [rememberWriteIntent, requestControl])
+    setIntent('write')
+    attachmentRef.current?.setControl(true)
+  }, [setIntent])
 
   const releaseControl = useCallback(() => {
-    rememberWriteIntent(false)
-    requestControl(false, 'manual')
-  }, [rememberWriteIntent, requestControl])
+    setIntent('watch')
+    attachmentRef.current?.setControl(false)
+  }, [setIntent])
 
   const requestTakeover = useCallback((action: TakeoverAction, id: string, generation?: number) => {
     const sent = attachmentRef.current?.requestTakeover(action, id, generation) ?? false

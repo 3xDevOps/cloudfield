@@ -35,12 +35,13 @@ export interface TerminalRunFence {
 }
 
 /**
- * A user's explicit preference for the next attach. This is deliberately
- * limited to one boolean plus the fences; transport, replay, and xterm state
- * stay owned by the mounted route.
+ * A user's explicit preference for the next attach, or a takeover that
+ * keeps automatic write off, plus the fences; transport, replay, and xterm
+ * state stay owned by the mounted route.
  */
 export interface TerminalWriteIntent extends TerminalRunFence {
   write: boolean
+  taken?: boolean
 }
 
 /**

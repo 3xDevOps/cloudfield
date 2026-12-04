@@ -1479,5 +1479,137 @@ describe('asking for control again when the lease frees', () => {
     expect(writeAsks(socket)).toEqual([])
     mounted.unmount()
   })
+
+  const refuseLive = (socket: StubSocket, requestID: number) =>
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'control', request_id: requestID, ok: false, ...occupied, has_control: false }),
+      })
+    })
+
+  const protectedAuthority = 'mem_alice:collaborator:mem_alice:true:'
+
+  /** Hold the lease, then lose it to Bob's takeover. */
+  function takenByBob() {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    setController(mounted, owner, 'mem_alice')
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 5, has_control: false,
+          revocation_reason: 'takeover',
+        }),
+      })
+    })
+    setController(mounted, owner, 'mem_bob')
+    return { mounted, socket, control_session_id }
+  }
+
+  it('does not ask after a release that follows an authority change while holding', () => {
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    setController(mounted, owner, 'mem_alice')
+
+    const protect = { ...owner, currentAuthorityKey: protectedAuthority }
+    mounted.rerender(protect)
+    expect(writeAsks(socket)).toEqual([])
+    act(() => mounted.result.current.releaseControl())
+    setController(mounted, protect, '')
+    expect(writeAsks(socket)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('keeps a second refused automatic ask silent', () => {
+    const viewing = { currentAutomaticWrite: false }
+    const mounted = mount({}, initialTerminal, viewing, run({ controller_member_id: 'mem_bob' }))
+    const socket = opened()
+    ack(socket, { has_control: false, control_generation: 5 })
+    mounted.rerender(owner)
+    mounted.rerender({ ...owner, currentAuthorityKey: protectedAuthority })
+    expect(writeAsks(socket)).toHaveLength(2)
+    refuseLive(socket, 1)
+    refuseLive(socket, 2)
+    expect(mounted.result.current.state.message).toBeNull()
+    mounted.unmount()
+  })
+
+  it('asks again when the lease changed hands and freed before the re-ask was refused', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    setController(mounted, owner, 'mem_carol')
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    refuseLive(socket, 1)
+    expect(writeAsks(socket)).toHaveLength(2)
+    mounted.unmount()
+  })
+
+  it('asks when automatic write comes back after the lease freed', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    const narrow = { currentAutomaticWrite: false }
+    mounted.rerender(narrow)
+    setController(mounted, narrow, '')
+    expect(writeAsks(socket)).toEqual([])
+    mounted.rerender(owner)
+    expect(writeAsks(socket)).toHaveLength(1)
+    mounted.unmount()
+  })
+
+  it('keeps asking for write after Take control when the socket drops before the grant', () => {
+    const { mounted, socket } = takenByBob()
+    act(() => mounted.result.current.takeControl())
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true })
+    mounted.unmount()
+  })
+
+  it('stays a watcher after a takeover across a remount and an authority change', () => {
+    const { mounted } = takenByBob()
+    mounted.unmount()
+
+    const protect = { ...owner, currentAuthorityKey: protectedAuthority }
+    const second = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_bob' }))
+    const socket = opened()
+    expect(socket.frames()[0]).not.toHaveProperty('write')
+    ack(socket, { has_control: false, control_generation: 6 })
+    second.rerender(protect)
+    setController(second, protect, '')
+    expect(writeAsks(socket)).toEqual([])
+    second.unmount()
+  })
+
+  it('keeps a held lease when an automatic ask is refused while holding it', () => {
+    vi.useFakeTimers()
+    const viewing = { currentAutomaticWrite: false }
+    const mounted = mount({}, initialTerminal, viewing)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, has_control: false, control_generation: 0 })
+    mounted.rerender(owner)
+    expect(writeAsks(socket)).toHaveLength(1)
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', request_id: 1, ok: false, ...occupied,
+          control_session_id, control_generation: 5, has_control: true,
+        }),
+      })
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true, takeover: true, control_generation: 5 })
+    mounted.unmount()
+  })
 })
 
