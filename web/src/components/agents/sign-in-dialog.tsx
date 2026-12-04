@@ -147,6 +147,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   useSignInResult(client, loginAgent, running?.id ?? offered, (outcome) => {
     if (running) {
       setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, outcome })
+      if ('login' in outcome && !replaces) target.onAdded?.(outcome.login)
       readAfterEnd()
       return
     }

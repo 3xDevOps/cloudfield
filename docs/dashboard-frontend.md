@@ -3109,13 +3109,25 @@ for any agent whose login file cannot sign it in (`login_blocks_launch`), or
 "Sign-in refused" when `login_problem` is only an agent's own refusal. Such
 an agent stays selectable: the server refuses the launch itself when
 `login_blocks_launch` is set, unless a workspace variable signs the agent in.
+`login_found` and `login_problem` speak of the default login only, so while an
+added login is picked in **Login** the row speaks of that login instead:
+"Ready", or "Signed out" with its `problem` as the tooltip, and then a
+needs-you callout "Your login <name> is signed out" with the problem verbatim
+and **Sign in to <name> again** (where the gateway serves the terminal
+socket; where `agent.login.list` returns `added_refused`, that reason
+verbatim instead).
 For the chosen agent a needs-you callout under the refusal notes says
 "Claude Code is signed out" or "Claude Code's sign-in was refused" (on a
 shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
 Claude Code sign-in was refused") with `login_problem` verbatim; on the member's own
-account it has **Sign in on Agents**, which closes the dialog and opens
-Agents, and on a shared one it says "<owner> signs in again on their Agents
-page or with `cloudfield agent login <agent>`". While
+account it has **Sign in again**, which opens the sign-in dialog over the
+launch dialog on that agent's default login (where the gateway serves the
+terminal socket), and on a shared one it says "<owner> signs in again on their Agents
+page or with `cloudfield agent login <agent>`". When `login_blocks_launch`
+is set it adds "Until you sign in again, a launch on your default login is
+refused, unless a workspace variable signs the agent in." (on a shared
+account, "Until then a launch here is refused, …"), left out while a healthy
+added login is picked. While
 the list is read again for another account the last one stays, dimmed and
 disabled, and Launch stays off until it answers. An agent
 that is not installed is not listed. **Install more agents...** below the
@@ -3203,7 +3215,12 @@ installed ("The Enhanced adapter for <agent> is not installed.", with
 **Set up**). A launch never switches mode on its own: the mode sent is the
 one the control shows, and a refusal from `run.launch` appears in the dialog
 verbatim under "Launch failed" while the dialog stays open, until another
-agent or mode is chosen. On a server whose `server.info` lists `launch-wait` the
+agent or mode is chosen. A refusal naming one of the caller's added logins
+as signed out (`scheduler: login is signed out: login <name>: …`) gets
+**Sign in to <name> again** beside it, which opens the sign-in dialog on that
+login, or, where `agent.login.list` returns `added_refused`, that reason
+verbatim. Once a sign-in opened from the dialog closes, the dialog reads the
+agents, the logins and the caller's own account row again. On a server whose `server.info` lists `launch-wait` the
 dialog sends `wait` and an `idempotency_key`, so a launch the server has no
 memory or disk for is not a failure: the server keeps it (unless it is over
 the server's limits for waiting launches, which it refuses), the dialog closes with the toast
@@ -3377,8 +3394,12 @@ says the session uses the owner's login and the caller's installation, or the
 owner's when the caller has none.
 
 **Login** (`login-picker.tsx`) is a select under Account for Claude Code on
-the caller's own account, where `server.info` lists the `logins` feature and
-`agent.login.list` returns more than one login. Its value is short:
+the caller's own account, where `server.info` lists the `logins` feature,
+however many logins `agent.login.list` returns. Where the gateway serves the
+terminal socket, its last entry, under a separator, is **Add a login…**,
+which opens the sign-in dialog to add one over the launch dialog and, once
+one is added, picks it. Where `agent.login.list` returns `added_refused`, the
+entry is disabled with that reason verbatim under it. Its value is short:
 **Automatic**, which sends no `login`, or the picked login's name; it sends
 that login's id as `run.launch` `login` (`default` for the default login). A line under it says what happens: Automatic
 "Starts on the first automatic login in your order with usage left, and
@@ -3425,8 +3446,9 @@ afresh, and the pick is sent only once that read holds it: while it is read
 the field says "<name>: reading your logins…", a failed read shows "Your
 logins could not be read." with the error verbatim and **Retry login read**
 (only with a login picked, several logins in the last read, or a saved
-"your logins only" below, so a member who has added none sees nothing of
-it),
+"your logins only" below; otherwise, where **Add a login…** would be offered,
+the **Login** field says "Your logins could not be read: <error>" with
+**Retry login read**, and an Automatic launch goes ahead),
 and a login removed meanwhile reads "You have no login <name> any more. Pick
 another to launch."; **Launch** stays off in all three. Without a pick,
 for a member with several logins in the last read or a saved "your logins
@@ -4712,12 +4734,24 @@ naming no login: a run does not say whether its login was named at launch or
 chosen by the server, so the replacement is chosen as a launch that names
 none. Another viewer's replacement launches as any launch of theirs does, on
 their own account and settings. On a run on the viewer's own account it adds **Sign in
-on Agents**, and when that agent's `agent.list` row has `login_problem` its
-title is the alert's ("Claude Code is signed out" or "Claude Code's sign-in
-was refused"); a login-file problem shows verbatim, while a refusal is
-already the failure quoted below. On a run on another member's account it
+again** as its primary action (the terminal buttons turn secondary), where the
+gateway serves the terminal socket, which opens the
+sign-in dialog in place on the run's login (`account_login`: an added one,
+or else the default login). On the default login, when that agent's
+`agent.list` row has `login_problem` its title is the alert's ("Claude Code
+is signed out" or "Claude Code's sign-in was refused"); a login-file problem
+shows verbatim, while a refusal is already the failure quoted below. On an
+added login the title is "Claude Code's sign-in to <name> was refused", the
+button reads **Sign in to <name> again**, and the text says the session keeps
+its old sign-in until it ends, so the fix is that sign-in and then a new
+session on the login, or a login from a terminal in this session. Where
+`agent.login.list` returns `added_refused` (the card reads it once), there is
+no such button: the text says to log in from a terminal in this session, with
+that reason verbatim under it. On a run on another member's default login it
 says that member signs in again on their Agents page or with
-`cloudfield agent login <agent>`.
+`cloudfield agent login <agent>`; on another member's added login it says
+the owner uses Sign in again on that login's row on their Agents page and
+then a new session is needed, since this one keeps the old sign-in.
 
 ### Dictation
 
@@ -7317,8 +7351,8 @@ login sees nothing else new, unless a switch of that login is off: the server
 keeps its row then, and the list below shows it with its switches, so they can
 be turned back on. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
-`cloudfield agent logins auto default on`, since the launch dialog offers no
-pick with one login. Turned back on, the server drops the row; the page keeps
+`cloudfield agent logins auto default on`, since the launch dialog's
+**Automatic** names none. Turned back on, the server drops the row; the page keeps
 it, and the focus on its switch, until the member leaves the page. With more, the row's status reads "Installed · 3
 logins" ("Installed · 3 logins · default login signed out" while
 `login_problem` names the default one and `login_blocks_launch` is set,
@@ -7399,8 +7433,11 @@ share line and the Automatic line each sit under the switch they explain.
 `openSignIn({ agent, mode, login })` from `store/sign-in-dialog.ts`: `first`
 signs a default login in, `add` adds a Claude Code login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
-`login`, an added one). The store holds only that, never anything typed, and
-is not persisted. Below 768px the dialog is a full-height sheet whose
+`login`, an added one); `onAdded` hears of the login an `add` added, which
+the launch dialog picks. The store holds only that, never anything typed, and
+is not persisted. Surfaces open it only where the gateway serves the terminal
+socket (`useCanSignIn`). It is a portal over the page, so the signed-out
+band coming or going above the page never resizes its terminal. Below 768px the dialog is a full-height sheet whose
 actions stay at its bottom, above the keyboard, while the step's body
 scrolls; wider, it is 576px, and 768px on the Sign in step. A
 `StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
@@ -7527,12 +7564,16 @@ mounted by `AppShell` under `StaleBanner`, shows while any installed agent in
 the member's own `agent.list` has `login_problem`: a needs-you band with one
 line per agent, "Claude Code is signed out" when the login file cannot sign
 it in (`login_blocks_launch`) or "Claude Code's sign-in was refused" when an
-agent refused, then the problem verbatim, **Sign in on Agents** and a dismiss
-button at the right. On narrow screens each agent's label and problem stack;
+agent refused, then the problem verbatim, **Sign in again** and a dismiss
+button at the right. **Sign in again** opens the sign-in dialog in place on
+that agent's default login; with several agents signed out there is one per
+agent, at the end of its line (under it on narrow screens), named and hinted
+"Sign in to <agent> again", and where the gateway serves no terminal
+socket there is none. On narrow screens each agent's label and problem stack;
 the actions stay beside them. Dismissal hides the alert for the current app
 launch; it appears again next launch. Otherwise it leaves out what already
 sits beside its own sign-in action: everything on the Agents page, and, in
-the Chat view of a session on the member's own account whose reason is a
+the Chat view of a session on the member's own account and default login whose reason is a
 refused turn or open, that session's agent. If not dismissed, it goes when a
 read no longer reports the problem. `agent.list`
 has no event, so it reads again every 60 seconds while the page is visible,
@@ -8403,7 +8444,9 @@ Categories:
   `workspace.child_limits`, a read-only row gives the active workspace's limit.
 - **Usage**: the subscription usage of your account, or of an account
   shared with you. A provider that reports `unauthenticated` keeps the
-  server's error and adds **Sign in on Agents**.
+  server's error and adds **Sign in again** at the row's end, which opens the sign-in dialog
+  in place, where the gateway serves the terminal socket. Once that dialog
+  closes the section reads the usage again with `refresh`.
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a
   server** before any) and **Manage workspaces**, **Saved servers** (the

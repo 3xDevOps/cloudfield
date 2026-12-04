@@ -337,7 +337,8 @@ cloudfield session "fix the flaky test" --agent claude --login work
 Notes, reasons and prompts name a login as its member's name with an added
 login's name after it, `Ada (work)`; a default login is the member's name
 alone. The dashboard's **Agents** page lists the same logins with the same
-controls, and the launch dialog's **Login** field names one. The CLI prints a
+controls, and the launch dialog's **Login** field names one or, with **Add a
+login…**, adds one and picks it. The CLI prints a
 server's refusal as `rpc error <code>: <message>`; the quotes below are the
 message.
 
@@ -489,8 +490,9 @@ sign-in.
 
 A launch on a signed-out added login is refused with the reason
 ([harnesses.md](harnesses.md#claude-code)), which `agent.login.list` also
-returns as the login's `problem`. **Sign in again** on the
-**Agents** page runs the same sign-in as **Add login** (`agent.login.add`
+returns as the login's `problem`. **Sign in again**, on the login's row on the
+**Agents** page, beside that refusal in the launch dialog, or on a session
+on the login that the agent refused, runs the same sign-in as **Add login** (`agent.login.add`
 with `replace` set to the login's id) and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it
 ends, so a rename or switch you change meanwhile stays. The CLI has no such
