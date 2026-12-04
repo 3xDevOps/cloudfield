@@ -139,6 +139,7 @@ export function NoteDialog({
     const at = ++request.current
     setLoad({ kind: 'loading' })
     setError('')
+    setNotice(null)
     try {
       const result = await client.memoryShow(workspaceID, id)
       if (at === request.current) setLoad({ kind: 'ready', result })

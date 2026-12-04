@@ -278,6 +278,22 @@ describe('memory page writes', () => {
     expect(within(dialog).getByRole('button', { name: 'Unpin' })).toBeDefined()
   })
 
+  it('drops a pin warning when another note of the chain is opened in the detail', async () => {
+    seed()
+    const older = { ...replaced, superseded_by: agentNote.id }
+    const memoryShow = vi.fn<Api['memoryShow']>(async (_, id) => ({ item: id === older.id ? older : agentNote, chain: [older, agentNote] }))
+    const memoryPin = vi.fn<Api['memoryPin']>(async () => ({ item: { ...agentNote, pinned_at: '2026-10-19T02:00:00Z', pinned_by: alice.id, pinned_by_name: alice.display_name },
+      warnings: [`Activity may not show that ${agentNote.id} was pinned: bus down`] }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })), memoryShow, memoryPin })} />)
+    fireEvent.click(await screen.findByRole('button', { name: agentNote.title }))
+    const dialog = await screen.findByRole('dialog', { name: agentNote.title })
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Pin' }))
+    await within(dialog).findByRole('status')
+    fireEvent.click(within(within(dialog).getByRole('region', { name: 'Supersede chain' })).getByRole('button', { name: older.title }))
+    const opened = await screen.findByRole('dialog', { name: older.title })
+    expect(within(opened).queryByRole('status')).toBeNull()
+  })
+
   it('pins a member-scope note for the pinning member only, as aether memory pin does', async () => {
     seed()
     const mine = { ...myPin, pinned_by: undefined, pinned_by_name: undefined, pinned_at: undefined }
