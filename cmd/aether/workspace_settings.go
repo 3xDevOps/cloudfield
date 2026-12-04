@@ -78,11 +78,15 @@ func workspaceSettings(args []string) error {
 			}
 		}
 		if change || questionsOn != nil {
-			// steer_others always goes along: a server without the questions
-			// setting would take a missing one as "everyone".
-			params := protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: ws.SteerOthers, Questions: questionsOn}
+			// Without --message-others, steer_others is left out so the
+			// server keeps whatever it holds now; a server that would read
+			// the missing key as "everyone" was refused above.
+			var params any = struct {
+				WorkspaceID string `json:"workspace_id"`
+				Questions   *bool  `json:"questions"`
+			}{wsID, questionsOn}
 			if change {
-				params.SteerOthers = policy
+				params = protocol.WorkspaceSettingsParams{WorkspaceID: wsID, SteerOthers: policy, Questions: questionsOn}
 			}
 			if err := c.Call(protocol.MethodWorkspaceSettings, params, &raw); err != nil {
 				return err

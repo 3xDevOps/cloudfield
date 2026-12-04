@@ -46,19 +46,10 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: id}); cerr != nil {
 		return nil, checkError(protocol.MethodWorkspaceSettings, cerr)
 	}
-	if p.Questions != nil {
-		// A request that leaves steer_others out, or repeats its value, as
-		// the CLI does so a server without questions keeps it, changes
-		// only questions: no control is revoked.
-		var keys map[string]json.RawMessage
-		_ = json.Unmarshal(params, &keys)
-		ws, wsErr := s.cfg.Store.GetWorkspace(ctx, id)
-		if wsErr != nil {
-			return nil, rpcError(wsErr)
-		}
-		if _, steer := keys["steer_others"]; !steer || p.SteerOthers == ws.SteerOthers {
-			return s.workspaceQuestions(ctx, member, id, *p.Questions)
-		}
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(params, &keys)
+	if _, steer := keys["steer_others"]; !steer && p.Questions != nil {
+		return s.workspaceQuestions(ctx, member, id, *p.Questions)
 	}
 
 	var workspaceRuns []*domain.Run

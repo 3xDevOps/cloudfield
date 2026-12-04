@@ -882,8 +882,8 @@ type RunSeenParams struct {
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
 // "admins_only". Questions, when set, turns the workspace's questions on
-// or off; a request that sets it and has no steer_others key, or repeats
-// its current value, changes only questions.
+// or off; a request that sets it and has no steer_others key changes
+// only questions.
 type WorkspaceSettingsParams struct {
 	WorkspaceID string `json:"workspace_id"`
 	SteerOthers string `json:"steer_others"`

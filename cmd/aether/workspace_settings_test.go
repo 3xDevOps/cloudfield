@@ -10,9 +10,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// --questions sends the workspace's steer_others along, so a server
-// without the setting keeps who may steer; one whose workspaces carry no
-// questions field is refused before anything is sent.
+// --questions never sends steer_others, so the policy the server holds when
+// the write lands stays, even one another admin set after this command
+// read the list; a server whose workspaces carry no questions field, which
+// would read the missing steer_others as "everyone", is refused before
+// anything is sent.
 func TestWorkspaceSettingsQuestionsKeepsSteerOthers(t *testing.T) {
 	old := map[string]any{"workspaces": []map[string]any{{"id": "ws-1", "name": "app", "steer_others": domain.SteerOthersAdminsOnly}}}
 	settings := &fakeReply{result: map[string]any{"workspace": map[string]any{"id": "ws-1", "name": "app"}}}
@@ -24,9 +26,10 @@ func TestWorkspaceSettingsQuestionsKeepsSteerOthers(t *testing.T) {
 		t.Fatalf("--questions on an older server = %v, sent %s; want errNoQuestionsSetting and nothing sent", err, settings.params())
 	}
 
-	current := protocol.Workspace{ID: "ws-1", Name: "app", SteerOthers: domain.SteerOthersAdminsOnly}
+	// The list still says everyone; another admin has since set admins-only.
+	current := protocol.Workspace{ID: "ws-1", Name: "app"}
 	on := current
-	on.Questions = true
+	on.Questions, on.SteerOthers = true, domain.SteerOthersAdminsOnly
 	settings = &fakeReply{result: protocol.WorkspaceSettingsResult{Workspace: on}}
 	fakeLinkedServer(t, map[string]*fakeReply{
 		protocol.MethodWorkspaceList:        {result: protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{current}}},
@@ -37,12 +40,12 @@ func TestWorkspaceSettingsQuestionsKeepsSteerOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sent protocol.WorkspaceSettingsParams
-	if err := json.Unmarshal(settings.params(), &sent); err != nil || sent.SteerOthers != domain.SteerOthersAdminsOnly || sent.Questions == nil || !*sent.Questions {
-		t.Fatalf("workspace.settings params = %s, %v; want steer_others kept and questions on", settings.params(), err)
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(settings.params(), &sent); err != nil || sent["steer_others"] != nil || string(sent["questions"]) != "true" {
+		t.Fatalf("workspace.settings params = %s, %v; want questions on and no steer_others", settings.params(), err)
 	}
-	if !strings.Contains(out, "questions       on") {
-		t.Fatalf("output = %q, want questions on", out)
+	if !strings.Contains(out, "questions       on") || !strings.Contains(out, "admins-only") {
+		t.Fatalf("output = %q, want questions on and the server's admins-only", out)
 	}
 }
 
