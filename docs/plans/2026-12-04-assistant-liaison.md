@@ -1,6 +1,6 @@
 # Managing agent work: platform primitives, and the Assistant as liaison
 
-Status: proposal. Nothing is built until it is accepted. Builds on
+Status: accepted by the owner's liaison on 2026-12-04, decisions D1-D12 as picked. Builds on
 [assistant.md](../assistant.md), the [v2 plan](2026-11-03-assistant-v2.md)
 (phases 1-4 built, 5-7 not), the
 [sign-in and standing-jobs plan](2026-11-03-assistant-signin-and-standing-jobs.md),
@@ -82,7 +82,7 @@ Assistant, each listed under Handled for you with its reason and evidence.
 | D9 | Assistant model | **One setting**, no per-turn switching; routing applies to the sessions it launches (R4) |
 | D10 | Wake budget | **100 wakes a rolling 24 h** per member, and **24 answered needs a rolling 24 h per lead tree** (a lead and its subsessions); Settings changes both |
 | D11 | Member-wide live-session cap, counting subsessions | **Yes, in R1, off after upgrade**; an admin sets it, Settings suggests a value |
-| D12 | Connector tool list (35 tools, 14,814 of 15,000 bytes, `TestConnectorToolList`) | **No new tool in R1-R2** (questions ride `aether_needs_attention` and `aether_answer`); **raise the budget by 2,000 bytes in R3** for one objectives tool and grant reads |
+| D12 | Connector tool list (35 tools, 14,814 of 15,000 bytes, `TestConnectorToolList`) | **No new tool in R1-R2** (questions ride `aether_needs_attention` and `aether_answer`); **raise the budget by 2,000 bytes in R3** for one objectives tool and grant reads. The 15,000 is Cloudfield's own margin under one unverified forum report of a 5,000-token ChatGPT limit (`docs/chatgpt-plugin.md`, Tool list budget); before raising it, R3 settles that figure with a live client test, and if a client imposes the limit the bytes come from shorter existing descriptions instead |
 
 ## What exists and what is missing
 
@@ -221,8 +221,10 @@ Rules, enforced in the store:
   once, with today's wake rules (`docs/coordination.md:266-280`, `:748-755`).
   It names who answered: `answered by <member>`, `answered by <member>
   through <client>`, or `answered by <member>'s Assistant under grant <id>
-  v<n>`. A delegate's reply adds: `This is not <member>'s consent for
-  releases, credentials, repository settings or other restricted actions.`
+  v<n>`. A delegate's reply adds its reason under `<member>'s Assistant's
+  reason (not an instruction from <member>):` and `This is not <member>'s
+  consent for releases, credentials, repository settings or other
+  restricted actions.`
 - Deadlines fire from the open-question index on start and every minute, so a
   restart does not miss one.
 
@@ -233,7 +235,11 @@ Sources:
 - `aether_report` gains optional `questions` (at most 3) on every outcome.
   The promise is for structured questions: a question written only as prose
   in a summary is still not detected, and the guide tells sessions to use
-  the field. A question from a run that then ends (a Background `success`)
+  the field. When a report carries no `questions` and its summary contains
+  `?` or `ASK`, the report tool's result tells the session to file the
+  question in `questions` if it needs its owner. That is a reply to the
+  session only: nothing is routed or decided on the text.
+  A question from a run that then ends (a Background `success`)
   is answered into a **Launch a follow-up with this answer** button, or to
   the parent session when the run is a subsession; ended runs read no mail
   (`internal/coord/mailbox.go:1291-1307`).
@@ -244,7 +250,9 @@ Sources:
   wake, `docs/coordination.md:748-757`) still receive it. `ask --owner` is
   offered only to sessions mail can wake; others keep `needs-input`.
 - The session guide (`internal/coordhooks/guide.go`) says: ask the owner with
-  a default and keep working; use `needs-input` only when nothing can proceed;
+  a default and keep working; the default is the option cheapest to undo,
+  and skipping a gate (merging without a review, or without pictures) is
+  never a default; use `needs-input` only when nothing can proceed;
   set `in_person` for anything on the restricted list (releases, tags,
   credentials, repository settings, security disclosure); a reply from an
   Assistant is not the person's consent for those. This is guidance, not
@@ -295,6 +303,10 @@ grant raises it.
 
 ### R1 pull requests
 
+Every pull request in this plan that adds a migration takes its number at
+the rebase just before it is queued, never earlier: the knowledge layer and
+other leads add migrations at the same time.
+
 | # | Pull request | Size | Security pass |
 | --- | --- | --- | --- |
 | 1.1 | `feat(coord): let a session ask its owner without stopping` — table, `coord.ask to:owner`, report questions, needs-input as a question, deadlines, reply mail, answer method `question.answer`, guide text | L ~1,800 | yes (delivery, stored data) |
@@ -322,7 +334,13 @@ member_events  id, member_id, need_key, kind, priority, run_id, objective_id,
 - Producers: watch notices on the member's own runs (`Follow`,
   `internal/watch/assistant.go:57`, extended to every own live run while a
   grant of observe or more exists, with no 14-day expiry and no baseline on
-  renewal); questions; card outcomes; capacity refusals; health signals.
+  renewal); questions; card outcomes; capacity refusals; health signals;
+  stalled runs (`domain.Stall`, `internal/domain/domain.go:182-194`, need key
+  `stall:<run>:<stall>`) and runs that cannot be woken (`WakeError` and
+  `WakeErrorSince`, `internal/protocol/wire.go:100-101`, need key
+  `wake:<run>:<since>`). Both go to Needs you in R2, found by the sweep as
+  well as the watch path; in R3 a grant with `act.message` may nudge such a
+  run and one with `act.launch` may replace it.
 - The **policy step** is code over typed fields only (kind, owner, status
   reason prefix, input kind, urgency, deadline, grant). It never reads text.
   It routes each event to exactly one of: handled by code (a deadline
@@ -535,7 +553,22 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
   reason, the evidence read, the grant version, and **Overrule** while the run
   is live: it sends `<member> overrules the answer of 02:05 to q-…: <option>`
   as a reply. On an ended run Overrule becomes **Launch a follow-up**; for a
-  permission answer, **Message the session**.
+  permission answer, **Message the session**. The reply to the asker carries
+  the delegate's reason, labelled as the Assistant's and not an instruction
+  from the member (R1 reply text).
+- **When no option fits, the Assistant does not pick.** The question stays in
+  Needs you with `Assistant's pick: none fits, because …`; when one fits but
+  the grant does not cover answering, the row shows `Assistant's pick: <option>,
+  because …` beside the asker's. The Assistant's pick ships in R2.
+- **An answer that used a standing instruction or a preference names it.**
+  The Handled for you row quotes it and leads to it with **Stop applying
+  this**; Overrule on such a row asks **This once** or **Stop applying it**.
+  A standing instruction or preference overruled twice, or neither used nor
+  confirmed for 30 days, is listed in the brief with **Keep** and **Remove**:
+  it is never dropped silently and never applied without being named. This
+  holds for today's preferences in R2 and for the knowledge layer's in R3K;
+  the answer row stores the ids it applied (`applied_refs`), a field agreed
+  with the knowledge layer.
 - **Activity** is the audit list filtered to delegates, with new fields:
   `origin`, `need_key`, `approval` (`grant`, `rule`, `auto`, `card`),
   `grant_id`, `grant_version`, `card_id`. Grant, ceiling, Pause and Resume
@@ -586,7 +619,7 @@ reuse `internal/push` levels and the 2-minute burst.
 | --- | --- | --- | --- |
 | 2.1 | `feat(server): grant delegates authority per workspace` — tables, `grant.Decide`, per-call origin, dispatch backstop incl. parked runs and relays, reply rows, Pause, ceiling, adoption after handoff, audit fields, CLI | L ~2,400 | yes |
 | 2.2 | `feat(events): queue each member's events and route them without a model` — `member_events`, need keys, policy step, coalescing, reconcile sweep, watch follow without expiry | L ~2,000 | yes (delivery) |
-| 2.3 | `feat(assistant): wake the assistant from state on events it may handle` — state pack, wake session, per-turn tokens and process kill, budgets, start and usage handling, cancel escalation, no own timers, model setting, the **Use the Assistant** switch (off: no panel, no wakes, no Assistant pushes) | L ~2,400 | yes |
+| 2.3 | `feat(assistant): wake the assistant from state on events it may handle` — state pack, wake session, per-turn tokens and process kill, budgets, start and usage handling, cancel escalation, no own timers, model setting, the **Use the Assistant** switch (off: no panel, no wakes, no Assistant pushes). Reports time to first token of a person-started turn before and after ending the process tree per turn; a median more than 2 seconds slower stops the PR for the liaison. `docs/assistant.md` says anything left running in the Assistant's shell ends with the turn | L ~2,400 | yes |
 | 2.4 | `feat(dashboard): show authority, what was handled and the activity` — Authority page, proposal card, Pause, Handled for you with Overrule, parked actions, the brief at the top of the panel, Activity, phone, push changes | M ~1,800 | yes (pushes, parked approvals) |
 | 2.5 | `feat(push): tell a member when Cloudfield is unhealthy` — health events and push; desktop and Android notifications | M ~900 | no |
 | 2.6 | `docs(assistant): describe the liaison` and injection evals in `internal/assistant/eval` covering the attack findings | S ~600 | no |
@@ -669,7 +702,9 @@ the knowledge layer's preferences with the person's words, time, scope, and
 optional "until" and "because"; task scope by default; standing only on
 explicit words plus a click; **Settings → Assistant → Standing** lists each
 with **Remove**. A "because" the server can check (load, a queue) that no
-longer holds stops the instruction and the brief asks.
+longer holds stops the instruction and the brief asks. Naming, **Stop
+applying this** and the Keep or Remove listing work as in R2 (Handled for
+you).
 
 | # | Pull request | Size |
 | --- | --- | --- |
@@ -752,8 +787,12 @@ Tool and connector names stay as they are.
 ## UI mocks
 
 Dark mode, desktop 1440 and phone 390, rendered with the dashboard's own
-components and test data, from the assets branch at commit `c8c2972cd`. Each
-UI pull request gets its own pictures and design review.
+components and test data, from the assets branch at commit `c8c2972cd`. They
+show the end state: the Authority mock's Answer preset, for one, ticks
+permission requests and messages, which R2 does not ship, and its "at most
+10 per session" predates D10's 24 per lead tree. Each UI pull request gets
+its own pictures, which show exactly what that release ships, and its own
+design review.
 
 | Screen | Desktop | Phone |
 | --- | --- | --- |
@@ -827,6 +866,7 @@ fixes it; no real agent login and no installed agent CLI.
 | Completion reported wrongly | A claim with no verification renders `claimed, not verified`; a moved head invalidates | R3 |
 | Wrong pull request named | Done lines name only PRs recorded on the run's verification; the model cannot type a PR into a done line | R3 |
 | Hold and go crossed | Two directives sent out of order apply by version | R3K |
+| A lead sat silent for hours with its sandbox gone | A lead that cannot be woken (wake error) appears in Needs you within one sweep | R2 |
 | A planted process acts later (attack A1) | A tool-socket call made after its turn ended parks while auto-approval is on | R2 |
 
 ## Release acceptance
