@@ -47,11 +47,18 @@ func (s *Service) dispatch(ctx context.Context) error {
 			c := list[0]
 			// A waiting subsession whose owner is still at their live
 			// session limit is not tried, and takes no server-wide retry
-			// that another member's subsession waits for. Once its wait
-			// has run out it is tried, to be refused.
+			// that another member's subsession waits for; it shows the
+			// limit as what it waits on. Once its wait has run out it is
+			// tried, to be refused.
 			if c.Error != "" && !s.held(c.RunID) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit {
 				var limit *store.LiveSessionLimitError
 				if err = s.cfg.Store.CheckLiveSessionLimit(ctx, c.OwnerID); errors.As(err, &limit) {
+					if limit.Error() != c.Error {
+						if err = s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildQueued, limit.Error(), domain.ChildQueued); err != nil && !errors.Is(err, store.ErrConflict) {
+							return err
+						}
+						s.publish(ctx, c.ParentRunID, "")
+					}
 					break
 				} else if err != nil {
 					return err
