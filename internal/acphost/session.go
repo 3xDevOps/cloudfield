@@ -565,10 +565,10 @@ func (s *Session) Notice(severity, title, description string) error {
 	return s.Record(Notice{Severity: severity, Title: title, Description: description})
 }
 
-func (s *Session) notice(n Notice) {
+func (s *Session) notice(n Notice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.emitLocked(Item{Kind: KindNotice, Notice: &n})
+	return s.recordLocked(n)
 }
 
 // Record writes n as a notice item of the current turn.

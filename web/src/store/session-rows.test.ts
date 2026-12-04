@@ -201,6 +201,16 @@ describe('session rows from the item log', () => {
     ])
   })
 
+  it('keeps the dismissed-question notice out of the work after it, as plain text', () => {
+    const rows = turnRows(turnOf([
+      item('notice', 2, { notice: { severity: 'warning', title: 'Codex question dismissed', description: 'Why.' } }),
+      tool(2, 'r1', 'read', 'Read a.go', 'completed', { locations: [{ path: 'a.go' }] }),
+      say(2, 'assistant', 'Done.'),
+    ]))
+    expect(rows.map((row) => row.kind)).toEqual(['event', 'steps', 'assistant'])
+    expect(rows[0]).toMatchObject({ text: 'Codex question dismissed', plain: true })
+  })
+
   it('shows the dismissed-question notice whole and clamps other warnings', () => {
     const notice = (severity: string, title: string) => item('notice', 2, { notice: { severity, title, description: 'Why.' } })
     const rows = turnRows(turnOf([notice('warning', 'Codex questions dismissed'), notice('warning', 'Codex question dismissed'),

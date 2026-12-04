@@ -67,7 +67,7 @@ export type SessionRow =
       authorID?: string
       reply?: { authorID: string; body: string }
     }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
 
@@ -305,8 +305,9 @@ export function turnRows(turn: Turn): SessionRow[] {
             detail: item.notice.description,
             tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'needs-you' : 'neutral',
             // Codex writes the questions it lists (internal/acphost/conn.go
-            // elicitation), so the reason before them must not be cut off.
-            ...(dismissedQuestions.test(item.notice.title) ? { full: true as const } : {}),
+            // elicitation): the reason before them must not be cut off or
+            // folded into later work, and the questions are not links.
+            ...(dismissedQuestions.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
           } })
         }
         break

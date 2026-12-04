@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,7 +122,7 @@ type connEvents interface {
 	requestOpened(r Request)
 	requestClosed(r Request)
 	// notice writes a notice item into the session.
-	notice(n Notice)
+	notice(n Notice) error
 }
 
 type answer struct {
@@ -811,11 +812,6 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		URL             string          `json:"url"`
 		ToolCallID      string          `json:"toolCallId"`
 		RequestedSchema json.RawMessage `json:"requestedSchema"`
-		Meta            struct {
-			Codex struct {
-				Delivery string `json:"delivery"`
-			} `json:"codex"`
-		} `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
@@ -834,16 +830,23 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 	}
 	// codex-acp asks Codex's async questions this way (#1928): an answer can
 	// start a turn Codex owns, which the session does not track for Codex.
-	if p.Mode == "form" && p.Meta.Codex.Delivery == "async" {
-		titles := schemaTitles(p.RequestedSchema)
-		n := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Cloudfield cannot yet answer questions Codex asks while it" +
-			" keeps working, so it dismissed them and told Codex they went unanswered. To answer, send your answer as a message.\nCodex asked:\n" +
+	// A question the notice cannot be recorded for goes to a person.
+	if p.Mode == "form" && asyncQuestion(params) {
+		if c.dismissedBefore(rpcID) {
+			return map[string]any{"action": "cancel"}, nil
+		}
+		titles := questionTitles(p.RequestedSchema)
+		n := Notice{Severity: "warning", Title: "Codex question dismissed", RPCID: rpcID, Description: "Cloudfield cannot yet answer questions" +
+			" Codex asks while it keeps working, so it dismissed them. To answer, send your answer as a message.\nCodex asked:\n" +
 			strings.Join(titles, "\n")}
 		if len(titles) > 1 {
 			n.Title = "Codex questions dismissed"
 		}
-		c.events.notice(n)
-		return map[string]any{"action": "cancel"}, nil
+		err := c.events.notice(n)
+		if err == nil {
+			return map[string]any{"action": "cancel"}, nil
+		}
+		c.logger.Warn("acphost: asking a person a Codex question whose dismissal could not be recorded", "error", err)
 	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
 	switch p.Mode {
@@ -865,22 +868,46 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 	return res, nil
 }
 
-// schemaTitles quotes the titles of a form's questions, in the order of their
-// ids, which codex-acp numbers question_0, question_1 and on.
-func schemaTitles(schema json.RawMessage) []string {
+// asyncQuestion reports whether an elicitation's _meta.codex.delivery is
+// the string "async", read by exact keys.
+func asyncQuestion(params json.RawMessage) bool {
+	field := func(raw json.RawMessage, key string) json.RawMessage {
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &m)
+		return m[key]
+	}
+	var delivery string
+	return json.Unmarshal(field(field(field(params, "_meta"), "codex"), "delivery"), &delivery) == nil && delivery == "async"
+}
+
+// questionTitles quotes the titles of the questions in codex-acp's form,
+// question_0, question_1 and on, leaving out its note fields.
+func questionTitles(schema json.RawMessage) []string {
 	var s struct {
-		Properties map[string]struct {
-			Title string `json:"title"`
-		} `json:"properties"`
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	_ = json.Unmarshal(schema, &s)
-	ids := slices.Collect(maps.Keys(s.Properties))
-	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) })
-	quoted := make([]string, len(ids))
-	for i, id := range ids {
-		quoted[i] = `"` + cmp.Or(s.Properties[id].Title, id) + `"`
+	var quoted []string
+	for i := 0; ; i++ {
+		raw, ok := s.Properties["question_"+strconv.Itoa(i)]
+		if !ok {
+			return quoted
+		}
+		var q map[string]json.RawMessage
+		var title string
+		if json.Unmarshal(raw, &q) != nil || json.Unmarshal(q["title"], &title) != nil || title == "" {
+			title = "question_" + strconv.Itoa(i)
+		}
+		quoted = append(quoted, `"`+title+`"`)
 	}
-	return quoted
+}
+
+// dismissedBefore reports whether the item log holds the notice of a Codex
+// question with rpcID, which the keeper sends again after a restart.
+func (c *Conn) dismissedBefore(rpcID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return rpcID != "" && c.logged[rpcID]
 }
 
 // wait registers a pending request and blocks until it is answered, the
