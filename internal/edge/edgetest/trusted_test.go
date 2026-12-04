@@ -47,6 +47,7 @@ func newHarnessBehind(t *testing.T, addr netip.Addr) *harness {
 	h := &harness{t: t, github: newFakeGitHub(t), edgeDir: t.TempDir(), proxy: newProxy(),
 		frontAddr: "127.0.0.1:0", backAddr: netip.AddrPortFrom(addr, 0).String(),
 		proxies: []netip.Prefix{netip.PrefixFrom(addr, addr.BitLen())}}
+	h.proxy.keyFile = filepath.Join(h.edgeDir, "edge_key")
 	h.startEdge()
 	t.Cleanup(h.stopEdge)
 	return h
