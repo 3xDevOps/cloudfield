@@ -14,7 +14,7 @@ import (
 )
 
 func TestHintedCommandsParse(t *testing.T) {
-	hint := regexp.MustCompile("cloudfield (?:link|close|sync) [^`\"),]*")
+	hint := regexp.MustCompile("(?:cloudfield|%s) (?:link|close|sync) [^`\"),]*")
 	subst := strings.NewReplacer(
 		"<server-address-or-id>", "127.0.0.1:1",
 		"<path>", t.TempDir(),

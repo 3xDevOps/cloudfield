@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test as base } from '@playwright/test'
 
-import { GatewayClient, type InviteResult } from './harness/client'
+import { GatewayClient } from './harness/client'
 import {
   reclaimOwnership,
   removeContainers,
@@ -22,6 +22,7 @@ import { type Gateway, startGateway } from './harness/gateway'
 import { cloneRepo, seedRepo } from './harness/git'
 import { repoRoot, scratchDir } from './harness/paths'
 import { dockerReachable, type Server, type ServerOptions, standardImage, startServer } from './harness/server'
+import { invite } from './harness/setup'
 
 export interface Member {
   name: string
@@ -221,11 +222,7 @@ export const test = base.extend<{ aether: Aether; serverOptions: ServerOptions }
       member,
       seedRepo: (name) => seedRepo(path.join(dir, 'repos'), name),
       cloneRepo: (source, name) => cloneRepo(path.join(dir, 'repos'), source, name),
-      invite: async (admin) => {
-        const { workspaces } = await admin.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-        const workspace_ids = workspaces.map((w) => w.id)
-        return (await admin.api.rpc<InviteResult>('member.invite', { workspace_ids })).code
-      },
+      invite,
       giveGitIdentity: (member, name, email) => {
         writeFileSync(
           path.join(member.home, '.gitconfig'),

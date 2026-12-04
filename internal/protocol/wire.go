@@ -234,6 +234,10 @@ type Workspace struct {
 	Origin string `json:"origin,omitempty"`
 	// OwnerMemberID is the admin who owns and administers the workspace.
 	OwnerMemberID string `json:"owner_member_id,omitempty"`
+	// Questions is whether its sessions may ask their owners questions.
+	// Always sent: a client tells a server without the setting by its
+	// absence.
+	Questions bool `json:"questions"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
 	Role      string `json:"role,omitempty"`
@@ -366,6 +370,7 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		SteerOthers:   w.SteerOthers,
 		Origin:        w.Origin,
 		OwnerMemberID: string(w.OwnerID),
+		Questions:     w.Questions,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }
@@ -879,10 +884,13 @@ type RunSeenParams struct {
 }
 
 // WorkspaceSettingsParams: admin only. SteerOthers is "" (permissive) or
-// "admins_only".
+// "admins_only". Questions, when set, turns the workspace's questions on
+// or off; a request that sets it and has no steer_others key changes
+// only questions.
 type WorkspaceSettingsParams struct {
 	WorkspaceID string `json:"workspace_id"`
 	SteerOthers string `json:"steer_others"`
+	Questions   *bool  `json:"questions,omitempty"`
 }
 
 type WorkspaceSettingsResult struct {

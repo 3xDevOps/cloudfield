@@ -276,7 +276,7 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*domain.Workspace, erro
 		environment string
 		createdAt   int64
 	)
-	if err := row.Scan(&w.ID, &w.Name, &createdAt, &environment, &w.BaseBranch, &w.SteerOthers, &w.Origin, &w.OwnerID); err != nil {
+	if err := row.Scan(&w.ID, &w.Name, &createdAt, &environment, &w.BaseBranch, &w.SteerOthers, &w.Origin, &w.OwnerID, &w.Questions); err != nil {
 		return nil, err
 	}
 	if environment != "" && environment != "{}" {
@@ -288,7 +288,7 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*domain.Workspace, erro
 	return &w, nil
 }
 
-const workspaceCols = `id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id`
+const workspaceCols = `id, name, created_at, environment, base_branch, steer_others, origin, owner_member_id, questions`
 
 func (d *DB) GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
 	w, err := scanWorkspace(d.db.QueryRowContext(ctx,
@@ -335,6 +335,15 @@ func (d *DB) UpdateWorkspace(ctx context.Context, w *domain.Workspace) error {
 		err = fmt.Errorf("store: update workspace: %w", mapConstraint(err, ErrNotFound))
 	} else if err == nil {
 		w.Environment, w.BaseBranch = envDef, baseBranch
+	}
+	return err
+}
+
+// SetWorkspaceQuestions turns the workspace's questions on or off.
+func (d *DB) SetWorkspaceQuestions(ctx context.Context, id domain.WorkspaceID, on bool) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET questions = ? WHERE id = ?`, on, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set workspace questions: %w", err)
 	}
 	return err
 }

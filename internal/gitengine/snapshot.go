@@ -797,7 +797,7 @@ func (e *Engine) scratchObjects(dir, checkout string, run domain.RunID) (string,
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
-	_, objects, err := e.checkoutGitFiles(checkout)
+	objects, err := e.checkoutGitFiles(checkout)
 	if err != nil {
 		return "", err
 	}

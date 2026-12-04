@@ -437,9 +437,15 @@ func nextCommand(nonce string, argv []string, env map[string]string) []byte {
 	if len(argv) == 0 {
 		return []byte(b.String())
 	}
-	b.WriteString("unset " + coordtransport.EnhancedEnv + " " + envname.New(coordtransport.EnhancedEnv) + "\n")
-	for _, key := range slices.Sorted(maps.Keys(env)) {
-		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(env[key]) + "\n")
+	b.WriteString("unset " + strings.Join(envname.Names(coordtransport.EnhancedEnv), " ") + "\n")
+	exports := maps.Clone(env)
+	for key, value := range env {
+		if slices.Contains(coordtransport.SessionEnv, key) {
+			exports[envname.New(key)] = value
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(exports)) {
+		b.WriteString("export " + key + "=" + shellquote.QuoteAlways(exports[key]) + "\n")
 	}
 	b.WriteString("exec")
 	for _, arg := range argv {

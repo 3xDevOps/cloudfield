@@ -1227,7 +1227,7 @@ function Invoke-AetherInstall {
     $script:AetherStep = 0
     $script:AetherSteps = if ($role -eq 'client') { 3 } else { 2 }
     $scope = if ($role -eq 'client') { 'CLI and desktop app' } else { 'CLI only' }
-    Write-Host ('aether install: windows/{0}, {1}' -f $architecture, $scope)
+    Write-Host ('cloudfield install: windows/{0}, {1}' -f $architecture, $scope)
     $tempRoot = $null
     try {
         $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('.aether-install-{0}' -f ([Guid]::NewGuid().ToString('N')))
@@ -1305,7 +1305,7 @@ function Invoke-AetherInstall {
         Write-Host '  aether link --claim <code>     # with the claim link server setup printed'
         Write-Host '  aether link ''<invite link>''    # or with an invite link from an admin'
         if ($null -ne $openFailure) {
-            Write-Host ('aether install: the desktop app is installed but did not open: {0}' -f $openFailure)
+            Write-Host ('cloudfield install: the desktop app is installed but did not open: {0}' -f $openFailure)
         }
         Write-AetherStatus 'done:' Green ('Cloudfield {0} installed in {1}' -f $release.Tag, (Format-AetherSeconds $total))
     }
@@ -1331,7 +1331,7 @@ try {
     Invoke-AetherInstall $Version $BinDir $Role
 }
 catch {
-    [Console]::Error.WriteLine(("aether install: error: {0}" -f $_.Exception.Message))
+    [Console]::Error.WriteLine(("cloudfield install: error: {0}" -f $_.Exception.Message))
     # Run with -File or from a prompt, exit sets $LASTEXITCODE without a
     # second error record. From another script, rethrow so its catch runs;
     # under Invoke-Expression, exit would close the user's session.

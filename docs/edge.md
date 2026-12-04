@@ -2042,8 +2042,8 @@ exported, and the series of each regional relay
 never migrates or writes, and prints who the edge last saw on each origin pair,
 or on the pair of `--origin <relay origin>`. On a database below schema 2 it
 prints that nothing is recorded yet. The edge records only while an option that
-retires a pair is set, then for every pair: each claimed server's relay origin,
-time and build at each enrollment or claim; each pending sign-in's, device
+retires a pair is set, then for every pair: each claimed server's relay origin
+and build at each enrollment or claim, and its time; each pending sign-in's, device
 token's and session's sign-in origin when it is issued; for a device token or
 session issued earlier, the origin it is next used at, on the API or through the
 relay, and for a device sign-in started earlier and completed while recording,
@@ -2071,7 +2071,18 @@ started with last. Tokens and sessions of a sign-in origin no recorded pair
 names any more are listed apart, then what has no origin yet. An empty list is
 not proof that nobody is left: an unclaimed server has no row
 (`aether_edge_servers_by_origin` counts the connected ones), and anything not
-used since recording began has no origin. `--json` prints the same as
+used since recording began has no origin.
+
+A server's time is written at once with an enrollment that changes its
+relay origin, build, name or access policy. An enrollment that changes none
+of them refreshes the stored time only when that time is over an hour old,
+and the edge writes such refreshes together every 10 seconds, so one shows in
+the report within about 10 seconds. A write that fails is retried with the
+next; a crash loses the refreshes not yet written, and a stop whose last write
+of them fails is an unclean stop. Only this report reads the time: which pair
+serves a server and what retiring a pair deletes do not depend on it.
+
+`--json` prints the same as
 `{"at", "status", "recording_since", "recording_started", "recording_stopped",
 "origins": [{"relay_origin", "signin_origin", "signin_counted_under", "servers": [{"id", "name", "owner_login", "build",
 "last_seen_at"}], "device_tokens", "device_tokens_seen", "session_accounts",
@@ -2103,6 +2114,50 @@ data: set `MaxRetentionSec=` in `/etc/systemd/journald.conf.d/retention.conf`,
 restart `systemd-journald`, and state the period in your privacy notice
 ([privacy.md](privacy.md#what-an-edge-stores)). nginx keeps its own access log in
 `/var/log/nginx/access.log`.
+
+When the edge cannot store the directory (members and invitations) a server
+pushed, for example because the database is busy, it logs `relay: directory not
+stored; retrying` with the server id, the `delay` before the next attempt (5 s,
+doubling up to 60 s) and the error, and keeps the server connected. Until a store
+succeeds the edge admits accounts and lists the server by the directory it
+stored before. An account that directory names neither as a member nor by a live
+invitation, and that does not own the server, is refused with `not a member of
+this server` and does not see the server in its list. An account removed since
+is still admitted by the edge and still sees the server listed; the server
+refuses it itself. A newer push on the same connection replaces the one waiting
+and keeps its delay. When the control connection ends the edge drops the waiting
+push without trying it again; the server pushes its directory again when it
+reconnects, and the edge stores that push at its usual pace of one store per
+server every 5 s. Should that store fail too, its delay starts again at 5 s,
+not at the old connection's delay.
+
+A push whose store failed is dropped, not tried again, when an account deletion
+owed to that server was recorded after the server pushed it, as `aether-edge
+accounts delete` records one: storing it would bring back the deleted account's
+memberships. The check and the store are one database transaction, so a
+deletion recorded while the store waits for the database is seen too. The edge
+logs `relay: directory not stored; closing the control channel` with the server
+id and an error ending `relay: an account deletion owed to the server came after
+this push`, and closes the control connection. The server connects again, receives
+the deletion, and pushes its whole directory, which the edge stores.
+
+A directory that is wrong, rather than unstorable, shows in one of five ways:
+
+- The server finds its own directory over 1000 entries or holding an invalid
+  entry: it sends nothing and logs `edge: push directory` with the error to
+  `journalctl -u aether-server`. The edge keeps the connection and the directory
+  it stored before.
+- The frame is not JSON: it logs `relay: control channel closed` with an
+  `edgeproto: decode control message` error and closes the control connection.
+- The frame is JSON, but a field has the wrong type, for example an invitation
+  whose `expires_at` is not a time: it logs `relay: control channel closed`
+  with an `edgeproto: decode directory` error and closes the control connection.
+- The frame decodes, but has more than 1000 entries or an invalid entry: it
+  logs `relay: control channel closed` with an `edgeproto: invalid directory`
+  error and closes the control connection.
+- The edge refuses to store it, because it no longer has the server claimed,
+  for example after `aether-edge servers remove`: it logs `relay: directory not
+  stored; closing the control channel` and closes the control connection.
 
 ### Egress budget
 

@@ -240,11 +240,18 @@ const (
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,
-// which the session sees at Target.
+// which the session sees at Target. A session that runs another home's
+// program instead names that home in Owner, and in Dirs the directories of
+// it the session sees, each relative to Owner, with the path it sees it at;
+// a program in none of them gets no disk. Home and Target stay the
+// session's own even then: a server from before Owner boots the session's
+// VM with what they name.
 type Program struct {
 	Home       string
 	Target     string
 	Executable string
+	Owner      string            `json:",omitempty"`
+	Dirs       map[string]string `json:",omitempty"`
 }
 
 // ContainerInfo is immutable metadata captured from a live or stopped

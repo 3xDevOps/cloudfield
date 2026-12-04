@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -218,6 +219,16 @@ type Service struct {
 	recordOrigins   bool
 	// recording is set once StartRecording began a recording run.
 	recording atomic.Bool
+	// seen holds, by server id, the stale enrollment times that the next
+	// flushEnrolled records; stopFlush ends the goroutine StartRecording
+	// starts to flush them, which closes flushed as it returns. That
+	// goroutine flushes at each flushTick, which only tests set, or every
+	// enrolledFlushInterval.
+	seenMu    sync.Mutex
+	seen      map[string]edgestore.Seen
+	stopFlush chan struct{}
+	flushed   chan struct{}
+	flushTick <-chan time.Time
 	// retired holds the hosts of the retired pairs by host name;
 	// retiredHosts lists them in the order Config names them.
 	retired      map[string]*retiredHost
@@ -315,6 +326,7 @@ func New(cfg Config) (*Service, error) {
 		clientHosts:       cfg.ConnectorClientHosts,
 		reviewer:          cfg.Reviewer,
 		recordOrigins:     cfg.RecordOrigins || len(cfg.Retired) > 0,
+		seen:              map[string]edgestore.Seen{},
 		reviewerChecks:    make(chan struct{}, reviewerMaxChecks),
 	}
 	s.tokenLimit.scale = func(k serverBlock) int { return edgeproto.RateLimitScale(k.block) }
@@ -376,16 +388,81 @@ func (s *Service) StartRecording(ctx context.Context) error {
 		slog.Info("edge: deleted the sign-ins of retired pairs and those with no recorded origin",
 			"devices", n.Devices, "sessions", n.Sessions, "authorizations", n.Authorizations)
 	}
+	if !s.recording.Load() {
+		s.stopFlush, s.flushed = make(chan struct{}), make(chan struct{})
+		go s.flushEnrolledEvery(s.flushTick)
+	}
 	s.recording.Store(true)
 	return nil
 }
 
-// Close records the end of a recording run StartRecording began and
-// closes the store.
+// enrolledFlushInterval is how often the edge records the enrollment
+// times queued since the last flush: the most of them a crash loses.
+const enrolledFlushInterval = 10 * time.Second
+
+// queueEnrolled queues seen for the next flushEnrolled.
+func (s *Service) queueEnrolled(seen edgestore.Seen) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	s.seen[seen.ID] = seen
+}
+
+// flushEnrolled records the queued enrollment times in one transaction.
+// When that fails it queues them again, unless a newer one of the same
+// server was queued meanwhile.
+func (s *Service) flushEnrolled(ctx context.Context) error {
+	s.seenMu.Lock()
+	batch := s.seen
+	s.seen = map[string]edgestore.Seen{}
+	s.seenMu.Unlock()
+	seen := make([]edgestore.Seen, 0, len(batch))
+	for _, e := range batch {
+		seen = append(seen, e)
+	}
+	err := s.store.RefreshEnrolled(ctx, seen)
+	if err != nil {
+		s.seenMu.Lock()
+		for id, e := range batch {
+			if _, ok := s.seen[id]; !ok {
+				s.seen[id] = e
+			}
+		}
+		s.seenMu.Unlock()
+	}
+	return err
+}
+
+func (s *Service) flushEnrolledEvery(tick <-chan time.Time) {
+	defer close(s.flushed)
+	if tick == nil {
+		t := time.NewTicker(enrolledFlushInterval)
+		defer t.Stop()
+		tick = t.C
+	}
+	for {
+		select {
+		case <-s.stopFlush:
+			return
+		case <-tick:
+			if err := s.flushEnrolled(context.Background()); err != nil {
+				slog.Warn("edge: record enrollment times", "err", err)
+			}
+		}
+	}
+}
+
+// Close records the enrollment times still queued and then the end of a
+// recording run StartRecording began, and closes the store. When those
+// times are not recorded, the run stays without a clean stop, so the
+// next one begins a new recording period.
 func (s *Service) Close() error {
 	var err error
-	if s.recording.Load() {
-		err = s.store.StopRecording(context.Background(), s.now())
+	if s.recording.Swap(false) {
+		close(s.stopFlush)
+		<-s.flushed
+		if err = s.flushEnrolled(context.Background()); err == nil {
+			err = s.store.StopRecording(context.Background(), s.now())
+		}
 	}
 	return errors.Join(err, s.store.Close())
 }

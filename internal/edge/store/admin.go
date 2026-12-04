@@ -211,16 +211,17 @@ type DeletedAccount struct {
 // authorizations go with it, the servers it owns become ownerless, the
 // member entries naming it leave every directory, and each of those
 // servers, and each server the relay admitted it to, is owed an
-// edgeproto.AccountDeleted (PendingDeletions). A block
-// on the account stays. Invitations to its login or email stay: they name
-// whoever holds that login or email, and the server that sent them
-// decides.
-func (s *Store) DeleteAccount(ctx context.Context, provider, subject string, now time.Time) (DeletedAccount, error) {
+// edgeproto.AccountDeleted (PendingDeletions), recorded at now() once
+// the transaction holds the write lock. A block on the account stays.
+// Invitations to its login or email stay: they name whoever holds that
+// login or email, and the server that sent them decides.
+func (s *Store) DeleteAccount(ctx context.Context, provider, subject string, now func() time.Time) (DeletedAccount, error) {
 	tx, end, err := s.begin(ctx)
 	if err != nil {
 		return DeletedAccount{}, fmt.Errorf("edgestore: delete account: %w", err)
 	}
 	defer end()
+	at := now()
 	var out DeletedAccount
 	var id int64
 	err = tx.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.provider = ? AND a.subject = ?`,
@@ -252,7 +253,7 @@ func (s *Store) DeleteAccount(ctx context.Context, provider, subject string, now
 		out.Notify = slices.Compact(out.Notify)
 	}
 	for _, sid := range out.Notify {
-		if err = oweDeletion(ctx, tx, sid, provider, subject, now); err != nil {
+		if err = oweDeletion(ctx, tx, sid, provider, subject, at); err != nil {
 			return DeletedAccount{}, fmt.Errorf("edgestore: delete account: owe server %s: %w", sid, err)
 		}
 	}
