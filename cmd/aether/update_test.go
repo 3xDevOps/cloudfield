@@ -248,3 +248,25 @@ func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 		t.Fatalf("read-only dir: %q", got)
 	}
 }
+
+func TestPrintCheckNamesTheOptOutVariableThatIsSet(t *testing.T) {
+	for _, tc := range []struct {
+		name, old, new, want string
+	}{
+		{"new name", "", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
+		{"old name keeps working", "1", "", "AETHER_NO_UPDATE_CHECK is set"},
+		{"both names", "1", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AETHER_NO_UPDATE_CHECK", tc.old)
+			t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", tc.new)
+			out, err := captureStdout(t, func() error {
+				printCheck(selfupdate.Check{Disabled: true})
+				return nil
+			})
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("printCheck = %q, %v; want it to contain %q", out, err, tc.want)
+			}
+		})
+	}
+}
