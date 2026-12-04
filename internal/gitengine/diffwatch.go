@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -417,20 +418,14 @@ func (w *diffWatch) reconcileIgnoreState(ctx context.Context) {
 // visiting every child; the visible listing keeps all tracked files and
 // files re-included by negation reachable below an ignored parent.
 func (w *diffWatch) loadIgnoreState(ctx context.Context) error {
-	visible, _, err := w.e.gitCheckoutBounded(ctx, w.run, w.checkout, -1,
-		"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--")
+	listing, err := w.e.checkoutPaths(ctx, w.run, w.checkout, ".")
 	if err != nil {
-		return fmt.Errorf("gitengine: list visible paths: %w", err)
-	}
-	ignored, _, err := w.e.gitCheckoutBounded(ctx, w.run, w.checkout, -1,
-		"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--")
-	if err != nil {
-		return fmt.Errorf("gitengine: list ignored directories: %w", err)
+		return fmt.Errorf("gitengine: list checkout paths: %w", err)
 	}
 
 	visibleFiles := make(map[string]struct{})
 	visibleDirs := make(map[string]struct{})
-	for item := range strings.SplitSeq(visible, "\x00") {
+	for _, item := range slices.Concat(listing.tracked, listing.untracked) {
 		item = strings.TrimSuffix(item, "/")
 		if item == "" {
 			continue
@@ -451,7 +446,7 @@ func (w *diffWatch) loadIgnoreState(ctx context.Context) error {
 	}
 
 	ignoredDirs := make(map[string]struct{})
-	for item := range strings.SplitSeq(ignored, "\x00") {
+	for _, item := range listing.ignored {
 		if !strings.HasSuffix(item, "/") {
 			continue
 		}

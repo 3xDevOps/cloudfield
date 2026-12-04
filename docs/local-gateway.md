@@ -2201,6 +2201,19 @@ changes inside it, and leave out one `.gitmodules` marks `ignore = all`,
 as git's diff does. Staging refuses an index that holds a gitlink at a path
 that is not in canonical form, or at stage 0 and in conflict at once.
 
+`files.tree` and the diff watch take tracked files from the index and
+list the checkout's untracked and ignored files by walking it through its
+root, one level at a time, with git deciding which entries are ignored.
+They never walk into a folder that may be a repository of its own: one
+with a `.git` entry of any kind, even a folder holding tracked files,
+unless reading it through the root proves git would not take it as one
+(an empty `.git` folder, or a `gitdir:` file naming nothing inside the
+checkout, reached through no `.git` and no other repository's folder).
+Such a folder is listed as a folder, tracked or not, and nothing inside it
+is listed. A folder that cannot be read fails the listing. In a
+sparse checkout, a `.gitignore` missing from the disk is read from the
+index, as git does.
+
 A `run.diff` stat set lists every changed path, each with a `status` of
 `added`, `deleted` or `modified`, but reads at most 128 MiB of
 untracked content to count lines. Past that the event carries
