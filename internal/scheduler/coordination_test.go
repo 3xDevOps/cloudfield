@@ -224,6 +224,9 @@ func TestRunCarriesCoordinationAssets(t *testing.T) {
 	if !ok || !bin.ReadOnly {
 		t.Fatalf("no read-only staged bridge mount in %+v", container.spec.Mounts)
 	}
+	if server, found := mountFor(container.spec, coordtransport.CloudfieldBinaryPath); !found || server.HostPath != bin.HostPath || !server.ReadOnly || server.Kind != bin.Kind {
+		t.Fatalf("cloudfield server mount = %+v, want %+v at %s", server, bin, coordtransport.CloudfieldBinaryPath)
+	}
 	cli, ok := mountFor(container.spec, coordtransport.CLIPath)
 	if !ok || !cli.ReadOnly {
 		t.Fatalf("no read-only coordination CLI mount in %+v", container.spec.Mounts)
