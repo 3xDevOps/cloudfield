@@ -284,7 +284,7 @@ describe('login list', () => {
   it('says a share cannot use a default login kept as an API key or a Console profile', () => {
     for (const kind of ['api_key', 'console'] as const) {
       const { unmount } = render(<LoginList logins={[{ ...logins[0]!, kind, plan: undefined }, logins[1]!]} sharedWith={[bob]} client={fakeApi()} onChanged={async () => true} />)
-      expect(row('default').textContent).toContain('A share cannot use this kind of login.')
+      expect(row('default').textContent).toContain('A share cannot use this kind of login, so this switch has no effect until you sign in with a Claude subscription.')
       expect(row('default').textContent).not.toContain('Sessions of')
       unmount()
     }

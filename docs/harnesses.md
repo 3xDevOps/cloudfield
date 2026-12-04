@@ -341,8 +341,10 @@ pass through, such as Claude Code's `ANTHROPIC_AUTH_TOKEN`, goes in a
 Run `claude auth login` for a Claude subscription, `claude auth login
 --console` for an Anthropic Console account, or start `claude` and use
 `/login`. Each prints a URL to open in your own browser and takes a code back.
-After `--console`, Claude Code asks whether to **Sign in with your Console
-account**, which creates no API key, or **Create an API key**. The dashboard's
+After `--console`, Claude Code from v2.1.242 asks whether to **Sign in with
+your Console account**, which creates no API key, or **Create an API key**;
+a managed policy such as `forceLoginOrgUUID` can skip the question
+([Claude Code authentication](https://code.claude.com/docs/en/authentication)). The dashboard's
 sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
 the matching command; the CLI runs the second with `cloudfield agent login
 claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
@@ -352,7 +354,7 @@ the account:
 | Sign-in | Command | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
 | --- | --- | --- | --- | --- |
 | Claude subscription (claude.ai) | `claude auth login` | `~/.claude/.credentials.json` | Yes | Yes |
-| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json` | No: the API bills it | No |
+| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json`, or in the legacy `~/.claude/.config.json` where that exists | No: the API bills it | No |
 | Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
 
 All three sign in your own Standard, Enhanced and Background sessions, which

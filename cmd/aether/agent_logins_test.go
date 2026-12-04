@@ -333,7 +333,7 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 			t.Errorf("agentLogin(%q) = %v; want it parsed and on its way to the server", args, err)
 		}
 	}
-	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), "usage: cloudfield agent login <name> [--console] [--as <login> | --attach <login-id>]") {
+	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>") {
 		t.Errorf("agentLogin without an agent = %v; want the usage", err)
 	}
 }
@@ -727,7 +727,7 @@ func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
 func TestAgentLoginRefusesADashBeforeConnecting(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"claude", "--"}, {"-"}, {"--", "claude"}} {
-		if err := agentLogin(args); err == nil || err.Error() != "usage: cloudfield agent login <name> [--console] [--as <login> | --attach <login-id>]" {
+		if err := agentLogin(args); err == nil || err.Error() != "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>" {
 			t.Errorf("agentLogin(%q) = %v; want the usage, as before --as", args, err)
 		}
 	}
@@ -916,11 +916,12 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 	}
 }
 
-// --console runs Claude Code's Anthropic Console sign-in, and every command
-// printed to run again keeps it. An agent whose listing has no Console
-// sign-in, another agent or an older server's Claude Code, is refused with
-// that reason, and --attach, which runs no new command, refuses it.
-func TestAgentLoginConsoleRunsTheConsoleSignIn(t *testing.T) {
+// Without a terminal, --console names the Console command and every command
+// printed to run again keeps it, while --attach names no command, as the
+// sign-in it returns to may run either. An agent whose listing has no
+// Console sign-in, another agent or an older server's Claude Code, is
+// refused with that reason, and --attach refuses --console.
+func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -945,6 +946,7 @@ func TestAgentLoginConsoleRunsTheConsoleSignIn(t *testing.T) {
 	}{
 		{[]string{"claude", "--console"}, "claude signs in with claude auth login --console, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --console\n"},
 		{[]string{"claude", "--as", "work", "--console"}, "claude signs in with claude auth login --console, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --as work --console"},
+		{[]string{"claude", "--attach", "lgn-x"}, "the sign-in of login lgn-x needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --attach lgn-x"},
 		{[]string{"codex", "--console"}, "--console: the server lists no Anthropic Console sign-in for codex (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update"},
 	} {
 		if err := agentLogin(tc.args); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
@@ -964,6 +966,57 @@ func TestAgentLoginConsoleRunsTheConsoleSignIn(t *testing.T) {
 		var out bytes.Buffer
 		if err := subscriptionNote(&out, tc.agent, tc.console); err != nil || out.String() != tc.want {
 			t.Errorf("subscriptionNote(%s, console %v) = %q, %v; want %q", tc.agent.Name, tc.console, out.String(), err, tc.want)
+		}
+	}
+}
+
+// On a terminal, the Console choice reaches the server and the terminal: an
+// added login's agent.login.add carries console, and the default login's
+// terminal gets the Console command, which a refused terminal prints to
+// paste. Only a sign-in without the Console says it signs in with a
+// subscription.
+func TestSignInOnTerminalRunsTheChosenSignIn(t *testing.T) {
+	refused := &protocol.Error{Code: protocol.CodeInvalidState, Message: "test: refused"}
+	add := &fakeReply{err: refused}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodAgentLoginAdd: add})
+	claude := protocol.AgentInfo{Name: "claude", LoginCommand: "claude auth login", ConsoleLoginCommand: "claude auth login --console"}
+	note := "claude auth login signs in with a Claude subscription; add --console to sign in with an Anthropic Console account (API usage billing) instead\n"
+	for _, console := range []bool{true, false} {
+		var out bytes.Buffer
+		if err := signInOnTerminal(&out, claude, "work", console); err == nil || !strings.Contains(err.Error(), "test: refused") {
+			t.Fatalf("adding a login, console %v = %v; want the server's refusal", console, err)
+		}
+		var params protocol.AgentLoginAddParams
+		if err := json.Unmarshal(add.params(), &params); err != nil || params.Console != console || params.Name != "work" {
+			t.Errorf("agent.login.add, console %v = %s, %v; want console %v", console, add.params(), err, console)
+		}
+		if want := map[bool]string{false: note}[console]; out.String() != want {
+			t.Errorf("adding a login, console %v printed %q; want %q", console, out.String(), want)
+		}
+	}
+	for console, command := range map[bool]string{true: "claude auth login --console", false: "claude auth login"} {
+		var out bytes.Buffer
+		if err := signInOnTerminal(&out, claude, "", console); err == nil || !strings.HasSuffix(err.Error(), "then paste:\n"+command) {
+			t.Errorf("the default login, console %v = %v; want the terminal refused with %q to paste", console, err, command)
+		}
+	}
+}
+
+// Returning to a sign-in names the command the server says it runs, and
+// none once the server no longer lists it.
+func TestAttachLineNamesTheRunningSignInsCommand(t *testing.T) {
+	claude := protocol.AgentInfo{Name: "claude", LoginCommand: "claude auth login", ConsoleLoginCommand: "claude auth login --console"}
+	for _, tc := range []struct {
+		running *protocol.AgentLoginSignIn
+		want    string
+	}{
+		{&protocol.AgentLoginSignIn{LoginID: "lgn-x", Console: true}, "returning to the sign-in of login lgn-x: claude auth login --console runs in a sandbox of its own; follow its prompts\n"},
+		{&protocol.AgentLoginSignIn{LoginID: "lgn-x"}, "returning to the sign-in of login lgn-x: claude auth login runs in a sandbox of its own; follow its prompts\n"},
+		{&protocol.AgentLoginSignIn{LoginID: "lgn-other", Console: true}, "returning to the sign-in of login lgn-x, which runs in a sandbox of its own; follow its prompts\n"},
+		{nil, "returning to the sign-in of login lgn-x, which runs in a sandbox of its own; follow its prompts\n"},
+	} {
+		if got := attachLine(claude, "lgn-x", tc.running); got != tc.want {
+			t.Errorf("attachLine(%+v) = %q; want %q", tc.running, got, tc.want)
 		}
 	}
 }

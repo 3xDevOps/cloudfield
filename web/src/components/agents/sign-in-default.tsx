@@ -57,11 +57,14 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const input = useRef<SignInInput | null>(null)
   const name = agent ? label(agent) : target.agent
   const [chosen, setChosen] = useState<SignInKind | null>(null)
-  const [started, setStarted] = useState(false)
+  // The command Start ran, so nothing read afterwards changes what the terminal types or the heading names.
+  const [startedCommand, setStartedCommand] = useState<string | null>(null)
   const defaultKind = loginsOn ? logins.logins?.find((item) => item.id === 'default')?.kind : undefined
+  // The preselection waits for the default login's kind; a failed read starts at a subscription.
+  const kindRead = !loginsOn || logins.logins !== null || logins.error !== null
   const kind = chosen ?? (defaultKind === 'console' || defaultKind === 'api_key' ? 'console' : 'subscription')
-  const choosing = !!agent?.console_login_command && !started
-  const command = agent && signInCommand(agent, agent.console_login_command ? kind : 'subscription')
+  const choosing = !!agent?.console_login_command && startedCommand === null
+  const command = startedCommand ?? (agent && signInCommand(agent, agent.console_login_command ? kind : 'subscription'))
   const steps = ['Sign in', 'Done']
 
   useEffect(() => {
@@ -90,7 +93,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
 
   const again = () => {
     setTab(loginTab(target.agent))
-    setStarted(false)
+    setStartedCommand(null)
     setExited(false)
     setAttached(false)
     setEnded(null)
@@ -158,11 +161,16 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         {header}
         <StepIndicator steps={steps} current={0} />
         <StepBody>
-          <SignInKindChoice value={kind} onChange={setChosen} added={false} />
+          {kindRead
+            ? <SignInKindChoice value={kind} onChange={setChosen} added={false} />
+            : <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>}
         </StepBody>
         <div className={dialogFooterClass}>
           <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
-          <Button onClick={() => setStarted(true)}>Start sign-in</Button>
+          <Button disabled={!kindRead || !command} onClick={() => {
+            setChosen(kind)
+            setStartedCommand(command!)
+          }}>Start sign-in</Button>
         </div>
       </>
     )

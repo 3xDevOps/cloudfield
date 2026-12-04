@@ -7397,8 +7397,10 @@ beyond the switch: whom the share serves, "Sessions of <teammates> can run
 here too." (the teammates from `account.list` `shared_with`), which for a
 login billed per use adds ", charged per use to <organisation>" ("login
 <name>" when it has no organisation); "No new teammate session starts or
-moves onto it while Automatic is off; one already on it keeps running."; or "A share cannot use this kind of login." for a default login
+moves onto it while Automatic is off; one already on it keeps running."; or "A share cannot use this kind of login, so this switch has no
+effect until you sign in with a Claude subscription." for a default login
 kept as an API key or a Console profile, which has no file a share mounts.
+The Done step of a sign-in shows the same words beside the same switch.
 The teammates line is left out while `account.list` is unanswered, whose
 error the list's lead shows verbatim, and when the account is shared with
 nobody, which the lead says; the other two do not wait for it. The lead ends
@@ -7457,18 +7459,30 @@ current server), every path asks **Sign in with** before anything runs:
 `SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
 two options, "Claude subscription" ("Pro, Max, Team or Enterprise, signed in at
 claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
-`add`, on the step before **Start sign-in** of an added login's `again`, and,
-for a default login, on a step of its own before the terminal opens.
-"Anthropic Console" adds a line on what Claude Code asks next: "Sign in with
-your Console account" creates no API key, and "Create an API key" saves one,
-which for an added login Cloudfield does not keep (nothing is added), and for
-the default login is kept in `~/.claude.json`, billed per use and unusable by a
-share. Sign in again starts at "Anthropic Console" for a `console` login; the
-default login's dialog does when the default login's `kind` is `console` or
-`api_key`, else at "Claude subscription". The choice sends `console: true` to
-`agent.login.add`, or makes the default login type `console_login_command`.
-Without a `console_login_command` nothing is asked, nothing is sent, and the
-Name step's description drops "or Anthropic Console account".
+`add`, and, for a default login, on a step of its own before the terminal
+opens. Each option is a bordered card with a radio dot; the checked one has
+the accent border and dot. "Anthropic Console" adds a line on what Claude
+Code may ask next, starting "If Claude Code asks how to sign in": "Sign in
+with your Console account" creates no API key, and a sign-in that saves one
+adds nothing for an added login, and for the default login keeps it in
+Claude Code's configuration, billed per use and unusable by a share. The
+default login's dialog shows "Reading your logins…" with **Start sign-in**
+disabled until `agent.login.list` answers, then starts at "Anthropic Console"
+when the default login's `kind` is `console` or `api_key`, else at "Claude
+subscription"; **Start sign-in** fixes the command, so a later read changes
+neither the choice nor what the terminal types. **Sign in again** of an
+added login of kind `subscription` or `console` asks nothing and says
+"Signs in with Anthropic Console, as this login does; to use the other kind,
+add a new login." (or "a Claude subscription"), since the server refuses a
+sign-in again of another kind; one of an unknown kind keeps the choice. The
+choice sends `console: true` to `agent.login.add`, or makes the default login
+type `console_login_command`. **Start again** and **Return to the sign-in**
+keep the kind the sign-in ran as; a listed sign-in without `console` ran as
+a subscription. Until `agent.list` answers, the `add` and `again` dialog
+shows "Reading your agents…", and its failure verbatim under "Your agents
+were not read" with **Retry**: only an answer without a
+`console_login_command` asks nothing, sends nothing, and drops "or Anthropic
+Console account" from the Name step's description.
 
 Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
 are disabled; a failed read, a later one too, shows the error verbatim
@@ -7594,7 +7608,8 @@ Claude Code, **Done** shows the default login's facts and switches only
 from the `agent.login.list` read after the exit: "Reading your logins…"
 until it lands, and a failed read verbatim with **Retry**. A default
 Console or API-key login's **Use for shares** says "A share cannot use this
-kind of login.", as on its row. A dropped
+kind of login, so this switch has no effect until you sign in with a Claude
+subscription.", as on its row. A dropped
 connection leaves the tab running and says so.
 
 **Signed-out logins.** `SignedOutAlert` (`components/shell/signed-out-alert.tsx`),

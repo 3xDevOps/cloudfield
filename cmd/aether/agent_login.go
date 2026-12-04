@@ -24,7 +24,7 @@ const loginExitMark = "aether-login-exit"
 var loginExitLine = regexp.MustCompile(`^` + loginExitMark + ` ([0-9]+)$`)
 
 func agentLogin(args []string) error {
-	const usage = "usage: cloudfield agent login <name> [--console] [--as <login> | --attach <login-id>]"
+	const usage = "usage: cloudfield agent login <name> [--console] [--as <login>]\n       cloudfield agent login <name> --attach <login-id>"
 	fs := newFlagSet("agent login")
 	console := fs.Bool("console", false, "sign in with an Anthropic Console account (API usage billing) instead of a Claude subscription (Claude Code only)")
 	as := fs.String("as", "", "add another login of the agent under this name instead of signing in its default login (Claude Code only; cloudfield agent logins lists them)")
@@ -84,25 +84,18 @@ func agentLogin(args []string) error {
 	}
 	if adding || attaching {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			again := signInCommand(agent.Name, "--as", *as) + flags
 			if attaching {
-				again = attachCommand(agent.Name, *attach)
+				return fmt.Errorf("the sign-in of login %s needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", *attach, attachCommand(agent.Name, *attach))
 			}
-			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, command, again)
+			return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  %s", agent.Name, command, signInCommand(agent.Name, "--as", *as)+flags)
 		}
 		if attaching {
 			return attachLogin(os.Stdout, agent, *attach)
 		}
-		if err := subscriptionNote(os.Stdout, agent, *console); err != nil {
-			return err
-		}
-		return addLogin(os.Stdout, agent, *as, *console)
+		return signInOnTerminal(os.Stdout, agent, *as, *console)
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		if err := subscriptionNote(os.Stdout, agent, *console); err != nil {
-			return err
-		}
-		return typeInTerminal(command)
+		return signInOnTerminal(os.Stdout, agent, "", *console)
 	}
 	if agent.LoginKind != "device" {
 		return fmt.Errorf("%s signs in with %s, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n"+
@@ -119,6 +112,19 @@ func loginCommand(agent protocol.AgentInfo, console bool) string {
 		return agent.ConsoleLoginCommand
 	}
 	return agent.LoginCommand
+}
+
+// signInOnTerminal runs a sign-in on this terminal: of a new login named as,
+// or of the default login when as is empty, with the Anthropic Console
+// sign-in when console is set.
+func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, console bool) error {
+	if err := subscriptionNote(out, agent, console); err != nil {
+		return err
+	}
+	if as != "" {
+		return addLogin(out, agent, as, console)
+	}
+	return typeInTerminal(loginCommand(agent, console))
 }
 
 // subscriptionNote says, before a sign-in of an agent that offers the

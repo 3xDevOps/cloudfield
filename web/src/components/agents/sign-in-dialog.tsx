@@ -47,9 +47,9 @@ function placeWords(place: number): string {
 type Phase =
   | { step: 'name'; replaces?: string }
   | { step: 'sign-in'; id: string; name: string; replaces?: string | null; console?: boolean }
-  | { step: 'done'; id: string; name: string; replaces: string | null; outcome: SignInOutcome }
+  | { step: 'done'; id: string; name: string; replaces: string | null; console?: boolean; outcome: SignInOutcome }
 
-function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsole, sharedWith, busy, error, onStart }: {
+function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsole, kind, onKind, sharedWith, busy, error, onStart }: {
   taken: string[]
   shareNew: boolean
   /** The logins are read, so shareNew is the server's and the name can be checked. */
@@ -60,6 +60,9 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
   perUseUnshared: boolean
   /** The server runs a Console sign-in when asked, so the Name step offers the choice. */
   offersConsole: boolean
+  /** The account kind chosen, kept by the dialog across Start again. */
+  kind: SignInKind
+  onKind: (kind: SignInKind) => void
   sharedWith: Member[] | null
   busy: boolean
   error: string | null
@@ -67,7 +70,6 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
 }) {
   const [name, setName] = useState('')
   const [share, setShare] = useState<boolean | null>(null)
-  const [kind, setKind] = useState<SignInKind>('subscription')
   const field = useId()
   const problem = loginNameProblem(name, taken)
   const shared = choice ? share ?? shareNew : true
@@ -92,7 +94,7 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
         />
         <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>
       </div>
-      {offersConsole && <SignInKindChoice value={kind} onChange={setKind} added />}
+      {offersConsole && <SignInKindChoice value={kind} onChange={onKind} added />}
       <SwitchRow
         label="Use for shares"
         checked={shared}
@@ -136,10 +138,12 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sharedWith = useSharedWith(client, true)
-  const { agents } = useAgentList(client)
+  // The choice waits for agent.list: only an answer without console_login_command means a server that offers none.
+  const { agents, error: agentsError, reload: reloadAgents } = useAgentList(client)
   const claude = agents?.find((agent) => agent.name === loginAgent)
   const offersConsole = !!claude?.console_login_command
-  const [againKind, setAgainKind] = useState<SignInKind | null>(null)
+  const [addKind, setAddKind] = useState<SignInKind>('subscription')
+  const [againKind, setAgainKind] = useState<SignInKind>('subscription')
   const shareChoice = useShareChoiceServer()
   const perUseUnshared = usePerUseUnsharedServer()
   const running = phase.step === 'sign-in' ? phase : null
@@ -155,7 +159,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   }
   useSignInResult(client, loginAgent, running?.id ?? offered, (outcome) => {
     if (running) {
-      setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, outcome })
+      setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, console: running.console ?? (listed ? !!listed.console : undefined), outcome })
       if ('login' in outcome && !replaces) target.onAdded?.(outcome.login)
       readAfterEnd()
       return
@@ -167,6 +171,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const start = (chosen: string, options: { shared?: boolean; replace?: string }, kind: SignInKind) => {
     const same = sameIdentity()
     const viaConsole = kind === 'console'
+    if (!options.replace) setAddKind(kind)
     setBusy(true)
     setError(null)
     client.agentLoginAdd(loginAgent, chosen, viaConsole ? { ...options, console: true } : options).then(
@@ -217,7 +222,11 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             text={outcome.refused}
             onClose={closeSignIn}
             onAgain={afterEnd === 'read' && !addedRefused && (!replaces || (!replaceRefused && logins?.some((login) => login.id === replaces)))
-              ? () => { setError(null); setPhase({ step: 'name', replaces: replaces ?? undefined }) }
+              ? () => {
+                setError(null)
+                if (!replaces && phase.console !== undefined) setAddKind(phase.console ? 'console' : 'subscription')
+                setPhase({ step: 'name', replaces: replaces ?? undefined })
+              }
               : undefined}
             below={afterEnd === 'failed' && (
               <Callout tone="failed" title="Your logins were not read" actions={<Button size="sm" variant="secondary" onClick={readAfterEnd}>Read logins again</Button>}>
@@ -231,7 +240,8 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   }
 
   if (running) {
-    const viaConsole = running.console ?? listed?.console
+    // The server leaves out console for a subscription sign-in.
+    const viaConsole = running.console ?? (listed ? !!listed.console : undefined)
     const command = claude && viaConsole !== undefined ? signInCommand(claude, viaConsole ? 'console' : 'subscription') : undefined
     return (
       <>
@@ -298,8 +308,8 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       </>
     )
   }
-  // Sign in again starts as the kind of the login it signs in again.
-  const replaceKind = againKind ?? (replacing?.kind === 'console' ? 'console' : 'subscription')
+  // The server refuses a sign-in again of another kind than the login's, so a login of known kind is signed in as that kind.
+  const replaceKind: SignInKind = replacing?.kind === 'console' ? 'console' : replacing?.kind === 'subscription' ? 'subscription' : againKind
   const title = replacing ? <>Sign in to <span className="font-code">{replacing.name}</span> again</> : named ? 'Add a Claude Code login' : 'Sign in again'
   return (
     <>
@@ -332,12 +342,31 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       ) : signIn ? (
         <StepBody>
           {startError}
-          <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null, console: !!signIn.console })} onCancelled={() => void reload()} />
+          <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => {
+            if (!signIn.replaces) setAddKind(signIn.console ? 'console' : 'subscription')
+            setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null, console: !!signIn.console })
+          }} onCancelled={() => void reload()} />
         </StepBody>
+      ) : !agents ? (
+        agentsError ? (
+          <>
+            <StepBody>
+              <Callout tone="failed" role="alert" title="Your agents were not read">
+                <span className="font-code"><ServerText text={agentsError} /></span>
+              </Callout>
+            </StepBody>
+            <div className={dialogFooterClass}>
+              <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
+              <Button onClick={reloadAgents}>Retry</Button>
+            </div>
+          </>
+        ) : <p role="status" className="text-ui-sm text-muted">Reading your agents…</p>
       ) : replacing ? (
         <>
           <StepBody>
-            {offersConsole && <SignInKindChoice value={replaceKind} onChange={setAgainKind} added disabled={busy} />}
+            {offersConsole && (replacing.kind === 'console' || replacing.kind === 'subscription'
+              ? <p className="text-ui-sm text-text">Signs in with {replaceKind === 'console' ? 'Anthropic Console' : 'a Claude subscription'}, as this login does; to use the other kind, add a new login.</p>
+              : <SignInKindChoice value={replaceKind} onChange={setAgainKind} added disabled={busy} />)}
             {startError}
           </StepBody>
           <div className={dialogFooterClass}>
@@ -363,6 +392,8 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           choice={shareChoice}
           perUseUnshared={perUseUnshared}
           offersConsole={offersConsole}
+          kind={addKind}
+          onKind={setAddKind}
           sharedWith={sharedWith}
           busy={busy}
           error={error}

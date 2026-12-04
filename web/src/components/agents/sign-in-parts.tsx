@@ -76,7 +76,8 @@ export function LeaveNote({ endsAt }: { endsAt?: string }) {
 
 /** A dialog step's body: on a phone sheet it scrolls, so the actions after it stay at the bottom. */
 export function StepBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:flex-1 max-md:overflow-y-auto', className)}>{children}</div>
+  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 14px) beside the edge, which would otherwise scroll the body sideways.
+  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-3.5 max-md:flex-1 max-md:overflow-y-auto max-md:px-3.5', className)}>{children}</div>
 }
 
 /** Cancels a running sign-in on the server, showing its refusal verbatim. */
@@ -191,7 +192,7 @@ export function SignInKindChoice({ value, onChange, added, disabled = false }: {
         value={value}
         onValueChange={(next) => onChange(next as SignInKind)}
         disabled={disabled}
-        className="grid gap-0.5 rounded-control bg-chrome p-0.5 sm:grid-cols-2"
+        className="grid gap-2 sm:grid-cols-2"
       >
         {signInKinds.map((kind) => (
           <RadioGroupPrimitive.Item
@@ -201,22 +202,27 @@ export function SignInKindChoice({ value, onChange, added, disabled = false }: {
             aria-describedby={`${id}-${kind.value}-description`}
             className={cn(
               focusRingInset,
-              'flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-control px-2 py-1.5 text-left text-muted transition-colors duration-100 motion-reduce:transition-none coarse:min-h-11',
-              'hover:enabled:bg-hover-chrome hover:enabled:text-text data-[state=checked]:bg-raised data-[state=checked]:text-text data-[state=checked]:ring-1 data-[state=checked]:ring-seam',
+              'group flex min-w-0 cursor-pointer items-start gap-2 rounded-control border border-seam px-3 py-2 text-left transition-colors duration-100 motion-reduce:transition-none',
+              'hover:enabled:bg-hover data-[state=checked]:border-accent data-[state=checked]:bg-hover',
               'disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
-            <span id={`${id}-${kind.value}`} className="text-ui font-medium">{kind.label}</span>
-            <span id={`${id}-${kind.value}-description`} className="text-ui-sm text-muted">{kind.description}</span>
+            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-accent group-disabled:border-seam">
+              <span className="size-2 rounded-full bg-accent opacity-0 group-data-[state=checked]:opacity-100" />
+            </span>
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span id={`${id}-${kind.value}`} className="text-ui font-medium text-text">{kind.label}</span>
+              <span id={`${id}-${kind.value}-description`} className="text-ui-sm text-muted">{kind.description}</span>
+            </span>
           </RadioGroupPrimitive.Item>
         ))}
       </RadioGroupPrimitive.Root>
       {value === 'console' && (
         <p id={`${id}-detail`} className="text-ui-sm text-muted">
-          Claude Code then asks how to sign in: choose {optionName('Sign in with your Console account')}, which creates no API key.{' '}
+          If Claude Code asks how to sign in, choose {optionName('Sign in with your Console account')}, which creates no API key.{' '}
           {added
-            ? <>{optionName('Create an API key')} saves a Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Nothing is added.</>
-            : <>{optionName('Create an API key')} saves a Console API key in <span className="font-code">~/.claude.json</span> as your default login. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.</>}
+            ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, adds nothing: Cloudfield does not keep an added login holding an API key.</>
+            : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.</>}
         </p>
       )}
     </div>

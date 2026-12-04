@@ -394,21 +394,26 @@ second:
 | **Claude subscription**: Pro, Max, Team or Enterprise, signed in at claude.ai | `claude auth login` | The subscription's usage windows |
 | **Anthropic Console** (`--console`) | `claude auth login --console` | Per API use, to the Console organisation |
 
-After `--console`, Claude Code asks how to sign in:
+After `--console`, Claude Code from v2.1.242 asks how to sign in, unless a
+managed policy such as `forceLoginOrgUUID` decides it
+([Claude Code authentication](https://code.claude.com/docs/en/authentication)):
 
 - **Sign in with your Console account** creates no API key. As the default
   login it is kept as an Anthropic profile under `~/.config/anthropic`; as an
   added login, in the login's directory.
-- **Create an API key** saves a Console API key. As the default login it is
-  kept as `primaryApiKey` in `~/.claude.json`, kind `api_key`. As an added
-  login Cloudfield refuses it and adds nothing
-  ([Add a login](#add-a-login)).
+- **Create an API key**, or a Claude Code that does not ask, saves a Console
+  API key. As the default login it is kept as `primaryApiKey` in Claude
+  Code's configuration in your home, kind `api_key`. As an added login
+  Cloudfield refuses it and adds nothing ([Add a login](#add-a-login)).
 
 Either Console sign-in as the default login is billed per use and is not
 used by a session on your account that a teammate starts
-([harnesses.md](harnesses.md#claude-code)). **Sign in with** starts at
-**Anthropic Console** when the login it signs in is known to be of kind
-`console` or `api_key`, else at **Claude subscription**. The dialog offers it,
+([harnesses.md](harnesses.md#claude-code)). For the default login, **Sign
+in with** starts at **Anthropic Console** when that login is of kind
+`console` or `api_key`, else at **Claude subscription**. **Sign in again** of
+an added login offers no choice: it signs in as the login's own kind, since
+the server refuses a sign-in of another kind, and says so; to use the other
+kind, add a new login. The dialog offers it,
 and the CLI takes `--console`, only when `agent.list` gives the agent a
 `console_login_command`: an older server lists none, and would ignore a
 `console` it does not know and run `claude auth login`. `--console` without
@@ -416,7 +421,8 @@ one, on such a server or with another agent, stops with `--console: the server l
 gives no console_login_command): only Claude Code has one, and a server older
 than this CLI lists none; an admin updates it with cloudfield server update`.
 `--attach` with `--console` is refused, because the sign-in it returns to
-already runs the command it started with. On a terminal, a Claude Code
+already runs the command it started with; on a terminal it names that
+command when `agent.login.list` lists the sign-in. On a terminal, a Claude Code
 sign-in without `--console` first prints `claude auth login signs in with a
 Claude subscription; add --console to sign in with an Anthropic Console
 account (API usage billing) instead`.

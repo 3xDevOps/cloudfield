@@ -585,7 +585,7 @@ describe('sign-in dialog: default login', () => {
     act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
     await within(dialog).findByRole('button', { name: 'Done' })
     const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
-    expect(document.getElementById(share.getAttribute('aria-describedby')!)!.textContent).toBe('A share cannot use this kind of login.')
+    expect(document.getElementById(share.getAttribute('aria-describedby')!)!.textContent).toBe('A share cannot use this kind of login, so this switch has no effect until you sign in with a Claude subscription.')
   })
 
   it('shows Done for a default login only from the list read after the exit, with a failed read verbatim and Retry', async () => {
@@ -626,6 +626,7 @@ describe('sign-in dialog: default login', () => {
 describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
   const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: false })
   const consoleDetail = (dialog: HTMLElement) => document.getElementById(within(dialog).getByRole('radiogroup', { name: 'Sign in with' }).getAttribute('aria-describedby')!)!.textContent
+  const apiKeyRefusal = 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login; nothing was added'
 
   it('asks which account before the default login opens its terminal, then runs the chosen command', async () => {
     const user = userEvent.setup()
@@ -639,18 +640,29 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     expect(tabSockets()).toHaveLength(0)
     await user.click(within(dialog).getByRole('radio', { name: 'Anthropic Console' }))
     expect(within(dialog).getByText('claude auth login --console', { selector: 'span' })).toBeDefined()
-    expect(consoleDetail(dialog)).toBe('Claude Code then asks how to sign in: choose Sign in with your Console account, which creates no API key. Create an API key saves a Console API key in ~/.claude.json as your default login. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.')
+    expect(consoleDetail(dialog)).toBe("If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, keeps that key as your default login, in Claude Code's configuration in your home. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.")
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     await waitFor(() => expect(tabSockets()).toHaveLength(1))
     accept(tabSockets()[0]!)
     expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login --console; exit\r'])
   })
 
-  it('starts the default login on the Console when the login it signs in again is a Console one', async () => {
-    show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(async () => state({ logins: [{ ...fallback, kind: 'api_key', per_use: true }] })) })
+  it('starts the default login on the Console only once its kind is read, and a late read changes nothing after Start', async () => {
+    const user = userEvent.setup()
+    let answer = (_: AgentLoginListResult) => {}
+    show({ agentList: vi.fn(async () => [claude]), agentLoginState: vi.fn(() => new Promise<AgentLoginListResult>((resolve) => { answer = resolve })) })
     act(() => openSignIn({ agent: 'claude', mode: 'again' }))
     const dialog = await screen.findByRole('dialog', { name: 'Sign in to Claude Code again' })
-    await waitFor(() => expect(within(dialog).getByRole('radio', { name: 'Anthropic Console' }).getAttribute('aria-checked')).toBe('true'))
+    expect(await within(dialog).findByText('Reading your logins…')).toBeDefined()
+    expect(within(dialog).getByRole('button', { name: 'Start sign-in' })).toHaveProperty('disabled', true)
+    await act(async () => answer(state({ logins: [{ ...fallback, kind: 'api_key', per_use: true }] })))
+    expect((await within(dialog).findByRole('radio', { name: 'Anthropic Console' })).getAttribute('aria-checked')).toBe('true')
+    await user.click(within(dialog).getByRole('radio', { name: 'Claude subscription' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    accept(tabSockets()[0]!)
+    expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login; exit\r'])
+    expect(within(dialog).getByText('claude auth login', { selector: 'span' })).toBeDefined()
   })
 
   it('adds a login through the Console when chosen on the Name step, and says what an API key leads to', async () => {
@@ -662,16 +674,44 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     })
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
-    expect(within(dialog).getByText('Sign in to another Claude subscription or Anthropic Console account beside your default login.')).toBeDefined()
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'api')
     await user.click(await within(dialog).findByRole('radio', { name: 'Anthropic Console' }))
-    expect(consoleDetail(dialog)).toBe('Claude Code then asks how to sign in: choose Sign in with your Console account, which creates no API key. Create an API key saves a Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Nothing is added.')
+    expect(within(dialog).getByText('Sign in to another Claude subscription or Anthropic Console account beside your default login.')).toBeDefined()
+    expect(consoleDetail(dialog)).toBe('If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, adds nothing: Cloudfield does not keep an added login holding an API key.')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'api', { shared: true, console: true })
     expect(await within(dialog).findByText('claude auth login --console', { selector: 'span' })).toBeDefined()
   })
 
-  it('signs a Console login in again through the Console unless another kind is chosen', async () => {
+  it('waits for agent.list before offering Start, and shows its failure with Retry instead of starting a subscription sign-in', async () => {
+    const user = userEvent.setup()
+    const client = show({ agentList: vi.fn(async () => { throw new Error('agent.list: the server is restarting') }) })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('agent.list: the server is restarting')
+    expect(within(dialog).queryByRole('button', { name: 'Start sign-in' })).toBeNull()
+    vi.mocked(client.agentList).mockResolvedValue([claude])
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('radio', { name: 'Anthropic Console' })).toBeDefined()
+  })
+
+  it('keeps the Console chosen when Start again follows a refused sign-in', async () => {
+    const user = userEvent.setup()
+    show({
+      agentList: vi.fn(async () => [claude]),
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000011' })),
+      agentLoginResult: vi.fn(async () => { throw new ApiError(200, apiKeyRefusal, -32603) }),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
+    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'api')
+    await user.click(await within(dialog).findByRole('radio', { name: 'Anthropic Console' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Start again' }))
+    expect((await within(dialog).findByRole('radio', { name: 'Anthropic Console' })).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it("signs an added login in again as its own kind, says so, and offers no other", async () => {
     const user = userEvent.setup()
     const client = show({
       agentList: vi.fn(async () => [claude]),
@@ -681,20 +721,29 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     })
     act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id }))
     const dialog = await screen.findByRole('dialog', { name: 'Sign in to work again' })
-    await waitFor(() => expect(within(dialog).getByRole('radio', { name: 'Anthropic Console' }).getAttribute('aria-checked')).toBe('true'))
+    expect(await within(dialog).findByText('Signs in with Anthropic Console, as this login does; to use the other kind, add a new login.')).toBeDefined()
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Sign in with' })).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'work', { replace: work.id, console: true })
   })
 
-  it('names the Console command when it returns to a running Console sign-in', async () => {
-    const signIn = { login_id: 'lgn-run00000004', name: 'api', console: true, ends_at: new Date(Date.now() + 5 * 60_000).toISOString() }
-    show({
-      agentList: vi.fn(async () => [claude]),
-      agentLoginState: vi.fn(async () => state({ sign_in: signIn })),
-      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+  for (const [console, command] of [[true, 'claude auth login --console'], [undefined, 'claude auth login']] as const) {
+    it(`names ${command} when it returns to a running sign-in the server lists${console ? ' as the Console' : ' without console'}`, async () => {
+      const user = userEvent.setup()
+      const signIn = { login_id: 'lgn-run00000004', name: 'api', console, ends_at: new Date(Date.now() + 5 * 60_000).toISOString() }
+      show({
+        agentList: vi.fn(async () => [claude]),
+        agentLoginState: vi.fn(async () => state({ sign_in: signIn })),
+        agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+      })
+      act(() => openSignIn({ agent: 'claude', mode: 'add', login: signIn.login_id }))
+      const dialog = await screen.findByRole('dialog', { name: 'Sign in to api' })
+      expect(await within(dialog).findByText(command, { selector: 'span' })).toBeDefined()
+      act(() => closeSignIn())
+      act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+      const again = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
+      await user.click(await within(again).findByRole('button', { name: 'Return to the sign-in' }))
+      expect(await within(again).findByText(command, { selector: 'span' })).toBeDefined()
     })
-    act(() => openSignIn({ agent: 'claude', mode: 'add', login: signIn.login_id }))
-    const dialog = await screen.findByRole('dialog', { name: 'Sign in to api' })
-    expect(await within(dialog).findByText('claude auth login --console', { selector: 'span' })).toBeDefined()
-  })
+  }
 })
