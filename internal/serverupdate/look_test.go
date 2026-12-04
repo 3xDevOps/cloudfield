@@ -1,6 +1,7 @@
 package serverupdate
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestAutomaticUpdatesTakeANewReleaseWithinALook(t *testing.T) {
 	for _, mode := range []string{store.AutoUpdateIdle, store.AutoUpdateAvailable} {
 		t.Run(mode, func(t *testing.T) {
 			e := lookEnv(t, mode)
-			bound := lookEvery + lookEvery/10
+			bound := 5*time.Minute + 30*time.Second
 			if wake := e.svc.wakeAt(t.Context()).Sub(e.now); wake > bound {
 				t.Fatalf("the loop wakes in %s, want within %s", wake, bound)
 			}
@@ -137,4 +138,52 @@ func TestLookTakesAnAcceptedReleaseOnceThePendingOneApplied(t *testing.T) {
 		t.Fatalf("pending after %s (%+v), want nightly.14 within %s", took, e.pending(t), bound)
 	}
 	e.wantPending(t, "v0.9.0-nightly.14", ServerActor)
+}
+
+// A verified pointer below the mark makes a look run the full check, which
+// refuses it as replayed and schedules nothing.
+func TestLookAtAReplayedPointerRunsTheCheckThatRefusesIt(t *testing.T) {
+	e := lookEnv(t, store.AutoUpdateIdle)
+	checked := e.svc.current().CheckedAt
+	publishPointer(t, e.rel, "nightly", pointer("nightly", "v0.9.0-nightly.11", 411), releasetest.NightlyKey)
+	e.advance(t, 2*lookEvery, func() bool { return !e.svc.current().CheckedAt.Equal(checked) })
+	st := e.svc.current()
+	if st.CheckedAt.Equal(checked) || !strings.Contains(st.Error, "below") || st.Failures != 1 || st.Pointers["nightly"].Build != 412 {
+		t.Fatalf("check = %+v, want a full check that refused the replayed pointer and kept mark 412", st)
+	}
+	e.wantPending(t, "", "")
+}
+
+// A mark raised without the release recorded, as a tagless server.update
+// leaves it, makes a look run the full check and schedule that release.
+func TestLookAfterAMarkRaisedWithoutTheReleaseRunsTheCheck(t *testing.T) {
+	e := lookEnv(t, store.AutoUpdateIdle)
+	e.busy = domain.ServerBusy{Runs: 1}
+	publishPointer(t, e.rel, "nightly", pointer("nightly", "v0.9.0-nightly.13", 413), releasetest.NightlyKey)
+	if _, _, err := e.svc.latestRecorded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.svc.current(); st.Pointers["nightly"].Build != 413 || st.LatestBuild != 412 {
+		t.Fatalf("check = %+v, want mark 413 over a recorded build 412", st)
+	}
+	bound := 5*time.Minute + 30*time.Second
+	took := e.advance(t, 2*bound, func() bool { return e.pending(t) != nil })
+	if took > bound+30*time.Second {
+		t.Fatalf("pending after %s (%+v), want nightly.13 within %s", took, e.pending(t), bound)
+	}
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+}
+
+// A check run for a channel change wakes the loop, which may be asleep
+// until a long backoff, to take its new wake time.
+func TestCheckNowWakesTheLoop(t *testing.T) {
+	e := lookEnv(t, store.AutoUpdateIdle)
+	if _, err := e.svc.checkNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.svc.kick:
+	default:
+		t.Fatal("checkNow did not kick the loop")
+	}
 }

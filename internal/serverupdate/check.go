@@ -217,9 +217,11 @@ func (s *Service) looks(ctx context.Context) (string, bool) {
 	return channel, true
 }
 
-// moved reports whether channel's verified pointer names a release the
-// last check has not accepted; ok is false when the pointer failed to
-// fetch or verify, and the next look or check asks again.
+// moved reports whether channel's verified pointer names another release
+// than the last check recorded, or one above its mark, which a tagless
+// server.update raises without recording the release; ok is false when
+// the pointer failed to fetch or verify, and the next look or check asks
+// again.
 func (s *Service) moved(ctx context.Context, channel string) (moved, ok bool) {
 	lookCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -230,7 +232,8 @@ func (s *Service) moved(ctx context.Context, channel string) (moved, ok bool) {
 	}
 	st := s.current()
 	seen, marked := st.Pointers[channel]
-	return st.Channel != channel || !marked || p.Build > seen.Build || p.Build == seen.Build && p.Hotfix > seen.Hotfix, true
+	recorded := selfupdate.Mark{Build: st.LatestBuild, Hotfix: st.LatestHotfix}
+	return st.Channel != channel || !marked || p.Mark() != seen || p.Mark() != recorded, true
 }
 
 // Close stops the background check.
