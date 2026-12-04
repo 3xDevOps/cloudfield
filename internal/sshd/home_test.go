@@ -193,12 +193,76 @@ func TestHomeRPCListsButNeverReadsCredentials(t *testing.T) {
 	// A rename would turn a credential into a file home.read serves.
 	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".netrc", To: "notes.txt"}, nil),
 		protocol.CodeDenied, ".netrc is a credential file; rename or move it in the Environment terminal")
-	for _, dir := range []string{".ssh", ".config", ".config/gh"} {
+	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".config", To: "moved"}, nil),
+		protocol.CodeDenied, ".config holds a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
+	for _, dir := range []string{".ssh", ".config/gh"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
 			protocol.CodeDenied, dir+" holds credential files; rename or move it in the Environment terminal")
 	}
 	if err := c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: ".git-credentials"}, nil); err != nil {
 		t.Fatalf("home.remove a credential: %v", err)
+	}
+}
+
+func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
+	t.Parallel()
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes.GuardLoginPaths([]string{".aider/auth.json"})
+	te := newTestEnv(t, func(c *Config) { c.Homes = homes })
+	home, err := homes.Path(te.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := homeEnv{testEnv: te, client: controlClient(t, te), home: home}
+	c := e.client
+	pinned := []string{".claude/.credentials.json", ".claude/.claude.json", ".claude/.config.json", ".gemini/oauth_creds.json", ".codex/auth.json", ".aider/auth.json"}
+	before := map[string]os.FileInfo{}
+	for _, rel := range pinned {
+		e.seed(t, rel, `{"made":"up"}`)
+		info, err := os.Stat(filepath.Join(e.home, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[rel] = info
+	}
+
+	for _, rel := range pinned {
+		wantHomeError(t, c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: rel, Content: []byte("{}"), Overwrite: true}, nil),
+			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot replace it, as that would move a running session onto another login. Stop the sessions that use it, then replace it in the Environment terminal")
+		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: rel}, nil),
+			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
+	}
+	wantHomeError(t, c.Call(protocol.MethodHomeWrite, protocol.HomeWriteParams{Path: ".claude/.config.json", Content: "{}"}, nil),
+		protocol.CodeDenied, ".claude/.config.json is a login that sessions use; Files cannot edit it, as that would move a running session onto another login. Stop the sessions that use it, then edit it in the Environment terminal")
+	for _, rel := range []string{".claude/.config.json", ".codex/auth.json"} {
+		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: rel, To: "moved.json"}, nil),
+			protocol.CodeDenied, rel+" is a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
+	}
+	var read protocol.ConfigFileReadResult
+	if err := c.Call(protocol.MethodHomeRead, protocol.HomePathParams{Path: ".claude/.config.json"}, &read); err != nil || read.Writable {
+		t.Fatalf("home.read .claude/.config.json = %+v, %v; want read-only", read, err)
+	}
+	e.seed(t, ".config/anthropic/profile.json", "{}")
+	wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: ".config/anthropic"}, nil),
+		protocol.CodeDenied, ".config/anthropic is a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
+	for _, dir := range []string{".claude", ".gemini", ".codex", ".aider"} {
+		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
+			protocol.CodeDenied, dir+" holds a login that sessions use; Files cannot rename or move it, as that would move a running session onto another login. Stop the sessions that use it, then rename or move it in the Environment terminal")
+		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: dir}, nil),
+			protocol.CodeDenied, dir+" holds a login that sessions use; Files cannot delete it, as that would move a running session onto another login. Stop the sessions that use it, then delete it in the Environment terminal")
+	}
+
+	for _, rel := range pinned {
+		after, err := os.Stat(filepath.Join(e.home, filepath.FromSlash(rel)))
+		if err != nil || !os.SameFile(before[rel], after) {
+			t.Errorf("%s was replaced or removed: %v", rel, err)
+		}
+	}
+	if err := c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: ".claude/settings.json", Content: []byte("{}"), Overwrite: true}, nil); err != nil {
+		t.Fatalf("home.upload beside a login file: %v", err)
 	}
 }
 

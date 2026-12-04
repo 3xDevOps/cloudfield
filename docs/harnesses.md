@@ -143,7 +143,8 @@ You do this once per agent, per person.
    or exits 1 naming Codex's exit status. Running it again starts a new
    sign-in with a new code. Ctrl-C stops only the CLI; the sign-in runs on in
    its tab until it ends or the code expires. The token stays in your home on
-   the server.
+   the server; no call returns it but a
+   [sign-ins export](privacy.md#sign-ins) you make, encrypted.
 
    Every other agent's sign-in needs typed input (a pasted code, a picker, a
    y/N), so without a terminal the command exits 1 at once:
@@ -338,15 +339,27 @@ pass through, such as Claude Code's `ANTHROPIC_AUTH_TOKEN`, goes in a
 
 #### Claude Code
 
-Run `claude auth login`, or start `claude` and use `/login`. Either prints a URL
-to open in your own browser and takes a code back. `/status` shows which
-credential is active. Where the login lands depends on the account:
+Run `claude auth login` for a Claude subscription, `claude auth login
+--console` for an Anthropic Console account, or start `claude` and use
+`/login`. Each prints a URL to open in your own browser and takes a code back.
+If Claude Code asks how to sign in to the Console, **Sign in with your
+Console account** saves an Anthropic profile and creates no API key, and
+**Create an API key** saves a Console API key; Claude Code's documentation
+describes the question at `/login` and lists settings, such as
+`forceLoginOrgUUID`, under which the first answer is not offered
+([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
+The table below says where each is kept by what was saved. The dashboard's
+sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
+the matching command; the CLI runs the second with `cloudfield agent login
+claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
+`/status` shows which credential is active. Where the login lands depends on
+the account:
 
-| Sign-in | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
-| --- | --- | --- | --- |
-| Claude subscription (claude.ai) | `~/.claude/.credentials.json` | Yes | Yes |
-| Anthropic Console, creating an API key | `primaryApiKey` in `~/.claude.json` | No: the API bills it | No |
-| Anthropic Console, without an API key | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
+| Sign-in | Command | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
+| --- | --- | --- | --- | --- |
+| Claude subscription (claude.ai) | `claude auth login` | `~/.claude/.credentials.json` | Yes | Yes |
+| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json`, or in the legacy `~/.claude/.config.json` where that exists | No: the API bills it | No |
+| Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
 
 All three sign in your own Standard, Enhanced and Background sessions, which
 mount your whole home, and count as **Login found**. An
@@ -367,8 +380,9 @@ that is a symlink leaving your home. Cloudfield reads the profile directory at
 `~/.config/anthropic`; a workspace variable `ANTHROPIC_CONFIG_DIR` or
 `ANTHROPIC_PROFILE` that points Claude Code elsewhere is not followed.
 
-**Agents** > **Add login**, or `cloudfield agent login claude --as <name>`, adds a login beside this one
-([agents.md](agents.md#several-logins)). A session on an added login mounts,
+**Agents** > **Add login**, or `cloudfield agent login claude --as <name>
+[--console]`, adds a login beside this one
+([agents.md](agents.md#several-logins)); it refuses the API key row above. A session on an added login mounts,
 from the login's directory on the server, its `credentials.json` over
 `~/.claude/.credentials.json` and its `anthropic/` at `~/.config/anthropic`;
 the one the login does not use is read-only. `ANTHROPIC_CONFIG_DIR` points at
@@ -393,8 +407,8 @@ then says:
 
 | Message | What to do |
 | --- | --- |
-| `scheduler: login lgn-…: it no longer holds the <kind> sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again` at launch, or `scheduler: login lgn-… no longer holds …` when the container is built | The login's owner uses **Sign in again**, which keeps the login ([agents.md](agents.md#sign-a-login-in-again)), or runs `cloudfield agent logins remove <name>`, then `cloudfield agent login claude --as <name>`. |
-| `scheduler: login is signed out: login <name>: <problem>; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | The same. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
+| `scheduler: login lgn-…: it no longer holds the <kind> sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again` at launch, or `scheduler: login lgn-… no longer holds …` when the container is built | The login's owner uses **Sign in again**, which keeps the login ([agents.md](agents.md#sign-a-login-in-again)), or runs `cloudfield agent logins remove <name>`, then `cloudfield agent login claude --as <name>`, adding `--console` for an Anthropic Console login. |
+| `scheduler: login is signed out: login <name>: <problem>; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | The same; the message ends with `--console` for an Anthropic Console login. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
 | `scheduler: login lgn-… has no directory on this server; it was removed` | The login's directory is missing or is not a directory the server can read. If `cloudfield agent logins` no longer lists the login, it was removed: start a new session. Otherwise the server's operator checks `<data-dir>/logins/`. |
 
 Removing a login is refused while a session, or a closed session's kept
@@ -987,11 +1001,8 @@ environment.
 
 Cloudfield gives each session its role card and the co-author rule
 ([agent instructions](coordination.md#agent-instructions)), followed by the
-[team memory brief](memory.md#what-sessions-see-automatically). An Enhanced
-session made from a
-[spare](enhanced-sessions.md#spare-sessions) has the text of the spare's
-start, up to 2 hours before the launch. How the text reaches the agent
-depends on the agent:
+[team memory brief](memory.md#what-sessions-see-automatically). How the
+text reaches the agent depends on the agent:
 
 | Agent | Delivery |
 | --- | --- |

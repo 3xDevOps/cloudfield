@@ -397,6 +397,9 @@ type Profile struct {
 	// waits for the browser, with nothing typed back.
 	LoginCommand string
 	DeviceLogin  bool
+	// ConsoleLoginCommand signs in with an Anthropic Console account instead
+	// of a subscription; empty when the agent offers no such choice.
+	ConsoleLoginCommand string
 	// UpdateScript updates the CLI in ~/.local/bin, is a cheap no-op when
 	// current, and never touches plugins, channel or configuration.
 	UpdateScript string
@@ -510,11 +513,12 @@ var profiles = map[string]Profile{
 		InstructionArgs: []string{"--append-system-prompt", InstructionsPlaceholder},
 		// --settings merges a settings document registering the reporter over
 		// the member's own, for this launch alone.
-		StatusArgs:    []string{"--settings", CoordPlaceholder + "/" + agentstatus.ClaudeSettingsName},
-		StatusFiles:   map[string][]byte{agentstatus.ClaudeSettingsName: agentstatus.ClaudeSettings},
-		InstallScript: "curl -fsSL https://claude.ai/install.sh | bash",
-		LoginCommand:  "claude auth login",
-		UpdateScript:  withAdapterUpdate("claude update", claudeACP),
+		StatusArgs:          []string{"--settings", CoordPlaceholder + "/" + agentstatus.ClaudeSettingsName},
+		StatusFiles:         map[string][]byte{agentstatus.ClaudeSettingsName: agentstatus.ClaudeSettings},
+		InstallScript:       "curl -fsSL https://claude.ai/install.sh | bash",
+		LoginCommand:        "claude auth login",
+		ConsoleLoginCommand: "claude auth login --console",
+		UpdateScript:        withAdapterUpdate("claude update", claudeACP),
 	},
 	"codex": {
 		Name:         "codex",

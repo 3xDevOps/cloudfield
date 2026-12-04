@@ -39,6 +39,9 @@ func (s *Service) Connect(ctx context.Context, member domain.MemberID, key strin
 	return status, nil
 }
 
+// Key returns member's saved key, or ErrNotConnected.
+func (s *Service) Key(member domain.MemberID) (string, error) { return s.Keys.Get(member) }
+
 func (s *Service) Disconnect(member domain.MemberID) error {
 	if err := s.Keys.Delete(member); err != nil && !errors.Is(err, ErrNotConnected) {
 		return err

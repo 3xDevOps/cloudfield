@@ -1,0 +1,120 @@
+package scheduler
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	acp "github.com/coder/acp-go-sdk"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// heard returns every request the server wrote to the agent, as its method
+// and parameters, with each of ids read as "RUN".
+func (w *acpWire) heard(t *testing.T, ids ...domain.RunID) []string {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var requests []string
+	for line := range bytes.SplitSeq(w.data.Bytes(), []byte("\n")) {
+		var request struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(line, &request) != nil || request.Method == "" {
+			continue
+		}
+		heard := request.Method + " " + string(request.Params)
+		for _, id := range ids {
+			heard = strings.ReplaceAll(heard, string(id), "RUN")
+		}
+		requests = append(requests, heard)
+	}
+	return requests
+}
+
+// sandboxEnv returns the environment of run's sandbox, with each of ids
+// read as "RUN".
+func (e *testEnv) sandboxEnv(t *testing.T, run domain.RunID, ids ...domain.RunID) map[string]string {
+	t.Helper()
+	env := maps.Clone(e.container(t, run).spec.Env)
+	for name, value := range env {
+		for _, id := range ids {
+			value = strings.ReplaceAll(value, string(id), "RUN")
+		}
+		env[name] = value
+	}
+	return env
+}
+
+// A waiting spare's agent is started and initialized and was told of no
+// conversation. The launch that claims it opens the first one, so the agent
+// hears what a cold launch's agent hears, request for request: the
+// conversation with its instructions and MCP server, the mode, the model, the
+// effort and the task. Its sandbox has the cold launch's environment.
+func TestAClaimedSparesAgentHearsWhatAColdLaunchsDoes(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	launch := domain.LaunchOptions{Model: "opus", Effort: "high"}
+	cold := e.launchClaude(t, "say pong", launch)
+	e.opened(t, cold.ID)
+	spare := e.waitSpare(t)
+	agent := e.agentOf(t, rt.all(), spare)
+	waiting := agent.heard(t)
+	if len(waiting) != 1 || !strings.HasPrefix(waiting[0], acp.AgentMethodInitialize+" ") {
+		t.Fatalf("the waiting spare's agent heard %q, want initialize alone", waiting)
+	}
+	if row, err := e.sched.cfg.Store.GetRun(t.Context(), spare); err != nil || row.HarnessSessionID != "" {
+		t.Fatalf("the waiting spare's row names agent session %q, %v; want none", row.HarnessSessionID, err)
+	}
+	if claimed := e.launchClaude(t, "say pong", launch); claimed.ID != spare {
+		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
+	}
+	for _, run := range []domain.RunID{cold.ID, spare} {
+		waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	}
+	want, got := e.agentOf(t, rt.all(), cold.ID).heard(t, cold.ID), agent.heard(t, spare)
+	if !slices.Equal(got, want) {
+		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold launch's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if opened := agent.count(acp.AgentMethodSessionNew); opened != 1 {
+		t.Fatalf("the claimed spare's agent was told of %d conversations, want one", opened)
+	}
+	if want, got := e.sandboxEnv(t, cold.ID, cold.ID), e.sandboxEnv(t, spare, spare); !maps.Equal(got, want) {
+		t.Fatalf("the claimed spare's sandbox has the environment\n%v\nand the cold launch's\n%v", got, want)
+	}
+	row, err := e.db.GetRun(t.Context(), spare)
+	if err != nil || row.HarnessSessionID == "" {
+		t.Fatalf("the claimed session's row names agent session %q, %v; want the conversation the claim opened", row.HarnessSessionID, err)
+	}
+}
+
+// A waiting agent that refuses the conversation the claim asks it for is
+// started again in the spare's sandbox, as a cold launch starts its agent,
+// and the new one gets the task.
+func TestAClaimWhoseWaitingAgentRefusesAConversationStartsTheAgentAgain(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	refuse := new(atomic.Int32)
+	rt.fixture.RefuseSessionsNext = refuse
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	agents := len(rt.all())
+	refuse.Store(1)
+	if claimed := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); claimed.ID != spare {
+		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
+	}
+	waitItems(t, e.sched, spare, "the task's turn", turnEnded("end_turn", 1))
+	execs := rt.all()
+	if len(execs) != agents+1 || execs[agents].identity.ContainerID != e.cid(t, spare) {
+		t.Fatalf("the claim started %d agents, want one more in the spare's sandbox", len(execs)-agents)
+	}
+	if prompts := execs[agents].wire.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong again"}) {
+		t.Fatalf("the new agent was prompted %v, want the launch's task", prompts)
+	}
+}
