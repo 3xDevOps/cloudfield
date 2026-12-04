@@ -452,8 +452,9 @@ releases are signed with the release key, nightlies with the nightly key
 ([Verify a release by hand](#verify-a-release-by-hand) shows both). The script
 trusts the nightly key only for the `-nightly.N` tag you name with
 `--version` or `CLOUDFIELD_VERSION`, and only when the signed manifest's
-`channel` is `nightly`, so a nightly can be a first install only by naming its
-tag. The server it installs then follows the channel any new server chooses;
+`channel` is `nightly`. With OpenSSL 3, then, a nightly can be a first install
+only by naming its tag; without it, no signature is checked and the script
+installs whichever release it resolved. The server it installs then follows the channel any new server chooses;
 to keep taking nightlies, switch it to `nightly` ([Release
 channel](#release-channel)). Any failure stops
 the install before an installed binary is replaced, so rerunning is safe.
@@ -1583,8 +1584,9 @@ sha256sum aether-linux-amd64
 ```
 
 For a nightly, write the nightly key, `Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=`,
-into `aether-release.pub` instead, and check that the manifest signs
-`"channel": "nightly"`:
+into `aether-release.pub` instead, run the same `openssl` and digest
+commands, and check that the signed manifest is the nightly you chose
+(`jq -e` exits non-zero if it is not):
 
 ```sh
 cat > aether-release.pub <<'EOF'
@@ -1592,7 +1594,10 @@ cat > aether-release.pub <<'EOF'
 MCowBQYDK2VwAyEAYh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=
 -----END PUBLIC KEY-----
 EOF
-jq -r .channel aether-release.json
+openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
+  -in aether-release.json -sigfile aether-release.sig.bin
+jq -e --arg tag v0.11.0-nightly.5 \
+  '.channel == "nightly" and .version == $tag' aether-release.json
 ```
 
 `openssl` must print `Signature Verified Successfully`, and the two digests
