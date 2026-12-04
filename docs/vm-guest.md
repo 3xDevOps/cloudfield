@@ -456,15 +456,21 @@ mounted. It is package `internal/guest/home`, API
 - The service counts ticks, not the clock: a ticker drops the ticks a
   stopped process could not take, so a stall of the service counts as at
   most one tick. The service does not count its own stall as its guest's
-  silence either. When more than 3 seconds of the monotonic clock pass
-  between two ticks it counts, it was stopped, and its guest's calls
-  could not reach it, so it cuts the silence to leave the guest at least
-  `LockRenewInterval` before a lapse. That covers a monitor stopped by
+  silence either. It reads the monotonic clock at each tick once it
+  holds its lock. When more than 3 seconds pass between two ticks it
+  counts, it was stopped or held up, and its guest's calls could not
+  reach it, so no lapse comes until `LockRenewInterval` after that tick,
+  at least, whatever the count says. That covers a monitor stopped by
   `SIGSTOP` or frozen in its cgroup, as the memory brake does, and one
-  slowed that much by load: the monotonic clock runs on through both.
-  On a host that suspends, the monotonic clock stops with every process,
-  so the service, its ticks and its guest all stop and count on from
-  where they were, as if no time had passed.
+  held up that long by load or a slow call: the monotonic clock runs on
+  through all of them. On a host that suspends, the monotonic clock
+  stops with every process, so the service, its ticks and its guest all
+  stop and count on from where they were, as if no time had passed.
+- The lease thus counts the service's running time without a word from
+  the guest, and every stall of the service over 3 seconds starts a new
+  `LockRenewInterval`. A VM frozen again and again, as the memory brake
+  can do while memory stays short, keeps its locks as long as that goes
+  on.
 - A session Pause stops the guest in one of two ways (`engine.pause`).
   A VM without checkout disks is paused by Cloud Hypervisor: the guest
   sends nothing, the monitor runs, and the locks lapse after the lease.
@@ -486,8 +492,10 @@ mounted. It is package `internal/guest/home`, API
   and a waiter in another VM takes them. The save of a frozen VM thaws
   it, pauses its guest and writes the snapshot with the service running,
   so a snapshot that takes longer than what is left of the lease lapses
-  the locks before the monitor ends; if that save then fails, the guest resumes without them and
-  learns so from `lock_gen`. At each check `memoryCandidates` leaves out,
+  the locks before the monitor ends. If that save then fails, the guest
+  resumes without them and learns so from `lock_gen`; a guest Cloud
+  Hypervisor had paused before the freeze stays paused after the failed
+  save and learns it only when it next runs. At each check `memoryCandidates` leaves out,
   among others, a run held awake (a Background one among them), a VM
   being saved, one whose save failed within the last 5 minutes
   (`memorySaveRetry`), a launch that is neither a TUI nor an Enhanced

@@ -91,10 +91,11 @@ type server struct {
 	lockSeq uint64
 	// lockGen counts from 1 and goes up at each lapse of the lease; silent
 	// is the leaseTicks since the last lock call, lastTick when the last
-	// one was counted.
-	lockGen  uint64
-	silent   int
-	lastTick time.Time
+	// one was counted, and notBefore the end of the grace after a stall
+	// of the service itself.
+	lockGen             uint64
+	silent              int
+	lastTick, notBefore time.Time
 }
 
 // share holds its source open from the start, as a bind mount would. A

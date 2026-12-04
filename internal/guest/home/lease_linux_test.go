@@ -24,28 +24,9 @@ func TestLockLeaseIsTheHostGrace(t *testing.T) {
 	}
 }
 
-// leaseTicks runs s's lease loop for n ticks a leaseTick apart, as a
-// service that runs on, and returns once it has counted them.
-func leaseTicks(s *server, n int) { leaseTicksAfter(s, leaseTick, n) }
-
-// leaseTicksAfter is leaseTicks with the first tick gap after s's last.
-func leaseTicksAfter(s *server, gap time.Duration, n int) {
-	s.mu.Lock()
-	at := s.lastTick
-	s.mu.Unlock()
-	if at.IsZero() {
-		at = time.Now()
-	}
-	times := make([]time.Time, n)
-	for i := range times {
-		at = at.Add(leaseTick)
-		if i == 0 {
-			at = at.Add(gap - leaseTick)
-		}
-		times[i] = at
-	}
-	next := 0
-	now := func() time.Time { next++; return times[next-1] }
+// runLease runs s's lease loop for n ticks, each counted at the time now
+// returns, and returns once it has counted them.
+func runLease(s *server, n int, now func() time.Time) {
 	ticks, stop, done := make(chan time.Time), make(chan struct{}), make(chan struct{})
 	go func() { s.lease(ticks, stop, now); close(done) }()
 	for range n {
@@ -53,6 +34,36 @@ func leaseTicksAfter(s *server, gap time.Duration, n int) {
 	}
 	close(stop)
 	<-done
+}
+
+// leaseTicksAt counts one tick at each of times.
+func leaseTicksAt(s *server, times ...time.Time) {
+	next := 0
+	runLease(s, len(times), func() time.Time { next++; return times[next-1] })
+}
+
+// lastTick is when s counted its last tick, or now for none.
+func lastTick(s *server) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastTick.IsZero() {
+		return time.Now()
+	}
+	return s.lastTick
+}
+
+// leaseTicks counts n ticks a leaseTick apart, as a service that runs on.
+func leaseTicks(s *server, n int) { leaseTicksAfter(s, leaseTick, n) }
+
+// leaseTicksAfter is leaseTicks with the first tick gap after s's last.
+func leaseTicksAfter(s *server, gap time.Duration, n int) {
+	times := make([]time.Time, n)
+	at := lastTick(s).Add(gap - leaseTick)
+	for i := range times {
+		at = at.Add(leaseTick)
+		times[i] = at
+	}
+	leaseTicksAt(s, times...)
 }
 
 // A service that stalled with its guest, as under the memory brake, does
@@ -71,6 +82,51 @@ func TestOwnStallLeavesTheGuestARenewal(t *testing.T) {
 	leaseTicks(c.s, 1)
 	if rng, fl := c.othersTake(); !rng || !fl {
 		t.Errorf("%v after the stall's end the other VM took the range %v, the flock %v; want both", LockRenewInterval, rng, fl)
+	}
+}
+
+// The grace after a stall is the whole LockRenewInterval whatever the
+// ticker's phase: the overdue tick that ends the stall comes 0.1 s before
+// the next one is due, and the ten ticks due after it, the last 9.1 s
+// after the stall, do not lapse the locks; the one 10.1 s after does.
+func TestStallGraceIsTheWholeInterval(t *testing.T) {
+	c := newLeaseCase(t)
+	c.hold()
+	leaseTicks(c.s, lapseTicks-1)
+	last := lastTick(c.s)
+	leaseTicksAt(c.s, last.Add(time.Minute-100*time.Millisecond))
+	for k := range int(LockRenewInterval / leaseTick) {
+		leaseTicksAt(c.s, last.Add(time.Minute+time.Duration(k)*leaseTick))
+	}
+	if rng, fl := c.othersTake(); rng || fl {
+		t.Fatalf("9.1s after the stall the other VM took the range %v, the flock %v; want neither", rng, fl)
+	}
+	leaseTicksAt(c.s, last.Add(time.Minute+LockRenewInterval))
+	if rng, fl := c.othersTake(); !rng || !fl {
+		t.Errorf("10.1s after the stall the other VM took the range %v, the flock %v; want both", rng, fl)
+	}
+}
+
+// A tick reads the time once it holds s.mu, so a stall spent waiting for
+// it is seen: the tick that was queued behind it does not lapse the locks
+// of a holder silent for all but a tick. now answers the time before the
+// stall while s.mu is free, as a read before taking it would, and the
+// time after it while s.mu is held.
+func TestTickQueuedBehindAStallDoesNotLapse(t *testing.T) {
+	c := newLeaseCase(t)
+	c.hold()
+	leaseTicks(c.s, lapseTicks-1)
+	before := lastTick(c.s).Add(leaseTick)
+	after := before.Add(time.Minute)
+	runLease(c.s, 1, func() time.Time {
+		if c.s.mu.TryLock() {
+			c.s.mu.Unlock()
+			return before
+		}
+		return after
+	})
+	if rng, fl := c.othersTake(); rng || fl {
+		t.Errorf("after the queued tick the other VM took the range %v, the flock %v; want neither", rng, fl)
 	}
 }
 

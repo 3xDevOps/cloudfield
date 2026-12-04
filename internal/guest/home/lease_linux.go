@@ -22,39 +22,41 @@ const LockRenewInterval = 10 * time.Second
 // drops the ticks it could not deliver, so a service that stalled counts at
 // most one for the stall. A gap over leaseStall between two ticks it
 // handles is its own stall, during which its guest's calls could not
-// reach it, so the guest is left at least LockRenewInterval to renew.
+// reach it, so no lapse comes until LockRenewInterval after the stall.
 const (
 	leaseTick  = time.Second
 	leaseStall = 3 * leaseTick
 	lapseTicks = int(LockLease / leaseTick)
 )
 
-// lease counts each tick, at the time now reads, until stop closes. A
-// tick's own value is the time it was due, not when it came.
+// lease counts each tick until stop closes.
 func (s *server) lease(ticks <-chan time.Time, stop <-chan struct{}, now func() time.Time) {
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticks:
-			s.tick(now())
+			s.tick(now)
 		}
 	}
 }
 
 // tick counts one leaseTick of silence. From LockLease on, it ends every
 // lock the VM holds or a call waits for, as one change of the lock state:
-// one lock_seq and a new generation.
-func (s *server) tick(at time.Time) {
+// one lock_seq and a new generation. It reads the time once it holds s.mu:
+// a tick's own value is when it was due, and a time read before the lock
+// misses a stall spent waiting for it.
+func (s *server) tick(now func() time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	at := now()
 	if !s.lastTick.IsZero() && at.Sub(s.lastTick) > leaseStall {
-		s.silent = min(s.silent, lapseTicks-int(LockRenewInterval/leaseTick)-1)
+		s.notBefore = at.Add(LockRenewInterval)
 	}
 	s.lastTick = at
 	s.silent++
 	held := len(s.locks.records) + len(s.locks.flocks)
-	if s.silent < lapseTicks || held == 0 && s.waiting.Load() == 0 {
+	if s.silent < lapseTicks || at.Before(s.notBefore) || held == 0 && s.waiting.Load() == 0 {
 		return
 	}
 	s.locks.close()
