@@ -206,7 +206,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
         )}
         {shown && !shown.error && shown.warnings.length > 0 && (
           <div className="max-h-40 overflow-y-auto">
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} />
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} acknowledges={asMerged} />
           </div>
         )}
         {live && run.asleep_since && run.asleep_saved && <p className="text-ui-sm text-muted">Asleep: closing tries to wake it to commit its files; its processes end either way.</p>}
