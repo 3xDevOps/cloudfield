@@ -27,6 +27,9 @@ func TestDispatchHelp(t *testing.T) {
 			t.Errorf("help missing %q:\n%s", name, out)
 		}
 	}
+	if strings.Contains(out, "knowledge") {
+		t.Errorf("help lists the unlisted knowledge command:\n%s", out)
+	}
 	if !strings.Contains(out, "reopen a finished session that still keeps its sandbox") {
 		t.Errorf("relaunch help = %q, want the kept-container wording", out)
 	}

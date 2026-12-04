@@ -222,6 +222,9 @@ func printHelp(w io.Writer) {
 	sorted := slices.SortedFunc(slices.Values(commands), func(a, b command) int { return strings.Compare(a.name, b.name) })
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, c := range sorted {
+		if c.unlisted {
+			continue
+		}
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.short)
 	}
 	_ = tw.Flush()

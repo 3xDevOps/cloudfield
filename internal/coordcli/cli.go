@@ -145,6 +145,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		result, err = report(ctx, cfg.Socket, args[1:], cfg.In, cfg.ErrOut)
 	case "terminal", "browser", "control", "artifact":
 		result, err = developmentCommand(ctx, cfg.Socket, args[0], args[1:], cfg.In)
+	case "knowledge":
+		result, err = knowledgeCommand(ctx, cfg.Socket, args[1:])
 	case "memory":
 		return memoryCommand(ctx, cfg, args[1:])
 	case "subsession":
@@ -186,6 +188,7 @@ Run "aether-internal <command> --help" for command options.
 var commandUsages = map[string]string{
 	"hook":       hookUsage,
 	"subsession": childUsage,
+	"knowledge":  knowledgeUsage,
 	"status": `usage: aether-internal status [--json]
 
 Print this session's identity, peers, unread count, and capabilities
@@ -351,8 +354,8 @@ func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 	if !ok {
 		text, ok = developmentHelp(command)
 	}
-	if fields := strings.Fields(command); !ok && len(fields) > 0 && fields[0] == "subsession" {
-		text, ok = childUsage, true
+	if fields := strings.Fields(command); !ok && len(fields) > 0 && (fields[0] == "subsession" || fields[0] == "knowledge") {
+		text, ok = commandUsages[fields[0]], true
 	}
 	if command == "" {
 		text, ok = topUsage, true
