@@ -82,7 +82,11 @@ func hostServe(ctx context.Context, dir string) error {
 		return err
 	}
 	go f.FeedWhileFrozen(ctx)
-	return hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Guard: f})
+	opts, closeCalls, err := hostEngine(ctx, dir, f)
+	if err != nil {
+		return err
+	}
+	return errors.Join(hostlink.Serve(ctx, dir, 0, opts), closeCalls())
 }
 
 // systemctlFunc runs systemctl and returns what it printed; tests
