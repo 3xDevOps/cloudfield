@@ -32,6 +32,7 @@ var systemdCases = []systemdCase{
 	{name: "undo-original-client", run: caseUndoOriginalClient},
 	{name: "plain-dir-new-statedirectory", run: casePlainDirNewStateDirectory},
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
+	{name: "update-through-alias-released", run: caseUpdateThroughAliasReleased},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -270,6 +271,63 @@ mv /var/lib/cloudfield/aether.db /var/lib/cloudfield/cloudfield.db
 ln -s cloudfield.db /var/lib/cloudfield/aether.db
 systemctl daemon-reload
 systemctl enable cloudfield-server`
+
+// caseUpdateThroughAliasReleased: v0.9.0 installed as its install.sh
+// leaves it, swapped to layout H with data-dir /var/lib/cloudfield, then
+// its own updater to v0.10.0 through the alias: the real files are
+// replaced and keep the links at the old names, .prev takes the real names
+// and holds the v0.9.0 files, and the unit runs the new cloudfield-server
+// (trial U1).
+func caseUpdateThroughAliasReleased(t *testing.T, h *systemdHost, bin systemdBinaries) {
+	if bin.previous == "" {
+		t.Skipf("set %s to v0.9.0's aether-server", systemdPreviousEnv)
+	}
+	h.copyIn(bin.server, "/root/aether-server.release")
+	h.copyIn(bin.previous, "/root/aether-server.previous")
+	h.must(`systemctl disable --now aether-server
+rm -f /usr/local/bin/aether /usr/local/bin/aether-server /usr/local/bin/cloudfield /usr/local/bin/cloudfield-server
+rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/cloudfield-server.service
+rm -rf /etc/aether /var/lib/aether
+curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/v0.9.0/scripts/install.sh | sh -s -- --version v0.9.0 --role none
+aether-server install >/dev/null
+echo AETHER_NO_UPDATE_CHECK=1 > /etc/aether/aether-server.env
+systemctl daemon-reload
+systemctl enable --now aether-server`)
+	h.waitServing("aether-server")
+	h.must("cmp /usr/local/bin/aether-server /root/aether-server.previous")
+	h.linkClient()
+	key := h.hostKey("/var/lib/aether")
+	h.must(layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\ncp /usr/local/bin/cloudfield /root/aether.previous\nsystemctl start aether-server")
+	h.waitServing("cloudfield-server")
+	h.copyIn(bin.client, "/root/aether.release")
+
+	h.must("cloudfield-server update --version v0.10.0")
+	h.waitServing("cloudfield-server")
+	h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
+	h.requireLink("/usr/local/bin/aether", "cloudfield")
+	h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
+	h.must(`cmp /usr/local/bin/cloudfield-server /root/aether-server.release
+cmp /usr/local/bin/cloudfield-server.prev /root/aether-server.previous
+cmp /usr/local/bin/cloudfield /root/aether.release
+cmp /usr/local/bin/cloudfield.prev /root/aether.previous
+test ! -L /usr/local/bin/cloudfield-server.prev
+test ! -L /usr/local/bin/cloudfield.prev
+test ! -e /usr/local/bin/aether-server.prev
+test ! -e /usr/local/bin/aether.prev`)
+	if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
+		t.Fatalf("after the update the unit runs %q, want /usr/local/bin/cloudfield-server", got)
+	}
+	if got := h.hostKey("/var/lib/cloudfield"); got != key {
+		t.Fatalf("host key after the update is %s, want %s", got, key)
+	}
+	out, err := h.run("trial", "cloudfield server update --status </dev/null")
+	if err != nil || !strings.Contains(out, "applied v0.9.0 -> v0.10.0") {
+		t.Fatalf("update status: %v %q", err, out)
+	}
+	if out, err = h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
+		t.Fatalf("the client after the update: %v %q", err, out)
+	}
+}
 
 // caseSliceAlias: cloudfield.slice as a link to aether.slice loads as a
 // slice of its own, without aether.slice's weights (trial S5).
