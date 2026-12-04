@@ -113,13 +113,3 @@ func (s *Server) startServices(ctx context.Context) error {
 	}
 	return nil
 }
-
-// closeServices returns each service's Close in registration order, for
-// the server's ordered shutdown list.
-func (s *Server) closeServices() []func() error {
-	closers := make([]func() error, 0, len(s.services))
-	for _, n := range s.services {
-		closers = append(closers, n.svc.Close)
-	}
-	return closers
-}

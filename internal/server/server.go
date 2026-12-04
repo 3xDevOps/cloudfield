@@ -49,6 +49,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -936,7 +937,10 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}()
 	<-runCtx.Done()
-	wg.Wait()
+	_ = stoplog.Step("serve loops", "the SSH listener, the scheduler's loop and VM watchers, the edge link and the dashboard to return", func() error {
+		wg.Wait()
+		return nil
+	})
 
 	closeErr := s.Close()
 	select {
@@ -955,52 +959,53 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		var errs []error
-		closeAll := []func() error{}
-		if s.pty != nil {
-			closeAll = append(closeAll, s.pty.Close)
-		}
-		if s.web != nil {
-			closeAll = append(closeAll, s.web.Close)
-		}
-		if s.ssh != nil {
-			closeAll = append(closeAll, s.ssh.Close)
-		}
-		if s.assistant != nil {
-			closeAll = append(closeAll, s.assistant.Close)
-		}
-		if s.sched != nil {
-			closeAll = append(closeAll, s.sched.Close)
-		}
-		if s.signing != nil {
-			closeAll = append(closeAll, s.signing.Close)
-		}
-		if s.adapters != nil {
-			closeAll = append(closeAll, s.adapters.Close)
-		}
-		// Registered services publish events, so they stop before the bus.
-		closeAll = append(closeAll, s.closeServices()...)
-		for _, proxy := range s.egress {
-			closeAll = append(closeAll, proxy.Close)
-		}
-		if s.git != nil {
-			closeAll = append(closeAll, s.git.Close)
-		}
-		if s.bus != nil {
-			closeAll = append(closeAll, s.bus.Close)
-		}
-		if s.log != nil {
-			closeAll = append(closeAll, s.log.Close)
-		}
-		if s.docker != nil {
-			closeAll = append(closeAll, s.docker.Close)
-		}
-		if s.db != nil {
-			closeAll = append(closeAll, s.db.Close)
-		}
-		for _, fn := range closeAll {
-			if err := fn(); err != nil {
+		step := func(name, waitsOn string, fn func() error) {
+			if err := stoplog.Step(name, waitsOn, fn); err != nil {
 				errs = append(errs, err)
 			}
+		}
+		if s.pty != nil {
+			step("terminals", "every kept terminal's attachment to close and its transcript to be written", s.pty.Close)
+		}
+		if s.web != nil {
+			step("dashboard listener", "open dashboard requests, for 5 seconds at most", s.web.Close)
+		}
+		if s.ssh != nil {
+			step("ssh", "the handler of every client connection to return", s.ssh.Close)
+		}
+		if s.assistant != nil {
+			step("assistant", "each member's assistant to stop, for 10 seconds at most, and its turns to return", s.assistant.Close)
+		}
+		if s.sched != nil {
+			step("scheduler", "its own steps, each logged before this one", s.sched.Close)
+		}
+		if s.signing != nil {
+			step("signing", "the handlers of open signing-agent connections to return", s.signing.Close)
+		}
+		if s.adapters != nil {
+			step("adapters", "the pumps that copy session output to adapters to return", s.adapters.Close)
+		}
+		// Registered services publish events, so they stop before the bus.
+		for _, n := range s.services {
+			step("service "+n.name, "the service's background work to return", n.svc.Close)
+		}
+		for _, proxy := range s.egress {
+			step("egress proxy", "the proxy's listener to close", proxy.Close)
+		}
+		if s.git != nil {
+			step("git engine", "diff watchers, evidence prunes and checkout preparations to finish", s.git.Close)
+		}
+		if s.bus != nil {
+			step("event bus", "every subscription to shut down", s.bus.Close)
+		}
+		if s.log != nil {
+			step("event log", "SQLite to close the event log's connections", s.log.Close)
+		}
+		if s.docker != nil {
+			step("container runtime client", "the client's connections to close", s.docker.Close)
+		}
+		if s.db != nil {
+			step("store", "SQLite to write the write-ahead log into the database and close", s.db.Close)
 		}
 		s.closeErr = errors.Join(errs...)
 	})
