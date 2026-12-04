@@ -315,7 +315,9 @@ func writeFileAtomic(path string, data []byte) error {
 	return err
 }
 
-// countLooseObjects counts repo's loose objects by name, reading no file.
+// countLooseObjects counts repo's loose objects that a compaction may
+// pack: those whose file has no other link. A compaction keeps a file with
+// more than one link (unlinkPacked), so packing it would gain nothing.
 func countLooseObjects(ctx context.Context, repo string) (int, error) {
 	objects := filepath.Join(repo, "objects")
 	dirs, err := os.ReadDir(objects)
@@ -333,7 +335,7 @@ func countLooseObjects(ctx context.Context, repo string) (int, error) {
 				return 0, fmt.Errorf("gitengine: count loose objects: %w", readErr)
 			}
 			for _, file := range files {
-				if validObjectID(name + file.Name()) {
+				if unlinkedLoose(name+file.Name(), file) {
 					loose++
 				}
 			}
@@ -342,10 +344,20 @@ func countLooseObjects(ctx context.Context, repo string) (int, error) {
 	return loose, nil
 }
 
-// looseBatch lists the first of repo's loose objects, up to limit of
-// them and maxBytes of their content as git reads it, which is what
-// packing them costs; a loose file is compressed, so its size can be far
-// smaller. An object larger than maxBytes would not fit one compaction, so
+// unlinkedLoose reports whether file, named id, is a loose object whose
+// file has no other link (countLooseObjects).
+func unlinkedLoose(id string, file fs.DirEntry) bool {
+	if !validObjectID(id) {
+		return false
+	}
+	info, err := file.Info()
+	return err == nil && linkCount(info) == 1
+}
+
+// looseBatch lists the first of repo's loose objects without another link,
+// up to limit of them and maxBytes of their content as git reads it, which
+// is what packing them costs; a loose file is compressed, so its size can
+// be far smaller. An object larger than maxBytes would not fit one compaction, so
 // it stays loose rather than make every start fail on it.
 func (e *Engine) looseBatch(ctx context.Context, repo string, limit int, maxBytes int64) ([]string, error) {
 	objects := filepath.Join(repo, "objects")
@@ -364,7 +376,7 @@ func (e *Engine) looseBatch(ctx context.Context, repo string, limit int, maxByte
 				return nil, fmt.Errorf("gitengine: list loose objects: %w", readErr)
 			}
 			for _, file := range files {
-				if id := name + file.Name(); validObjectID(id) && len(candidates) < limit {
+				if id := name + file.Name(); len(candidates) < limit && unlinkedLoose(id, file) {
 					candidates = append(candidates, id)
 				}
 			}

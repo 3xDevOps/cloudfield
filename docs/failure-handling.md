@@ -2338,8 +2338,9 @@ loose objects gets one pack, the repository with the most loose objects first,
 of up to 10,000 of them or 32 MiB of their content, reachable or not, made
 with `git pack-objects --window=0` in a scratch directory under `repos/` and
 moved in once complete and written to disk; the server then deletes the loose
-files of the objects the new pack's index lists, except a file with more than
-one link, which stays. An object larger than 32 MiB stays loose. A pack that a
+files of the objects the new pack's index lists. An object larger than 32 MiB
+stays loose, and so does an object whose loose file has more than one link: it
+is neither counted nor packed until its other links are gone. A pack that a
 stopped start moved in without its index is removed at the next start,
 whatever the time in `repos/.compacted`. It deletes no object, packs no refs
 and expires no reflogs. Only the evidence prune ([privacy.md](privacy.md))

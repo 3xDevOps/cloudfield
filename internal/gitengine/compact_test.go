@@ -554,3 +554,41 @@ func TestStartupCompactionWithARelativeDataDir(t *testing.T) {
 		t.Fatalf("%d loose objects after a compaction with a relative data directory, want 0", n)
 	}
 }
+
+// A compaction keeps loose files with more than one link, so it neither
+// counts nor packs them: a workspace whose loose files all have another
+// link gets no pack, and one with a mix gets a pack of the others only.
+func TestStartupCompactionLeavesLooseFilesWithOtherLinks(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/linked", "linked", compactLoose)
+	if _, _, err = e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "links", ""); err != nil {
+		t.Fatal(err)
+	}
+	packs := func() int {
+		matches, globErr := filepath.Glob(filepath.Join(repo, "objects", "pack", "*.pack"))
+		if globErr != nil {
+			t.Fatal(globErr)
+		}
+		return len(matches)
+	}
+	linked, before := looseObjects(t, e, repo), packs()
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if n, made := looseObjects(t, e, repo), packs()-before; n != linked || made != 0 {
+		t.Fatalf("a compaction of %d loose files with other links left %d loose and made %d packs, want them all left and no pack", linked, n, made)
+	}
+
+	if err = os.Remove(filepath.Join(e.cfg.ReposDir, compactStamp)); err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/unlinked", "unlinked", compactLoose)
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if n, made := looseObjects(t, e, repo), packs()-before; n != linked || made != 1 {
+		t.Fatalf("a compaction of %d linked and %d unlinked loose files left %d loose and made %d packs, want the %d linked left and one pack",
+			linked, compactLoose, n, made, linked)
+	}
+}
