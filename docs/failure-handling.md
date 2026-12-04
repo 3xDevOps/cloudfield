@@ -2272,27 +2272,23 @@ that error; a refused store waits for the next start, and the server logs
 A push, a session's publish, a mirror refresh, a file save or an evidence
 capture can leave loose objects in the workspace repository, and the server
 turns off the `git gc` that git would start after a fetch or push. Instead the
-server compacts a workspace repository once it is idle: no session of that
-workspace, nor one that mounts it as an extra repository, is queued,
-provisioning, running or needing attention (a sleeping session counts), no
-launch of it is starting, and nothing was written into it for 10 minutes. Once
-it holds 6,700 loose objects, the compaction packs up to 50,000 of them,
-reachable or not, into one pack with `git pack-objects --window=0`, then runs
-`git prune-packed`; a repository with more gets the rest from later
-compactions. It deletes no object, packs no refs and expires no reflogs. Only
-the evidence prune ([privacy.md](privacy.md)) deletes objects, and its
-`git gc` folds the packs together. A compaction holds the evidence prune's
-locks, and it is stopped after 60 seconds (`SIGTERM`, then `SIGKILL` 5 seconds
-later), so a file save, mirror refresh, evidence capture or removal, session
-cleanup or workspace deletion in any workspace waits at most about 65 seconds
-for one; packing 50,000 loose objects took 2 to 4 seconds on a loaded 8-CPU
-host. A compaction that finds a session cleanup under way holds the file-save
-lock while it waits for that cleanup, as the evidence prune does, so a long
-cleanup can make that wait longer. A launch in the compacting workspace waits
-for it before cloning. A compaction that is stopped or fails logs
-`gitengine: compaction failed; the next write into the repository retries it`.
-A member's push into an idle workspace while it is being compacted can fail
-with `unable to migrate objects to permanent storage`; pushing again works.
+server compacts the workspace repositories when it starts, before it starts
+its services, the scheduler, SSH or the dashboard, so nothing writes into a
+repository while it is compacted. A repository with 6,700 or more loose
+objects gets packs of up to 50,000 of them, reachable or not, made with
+`git pack-objects --window=0` in a scratch directory under `repos/` and moved
+in once complete, followed by `git prune-packed`, until fewer than 6,700 are
+left; those stay loose until a later start finds 6,700 or more. It deletes no
+object, packs no refs and expires no reflogs. Only the evidence prune
+([privacy.md](privacy.md)) deletes objects, and its `git gc` folds the packs
+together. Each repository gets at most 30 seconds and all of them together 2
+minutes, so compaction adds at most about 2 minutes to a start; packing 50,000
+loose objects took 2 to 4 seconds on a loaded 8-CPU host. A repository that
+does not fit is logged with
+`gitengine: compaction of a workspace repository stopped; the next start retries it`
+or
+`gitengine: the start's compaction time is spent; the next start compacts the rest`,
+and the next start tries again.
 
 A member's containers share one uid:gid mapping, so a launch under another
 mapping is refused while one of them is live. A closed session whose cleanup

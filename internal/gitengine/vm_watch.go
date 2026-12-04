@@ -465,7 +465,6 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err = e.gitReceive(ctx, repo, "fetch", "--quiet", store, "+"+staged+":"+ref); err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
-	e.compactAfterWrite(meta.Workspace)
 	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
 	if err != nil {
 		return err

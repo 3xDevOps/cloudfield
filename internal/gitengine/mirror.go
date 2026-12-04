@@ -303,7 +303,6 @@ func (e *Engine) RefreshWorkspaceMirror(ctx context.Context, ws domain.Workspace
 		result.Status = mirrorStatusForError(kind)
 		return result, mirrorErr(kind, ws, req, "", "", err)
 	}
-	e.compactAfterWrite(ws)
 	defer func() { _ = e.deleteMirrorRefs(context.Background(), repo, incomingRef) }()
 	for attempt := range mirrorMaxCASAttempts {
 		base := readRefBestEffort(ctx, e, repo, configuredBase)

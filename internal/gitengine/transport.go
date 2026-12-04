@@ -37,7 +37,6 @@ func (e *Engine) ReceivePack(ctx context.Context, ws domain.WorkspaceID, stdin i
 	before := e.watchedBranchTips(ctx, ws)
 	code, err := e.servePack(ctx, ws, "receive-pack", stdin, stdout, stderr)
 	if err == nil && code == 0 {
-		e.compactAfterWrite(ws)
 		if repo, rerr := e.existingRepoPath(ws); rerr == nil {
 			e.adoptDefaultBranch(ctx, repo)
 		}

@@ -80,9 +80,6 @@ type Config struct {
 	// place of the bus and the workspace repository: inside a VM, where the
 	// git service runs this engine, the server publishes them.
 	Relay Relay
-	// WorkspaceIdle reports whether no session uses a workspace's
-	// repository, so it may be compacted; nil counts every workspace idle.
-	WorkspaceIdle func(ctx context.Context, ws domain.WorkspaceID) (bool, error)
 }
 
 // Relay passes on what the diff watch of a checkout reports, under the
@@ -135,14 +132,14 @@ type Engine struct {
 	// stat they were read at.
 	captureIDs map[domain.RunID]map[string]treeEntry
 	// repoMaintenanceMu prevents internal repository writers from racing
-	// the evidence prune and the compaction.
+	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
 	// repository, which links or copies each object file it lists, holds it
-	// shared; the evidence prune and the compaction, which delete object
-	// files, hold it alone. Nothing waits for it while holding fileWriteMu,
-	// repoMaintenanceMu or mu, and nothing holding it waits for those: they
-	// only try those under it (lockRepoRewrite). mu guards the map.
+	// shared; the evidence gc, which deletes object files, holds it alone.
+	// Nothing waits for it while holding fileWriteMu, repoMaintenanceMu or
+	// mu, and nothing holding it waits for those: the gc only tries it under
+	// the engine locks (pruneEvidence). mu guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// repoFences holds, under mu, one fence per workspace repository by
 	// directory name: its evidence prune, and the pins and removals of held
@@ -162,17 +159,18 @@ type Engine struct {
 	// floor the way an independent disk.Free check each would.
 	vmReceiveMu       sync.Mutex
 	vmReceiveReserved int64
-	// evidencePrunes and compactions hold each workspace's pending gc of
-	// each kind, and lastWrite the time of each workspace repository's
-	// last write. mu guards them and may be taken under repoLocks,
-	// fileWriteMu and repoMaintenanceMu, never the reverse. Close cancels
-	// pruneCtx and waits for prunesRunning.
-	evidencePrunes repoGCs
-	compactions    repoGCs
-	lastWrite      map[domain.WorkspaceID]time.Time
-	pruneCtx       context.Context
-	cancelPrunes   context.CancelFunc
-	prunesRunning  sync.WaitGroup
+	// evidencePrunes holds each workspace's debounced object prune. mu
+	// guards it and may be taken under repoLocks, fileWriteMu and
+	// repoMaintenanceMu, never the reverse. Close cancels pruneCtx and
+	// waits for prunesRunning.
+	evidencePrunes     map[domain.WorkspaceID]*evidencePrune
+	evidencePruneDelay time.Duration
+	pruneCtx           context.Context
+	cancelPrunes       context.CancelFunc
+	prunesRunning      sync.WaitGroup
+	// compactRepoLimit and compactBudget bound CompactWorkspaceRepos.
+	compactRepoLimit time.Duration
+	compactBudget    time.Duration
 	// preparing counts the background preparations of checkout disks. Close
 	// waits for them to stop; a build already started outlives them.
 	preparing sync.WaitGroup
@@ -212,40 +210,28 @@ func New(cfg Config) (*Engine, error) {
 		return nil, fmt.Errorf("gitengine: open checkouts root: %w", err)
 	}
 	pruneCtx, cancelPrunes := context.WithCancel(context.Background())
-	e := &Engine{
-		cfg:           cfg,
-		checkoutsRoot: checkoutsRoot,
-		watches:       make(map[domain.RunID]watcher),
-		registry:      make(map[domain.RunID]runInfo),
-		snapshotLocks: make(map[domain.RunID]*sync.Mutex),
-		repoLocks:     make(map[domain.WorkspaceID]*sync.RWMutex),
-		captureIDs:    make(map[domain.RunID]map[string]treeEntry),
-		heldPins:      make(map[domain.RunID]map[string]bool),
-		repoFences:    make(map[string]chan struct{}),
-		lastWrite:     make(map[domain.WorkspaceID]time.Time),
-		pruneCtx:      pruneCtx,
-		cancelPrunes:  cancelPrunes,
-		prepareNext:   make(map[domain.WorkspaceID]string),
-	}
-	e.evidencePrunes = repoGCs{
-		pending: make(map[domain.WorkspaceID]*repoGC),
-		delay:   evidencePruneDelay,
-		timeout: evidencePruneTimeout,
-		run:     e.pruneEvidence,
-		failed:  "gitengine: evidence prune failed; the next evidence retention sweep retries it",
-	}
-	e.compactions = repoGCs{
-		pending: make(map[domain.WorkspaceID]*repoGC),
-		delay:   compactIdle,
-		timeout: compactTimeout,
-		run:     e.compactRepo,
-		failed:  "gitengine: compaction failed; the next write into the repository retries it",
-	}
-	return e, nil
+	return &Engine{
+		cfg:                cfg,
+		checkoutsRoot:      checkoutsRoot,
+		watches:            make(map[domain.RunID]watcher),
+		registry:           make(map[domain.RunID]runInfo),
+		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
+		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
+		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
+		evidencePrunes:     make(map[domain.WorkspaceID]*evidencePrune),
+		heldPins:           make(map[domain.RunID]map[string]bool),
+		repoFences:         make(map[string]chan struct{}),
+		evidencePruneDelay: evidencePruneDelay,
+		compactRepoLimit:   compactRepoLimit,
+		compactBudget:      compactBudget,
+		pruneCtx:           pruneCtx,
+		cancelPrunes:       cancelPrunes,
+		prepareNext:        make(map[domain.WorkspaceID]string),
+	}, nil
 }
 
-// Close stops all diff watchers, evidence prunes and compactions and waits
-// for them to finish.
+// Close stops all diff watchers and evidence prunes and waits for them to
+// finish.
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	if e.closed {
@@ -580,9 +566,8 @@ func (e *Engine) gitIn(ctx context.Context, dir string, env []string, args ...st
 // concurrent clone --local of that repository fails to link a file it
 // removes. git 2.43's receive-pack runs gc --auto itself unless
 // receive.autoGC is false. These come last so Config.GitConfig and the
-// caller's settings cannot turn them back on; compactRepo packs the
-// loose objects instead, on an idle repository under the evidence prune's
-// locks.
+// caller's settings cannot turn them back on; CompactWorkspaceRepos packs
+// loose objects at server start instead.
 func (e *Engine) gitEnv(settings ...string) []string {
 	return append([]string{
 		"PATH=" + os.Getenv("PATH"),

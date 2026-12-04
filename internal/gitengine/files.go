@@ -576,11 +576,7 @@ func (e *Engine) FilesWrite(ctx context.Context, workspace domain.WorkspaceID, r
 	}
 	e.fileWriteMu.Lock()
 	defer e.fileWriteMu.Unlock()
-	written, err := e.writeBareFile(ctx, repo, ref, name, content, revision, author, signingKey)
-	if err == nil {
-		e.compactAfterWrite(workspace)
-	}
-	return written, err
+	return e.writeBareFile(ctx, repo, ref, name, content, revision, author, signingKey)
 }
 
 // WriteCheckoutFile writes name in run's checkout on this engine's disk from

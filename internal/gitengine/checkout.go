@@ -495,7 +495,6 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
 	}
-	e.compactAfterWrite(meta.Workspace)
 	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
 	if err != nil {
 		return "", err
