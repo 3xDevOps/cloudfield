@@ -3,10 +3,14 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A systemdCase is one case of the server host move (plan
@@ -27,7 +31,7 @@ var systemdCases = []systemdCase{
 	{name: "layout-h", run: caseLayoutH},
 	{name: "slice-alias", run: caseSliceAlias},
 	{name: "usermod-busy-user", run: caseUsermodBusyUser},
-	{name: "restore-pre-move-archive", run: caseRestorePreMoveArchive},
+	{name: "restore-archive", run: caseRestoreArchive},
 	{name: "undo-original-client", run: caseUndoOriginalClient},
 	{name: "guard-foreground-serve", run: caseGuardForegroundServe},
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
@@ -45,6 +49,27 @@ var systemdCases = []systemdCase{
 	{name: "omp-killed-after-usermod", waits: "SH-3: migrate-names' rename of aether-omp, killed between usermod and groupmod"},
 	{name: "dropin-provenance", waits: "SH-3: migrate-names' drop-in move and --undo"},
 	{name: "rerun-no-database", waits: "SH-3 and SH-1: migrate-names rerun on the empty root-disk directory"},
+	{name: "restore-steps", waits: "SH-3 and SH-5: both restore blocks through migrate-names, for pre- and post-move archives, whole and of only the documented list, on a plain directory and a mount point: the backup's database, same host key, edge enrolment and push key, stored paths under /var/lib/cloudfield"},
+	{name: "restore-steps-against-live-dir", waits: "SH-3 and SH-5: a server restored by the steps compared with one restored over the live directory on v0.10.0 (invites/, assistant/, evidence/, connector/)"},
+	{name: "restore-without-copy-back", waits: "SH-1 and SH-3: the steps without the copy-back line; guard (e) refuses while the set-aside directory holds a host key"},
+	{name: "restore-plain-tar-refused", waits: "SH-1: guard (d) refuses a start after a pre-move archive restored with plain tar x, naming the fix"},
+	{name: "restore-keep-symlink-refused", waits: "SH-1: guard (b) refuses a start after a pre-move archive restored with --keep-directory-symlink, naming the fix"},
+	{name: "pre-move-archive-at-root-on-mount", waits: "SH-1: guard (d) names the root-disk case after a pre-move archive extracted at / on a mount-point host"},
+	{name: "pre-move-backup-schema", waits: "SH-3: a v0.10.0 backup restored after the move; migrate-names applies the schema steps"},
+	{name: "start-without-disk-before-undo", waits: "SH-1 and SH-3: files a start without the disk left under /var/lib/aether; a start before the undo refuses, the undo starts on the disk with the same key"},
+	{name: "mount-unit-disk", waits: "SH-3: migrate-names on a data disk mounted by a .mount unit"},
+	{name: "update-staged-before-move", waits: "SH-3: an update staged just before migrate-names; it refuses after the stop"},
+	{name: "self-link-new-name", waits: "SH-3: migrate-names with /var/lib/cloudfield a link to itself"},
+	{name: "env-file-present-absent", waits: "SH-3: the move with aether-server.env present and absent"},
+	{name: "rows-both-prefixes", waits: "SH-3: stored rows naming /var/lib/aether and /var/lib/cloudfield, read after the move"},
+	{name: "old-install-after-move", waits: "SH-3: the release's aether-server install, scripts/install.sh --version and scripts/deploy-test.sh on a moved host"},
+	{name: "update-and-trial-rollback-after-move", waits: "SH-1 and a release the container can fetch: cloudfield-server update through the alias (trial U1), --version downgrade to an SH-1 release, a failing trial restoring cloudfield.db.pre-update"},
+	{name: "restart-probes-across-move", waits: "SH-3 and a machine: the restart acceptance probes across update, migrate-names, wake of a pre-move session and SIGKILL"},
+	{name: "undo-after-reboot", waits: "a machine: a reboot at each by-hand line with the disk in fstab and without, then the undo (trial M5)"},
+	{name: "vm-running-at-move", waits: "a machine and SH-3: a VM running at the move, saved and woken after it (trial V2)"},
+	{name: "vm-cold-started", waits: "a machine and SH-3: a VM cold-started after the move; no unit names /var/lib/aether; relaunch of a pre-move session (trial V4)"},
+	{name: "freeze-and-stats-after-move", waits: "a machine and SH-3: freeze and stats of a container and a VM made before the move"},
+	{name: "omp-broker-vm-host", waits: "a machine and SH-3: a VM host with and without a running omp broker at the move"},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -60,7 +85,9 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 	if bin.server == "" || bin.client == "" {
 		t.Skipf("set %s and %s to a released aether-server and aether", systemdFromEnv, systemdClientEnv)
 	}
-	requireDockerDaemon(t)
+	if out, err := dockerOut("info", "--format", "{{.ServerVersion}}"); err != nil {
+		t.Fatalf("%s and %s are set, but Docker does not answer: %v\n%s", systemdFromEnv, systemdClientEnv, err, out)
+	}
 	for _, rel := range systemdReleasesToRun(t) {
 		t.Run(rel.base, func(t *testing.T) {
 			image := buildSystemdImage(t, rel)
@@ -93,7 +120,7 @@ ln -s cloudfield /var/lib/aether`)
 		h.waitServing("aether-server")
 	} else {
 		h.startFails("aether-server", 238)
-		h.must("journalctl -u aether-server -o cat | grep -F 'Failed at step STATE_DIRECTORY spawning /usr/local/bin/aether-server: Not a directory'")
+		h.waitShell(time.Minute, "the STATE_DIRECTORY failure in the journal", "journalctl -u aether-server -o cat | grep -F 'Failed at step STATE_DIRECTORY spawning /usr/local/bin/aether-server: Not a directory'")
 	}
 	h.requireLink("/var/lib/aether", "cloudfield")
 	if got := h.hostKey("/var/lib/cloudfield"); got != key {
@@ -140,7 +167,7 @@ systemctl daemon-reload`)
 	if got := h.must("journalctl -u cloudfield-server --no-pager"); got != "-- No entries --" {
 		t.Fatalf("journalctl -u cloudfield-server = %q, want no entries", got)
 	}
-	h.must("journalctl -u aether-server -o cat | grep -F 'serving SSH on :2222'")
+	h.waitShell(time.Minute, "the startup in the journal", "journalctl -u aether-server -o cat | grep -F 'serving SSH on :2222'")
 }
 
 // caseLayoutH swaps the release's installed names by hand to layout H, the
@@ -152,7 +179,7 @@ systemctl daemon-reload`)
 // a drop-in under the alias's directory with a file name of its own, and
 // one through a link at the old directory name, are both read, unlike
 // trial S3's reading that the alias's directory is ignored.
-func caseLayoutH(t *testing.T, h *systemdHost, _ systemdBinaries) {
+func caseLayoutH(t *testing.T, h *systemdHost, bin systemdBinaries) {
 	key := h.hostKey("/var/lib/aether")
 	h.must(`systemctl stop aether-server
 systemctl disable aether-server
@@ -200,8 +227,13 @@ systemctl start aether-server`)
 		h := h.in(t)
 		h.must("pgrep -x cloudfield-serv")
 		h.fails("pgrep -x aether-server")
-		h.must("journalctl _COMM=cloudfield-serv -o cat | grep -F 'serving SSH on :2222'")
-		h.must("journalctl -u cloudfield-server -o cat | grep -F 'serving SSH on :2222'")
+		cursor := h.must("journalctl -n 1 --show-cursor -o cat | sed -n 's/^-- cursor: //p'")
+		h.must("systemctl restart aether-server")
+		h.waitServing("cloudfield-server")
+		after := "journalctl --after-cursor='" + cursor + "' -o cat "
+		h.waitShell(time.Minute, "the startup in the journal under the real name", after+"-u cloudfield-server | grep -F 'serving SSH on :2222'")
+		h.must(after + "_COMM=cloudfield-serv | grep -F 'serving SSH on :2222'")
+		h.fails(after + "-u aether-server | grep -F 'serving SSH on :2222'")
 	})
 
 	t.Run("dropin-own-name", func(t *testing.T) {
@@ -220,6 +252,36 @@ systemctl daemon-reload`)
 		if paths := h.unit("cloudfield-server", "DropInPaths"); !strings.Contains(paths, "/etc/systemd/trial-linked/linked.conf") {
 			t.Fatalf("a drop-in through a link at the old directory name is not read: %q", paths)
 		}
+	})
+
+	// Trial U2: an update through the alias leaves the release before as
+	// .prev under the real names; the documented manual rollback names the
+	// old ones.
+	t.Run("old-manual-rollback", func(t *testing.T) {
+		if bin.previous == "" {
+			t.Skipf("set %s to the aether-server of the release before", systemdPreviousEnv)
+		}
+		h := h.in(t)
+		h.copyIn(bin.previous, "/usr/local/bin/cloudfield-server.prev")
+		h.must(`cp /usr/local/bin/cloudfield /usr/local/bin/cloudfield.prev
+systemctl stop aether-server`)
+		out := h.fails("mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server")
+		if !strings.Contains(out, "cannot stat '/usr/local/bin/aether-server.prev'") {
+			t.Fatalf("the documented rollback on layout H: %q", out)
+		}
+		h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
+		h.must(`mv /usr/local/bin/cloudfield-server.prev /usr/local/bin/aether-server.prev
+mv /usr/local/bin/cloudfield.prev /usr/local/bin/aether.prev
+mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
+mv /usr/local/bin/aether.prev /usr/local/bin/aether
+systemctl start aether-server`)
+		h.waitServing("cloudfield-server")
+		h.must("test ! -L /usr/local/bin/aether-server")
+		if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
+			t.Fatalf("after the rollback the unit runs %q, want the release's /usr/local/bin/cloudfield-server", got)
+		}
+		h.copyIn(bin.previous, "/root/aether-server.previous")
+		h.must("cmp /usr/local/bin/aether-server /root/aether-server.previous")
 	})
 }
 
@@ -262,18 +324,20 @@ systemctl is-active -q trial-broker`)
 usermod -l trialomp2 trialomp`)
 }
 
-// caseRestorePreMoveArchive: backups taken before the move, restored on a
-// host moved by hand as the trial's f2.sh moves it (the unit with
-// StateDirectory=cloudfield, data-dir /var/lib/cloudfield), by the
-// commands people use today and by the plan's restore steps (trial F2).
-func caseRestorePreMoveArchive(t *testing.T, h *systemdHost, _ systemdBinaries) {
+// caseRestoreArchive: backups of a host before and after it is moved by
+// hand as the trial's f2.sh moves it (the unit with
+// StateDirectory=cloudfield, data-dir /var/lib/cloudfield), restored by
+// the commands people use today and by the plan's restore steps up to the
+// copy-back line, on a plain directory and on a mount point (trial F2).
+// The release has no migrate-names, so it serves whatever aether.db names.
+func caseRestoreArchive(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.linkClient()
 	key := h.hostKey("/var/lib/aether")
 	h.must(`systemctl stop aether-server
 cd /
 tar czf /root/pre-whole.tgz var/lib/aether
 args=
-for p in aether.db repos transcripts homes logins signing-keys linear profiles mirrors workspace-secrets; do
+for p in ` + documentedBackupList + `; do
   if [ -e var/lib/aether/$p ]; then args="$args var/lib/aether/$p"; fi
 done
 tar czf /root/pre-list.tgz $args
@@ -286,6 +350,11 @@ printf '%s\n' '[Service]' 'StateDirectory=' 'StateDirectory=cloudfield' > /etc/s
 systemctl daemon-reload
 aether-server config set data-dir /var/lib/cloudfield >/dev/null
 systemctl start aether-server`)
+	h.must("tar tvzf /root/pre-whole.tgz | grep -E '^d.* var/lib/aether/$'")
+	for _, a := range []string{"/root/pre-whole.tgz", "/root/pre-list.tgz"} {
+		h.must("tar tvzf " + a + " | grep -E '^-.* var/lib/aether/aether\\.db$'")
+	}
+	h.fails("tar tzf /root/pre-list.tgz | grep -x 'var/lib/aether/'")
 	h.waitServing("aether-server")
 	if out, err := h.run("trial", "cloudfield workspace add after-move </dev/null"); err != nil {
 		t.Fatalf("add a workspace after the move: %v\n%s", err, out)
@@ -299,6 +368,31 @@ if [ -d /var/lib/aether ] && [ ! -L /var/lib/aether ]; then rm -rf /var/lib/aeth
 if [ ! -L /var/lib/aether ]; then ln -s cloudfield /var/lib/aether; fi
 cp -a /root/live-copy /var/lib/cloudfield`)
 	}
+	// serves starts the server and requires the original key and, through
+	// the pinned client, exactly the workspaces want of demo and after-move.
+	serves := func(h *systemdHost, want ...string) {
+		h.t.Helper()
+		if _, err := h.sh(startAfterReset); err != nil {
+			h.t.Fatalf("start: %v\n%s", err, h.must("journalctl -u aether-server -n 20 -o cat"))
+		}
+		h.waitServing("aether-server")
+		if got := h.hostKey("/var/lib/cloudfield"); got != key {
+			h.t.Fatalf("host key %s, want %s", got, key)
+		}
+		out, err := h.clientWorkspaces()
+		if err != nil {
+			h.t.Fatalf("the pinned client: %v\n%s", err, out)
+		}
+		for _, name := range []string{"demo", "after-move"} {
+			if strings.Contains(out, name) != slices.Contains(want, name) {
+				h.t.Fatalf("the server serves %q, want the workspaces %v", out, want)
+			}
+		}
+	}
+	const blockMount = `mkdir /var/lib/cloudfield/.before-restore
+find /var/lib/cloudfield -mindepth 1 -maxdepth 1 ! -name .before-restore ! -name lost+found -exec mv -t /var/lib/cloudfield/.before-restore {} +
+tar xzf %s -C /var/lib/cloudfield --strip-components=3
+for d in ssh edge push slack; do if [ -d /var/lib/cloudfield/.before-restore/$d ] && [ ! -e /var/lib/cloudfield/$d ]; then cp -a /var/lib/cloudfield/.before-restore/$d /var/lib/cloudfield/; fi; done`
 
 	t.Run("whole-plain", func(t *testing.T) {
 		h := h.in(t)
@@ -307,11 +401,7 @@ cp -a /root/live-copy /var/lib/cloudfield`)
 		if h.must("stat -c %F /var/lib/aether") != "directory" {
 			t.Fatal("plain tar x kept the link")
 		}
-		h.must("systemctl start aether-server")
-		h.waitServing("aether-server")
-		if got := h.rows("/var/lib/cloudfield/aether.db"); got != "2" {
-			t.Fatalf("the server reads %s workspaces, want the live 2: the backup is beside it, not read", got)
-		}
+		serves(h, "demo", "after-move")
 	})
 
 	t.Run("whole-keep-directory-symlink", func(t *testing.T) {
@@ -320,33 +410,98 @@ cp -a /root/live-copy /var/lib/cloudfield`)
 		h.must("tar xzf /root/pre-whole.tgz -C / --keep-directory-symlink")
 		h.requireLink("/var/lib/aether", "cloudfield")
 		h.must("test -f /var/lib/cloudfield/aether.db && test ! -L /var/lib/cloudfield/aether.db && test -f /var/lib/cloudfield/cloudfield.db")
-		h.must("systemctl start aether-server")
-		h.waitServing("aether-server")
-		if got := h.rows("/var/lib/cloudfield/aether.db"); got != "1" {
-			t.Fatalf("the server reads %s workspaces, want the backup's 1", got)
-		}
-		if got := h.hostKey("/var/lib/cloudfield"); got != key {
-			t.Fatalf("host key %s, want %s", got, key)
-		}
-		if _, err := h.clientWorkspaces(); err != nil {
-			t.Fatalf("the pinned client: %v", err)
-		}
+		serves(h, "demo")
 	})
 
 	t.Run("list-by-whole-directory-steps", func(t *testing.T) {
 		h := h.in(t)
 		reset(h)
-		// GNU tar 1.35 (24.04) says "var/lib/aether: Cannot mkdir: File
-		// exists", 1.34 (22.04, Debian 12) "Cannot open: No such file or
-		// directory" for each member; both exit 2 and restore nothing.
-		out := h.must(`mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
-tar xzf /root/pre-list.tgz -C / 2>/dev/null; echo "tar exit $?"`)
-		if out != "tar exit 2" {
-			t.Fatalf("a list archive over the dangling link: %q", out)
+		h.must("mv /var/lib/cloudfield /var/lib/cloudfield.before-restore")
+		out, err := h.sh("tar xzf /root/pre-list.tgz -C /")
+		var exit *exec.ExitError
+		// GNU tar 1.35 (24.04) and 1.34 (22.04, Debian 12) word it apart.
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 ||
+			!strings.Contains(out, "var/lib/aether: Cannot mkdir: File exists") &&
+				!strings.Contains(out, "Cannot open: No such file or directory") {
+			t.Fatalf("a list archive over the dangling link: %v %q", err, out)
 		}
 		h.fails("test -e /var/lib/aether/aether.db")
 	})
+
+	t.Run("list-by-mount-block-plain", func(t *testing.T) {
+		h := h.in(t)
+		reset(h)
+		h.must(fmt.Sprintf(blockMount, "/root/pre-list.tgz"))
+		h.must("test -f /var/lib/cloudfield/aether.db && test ! -L /var/lib/cloudfield/aether.db && test ! -e /var/lib/cloudfield/cloudfield.db && test -d /var/lib/cloudfield/ssh")
+		serves(h, "demo")
+	})
+
+	t.Run("post-move-backup-old-paths", func(t *testing.T) {
+		h := h.in(t)
+		reset(h)
+		h.must(`cd /
+tar czf /root/post-old-whole.tgz var/lib/aether
+args=
+for p in ` + documentedBackupList + `; do
+  if [ -e var/lib/aether/$p ]; then args="$args var/lib/aether/$p"; fi
+done
+tar czf /root/post-old-list.tgz $args`)
+		out := h.must("tar tvzf /root/post-old-whole.tgz")
+		if strings.Contains(out, "\n") || !strings.HasPrefix(out, "l") || !strings.HasSuffix(out, " var/lib/aether -> cloudfield") {
+			t.Fatalf("a whole backup by the old path holds %q, want only the link", out)
+		}
+		h.must("tar tvzf /root/post-old-list.tgz | grep -E '^l.* var/lib/aether/aether\\.db -> cloudfield\\.db$'")
+		h.fails("tar tvzf /root/post-old-list.tgz | grep -E '^-.*\\.db$'")
+	})
+
+	t.Run("post-move-whole-by-whole-directory-steps", func(t *testing.T) {
+		h := h.in(t)
+		reset(h)
+		h.must(`cd /
+tar czf /root/post-new-whole.tgz var/lib/cloudfield`)
+		h.must("tar tvzf /root/post-new-whole.tgz | grep -E '^-.* var/lib/cloudfield/cloudfield\\.db$'")
+		h.must(startAfterReset)
+		h.waitServing("aether-server")
+		if out, err := h.run("trial", "cloudfield workspace add after-backup </dev/null"); err != nil {
+			t.Fatalf("add a workspace after the backup: %v\n%s", err, out)
+		}
+		h.must(`systemctl stop aether-server
+mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
+tar xzf /root/post-new-whole.tgz -C /
+for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done`)
+		h.requireLink("/var/lib/aether", "cloudfield")
+		h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
+		serves(h, "demo", "after-move")
+		if out, _ := h.clientWorkspaces(); strings.Contains(out, "after-backup") {
+			t.Fatalf("the restored server serves the workspace added after the backup: %q", out)
+		}
+	})
+
+	t.Run("whole-by-mount-block-on-mount", func(t *testing.T) {
+		h := h.in(t)
+		reset(h)
+		h.must(`mkdir /srv/disk
+cp -a /var/lib/cloudfield/. /srv/disk/
+rm -rf /var/lib/cloudfield
+mkdir /var/lib/cloudfield
+mount --bind /srv/disk /var/lib/cloudfield
+findmnt -n /var/lib/cloudfield`)
+		h.must(fmt.Sprintf(blockMount, "/root/pre-whole.tgz"))
+		h.requireLink("/var/lib/aether", "cloudfield")
+		h.must("test -f /var/lib/cloudfield/aether.db && test ! -L /var/lib/cloudfield/aether.db && test -f /var/lib/cloudfield/.before-restore/cloudfield.db")
+		serves(h, "demo")
+		h.must(`systemctl stop aether-server
+umount /var/lib/cloudfield`)
+	})
 }
+
+// documentedBackupList is v0.10.0's docs/install.md backup list, less
+// checkouts/*.diffsnap/, which a host without sessions does not have.
+const documentedBackupList = "aether.db repos transcripts homes logins signing-keys linear profiles mirrors workspace-secrets"
+
+// startAfterReset clears systemd's start rate limit, five starts in ten
+// seconds, which cases that start the server again and again would hit.
+const startAfterReset = "systemctl reset-failed aether-server\nsystemctl start aether-server"
 
 // caseUndoOriginalClient: the by-hand block for a data disk mounted at
 // /var/lib/aether with no fstab line, stopped after each line k, then a
@@ -368,9 +523,6 @@ systemctl start aether-server`)
 	if _, err := h.clientWorkspaces(); err != nil {
 		t.Fatalf("the client before the block: %v", err)
 	}
-	// Each line k starts the server three times; the reset keeps systemd's
-	// start rate limit, five starts in ten seconds, out of the case.
-	const start = "systemctl reset-failed aether-server\nsystemctl start aether-server"
 	lines := []string{
 		"systemctl stop aether-server",
 		"umount /var/lib/aether",
@@ -382,7 +534,7 @@ systemctl start aether-server`)
 		t.Run(fmt.Sprintf("after-line-%d", k), func(t *testing.T) {
 			h := h.in(t)
 			h.must(strings.Join(lines[:k], "\n"))
-			h.must(start)
+			h.must(startAfterReset)
 			h.waitServing("aether-server")
 			if got := h.hostKey("/var/lib/aether"); got == key {
 				t.Fatalf("a start after line %d kept the original key; the case needs the new one", k)
@@ -397,7 +549,7 @@ if findmnt -n /var/lib/cloudfield >/dev/null; then umount /var/lib/cloudfield; f
 if [ -d /var/lib/cloudfield ]; then rmdir /var/lib/cloudfield; fi
 mkdir -p /var/lib/aether
 mount --bind /srv/disk /var/lib/aether
-` + start)
+` + startAfterReset)
 			h.waitServing("aether-server")
 			if got := h.hostKey("/var/lib/aether"); got != key {
 				t.Fatalf("host key after the undo is %s, want %s", got, key)
@@ -411,7 +563,7 @@ umount /var/lib/aether
 rm -rf /var/lib/aether
 mkdir /var/lib/aether
 mount --bind /srv/disk /var/lib/aether
-` + start)
+` + startAfterReset)
 			h.waitServing("aether-server")
 		})
 	}
@@ -438,7 +590,7 @@ func caseGuardForegroundServe(t *testing.T, h *systemdHost, _ systemdBinaries) {
 		if got := h.rows("/var/lib/aether/aether.db"); got != "1" {
 			t.Fatalf("%s workspaces in /var/lib/aether, want 1", got)
 		}
-		h.must("test -z \"$(ls -A /var/lib/cloudfield)\"")
+		h.must("test -d /var/lib/cloudfield && test ! -L /var/lib/cloudfield && test -z \"$(ls -A /var/lib/cloudfield)\"")
 	}
 	h.must(`mkdir -p /etc/systemd/system/aether-server.service.d
 printf '%s\n' '[Service]' 'StateDirectory=' 'StateDirectory=cloudfield' > /etc/systemd/system/aether-server.service.d/statedir.conf
@@ -447,7 +599,7 @@ systemctl restart aether-server`)
 	h.waitServing("aether-server")
 	check()
 	h.must(`systemctl stop aether-server
-timeout 10 aether-server serve --config /etc/aether/server.conf >/root/serve.log 2>&1; test $? = 124`)
+timeout 10 aether-server serve --config /etc/aether/server.conf >/root/serve.log 2>&1 && exit 1 || test $? = 124`)
 	h.must("grep -F '(data dir /var/lib/aether)' /root/serve.log")
 	check()
 	t.Run("refusal", func(t *testing.T) {

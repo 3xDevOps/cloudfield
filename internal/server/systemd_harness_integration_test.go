@@ -116,13 +116,14 @@ func (h *systemdHost) in(t *testing.T) *systemdHost {
 	return &c
 }
 
+// run runs script with sh -e, so a failed setup line fails the script.
 func (h *systemdHost) run(user, script string) (string, error) {
 	h.t.Helper()
 	args := []string{"exec"}
 	if user != "" {
 		args = append(args, "-u", user, "-w", "/home/"+user)
 	}
-	args = append(args, h.name, "sh", "-c", script)
+	args = append(args, h.name, "sh", "-ec", script)
 	raw, err := exec.Command("docker", args...).CombinedOutput()
 	out := strings.TrimSpace(string(raw))
 	prompt := "#"
