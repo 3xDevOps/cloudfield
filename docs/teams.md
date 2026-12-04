@@ -401,9 +401,10 @@ With `--conflict-coordination=false` the server writes to no session's
 inbox, and the refusal is only in the server log. While the session runs, its next check
 after the bound is raised publishes the branch. After a session ends, its
 checkout, in a VM or on the server's disk, is not cleaned up while its commits are
-unpublished: cleanup tries the publish again, at intervals growing from
-15 minutes to 6 hours, and the first try after the bound is raised
-publishes them. To set the bound for every write to one workspace, run that
+unpublished. Cleanup comes no sooner than `--checkout-ttl` (72 hours by
+default) after the session ended, tries the publish again, and on a
+refusal tries again at intervals growing from 15 minutes to 6 hours; the
+first try after the bound is raised publishes the commits. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 
