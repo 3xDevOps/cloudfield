@@ -1,6 +1,6 @@
 # Open source notices
 
-Cloudfield, including the Android app (package `io.aether.android`) and the
+Cloudfield, including the Android app (packages `ai.cloudfield.android` and `io.aether.android`) and the
 dashboard it shows, is licensed under the GNU General Public License version
 3. The full text is [LICENSE](../LICENSE) in this repository, which the app's
 first screen links to. The source for the exact build a release ships is the
