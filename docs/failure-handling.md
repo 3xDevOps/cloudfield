@@ -2008,8 +2008,8 @@ What applies to both steps:
   uncommitted work, or whose last snapshot was not recorded, as one over
   the snapshot size limit is not, is saved as before, with no freeze and
   no staging, and woken to end. So is one whose guest cannot freeze it or
-  whose staging finds a change made after the snapshot, which is thawed at
-  once; one whose guest did not write its disks before the pause; and one
+  whose staging finds a change made after the snapshot or takes over 3
+  seconds, which is thawed at once; one whose guest did not write its disks before the pause; and one
   a server restart found asleep in memory. A save the server makes because
   the host is short of memory, for the memory guard or to admit a launch
   or a wake, never freezes or stages: it frees the memory first, and the

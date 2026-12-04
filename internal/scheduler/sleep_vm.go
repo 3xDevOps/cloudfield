@@ -264,7 +264,9 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 }
 
 // sealTimeout bounds what a save waits for the guest to stage its checkouts.
-const sealTimeout = 30 * time.Second
+// It is short because the staging spends the VM's CPU as the wake it
+// spares does: a guest that needs longer is thawed and woken to end.
+const sealTimeout = 3 * time.Second
 
 // sealForSave freezes the session's processes in entry's VM, which is about
 // to be saved, and has the git engine record that its checkouts hold
