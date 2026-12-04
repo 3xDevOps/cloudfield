@@ -208,7 +208,7 @@ func linkCaseOut(t *testing.T, e *Engine, checkout string, c writeCase, id strin
 	}
 	mark := filepath.Join(t.TempDir(), "swapped")
 	wrapper := filepath.Join(t.TempDir(), "git")
-	script := fmt.Sprintf("#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in %s)\n    if [ ! -e %s ]; then\n      : > %s\n      %s || exit 99\n    fi\n    break;;\n  esac\ndone\nexec %s \"$@\"\n",
+	script := fmt.Sprintf("#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in %s)\n    if [ ! -e %s ]; then\n      : > %s\n      ( PATH=/usr/bin:/bin; %s ) || exit 99\n    fi\n    break;;\n  esac\ndone\nexec %s \"$@\"\n",
 		c.during, q(mark), q(mark), swap, q(gitBin))
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -217,6 +217,12 @@ func linkCaseOut(t *testing.T, e *Engine, checkout string, c writeCase, id strin
 	t.Cleanup(func() {
 		if _, err := os.Stat(mark); err != nil {
 			t.Errorf("git was never run with %q, so nothing was swapped", c.during)
+		}
+		// The swap moved target aside, or, for a new folder, left a link.
+		if _, err := os.Lstat(target + "-moved"); err != nil {
+			if info, linkErr := os.Lstat(target); linkErr != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("%s was not swapped for a link: %v", target, err)
+			}
 		}
 	})
 	return outside
