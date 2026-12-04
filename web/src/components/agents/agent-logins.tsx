@@ -95,7 +95,7 @@ export function shareWords(login: AgentLogin, sharedWith: Member[] | null): stri
   return `${shareReach(sharedWith)}${login.per_use ? `, charged per use to ${perUsePayer(login)}` : ''}.`
 }
 
-const unshareableWords = 'A share cannot use this kind of login, so this switch has no effect until you sign in with a Claude subscription.'
+const unshareableWords = 'A share cannot use this kind of login.'
 
 /** A default login kept as an API key or a Console profile has no file a share mounts. */
 function unshareable(login: AgentLogin): boolean {

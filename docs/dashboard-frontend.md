@@ -7405,10 +7405,8 @@ beyond the switch: whom the share serves, "Sessions of <teammates> can run
 here too." (the teammates from `account.list` `shared_with`), which for a
 login billed per use adds ", charged per use to <organisation>" ("login
 <name>" when it has no organisation); "No new teammate session starts or
-moves onto it while Automatic is off; one already on it keeps running."; or "A share cannot use this kind of login, so this switch has no
-effect until you sign in with a Claude subscription." for a default login
+moves onto it while Automatic is off; one already on it keeps running."; or "A share cannot use this kind of login." for a default login
 kept as an API key or a Console profile, which has no file a share mounts.
-The Done step of a sign-in shows the same words beside the same switch.
 The teammates line is left out while `account.list` is unanswered, whose
 error the list's lead shows verbatim, and when the account is shared with
 nobody, which the lead says; the other two do not wait for it. The lead ends
@@ -7465,28 +7463,39 @@ that added nothing crosses out the last step and names it "Not added".
 When `agent.list` gives the agent a `console_login_command` (Claude Code on a
 current server), every path asks **Sign in with** before anything runs:
 `SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
-two options, "Claude subscription" ("Pro, Max, Team or Enterprise, signed in at
-claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
+two options, "Claude subscription" ("Pro, Max, Ultra, Team or Enterprise,
+signed in at claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
 `add`, and, for a default login, on a step of its own before the terminal
-opens. Each option is a bordered card with a radio dot; the checked one has
+opens. While `agent.login.add` is pending the options are disabled. Each option is a bordered card with a radio dot; the checked one has
 the accent border and dot. "Anthropic Console" adds a line on what Claude
-Code may ask next, starting "If Claude Code asks how to sign in": "Sign in
-with your Console account" creates no API key, and a sign-in that saves one
-adds nothing for an added login, and for the default login keeps it in
+Code may ask next (`ConsoleDetail`), starting "If Claude Code asks how to
+sign in": "Sign in with your Console account" creates no API key, and a
+sign-in that saves one adds nothing for an added login, replaces nothing
+when it signs an added login in again, and for the default login keeps it in
 Claude Code's configuration, billed per use and unusable by a share. The
 default login's dialog shows "Reading your logins…" with **Start sign-in**
 disabled until `agent.login.list` answers, then starts at "Anthropic Console"
 when the default login's `kind` is `console` or `api_key`, else at "Claude
-subscription"; **Start sign-in** fixes the command, so a later read changes
-neither the choice nor what the terminal types. **Sign in again** of an
-added login of kind `subscription` or `console` asks nothing and says
-"Signs in with Anthropic Console, as this login does; to use the other kind,
-add a new login." (or "a Claude subscription"), since the server refuses a
-sign-in again of another kind; one of an unknown kind keeps the choice. The
+subscription". A failed read shows its error verbatim under "Your logins
+were not read" with **Retry**, and neither option checked: **Start
+sign-in** waits for a pick or a read. **Start sign-in** fixes the command,
+so a later read changes neither the choice nor what the terminal types.
+**Sign in again** of an added login of kind `subscription` or `console`
+asks nothing and says "Signs in with Anthropic Console, as this login does;
+to use the other kind, add a new login." (or "a Claude subscription"),
+since the server refuses a sign-in again of another kind, with
+`ConsoleDetail` under it for a Console login; one of an unknown kind keeps
+the choice. A Console login on a server whose `agent.list` gives no
+`console_login_command`, as an older server served by a newer `cloudfield
+gui` does, is not signed in again: the dialog says the server cannot run an
+Anthropic Console sign-in and must be updated, with **Close**. The
 choice sends `console: true` to `agent.login.add`, or makes the default login
 type `console_login_command`. **Start again** and **Return to the sign-in**
 keep the kind the sign-in ran as; a listed sign-in without `console` ran as
-a subscription. Until `agent.list` answers, the `add` and `again` dialog
+a subscription. **Return to the sign-in** on the Agents row passes the
+listed sign-in's name, `replaces` and `console` into the dialog's target, so
+a sign-in that ends before the dialog reads the list still offers **Start
+again** as the same Sign in again or add, of the same kind. Until `agent.list` answers, the `add` and `again` dialog
 shows "Reading your agents…", and its failure verbatim under "Your agents
 were not read" with **Retry**: only an answer without a
 `console_login_command` asks nothing, sends nothing, and drops "or Anthropic
@@ -7607,8 +7616,7 @@ Claude Code, **Done** shows the default login's facts and switches only
 from the `agent.login.list` read after the exit: "Reading your logins…"
 until it lands, and a failed read verbatim with **Retry**. A default
 Console or API-key login's **Use for shares** says "A share cannot use this
-kind of login, so this switch has no effect until you sign in with a Claude
-subscription.", as on its row. A dropped
+kind of login.", as on its row. A dropped
 connection leaves the tab running and says so.
 
 **Signed-out logins.** `SignedOutAlert` (`components/shell/signed-out-alert.tsx`),

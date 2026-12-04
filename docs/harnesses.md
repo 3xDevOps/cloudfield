@@ -341,10 +341,13 @@ pass through, such as Claude Code's `ANTHROPIC_AUTH_TOKEN`, goes in a
 Run `claude auth login` for a Claude subscription, `claude auth login
 --console` for an Anthropic Console account, or start `claude` and use
 `/login`. Each prints a URL to open in your own browser and takes a code back.
-After `--console`, Claude Code from v2.1.242 asks whether to **Sign in with
-your Console account**, which creates no API key, or **Create an API key**;
-a managed policy such as `forceLoginOrgUUID` can skip the question
-([Claude Code authentication](https://code.claude.com/docs/en/authentication)). The dashboard's
+If Claude Code asks how to sign in to the Console, **Sign in with your
+Console account** saves an Anthropic profile and creates no API key, and
+**Create an API key** saves a Console API key; Claude Code's documentation
+describes the question at `/login` and lists settings, such as
+`forceLoginOrgUUID`, under which the first answer is not offered
+([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
+The table below says where each is kept by what was saved. The dashboard's
 sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
 the matching command; the CLI runs the second with `cloudfield agent login
 claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
@@ -403,8 +406,8 @@ then says:
 
 | Message | What to do |
 | --- | --- |
-| `scheduler: login lgn-…: it no longer holds the <kind> sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again` at launch, or `scheduler: login lgn-… no longer holds …` when the container is built | The login's owner uses **Sign in again**, which keeps the login ([agents.md](agents.md#sign-a-login-in-again)), or runs `cloudfield agent logins remove <name>`, then `cloudfield agent login claude --as <name>`. |
-| `scheduler: login is signed out: login <name>: <problem>; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | The same. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
+| `scheduler: login lgn-…: it no longer holds the <kind> sign-in it was added with; its owner uses Sign in again on the Agents page, or removes it and adds it again` at launch, or `scheduler: login lgn-… no longer holds …` when the container is built | The login's owner uses **Sign in again**, which keeps the login ([agents.md](agents.md#sign-a-login-in-again)), or runs `cloudfield agent logins remove <name>`, then `cloudfield agent login claude --as <name>`, adding `--console` for an Anthropic Console login. |
+| `scheduler: login is signed out: login <name>: <problem>; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove <name>, then cloudfield agent login claude --as <name>` | The same, adding `--console` to `cloudfield agent login` for an Anthropic Console login. When `<problem>` is `it holds no sign-in right now; a session on it may be refreshing it, so launch again; ...`, launch again first. |
 | `scheduler: login lgn-… has no directory on this server; it was removed` | The login's directory is missing or is not a directory the server can read. If `cloudfield agent logins` no longer lists the login, it was removed: start a new session. Otherwise the server's operator checks `<data-dir>/logins/`. |
 
 Removing a login is refused while a session, or a closed session's kept

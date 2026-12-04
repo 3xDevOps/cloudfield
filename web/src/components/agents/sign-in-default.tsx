@@ -60,11 +60,11 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   // The command Start ran, so nothing read afterwards changes what the terminal types or the heading names.
   const [startedCommand, setStartedCommand] = useState<string | null>(null)
   const defaultKind = loginsOn ? logins.logins?.find((item) => item.id === 'default')?.kind : undefined
-  // The preselection waits for the default login's kind; a failed read starts at a subscription.
-  const kindRead = !loginsOn || logins.logins !== null || logins.error !== null
-  const kind = chosen ?? (defaultKind === 'console' || defaultKind === 'api_key' ? 'console' : 'subscription')
+  // The preselection is the default login's kind; until it is read nothing is checked, so Start waits for a read or a pick.
+  const kindRead = !loginsOn || logins.logins !== null
+  const kind = chosen ?? (!kindRead ? null : defaultKind === 'console' || defaultKind === 'api_key' ? 'console' : 'subscription')
   const choosing = !!agent?.console_login_command && startedCommand === null
-  const command = startedCommand ?? (agent && signInCommand(agent, agent.console_login_command ? kind : 'subscription'))
+  const command = startedCommand ?? (agent && (agent.console_login_command ? kind && signInCommand(agent, kind) : signInCommand(agent, 'subscription')))
   const steps = ['Sign in', 'Done']
 
   useEffect(() => {
@@ -161,13 +161,19 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         {header}
         <StepIndicator steps={steps} current={0} />
         <StepBody>
-          {kindRead
-            ? <SignInKindChoice value={kind} onChange={setChosen} added={false} />
+          {!kindRead && logins.error !== null && (
+            <Callout tone="failed" role="alert" title="Your logins were not read" actions={<Button size="sm" variant="secondary" onClick={() => void logins.reload()}>Retry</Button>}>
+              <span className="font-code"><ServerText text={logins.error} /></span>
+              <p className="text-ui-sm text-text">Your default login&apos;s kind is unknown: pick one below, or read the logins again.</p>
+            </Callout>
+          )}
+          {kindRead || logins.error !== null
+            ? <SignInKindChoice value={kind} onChange={setChosen} use="default" />
             : <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>}
         </StepBody>
         <div className={dialogFooterClass}>
           <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
-          <Button disabled={!kindRead || !command} onClick={() => {
+          <Button disabled={!kind || !command} onClick={() => {
             setChosen(kind)
             setStartedCommand(command!)
           }}>Start sign-in</Button>

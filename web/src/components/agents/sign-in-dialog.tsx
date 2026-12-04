@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
-import { LeaveNote, LoginFacts, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
+import { ConsoleDetail, LeaveNote, LoginFacts, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -94,7 +94,7 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, offersConsol
         />
         <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>
       </div>
-      {offersConsole && <SignInKindChoice value={kind} onChange={onKind} added />}
+      {offersConsole && <SignInKindChoice value={kind} onChange={onKind} use="add" disabled={busy} />}
       <SwitchRow
         label="Use for shares"
         checked={shared}
@@ -129,7 +129,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const [over, setOver] = useState<string | null>(null)
   const signIn = listedSignIn?.login_id === over ? null : listedSignIn
   const [phase, setPhase] = useState<Phase>(() => target.mode === 'add' && target.login
-    ? { step: 'sign-in', id: target.login, name: '' }
+    ? { step: 'sign-in', id: target.login, name: target.name ?? '', replaces: target.replaces, console: target.console }
     : { step: 'name', replaces: target.mode === 'again' ? target.login : undefined })
   const listed = signIn && phase.step !== 'name' && signIn.login_id === phase.id ? signIn : null
   const replaces = phase.step === 'name' ? phase.replaces
@@ -345,12 +345,28 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             </div>
           </>
         ) : <p role="status" className="text-ui-sm text-muted">Reading your agents…</p>
+      ) : replacing && replacing.kind === 'console' && !offersConsole ? (
+        <>
+          <StepBody>
+            <Callout tone="failed" role="alert">
+              This login signs in with Anthropic Console, and this server cannot run an Anthropic Console sign-in: agent.list gives Claude Code no console_login_command. An admin updates the server with <span className="font-code">cloudfield server update</span>.
+            </Callout>
+          </StepBody>
+          <div className={dialogFooterClass}>
+            <Button variant="secondary" onClick={closeSignIn}>Close</Button>
+          </div>
+        </>
       ) : replacing ? (
         <>
           <StepBody>
             {offersConsole && (replacing.kind === 'console' || replacing.kind === 'subscription'
-              ? <p className="text-ui-sm text-text">Signs in with {replaceKind === 'console' ? 'Anthropic Console' : 'a Claude subscription'}, as this login does; to use the other kind, add a new login.</p>
-              : <SignInKindChoice value={replaceKind} onChange={setAgainKind} added disabled={busy} />)}
+              ? (
+                <div className="flex flex-col gap-1">
+                  <p className="text-ui-sm text-text">Signs in with {replaceKind === 'console' ? 'Anthropic Console' : 'a Claude subscription'}, as this login does; to use the other kind, add a new login.</p>
+                  {replaceKind === 'console' && <ConsoleDetail id={`${replacing.id}-console`} use="again" />}
+                </div>
+              )
+              : <SignInKindChoice value={replaceKind} onChange={setAgainKind} use="again" disabled={busy} />)}
             {startError}
           </StepBody>
           <div className={dialogFooterClass}>

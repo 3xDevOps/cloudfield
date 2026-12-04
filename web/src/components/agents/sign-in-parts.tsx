@@ -164,7 +164,7 @@ export function NothingAdded({ text, onAgain, onClose, below }: { text: string; 
 export type SignInKind = 'subscription' | 'console'
 
 const signInKinds: { value: SignInKind; label: string; description: string }[] = [
-  { value: 'subscription', label: 'Claude subscription', description: 'Pro, Max, Team or Enterprise, signed in at claude.ai' },
+  { value: 'subscription', label: 'Claude subscription', description: 'Pro, Max, Ultra, Team or Enterprise, signed in at claude.ai' },
   { value: 'console', label: 'Anthropic Console', description: 'API usage billing' },
 ]
 
@@ -175,11 +175,28 @@ export function signInCommand(agent: Pick<AgentInfo, 'login_command' | 'console_
 
 const optionName = (text: string) => <span className="font-medium text-text">{text}</span>
 
+/** Which login a Console sign-in signs in: one it adds, an added one it signs in again, or the default login. */
+export type ConsoleUse = 'add' | 'again' | 'default'
+
+/** What Claude Code may ask after the Console sign-in starts, and what a saved API key leads to for `use`. */
+export function ConsoleDetail({ id, use }: { id: string; use: ConsoleUse }) {
+  return (
+    <p id={id} className="text-ui-sm text-muted">
+      If Claude Code asks how to sign in, choose {optionName('Sign in with your Console account')}, which creates no API key.{' '}
+      {use === 'add'
+        ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, adds nothing: Cloudfield does not keep an added login holding an API key.</>
+        : use === 'again'
+          ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, replaces nothing: this login stays as it was.</>
+          : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.</>}
+    </p>
+  )
+}
+
 /**
- * Claude subscription or Anthropic Console, chosen before the sign-in starts. With the Console chosen, it says what Claude Code asks
- * next and where each answer leads: `added` for an added login, which Cloudfield refuses as an API key, else the default login.
+ * Claude subscription or Anthropic Console, chosen before the sign-in starts; `value` null shows neither checked. With the Console
+ * chosen, ConsoleDetail says what Claude Code may ask next for `use`.
  */
-export function SignInKindChoice({ value, onChange, added, disabled = false }: { value: SignInKind; onChange: (kind: SignInKind) => void; added: boolean; disabled?: boolean }) {
+export function SignInKindChoice({ value, onChange, use, disabled = false }: { value: SignInKind | null; onChange: (kind: SignInKind) => void; use: ConsoleUse; disabled?: boolean }) {
   const id = useId()
   return (
     <div className="flex flex-col gap-1">
@@ -189,7 +206,7 @@ export function SignInKindChoice({ value, onChange, added, disabled = false }: {
       <RadioGroupPrimitive.Root
         aria-labelledby={`${id}-label`}
         aria-describedby={value === 'console' ? `${id}-detail` : undefined}
-        value={value}
+        value={value ?? ''}
         onValueChange={(next) => onChange(next as SignInKind)}
         disabled={disabled}
         className="grid gap-2 sm:grid-cols-2"
@@ -217,14 +234,7 @@ export function SignInKindChoice({ value, onChange, added, disabled = false }: {
           </RadioGroupPrimitive.Item>
         ))}
       </RadioGroupPrimitive.Root>
-      {value === 'console' && (
-        <p id={`${id}-detail`} className="text-ui-sm text-muted">
-          If Claude Code asks how to sign in, choose {optionName('Sign in with your Console account')}, which creates no API key.{' '}
-          {added
-            ? <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, adds nothing: Cloudfield does not keep an added login holding an API key.</>
-            : <>A sign-in that saves an API key instead, as {optionName('Create an API key')} does, keeps that key as your default login, in Claude Code&apos;s configuration in your home. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.</>}
-        </p>
-      )}
+      {value === 'console' && <ConsoleDetail id={`${id}-detail`} use={use} />}
     </div>
   )
 }
