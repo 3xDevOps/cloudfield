@@ -238,7 +238,11 @@ func (s *Service) ReplaceDirectory(ctx context.Context, serverID string, d edgep
 			return edgeproto.Refusal(fmt.Sprintf("edge: directory entry %d: %v", i, err))
 		}
 	}
-	err := s.store.ReplaceDirectory(ctx, serverID, d.Entries)
+	return directoryStored(serverID, s.store.ReplaceDirectory(ctx, serverID, d.Entries))
+}
+
+// directoryStored refuses a directory for a server that is not claimed.
+func directoryStored(serverID string, err error) error {
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return edgeproto.Refusal(fmt.Sprintf("edge: server %s is not claimed; its directory is ignored", serverID))
 	}

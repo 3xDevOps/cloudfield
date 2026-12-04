@@ -2067,10 +2067,12 @@ not at the old connection's delay.
 A push whose store failed is dropped, not tried again, when an account deletion
 owed to that server was recorded after the server pushed it, as `aether-edge
 accounts delete` records one: storing it would bring back the deleted account's
-memberships. The edge logs `relay: directory not stored; an account deletion
-owed to the server was recorded after it was pushed` with the server id, and
-keeps the directory the deletion left until the server pushes again. The server
-pushes when its directory changes and each time it connects.
+memberships. The check and the store are one database transaction, so a
+deletion recorded while the store waits for the database is seen too. The edge
+logs `relay: directory not stored; closing the control channel` with the server
+id and an error ending `relay: an account deletion owed to the server came after
+this push`, and closes the control connection. The server connects again, receives
+the deletion, and pushes its whole directory, which the edge stores.
 
 A directory that is wrong, rather than unstorable, shows in one of five ways:
 

@@ -25,6 +25,8 @@ const (
 	testRelay  = "https://relay.example.test"
 )
 
+func testClock() time.Time { return testNow }
+
 var testEnrollment = Enrollment{RelayOrigin: testRelay, AgentVersion: "v1.0.0", At: testNow}
 
 func openStore(t *testing.T) *Store {
@@ -171,7 +173,7 @@ func TestAccountIDIsAssignedOnce(t *testing.T) {
 		t.Fatalf("account %+v", sess.Account)
 	}
 	id := sess.Account.ID
-	if _, err = s.DeleteAccount(ctx, renamed.Provider, renamed.Subject, testNow); err != nil {
+	if _, err = s.DeleteAccount(ctx, renamed.Provider, renamed.Subject, testClock); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.SignIn(ctx, renamed, testNow)
@@ -308,7 +310,7 @@ func TestDeleteAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testNow)
+	got, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,18 +355,9 @@ func TestDeleteAccount(t *testing.T) {
 		if perr != nil || len(owed) != 1 || owed[0] != (edgeproto.AccountDeleted{Provider: a.Provider, Subject: a.Subject}) {
 			t.Errorf("owed to %s: %+v, %v", sid, owed, perr)
 		}
-		if since, perr := s.DeletionOwedSince(ctx, sid, testNow); perr != nil || !since {
-			t.Errorf("deletion owed to %s since the moment it was recorded: %v, %v; want true", sid, since, perr)
-		}
-		if since, perr := s.DeletionOwedSince(ctx, sid, testNow.Add(time.Nanosecond)); perr != nil || since {
-			t.Errorf("deletion owed to %s since after it was recorded: %v, %v; want false", sid, since, perr)
-		}
 	}
 	if owed, perr := s.PendingDeletions(ctx, serverC); perr != nil || len(owed) != 0 {
 		t.Errorf("owed to %s, which never named the account: %+v, %v", serverC, owed, perr)
-	}
-	if since, perr := s.DeletionOwedSince(ctx, serverC, testNow.Add(-time.Hour)); perr != nil || since {
-		t.Errorf("deletion owed to %s, which never named the account: %v, %v; want false", serverC, since, perr)
 	}
 	var left int
 	for _, table := range []string{"web_sessions", "devices", "device_authorizations"} {
@@ -385,7 +378,7 @@ func TestDeleteAccount(t *testing.T) {
 	if len(accounts) != 2 || accounts[1].Account.Subject != "1" || !accounts[1].Blocked || accounts[1].Account.Login != "" {
 		t.Errorf("accounts after delete %+v", accounts)
 	}
-	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testNow); !errors.Is(err, ErrNotFound) {
+	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second delete: %v", err)
 	}
 }
@@ -449,7 +442,7 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[1].Account.Provider != "google" || rows[1].Account.Subject != "g-1" {
 		t.Fatalf("accounts %+v, %v", rows, err)
 	}
-	d, err := s.DeleteAccount(ctx, "google", "g-1", testNow)
+	d, err := s.DeleteAccount(ctx, "google", "g-1", testClock)
 	if err != nil || !slices.Equal(d.Reached, []string{serverA}) || len(d.Notify) != 0 {
 		t.Fatalf("delete: %+v, %v", d, err)
 	}

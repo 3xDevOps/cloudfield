@@ -104,8 +104,14 @@ func (d relayDirectory) PendingDeletions(ctx context.Context, serverID string) (
 	return d.s.store.PendingDeletions(ctx, serverID)
 }
 
-func (d relayDirectory) DeletionOwedSince(ctx context.Context, serverID string, t time.Time) (bool, error) {
-	return d.s.store.DeletionOwedSince(ctx, serverID, t)
+// ReplaceRetriedDirectory skips ReplaceDirectory's checks of the entries:
+// a directory they refuse is never stored again.
+func (d relayDirectory) ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error {
+	err := d.s.store.ReplaceRetriedDirectory(ctx, serverID, entries, pushed)
+	if errors.Is(err, edgestore.ErrDeletionOwed) {
+		return relay.ErrDeletionOwed
+	}
+	return directoryStored(serverID, err)
 }
 
 func (d relayDirectory) DeletionApplied(ctx context.Context, serverID string, del edgeproto.AccountDeleted) error {

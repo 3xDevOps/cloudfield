@@ -225,11 +225,14 @@ func (d *fakeDir) DeletionApplied(_ context.Context, serverID string, del edgepr
 	return nil
 }
 
-func (d *fakeDir) DeletionOwedSince(_ context.Context, serverID string, t time.Time) (bool, error) {
+func (d *fakeDir) ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	at, ok := d.owedAt[serverID]
-	return ok && !at.Before(t), nil
+	at, owed := d.owedAt[serverID]
+	d.mu.Unlock()
+	if owed && !at.Before(pushed) {
+		return ErrDeletionOwed
+	}
+	return d.ReplaceDirectory(ctx, serverID, entries)
 }
 
 // deleteAccount deletes a as an operator's `aether-edge accounts delete`

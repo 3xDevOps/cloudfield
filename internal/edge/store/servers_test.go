@@ -2,6 +2,7 @@ package edgestore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -140,5 +141,54 @@ func TestAccountAccessUsesIndexes(t *testing.T) {
 			t.Errorf("account access plan scans a table: %q", strings.Join(plan, "; "))
 			break
 		}
+	}
+}
+
+// An operator deletes a member's account while a directory the server
+// pushed before, naming the member, waits to be stored again. The
+// deletion commits as the retry is about to store.
+func TestRetriedDirectoryAfterAnAccountDeletionStoresNothing(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	gone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7", Login: "gone"}
+	if _, err := s.SignIn(ctx, gone, testNow); err != nil {
+		t.Fatal(err)
+	}
+	member := edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: gone.Provider, Subject: gone.Subject, Role: "collaborator"}
+	if err := s.ReplaceDirectory(ctx, serverA, []edgeproto.DirectoryEntry{member}); err != nil {
+		t.Fatal(err)
+	}
+	retry := []edgeproto.DirectoryEntry{member,
+		{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "new", Role: "viewer", ExpiresAt: testNow.Add(time.Hour)}}
+
+	s.directoryTx = func() {
+		s.directoryTx = nil
+		stamp := func() time.Time {
+			if n := s.db.Stats().InUse; n != 1 {
+				t.Errorf("the deletion took its time with %d writer connections in use, want 1: its own transaction", n)
+			}
+			return testNow
+		}
+		if _, err := s.DeleteAccount(ctx, gone.Provider, gone.Subject, stamp); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := s.ReplaceRetriedDirectory(ctx, serverA, retry, testNow); !errors.Is(err, ErrDeletionOwed) {
+		t.Fatalf("retry pushed before the deletion: %v, want ErrDeletionOwed", err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM directory_entries WHERE server_id = ?`, serverA).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%s holds %d directory entries after the dropped retry, want the deletion's 0", serverA, n)
+	}
+
+	if err := s.ReplaceRetriedDirectory(ctx, serverA, retry[1:], testNow.Add(time.Nanosecond)); err != nil {
+		t.Fatalf("retry pushed after the deletion: %v", err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM directory_entries WHERE server_id = ?`, serverA).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%s holds %d directory entries after the later retry, %v; want 1", serverA, n, err)
 	}
 }

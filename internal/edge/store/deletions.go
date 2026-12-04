@@ -66,17 +66,6 @@ func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeprot
 	return nil
 }
 
-// DeletionOwedSince reports whether a deletion owed to serverID was
-// recorded at or after t.
-func (s *Store) DeletionOwedSince(ctx context.Context, serverID string, t time.Time) (bool, error) {
-	var owed bool
-	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pending_account_deletions
-		WHERE server_id = ? AND created_at >= ?)`, serverID, unix(t)).Scan(&owed); err != nil {
-		return false, fmt.Errorf("edgestore: read deletions owed to %s: %w", serverID, err)
-	}
-	return owed, nil
-}
-
 // RecordReach records that the relay admitted account a to serverID, which
 // may then hold a's identity: DeleteAccount owes that server the
 // deletion.

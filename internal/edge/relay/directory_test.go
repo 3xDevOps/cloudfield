@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -437,5 +438,61 @@ func TestRetryAfterAnEarlierAccountDeletionStores(t *testing.T) {
 	})
 	if log := c.events(); countStores(log, "change") != 2 {
 		t.Fatalf("the push was tried %d times, want 2; log %v", countStores(log, "change"), log)
+	}
+}
+
+// The push waiting to be stored again removes a member, and the account
+// deletion that overtakes it is of another member. The server pushes
+// nothing more on its own: its directory did not change since.
+func TestDroppedRetryClosesTheControlChannel(t *testing.T) {
+	e := newEnv(t)
+	a, signer, id := claimedServer(t, e)
+	gone, removed, stays := account("gone"), account("removed"), account("stays")
+	e.dir.addMember(id, gone)
+	e.dir.addMember(id, removed)
+	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "change" && n == 1 })
+
+	pushMembers(t, a.ws, "change", gone, stays)
+	held := c.backoff(1)
+	reg := currentRegistration(e, id)
+	e.dir.deleteAccount(id, gone, time.Now())
+	held.release(true)
+	within(t, time.Minute, "the control channel ended", func() bool { return reg.ctx.Err() != nil })
+	if cause := context.Cause(reg.ctx); !errors.Is(cause, ErrDeletionOwed) {
+		t.Fatalf("the control channel ended with %v, want %v", cause, ErrDeletionOwed)
+	}
+	if err := waitClosed(t, a.ws); !strings.Contains(err.Error(), ErrDeletionOwed.Error()) {
+		t.Fatalf("the server was told %v, want %v", err, ErrDeletionOwed)
+	}
+
+	b := enroll(t, e, signer)
+	go b.run()
+	if got := next[edgeproto.AccountDeleted](t, b); got != (edgeproto.AccountDeleted{Provider: gone.Provider, Subject: gone.Subject}) {
+		t.Fatalf("the reconnected server was sent %+v, want the deletion of %s", got, gone.Subject)
+	}
+	pushMembers(t, b.ws, "whole", stays)
+	c.fireUntil("the reconnected server's push stored", storedMembers(e, id, "whole", stays))
+	_, token := e.addDevice(t, removed, "removed-laptop")
+	if status, text := e.get(t, id, bearerHeader(token)); text != string(edgeproto.RefusalNotMember) {
+		t.Fatalf("the member the dropped push removed: %d %q, want %q", status, text, edgeproto.RefusalNotMember)
+	}
+}
+
+// storedMembers reports whether id stores the directory pushMembers
+// pushed as login with members.
+func storedMembers(e *env, id, login string, members ...edgeproto.Account) func() bool {
+	return func() bool {
+		e.dir.mu.Lock()
+		defer e.dir.mu.Unlock()
+		d := e.dir.dirs[id]
+		if len(d) != 1+len(members) || d[0].Login != login {
+			return false
+		}
+		for i, m := range members {
+			if d[1+i].Subject != m.Subject {
+				return false
+			}
+		}
+		return true
 	}
 }
