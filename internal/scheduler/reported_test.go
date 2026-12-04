@@ -871,8 +871,7 @@ func TestFailedRelaunchKeepsTheReportAndUnseenOutcome(t *testing.T) {
 	}
 
 	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}
+	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
 	if err := s2.recoverRuns(ctx); err != nil {
 		t.Fatalf("recoverRuns: %v", err)
 	}

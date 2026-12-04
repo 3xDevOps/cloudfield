@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bufio"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -259,5 +262,135 @@ func TestForwardOpensDirectTCPIPChannel(t *testing.T) {
 	}
 	if string(body) != "hello" {
 		t.Fatalf("echo = %q", body)
+	}
+}
+
+// serveStreamThenEnd acknowledges one subsystem with ack, sends "bye\n",
+// and once end is closed either ends the channel the way sshd does
+// (exit-status 0 when status, then a close) or resets the TCP connection.
+func serveStreamThenEnd(t *testing.T, host ssh.Signer, ack any, status, reset bool, end <-chan struct{}) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	config := &ssh.ServerConfig{NoClientAuth: true}
+	config.AddHostKey(host)
+	go func() {
+		raw, aerr := listener.Accept()
+		if aerr != nil {
+			return
+		}
+		defer func() { _ = raw.Close() }()
+		conn, chans, reqs, serr := ssh.NewServerConn(raw, config)
+		if serr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		go ssh.DiscardRequests(reqs)
+		nc, ok := <-chans
+		if !ok {
+			return
+		}
+		ch, requests, cerr := nc.Accept()
+		if cerr != nil {
+			return
+		}
+		for req := range requests {
+			_ = req.Reply(true, nil)
+			if req.Type == "subsystem" {
+				break
+			}
+		}
+		go ssh.DiscardRequests(requests)
+		if _, rerr := protocol.ReadLine(bufio.NewReader(ch)); rerr != nil {
+			return
+		}
+		line, _ := json.Marshal(ack)
+		_, _ = ch.Write(append(line, "\nbye\n"...))
+		<-end
+		if reset {
+			_ = raw.(*net.TCPConn).SetLinger(0)
+			_ = raw.Close()
+			return
+		}
+		if status {
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+		}
+		_ = ch.Close()
+	}()
+	return listener.Addr().String()
+}
+
+// Attach and terminal servers end every acknowledged session with an exit
+// status, so one that ends without it lost its connection. The run-ssh
+// tunnel never sends one, so it ends cleanly either way.
+func TestStreamEndsWithAnErrorOnlyWhenAPromisedExitStatusIsMissing(t *testing.T) {
+	disableAgent(t)
+	host := newHostKey(t)
+	for _, tc := range []struct {
+		name   string
+		ack    any
+		status bool
+		open   func(*Conn) (io.ReadWriteCloser, error)
+	}{
+		{
+			name: "attach", ack: protocol.AttachResponse{OK: true}, status: true,
+			open: func(c *Conn) (io.ReadWriteCloser, error) {
+				s, _, err := c.AttachStream(protocol.AttachRequest{RunID: "run-gejd5cbk74", Cols: 80, Rows: 24})
+				return s, err
+			},
+		},
+		{
+			name: "terminal", ack: protocol.TerminalResponse{OK: true}, status: true,
+			open: func(c *Conn) (io.ReadWriteCloser, error) {
+				s, _, err := c.TerminalStream(protocol.TerminalRequest{Cols: 80, Rows: 24})
+				return s, err
+			},
+		},
+		{
+			name: "ssh tunnel", ack: protocol.RunSSHResponse{OK: true, HostKey: string(ssh.MarshalAuthorizedKey(host.PublicKey()))},
+			open: func(c *Conn) (io.ReadWriteCloser, error) {
+				s, _, err := c.RunSSH("run-gejd5cbk74")
+				return s, err
+			},
+		},
+	} {
+		for _, reset := range []bool{false, true} {
+			name := tc.name + " closed"
+			if reset {
+				name = tc.name + " reset"
+			}
+			t.Run(name, func(t *testing.T) {
+				end := make(chan struct{})
+				dir := t.TempDir()
+				conn, err := Dial(Config{
+					Addr: serveStreamThenEnd(t, host, tc.ack, tc.status, reset, end),
+					Key:  filepath.Join(dir, "missing-key"), KnownHosts: filepath.Join(dir, "known_hosts"),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = conn.Close() }()
+				stream, err := tc.open(conn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = stream.Close() }()
+				close(end)
+				body, err := io.ReadAll(stream)
+				if string(body) != "bye\n" {
+					t.Errorf("output = %q, want the server's", body)
+				}
+				var want error
+				if reset && tc.status {
+					want = errNoExitStatus
+				}
+				if !errors.Is(err, want) {
+					t.Fatalf("stream ended with %v, want %v", err, want)
+				}
+			})
+		}
 	}
 }

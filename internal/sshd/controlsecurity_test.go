@@ -114,7 +114,7 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 
 	// The per-member bound covers separate authenticated connections too.
 	secondAlice := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
-	writeControlBytes(t, secondAlice, expandedInfoPrefix())
+	writeControlBytes(t, secondAlice, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(secondAlice)); err == nil {
 		t.Fatal("one member acquired a second expanded frame")
 	}
@@ -123,7 +123,7 @@ func TestControlExpandedFrameAdmission(t *testing.T) {
 	writeControlBytes(t, second, expandedInfoPrefix())
 	waitControlFrames(t, e.srv, e.member.ID, bob.ID)
 	third := openSubsystem(t, carolClient, protocol.SubsystemControl, nil)
-	writeControlBytes(t, third, expandedInfoPrefix())
+	writeControlBytes(t, third, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(third)); err == nil {
 		t.Fatal("a third member acquired an expanded frame")
 	}
@@ -313,7 +313,7 @@ func TestControlExpandedAdmissionSpansDispatch(t *testing.T) {
 		t.Fatal("complete request never dispatched")
 	}
 	refused := openSubsystem(t, e.dial(t), protocol.SubsystemControl, nil)
-	writeControlBytes(t, refused, expandedInfoPrefix())
+	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(refused)); err == nil {
 		t.Fatal("dispatch released expanded admission too early")
 	}
@@ -375,7 +375,7 @@ func TestControlExpandedAdmissionSpansBlockedResponse(t *testing.T) {
 	// deadline and admission still cover the blocked response.
 	time.Sleep(450 * time.Millisecond)
 	refused := openSubsystem(t, client, protocol.SubsystemControl, nil)
-	writeControlBytes(t, refused, expandedInfoPrefix())
+	writeControlBytes(t, refused, expandedInfoPrefix()+`"}}`+"\n")
 	if err := readLineWithin(t, bufio.NewReader(refused)); err == nil {
 		t.Fatal("blocked response released expanded admission")
 	}

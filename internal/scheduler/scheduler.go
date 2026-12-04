@@ -171,13 +171,15 @@ type Config struct {
 	// installed in the member home.
 	HarnessUpdateDisabled bool
 	// Test-only overrides: turnTail of defaultTurnTail,
-	// harnessUpdateContext of context.WithTimeout for a harness update, and
-	// hostMemory of the memory guard's /proc/meminfo read.
+	// harnessUpdateContext of context.WithTimeout for a harness update,
+	// hostMemory of the memory guard's /proc/meminfo read, and wakeWaited,
+	// called when Wake's wait for a wake under way ends.
 	sleepAnyAgent        bool
 	turnTail             time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
 	hostMemory           func() (total, available uint64, err error)
+	wakeWaited           func(domain.RunID)
 }
 
 const (
@@ -685,8 +687,9 @@ type supervised struct {
 	relaunching int
 	// waitYielded is set when the wait for the container's exit returned
 	// because a move held the claim: nothing waits on the container until
-	// the move finalizes it or restarts supervision.
-	waitYielded bool
+	// the move finalizes it or restarts supervision. exitYielded stays set
+	// for the container's life: nobody can answer the run any more.
+	waitYielded, exitYielded bool
 	// asleepSince is when the sleep that stopped the container set sleeping,
 	// from which a delivery waits for a wake; zero while awake. sleeping is
 	// set while the sleep is stopping the container, until sleepDone
@@ -694,6 +697,8 @@ type supervised struct {
 	// another one ignores the exit it sees. waking is closed when the wake
 	// in flight settles, wakeErr is the last wake's failure and
 	// wakeErrSince when the wakes that failed without a break began.
+	// wakeTries counts the wakes this server process began since the
+	// sleep or the last wake that succeeded.
 	asleepSince  time.Time
 	sleeping     bool
 	sleepDone    chan struct{}
@@ -701,6 +706,7 @@ type supervised struct {
 	waking       chan struct{}
 	wakeErr      error
 	wakeErrSince time.Time
+	wakeTries    int
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
@@ -1004,6 +1010,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
+	// Only now is every container that may mount a login known.
+	if err := s.ReconcileLogins(ctx, ""); err != nil {
+		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)
+	}
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)

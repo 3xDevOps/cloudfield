@@ -36,7 +36,7 @@
     <string name="update_title">Cloudfield %1$s is available.</string>
     <string name="update_running">You are running %1$s.</string>
     <string name="update_play_detail">Google Play installs it. Nothing downloads until you update there.</string>
-    <string name="update_release_detail">Download update fetches aether-android.apk in your browser. Open it, and Android asks you to confirm, checks it is signed like this app, and installs it over this app with your settings and sign-in.</string>
+    <string name="update_release_detail">Download update fetches %1$s in your browser. Open it, and Android asks you to confirm, checks it is signed like this app, and installs it over this app with your settings and sign-in.</string>
     <string name="update_open_play">Open Google Play</string>
     <string name="update_download">Download update</string>
     <string name="update_release_notes">Release notes</string>

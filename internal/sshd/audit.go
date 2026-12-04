@@ -39,6 +39,12 @@ const (
 	MethodConnectorCreate  = "connector.create"
 	MethodConnectorReused  = "connector.reused"
 	MethodConnectorRemoved = store.AuditConnectorRemoved
+	// MethodAgentLoginAdded is a sign-in adding the login it names, after
+	// the agent.login.add that started it returned.
+	MethodAgentLoginAdded = "agent.login.added"
+	// MethodAgentLoginReplaced is a sign-in signing the login it names in
+	// again, after the agent.login.add that started it returned.
+	MethodAgentLoginReplaced = "agent.login.replaced"
 )
 
 const (
@@ -73,6 +79,9 @@ var auditedMethods = map[string]bool{
 	protocol.MethodHostRemove:       true,
 	protocol.MethodHostWorkspaceSet: true,
 	protocol.MethodHostMemberSet:    true,
+
+	protocol.MethodAgentLoginRename: true,
+	protocol.MethodAgentLoginRemove: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -138,17 +147,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 			return
 		}
 	}
-	var via, connector, client string
-	switch id, ok := ctx.Value(connIdentityKey{}).(connIdentity); {
-	case ok && id.connector != "":
-		via, connector, client = ViaConnector, id.connector, id.connectorClient
-	case ok:
-		via = ViaCLI
-	case fromAssistant(ctx):
-		via = ViaAssistant
-	default:
-		via = ViaDashboard
-	}
+	via, connector, client := auditVia(ctx)
 	scopes, listed := connectorMethodScopes[method]
 	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
 	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
@@ -164,6 +163,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		ProposalID  string `json:"proposal_id"`
 		State       string `json:"state"`
 		HostID      string `json:"host_id"`
+		LoginID     string `json:"login_id"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -182,7 +182,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		} `json:"link"`
 	}
 	_ = json.Unmarshal(result, &res)
-	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID)
+	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
@@ -243,6 +243,20 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		e.Code = perr.Code
 	}
 	s.recordAudit(ctx, e)
+}
+
+// auditVia is how the call behind ctx arrived, and the connector and its
+// client when one made it.
+func auditVia(ctx context.Context) (via, connector, client string) {
+	switch id, ok := ctx.Value(connIdentityKey{}).(connIdentity); {
+	case ok && id.connector != "":
+		return ViaConnector, id.connector, id.connectorClient
+	case ok:
+		return ViaCLI, "", ""
+	case fromAssistant(ctx):
+		return ViaAssistant, "", ""
+	}
+	return ViaDashboard, "", ""
 }
 
 // RecordConnectorEvent records method, such as MethodConnectorCreate,

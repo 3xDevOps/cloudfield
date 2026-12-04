@@ -823,6 +823,7 @@ jobs:
         run: |
           make android VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX"
           test -s dist/aether-android.apk
+          test -s dist/cloudfield-android.apk
           test -s dist/aether-android.aab
       - name: Remove the signing keystore
         if: always()
@@ -832,6 +833,7 @@ jobs:
           name: binaries-android
           path: |
             dist/aether-android.apk
+            dist/cloudfield-android.apk
             dist/aether-android.aab
           if-no-files-found: error
           overwrite: true
@@ -1126,7 +1128,7 @@ jobs:
         with:
           name: release-values
           path: ${{ runner.temp }}/values
-      - name: Require all fifteen release assets, built from the commit
+      - name: Require all sixteen release assets, built from the commit
         working-directory: ${{ runner.temp }}/dist
         run: |
           go_binaries=(
@@ -1139,7 +1141,7 @@ jobs:
           assets=(
             "${go_binaries[@]}"
             aether-desktop-windows-amd64.zip aether-desktop-windows-arm64.zip
-            aether-android.apk aether-android.aab
+            aether-android.apk cloudfield-android.apk aether-android.aab
             aether-vmlinux-x86_64
           )
           # Reject unsigned Android names, unexpected files/directories and

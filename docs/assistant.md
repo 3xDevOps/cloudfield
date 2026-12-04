@@ -663,6 +663,8 @@ and connected apps such as ChatGPT cannot reach them.
   those switched off included, and the notes you typed to one file;
   `cloudfield import FILE` adds a file's preferences as yours, on or off as
   they were, after showing each one ([Privacy](privacy.md#portable-export)).
+  **Settings → Memory** has both as **Export…** and **Import…**; an
+  imported preference reads **Imported**.
 
 The assistant never saves anything you did not ask it to, never imports your
 agent's own memory files or past conversations, and never stores pull
