@@ -23,7 +23,7 @@ func newRegional(t *testing.T, edge *fakeEdge, down func() bool) (*regional.Rela
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	origin := "http://" + srv.Listener.Addr().String()
-	r := regional.New(regional.Config{Origin: origin, EdgeKey: edge.pub})
+	r := regional.New(regional.Config{Origin: origin, EdgeKeys: []ed25519.PublicKey{edge.pub}})
 	relayed := r.Handler()
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if down != nil && down() {

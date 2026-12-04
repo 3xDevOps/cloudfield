@@ -439,7 +439,7 @@ func TestIntegrationGitHubConnect(t *testing.T) {
 		t.Errorf("git's verdict on the run's own commit = %q, want G", got)
 	}
 	runGit(t, seedDir, gitEnv, append(verify, "FETCH_HEAD")...)
-	const wantTip = "Cloudfield <aether@localhost> committed for Octo Cat <octo@example.com>"
+	const wantTip = "Cloudfield <cloudfield@localhost> committed for Octo Cat <octo@example.com>"
 	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%cn <%ce> committed for %an <%ae>", "FETCH_HEAD")); got != wantTip {
 		t.Errorf("run branch tip = %q, want %q", got, wantTip)
 	}

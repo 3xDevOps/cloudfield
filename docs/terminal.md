@@ -288,14 +288,17 @@ ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and 
 `~/.ssh/aether_config` holds one block that the command rewrites each time. It
 names the `aether` binary by path, so run it again after moving the binary. The
 only change to `~/.ssh/config` is an `Include` line at the top. The host name
-is the session id plus `.aether`, for example `run-gejd5cbk74.aether`. It reaches
-the server your CLI is linked to. Without the config, `cloudfield ssh [ssh options]
-<session-id> [command]` takes the same options.
+is the session id plus `.aether`, for example `run-gejd5cbk74.aether`, on the
+server your CLI is linked to; `run-gejd5cbk74.cloudfield` reaches the same
+session. Every CLI start adds `*.cloudfield` to a block an older `ssh-config`
+wrote with `*.aether` alone; a file whose first comment line you removed is left
+alone. Without the config, `cloudfield ssh [ssh options] <session-id> [command]`
+takes the same options.
 
 > [!WARNING]
 > Use OpenSSH 9.6 or later, or a build patched for CVE-2023-51385 (`ssh -V`
-> prints the version). Older builds run a crafted `*.aether` host name from a
-> link or submodule URL as a command on your computer. See
+> prints the version). Older builds run a crafted `*.aether` or `*.cloudfield`
+> host name from a link or submodule URL as a command on your computer. See
 > [security.md](security.md#ssh-into-a-session).
 
 | You run | In the session's sandbox |

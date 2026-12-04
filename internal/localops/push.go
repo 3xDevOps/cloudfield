@@ -27,6 +27,17 @@ func (e pushRefusal) Error() string { return e.msg }
 
 func (e pushRefusal) Is(target error) bool { return target == ErrPushPrecondition }
 
+// ErrNoAetherRemote marks the precondition refusal of a repository with
+// no `aether` remote, so a caller that knows the link can name the
+// command that adds it.
+var ErrNoAetherRemote = errors.New("the repository has no aether remote")
+
+type noRemoteRefusal struct{ pushRefusal }
+
+func (e noRemoteRefusal) Is(target error) bool {
+	return target == ErrNoAetherRemote || e.pushRefusal.Is(target)
+}
+
 // ErrPushRejected marks a push git ran and the workspace refused as a
 // non-fast-forward. The compare that ran first found the push safe, so
 // this is the workspace branch moving in between: the caller compares
@@ -195,7 +206,7 @@ func pushPreflight(repo, branch string) error {
 		return fmt.Errorf("localops: read git remotes: %w", err)
 	}
 	if !slices.Contains(names, "aether") {
-		return pushRefusal{repo + " has no aether remote yet; add it first with the Add remote button or `cloudfield link --repo`"}
+		return noRemoteRefusal{pushRefusal{repo + " has no aether remote yet; add it first with the Add remote button or `cloudfield link <server-address-or-id> --repo <path> --workspace <name-or-id>`"}}
 	}
 	return nil
 }

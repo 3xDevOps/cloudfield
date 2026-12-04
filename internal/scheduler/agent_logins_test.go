@@ -79,7 +79,7 @@ func newSignInEnv(t *testing.T) *signInEnv {
 func (e *signInEnv) signIn(t *testing.T, name string, save func(spec runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
 	t.Helper()
 	ctx := t.Context()
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", name)
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", name, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestSignInRefusals(t *testing.T) {
 // A sign-in another member reserved cannot be started or read by this one.
 func TestSignInIsTheMembersOwn(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work")
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 	if _, err := e.sched.LoginSignInResult(t.Context(), "mem-other", "claude", id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another member reading the result: %v; want not found", err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work"); !errors.Is(err, ErrNoAddedLogins) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work", nil); !errors.Is(err, ErrNoAddedLogins) {
 		t.Fatalf("an added Codex login: %v; want ErrNoAddedLogins", err)
 	}
 }
@@ -403,11 +403,11 @@ func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 // once: a new sign-in under it starts.
 func TestASignInThatEndedFreesItsName(t *testing.T) {
 	e := newSignInEnv(t)
-	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other")
+	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work"); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
 		t.Fatalf("a second sign-in while one is pending: %v; want a conflict naming the pending one and its id", err)
 	}
 	if err := e.sched.EndLoginSignIns(t.Context(), e.member.ID); err != nil {
@@ -416,7 +416,7 @@ func TestASignInThatEndedFreesItsName(t *testing.T) {
 	if _, _, err := e.signIn(t, "work", func(runtime.Spec) {}); err == nil || !strings.Contains(err.Error(), "before Claude Code saved a login") {
 		t.Fatalf("an empty sign-in: %v", err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work"); err != nil {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", nil); err != nil {
 		t.Fatalf("a sign-in under the name of one that ended: %v", err)
 	}
 }
@@ -481,7 +481,7 @@ func TestASignInOfARemovedMemberAddsNothing(t *testing.T) {
 // A sign-in whose login id already has a directory removes nothing of it.
 func TestASignInNeverRemovesADirectoryItDidNotCreate(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work")
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +529,7 @@ func TestASignInOfAMemberRemovedBeforeItStartsMakesNothing(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work")
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestASignInOfAMemberRemovedWhileItStartsRunsNothing(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work")
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestReconcileAfterASignInCouldNotEndKeepsOnlyItsDirectory(t *testing.T) {
 	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work")
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
