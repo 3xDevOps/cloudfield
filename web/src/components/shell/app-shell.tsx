@@ -1,3 +1,4 @@
+import { SignInDialog } from '@/components/agents/sign-in-dialog'
 import { AssistantPanel } from '@/components/assistant/panel'
 import { useSharedPrompt } from '@/components/launch/shared-prompt'
 import { CommandPalette } from '@/components/palette'
@@ -59,6 +60,7 @@ export function AppShell() {
       {mobile && <PhoneTabBar />}
       <CommandPalette />
       <PaletteDialogs />
+      <SignInDialog />
       <ShortcutsDialog />
       <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <UpdateCenter />

@@ -28,7 +28,13 @@ case "\$*" in
 		shift
 	done
 	;;
-"api --paginate orgs/3xDevOps/packages/container/"*) cat "\$STATE/versions" ;;
+"api --paginate orgs/3xDevOps/packages/container/"*)
+	case "\$*" in
+	*"/\$(cat "\$STATE/missing" 2>/dev/null || echo -)/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+	*"/\$(cat "\$STATE/broken" 2>/dev/null || echo -)/"*) echo "gh: Bad credentials (HTTP 401)" >&2; exit 1 ;;
+	esac
+	cat "\$STATE/versions"
+	;;
 "api -X DELETE orgs/3xDevOps/packages/container/"*) ;;
 "release delete "*) ;;
 *) echo "gh stub: unexpected \$*" >&2; exit 2 ;;
@@ -92,7 +98,7 @@ grep -q 'would delete aether-edge version 10 ' "$tmp/out" || fail "dry run image
 # its git tag.
 reset
 prune || fail "prune: $(cat "$tmp/err")"
-for package in aether-browser aether-edge aether-standard; do
+for package in aether-browser aether-edge aether-standard cloudfield-browser cloudfield-standard; do
 	for id in 10 11; do
 		grep -qx "gh api -X DELETE orgs/3xDevOps/packages/container/$package/versions/$id" "$STATE/log" || fail "$package version $id was not deleted"
 	done
@@ -124,6 +130,24 @@ reset
 prune || fail "nothing: $(cat "$tmp/err")"
 grep -qx 'nothing to prune' "$tmp/out" || fail "nothing output: $(cat "$tmp/out")"
 if grep -q 'packages' "$STATE/log"; then fail "packages were listed with nothing to prune"; fi
+
+# A package nothing was pushed to yet is skipped; any other listing failure
+# stops the run before anything is deleted.
+reset
+echo cloudfield-browser >"$STATE/missing"
+prune || fail "a package that does not exist yet stopped the prune: $(cat "$tmp/err")"
+grep -q 'cloudfield-browser does not exist yet' "$tmp/err" || fail "missing package not reported: $(cat "$tmp/err")"
+grep -qx 'gh api -X DELETE orgs/3xDevOps/packages/container/cloudfield-standard/versions/10' "$STATE/log" || fail "the other packages were not pruned"
+reset
+echo cloudfield-standard >"$STATE/broken"
+if prune; then fail "a failed package listing was ignored"; fi
+grep -q 'cannot list cloudfield-standard: gh: Bad credentials (HTTP 401)' "$tmp/err" || fail "listing error hidden: $(cat "$tmp/err")"
+if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after a failed listing"; fi
+reset
+echo aether-edge >"$STATE/missing"
+if prune; then fail "a 404 for aether-edge was ignored"; fi
+grep -q 'cannot list aether-edge: gh: Not Found (HTTP 404)' "$tmp/err" || fail "aether-edge 404 hidden: $(cat "$tmp/err")"
+if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after aether-edge answered 404"; fi
 
 # A refusal of the tool (stable.json missing) deletes nothing.
 reset

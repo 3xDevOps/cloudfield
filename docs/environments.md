@@ -489,9 +489,10 @@ What changes:
   applies inside the guest. Processes start at an open-file limit of 1024
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
-- A session's VM starts, and wakes, ahead of the other VMs for the server's
-  CPUs: its unit starts with `CPUWeight=1000`, where every other VM unit
-  has the default 100. While other sessions want more CPU than the server
+- A session's VM starts, and wakes from disk, ahead of the other VMs for
+  the server's CPUs: its unit starts with `CPUWeight=1000`, where every
+  other VM unit has the default 100. A VM paused in memory wakes at 100:
+  its unit never stopped. While other sessions want more CPU than the server
   has, a starting VM gets ten times the share of a running one, up to its
   own CPU limit, which is all that the start of a session asks for. The
   server puts the unit back
@@ -702,7 +703,8 @@ What changes:
   until it next starts from its disk; every such cold start also takes the
   current browser image, so a VM running across an upgrade keeps its older
   browser until then.
-- An idle session's VM is saved to disk with every process
+- An idle session's VM is paused in memory, then saved to disk, with every
+  process
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)), and closing a
   session stops its VM, which keeps its disks except the cache disk
   ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session)). Closing a
@@ -878,6 +880,16 @@ the same names, and the setup script gets them too. HTTPS passes through
 `CONNECT` untouched; plain HTTP, such as apt, is forwarded. A tool that ignores
 the proxy variables cannot connect, and the session's browser companion, which
 shares its network without a proxy, reaches only the session's own servers.
+
+Every server on one Docker daemon shares `aether-egress`, so only one proxy can
+hold its gateway's port 3128. A server binds it when it launches a session
+with egress control, and at startup only when a container on `aether-egress`
+is one of its own sessions; a server with none, such as a test server, leaves
+the port to the server whose sessions need it. Two servers that both have
+sessions with egress control cannot share one daemon: the second one's
+launch fails with `prepare the egress proxy: egress: listen on <gateway>:3128:
+bind: address already in use`, and while one server holds the port, the
+other's sessions get `502` `cloudfield: look up session <session-id>: ...`.
 
 The proxy resolves each name itself and never connects to a loopback, private,
 link-local, tailnet (`100.64.0.0/10`) or cloud metadata address, or to the

@@ -30,6 +30,11 @@ func (s *service) boot(req *guestpb.BootRequest) (*guestpb.BootReply, error) {
 	if err := checkSpec(main); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "main process: %v", err)
 	}
+	// Before anything of the session runs: what the host ran as root since
+	// the volumes were mounted could have covered one.
+	if err := checkHomeBinds(homeRoot, "/proc/self/mountinfo", s.mounts); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if s.cgroup != nil {
 		if err := s.cgroup.setLimit(req.GetPidsLimit()); err != nil {
 			return nil, status.Error(codes.Internal, err.Error())

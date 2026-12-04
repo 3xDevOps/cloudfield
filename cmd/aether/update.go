@@ -452,16 +452,17 @@ func updateCommand() string {
 		self, err = filepath.EvalSymlinks(self)
 	}
 	if err != nil {
-		return "cloudfield update"
+		return "aether update"
 	}
-	return updateCommandIn(filepath.Dir(self))
+	return updateCommandFor(self)
 }
 
-func updateCommandIn(dir string) string {
-	if errors.Is(selfupdate.CheckWritable(dir), os.ErrPermission) {
-		return "sudo aether update"
+func updateCommandFor(self string) string {
+	command := selfupdate.CommandName(self) + " update"
+	if errors.Is(selfupdate.CheckWritable(filepath.Dir(self)), os.ErrPermission) {
+		return "sudo " + command
 	}
-	return "cloudfield update"
+	return command
 }
 
 func printCheck(got selfupdate.Check) {

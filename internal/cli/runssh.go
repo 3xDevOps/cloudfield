@@ -114,7 +114,7 @@ type SSHOption struct{ Key, Value string }
 // its run: this binary carries the connection, and the host key is checked
 // against the file TrustRunHostKey maintains.
 func RunSSHOptions() ([]SSHOption, error) {
-	exe, err := selfPath()
+	exe, err := SelfPath()
 	if err != nil {
 		return nil, err
 	}
