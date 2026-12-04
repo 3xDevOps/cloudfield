@@ -5,10 +5,10 @@
 package hosttunnel
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"sync"
 )
 
 // Target is a stream's payload: the run whose VM the stream belongs to,
@@ -35,21 +35,31 @@ func parseTarget(extra []byte) (Target, error) {
 	return t, nil
 }
 
-// pipe copies between a and b until either side ends, then closes both:
-// none of the services on a tunnel half-closes.
-func pipe(a, b io.ReadWriteCloser) {
-	var once sync.Once
+// pipe copies between a and b, passing each side's end of input on as
+// the local relays do, so a client that half-closes still gets its reply.
+// It closes both once both directions end, or at once when ctx, the
+// link's, ends: a cut link must not leave a stream on a stalled socket.
+func pipe(ctx context.Context, a, b io.ReadWriteCloser) {
 	closeBoth := func() {
 		_ = a.Close()
 		_ = b.Close()
 	}
-	done := make(chan struct{}, 2)
+	defer context.AfterFunc(ctx, closeBoth)()
+	done := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(a, b)
-		once.Do(closeBoth)
-		done <- struct{}{}
+		halfCopy(a, b)
+		close(done)
 	}()
-	_, _ = io.Copy(b, a)
-	once.Do(closeBoth)
+	halfCopy(b, a)
 	<-done
+	closeBoth()
+}
+
+func halfCopy(dst io.WriteCloser, src io.Reader) {
+	_, _ = io.Copy(dst, src)
+	if hc, ok := dst.(interface{ CloseWrite() error }); ok {
+		_ = hc.CloseWrite()
+	} else {
+		_ = dst.Close()
+	}
 }

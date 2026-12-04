@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -30,9 +31,11 @@ type Host struct {
 	vms VMs
 
 	mu sync.Mutex
-	// open opens a stream on the current link; nil while there is none.
-	open func(extra []byte) (ssh.Channel, error)
-	link uint64
+	// open opens a stream on the current link, which ends with linkCtx;
+	// nil while there is none.
+	open    func(extra []byte) (ssh.Channel, error)
+	linkCtx context.Context
+	link    uint64
 }
 
 func NewHost(vms VMs) *Host { return &Host{vms: vms} }
@@ -67,7 +70,7 @@ func (h *Host) Guest(ctx context.Context, nc ssh.NewChannel) {
 		return
 	}
 	go ssh.DiscardRequests(reqs)
-	pipe(ch, conn)
+	pipe(ctx, ch, conn)
 }
 
 // Linked takes the way to open streams on a new link until ctx ends.
@@ -76,11 +79,12 @@ func (h *Host) Linked(ctx context.Context, open func(extra []byte) (ssh.Channel,
 	h.link++
 	link := h.link
 	h.open = open
+	h.linkCtx = ctx
 	h.mu.Unlock()
 	context.AfterFunc(ctx, func() {
 		h.mu.Lock()
 		if h.link == link {
-			h.open = nil
+			h.open, h.linkCtx = nil, nil
 		}
 		h.mu.Unlock()
 	})
@@ -102,22 +106,34 @@ func (h *Host) Listen(run string, generation int64, sockets map[uint32]string) (
 		}
 		lns = append(lns, ln)
 		t := Target{RunID: run, Generation: generation, Port: port}
-		go func() {
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				go h.carry(conn, t)
-			}
-		}()
+		go h.accept(ln, t)
 	}
 	return lns, nil
 }
 
+// accept takes ln's connections until ln is closed. A failed Accept, such
+// as running out of file descriptors, is tried again after a pause, as
+// net/http does, so a burst does not stop the port for good.
+func (h *Host) accept(ln net.Listener, t Target) {
+	pause := 5 * time.Millisecond
+	for {
+		conn, err := ln.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			time.Sleep(pause)
+			pause = min(2*pause, time.Second)
+			continue
+		}
+		pause = 5 * time.Millisecond
+		go h.carry(conn, t)
+	}
+}
+
 func (h *Host) carry(conn net.Conn, t Target) {
 	h.mu.Lock()
-	open := h.open
+	open, ctx := h.open, h.linkCtx
 	h.mu.Unlock()
 	if open == nil {
 		_ = conn.Close()
@@ -128,7 +144,7 @@ func (h *Host) carry(conn net.Conn, t Target) {
 		_ = conn.Close()
 		return
 	}
-	pipe(ch, conn)
+	pipe(ctx, ch, conn)
 }
 
 type listeners []net.Listener

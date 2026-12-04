@@ -187,8 +187,14 @@ func newLink(t *testing.T) *link {
 				l.sconn, l.conns = sconn, l.conns+1
 				l.mu.Unlock()
 				go ssh.DiscardRequests(reqs)
+				// As sshd's, the context ends with the connection.
+				ctx, cancel := context.WithCancel(context.Background())
+				go func() {
+					_ = sconn.Wait()
+					cancel()
+				}()
 				for nc := range chans {
-					go l.primary.Stream(context.Background(), host, nc)
+					go l.primary.Stream(ctx, host, nc)
 				}
 			}()
 		}
@@ -347,6 +353,33 @@ func TestHostStream(t *testing.T) {
 	if got, serr := say(dial(home.Port), "ls"); serr != nil || got != "home:ls" {
 		t.Fatalf("stream to the home answered %q, %v", got, serr)
 	}
+	answer := filepath.Join(l.dir, "answer.sock")
+	serve(t, answer, func(c net.Conn) {
+		defer c.Close() //nolint:errcheck // test
+		got, _ := io.ReadAll(c)
+		_, _ = fmt.Fprintf(c, "got:%s", got)
+	})
+	l.primary.Route("run-a", host, 1, map[uint32]string{1025: answer})
+	half := dial(1025).(*net.UnixConn)
+	if _, err = io.WriteString(half, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if err = half.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	reply := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(half)
+		reply <- string(b)
+	}()
+	select {
+	case got := <-reply:
+		if got != "got:request" {
+			t.Fatalf("a client that half-closed got %q", got)
+		}
+	case <-time.After(closedBound):
+		t.Fatal("a client that half-closed got no reply")
+	}
 	l.primary.Route("run-b", "host-b", 1, map[uint32]string{1025: sock})
 	other, err := l.host.Listen("run-b", 1, map[uint32]string{1025: filepath.Join(l.dir, "other.sock")})
 	if err != nil {
@@ -404,16 +437,19 @@ func TestStreamCaps(t *testing.T) {
 	}
 
 	var held []net.Conn
-	for _, port := range []uint32{1025, 1025, 1026} {
+	hold := func(port uint32) {
 		c, herr := hostStream(port)
 		if herr != nil {
 			t.Fatal(herr)
 		}
 		held = append(held, c)
 	}
+	hold(1025)
+	hold(1025)
 	if _, err = hostStream(1025); err == nil {
 		t.Fatal("a third stream on one port was carried")
 	}
+	hold(1026)
 	if _, err = hostStream(1026); err == nil {
 		t.Fatal("a fourth stream from the host was carried")
 	}
@@ -512,4 +548,71 @@ func TestStreamsCloseWithTheirRunAndLink(t *testing.T) {
 	l.primary.EndHost(host)
 	closedWithin(t, "guest stream after its host ended", g, time.Second)
 	closedWithin(t, "host stream after its host ended", h, time.Second)
+}
+
+// A cut link closes a stream whose socket stopped reading on either end,
+// and gives back its place under the host's cap.
+func TestStalledStreamsCloseWhenTheLinkIsCut(t *testing.T) {
+	t.Parallel()
+	l := newLink(t)
+	stalled := make(chan net.Conn, 2)
+	sink, flood := filepath.Join(l.dir, "sink.sock"), filepath.Join(l.dir, "flood.sock")
+	serve(t, sink, func(c net.Conn) { stalled <- c })
+	serve(t, flood, func(c net.Conn) {
+		stalled <- c
+		_, _ = c.Write(make([]byte, 8<<20))
+	})
+	t.Cleanup(func() {
+		for {
+			select {
+			case c := <-stalled:
+				_ = c.Close()
+			default:
+				return
+			}
+		}
+	})
+	l.primary.Route("run-a", host, 1, map[uint32]string{1025: sink, 1026: flood})
+	vmSide := func(port uint32) string { return filepath.Join(l.dir, "vsock.sock_"+strconv.Itoa(int(port))) }
+	lns, err := l.host.Listen("run-a", 1, map[uint32]string{1025: vmSide(1025), 1026: vmSide(1026)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lns.Close() })
+	writer, err := net.Dial("unix", vmSide(1025))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	go func() { _, _ = writer.Write(make([]byte, 8<<20)) }()
+	idle, err := net.Dial("unix", vmSide(1026))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = idle.Close() })
+	// Long enough for the sockets that stopped reading to fill.
+	time.Sleep(500 * time.Millisecond)
+
+	l.proxy.Cut()
+	for deadline := time.Now().Add(closedBound); ; time.Sleep(10 * time.Millisecond) {
+		l.primary.mu.Lock()
+		n := l.primary.open[host]
+		l.primary.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d streams of the cut link still count against the host's cap", n)
+		}
+	}
+	for deadline := time.Now().Add(closedBound); ; {
+		_ = idle.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+		_, werr := idle.Write(make([]byte, 64<<10))
+		if werr != nil && !errors.Is(werr, os.ErrDeadlineExceeded) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the host still holds a VM's connection that stopped reading after its link was cut")
+		}
+	}
 }

@@ -248,6 +248,11 @@ func (p *Primary) Stream(ctx context.Context, host domain.HostID, nc ssh.NewChan
 	defer p.release(s)
 	conn, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "unix", path)
 	if err != nil {
+		// The host is told why without the socket's path on this machine.
+		var op *net.OpError
+		if errors.As(err, &op) {
+			err = op.Err
+		}
 		_ = nc.Reject(ssh.ConnectionFailed, fmt.Sprintf("dial the socket of port %d: %v", t.Port, err))
 		return
 	}
@@ -258,7 +263,7 @@ func (p *Primary) Stream(ctx context.Context, host domain.HostID, nc ssh.NewChan
 	}
 	go ssh.DiscardRequests(reqs)
 	if s.hold(ch) && s.hold(conn) {
-		pipe(ch, conn)
+		pipe(ctx, ch, conn)
 		return
 	}
 	_ = ch.Close()
