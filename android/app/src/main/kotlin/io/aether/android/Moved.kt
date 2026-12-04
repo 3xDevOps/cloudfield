@@ -47,6 +47,12 @@ fun shownMove(move: Move, dismissed: Move?, hasDownload: Boolean): Move =
     }
 
 /**
+ * The banner sits at the bottom, where the page scrolls the field being typed
+ * in, so it steps aside while the keyboard is open.
+ */
+fun bannerVisible(shown: Move, keyboardOpen: Boolean): Boolean = shown != Move.NONE && !keyboardOpen
+
+/**
  * The new app's APK on the release this build came from, which carries
  * cloudfield-android.apk beside aether-android.apk. The build drops the tag's
  * leading v from [versionName] (Makefile ANDROID_VERSION_NAME). Null for a
@@ -68,6 +74,7 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
     private var versionName = ""
     private var shown = Move.NONE
     private var dismissed: Move? = null
+    private var keyboardOpen = false
     private var destroyed = false
 
     private val detail = banner.findViewById<TextView>(R.id.moved_detail)
@@ -78,7 +85,8 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
     init {
         banner.findViewById<View>(R.id.moved_dismiss).setOnClickListener {
             dismissed = shown
-            banner.visibility = View.GONE
+            shown = Move.NONE
+            sync()
         }
         download.setOnClickListener {
             openUpdate(activity, listOfNotNull(newAppTarget(versionName)), error)
@@ -119,6 +127,11 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
         }
     }
 
+    fun keyboard(open: Boolean) {
+        keyboardOpen = open
+        sync()
+    }
+
     fun destroy() {
         destroyed = true
         executor.shutdownNow()
@@ -129,7 +142,7 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
         val move = moveFor(activity.packageName, newInstalled)
         shown = shownMove(move, dismissed, newAppTarget(versionName) != null)
         if (shown == Move.NONE) {
-            banner.visibility = View.GONE
+            sync()
             return
         }
         val installing = shown == Move.DOWNLOAD
@@ -137,6 +150,10 @@ class MovedNotice(private val activity: Activity, private val banner: View) {
         download.visibility = if (installing) View.VISIBLE else View.GONE
         remove.visibility = if (installing) View.GONE else View.VISIBLE
         error.visibility = View.GONE
-        banner.visibility = View.VISIBLE
+        sync()
+    }
+
+    private fun sync() {
+        banner.visibility = if (bannerVisible(shown, keyboardOpen)) View.VISIBLE else View.GONE
     }
 }

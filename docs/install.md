@@ -657,7 +657,8 @@ only from home.
 The app is moving from package `io.aether.android` to `ai.cloudfield.android`.
 Android treats them as two apps, so the old one cannot update into the new one.
 The old app, built from the same source, shows a **Cloudfield moved to a new
-app** banner at the bottom with **Download the new app**, which opens
+app** banner at the bottom, hidden while the keyboard is open, with
+**Download the new app**, which opens
 `cloudfield-android.apk` from the release the old app is running. Install it
 and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
 which may need approval; in **Tailscale** mode type the server's MagicDNS name

@@ -395,6 +395,7 @@ class MainActivity : ComponentActivity() {
                 movedParams.marginEnd = noticeMargin + if (rtl) bars.left else bars.right
             }
             movedNotice.requestLayout()
+            moved?.keyboard(ime > 0)
             val panel = gatewayError
             panel.setPadding(
                 margin,

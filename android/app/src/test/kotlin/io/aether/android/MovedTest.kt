@@ -1,8 +1,10 @@
 package io.aether.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MovedTest {
@@ -31,6 +33,15 @@ class MovedTest {
     fun aBuildWithNoFileOffersNoDownload() {
         assertEquals(Move.NONE, shownMove(Move.DOWNLOAD, dismissed = null, hasDownload = false))
         assertEquals(Move.REMOVE, shownMove(Move.REMOVE, dismissed = null, hasDownload = false))
+    }
+
+    @Test
+    fun theBannerStepsAsideWhileTheKeyboardIsOpen() {
+        for (move in listOf(Move.DOWNLOAD, Move.REMOVE)) {
+            assertFalse(bannerVisible(move, keyboardOpen = true))
+            assertTrue(bannerVisible(move, keyboardOpen = false))
+        }
+        assertFalse(bannerVisible(Move.NONE, keyboardOpen = false))
     }
 
     @Test
