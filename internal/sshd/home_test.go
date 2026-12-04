@@ -202,6 +202,49 @@ func TestHomeRPCListsButNeverReadsCredentials(t *testing.T) {
 	}
 }
 
+func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
+	t.Parallel()
+	e := newHomeEnv(t)
+	c := e.client
+	pinned := []string{".claude/.credentials.json", ".claude/.claude.json", ".claude/.config.json", ".gemini/oauth_creds.json"}
+	before := map[string]os.FileInfo{}
+	for _, rel := range pinned {
+		e.seed(t, rel, `{"made":"up"}`)
+		info, err := os.Stat(filepath.Join(e.home, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[rel] = info
+	}
+
+	for _, rel := range pinned {
+		wantHomeError(t, c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: rel, Content: []byte("{}"), Overwrite: true}, nil),
+			protocol.CodeDenied, rel+" is a login file sessions mount; replace it in the Environment terminal")
+		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: rel}, nil),
+			protocol.CodeDenied, rel+" is a login file sessions mount; delete it in the Environment terminal")
+	}
+	wantHomeError(t, c.Call(protocol.MethodHomeWrite, protocol.HomeWriteParams{Path: ".claude/.config.json", Content: "{}"}, nil),
+		protocol.CodeDenied, ".claude/.config.json is a login file sessions mount; edit it in the Environment terminal")
+	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".claude/.config.json", To: "config.json"}, nil),
+		protocol.CodeDenied, ".claude/.config.json is a login file sessions mount; rename or move it in the Environment terminal")
+	for _, dir := range []string{".claude", ".gemini"} {
+		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
+			protocol.CodeDenied, dir+" holds credential files; rename or move it in the Environment terminal")
+		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: dir}, nil),
+			protocol.CodeDenied, dir+" holds login files sessions mount; delete it in the Environment terminal")
+	}
+
+	for _, rel := range pinned {
+		after, err := os.Stat(filepath.Join(e.home, filepath.FromSlash(rel)))
+		if err != nil || !os.SameFile(before[rel], after) {
+			t.Errorf("%s was replaced or removed: %v", rel, err)
+		}
+	}
+	if err := c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: ".claude/settings.json", Content: []byte("{}"), Overwrite: true}, nil); err != nil {
+		t.Fatalf("home.upload beside a login file: %v", err)
+	}
+}
+
 func TestHomeRPCNeverFollowsLinks(t *testing.T) {
 	t.Parallel()
 	e := newHomeEnv(t)

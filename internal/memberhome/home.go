@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -69,6 +70,29 @@ func homeLocked(rel string) bool {
 	return profilesvc.DeniedBasename(rel, shippedDenyNames())
 }
 
+// pinnedLoginPaths are the home paths a session mounts a login over or pins
+// in place (the scheduler's pinnedLogins). Replacing or removing one on the
+// server, outside every session's mount namespace, detaches the mounts over
+// it, and a session then runs on whatever file the home holds there.
+var pinnedLoginPaths = sync.OnceValue(func() []string {
+	var paths []string
+	for _, p := range harness.Profiles() {
+		paths = append(paths, p.PinnedLogins...)
+		if ac := p.AccountConfig; ac != nil {
+			paths = append(paths, path.Join(ac.Dir, path.Base(ac.File)), ac.Legacy)
+		}
+	}
+	return paths
+})
+
+func homePinned(rel string) bool {
+	return slices.Contains(pinnedLoginPaths(), rel)
+}
+
+func refusePinned(rel, verb string) error {
+	return refuse(ErrConfigDenied, "%s is a login file sessions mount; %s it in the Environment terminal", rel, verb)
+}
+
 // homeHoldsCredentials reports whether renaming the directory rel would move
 // a homeCredentialPaths entry to a path where it is no longer locked.
 func homeHoldsCredentials(rel string) bool {
@@ -78,6 +102,12 @@ func homeHoldsCredentials(rel string) bool {
 		}
 	}
 	return false
+}
+
+// homeHoldsPinned reports whether the directory rel holds a pinned login
+// file, which renaming or removing it would take along.
+func homeHoldsPinned(rel string) bool {
+	return slices.ContainsFunc(pinnedLoginPaths(), func(p string) bool { return strings.HasPrefix(p, rel+"/") })
 }
 
 // inHome runs op on one path of the member's home under that member's home
@@ -200,6 +230,8 @@ func (m *Manager) HomeWrite(member domain.MemberID, raw string, content []byte, 
 			return ErrConfigBinary
 		case homeLocked(rel):
 			return refuseLocked(rel, "edit")
+		case homePinned(rel):
+			return refusePinned(rel, "edit")
 		}
 		out, err = writeConfigFile(home, home, rel, content, expected)
 		if expected == "" && errors.Is(err, ErrConfigConflict) {
@@ -239,7 +271,10 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 		if homeLocked(from) {
 			return refuseLocked(from, "rename or move")
 		}
-		if homeHoldsCredentials(from) {
+		if homePinned(from) {
+			return refusePinned(from, "rename or move")
+		}
+		if homeHoldsCredentials(from) || homeHoldsPinned(from) {
 			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
 		}
 		if strings.HasPrefix(to, from+"/") {
@@ -266,8 +301,13 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 // HomeRemove deletes a file or symlink, or a directory with everything in it.
 func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 	return m.inHome(member, raw, true, func(home *os.Root, rel string) error {
-		if rel == "." {
+		switch {
+		case rel == ".":
 			return refuse(ErrConfigDenied, "the home itself cannot be deleted")
+		case homePinned(rel):
+			return refusePinned(rel, "delete")
+		case homeHoldsPinned(rel):
+			return refuse(ErrConfigDenied, "%s holds login files sessions mount; delete it in the Environment terminal", rel)
 		}
 		parent, err := openHomeParent(home, rel)
 		if err != nil {
@@ -301,6 +341,8 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 			return ErrConfigDenied
 		case !overwrite:
 			return refuse(ErrConfigConflict, "%s already exists", rel)
+		case homePinned(rel):
+			return refusePinned(rel, "replace")
 		default:
 			mode = info.Mode().Perm()
 		}
