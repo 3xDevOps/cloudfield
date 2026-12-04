@@ -106,6 +106,10 @@ type Run struct {
 	ContainerRetainedUntil *string `json:"container_retained_until,omitempty"`
 	CleanupPending         bool    `json:"cleanup_pending,omitempty"`
 	CleanupError           string  `json:"cleanup_error,omitempty"`
+	// PublishNote says, a line each, which branches of the ended session
+	// Cloudfield has not published and why; the server writes it, apart
+	// from Reason.
+	PublishNote string `json:"publish_note,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
 	ControllerMemberID string `json:"controller_member_id"`
