@@ -56,6 +56,18 @@ on:
         description: Whether `run` builds images with docker buildx and the Actions cache (type=gha), which it can read and, on main, write
         type: boolean
         default: false
+      gh-token:
+        description: Whether `run` gets the job's read-only token as GH_TOKEN, for gh commands that read public data without the anonymous rate limit
+        type: boolean
+        default: false
+      artifact-name:
+        description: The name of an artifact to upload after `run`, whether it passed or failed; empty uploads nothing
+        type: string
+        default: ''
+      artifact-path:
+        description: The paths the artifact holds, one a line, from the repository root
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -119,4 +131,13 @@ jobs:
         with:
           mode: finish
       - name: Run
+        env:
+          GH_TOKEN: ${{ inputs.gh-token && github.token || '' }}
         run: ${{ inputs.run }}
+      # Not on a cancelled job, which may have written half a report.
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.artifact-name != '' && (success() || failure()) }}
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          retention-days: 7
