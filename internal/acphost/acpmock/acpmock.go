@@ -99,7 +99,8 @@ const (
 	// PromptCodexSubagent plays a turn in which the main agent delegates
 	// one task the way codex-acp 2.13.0 reports it to a client that
 	// declares subagents: a subagent_update on the parent, then the task as
-	// a session_message in the child's own session.
+	// a session_message the parent sends, the child's view of it, and the
+	// link between the two.
 	PromptCodexSubagent = "codex subagent"
 	// PromptSpawn starts `sleep 600` as a child of the agent, as a shell
 	// tool leaves a command running, and replies "spawned <pid>".
@@ -815,8 +816,12 @@ func (a *Agent) codexSubagent(ctx context.Context) {
 	send(root, chunk("Delegating the audit."))
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer"})
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
+	task := []any{map[string]any{"type": "text", "text": "Map the billing module"}}
+	const spawn = "call_spawn:to:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
+	send(root, map[string]any{"sessionUpdate": "session_message", "messageId": spawn, "senderSessionId": root, "recipientSessionId": child, "content": task})
 	send(child, map[string]any{"sessionUpdate": "session_message", "messageId": "item-task", "recipientSessionId": child, "senderSessionId": root,
-		"content": []any{map[string]any{"type": "text", "text": "Map the billing module"}}})
+		"senderMessageId": spawn, "content": task})
+	send(root, map[string]any{"sessionUpdate": "session_message", "messageId": spawn, "recipientMessageId": "item-task"})
 	send(child, chunk("Reading the billing module."))
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
 	send(root, chunk("The audit is done."))

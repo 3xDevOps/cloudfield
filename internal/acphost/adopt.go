@@ -53,6 +53,7 @@ func (s *Session) adopt(openTurn bool) error {
 			s.replayedSubagent(child)
 		}
 	}
+	s.restoreSubagentPrompts()
 	pending := PendingRequests(s.log)
 	logged, ok := LoggedRequestRPCs(s.log)
 	// A request can stay pending across a turn's start.

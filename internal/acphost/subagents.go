@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"math"
 	"strings"
 )
 
@@ -89,11 +90,51 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 
 // replayedSubagent restores the labels of a subagent update session/load
 // replays. The item log already holds its launch call; a later state change
-// writes the call again.
+// writes the call again. A message the child gets later is no longer its
+// task.
 func (s *Session) replayedSubagent(c subagentChild) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.proj.label(c)
+	if l, ok := s.proj.label(c); ok {
+		l.tasked = true
+		s.proj.labels[c.Launch] = l
+	}
+}
+
+// restoreSubagentPrompts takes the prompt of each launch call the labels
+// hold from the newest record of the call in the log, so that a later state
+// change writes the call with it.
+func (s *Session) restoreSubagentPrompts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	want := map[string]bool{}
+	for launch, l := range s.proj.labels {
+		if l.prompt == "" {
+			want[launch] = true
+		}
+	}
+	for before := int64(math.MaxInt64); len(want) > 0; {
+		items, err := s.log.ReadBefore(before, 512)
+		if err != nil || len(items) == 0 {
+			return
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			tc := items[i].ToolCall
+			if items[i].Kind != KindToolCall || tc == nil || !want[tc.ID] {
+				continue
+			}
+			delete(want, tc.ID)
+			var in struct {
+				Prompt string `json:"prompt"`
+			}
+			if json.Unmarshal(tc.RawInput, &in) == nil && in.Prompt != "" {
+				l := s.proj.labels[tc.ID]
+				l.prompt = in.Prompt
+				s.proj.labels[tc.ID] = l
+			}
+		}
+		before = items[0].Seq
+	}
 }
 
 // patchedString reads a draft patch field: nil when omitted, empty when

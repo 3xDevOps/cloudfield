@@ -1,5 +1,5 @@
 // A Codex subagent as codex-acp 2.13.0 reports it: the parent announces the
-// child, and the task reaches the child as a message in its own session. The
+// child and sends it the task as a message, which the child also reports. The
 // subagent's page shows that task as its prompt.
 
 import { expect, test } from './fixtures'

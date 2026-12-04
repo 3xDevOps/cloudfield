@@ -55,7 +55,13 @@ type projector struct {
 	chunked map[string]string
 }
 
-type subagentLabels struct{ title, description, prompt, status string }
+// subagentLabels are a child's labels. parent is the launch id of the
+// session that announced it; tasked is set once the child's task is known
+// or can no longer be told apart from a later message.
+type subagentLabels struct {
+	title, description, prompt, status, parent string
+	tasked                                     bool
+}
 
 type openText struct {
 	kind   Kind
@@ -231,19 +237,36 @@ func (p *projector) project(kind, parent string, raw json.RawMessage) bool {
 	return true
 }
 
-// subagentTask takes the first message a subagent received, which the
-// standard subagent contract sends in the child's own session, as the
-// prompt of its launch call. It reports false for any other message.
+// subagentTask reads a message between agent sessions. The first message
+// the session that announced a child sends it becomes the child's prompt,
+// when it went through a call the agent does not show (a spawn or a
+// started activity): a message through a shown call such as sendInput is a
+// follow-up, which that call already shows. Every other view of a message
+// adds no item. It reports false for a payload that does not decode.
 func (p *projector) subagentTask(parent string, raw json.RawMessage) bool {
 	var u struct {
+		MessageID string `json:"messageId"`
+		Sender    string `json:"senderSessionId"`
 		Recipient string `json:"recipientSessionId"`
 		Content   []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
 	}
-	if parent == "" || json.Unmarshal(raw, &u) != nil || "subagent:"+u.Recipient != parent || p.labels[parent].prompt != "" {
+	if json.Unmarshal(raw, &u) != nil {
 		return false
+	}
+	launch := "subagent:" + u.Recipient
+	l, known := p.labels[launch]
+	// codex-acp names a sender's view <call id>:to:<recipient thread>.
+	call := strings.LastIndex(u.MessageID, ":to:")
+	if !known || l.tasked || l.prompt != "" || l.parent != parent || u.Sender == "" || call < 0 {
+		return true
+	}
+	l.tasked = true
+	p.labels[launch] = l
+	if _, shown := p.tools[u.MessageID[:call]]; shown {
+		return true
 	}
 	var text strings.Builder
 	for _, block := range u.Content {
@@ -251,14 +274,10 @@ func (p *projector) subagentTask(parent string, raw json.RawMessage) bool {
 			text.WriteString(block.Text)
 		}
 	}
-	// Labels adopted after a restart lack the prompt, so a follow-up to the
-	// child would pass for its task; only a launch call announced in an open
-	// turn of this projector is still waiting for one.
-	if st, ok := p.tools[parent]; !ok || st.ended || text.Len() == 0 {
-		return false
+	if text.Len() > 0 {
+		prompt := text.String()
+		p.subagent(l.parent, subagentChild{Launch: launch, Prompt: &prompt})
 	}
-	prompt := text.String()
-	p.subagent("", subagentChild{Launch: parent, Prompt: &prompt})
 	return true
 }
 
@@ -273,9 +292,14 @@ func (p *projector) subagent(parent string, c subagentChild) {
 		}
 		return
 	}
+	_, known := p.labels[c.Launch]
 	l, ok := p.label(c)
 	if !ok {
 		return
+	}
+	if !known {
+		l.parent = parent
+		p.labels[c.Launch] = l
 	}
 	in := map[string]any{}
 	if l.description != "" {
@@ -286,7 +310,7 @@ func (p *projector) subagent(parent string, c subagentChild) {
 	}
 	label, _ := cutTail(l.title, maxLinkBytes)
 	kind := string(acp.ToolKindThink)
-	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label}})
+	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label}, publish: c.Prompt != nil})
 }
 
 // label merges what an update says about a child with a launch id Aether
@@ -479,6 +503,8 @@ type toolPatch struct {
 	rawOutput any
 	meta      map[string]any
 	subagent  *Subagent
+	// publish writes the call at once, as for a status change.
+	publish bool
 }
 
 // tool merges an update into the tool call's state; absent fields keep
@@ -581,7 +607,7 @@ func (p *projector) tool(id string, patch toolPatch) {
 
 	final := c.Status == string(acp.ToolCallStatusCompleted) || c.Status == string(acp.ToolCallStatusFailed)
 	// No later endTurn writes what a call that outlived its turn holds back.
-	if !known || final || st.ended || relabelled || c.Status != st.emittedStatus || c.Title != st.emittedTitle ||
+	if !known || final || st.ended || relabelled || patch.publish || c.Status != st.emittedStatus || c.Title != st.emittedTitle ||
 		len(st.output) >= toolOutputGrowth || st.skipped+1 >= toolSkipLimit {
 		p.emitTool(st)
 		if !final {

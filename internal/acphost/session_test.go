@@ -407,6 +407,29 @@ func TestToolCallMerge(t *testing.T) {
 	}
 }
 
+func TestTheMockCodexSubagentShowsItsTask(t *testing.T) {
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go func() {
+		acpmock.New(loadFixture(t, "codex")).Serve(agentIn, agentOut)
+		_ = agentOut.Close()
+	}()
+	rec := newRecorder()
+	s, err := Start(t.Context(), hostIn, hostOut, rec.config(Config{LogPath: filepath.Join(t.TempDir(), "run.items.jsonl"), Cwd: "/workspace", Logger: discard}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(); <-s.Done() })
+	if _, err := s.Prompt(context.Background(), textPrompt(acpmock.PromptCodexSubagent), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	launch := "subagent:" + loadFixture(t, "codex").SessionID() + ":subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
+	if tc := lastCalls(items(t, s))[launch]; tc == nil || tc.Status != "completed" || string(tc.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
+		t.Fatalf("the subagent's launch call %+v", tc)
+	}
+}
+
 func TestSubagentItemsKeepTheirParent(t *testing.T) {
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()

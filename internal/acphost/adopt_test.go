@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,14 +16,14 @@ import (
 )
 
 // adoptLog is an item log whose turn 2 is open after turn 1 ended.
-func adoptLog(t *testing.T) string {
+func adoptLog(t *testing.T, open ...Item) string {
 	t.Helper()
 	path := t.TempDir() + "/run.items.jsonl"
 	log, err := OpenLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}, {Kind: KindTurnStart, Turn: 2}} {
+	for _, it := range append([]Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}, {Kind: KindTurnStart, Turn: 2}}, open...) {
 		if err := log.Append(&it); err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +278,7 @@ func TestAdoptionKeepsTheSubagentsTheKeeperReported(t *testing.T) {
 	}
 }
 
-func TestAFollowUpToAnAdoptedSubagentIsNotItsTask(t *testing.T) {
+func TestAnAdoptedSubagentKeepsItsTask(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "codex"))
 	announced, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": map[string]any{
 		"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer",
@@ -285,19 +286,37 @@ func TestAFollowUpToAnAdoptedSubagentIsNotItsTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, rec := startMock(t, m, Config{LogPath: adoptLog(t), Adopt: &Adoption{
+	const task = `{"description":"explorer","prompt":"Map the billing module"}`
+	s, rec := startMock(t, m, Config{LogPath: adoptLog(t, Item{Kind: KindToolCall, Turn: 2, ToolCall: &ToolCall{
+		ID: "subagent:child", Title: "Explorer", ToolKind: "think", Status: "in_progress", RawInput: json.RawMessage(task),
+	}}), Adopt: &Adoption{
 		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: []json.RawMessage{announced},
 	}})
 	rec.waitIdle(t)
-	m.updateOn("child", map[string]any{
-		"sessionUpdate": "session_message", "messageId": "item-follow-up", "recipientSessionId": "child", "senderSessionId": m.sessionID(),
+	state := func(state map[string]any) {
+		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "state": state})
+	}
+	state(map[string]any{"state": "running"})
+	m.update(map[string]any{
+		"sessionUpdate": "session_message", "messageId": "activity-2:to:child", "senderSessionId": m.sessionID(), "recipientSessionId": "child",
 		"content": []map[string]any{{"type": "text", "text": "Also check Windows"}},
 	})
-	waitFor(t, "the follow-up's item", func() bool {
-		return len(ofKind(items(t, s), KindUnknown)) > 0 || lastCalls(items(t, s))["subagent:child"] != nil
+	state(map[string]any{"state": "idle", "stopReason": "end_turn"})
+	waitFor(t, "the child's end", func() bool {
+		tc := lastCalls(items(t, s))["subagent:child"]
+		return tc != nil && tc.Status == "completed"
 	})
-	if tc := lastCalls(items(t, s))["subagent:child"]; tc != nil {
-		t.Fatalf("the follow-up became the launch call's task: %+v", tc)
+	var calls []string
+	for _, it := range ofKind(items(t, s), KindToolCall) {
+		if it.ToolCall.ID == "subagent:child" {
+			calls = append(calls, it.ToolCall.Status+" "+string(it.ToolCall.RawInput))
+		}
+	}
+	if want := []string{"in_progress " + task, "in_progress " + task, "completed " + task}; !slices.Equal(calls, want) {
+		t.Fatalf("the adopted launch call was written as\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+	if unknown := ofKind(items(t, s), KindUnknown); len(unknown) != 0 {
+		t.Fatalf("updates kept as unknown: %+v", unknown)
 	}
 }
 
