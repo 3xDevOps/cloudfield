@@ -16,23 +16,38 @@ import (
 // through Trust.
 const signedFile = "signs.json"
 
+// Frames is when the edge first sent its ready and later control messages
+// signed, which also proves it holds the key.
 type signedRecord struct {
-	Ready time.Time `json:"ready"`
+	Ready  time.Time `json:"ready"`
+	Frames time.Time `json:"frames,omitzero"`
 }
 
-// SignedSince is when the edge holding key first proved it holds it on a
-// connection of this server, zero when it never did. A record without a
-// time is an error, as one that does not parse is.
-func (s *State) SignedSince(key ed25519.PublicKey) (time.Time, error) {
+func (s *State) signedRecord(key ed25519.PublicKey) (signedRecord, error) {
 	var r signedRecord
 	ok, err := s.read(keyDirFile(key, signedFile), &r)
 	if err == nil && ok && r.Ready.IsZero() {
 		err = fmt.Errorf("edgeagent: %s holds no time", s.path(keyDirFile(key, signedFile)))
 	}
 	if err != nil {
-		return time.Time{}, err
+		return signedRecord{}, err
 	}
-	return r.Ready, nil
+	return r, nil
+}
+
+// SignedSince is when the edge holding key first proved it holds it on a
+// connection of this server, zero when it never did. A record without a
+// time is an error, as one that does not parse is.
+func (s *State) SignedSince(key ed25519.PublicKey) (time.Time, error) {
+	r, err := s.signedRecord(key)
+	return r.Ready, err
+}
+
+// Signs is SignedSince, and when the edge holding key first signed its
+// control messages to this server, zero when it never did.
+func (s *State) Signs(key ed25519.PublicKey) (proof, frames time.Time, err error) {
+	r, err := s.signedRecord(key)
+	return r.Ready, r.Frames, err
 }
 
 // recordSigned records that the edge holding key proved it at now, unless
@@ -47,6 +62,26 @@ func (s *State) recordSigned(key ed25519.PublicKey, now time.Time) error {
 		return err
 	}
 	return s.write(keyDirFile(key, signedFile), signedRecord{Ready: now.UTC()})
+}
+
+// recordFrames records that the edge holding key signed its control
+// messages at now, and that it proved the key then unless that is
+// recorded already.
+func (s *State) recordFrames(key ed25519.PublicKey, now time.Time) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := s.signedRecord(key)
+	if err != nil || !r.Frames.IsZero() {
+		return err
+	}
+	r.Frames = now.UTC()
+	if r.Ready.IsZero() {
+		r.Ready = r.Frames
+	}
+	return s.write(keyDirFile(key, signedFile), r)
 }
 
 // Trust is what `edge trust` does once its operator typed yes to what it
@@ -84,6 +119,29 @@ func (s *State) Trust(key, was ed25519.PublicKey, since time.Time, sinceErr erro
 		return err
 	}
 	return s.write(pinFile, pin{Key: key})
+}
+
+// verifiedReady is verifiedNotices for a ready from key, the edge key
+// this enrollment accepted, that came signed in an envelope when signed
+// is set, which it then records. A plain one is refused when the edge
+// holding key has signed its control messages before.
+func (a *Agent) verifiedReady(key ed25519.PublicKey, origin string, nonce []byte, ready edgeproto.Ready, signed bool) ([]edgeproto.Notice, error) {
+	_, since, err := a.state.Signs(key)
+	if err != nil {
+		return nil, err
+	}
+	if !signed && !since.IsZero() {
+		return nil, fmt.Errorf("the edge at %s presented the pinned key %s but did not sign its control messages on this connection (the ready is not signed); "+
+			"it has signed them since %s, and since then this server refuses a connection without them. Ask the edge's operator; "+
+			"if they rolled the edge back, update it again or accept it with `sudo cloudfield-server edge trust` "+
+			"(with the service's --config <file>, if it has one)",
+			origin, edgeproto.EdgeKeyFingerprint(key), since.Format(time.DateOnly))
+	}
+	notices, err := a.verifiedNotices(key, origin, nonce, ready)
+	if err != nil || !signed || !since.IsZero() {
+		return notices, err
+	}
+	return notices, a.state.recordFrames(key, time.Now())
 }
 
 // verifiedNotices checks ready's notices signature, made with key for this

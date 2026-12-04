@@ -48,6 +48,7 @@ func (d drained) wait(limit time.Duration) time.Duration {
 // protocol.
 type session struct {
 	c        *websocket.Conn
+	frames   *frames
 	edgeKey  ed25519.PublicKey
 	protocol int
 	// origins are the relay origins requests relayed on the session may
@@ -184,17 +185,53 @@ func dialFailure(url string, resp *http.Response, err error, expired bool, timeo
 	return fmt.Errorf("dial %s: %w", url, err)
 }
 
-func readMessage(ctx context.Context, c *websocket.Conn, timeout time.Duration) (edgeproto.Message, error) {
+func readData(ctx context.Context, c *websocket.Conn, timeout time.Duration) ([]byte, error) {
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	_, data, err := c.Read(rctx)
+	if rctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("edge silent for %s", timeout)
+	}
+	return data, err
+}
+
+// frames reads the control messages of one enrollment. Once the ready
+// came signed with key, every later message must come signed by key for
+// serverID, origin, nonce and protocol, numbered next.
+type frames struct {
+	c                *websocket.Conn
+	key              ed25519.PublicKey
+	serverID, origin string
+	nonce            []byte
+	protocol         int
+	next             uint64
+}
+
+// badFrame is a message on a signed connection that is not the next one
+// the edge signed.
+type badFrame struct {
+	seq uint64
+	err error
+}
+
+func (b badFrame) Error() string { return fmt.Sprintf("frame %d: %v", b.seq, b.err) }
+
+func (b badFrame) Unwrap() error { return b.err }
+
+func (f *frames) read(ctx context.Context, timeout time.Duration) (edgeproto.Message, error) {
 	for {
-		rctx, cancel := context.WithTimeout(ctx, timeout)
-		_, data, err := c.Read(rctx)
-		expired := rctx.Err() == context.DeadlineExceeded
-		cancel()
-		if expired {
-			return nil, fmt.Errorf("edge silent for %s", timeout)
-		}
+		data, err := readData(ctx, f.c, timeout)
 		if err != nil {
 			return nil, err
+		}
+		if f.key != nil {
+			if !edgeproto.IsSignedFrame(data) {
+				return nil, badFrame{f.next, errors.New("the edge sent it unsigned")}
+			}
+			if data, err = edgeproto.VerifyFrame(f.key, f.serverID, f.origin, f.nonce, f.protocol, f.next, data); err != nil {
+				return nil, badFrame{f.next, err}
+			}
+			f.next++
 		}
 		m, err := edgeproto.DecodeControl(data)
 		if errors.Is(err, edgeproto.ErrUnknownMessage) {
@@ -202,6 +239,55 @@ func readMessage(ctx context.Context, c *websocket.Conn, timeout time.Duration) 
 			continue
 		}
 		return m, err
+	}
+}
+
+// readReady reads the ready of an enrollment of this server at origin,
+// with nonce and protocol. A signed one must verify, as message 0, under
+// the edge key it names; the caller then accepts or refuses that key.
+// The frames read the rest of the connection.
+func (a *Agent) readReady(ctx context.Context, c *websocket.Conn, origin string, nonce []byte, protocol int) (edgeproto.Ready, *frames, error) {
+	f := &frames{c: c}
+	for {
+		data, err := readData(ctx, c, handshakeTimeout)
+		if err != nil {
+			return edgeproto.Ready{}, nil, err
+		}
+		if !edgeproto.IsSignedFrame(data) {
+			var m edgeproto.Message
+			m, err = edgeproto.DecodeControl(data)
+			if errors.Is(err, edgeproto.ErrUnknownMessage) {
+				slog.Debug("edge: skipping unknown control message", "error", err)
+				continue
+			}
+			if err != nil {
+				return edgeproto.Ready{}, nil, err
+			}
+			ready, ok := m.(edgeproto.Ready)
+			if !ok {
+				return edgeproto.Ready{}, nil, fmt.Errorf("edge sent %T, want ready", m)
+			}
+			return ready, f, nil
+		}
+		frame, err := edgeproto.UnverifiedFrame(data)
+		if err != nil {
+			return edgeproto.Ready{}, nil, err
+		}
+		m, err := edgeproto.DecodeControl(frame)
+		if err != nil {
+			return edgeproto.Ready{}, nil, fmt.Errorf("signed ready: %w", err)
+		}
+		ready, ok := m.(edgeproto.Ready)
+		if !ok {
+			return edgeproto.Ready{}, nil, fmt.Errorf("edge signed %T, want ready", m)
+		}
+		*f = frames{c: c, key: ready.EdgeKey, serverID: a.serverID, origin: origin, nonce: nonce, protocol: protocol}
+		if _, err = edgeproto.VerifyFrame(f.key, f.serverID, f.origin, f.nonce, f.protocol, 0, data); err != nil {
+			return edgeproto.Ready{}, nil, fmt.Errorf("the edge at %s sent a signed ready that does not verify under the key it names, %s: %w",
+				origin, edgeproto.EdgeKeyFingerprint(ready.EdgeKey), err)
+		}
+		f.next = 1
+		return ready, f, nil
 	}
 }
 
@@ -219,6 +305,8 @@ type enrollment struct {
 	// pin is the pin the notices were verified under, its file held open
 	// until the enrollment's owner calls pin.close.
 	pin pin
+	// frames reads the rest of the connection.
+	frames *frames
 }
 
 // enroll dials the control endpoint at origin and answers the challenge.
@@ -242,7 +330,7 @@ func (a *Agent) enroll(ctx context.Context, origin string, only *pin) (*websocke
 }
 
 func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string, only *pin) (enrollment, error) {
-	m, err := readMessage(ctx, c, handshakeTimeout)
+	m, err := (&frames{c: c}).read(ctx, handshakeTimeout)
 	if err != nil {
 		return enrollment{}, fmt.Errorf("read challenge: %w", err)
 	}
@@ -270,6 +358,7 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 		Name:         a.name,
 		AccessPolicy: a.policy,
 		NoticeNonce:  noticeNonce,
+		SignFrames:   true,
 	})
 	if err != nil {
 		return enrollment{}, err
@@ -280,7 +369,7 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 	if err != nil {
 		return enrollment{}, fmt.Errorf("send hello: %w", err)
 	}
-	m, err = readMessage(ctx, c, handshakeTimeout)
+	ready, f, err := a.readReady(ctx, c, origin, noticeNonce, protocol)
 	var closed websocket.CloseError
 	refusedSignature := errors.As(err, &closed) && closed.Code == websocket.StatusPolicyViolation &&
 		strings.HasPrefix(closed.Reason, edgeproto.ErrEnrollmentSignature.Error()+": ")
@@ -292,10 +381,6 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 	if err != nil {
 		return enrollment{}, fmt.Errorf("read ready: %w", err)
 	}
-	ready, ok := m.(edgeproto.Ready)
-	if !ok {
-		return enrollment{}, fmt.Errorf("edge sent %T, want ready", m)
-	}
 	if ready.ServerID != a.serverID {
 		return enrollment{}, fmt.Errorf("edge enrolled server %s, this server is %s", ready.ServerID, a.serverID)
 	}
@@ -306,8 +391,8 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 		if !only.Key.Equal(ready.EdgeKey) {
 			return enrollment{}, pinMismatch(only.Key, ready.EdgeKey)
 		}
-		e := enrollment{ready: ready, protocol: protocol}
-		if e.notices, err = a.verifiedNotices(ready.EdgeKey, origin, noticeNonce, ready); err != nil {
+		e := enrollment{ready: ready, protocol: protocol, frames: f}
+		if e.notices, err = a.verifiedReady(ready.EdgeKey, origin, noticeNonce, ready, f.key != nil); err != nil {
 			return enrollment{}, err
 		}
 		return e, nil
@@ -321,14 +406,14 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 			return enrollment{}, err
 		}
 	}
-	e := enrollment{ready: ready, protocol: protocol}
+	e := enrollment{ready: ready, protocol: protocol, frames: f}
 	if e.pin, e.pinned, err = a.state.pinFirst(ready.EdgeKey); err != nil {
 		return enrollment{}, err
 	}
 	if e.pinned {
 		slog.Info("edge: pinned edge key", "edge", origin, "fingerprint", edgeproto.EdgeKeyFingerprint(ready.EdgeKey))
 	}
-	if e.notices, err = a.verifiedNotices(ready.EdgeKey, origin, noticeNonce, ready); err != nil {
+	if e.notices, err = a.verifiedReady(ready.EdgeKey, origin, noticeNonce, ready, f.key != nil); err != nil {
 		e.pin.close()
 		return enrollment{}, err
 	}
@@ -358,7 +443,7 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 			origins = append(origins, o)
 		}
 	}
-	s := &session{c: c, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, beats: make(chan time.Time, 1),
+	s := &session{c: c, frames: e.frames, edgeKey: ready.EdgeKey, protocol: protocol, origins: origins, announced: ready.RelayOrigins, since: start, beats: make(chan time.Time, 1),
 		measured: make(chan struct{}, 1), transfers: map[string]chan edgeproto.OwnerTransferResult{}}
 	if err = a.setEdgeState(ready.State); err != nil {
 		return time.Since(start), err
@@ -634,7 +719,10 @@ func (a *Agent) pushDirectory(ctx context.Context, s *session) {
 
 func (a *Agent) serve(run, ctx context.Context, s *session) error {
 	for {
-		m, err := readMessage(ctx, s.c, a.idleTimeout)
+		m, err := s.frames.read(ctx, a.idleTimeout)
+		if errors.As(err, new(badFrame)) {
+			return fmt.Errorf("closed the control connection: %w", err)
+		}
 		if err != nil {
 			return fmt.Errorf("control connection: %w", err)
 		}

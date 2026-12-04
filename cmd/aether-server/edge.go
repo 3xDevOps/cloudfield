@@ -251,11 +251,15 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, policy edgepro
 	}
 	if pinned != nil {
 		_, _ = fmt.Fprintf(tw, "edge key\t%s\n", edgeproto.EdgeKeyFingerprint(pinned))
-		switch since, serr := state.SignedSince(pinned); {
+		since, frames, serr := state.Signs(pinned)
+		switch {
 		case serr != nil:
 			_, _ = fmt.Fprintf(tw, "key proof\tunreadable: %s; the server refuses every connection until edge trust removes it\n", edgeagent.Clean(serr.Error()))
 		case since.IsZero():
 			_, _ = fmt.Fprintln(tw, "key proof\tnone recorded; a connection without it is accepted")
+		case !frames.IsZero():
+			_, _ = fmt.Fprintf(tw, "key proof\tfirst on %s; control messages signed since %s; a connection with unsigned ones is refused\n",
+				since.Format(time.DateOnly), frames.Format(time.DateOnly))
 		default:
 			_, _ = fmt.Fprintf(tw, "key proof\tfirst on %s; a connection without it is refused\n", since.Format(time.DateOnly))
 		}
@@ -434,7 +438,11 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	}
 	key := info.Key
 	offered := edgeproto.EdgeKeyFingerprint(key)
-	since, serr := state.SignedSince(key)
+	since, frames, serr := state.Signs(key)
+	signedFrames := ""
+	if !frames.IsZero() {
+		signedFrames = fmt.Sprintf(" It has signed its control messages since %s, and since then the server refuses a connection with unsigned ones.", frames.Format(time.DateOnly))
+	}
 	if pinned.Equal(key) {
 		_, _ = fmt.Fprintf(w, "the pinned edge key already is %s\n", offered)
 		switch {
@@ -444,7 +452,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 		case since.IsZero():
 			return nil
 		default:
-			_, _ = fmt.Fprintf(w, "The edge first proved it holds this key on %s, and since then the server refuses a connection without the proof.\n", since.Format(time.DateOnly))
+			_, _ = fmt.Fprintf(w, "The edge first proved it holds this key on %s, and since then the server refuses a connection without the proof.%s\n", since.Format(time.DateOnly), signedFrames)
 			_, _ = fmt.Fprint(w, "Type yes to accept connections without it until the next one with it: ")
 		}
 		answer, rerr := bufio.NewReader(in).ReadString('\n')
@@ -470,7 +478,7 @@ func edgeTrust(w io.Writer, in io.Reader, dataDir, edgeURL string) error {
 	case serr != nil:
 		_, _ = fmt.Fprintf(w, "The record of this key's proof cannot be read (%v); pinning the key removes it.\n", serr)
 	case !since.IsZero():
-		_, _ = fmt.Fprintf(w, "The edge holding this key first proved it holds it on %s. Pinning the key removes that record, so the server accepts connections without the proof until the next one with it.\n", since.Format(time.DateOnly))
+		_, _ = fmt.Fprintf(w, "The edge holding this key first proved it holds it on %s.%s Pinning the key removes that record, so the server accepts connections without the proof until the next one with it.\n", since.Format(time.DateOnly), signedFrames)
 	}
 	_, _ = fmt.Fprint(w, "Type yes to pin the new key: ")
 	answer, err := bufio.NewReader(in).ReadString('\n')

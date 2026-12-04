@@ -54,7 +54,10 @@ type Challenge struct {
 // announces a changed policy by enrolling again. NoticeNonce, NonceSize
 // random bytes the server draws for each enrollment, is what the edge
 // signs Ready.Notices for; an edge that does not know it, or gets
-// another size, signs none.
+// another size, signs none. SignFrames asks the edge to send the Ready and
+// every later message in a SignFrame envelope, numbered from 0, signed for
+// NoticeNonce and Version; an edge that does not know it, or gets a
+// NoticeNonce of another size, sends them plain.
 type Hello struct {
 	Version      int           `json:"version"`
 	HostKey      []byte        `json:"host_key"`
@@ -63,6 +66,7 @@ type Hello struct {
 	Name         string        `json:"name"`
 	AccessPolicy AccessPolicy  `json:"access_policy"`
 	NoticeNonce  OptionalBytes `json:"notice_nonce,omitempty"`
+	SignFrames   bool          `json:"sign_frames,omitempty"`
 }
 
 // PublicKey parses HostKey.

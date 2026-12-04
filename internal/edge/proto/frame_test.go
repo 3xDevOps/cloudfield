@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,6 +52,50 @@ func TestSignFrameRoundTrip(t *testing.T) {
 	}
 	if m, err := DecodeControl(got); err != nil || m.(CloseConn).ConnID != strings.Repeat("ab", 16) {
 		t.Fatalf("DecodeControl(frame) = %v, %v", m, err)
+	}
+}
+
+// A reader tells an envelope from a plain message, and learns the frame
+// an envelope carries before it knows the key to verify it with.
+func TestUnverifiedFrame(t *testing.T) {
+	env := signTestFrame(t, testFrame)
+	if !IsSignedFrame(env) || IsSignedFrame(testFrame) || IsSignedFrame([]byte("{")) {
+		t.Fatal("IsSignedFrame does not tell the envelope from the frame")
+	}
+	if got, err := UnverifiedFrame(env); err != nil || !bytes.Equal(got, testFrame) {
+		t.Fatalf("UnverifiedFrame = %s, %v; want %s", got, err, testFrame)
+	}
+	if _, err := UnverifiedFrame([]byte(`{"frame":5}`)); err == nil {
+		t.Fatal("UnverifiedFrame took a frame that is not base64")
+	}
+}
+
+// A hello asks for signed messages in sign_frames, which an edge that
+// does not know the member skips.
+func TestHelloSignFrames(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/v1/hello.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := DecodeControl(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := m.(Hello)
+	if hello.SignFrames {
+		t.Fatal("a hello without sign_frames asks for signed messages")
+	}
+	hello.SignFrames = true
+	data, err := EncodeControl(hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"sign_frames":true`)) {
+		t.Fatalf("hello = %s, want sign_frames", data)
+	}
+	m, err = DecodeControl(data)
+	if err != nil || !m.(Hello).SignFrames {
+		t.Fatalf("DecodeControl = %+v, %v", m, err)
 	}
 }
 
