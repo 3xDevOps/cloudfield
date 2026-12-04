@@ -91,8 +91,12 @@ type record struct {
 	// own.
 	CheckoutDisks []checkoutDisk `json:"checkout_disks,omitempty"`
 	// Net is the VM's network index, or offline.
-	Net       int            `json:"net"`
-	Egress    bool           `json:"egress,omitempty"`
+	Net    int  `json:"net"`
+	Egress bool `json:"egress,omitempty"`
+	// UnitID is the uid and gid the VM's unit runs as, its own among the
+	// VMs in the data directory; zero until its first launch by a server
+	// that gives one.
+	UnitID    int            `json:"unit_id,omitempty"`
 	NoSwap    bool           `json:"no_swap,omitempty"`
 	Lifetime  time.Duration  `json:"lifetime,omitempty"`
 	OwnedDirs []string       `json:"owned_dirs,omitempty"`

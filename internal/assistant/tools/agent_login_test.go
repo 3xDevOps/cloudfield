@@ -21,6 +21,10 @@ func TestAssistantCannotSignAnAgentIn(t *testing.T) {
 			t.Errorf("%s on the tool socket: %v", method, err)
 		}
 	}
+	err := coordtransport.Call(t.Context(), sock, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Replace: "lgn-work000000"}, nil)
+	if rpcCode(t, err) != protocol.CodeMethodNotFound {
+		t.Errorf("sign-in again on the tool socket: %v", err)
+	}
 	if got := fc.called(); len(got) != 0 {
 		t.Fatalf("caller reached: %v", got)
 	}
