@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +19,8 @@ import (
 // real VMs and stops the server over them, which must not wait for a guest
 // whose vCPUs are stopped. The next server finds each session asleep with
 // its VM still halted in memory, and a prompt to each wakes it for a turn
-// of the agent that ran before the stop. AETHER_VM_TEST_HALTED sets how
+// of the agent that ran before the stop: the same process in the same boot
+// of the guest, adopted without a restart. AETHER_VM_TEST_HALTED sets how
 // many sessions are halted (default 3).
 func TestKVMServerStopDoesNotWaitOnHaltedVMs(t *testing.T) {
 	halted := 3
@@ -50,7 +52,27 @@ func TestKVMServerStopDoesNotWaitOnHaltedVMs(t *testing.T) {
 		})
 		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	}
+	// The guest's boot and the agent's process.
+	const identity = `cat /proc/sys/kernel/random/boot_id; for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" != acp-mock ] || echo "${p#/proc/}"; done`
+	guest := func(s *Scheduler, run domain.RunID) string {
+		t.Helper()
+		release, err := s.HoldRunAwake(t.Context(), run)
+		if err != nil {
+			t.Fatalf("hold %s awake: %v", run, err)
+		}
+		defer release()
+		code, stdout, stderr, err := vms.Exec(t.Context(), sessions[run], []string{"/bin/sh", "-c", identity}, "")
+		if err != nil || code != 0 {
+			t.Fatalf("read the boot and agent of %s: exit %d, %v: %s", run, code, err, stderr)
+		}
+		return strings.TrimSpace(stdout)
+	}
+	before := map[domain.RunID]string{}
 	for run, vmID := range sessions {
+		before[run] = guest(e.sched, run)
+		if len(strings.Fields(before[run])) != 2 {
+			t.Fatalf("the boot and the one agent of %s read %q", run, before[run])
+		}
 		e.sleepRun(t, run)
 		if state := e.sched.Sleep(run); !state.InMemory || !vms.Halted(t.Context(), vmID) {
 			t.Fatalf("idle session %s is %+v, its VM halted %v; want it asleep and halted in memory", run, state, vms.Halted(t.Context(), vmID))
@@ -73,8 +95,12 @@ func TestKVMServerStopDoesNotWaitOnHaltedVMs(t *testing.T) {
 		if _, err := next.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "after the restart"}, false, nil); err != nil {
 			t.Fatalf("a prompt to halted session %s after the restart: %v", run, err)
 		}
-		waitItems(t, next, run, "a turn after the restart", turnEnded("end_turn", 2))
+		items := waitItems(t, next, run, "a turn after the restart", turnEnded("end_turn", 2))
 		t.Logf("a prompt to %s was answered %s after it was sent", run, time.Since(woke).Round(time.Millisecond))
+		if after := guest(next, run); after != before[run] || hasNotice("Agent restarted")(items) {
+			t.Fatalf("after the restart the boot and agent of %s are %q, were %q; agent restarted %v",
+				run, after, before[run], hasNotice("Agent restarted")(items))
+		}
 	}
 	if stopped > 2*time.Second {
 		t.Fatalf("the server took %s to stop over %d halted VMs", stopped.Round(time.Millisecond), halted)
