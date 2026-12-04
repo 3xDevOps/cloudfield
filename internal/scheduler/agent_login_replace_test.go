@@ -557,4 +557,21 @@ func TestSignInAgainOnSessionVMsGivesTheLoginANewDirectory(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
 		t.Fatalf("the login after the reconcile = %s, %v", data, err)
 	}
+
+	// Switched to containers, the server still gives a renewed login a new
+	// directory: a VM that outlived the switch may serve the current one.
+	e.sched.cfg.Runtime = e.rt
+	outlived := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := e.db.CreateRun(ctx, outlived); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false)); err != nil {
+		t.Fatalf("sign in again after a switch to containers: %v", err)
+	}
+	if latest, err := e.logins.Path(e.member.ID, "claude", work.ID); err != nil || latest == now {
+		t.Fatalf("the login's directory after a sign-in again on containers = %s, %v; want a new one", latest, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
+		t.Fatalf("the directory a VM may still serve holds %s, %v after a sign-in again on containers; want it as it was", data, err)
+	}
 }

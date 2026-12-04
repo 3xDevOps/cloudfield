@@ -93,6 +93,17 @@ func (l *Logins) Renew(member domain.MemberID, agent string, from, to domain.Log
 	return nil
 }
 
+// Renewed reports whether Renew named a directory for login id, which a
+// session VM may serve whatever runtime the server runs now.
+func (l *Logins) Renewed(member domain.MemberID, agent string, id domain.LoginID) (bool, error) {
+	base, err := l.rel(member, agent, id)
+	if err != nil {
+		return false, err
+	}
+	now, err := l.currentRel(member, agent, id)
+	return now != base, err
+}
+
 // superseded lists the rels of login base's directories that are not
 // current: base itself once Renew named another, and every renewed one but
 // the current.

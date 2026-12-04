@@ -488,8 +488,10 @@ went to sleep mounts the new ones. On a server that runs sessions as VMs
 (`session-runtime vm`), the new sign-in goes to a new directory, so a
 session that went to sleep, a container kept from before the server
 switched to VMs included, wakes with the old files too; the old directory is
-removed once no session or kept VM is on the login. Start a new session
-to be sure of the new sign-in.
+removed once no session or kept VM is on the login. A login signed in
+again that way gets a new directory at every later sign-in again too, also
+after the server switches back to containers. Start a new session to be
+sure of the new sign-in.
 
 ### Sign a login in again
 
@@ -527,8 +529,10 @@ went to sleep mounts the new ones. On a server that runs sessions as VMs
 (`session-runtime vm`), the new sign-in goes to a new directory, so a
 session that went to sleep, a container kept from before the server
 switched to VMs included, wakes with the old files too; the old directory is
-removed once no session or kept VM is on the login. Start a new session
-to be sure of the new sign-in.
+removed once no session or kept VM is on the login. A login signed in
+again that way gets a new directory at every later sign-in again too, also
+after the server switches back to containers. Start a new session to be
+sure of the new sign-in.
 
 ### Manage logins
 

@@ -80,7 +80,13 @@ func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identit
 	if err := s.cfg.Logins.Settle(sign.member, sign.agent, sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
 	}
-	if s.sessionVMs() {
+	renewed, err := s.cfg.Logins.Renewed(sign.member, sign.agent, login.ID)
+	if err != nil {
+		return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
+	}
+	// A VM that outlived a switch to containers still serves a renewed
+	// directory, so nothing is ever renamed into one.
+	if s.sessionVMs() || renewed {
 		if err := s.cfg.Logins.Renew(sign.member, sign.agent, sign.id, login.ID); err != nil {
 			return domain.AgentLogin{}, fmt.Errorf("your login %q could not be signed in again: %w", login.Name, err)
 		}

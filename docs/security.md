@@ -715,7 +715,10 @@ What they do not stop:
   `<login-id>.gen-<sign-in-id>/` beside the login, and
   `<login-id>.current` names it; running, sleeping and kept VMs keep
   serving the directory they booted with, which is removed at the same
-  points once no session or kept VM is on the login. The
+  points once no session or kept VM is on the login. Once a login has
+  `<login-id>.current`, every later sign-in again moves the new one in the
+  same way, whatever runtime the server runs then, so a VM that outlived a
+  switch to containers keeps its files. The
   [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
 - A member merge moves the absorbed member's logins to the surviving member,
