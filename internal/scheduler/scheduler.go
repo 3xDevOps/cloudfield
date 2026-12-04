@@ -137,6 +137,9 @@ type Config struct {
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
+	// ImageAliases are the standard and browser images this server runs that
+	// its signed release manifest also publishes under an aether-* name.
+	ImageAliases []runtime.ImageAlias
 	// ExitProbeTimeout bounds the Wait probes that tell a running terminal or
 	// usage-moved container from an exited one.
 	ExitProbeTimeout time.Duration
