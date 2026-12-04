@@ -164,7 +164,7 @@ func (f *fakeRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Ac
 	return f.perUse, nil
 }
 
-func (f *fakeRuns) ReserveSpare(domain.MemberID, domain.RunID, string, domain.MemberID) domain.RunID {
+func (f *fakeRuns) ReserveSpare(*domain.Run, *domain.ChildReservation) domain.RunID {
 	return f.spare
 }
 

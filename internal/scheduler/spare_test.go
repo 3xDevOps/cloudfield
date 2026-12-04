@@ -103,7 +103,8 @@ func (r *spareRuntime) Freeze(id runtime.ID) (bool, error) {
 
 // newSpareEnv's scheduler reads spare sessions, as the server's does, while
 // e.db is the handle every other service holds. Its host has 32 GiB, 24 GiB
-// of it available.
+// of it available. It keeps one spare of a kind, so a test follows that
+// one; withSparePool keeps as many as a server does.
 func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) {
 	t.Helper()
 	var sr *spareRuntime
@@ -112,6 +113,7 @@ func newSpareEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *spareRuntime) 
 		return sr
 	}, append([]func(*Config){withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
 		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
+		cfg.spareDepth = 1
 	}}, opts...)...)
 	withCoordination(t, e)
 	return e, sr
@@ -128,18 +130,25 @@ func (e *testEnv) launchClaude(t *testing.T, task string, opts domain.LaunchOpti
 	return run
 }
 
-// spare is the run of a ready spare of the member, or "".
+// spare is the run of the member's spare a launch takes first, or "" while
+// they have none or one is still to be made or being made.
 func (e *testEnv) spare() domain.RunID {
 	e.sched.mu.Lock()
 	defer e.sched.mu.Unlock()
-	if m := e.sched.members[e.member.ID]; m != nil {
-		for _, slot := range m.slots {
-			if slot.spare != nil && slot.spare.ready {
-				return slot.spare.run
-			}
+	m := e.sched.members[e.member.ID]
+	if m == nil {
+		return ""
+	}
+	var first domain.RunID
+	for _, slot := range m.slots {
+		if !slot.failed && len(slot.spares) < e.sched.spareDepthOf(slot) || slices.ContainsFunc(slot.spares, func(sp *spare) bool { return !sp.ready }) {
+			return ""
+		}
+		if len(slot.spares) > 0 {
+			first = slot.spares[0].run
 		}
 	}
-	return ""
+	return first
 }
 
 func (e *testEnv) waitSpare(t *testing.T) domain.RunID {
@@ -412,15 +421,6 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			e.git.mu.Lock()
 			defer e.git.mu.Unlock()
 			e.git.switchErr = errors.New("it holds files a new checkout would not")
-			return e.ws.ID
-		},
-		"the base moved to a commit that is not ahead of its own": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
-			e.base.mu.Lock()
-			e.base.result.Commit = movedBaseCommit
-			e.base.mu.Unlock()
-			e.git.mu.Lock()
-			defer e.git.mu.Unlock()
-			e.git.notAhead = true
 			return e.ws.ID
 		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {

@@ -173,11 +173,15 @@ by its member, among the largest storage owners.
 
 - **Kinds of launch.** A spare is made for one kind of launch of one
   member: a workspace, an agent, the account whose default login it runs
-  on, a permission tier and limits. A subsession is a kind of its own for
-  each parent session, since it starts from that parent's branch. You keep
-  one spare for each kind you launched in the last 2 hours, at most 12, and
-  the server keeps at most 16 for all members. At 12, the spare of the kind
-  you launched longest ago goes to make room for a newer kind.
+  on, a permission tier, limits, and whether a lead session starts it as a
+  subsession. The subsessions of all your lead sessions are one kind: a
+  spare serves whichever lead starts one next. You keep a **pool** of 2
+  spares for each kind you launched in the last 2 hours, and 3 for 2 hours
+  after two launches of the kind came within 10 seconds, at most 12 in
+  all, and the server keeps at most 16 for all members. At 12, a kind that
+  has no spare takes the place of one of the kind you launched longest ago.
+  On the production host the 2 would have served 91 to 94 of 100
+  subsessions, where a spare for each lead served 31 to 66.
 - **Which launches.** An Enhanced session in one repository, on your
   default login or on the default login of an account shared with you, from
   the dashboard, the CLI or a connector, and a subsession a lead session
@@ -187,13 +191,18 @@ by its member, among the largest storage owners.
   when it starts (GitHub Copilot CLI) leaves no spare and claims none.
   A launch a template's schedule fired does not count as you being at work,
   but claims your spare when it matches.
-- **When one is made.** Once the agent of a launch has started, the server
-  makes the spare you lack for the kind you launched last, then the next,
-  one at a time. A launch that claims a spare starts its replacement at
-  once. Opening the launch dialog in a workspace counts as a launch for the
-  kinds you launched there yourself: their 2 hours start again and a
-  missing spare is made. A launch of yours while a spare still starts
-  cancels that start, which begins again after the launch.
+- **When one is made.** Once the agent of a launch has opened its
+  conversation, the server makes a spare you lack, for the kind that has
+  the fewest and then the one you launched last, one at a time. Every
+  spare starts at the head of the workspace's base branch. None starts
+  while a launch of yours runs or its agent still opens: making one takes
+  about 10 seconds of a VM's CPU, which the session that just began would
+  wait for. Opening the launch dialog in a workspace counts as a launch for
+  the kinds you launched there yourself: their 2 hours start again and
+  missing spares are made. A launch of yours while a spare still starts
+  cancels that start, which begins again after the launch. A kind whose
+  spare could not be made, as when memory is short, gets no more until your
+  next launch of it.
 - **What it costs while it waits.** Once its agent has started, the server
   stops the spare's vCPUs with Cloud Hypervisor's pause, as it does for a
   session [asleep in memory](failure-handling.md#sessions-in-vms). A
@@ -202,9 +211,9 @@ by its member, among the largest storage owners.
   saved to disk, `--vm-unload-after` does not apply to it, and it is
   removed when its 2 hours end or the host needs its memory.
 - **Claim.** Your launch becomes the spare of its kind when the spare is
-  the session that launch would start now: the same member, account,
-  workspace, agent, permission tier, limits, base branch, profile snapshot
-  and sandbox (image, user, mounts, environment, secrets, installed agent
+  the session that launch would start now but for its commit: the same
+  member, account, workspace, agent, permission tier, limits, profile
+  snapshot and sandbox (image, user, mounts, environment, secrets, installed agent
   programs and agent command). The launch makes the spare's branch, named
   after the task, and returns the spare's session. As after a launch with
   no spare, the rest follows the launch: the waiting agent opens its
@@ -215,29 +224,31 @@ by its member, among the largest storage owners.
   the agent after the task. The agent's process is not started again,
   unless it refuses the conversation: then the server starts it again in
   the same VM, as a launch without a spare starts it.
-- **A base that moved.** The spare started at the base of the launch
-  before it. When your launch's base is a later commit, one with the
-  spare's base in its history, the claim switches the spare's checkout to
-  it before the task reaches the agent. The server sends the VM the
-  commit's objects from the workspace's repository, with no fetch from a
-  remote. The checkout then is the one a session started from that commit
-  has: its files, index, `HEAD`, `origin/<base branch>` and `aether.base`.
-  The session's fork point, its diff history and its diff watch start at
-  your launch's base, so its changes and every diff in **Files** count
-  from there. Three things make a launch whose base moved a miss, since the
-  spare cannot become that session: a base that is behind the spare's or
-  on a history that diverged from it, because the spare's agent keeps the
-  conversation it opened at the spare's base; a file in the
-  spare's checkout that its base does not have, tracked, untracked or
-  ignored, as a `SessionStart` hook can leave; and a workspace
+- **The launch's commit.** A spare starts at the head of the workspace's
+  base branch. A launch from another commit or base branch, as every
+  subsession is, which starts from its lead's commit on its lead's branch,
+  has the claim switch the spare's checkout there before the agent opens
+  its conversation. The commit may be ahead of the spare's, behind it or
+  on a history that diverged. The server sends the VM the commit's objects
+  from the workspace's repository, with no fetch from a remote. The
+  checkout then is the one a session started from that commit has: its
+  files, index, `HEAD`, `origin/<base branch>` and `aether.base`. The
+  session's base branch, its fork point, its diff history and its diff
+  watch are your launch's, so its changes and every diff in **Files** count
+  from there. Two things make such a launch a miss, since the spare cannot
+  become that session: a file in the spare's checkout that its base does
+  not have, tracked, untracked or ignored; and a workspace
   [setup script](environments.md#setup-script), which ran in the spare at
   the spare's base.
-- **Subsessions.** When a lead session starts a subsession and a spare for
-  that lead's subsessions waits, the subsession gets the spare's session
-  ID, and its launch claims that spare alone. The spare started as a
-  subsession of that lead, from the lead's branch at its last subsession's
-  base. A spare whose subsession is cancelled or refused before it starts
-  is removed, and the lead's next subsession leaves a new one.
+- **Subsessions.** When a lead session starts a subsession and one of your
+  spares for subsessions waits, the subsession gets that spare's session
+  ID, and its launch claims that spare alone. The spare's sandbox started
+  with `AETHER_SUBSESSION=1`, as every subsession's does, and names no
+  lead: the lead is recorded with the reservation, and the agent's
+  instructions name it when the conversation opens. A subsession no spare
+  can stand in for (extra repositories, a Linear issue in its task or on
+  its lead, an added login) reserves none. A spare whose subsession is
+  cancelled or refused before it starts is removed.
 - **Miss.** When anything else differs, the spare is removed and the
   launch runs as it does without one. A subsession starts once its spare is
   gone, since it starts under the same session ID. No other launch waits
@@ -254,12 +265,17 @@ by its member, among the largest storage owners.
   when you or the owner of the account it runs on are removed, merged into
   another member, change role or lose a workspace grant.
 
-A spare never serves another member, account or workspace: the claim
-compares all three with the launch, checks your access to the workspace
-again, and your launch has passed the checks of the account's share before
-it looks for a spare. A spare holds no conversation: its agent has opened
-none, so it has read no instruction file, started no MCP server and written
-no transcript, and a spare nobody claims leaves none in your home.
+A spare never serves another member, account, workspace or permission
+tier: a subsession is reserved only under a spare of its own member,
+workspace, agent, account and tier, the claim compares member, account and
+workspace with the launch and its sandbox with the one the launch would
+start, checks your access to the workspace again, and your launch has
+passed the checks of the account's share before it looks for a spare. A
+spare carries nothing from one lead to another: it has had no prompt, its
+agent has opened no conversation, so it has read no instruction file,
+started no MCP server and written no transcript, and its checkout is
+switched only while it holds nothing but its base. A spare nobody claims
+leaves no transcript in your home.
 
 What follows from an agent whose process started before the launch:
 
@@ -276,8 +292,10 @@ What follows from an agent whose process started before the launch:
   that program reads then was not checked. The claim does not compare these
   files.
 - A spare nobody claimed is removed as it is: the server commits nothing in
-  its checkout and publishes nothing of it. A spare whose checkout has a
-  commit of its own is a miss for a launch whose base moved.
+  its checkout and publishes nothing of it.
+- After a claim that switched the checkout, its remote-tracking branches
+  other than `origin/<base branch>` are as old as the spare, and its reflog
+  also lists the commit the spare started at.
 - A spare has no branch in the workspace's repository, so no `git fetch`
   and no `cloudfield sync` sees one. Until the claim the server keeps its
   checkout under `refs/aether/spare/<session-id>`, a ref it offers to no
@@ -286,8 +304,10 @@ What follows from an agent whose process started before the launch:
   `cloudfield/run-<id>` until the claim renames it, before the agent opens
   its conversation.
 - The server makes a spare only while 1 GiB is available for it above its
-  other memory reserves. What a spare then holds is not measured
-  ([install.md](install.md#server-prerequisites)). The tool caches a spare
+  other memory reserves
+  ([install.md](install.md#server-prerequisites)). On the production host
+  a waiting spare's VM held 1.3 to 1.5 GB with oh-my-pi started, so a pool
+  of 2 holds about 3 GB for each kind. The tool caches a spare
   writes are kept out of your cache pool until a launch claims it
   ([vm-guest.md](vm-guest.md#kernel-command-line)).
 

@@ -735,7 +735,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err != nil {
 		return nil, fmt.Errorf("read the session's parent: %w", err)
 	}
-	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.parent != "" {
+	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.subsession {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
 	limits, err := s.runLimits(ctx, run.Limits)

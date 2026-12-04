@@ -175,9 +175,11 @@ type Config struct {
 	// Test-only overrides: turnTail of defaultTurnTail,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
-	// called when Wake's wait for a wake under way ends, and
-	// reattachTimeout of acpReattachTimeout.
+	// called when Wake's wait for a wake under way ends,
+	// reattachTimeout of acpReattachTimeout, and spareDepth of how many
+	// spares of a kind a member keeps.
 	sleepAnyAgent        bool
+	spareDepth           int
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)

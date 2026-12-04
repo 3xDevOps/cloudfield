@@ -764,8 +764,8 @@ type fakeGit struct {
 	// switchErr what that answers instead.
 	switched  []string
 	switchErr error
-	// notAhead makes no commit a descendant of another.
-	notAhead bool
+	// onSwitch runs as a spare checkout is moved.
+	onSwitch func()
 	root     string
 
 	mu sync.Mutex
@@ -833,12 +833,6 @@ func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, ru
 	return nil
 }
 
-func (g *fakeGit) Descends(context.Context, domain.WorkspaceID, string, string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return !g.notAhead
-}
-
 // NameRunBranch names the branch after the task, as no branch
 // CreateRunCheckoutAt makes is.
 func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, baseBranch string) error {
@@ -846,6 +840,9 @@ func (g *fakeGit) SwitchSpareBase(_ context.Context, run domain.RunID, commit, b
 	defer g.mu.Unlock()
 	if g.switchErr != nil {
 		return g.switchErr
+	}
+	if g.onSwitch != nil {
+		g.onSwitch()
 	}
 	g.switched = append(g.switched, string(run)+" to "+commit+" on "+baseBranch)
 	return nil

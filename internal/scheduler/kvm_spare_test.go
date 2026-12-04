@@ -30,20 +30,16 @@ func TestKVMALaunchClaimsAPausedSpare(t *testing.T) {
 	})
 	spare := func() domain.RunID {
 		t.Helper()
-		var run domain.RunID
-		waitFor(t, "the spare session", func() bool {
-			e.sched.mu.Lock()
-			defer e.sched.mu.Unlock()
-			for _, slot := range e.sched.members[e.member.ID].slots {
-				if slot.spare != nil && slot.spare.ready {
-					if !slot.spare.paused {
-						t.Fatal("the ready spare's vCPUs were not stopped")
-					}
-					run = slot.spare.run
+		run := e.waitSpare(t)
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for _, slot := range e.sched.members[e.member.ID].slots {
+			for _, sp := range slot.spares {
+				if !sp.paused {
+					t.Fatal("a ready spare's vCPUs were not stopped")
 				}
 			}
-			return run != ""
-		})
+		}
 		return run
 	}
 	// The launches carry no task and the first message follows them: this

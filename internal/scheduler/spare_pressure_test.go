@@ -155,7 +155,7 @@ func (e *testEnv) spareStarted() bool {
 	defer e.sched.mu.Unlock()
 	if m := e.sched.members[e.member.ID]; m != nil {
 		for _, slot := range m.slots {
-			if slot.spare != nil {
+			if len(slot.spares) > 0 {
 				return true
 			}
 		}

@@ -65,9 +65,6 @@ func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
 	hostGit(t, clone, "commit", "--quiet", "-m", "later")
 	hostGit(t, clone, "push", "--quiet", "origin", "main")
 	later := hostGit(t, repo, "rev-parse", "main")
-	if !h.git.Descends(t.Context(), ws, later, base) || h.git.Descends(t.Context(), ws, base, later) {
-		t.Fatalf("%s is not told to be ahead of %s alone", later, base)
-	}
 	time.Sleep(10 * time.Second)
 	paused = cpu() - paused
 	t.Logf("CPU the VM's unit used in 10 s: %d ms idle with its vCPUs running, %d ms with them stopped", running/1000, paused/1000)
