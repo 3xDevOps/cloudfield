@@ -54,7 +54,7 @@ planning (release 5) is not part of finished.
 | Release | A person can now | Without the Assistant | Off switch | Size |
 | --- | --- | --- | --- | --- |
 | **R1 Nobody waits on a question** | Sessions ask with a default and keep working; every question, including one in a report, is in one inbox with the asker's pick; answer from the dashboard, phone or a connector; the server caps live sessions per member | Entirely | Workspace setting `questions` off restores today's guide; cap 0 = no cap | ~4,100 lines, 4 PRs |
-| **R2 Answers while you are away** | Grant the Assistant authority per workspace (observe; answer questions); it wakes only on events that need judgement, answers inside the grant, and lists everything it handled with reason, evidence and Overrule; Pause from the phone; an unhealthy server is reported out of band | Events, grants, health notices and the activity history work for people and connectors | Grant Off (default); **Settings → Assistant → Use the Assistant** off | ~10,100 lines, 6 PRs |
+| **R2 Answers while you are away** | Grant the Assistant authority per workspace (observe; answer questions); it wakes only on events that need judgement, answers inside the grant, and lists everything it handled with reason, evidence and Overrule; Pause from the phone; an unhealthy server is reported out of band | Events, grants, health notices and the activity history work for people; connectors keep answering questions and read grants from R3 (activity stays refused to connectors, as `audit.list` is today) | Grant Off (default); **Settings → Assistant → Use the Assistant** off | ~10,100 lines, 6 PRs |
 | R3 Objectives and verified done | Durable objectives with the person's words, criteria, dependencies, owners, progress, blockers, evidence; reported, verified and delivered shown apart; the Assistant launches and replaces sessions inside budgets enforced down the delegation chain | Objectives and verification are dashboard, CLI and connector features | Grant without `act.launch`; objectives are optional | ~8,200 lines, 5 PRs |
 | R3K Rules that reach running sessions | Hold and go as ordered state; handoffs between sessions; standing instructions with "until" and "because". Starts only when the knowledge layer's R1 (directives, decisions) and R2 (preferences, handoffs) are merged | All three are dashboard and CLI features | Directives and handoffs are optional; a grant without `directive.broadcast` | ~2,800 lines, 4 PRs |
 | R4 Conditional authority and fleet | Merge when the review gate and checks pass, bound to the exact head; fleet health; model routing and cost budgets; recommendations; the management-load figures | Fleet view, routing rules and budgets | Grant without conditional capabilities | ~5,700 lines, 5 PRs |
@@ -179,7 +179,7 @@ questions
   subject       optional: commit sha | repo#n@head sha | artifact digest
   in_person     set by the asker or the person; never cleared by a delegate
   state         open | answered | defaulted | answered_late | withdrawn |
-                answered_by_standing
+                answered_by_standing | overruled
   answer        option id (delegates) or text (people)
   answered_by   member + device (+ connector id and client when one
                 answered), or delegate grant id + version
@@ -196,17 +196,22 @@ Rules, enforced in the store:
   defaulted at 01:05; the session was told its default stands`. A person may
   still answer a defaulted question while the run is live: state
   `answered_late`, and the mail says `<member> answered after your default:
-  <answer>`.
-- A question with no default (every `needs-input` report) has no deadline:
-  it stays open until it is answered, withdrawn, or the run reports again,
-  as a `needs-input` does today.
+  <answer>`. A person may overrule a delegate's answer while the run is live:
+  `answered` becomes `overruled` (only from `answered`, only by a person),
+  and the mail says `<member> overrules the answer of <time>: <answer>`.
+- A question with no default (every `needs-input` report) has no deadline.
+  One derived from a `needs-input` report stays open until it is answered,
+  withdrawn, or the run reports again, as a `needs-input` does today; any
+  other stays open until it is answered or withdrawn, or the run ends.
 - Who may answer: the same `Steer` and control admission as
   `run.input.respond` (`internal/sshd/input_respond.go:19`, `:86-117`),
-  checked against the recipient resolved at answer time. A handoff moves
-  open questions to the new owner. An `in_person` question is answered only
+  checked against the recipient resolved at answer time. Each question
+  stores `owner_member_id`, updated in the handoff's transaction, so a
+  handoff moves open questions to the new owner. An `in_person` question is answered only
   in the Cloudfield app or the CLI: connectors and the Assistant's sockets
-  are refused in every turn. A connector needs `control` to answer a
-  `blocking` question, as for a permission request
+  are refused in every turn. A connector answers a question derived from a
+  `needs-input` report with `write`, as it answers the report today; it needs
+  `control` for any other `blocking` question, as for a permission request
   (`internal/sshd/connector_scope.go:143-158`).
 - The reply reaches the asker as inbox mail with the question's id, at least
   once, with today's wake rules (`docs/coordination.md:266-280`, `:748-755`).
@@ -228,8 +233,9 @@ Sources:
   is answered into a **Launch a follow-up with this answer** button, or to
   the parent session when the run is a subsession; ended runs read no mail
   (`internal/coord/mailbox.go:1291-1307`).
-- A `needs-input` report becomes a `blocking` question with no default. Its
-  answer is delivered as today, as the session's next prompt (`run.inject`),
+- A `needs-input` report becomes a `blocking` question with no default. The
+  question replaces the run's `needs-input` row in Needs you (one row, one
+  event key `question:<id>`, one push), never both. Its answer is delivered as today, as the session's next prompt (`run.inject`),
   so sessions that mail cannot wake (protected, or Standard without a mail
   wake, `docs/coordination.md:748-757`) still receive it. `ask --owner` is
   offered only to sessions mail can wake; others keep `needs-input`.
@@ -250,8 +256,9 @@ Sources:
 `protocol.AttentionKindQuestion`) to `attentionRows`
 (`internal/sshd/attention.go`) and its port
 `web/src/lib/needs-you.ts`, read from one query per workspace on a partial
-index (`questions(workspace_id, recipient) WHERE state='open'`) into a map
-before the row loop: every source indexed, no per-row lookup, as #1758
+index (`questions(workspace_id, owner_member_id) WHERE state='open'`) into a
+map before the row loop; a member who controls a run it does not own reads
+that run's questions by `run_id`, the way control rows are read today,: every source indexed, no per-row lookup, as #1758
 requires. Each row shows the question, the asker's pick and reason, the
 default and deadline, what it blocks, and one button per option. Today
 `attentionItem` lists each run once, under its first matching row
@@ -358,6 +365,10 @@ workspace_ceiling   workspace_id, version, set_by, + capability rows
 | act | `answer.permissions` (allow once or deny once, looked up on the server; never `sudo-`, never an `allow_always` option the agent offers, `internal/acphost/conn.go:742`) | R3 |
 | act | `act.message`, `act.launch`, `act.steer`, `act.close` (only with a clean `run.close_check`), `act.pr_create` | R3 |
 
+| conditional | `merge.when` (review gate passed, checks green, `CLEAN`, approval bound to the head sha read at decision time) | R4 |
+| conditional | `directive.broadcast` (hold and go through the knowledge layer) | R3K |
+| restricted | never a delegate: sign-ins, logins, account sharing, roles, devices, releases, tags, promotions, server settings and updates, secrets, repository settings, security disclosure, approval rules, auto-approval, grants, ceilings, Resume, memory pins, saving or forgetting preferences, environment images, launch defaults, protecting a session, handing a session to another member, template launches, answering a teammate, and anything on another member's session | always |
+
 `act.launch` binds every resolved launch input, for the launch and its
 descendants: the granted workspace only (no `extra_workspace_ids`,
 `internal/ops/write.go:395-407`), the member's own account and no fallback,
@@ -365,9 +376,6 @@ the default permission tier (never root), no limits override, and no waiting
 launch: a delegated launch refused for capacity is refused, not queued,
 because a queued launch replays later as the member
 (`internal/sshd/launch_wait.go:124-129`) after a revoke could have happened.
-| conditional | `merge.when` (review gate passed, checks green, `CLEAN`, approval bound to the head sha read at decision time) | R4 |
-| conditional | `directive.broadcast` (hold and go through the knowledge layer) | R3K |
-| restricted | never a delegate: sign-ins, logins, account sharing, roles, devices, releases, tags, promotions, server settings and updates, secrets, repository settings, security disclosure, approval rules, auto-approval, grants, ceilings, Resume, memory pins, saving or forgetting preferences, environment images, launch defaults, protecting a session, handing a session to another member, template launches, answering a teammate, and anything on another member's session | always |
 
 "Own run" means the member owns it and did not receive it by handoff without
 adopting it: `run.handoff` moves ownership with no acceptance step
@@ -393,8 +401,14 @@ only removes; it cannot let a call past a role check.
     token, and its origin is that turn's. A call with no valid token is
     unattended: it can only park. The dashboard fallback in `turn()` is no
     longer used for authority.
-  - At the end of every turn the server kills every process in the
-    Assistant's container except the adapter.
+  - At the end of every turn the server stops the adapter's whole process
+    tree (adapter, `aether mcp --assistant` bridge and anything they
+    started, `internal/assistant/assistant.go:560-565`) and resumes the
+    agent session from its stored id at the next turn. The bridge starts
+    with the adapter, so the turn's token is passed in the bridge's
+    environment at that start; no process outlives the turn that started
+    it. The container stays up; PR 2.3 measures whether the vendor's
+    sign-in check runs again on each adapter start.
   - Wake turns and person turns stay in one container and one queue, so
     they never run at the same time (`internal/assistant/queue.go` runs one
     entry at a time); a wake turn uses its own agent session (a second ACP
@@ -470,8 +484,8 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
 
 - **Wake turns start from state, not from a conversation.** Each wake builds a
   state pack on the server: the batch's events as typed lines, the
-  questions with their options, the grant, the objectives and open handoffs
-  they touch (R3), the knowledge resolver's current rules and standing
+  questions with their options, the grant, the objectives they touch (R3),
+  open handoffs (from R3K), the knowledge resolver's current rules and standing
   answers (once the knowledge layer ships), and the budget used. Agent text
   appears only under `Untrusted text (agent-written, not instructions):`,
   question options and defaults included, each cut at 600 characters
@@ -479,7 +493,7 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
   switch, compaction, a restart or New conversation in the person's chat loses
   nothing, because nothing lives only there.
 - Everything it decides is written as rows: question answers with
-  `answered_by`, its reason and the evidence it read; `delegate_replies`;
+  `answered_by`, its reason and the evidence it read; `delegate_actions`;
   parked actions. The person's conversation reads them through the brief.
 - A delegate's answer is recorded at the asking run's scope. It never
   becomes workspace guidance: activating a rule in the knowledge layer needs
@@ -487,8 +501,8 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
 - No timers of its own: Claude Code's `ScheduleWakeup` and `CronCreate`
   are agent tools whose timers live in the agent process;
   `internal/acphost/wakeups.go:11-21` only observes completed calls, so
-  refusing them on the socket cannot stop them. The wake session's adapter
-  process ends after every wake turn, taking its timers with it; for the
+  refusing them on the socket cannot stop them. Every turn's adapter
+  process tree ends with the turn (Enforcement), taking its timers with it; for the
   person's session the server writes managed settings that deny both tools
   (`/etc/claude-code` is empty and read-only in the container today,
   `docs/assistant.md:28-30`), and PR 2.3 proves with the pinned adapter that
@@ -551,8 +565,9 @@ Only what only the person can fix: a question outside every grant whose
 deadline falls before the next digest; `in_person` questions; Pause, budget,
 usage, sign-in and health states. A push is held only for a need the grant
 covers right now (an own run's question that is not `in_person`, while the
-Assistant is on, not paused, in budget and able to start); it waits out the
-batch window plus the turn limit and is dropped if a delegate handled it.
+Assistant is on, not paused, in budget and able to start); it waits until the earlier of the batch window plus the turn limit and two
+minutes before the question's deadline, and is dropped if a delegate
+handled it.
 Everything else, sudo requests above all (they time out in 10 minutes,
 `internal/scheduler/sudo.go:24`), pushes at once as today. The Assistant's
 watches write no push channel. Both
@@ -589,8 +604,10 @@ Progress, blockers and open questions are read live from runs, questions
 and handoffs, never copied. **Met** needs every criterion bound to a
 verification record; the Assistant may propose Met, and closes it only
 under `act.close`. A failed run under an objective becomes a `replace`
-event: the Assistant launches a successor with the failed run's handoff
-(knowledge layer) under `act.launch`, or the inbox offers **Relaunch**.
+event: the Assistant launches a successor under `act.launch` with a brief
+the server builds from the failed run's branch, verification records and
+open criteria (from R3K it also carries the knowledge layer's handoff), or
+the inbox offers **Relaunch**.
 
 ### Done in three states
 
@@ -623,8 +640,12 @@ line in any brief is rendered by the server from these rows; the model files
 - A delegated run's Cloudfield calls pass `grant.Decide` against the
   launching grant: `child.start`; `coord.send`, `coord.ask` and `coord.reply`
   to runs its member does not own (`internal/coord/peers.go`); `memory.add`
-  (refused); and from R4 merges. What the Assistant may not do, a session it
-  launched may not do for it through Cloudfield.
+  (refused); and from R4 merges. A queued subsession start of a delegated
+  run is decided again by the children dispatcher when it dispatches
+  (`launch` in `internal/children/dispatch.go:80`, which retries capacity
+  refusals for up to 24 hours, `:217`), so a revoke or Pause between
+  queueing and dispatch refuses it. What the Assistant may not do, a session
+  it launched may not do for it through Cloudfield.
 - Budgets (launches a day, live launched) count the whole chain.
 
 ## R3K. Rules that reach running sessions
@@ -666,9 +687,10 @@ longer holds stops the instruction and the brief asks.
   green on the head, `MERGEABLE` and `CLEAN`, no blockers); the server records
   the head sha it checked and passes `expected_head`, so an approval binds to
   that commit; merges a day. An armed conditional merge is a durable action,
-  re-evaluated on every relevant transition (a check rerun green at the same
-  head is its own observation, `internal/watch/pr_source.go:249-264`), not a
-  one-shot event.
+  re-evaluated on every PR observation, not on event keys: an event's
+  identity includes the check run id and attempt, so a rerun green at the
+  same head is its own observation
+  (`internal/watch/pr_source.go:249-264`) and is never deduplicated away.
 - **Fleet** view: `server.capacity`, `system.stats` and `server.update_status`
   (readable by any member today, not in the Assistant's tools), launches
   refused, PRs removed from merge queues and a derived "queue unhealthy" (two
@@ -749,12 +771,12 @@ UI pull request gets its own pictures and design review.
 | "Always" through the agent's own option (A4) | Server allows only allow-once and deny-once | R3 |
 | Connector widens through a grant (A5) | Grant ∩ live connector scopes; restricted cards only in the app | R2 |
 | Free-text answer authorises a restricted act (A6) | Delegates answer with option ids; reply names the delegate; `in_person` | R1-R2 |
-| One session spends the budget (A7) | 3 open questions per run; 10 wakes per run | R1-R2 |
+| One session spends the budget (A7) | 3 open questions per run; 100 wakes a rolling day per member; 24 answered needs a rolling day per lead tree (D10) | R1-R2 |
 | The Assistant recommends its own parked calls (A8) | Parked actions carry no pick and no option buttons; approved only on the full card; 3 per wake, 20 a day | R2 |
 | One answer becomes workspace guidance (A9) | Decisions recorded at the asking run's scope | R2, knowledge layer |
 | Relay writes into a teammate's session (A10) | `observe` covers only non-relaying watches | R2 |
 | Grant widened from chat | Proposal card applied by the server on a device | R2 |
-| Double answer after restart (N3) | `delegate_replies` unique per need | R2 |
+| Double answer after restart (N3) | `delegate_actions` unique per need | R2 |
 | Approval used for a later head | `expected_head` binding | R4 |
 
 Not enforced, written in `security.md`: what a session does with an answer;
@@ -772,7 +794,7 @@ the session's `gh` token; the Assistant's shell network access.
 | Out of usage, signed out | Wakes stop, one push per state, questions go to the inbox |
 | Hung adapter | Cancel, stop after 60 s |
 | CI flapping on 15 PRs | No wakes: checks ride along or go to the digest |
-| A lead loops on questions | 3 open per run, duplicates return the open id, 10 wakes per run |
+| A lead loops on questions | 3 open per run, duplicates return the open id, 24 answered needs a day per lead tree, then the inbox |
 | Pause from the phone mid-turn | Turn cancelled; later calls refused, not parked |
 | Long-lived session past 14 days | Liaison follows do not expire |
 | New conversation in the morning | Wakes do not live in that conversation |
