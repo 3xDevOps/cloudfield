@@ -769,15 +769,15 @@ func (e *Engine) writeBareFile(ctx context.Context, repo, ref, name string, cont
 		return FileRead{}, err
 	}
 	if author.Name == "" {
-		author.Name = "Cloudfield"
+		author.Name = committerName
 	}
 	if author.Email == "" {
-		author.Email = "aether@localhost"
+		author.Email = committerEmail
 	}
 	commitEnv := append(env, "GIT_AUTHOR_NAME="+author.Name, "GIT_AUTHOR_EMAIL="+author.Email,
-		"GIT_COMMITTER_NAME=Cloudfield", "GIT_COMMITTER_EMAIL=aether@localhost")
+		"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail)
 	commitArgs := []string{
-		"-c", "user.name=Cloudfield", "-c", "user.email=aether@localhost",
+		"-c", "user.name=" + committerName, "-c", "user.email=" + committerEmail,
 		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
 	}
 	if len(signingKey) > 0 {

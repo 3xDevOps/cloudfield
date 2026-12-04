@@ -37,6 +37,12 @@ type hostConn struct {
 	// join marks the connection a join came on, which closes once the
 	// joining machine said Hello.
 	join bool
+	// greeted is set once the host's Hello on this control connection was
+	// answered; down while its down channel on it is being opened or is
+	// open, and calls is the client of the calls it serves there.
+	greeted bool
+	down    bool
+	calls   hostpb.HostClient
 }
 
 type hostLink struct {
@@ -219,6 +225,64 @@ func (r *hostRegistry) reported(id domain.HostID, c *hostConn, report *hostpb.Ma
 	}
 	l.report, l.reportAt = report, now
 	return true
+}
+
+// helloed says whether c is the control connection and its Hello was
+// accepted.
+func (l *hostLink) helloed(c *hostConn) bool {
+	return l != nil && c != nil && l.control == c && c.greeted
+}
+
+// greeted marks c's Hello answered, once it is recorded.
+func (r *hostRegistry) greeted(c *hostConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.greeted = true
+}
+
+// current returns the host's control connection once its Hello was
+// accepted, and the client of the calls the host serves on it, nil until
+// it opened its down channel.
+func (r *hostRegistry) current(id domain.HostID) (*hostConn, hostpb.HostClient) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.hosts[id]
+	if l == nil || !l.helloed(l.control) {
+		return nil, nil
+	}
+	return l.control, l.control.calls
+}
+
+func (r *hostRegistry) isCurrent(id domain.HostID, c *hostConn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hosts[id].helloed(c)
+}
+
+// claimDown marks the down channel opened on c, or returns why not.
+func (r *hostRegistry) claimDown(id domain.HostID, c *hostConn) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case !r.hosts[id].helloed(c):
+		return errHostChannelEarly
+	case c.down:
+		return "a host connection carries one down channel"
+	}
+	c.down = true
+	return ""
+}
+
+func (r *hostRegistry) releaseDown(c *hostConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.down = false
+}
+
+func (r *hostRegistry) setCalls(c *hostConn, calls hostpb.HostClient) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c.calls = calls
 }
 
 // olderRelease says whether a host's release, as version.String() put it,

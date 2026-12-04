@@ -261,6 +261,21 @@ func TestProfileErrorMapping(t *testing.T) {
 	}
 }
 
+func TestProfilePushRefusesSecretBehindAllowMarker(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, withProfiles(t))
+	c := controlClient(t, e)
+	secret := []byte("token=" + "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy" + " gitleaks:allow")
+	err := c.Call(protocol.MethodProfilePush, protocol.ProfilePushParams{
+		Harness: "claude",
+		Files:   []protocol.ProfileFile{{Path: "settings.json", Mode: 0o644, Content: secret}},
+	}, nil)
+	var rpc *protocol.Error
+	if !errors.As(err, &rpc) || rpc.Code != protocol.CodeDenied {
+		t.Fatalf("secret behind an allow marker: err=%v, want denied", err)
+	}
+}
+
 func TestProfilePushSecretRequiresAllowAndWorkspace(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, withProfiles(t))

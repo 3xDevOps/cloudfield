@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -49,6 +50,27 @@ type fakePrimary struct {
 	hellos atomic.Int32
 	mu     sync.Mutex
 	refuse error
+	// mode is what Hello and heartbeats answer.
+	mode string
+	// controls, downs and streams get each control connection, each down
+	// channel's client and each stream a host opens, when a test reads
+	// them; nil drops them.
+	controls chan *ssh.ServerConn
+	downs    chan hostpb.HostClient
+	streams  chan ssh.NewChannel
+}
+
+func give[T any](c chan T, v T) {
+	select {
+	case c <- v:
+	default:
+	}
+}
+
+func (p *fakePrimary) setMode(mode string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.mode = mode
 }
 
 func startPrimary(t *testing.T) *fakePrimary {
@@ -57,7 +79,7 @@ func startPrimary(t *testing.T) *fakePrimary {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &fakePrimary{key: newKey(t), ln: ln}
+	p := &fakePrimary{key: newKey(t), ln: ln, mode: "joined"}
 	cfg := &ssh.ServerConfig{PublicKeyCallback: func(cm ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
 		if kind, _ := hostproto.ParseUser(cm.User()); kind == hostproto.UserMember {
 			return nil, errors.New("not a host")
@@ -86,15 +108,28 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	defer sconn.Close() //nolint:errcheck // test
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
+		if nc.ChannelType() == hostproto.ChannelStream {
+			give(p.streams, nc)
+			continue
+		}
 		ch, chReqs, err := nc.Accept()
 		if err != nil {
 			return
 		}
 		go ssh.DiscardRequests(chReqs)
-		if nc.ChannelType() == hostproto.ChannelControl {
+		conn := chanconn.New(ch, sconn.LocalAddr(), sconn.RemoteAddr())
+		switch nc.ChannelType() {
+		case hostproto.ChannelControl:
 			g := grpc.NewServer()
 			hostpb.RegisterPrimaryServer(g, p)
-			go func() { _ = g.Serve(chanconn.Listen(chanconn.New(ch, sconn.LocalAddr(), sconn.RemoteAddr()))) }()
+			go func() { _ = g.Serve(chanconn.Listen(conn)) }()
+			give(p.controls, sconn)
+		case hostproto.ChannelDown:
+			gc, err := chanconn.Client(conn)
+			if err != nil {
+				return
+			}
+			give(p.downs, hostpb.NewHostClient(gc))
 		}
 	}
 }
@@ -107,11 +142,13 @@ func (p *fakePrimary) Hello(context.Context, *hostpb.HelloRequest) (*hostpb.Hell
 	}
 	p.hellos.Add(1)
 	return &hostpb.HelloReply{HostId: "host-hello", ServerId: edgeproto.ServerID(p.key.PublicKey()),
-		Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion, Mode: "joined", Release: "v1.0.0 (test)"}, nil
+		Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion, Mode: p.mode, Release: "v1.0.0 (test)"}, nil
 }
 
 func (p *fakePrimary) Heartbeat(_ context.Context, r *hostpb.HeartbeatRequest) (*hostpb.HeartbeatReply, error) {
-	return &hostpb.HeartbeatReply{Seq: r.GetSeq(), Mode: "joined"}, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return &hostpb.HeartbeatReply{Seq: r.GetSeq(), Mode: p.mode}, nil
 }
 
 func (p *fakePrimary) Report(context.Context, *hostpb.MachineReport) (*hostpb.ReportReply, error) {
@@ -121,8 +158,13 @@ func (p *fakePrimary) Report(context.Context, *hostpb.MachineReport) (*hostpb.Re
 // startLink runs a linker to addr, pinned to serverID, with short timings.
 func startLink(t *testing.T, addr, serverID string) *linker {
 	t.Helper()
+	return startLinkWith(t, addr, serverID, ServeOptions{})
+}
+
+func startLinkWith(t *testing.T, addr, serverID string, opts ServeOptions) *linker {
+	t.Helper()
 	l := &linker{
-		dataDir: t.TempDir(), link: Link{Primary: addr, ServerID: serverID, HostID: "host-test"}, signer: newKey(t),
+		dataDir: t.TempDir(), link: Link{Primary: addr, ServerID: serverID, HostID: "host-test"}, signer: newKey(t), opts: opts,
 		heartbeat: 50 * time.Millisecond, report: 100 * time.Millisecond, grace: 600 * time.Millisecond, refusedRetry: 300 * time.Millisecond,
 	}
 	l.status = Status{State: StateConnecting, Since: time.Now()}
@@ -365,5 +407,140 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 	}
 	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("key after a refused join: %v; want none", err)
+	}
+}
+
+type fakeHost struct {
+	hostpb.UnimplementedHostServer
+}
+
+func (fakeHost) List(context.Context, *hostpb.ListRequest) (*hostpb.ListReply, error) {
+	return &hostpb.ListReply{GroupFrozen: true}, nil
+}
+
+// echoTunnel answers each guest stream with its payload and hands over
+// each link's way to open streams.
+type echoTunnel struct {
+	opens chan func([]byte) (ssh.Channel, error)
+}
+
+func (echoTunnel) Guest(_ context.Context, nc ssh.NewChannel) {
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	_, _ = ch.Write(nc.ExtraData())
+	_ = ch.Close()
+}
+
+func (e echoTunnel) Linked(_ context.Context, open func([]byte) (ssh.Channel, error)) {
+	e.opens <- open
+}
+
+func receive[T any](t *testing.T, what string, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no %s", what)
+		panic("unreachable")
+	}
+}
+
+// A host opens its down channel once its mode is past joined and serves
+// its calls there, answers guest streams through its tunnel, and opens
+// streams to the primary. A cut link ends the calls on it at once and the
+// next link opens a new down channel.
+func TestHostChannels(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.controls, p.downs, p.streams = make(chan *ssh.ServerConn, 4), make(chan hostpb.HostClient, 4), make(chan ssh.NewChannel, 4)
+	proxy := linktest.New(t, p.ln.Addr().String())
+	tunnel := echoTunnel{opens: make(chan func([]byte) (ssh.Channel, error), 4)}
+	l := startLinkWith(t, proxy.Addr(), edgeproto.ServerID(p.key.PublicKey()), ServeOptions{Calls: fakeHost{}, Tunnel: tunnel})
+	waitStatus(t, l, "connected", func(s Status) bool { return s.State == StateConnected })
+	control := receive(t, "control connection", p.controls)
+
+	time.Sleep(200 * time.Millisecond)
+	if len(p.downs) != 0 {
+		t.Fatal("a joined host opened its down channel")
+	}
+	p.setMode("named")
+	calls := receive(t, "down channel after the mode changed", p.downs)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if reply, err := calls.List(ctx, &hostpb.ListRequest{}); err != nil || !reply.GetGroupFrozen() {
+		t.Fatalf("List on the down channel = %v, %v", reply, err)
+	}
+
+	payload := []byte(`{"run_id":"run-a","generation":1,"port":2}`)
+	guest, reqs, err := control.OpenChannel(hostproto.ChannelGuest, payload)
+	if err != nil {
+		t.Fatalf("open a guest stream: %v", err)
+	}
+	go ssh.DiscardRequests(reqs)
+	if got, rerr := io.ReadAll(guest); rerr != nil || string(got) != string(payload) {
+		t.Fatalf("guest stream answered %q, %v", got, rerr)
+	}
+
+	open := receive(t, "stream opener", tunnel.opens)
+	opened := make(chan ssh.Channel, 1)
+	go func() {
+		ch, oerr := open([]byte("from a VM"))
+		if oerr != nil {
+			t.Errorf("open a stream: %v", oerr)
+		}
+		opened <- ch
+	}()
+	nc := receive(t, "stream", p.streams)
+	if string(nc.ExtraData()) != "from a VM" {
+		t.Fatalf("stream payload %q", nc.ExtraData())
+	}
+	ch, sreqs, err := nc.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ssh.DiscardRequests(sreqs)
+	_, _ = ch.Write([]byte("x"))
+	_ = ch.Close()
+	if got, err := io.ReadAll(receive(t, "opened stream", opened)); err != nil || string(got) != "x" {
+		t.Fatalf("stream read %q, %v", got, err)
+	}
+
+	proxy.Cut()
+	start := time.Now()
+	if _, err := calls.List(ctx, &hostpb.ListRequest{}); status.Code(err) != codes.Unavailable || time.Since(start) > time.Second {
+		t.Fatalf("List on a cut link = %v after %s; want Unavailable at once", err, time.Since(start))
+	}
+	if _, err := open(nil); err == nil {
+		t.Fatal("a stream opened on a cut link")
+	}
+	again := receive(t, "down channel on the next link", p.downs)
+	if _, err := again.List(ctx, &hostpb.ListRequest{}); err != nil {
+		t.Fatalf("List on the next link: %v", err)
+	}
+	receive(t, "stream opener of the next link", tunnel.opens)
+}
+
+// A host given no calls and no tunnel opens no down channel and refuses
+// guest streams, as before either existed.
+func TestHostWithoutOptionsServesNothingNew(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.controls, p.downs = make(chan *ssh.ServerConn, 4), make(chan hostpb.HostClient, 4)
+	p.setMode("on")
+	l := startLink(t, p.ln.Addr().String(), edgeproto.ServerID(p.key.PublicKey()))
+	waitStatus(t, l, "connected", func(s Status) bool { return s.State == StateConnected })
+	control := receive(t, "control connection", p.controls)
+	_, _, err := control.OpenChannel(hostproto.ChannelGuest, nil)
+	var open *ssh.OpenChannelError
+	if !errors.As(err, &open) || open.Reason != ssh.UnknownChannelType {
+		t.Fatalf("guest stream to a host without a tunnel = %v; want unknown channel type", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if len(p.downs) != 0 {
+		t.Fatal("a host without calls opened its down channel")
 	}
 }
