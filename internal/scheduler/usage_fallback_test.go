@@ -895,6 +895,34 @@ func TestBackgroundRunMovedToAnAccountThatRefusesItsModelEnds(t *testing.T) {
 	}
 }
 
+// A Background run moved off a usage limit to an account whose agent cannot
+// be opened ends failed with the reason, not Working.
+func TestBackgroundRunMovedToAnAgentThatCannotOpenEnds(t *testing.T) {
+	t.Parallel()
+	e, rt, notes := newFallbackEnv(t, func(cfg *Config) {
+		cfg.Harnesses["codex"] = HarnessSpec{HeadlessArgs: []string{"fake-agent", "-p", "{task}"}, ACPArgs: []string{"acp-mock"}}
+	})
+	e.share(t)
+	writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
+	e.sched.UseUsageFallback(UsageFallback{Usage: codexUsage{}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	var creates atomic.Int32
+	e.rt.createHook = func() {
+		if creates.Add(1) == 2 {
+			rt.mu.Lock()
+			rt.startErr = errors.New("start acp-mock: exec: no such file")
+			rt.mu.Unlock()
+		}
+	}
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, acpmock.PromptUsageLimit, "codex", domain.LaunchHeadless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if !strings.Contains(got.Reason, "no such file") {
+		t.Fatalf("reason %q, want the failed open", got.Reason)
+	}
+}
+
 // A move records the run on Grace's account before it replaces the
 // container, and a server can stop anywhere after. With the move's own
 // container recorded, the restart resumes the session on Grace's account and

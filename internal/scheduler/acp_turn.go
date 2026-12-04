@@ -134,7 +134,9 @@ func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st ac
 		d.s.mu.Lock()
 		entry.failReason = stopped
 		d.s.mu.Unlock()
-		d.endOneShot(entry, r, false, report)
+		// A move that replaced the container took r off the run; the agent
+		// it opened, or the failed open it recorded, is the one to end.
+		d.endOneShot(entry, d.current(entry.runID), false, report)
 	}
 }
 
