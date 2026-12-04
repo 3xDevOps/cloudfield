@@ -79,7 +79,7 @@ export function runSegments({ run, shown, since, changes, now, floor }: SegmentI
   const current: SegmentState = run.status === 'queued' || run.status === 'provisioning' ? 'starting' : shown
   const clamp = (t: number) => Math.min(end, Math.max(created, t))
   const asked = live && current === 'needs-you' && since !== run.stateChangedAt ? clamp(Date.parse(since)) : undefined
-  const served = asked === undefined ? current : stateOf(run.status, run.state)
+  const served = asked === undefined ? current : stateOf(run.status, run.state === 'needs-you' && run.status === 'running' ? undefined : run.state)
   const inside = changes.filter((change) => change.t >= created - 1000 && change.t <= end + 1000)
   let points: { t: number; state: SegmentState }[] = [{ t: created, state: 'starting' }]
   const started = run.started_at ? clamp(Date.parse(run.started_at)) : undefined

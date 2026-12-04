@@ -94,6 +94,16 @@ describe('runSegments', () => {
       .toEqual({ state: 'running', start: t0 + 2 * min, end: t0 + 55 * min })
   })
 
+  it('draws the turn before its first request from the run\'s status, not from the request', () => {
+    const asking = { ...live, state: 'needs-you' as const, stateChangedAt: at(2), needs_you_since: at(59) }
+    expect(runSegments({ run: asking, shown: 'needs-you', since: at(59), changes: [], now, floor: -Infinity }).map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min]))
+      .toEqual([
+        ['starting', 0, 2],
+        ['running', 2, 59],
+        ['needs-you', 59, 60],
+      ])
+  })
+
   it('draws an open request as one Needs you to now, over the history that follows it', () => {
     const changes = statusChanges([status('r', 30 + 0.05 / 60, 'running', 'running', 'working', 1), status('r', 40, 'running', 'needs-attention', 'needs-you', 2)]).get('r')!
     const parked = { ...live, status: 'needs-attention' as const, state: 'needs-you' as const, stateChangedAt: at(40), needs_you_since: at(30) }

@@ -2264,7 +2264,8 @@ the last change shows the viewer's own state (`presentRun`), which alone
 knows Needs you, Paused and Finished: review. A request opened in a running
 turn changes no status, so a Needs you dated by its request (a permission,
 a question, a queued message) starts when the request opened, the time the
-card and sidebar show, and the span before it keeps the server's state. Once
+card and sidebar show, and the span before it keeps the server's state, or
+Running when that state is the request itself. Once
 a session ends, its working spans take its outcome's colour, so only live
 work reads Working. Time
 before the history read is a dotted outline that says "History not loaded";
