@@ -251,7 +251,7 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
       help={[
         'How many open sessions, subsessions included, a member may have when they start or reopen one. Past it a launch or relaunch is refused and a subsession waits until one closes; a handoff can still take a member over it. Empty or 0 is no limit.',
         saved ? `Now: ${saved}.` : 'Now: no limit.',
-        suggested > 0 && `Suggested: ${suggested}, the most any member has open now, so nobody's open work is refused.`,
+        suggested > 0 && `Suggested: ${suggested}, the most any member has live now; at ${suggested} that member can start no more until one closes.`,
       ].filter(Boolean).join(' ')}
       control={(
         <div className="flex items-center gap-2">

@@ -462,7 +462,8 @@ admin`: the number to close leaves them one under the limit.
 
 A super admin sets it in **Settings → Server → Live sessions per member**,
 which calls `server.live_session_limit`. The row suggests the most live
-sessions any member owns now, so that value refuses nobody's open work. No
+sessions any member owns now; at that value a member who has that many can
+start no more until one closes. No
 role, launch option, preference or grant raises it for one member; a super
 admin's own sessions count too.
 
