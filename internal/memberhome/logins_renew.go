@@ -158,22 +158,27 @@ func (l *Logins) RemoveSuperseded(member domain.MemberID, agent string, id domai
 	return nil
 }
 
-// renewed lists the rels beside login base that belong to it by Renew:
-// its renewed directories and its current file, a pending one included.
-func renewed(root *os.Root, base string) ([]string, error) {
+// renewed lists the rels beside login base that belong to it by Renew: its
+// renewed directories, then its current file, a pending one included. List
+// finds the login by that file, so Move and Remove handle it last, and one
+// they stop part way through is listed for a retry.
+func renewed(root *os.Root, base string) (dirs, pointers []string, err error) {
 	entries, err := fs.ReadDir(root.FS(), path.Dir(base))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("memberhome: list %s: %w", path.Dir(base), err)
+		return nil, nil, fmt.Errorf("memberhome: list %s: %w", path.Dir(base), err)
 	}
-	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, path.Base(base)+loginRenewedSep) || strings.HasPrefix(name, path.Base(base)+loginCurrentSuffix) {
-			out = append(out, path.Join(path.Dir(base), name))
+		rel := path.Join(path.Dir(base), name)
+		switch {
+		case strings.HasPrefix(name, path.Base(base)+loginRenewedSep):
+			dirs = append(dirs, rel)
+		case strings.HasPrefix(name, path.Base(base)+loginCurrentSuffix):
+			pointers = append(pointers, rel)
 		}
 	}
-	return out, nil
+	return dirs, pointers, nil
 }

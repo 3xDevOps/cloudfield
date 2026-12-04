@@ -737,7 +737,12 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 			}
 			errs = append(errs, s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID))
 		default:
+			// Under the lock a sign-in again holds while Renew moves a
+			// directory in and then names it, so that one is never taken
+			// for an old one.
+			unlock := s.LockLogins(l.Member)
 			errs = append(errs, s.dropKept(ctx, l.Member, l.Agent, l.ID))
+			unlock()
 		}
 	}
 	return errors.Join(errs...)

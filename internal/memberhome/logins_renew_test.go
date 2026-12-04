@@ -91,3 +91,32 @@ func TestRenewGivesALoginANewDirectory(t *testing.T) {
 		t.Fatalf("after Remove the agent's directory holds %v, %v; want nothing", entries, err)
 	}
 }
+
+// A Move that stops part way through leaves the renewed login listed where
+// it was, so the next reconcile finds it and moves the rest.
+func TestAMoveThatStopsLeavesARenewedLoginListed(t *testing.T) {
+	l := newTestLogins(t)
+	const work, sign domain.LoginID = "lgn-work000000", "lgn-sign000000"
+	for _, id := range []domain.LoginID{work, sign} {
+		dir, err := l.Add("mem-ada", "claude", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLoginFile(t, dir, LoginCredentials, `{}`)
+	}
+	if err := l.Renew("mem-ada", "claude", sign, work); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveSuperseded("mem-ada", "claude", work); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(l.Root(), "mem-bo", "claude", string(work)+loginRenewedSep+string(sign))
+	writeLoginFile(t, blocker, "taken", "x")
+
+	if err := l.Move("mem-ada", "mem-bo", "claude", work); err == nil {
+		t.Fatal("Move onto a taken directory succeeded")
+	}
+	if got, err := l.List("mem-ada"); err != nil || len(got) != 1 || got[0].ID != work {
+		t.Fatalf("List of the old owner after a Move that stopped = %+v, %v; want work", got, err)
+	}
+}

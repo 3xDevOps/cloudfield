@@ -229,16 +229,16 @@ func (l *Logins) Remove(member domain.MemberID, agent string, id domain.LoginID)
 		return fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	more, err := renewed(root, rel)
+	dirs, pointers, err := renewed(root, rel)
 	if err != nil {
 		return err
 	}
-	for _, r := range more {
+	for _, r := range append(append(dirs, rel), pointers...) {
 		if err := l.removeRel(r); err != nil {
 			return err
 		}
 	}
-	return l.removeRel(rel)
+	return nil
 }
 
 // Kept reports whether Replace keeps anything of the login's.
@@ -306,17 +306,17 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 		return fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	more, err := renewed(root, src)
+	dirs, pointers, err := renewed(root, src)
 	if err != nil {
 		return err
 	}
-	if _, err := root.Lstat(src); errors.Is(err, fs.ErrNotExist) && len(more) == 0 {
+	if _, err := root.Lstat(src); errors.Is(err, fs.ErrNotExist) && len(dirs)+len(pointers) == 0 {
 		return nil
 	}
 	if err := ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	for _, from := range append([]string{src, src + loginKeptSuffix}, more...) {
+	for _, from := range append(append([]string{src, src + loginKeptSuffix}, dirs...), pointers...) {
 		to := path.Join(path.Dir(dst), path.Base(dst)+strings.TrimPrefix(path.Base(from), path.Base(src)))
 		if err := root.Rename(from, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("memberhome: move login %s: %w", id, err)
