@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -364,4 +365,96 @@ func TestAWatchThatCannotReadItsBranchPublishesOnceItCan(t *testing.T) {
 		t.Fatalf("the watch never read its branch through the failing read: %v", statErr)
 	}
 	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
+}
+
+// With its diff watch running, a session that amends a commit it published
+// into one over the bound has the amend published by cleanup once the bound
+// is raised: the snapshots the watch takes between do not lose the tip the
+// session published.
+func TestCleanupPublishesAnAmendWhileTheWatchSnapshots(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "amend", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	first := commitRandom(t, checkout, "small.bin", 100)
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == first })
+	store, err := e.snapshotStorePath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(checkout, "draft.txt"), []byte("draft\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		out, _ := exec.Command("git", "-C", store, "cat-file", "-t", snapshotPublishedRef).Output()
+		return strings.TrimSpace(string(out)) == "tree"
+	})
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	data := make([]byte, 100_000)
+	_, _ = rand.Read(data)
+	if err = os.WriteFile(filepath.Join(checkout, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "add", "big.bin")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "--amend", "--no-edit")...)
+	amend := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	e.StopDiffWatch("run1")
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout once the bound is raised: %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != amend {
+		t.Fatalf("%s = %s after cleanup, want the amend %s", branch, tip, amend)
+	}
+}
+
+// The tip a publish records stays out of the session's diff history: once
+// the checkout goes, the session's patch still renders, and its store
+// keeps none of the workspace's own history.
+func TestThePublishedTipStaysOutOfTheDiffHistory(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	work := filepath.Join(t.TempDir(), "work")
+	runCheckoutGit(t, filepath.Dir(work), "clone", "--quiet", repo, work)
+	commitRandom(t, work, "history.bin", 200_000)
+	runCheckoutGit(t, work, "push", "--quiet", "origin", "HEAD:main")
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "history", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "small.bin", 100)
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
+	if err = os.WriteFile(filepath.Join(checkout, "draft.txt"), []byte("draft\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		out, _ := exec.Command("git", "-C", store, "cat-file", "-t", snapshotPublishedRef).Output()
+		return strings.TrimSpace(string(out)) == "tree"
+	})
+	e.StopDiffWatch("run1")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+	if _, err = e.RunPatch(ctx, "run1", PatchRequest{}); err != nil {
+		t.Fatalf("RunPatch of the ended session: %v", err)
+	}
+	for line := range strings.SplitSeq(runCheckoutGit(t, store, "count-objects", "-v"), "\n") {
+		if kib, ok := strings.CutPrefix(line, "size-pack: "); ok {
+			if n, convErr := strconv.Atoi(kib); convErr != nil || n >= 100 {
+				t.Fatalf("the ended session's store packs %s KiB, want none of the workspace's 200 KB history", kib)
+			}
+		}
+	}
 }

@@ -786,8 +786,10 @@ func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta run
 }
 
 // publishedTipRef, in a session's store, names the last tip a publish of
-// the session moved its branch to. Members cannot write the store.
-const publishedTipRef = "refs/aether/published"
+// the session moved its branch to. Members cannot write the store. It is
+// outside refs/aether/, which the diff history owns: the snapshots and the
+// retention of that history must not read or pack the commit it names.
+const publishedTipRef = "refs/cloudfield/published-tip"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches. Snapshot objects are detached from the checkout's
