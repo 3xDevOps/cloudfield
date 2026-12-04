@@ -2064,15 +2064,25 @@ reconnects, and the edge stores that push at its usual pace of one store per
 server every 5 s. Should that store fail too, its delay starts again at 5 s,
 not at the old connection's delay.
 
-A directory that is wrong, rather than unstorable, shows in one of four ways:
+A push whose store failed is dropped, not tried again, when an account deletion
+owed to that server was recorded after the server pushed it, as `aether-edge
+accounts delete` records one: storing it would bring back the deleted account's
+memberships. The edge logs `relay: directory not stored; an account deletion
+owed to the server was recorded after it was pushed` with the server id, and
+keeps the directory the deletion left until the server pushes again. The server
+pushes when its directory changes and each time it connects.
+
+A directory that is wrong, rather than unstorable, shows in one of five ways:
 
 - The server finds its own directory over 1000 entries or holding an invalid
   entry: it sends nothing and logs `edge: push directory` with the error to
   `journalctl -u aether-server`. The edge keeps the connection and the directory
   it stored before.
-- The edge cannot decode the frame, for example an invitation whose
-  `expires_at` is not a time: it logs `relay: control channel closed` with an
-  `edgeproto: decode directory` error and closes the control connection.
+- The frame is not JSON: it logs `relay: control channel closed` with an
+  `edgeproto: decode control message` error and closes the control connection.
+- The frame is JSON, but a field has the wrong type, for example an invitation
+  whose `expires_at` is not a time: it logs `relay: control channel closed`
+  with an `edgeproto: decode directory` error and closes the control connection.
 - The frame decodes, but has more than 1000 entries or an invalid entry: it
   logs `relay: control channel closed` with an `edgeproto: invalid directory`
   error and closes the control connection.

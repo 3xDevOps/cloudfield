@@ -74,6 +74,9 @@ type Directory interface {
 	// and DeletionApplied forgets one once serverID applied it.
 	PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error)
 	DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error
+	// DeletionOwedSince reports whether an account deletion owed to
+	// serverID was recorded at or after t.
+	DeletionOwedSince(ctx context.Context, serverID string, t time.Time) (bool, error)
 }
 
 // ConnectorRecorder records that the claimed server serverID got a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
@@ -101,6 +102,10 @@ func (d relayDirectory) DropOwner(ctx context.Context, serverID string) error {
 
 func (d relayDirectory) PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
 	return d.s.store.PendingDeletions(ctx, serverID)
+}
+
+func (d relayDirectory) DeletionOwedSince(ctx context.Context, serverID string, t time.Time) (bool, error) {
+	return d.s.store.DeletionOwedSince(ctx, serverID, t)
 }
 
 func (d relayDirectory) DeletionApplied(ctx context.Context, serverID string, del edgeproto.AccountDeleted) error {

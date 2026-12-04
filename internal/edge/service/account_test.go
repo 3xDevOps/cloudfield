@@ -72,6 +72,9 @@ func checkDeleted(t *testing.T, h *harness, f accountFixture) {
 		if err != nil || len(owed) != 1 || owed[0] != (edgeproto.AccountDeleted{Provider: me.Provider, Subject: me.Subject}) {
 			t.Errorf("owed to %s: %+v, %v", id, owed, err)
 		}
+		if since, err := dir.DeletionOwedSince(ctx, id, h.clock.Now()); err != nil || !since {
+			t.Errorf("deletion owed to %s since the deletion: %v, %v; want true", id, since, err)
+		}
 	}
 	if owed, err := dir.PendingDeletions(ctx, f.invite); err != nil || len(owed) != 0 {
 		t.Errorf("owed to %s, where the account was only invited: %+v, %v", f.invite, owed, err)

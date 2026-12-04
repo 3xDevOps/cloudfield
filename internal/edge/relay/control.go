@@ -647,12 +647,15 @@ func (r *Relay) deletionApplied(reg *registration, d edgeproto.AccountDeleted) {
 	}
 }
 
-// directoryPush is a directory reg pushed, waiting to be stored, and how
-// long to wait before storing it again should its store fail.
+// directoryPush is a directory reg pushed at queued, waiting to be
+// stored, and how long to wait before storing it again should its store
+// fail. retried marks a push whose store failed.
 type directoryPush struct {
 	reg     *registration
 	entries []edgeproto.DirectoryEntry
+	queued  time.Time
 	retry   time.Duration
+	retried bool
 }
 
 // directoryWrite holds a claimed server's latest directory push waiting
@@ -688,7 +691,7 @@ func (r *Relay) queueDirectoryLocked(reg *registration, entries []edgeproto.Dire
 	if p := w.pending; p != nil && p.reg == reg {
 		retry = p.retry
 	}
-	w.pending = &directoryPush{reg: reg, entries: entries, retry: retry}
+	w.pending = &directoryPush{reg: reg, entries: entries, queued: time.Now(), retry: retry}
 }
 
 // maxDirectoryRetry bounds the wait before storing again a directory whose
@@ -701,7 +704,10 @@ const maxDirectoryRetry = time.Minute
 // skip the wait. A store that fails other than by a refusal is retried
 // while its control channel lasts, at a doubling interval: the server
 // pushes a directory only when it changes, so it would not send this one
-// again. A push whose control channel has ended is dropped unstored.
+// again. A push whose control channel has ended is dropped unstored, and
+// so is a retry pushed before an account deletion owed to the server was
+// recorded: the deletion removed the account's memberships, which the
+// retry would store again.
 func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
 	for {
 		r.mu.Lock()
@@ -718,7 +724,17 @@ func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
 			continue
 		}
 		var backoff time.Duration
-		err := r.storeDirectory(p.reg, p.entries)
+		var err error
+		if p.retried {
+			err = r.deletionOwedSince(p)
+		}
+		if errors.Is(err, errDeletionOwed) {
+			slog.Warn("relay: directory not stored; an account deletion owed to the server was recorded after it was pushed", "server", serverID)
+			continue
+		}
+		if err == nil {
+			err = r.storeDirectory(p.reg, p.entries)
+		}
 		var refusal edgeproto.Refusal
 		switch {
 		case err == nil || p.reg.ctx.Err() != nil:
@@ -731,7 +747,7 @@ func (r *Relay) storeDirectories(serverID string, w *directoryWrite) {
 			r.mu.Lock()
 			switch {
 			case w.pending == nil:
-				w.pending = &directoryPush{reg: p.reg, entries: p.entries, retry: next}
+				w.pending = &directoryPush{reg: p.reg, entries: p.entries, queued: p.queued, retry: next, retried: true}
 			case w.pending.reg == p.reg:
 				w.pending.retry = next
 			}
@@ -757,6 +773,23 @@ func (r *Relay) waitDirectory(d time.Duration, done <-chan struct{}) bool {
 		return false
 	}
 	return true
+}
+
+var errDeletionOwed = errors.New("relay: an account deletion owed to the server was recorded after the push")
+
+// deletionOwedSince returns errDeletionOwed when an account deletion owed
+// to p's server was recorded at or after p was queued.
+func (r *Relay) deletionOwedSince(p *directoryPush) error {
+	ctx, cancel := context.WithTimeout(p.reg.ctx, directoryTimeout)
+	defer cancel()
+	owed, err := r.dir.DeletionOwedSince(ctx, p.reg.id, p.queued)
+	switch {
+	case err != nil:
+		return fmt.Errorf("relay: read deletions owed to %s: %w", p.reg.id, err)
+	case owed:
+		return errDeletionOwed
+	}
+	return nil
 }
 
 func (r *Relay) storeDirectory(reg *registration, entries []edgeproto.DirectoryEntry) error {

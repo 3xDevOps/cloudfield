@@ -57,6 +57,9 @@ type fakeDir struct {
 	// recordErr, when set, is what recording an owner fails with.
 	recordErr error
 	pending   map[string][]edgeproto.AccountDeleted
+	// owedAt is when the latest deletion owed to each server was
+	// recorded.
+	owedAt map[string]time.Time
 	// enrollments are "<server id> <relay origin> <agent version>" for
 	// each Enroll and RecordClaim, and connectorUses "<server id>
 	// <relay origin>" for each ConnectorUsed.
@@ -222,6 +225,31 @@ func (d *fakeDir) DeletionApplied(_ context.Context, serverID string, del edgepr
 	return nil
 }
 
+func (d *fakeDir) DeletionOwedSince(_ context.Context, serverID string, t time.Time) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at, ok := d.owedAt[serverID]
+	return ok && !at.Before(t), nil
+}
+
+// deleteAccount deletes a as an operator's `aether-edge accounts delete`
+// does at time at: its devices and its memberships go, and serverID,
+// where it was a member, is owed the deletion.
+func (d *fakeDir) deleteAccount(serverID string, a edgeproto.Account, at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for token, e := range d.tokens {
+		if e.account.Subject == a.Subject {
+			delete(d.tokens, token)
+		}
+	}
+	d.dirs[serverID] = slices.DeleteFunc(d.dirs[serverID], func(e edgeproto.DirectoryEntry) bool {
+		return e.Kind == edgeproto.EntryMember && e.Subject == a.Subject
+	})
+	d.pending[serverID] = append(d.pending[serverID], edgeproto.AccountDeleted{Provider: a.Provider, Subject: a.Subject})
+	d.owedAt[serverID] = at
+}
+
 func (d *fakeDir) owner(serverID string) (edgeproto.Principal, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -326,6 +354,7 @@ func newEnvKeyed(t *testing.T, key ed25519.PrivateKey, budget int64, egress *fak
 			dirs:          map[string][]edgeproto.DirectoryEntry{},
 			admittedCalls: map[edgeproto.Principal]int{},
 			pending:       map[string][]edgeproto.AccountDeleted{},
+			owedAt:        map[string]time.Time{},
 		},
 		egress:  egress,
 		edgeKey: key,

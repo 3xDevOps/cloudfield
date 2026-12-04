@@ -353,9 +353,18 @@ func TestDeleteAccount(t *testing.T) {
 		if perr != nil || len(owed) != 1 || owed[0] != (edgeproto.AccountDeleted{Provider: a.Provider, Subject: a.Subject}) {
 			t.Errorf("owed to %s: %+v, %v", sid, owed, perr)
 		}
+		if since, perr := s.DeletionOwedSince(ctx, sid, testNow); perr != nil || !since {
+			t.Errorf("deletion owed to %s since the moment it was recorded: %v, %v; want true", sid, since, perr)
+		}
+		if since, perr := s.DeletionOwedSince(ctx, sid, testNow.Add(time.Nanosecond)); perr != nil || since {
+			t.Errorf("deletion owed to %s since after it was recorded: %v, %v; want false", sid, since, perr)
+		}
 	}
 	if owed, perr := s.PendingDeletions(ctx, serverC); perr != nil || len(owed) != 0 {
 		t.Errorf("owed to %s, which never named the account: %+v, %v", serverC, owed, perr)
+	}
+	if since, perr := s.DeletionOwedSince(ctx, serverC, testNow.Add(-time.Hour)); perr != nil || since {
+		t.Errorf("deletion owed to %s, which never named the account: %v, %v; want false", serverC, since, perr)
 	}
 	var left int
 	for _, table := range []string{"web_sessions", "devices", "device_authorizations"} {

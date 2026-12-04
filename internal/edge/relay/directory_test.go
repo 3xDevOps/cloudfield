@@ -375,3 +375,67 @@ func TestReconnectedServerStartsAtTheUsualRetry(t *testing.T) {
 			waited, e.r.directoryInterval, log)
 	}
 }
+
+// pushMembers pushes a directory labelled login that names members.
+func pushMembers(t *testing.T, ws *websocket.Conn, login string, members ...edgeproto.Account) {
+	t.Helper()
+	d := directoryOf(login)
+	for _, m := range members {
+		d.Entries = append(d.Entries, edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: m.Provider, Subject: m.Subject, Role: "collaborator"})
+	}
+	send(t, ws, d)
+}
+
+func noDirectoryWorker(e *env, id string) func() bool {
+	return func() bool {
+		e.r.mu.Lock()
+		defer e.r.mu.Unlock()
+		return e.r.directories[id] == nil
+	}
+}
+
+// An operator deletes a member's account while a push that still names
+// the member waits to be stored again. The server learns of the deletion
+// only when it next enrolls, so it pushes nothing meanwhile.
+func TestRetryAfterAnAccountDeletionStoresNothing(t *testing.T) {
+	e := newEnv(t)
+	a, _, id := claimedServer(t, e)
+	gone, stays := account("gone"), account("stays")
+	e.dir.addMember(id, gone)
+	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "change" && n == 1 })
+
+	pushMembers(t, a.ws, "change", gone, stays)
+	held := c.backoff(1)
+	e.dir.deleteAccount(id, gone, time.Now())
+	held.release(true)
+	c.fireUntil("the directory store ended", noDirectoryWorker(e, id))
+
+	if log := c.events(); countStores(log, "change") != 1 {
+		t.Fatalf("the push from before the deletion was stored again; log %v", log)
+	}
+	_, token := e.addDevice(t, gone, "signed-in-again")
+	if status, text := e.get(t, id, bearerHeader(token)); text != string(edgeproto.RefusalNotMember) {
+		t.Fatalf("the deleted account, signed in again: %d %q, want %q", status, text, edgeproto.RefusalNotMember)
+	}
+}
+
+func TestRetryAfterAnEarlierAccountDeletionStores(t *testing.T) {
+	e := newEnv(t)
+	a, _, id := claimedServer(t, e)
+	gone, stays := account("gone"), account("stays")
+	e.dir.addMember(id, gone)
+	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "change" && n == 1 })
+
+	e.dir.deleteAccount(id, gone, time.Now())
+	pushMembers(t, a.ws, "change", stays)
+	c.backoff(1).release(true)
+	c.fireUntil("the retry stored", func() bool {
+		e.dir.mu.Lock()
+		defer e.dir.mu.Unlock()
+		d := e.dir.dirs[id]
+		return len(d) == 2 && d[1].Subject == stays.Subject
+	})
+	if log := c.events(); countStores(log, "change") != 2 {
+		t.Fatalf("the push was tried %d times, want 2; log %v", countStores(log, "change"), log)
+	}
+}
