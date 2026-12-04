@@ -1,6 +1,7 @@
 package memberhome
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -104,6 +105,47 @@ func (m *Manager) executableInstalled(member domain.MemberID, executable string)
 	return hops, nil
 }
 
+// maxPackageJSONBytes bounds the package.json InstalledVersion reads.
+const maxPackageJSONBytes = 1 << 20
+
+// InstalledVersion is the version of ~/.local/bin/<executable> in member's
+// home, read from where its installer put it, without running it: the
+// version in the package.json of the npm package holding the file it
+// resolves to, or that file's name when it sits in a directory named
+// versions, as Claude Code's native installer keeps each version. It is ""
+// when the home has no such executable or neither place names a version.
+func (m *Manager) InstalledVersion(member domain.MemberID, executable string) (string, error) {
+	root, err := m.openExistingHome(member)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	file, _, err := resolveExecutable(root, executable)
+	if err != nil {
+		return "", fmt.Errorf("memberhome: find %s in %q: %w", executable, member, err)
+	}
+	if pkg := npmPackage(file); pkg != "" {
+		data, err := readRegularFile(root, pkg+"/package.json", maxPackageJSONBytes)
+		var manifest struct {
+			Version string `json:"version"`
+		}
+		if err == nil && data != nil {
+			err = json.Unmarshal(data, &manifest)
+		}
+		if err != nil {
+			return "", fmt.Errorf("memberhome: read the version of %s in %q: %w", executable, member, err)
+		}
+		return manifest.Version, nil
+	}
+	if path.Base(path.Dir(file)) == "versions" {
+		return path.Base(file), nil
+	}
+	return "", nil
+}
+
 // ProgramUnit is what a session VM can load ~/.local/bin/<executable> of the
 // home at home from: the home-relative file it resolves to, or the npm
 // package in ~/.local/lib/node_modules holding that file. It is "" when the
@@ -121,19 +163,30 @@ func ProgramUnit(home, executable string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("memberhome: find %s in %s: %w", executable, home, err)
 	}
-	if rest, ok := strings.CutPrefix(file, ".local/lib/node_modules/"); ok {
-		name := strings.SplitN(rest, "/", 3)
-		if strings.HasPrefix(name[0], "@") && len(name) > 2 {
-			return ".local/lib/node_modules/" + name[0] + "/" + name[1], nil
-		}
-		if len(name) > 1 {
-			return ".local/lib/node_modules/" + name[0], nil
-		}
+	if pkg := npmPackage(file); pkg != "" {
+		return pkg, nil
 	}
 	if !strings.HasPrefix(file, ".local/") {
 		return "", nil
 	}
 	return file, nil
+}
+
+// npmPackage is the npm package in ~/.local/lib/node_modules that holds the
+// home-relative file, "" for a file in none.
+func npmPackage(file string) string {
+	rest, ok := strings.CutPrefix(file, ".local/lib/node_modules/")
+	if !ok {
+		return ""
+	}
+	name := strings.SplitN(rest, "/", 3)
+	if strings.HasPrefix(name[0], "@") && len(name) > 2 {
+		return ".local/lib/node_modules/" + name[0] + "/" + name[1]
+	}
+	if len(name) > 1 {
+		return ".local/lib/node_modules/" + name[0]
+	}
+	return ""
 }
 
 // resolveExecutable resolves ~/.local/bin/<executable> in root to an

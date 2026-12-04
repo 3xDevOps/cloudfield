@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -34,16 +36,17 @@ type Runtime struct {
 }
 
 var (
-	_ runtime.Runtime             = (*Runtime)(nil)
-	_ runtime.ManagedExecRuntime  = (*Runtime)(nil)
-	_ runtime.SudoRuntime         = (*Runtime)(nil)
-	_ runtime.CapacityRuntime     = (*Runtime)(nil)
-	_ runtime.InitPIDRuntime      = (*Runtime)(nil)
-	_ runtime.MemoryEventsRuntime = (*Runtime)(nil)
-	_ runtime.MemoryUseRuntime    = (*Runtime)(nil)
-	_ runtime.BrowserRuntime      = (*Runtime)(nil)
-	_ runtime.SaveRuntime         = (*Runtime)(nil)
-	_ runtime.HaltRuntime         = (*Runtime)(nil)
+	_ runtime.Runtime              = (*Runtime)(nil)
+	_ runtime.ManagedExecRuntime   = (*Runtime)(nil)
+	_ runtime.SudoRuntime          = (*Runtime)(nil)
+	_ runtime.CapacityRuntime      = (*Runtime)(nil)
+	_ runtime.InitPIDRuntime       = (*Runtime)(nil)
+	_ runtime.MemoryEventsRuntime  = (*Runtime)(nil)
+	_ runtime.MemoryUseRuntime     = (*Runtime)(nil)
+	_ runtime.BrowserRuntime       = (*Runtime)(nil)
+	_ runtime.SaveRuntime          = (*Runtime)(nil)
+	_ runtime.StartPriorityRuntime = (*Runtime)(nil)
+	_ runtime.HaltRuntime          = (*Runtime)(nil)
 )
 
 // Config names what a VM is built from. Monitor is the command that runs
@@ -97,6 +100,7 @@ var kinds = []struct {
 	{"assistant:", "assistant-", options{}},
 	{"assistant-install:", "assistant-install-", options{}},
 	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
+	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
 }
 
 // terminalKind is the one kind whose Docker container holds anything.
@@ -105,6 +109,10 @@ const terminalKind = "terminal:"
 // updaterLifetime ends an agent updater's VM that a server crash left
 // running: the container's own sleep 900 would have ended it.
 const updaterLifetime = 20 * time.Minute
+
+// signInLifetime ends a login's sign-in VM that a server crash left
+// running, after the 30 minutes protocol.AgentLoginSignIn* give a sign-in.
+const signInLifetime = 35 * time.Minute
 
 // isSession matches a session container, which carries its run ID both as
 // creation key and in AETHER_RUN_ID.
@@ -309,6 +317,13 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }
 
+func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if key, ok := vmKey(id); ok {
+		return r.vms.signal(ctx, key, sig)
+	}
+	return r.Docker.Signal(ctx, id, sig)
+}
+
 func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
 	if key, ok := vmKey(id); ok {
 		return r.vms.wait(ctx, key)
@@ -390,6 +405,13 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 		return r.vms.recoverExec(ctx, key, identity)
 	}
 	return r.Docker.RecoverExec(ctx, identity)
+}
+
+func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
+	if key, ok := vmKey(id); ok {
+		return r.vms.dialSocket(ctx, key, path)
+	}
+	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
 }
 
 func (r *Runtime) SettingUp(id runtime.ID) bool {

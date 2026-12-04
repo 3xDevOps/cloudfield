@@ -31,9 +31,9 @@ export const autoUpdateLabel: Record<AutoUpdate, string> = {
 }
 
 export const autoUpdateMeaning: Record<AutoUpdate, string> = {
-  off: 'The server never updates itself. Super admins get a notice when the server finds a release it would have installed.',
-  idle: 'The server installs a release once no session is working, no terminal is attached and no SSH connection into a session is open.',
-  available: 'The server installs a release as soon as it finds one, whatever is running. It waits only for sessions that are still starting.',
+  off: 'The server never updates itself. It looks for a release every 6 hours, and super admins get a notice when it finds one it would have installed.',
+  idle: 'The server looks for a release every 5 minutes and installs it once no session is working, no terminal is attached and no SSH connection into a session is open.',
+  available: 'The server looks for a release every 5 minutes and installs it as soon as it finds one, whatever is running. It waits only for sessions that are still starting.',
 }
 
 /** What a person with a running session meets during an update under "available". */
@@ -59,8 +59,7 @@ function applySaved(saved: ServerAutoUpdateSet) {
   })
 }
 
-/** Nightly publishes about hourly, but a server takes one only at its 6-hour check or a check by hand. */
-export const nightlyRate = 'The nightly channel publishes at most about once an hour. A server on nightly checks for a release every 6 hours, so on its own it installs up to about 4 a day, each a restart, and more when someone checks for updates by hand or a release is rolled back.'
+export const nightlyRate = 'The nightly channel publishes at most about once an hour, and a server on nightly restarts about that often: within 5 minutes of each nightly, and more when a nightly is built by hand or a release is rolled back.'
 
 /** Off, When idle and As soon as released, saved on click; "available" asks first. */
 export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdateStatus; client?: Api }) {
@@ -153,13 +152,16 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         >
           <DialogHeader>
             <DialogTitle>Update as soon as a release is out?</DialogTitle>
-            <DialogDescription>Each update stops the server and starts the new version while people and agents work.</DialogDescription>
+            <DialogDescription>
+              Each update stops the server and starts the new version while people and agents work.
+              {status.channel === 'nightly' && ' This server follows nightly, so it restarts up to about once an hour.'}
+            </DialogDescription>
           </DialogHeader>
           <ul className="min-h-0 list-disc space-y-1.5 overflow-y-auto pl-5 text-ui text-muted">
             {duringUpdate.map((line) => (
               <li key={line}>{line}</li>
             ))}
-            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes at most about once an hour. The server checks for a release every 6 hours, so on its own it installs up to about 4 a day, each a restart, and more when someone checks for updates by hand or a release is rolled back.' : nightlyRate}</li>
+            <li>{status.channel === 'nightly' ? 'This server follows nightly, which publishes at most about once an hour, so it restarts about that often: within 5 minutes of each nightly, and more when a nightly is built by hand or a release is rolled back. Each restart cuts attached terminals and refuses launches for a moment.' : nightlyRate}</li>
           </ul>
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(false)}>Cancel</Button>

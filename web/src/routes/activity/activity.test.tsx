@@ -159,6 +159,47 @@ describe('activity feed', () => {
     expect(await placeholders('workspace.presence', false, 'run_1')).toBe(40)
   }, 30_000)
 
+  it('claims no count before there is a workspace to read', () => {
+    seed()
+    useStore.setState({ workspaces: {}, activeWorkspace: '' })
+    render(<ActivityRoute params={{}} client={feedApi()} />)
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeDefined()
+    expect(screen.queryByText(/entries|Loading…/)).toBeNull()
+  })
+
+  it('counts entries in the header only once the read shows them', async () => {
+    let answer: (page: TimelinePage) => void = () => {}
+    const page = new Promise<TimelinePage>((resolve) => { answer = resolve })
+    const held = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) =>
+        (q.after_seq ?? 0) >= Number.MAX_SAFE_INTEGER ? { events: [], next_seq: head, more: false } : page),
+    })
+    seed()
+    const { unmount } = render(<ActivityRoute params={{}} client={held} />)
+    await vi.waitFor(() => expect(windowsAsked(held)).toEqual([head - window]))
+    expect(screen.getByText('Loading…')).toBeDefined()
+    expect(screen.queryByText(/entries/)).toBeNull()
+    await act(async () => answer({ events: [], next_seq: head, more: false }))
+    expect(await screen.findByText('0 entries')).toBeDefined()
+    unmount()
+
+    seed()
+    render(<ActivityRoute params={{}} client={fakeApi({ workspaceTimeline: vi.fn(async () => { throw new Error('timeline read failed: 502') }) })} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    expect(screen.queryByText(/entries|Loading…/)).toBeNull()
+  })
+
+  it('keeps the count of the rows on screen while the same filters are read again', async () => {
+    seed()
+    render(<ActivityRoute params={{}} client={feedApi()} />)
+    expect(await screen.findByText('2 entries')).toBeDefined()
+
+    const held = fakeApi({ workspaceTimeline: vi.fn(() => new Promise<TimelinePage>(() => {})) })
+    await act(async () => void openFeed(useStore, held))
+    expect(useStore.getState().feedLoading).toBe(true)
+    expect(screen.getByText('2 entries')).toBeDefined()
+  })
+
   it('opens a window at the end of the log and lists it newest first', async () => {
     const client = feedApi()
     seed()
