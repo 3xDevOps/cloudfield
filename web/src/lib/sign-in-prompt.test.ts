@@ -1,4 +1,5 @@
-import { readSignInPrompt } from '@/lib/sign-in-prompt'
+import { Terminal } from '@xterm/xterm'
+import { readScreenURL, readSignInPrompt } from '@/lib/sign-in-prompt'
 
 const claudeURL = 'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference&code_challenge=challenge&code_challenge_method=S256&state=state'
 
@@ -31,5 +32,34 @@ describe('readSignInPrompt', () => {
 
   it('waits for the rest of a URL cut by a chunk', () => {
     expect(readSignInPrompt(claude.slice(0, claude.indexOf('&state')), 'claude')).toEqual({})
+  })
+})
+
+describe('readScreenURL', () => {
+  // A replayed screen as the server serializes it: link targets dropped, a
+  // URL the terminal wrapped sent as one run of text.
+  async function screen(data: string, cols = 40) {
+    const terminal = new Terminal({ cols, rows: 24 })
+    await new Promise<void>((done) => terminal.write(data, done))
+    return readScreenURL(terminal.buffer.active, terminal.cols, 'claude')
+  }
+
+  it('reads a URL the terminal wrapped across rows whole', async () => {
+    expect(await screen(`visit: \x1b[94m${claudeURL}\x1b[39m\r\nPaste code here if prompted > `)).toBe(claudeURL)
+  })
+
+  it('does not read a URL the CLI broke across lines, which a replay cannot join', async () => {
+    const cut = claudeURL.slice(0, 40)
+    expect(await screen(`${cut}\r\n${claudeURL.slice(40)}\r\nPaste code here if prompted > `)).toBeUndefined()
+  })
+
+  it('reads a URL that ends short of the edge, and not one the cursor still follows', async () => {
+    expect(await screen('https://claude.ai/oauth/authorize?x=1\r\n> ', 80)).toBe('https://claude.ai/oauth/authorize?x=1')
+    expect(await screen('https://claude.ai/oauth/authorize?x=1', 80)).toBeUndefined()
+  })
+
+  it('reads only vendor hosts, and the newest', async () => {
+    expect(await screen('https://example.com/claude\r\n> ', 80)).toBeUndefined()
+    expect(await screen('https://claude.ai/a\r\nhttps://claude.ai/b\r\n> ', 80)).toBe('https://claude.ai/b')
   })
 })

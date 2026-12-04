@@ -39,27 +39,22 @@ export function signInDialog(page: Page): Locator {
   return page.getByRole('dialog')
 }
 
-/** Names a new login and starts its sign-in, waiting for the stand-in's prompt. */
+/** Names a new login and starts its sign-in, waiting for the sign-in page it printed. */
 export async function startAdd(page: Page, name: string) {
   await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
   const dialog = signInDialog(page)
   await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
   await dialog.getByRole('button', { name: 'Start sign-in' }).click()
   await expect(dialog.getByRole('heading', { name: `Sign in to ${name}` })).toBeVisible()
-  await expectPrinted(dialog)
+  await expectLink(dialog)
 }
 
-/** Waits for the stand-in's prompt. Open sign-in page shows only for a URL
- * printed after the dialog attached: a replayed screen drops link targets, so
- * a sign-in that printed first is read from the terminal. */
-export async function expectPrinted(dialog: Locator) {
+/** Waits for the stand-in's prompt and the sign-in page it printed, offered whether it arrived live or in a replay. */
+export async function expectLink(dialog: Locator) {
   await expect(dialog.locator('.xterm-rows')).toContainText('Paste code here if prompted', { timeout: 120_000 })
-  const link = dialog.getByRole('link', { name: 'Open sign-in page' })
-  await expect(link.or(dialog.getByText(replayedLink))).toBeVisible()
-  if (await link.count()) await expect(link).toHaveAttribute('href', /^https:\/\/claude\.ai\/oauth\/authorize\?/)
+  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', /^https:\/\/claude\.ai\/oauth\/authorize\?/)
+  await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
 }
-
-export const replayedLink = 'Open the link the sign-in printed in the terminal below.'
 
 export async function pasteCode(dialog: Locator, code: string) {
   const field = dialog.getByRole('textbox', { name: 'Paste code' })

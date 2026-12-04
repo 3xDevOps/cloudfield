@@ -12,7 +12,7 @@ import type { Api } from '@/lib/api'
 import type { AssistantAgent } from '@/lib/assistant-types'
 import { copyText } from '@/lib/clipboard'
 import { useTimedFlag } from '@/lib/hooks'
-import { lastLine, readSignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
+import { lastLine, readScreenURL, readSignInPrompt, vendorURL } from '@/lib/sign-in-prompt'
 import { cn } from '@/lib/utils'
 import { type Attachment, connectAttach } from '@/routes/terminal/attach'
 
@@ -92,9 +92,11 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   const [refused, setRefused] = useState<string>()
   const [ended, setEnded] = useState(false)
   const [shown, setShown] = useState(terminalFirst || agent.name !== 'claude')
-  // A replay is a rendered screen, where a wrapped URL without its link
-  // target cannot be read whole; one printed live can.
+  // A replay is a rendered screen without link targets, so its URL is read
+  // from the terminal's rows once drawn; one printed live, from the stream.
   const [liveURL, setLiveURL] = useState<string>()
+  const [screenURL, setScreenURL] = useState<string>()
+  const replayed = useRef(false)
   const [said, setSaid] = useState('')
   const [sent, setSent] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -136,7 +138,9 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         }
         setURL(readSignInPrompt(text, agent.name))
         setSaid(lastLine(text))
-        live.current?.write(chunk)
+        const shown = live.current
+        if (kind === 'replay-end') replayed.current = true
+        shown?.write(chunk, kind === 'replay-end' ? () => setScreenURL(readScreenURL(shown.buffer.active, shown.cols, agent.name)) : undefined)
       },
       onAttached: () => {
         wasAttached = true
@@ -148,6 +152,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         liveText = ''
         live.current?.reset()
         setLiveURL(undefined)
+        setScreenURL(undefined)
+        replayed.current = false
         setSaid('')
         setRefused(undefined)
         // A size measured before the attach was accepted was dropped.
@@ -193,6 +199,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   useEffect(() => {
     if (!terminal) return
     for (const chunk of output.current) terminal.write(chunk)
+    if (replayed.current) terminal.write('', () => setScreenURL(readScreenURL(terminal.buffer.active, terminal.cols, agent.name)))
     live.current = terminal
     return () => {
       live.current = null
@@ -200,7 +207,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   }, [terminal])
   // What the sign-in printed last is its real outcome or error.
   const settled = ended || over || refused !== undefined
-  const link = url.linked || url.url === liveURL ? url.url : undefined
+  const link = url.linked ? url.url : liveURL ?? screenURL
   const forced = url.url !== undefined && link === undefined
   const name = vendor[agent.name] ?? agent.display_name
   const sendCode = (event: FormEvent) => {

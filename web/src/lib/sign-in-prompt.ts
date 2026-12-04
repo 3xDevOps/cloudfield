@@ -21,6 +21,43 @@ export function vendorURL(url: string, agent: string): boolean {
   return host !== '' && (hosts[agent] ?? []).some((h) => host === h || host.endsWith(`.${h}`))
 }
 
+/** The parts of an xterm buffer the screen reader needs. */
+export interface ScreenBuffer {
+  length: number
+  baseY: number
+  cursorY: number
+  getLine(y: number): { isWrapped: boolean; translateToString(trimRight?: boolean): string } | undefined
+}
+
+/**
+ * The newest vendor sign-in URL on a terminal screen, with soft-wrapped rows
+ * joined. A replay drops link targets, so a URL the CLI itself broke across
+ * lines looks like one ending at the right edge: that one, and one the
+ * cursor still sits after, are not read.
+ */
+export function readScreenURL(buffer: ScreenBuffer, cols: number, agent: string): string | undefined {
+  const cursor = buffer.baseY + buffer.cursorY
+  let found: string | undefined
+  for (let y = 0; y < buffer.length; y++) {
+    let text = ''
+    let last = y
+    for (; ; last++) {
+      const row = buffer.getLine(last)
+      const wraps = buffer.getLine(last + 1)?.isWrapped === true
+      text += row?.translateToString(!wraps) ?? ''
+      if (!wraps) break
+    }
+    const edge = (buffer.getLine(last)?.translateToString(true).length ?? 0) >= cols
+    for (const match of text.matchAll(/https:\/\/\S+/g)) {
+      const ends = match.index + match[0].length === text.length
+      if (ends && (edge || last === cursor)) continue
+      if (vendorURL(match[0], agent)) found = match[0]
+    }
+    y = last
+  }
+  return found
+}
+
 /** The last line the sign-in printed, without escapes. */
 export function lastLine(output: string): string {
   return output.replace(escapes, '').split(/\r?\n|\r/).map((line) => line.trim()).filter(Boolean).at(-1) ?? ''
