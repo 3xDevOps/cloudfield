@@ -1,3 +1,22 @@
+DO NOT APPLY YET. This patch is on hold by decision of the owner's liaison (2026-12-04).
+It may be applied only after pull request #1923 has MERGED in the state that
+(a) masks every unit in the harness images that writes the host's kernel
+settings, the journal's audit socket (systemd-journald-audit.socket)
+included, and (b) has the before-and-after check of the host's kernel
+settings as part of the test itself (TestIntegrationSystemdHostMove fails
+if a setting differs).
+
+Reason: an earlier version of the harness, run in privileged containers,
+changed kernel settings of the machine it ran on. Until the merged test
+both prevents and detects that, it must not run anywhere, CI included.
+
+How to check before applying: on main, run
+  git grep -n 'systemd-journald-audit.socket' internal/server/systemd_harness_integration_test.go
+It must find the masked unit, and the same file must contain the
+comparison of the host's kernel settings before and after the run. (On
+origin/names/sh-4 when this was written, the masked units were there; the
+comparison was not yet.)
+
 Handoff: run the systemd harness in the merge queue and the nightly run
 ======================================================================
 
@@ -6,7 +25,8 @@ For the owner's local agent
 1. Adds: a job "systemd harness (249|252|255)" in ci-suite.yml that runs
    TestIntegrationSystemdHostMove against the released v0.10.0 server,
    one systemd version per hosted runner, not required by CI gate yet.
-2. Apply: only after pull request #1923 has merged (the test is its).
+2. Apply: only when the hold above is lifted: #1923 has merged with the
+   masked units and the host-settings check (the test is its).
 3. First run: the next nightly (or a queue entry touching the harness)
    pulls ubuntu:22.04, debian:12, ubuntu:24.04, one a runner, builds a
    systemd+Docker image on each (all three took about 13 minutes on one
