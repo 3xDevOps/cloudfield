@@ -130,4 +130,29 @@ func TestAMoveThatStopsKeepsARenewedLoginCurrent(t *testing.T) {
 	if cred, err := l.ReadCredential("mem-bo", "claude", work, 1024); err != nil || string(cred) != want {
 		t.Fatalf("the new owner reads %s, %v after RemoveSuperseded; want the current sign-in kept", cred, err)
 	}
+
+	const again domain.LoginID = "lgn-bbbb000000"
+	dir, err := l.Add("mem-bo", "claude", again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLoginFile(t, dir, LoginCredentials, `{"login":"lgn-bbbb000000"}`)
+	if err = l.Renew("mem-bo", "claude", again, work); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.RemoveSuperseded("mem-bo", "claude", work); err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Move("mem-ada", "mem-bo", "claude", work); err != nil {
+		t.Fatalf("the retried Move: %v", err)
+	}
+	if got, listErr := l.List("mem-ada"); listErr != nil || len(got) != 0 {
+		t.Fatalf("List of the old owner after the retried Move = %+v, %v; want nothing", got, listErr)
+	}
+	if err = l.RemoveSuperseded("mem-bo", "claude", work); err != nil {
+		t.Fatal(err)
+	}
+	if cred, readErr := l.ReadCredential("mem-bo", "claude", work, 1024); readErr != nil || string(cred) != `{"login":"lgn-bbbb000000"}` {
+		t.Fatalf("the new owner reads %s, %v after the retried Move; want their own sign-in again", cred, readErr)
+	}
 }

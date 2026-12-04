@@ -486,7 +486,8 @@ session started afterwards gets the new sign-in. A closed session reopened
 while it is still paused resumes with the old files; one restarted after it
 went to sleep mounts the new ones. On a server that runs sessions as VMs
 (`session-runtime vm`), the new sign-in goes to a new directory, so a
-VM that went to sleep wakes with the old files too; the old directory is
+session that went to sleep, a container kept from before the server
+switched to VMs included, wakes with the old files too; the old directory is
 removed once no session or kept VM is on the login. Start a new session
 to be sure of the new sign-in.
 
@@ -524,7 +525,8 @@ session started afterwards gets the new sign-in. A closed session reopened
 while it is still paused resumes with the old files; one restarted after it
 went to sleep mounts the new ones. On a server that runs sessions as VMs
 (`session-runtime vm`), the new sign-in goes to a new directory, so a
-VM that went to sleep wakes with the old files too; the old directory is
+session that went to sleep, a container kept from before the server
+switched to VMs included, wakes with the old files too; the old directory is
 removed once no session or kept VM is on the login. Start a new session
 to be sure of the new sign-in.
 

@@ -316,11 +316,18 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	if err := ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
+	// A destination that names a sign-in already is one an earlier Move
+	// gave it, or one its owner signed in again since; either way it is
+	// newer than the source's.
 	sign, readErr := readRegularFile(root, src+loginCurrentSuffix, 64)
 	if readErr != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, readErr)
 	}
-	if sign != nil {
+	named, readErr := readRegularFile(root, dst+loginCurrentSuffix, 64)
+	if readErr != nil {
+		return fmt.Errorf("memberhome: move login %s: %w", id, readErr)
+	}
+	if sign != nil && named == nil {
 		if err := writeCurrent(root, dst, sign); err != nil {
 			return fmt.Errorf("memberhome: move login %s: %w", id, err)
 		}
