@@ -470,7 +470,7 @@ export function LoginList({ logins, defaultProblem, sharedWith, sharedError, cli
     act('order', logins[index]!.id, client.agentLoginOrder(loginAgent, ids), () => onChanged().then((landed) => setUnread(!landed)))
   }
   const firstAutomatic = logins.find((login) => login.automatic)?.id
-  // The launch dialog offers no pick with one login, so a lone login with Automatic off starts nothing.
+  // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
   return (
     <section aria-label="Claude Code logins" className="flex min-w-0 basis-full flex-col gap-3 border-t border-seam pt-3 sm:pl-11">

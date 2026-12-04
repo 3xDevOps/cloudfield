@@ -3,8 +3,14 @@ import { api, ApiError } from '@/lib/api'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
 import type { RunShells } from '@/routes/run/shells'
 import { useStore } from '@/store'
+import { useSignInDialog } from '@/store/sign-in-dialog'
 import type { AcpSession } from '@/store/sessions'
 import { agentInfo, run, runRecords, serverInfo } from '@/test/fixtures'
+
+beforeEach(() => {
+  useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['terminal'] } })
+  useSignInDialog.setState({ target: null })
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -23,8 +29,8 @@ function signedOutSession(agentCommand?: string): AcpSession {
   } as unknown as AcpSession
 }
 
-function renderCallout(session: AcpSession) {
-  const record = runRecords(run({ id: 'run_1', harness: 'claude', status: 'running' })).run_1!
+function renderCallout(session: AcpSession, over: Parameters<typeof run>[0] = {}) {
+  const record = runRecords(run({ id: 'run_1', harness: 'claude', status: 'running', ...over })).run_1!
   useStore.setState({ acpSessions: { run_1: session } })
   const shells = {
     canAdd: true,
@@ -54,24 +60,39 @@ describe('terminal login', () => {
 describe('signed-out login', () => {
   const problem = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
 
-  it("says the account's login is signed out, shows the problem and sends the member to Agents", () => {
+  it("says the account's login is signed out, shows the problem and signs it in again in place", () => {
     useStore.setState({ info: serverInfo, agentList: { identity: null, agents: [agentInfo({ display_name: 'Claude Code', login_problem: problem, login_blocks_launch: true })] }, route: { name: 'run', params: { runId: 'run_1' } } })
     renderCallout(signedOutSession())
     expect(screen.getByText('Claude Code is signed out')).toBeDefined()
-    expect(screen.getByText(/Sign in again on the Agents page, or from a terminal in this session/)).toBeDefined()
+    expect(screen.getByText(/Sign in again, or log in from a terminal in this session/)).toBeDefined()
     expect(screen.getByText(problem)).toBeDefined()
     expect(screen.getByRole('button', { name: 'Log in' })).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in on Agents' }))
-    expect(useStore.getState().route.name).toBe('agents')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
+    expect(useStore.getState().route.name).toBe('run')
   })
 
-  it("offers no Agents page for a run on another member's account", () => {
+  it('signs the added login the session runs on in again', () => {
+    useStore.setState({ info: serverInfo, agentList: null })
+    renderCallout(signedOutSession(), { account_login: 'lgn-work0000001', account_login_name: 'work' })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
+  })
+
+  it('offers no Sign in again where the gateway serves no terminal', () => {
+    useStore.setState({ info: serverInfo, agentList: null, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    renderCallout(signedOutSession())
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeDefined()
+  })
+
+  it("offers no Sign in again for a run on another member's account", () => {
     useStore.setState({ info: serverInfo, agentList: { identity: null, agents: [agentInfo({ login_problem: problem })] } })
     const record = runRecords(run({ id: 'run_1', harness: 'claude', status: 'running', account_member_id: 'mem_bob' })).run_1!
     useStore.setState({ acpSessions: { run_1: signedOutSession() } })
     const shells = { canAdd: true, open: vi.fn() } as unknown as RunShells
     render(<SessionFailureCallout run={record} session={signedOutSession()} switchable={false} shells={shells} nav={{ go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }} />)
-    expect(screen.queryByRole('button', { name: 'Sign in on Agents' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
     expect(screen.getByText('The agent is not signed in')).toBeDefined()
     expect(screen.getByText(/This session signs in with another member's account\. They sign in again on their Agents page or with/).textContent).toContain('cloudfield agent login claude')
   })
@@ -110,7 +131,7 @@ describe('a launched session whose agent failed to start', () => {
     expect(screen.getByText('The agent is not signed in')).toBeDefined()
     expect(screen.getByText(/Authentication required; sign in again on the Agents page/)).toBeDefined()
     expect(screen.getByText(/then choose Retry Enhanced/)).toBeDefined()
-    for (const name of ['Sign in on Agents', 'Open a terminal', 'Retry Enhanced']) expect(screen.getByRole('button', { name })).toBeDefined()
+    for (const name of ['Sign in again', 'Open a terminal', 'Retry Enhanced']) expect(screen.getByRole('button', { name })).toBeDefined()
   })
 
   it('keeps "send your message again" for a refused turn on an agent that is asleep', () => {

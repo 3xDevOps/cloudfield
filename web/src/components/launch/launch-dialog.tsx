@@ -31,7 +31,7 @@ import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
-import type { Member, Permission, Run } from '@/lib/types'
+import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
 import { useDrag, useReturnFocus } from '@/lib/hooks'
 import { splitterTarget } from '@/lib/keys'
 import { cn, focusRing, randomID, surface } from '@/lib/utils'
@@ -39,8 +39,12 @@ import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useIsAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { maxLaunchWidth, minLaunchWidth } from '@/store/ui'
+
+// A launch refused because an added login is signed out names it (internal/scheduler/agent_logins_launch.go).
+const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
 
 /** A collapsed draft stays mounted; `visible` keeps its surface only through the closing slide. */
 export function LaunchDialog({ open = true, visible = true }: { open?: boolean; visible?: boolean }) {
@@ -155,6 +159,21 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [knewSeveral, setKnewSeveral] = useState(false)
   if (ownLogins && knewSeveral !== severalLogins) setKnewSeveral(severalLogins)
   const [login, setLogin] = useState(restored?.login ?? null)
+  const canSignIn = useCanSignIn()
+  const pickAdded = (added: AgentLogin) => {
+    setLogin({ id: added.id, name: added.name })
+    setLoginAttempt((n) => n + 1)
+  }
+  // A sign-in opened from here shows what it changed once its dialog closes.
+  const signingIn = useSignInDialog((s) => s.target !== null)
+  const [wasSigningIn, setWasSigningIn] = useState(signingIn)
+  if (signingIn !== wasSigningIn) {
+    setWasSigningIn(signingIn)
+    if (!signingIn) {
+      choice.reload()
+      setLoginAttempt((n) => n + 1)
+    }
+  }
   const picked = login ? ownLogins?.find((item) => item.id === login.id) : undefined
   const pickedLogin = loginsOffered && picked ? picked.id : ''
   // A picked login is sent only once a fresh read of the list holds it; until then the launch waits.
@@ -428,7 +447,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
-      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} onSignIn={setUp} />}
+      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} />}
       {savedRead.error && (
         <Callout
           tone="failed"
@@ -452,9 +471,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveSwitch = severalLogins && <MoveSwitch accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const loginChoice = loginsOffered && (ownLogins
-    ? (severalLogins || login) && (
+    ? (
       <div className="flex flex-col gap-1">
-        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
+        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </div>
     )
@@ -484,13 +503,17 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </div>
   )
 
+  const signedOutName = canSignIn && loginsOffered ? error?.match(signedOutLogin)?.[1] : undefined
+  const signedOut = signedOutName ? ownLogins?.find((item) => item.name === signedOutName || item.id === signedOutName) : undefined
   const failure = error && (
     <Callout
       ref={errorCallout}
       tone="failed"
       role="alert"
       title="Launch failed"
-      actions={unadopted && (isAdmin
+      actions={signedOut ? (
+        <Button type="button" size="sm" variant="secondary" aria-label={`Sign in again to ${signedOut.name}`} onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in again</Button>
+      ) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
         : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}
     >

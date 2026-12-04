@@ -10,6 +10,7 @@ import { useClock } from '@/lib/clock'
 import type { AccountAccess, Member, UsageProvider, UsageProviderName, UsageProviderStatus, UsageWindow } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 const METHOD_NOT_FOUND = -32601
 
@@ -119,6 +120,7 @@ export function UsageMeters({ label, windows, now, days }: { label: string; wind
 }
 
 function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; provider: UsageProvider | undefined; now: number; own: boolean }) {
+  const canSignIn = useCanSignIn()
   const label = providerLabels[name]
   const status = provider?.status ?? 'unavailable'
   const windows = currentWindows(provider, now)
@@ -129,8 +131,8 @@ function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; pr
   return (
     <SettingRow
       label={label}
-      help={status === 'unauthenticated' && own
-        ? <>{help} <Button variant="link" size="sm" onClick={() => useStore.getState().navigate('agents')}>Sign in on Agents</Button></>
+      help={status === 'unauthenticated' && own && canSignIn
+        ? <>{help} <Button variant="link" size="sm" onClick={() => openSignIn({ agent: name, mode: 'again' })}>Sign in again</Button></>
         : help}
     >
       {windows.length > 0 ? (

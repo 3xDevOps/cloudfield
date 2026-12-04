@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { signedOutTitle } from '@/components/agents/agent-copy'
+import { label, signedOutTitle } from '@/components/agents/agent-copy'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { toneClasses } from '@/components/ui/status-dot'
@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { useAgentList } from '@/routes/agents/use-agents'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 // Mirrors acpTurnFailedReason and acpFailedReason in internal/scheduler/acp_turn.go.
 const refusable = /^enhanced (turn|session) failed: /
@@ -37,10 +38,10 @@ function useLoginWatch(reload: () => void) {
 export function SignedOutAlert() {
   const { agents, reload } = useAgentList()
   useLoginWatch(reload)
-  const navigate = useStore((s) => s.navigate)
+  const canSignIn = useCanSignIn()
   const [dismissed, setDismissed] = useState(false)
   // The Agents page shows every finding beside its Log in, and a live
-  // session's Chat shows its own agent's beside Sign in on Agents after a
+  // session's Chat shows its own agent's beside Sign in again after a
   // refusal.
   const onAgents = useStore((s) => s.route.name === 'agents')
   const inChat = useStore((s) => {
@@ -63,7 +64,11 @@ export function SignedOutAlert() {
         ))}
       </ul>
       <div className="flex shrink-0 items-center gap-1 self-start md:self-center">
-        <Button size="sm" variant="secondary" onClick={() => navigate('agents')}>Sign in on Agents</Button>
+        {canSignIn && signedOut.map((agent) => (
+          <Button key={agent.name} size="sm" variant="secondary" aria-label={`Sign in again to ${label(agent)}`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>
+            {signedOut.length > 1 ? `Sign in again to ${label(agent)}` : 'Sign in again'}
+          </Button>
+        ))}
         <Button size="icon-sm" variant="ghost" label="Dismiss notification" onClick={() => setDismissed(true)}><X aria-hidden="true" /></Button>
       </div>
     </div>

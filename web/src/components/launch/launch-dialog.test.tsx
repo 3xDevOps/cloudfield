@@ -8,6 +8,7 @@ import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
+import { useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { optimisticDeadlineMs } from '@/store/optimistic'
@@ -597,7 +598,7 @@ describe('new run', () => {
     expect(useStore.getState().paletteDialog).toBeNull()
   })
 
-  it('says a signed-out agent is signed out, shows the problem and sends the member to Agents, without refusing the launch', async () => {
+  it('says a signed-out agent is signed out, and shows the problem, without refusing the launch', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
     await open()
 
@@ -605,11 +606,8 @@ describe('new run', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Account' })).toBeNull()
     const note = screen.getByText('Claude Code is signed out').closest('[data-slot="callout"]')!
     expect(note.textContent).toContain(signedOut)
-    expect(note.textContent).toContain('Until then a launch here is refused, unless a workspace variable signs the agent in.')
+    expect(note.textContent).toContain('Until you sign in again, a launch here is refused, unless a workspace variable signs the agent in.')
     expect(launchButton().disabled).toBe(false)
-    fireEvent.click(within(note as HTMLElement).getByRole('button', { name: 'Sign in on Agents' }))
-    expect(useStore.getState().route.name).toBe('agents')
-    expect(useStore.getState().paletteDialog).toBeNull()
   })
 
   it('refuses limits the server has not confirmed it supports', async () => {
@@ -1533,9 +1531,9 @@ describe('login', () => {
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('login')
   })
 
-  it('adds nothing for a member with one login', async () => {
+  it('shows the Login field to a member with one login and sends no login on Automatic', async () => {
     await open()
-    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull()
+    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toBe('Automatic')
     setTask('one login')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
@@ -1548,7 +1546,6 @@ describe('login', () => {
     const view = render(<LaunchDialog />)
     expect(await screen.findByText(/^Your only login has Automatic off/)).toBeDefined()
     expect(screen.getByText(/^Your only login has Automatic off/).textContent).toBe(line)
-    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull()
     view.unmount()
 
     vi.mocked(api.agentLoginList).mockResolvedValue([{ ...logins[0]!, automatic: true }])
@@ -1926,5 +1923,63 @@ describe('login', () => {
     expect(await screen.findByRole('combobox', { name: 'Login' })).toBeDefined()
     fireEvent.click(screen.getByRole('radio', { name: new RegExp(bob.display_name) }))
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull())
+  })
+
+  describe('signing in from the launch', () => {
+    beforeEach(() => {
+      useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
+      useSignInDialog.setState({ target: null })
+    })
+
+    it('ends the Login list with Add a login…, which opens the sign-in and comes back with the new login picked', async () => {
+      await open()
+      const picker = await screen.findByRole('combobox', { name: 'Login' })
+      const list = await openSelect(picker)
+      expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['Automatic', 'defaultSubscription · Automatic off', 'Add a login…'])
+      await userEvent.keyboard('{Escape}')
+      await pickOption(picker, 'Add a login…')
+      const target = useSignInDialog.getState().target!
+      expect(target).toMatchObject({ agent: 'claude', mode: 'add' })
+      expect(picker.textContent).toBe('Automatic')
+
+      vi.mocked(api.agentLoginList).mockResolvedValue([logins[0]!, logins[1]!])
+      act(() => target.onAdded!(logins[1]!))
+      act(() => useSignInDialog.setState({ target: null }))
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Login' }).textContent).toBe('work'))
+      setTask('on the new login')
+      fireEvent.click(launchButton())
+      await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
+      expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ login: 'lgn-work0000001' })
+    })
+
+    it('offers no Add a login… where the gateway serves no terminal', async () => {
+      useStore.getState().setCapabilities({ gateway: 'remote', methods: ['*'], ws: [] })
+      await open()
+      const list = await openSelect(await screen.findByRole('combobox', { name: 'Login' }))
+      expect(within(list).queryByRole('option', { name: 'Add a login…' })).toBeNull()
+    })
+
+    it('puts Sign in again beside a refusal for a signed-out added login, opening it in place', async () => {
+      const refusal = 'scheduler: login is signed out: login work: ~/.claude/.credentials.json: Claude OAuth access token is expired; its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove work, then cloudfield agent login claude --as work'
+      vi.mocked(api.agentLoginList).mockResolvedValue([logins[0]!, logins[1]!])
+      vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
+      await open()
+      await screen.findByRole('combobox', { name: 'Login' })
+      setTask('refused')
+      fireEvent.click(launchButton())
+      const alert = (await screen.findByText('Launch failed')).closest('[role="alert"]') as HTMLElement
+      expect(alert.textContent).toContain(refusal)
+      fireEvent.click(within(alert).getByRole('button', { name: 'Sign in again to work' }))
+      expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
+    })
+
+    it('opens the sign-in of a signed-out agent in place', async () => {
+      vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
+      await open()
+      const note = (await screen.findByText('Claude Code is signed out')).closest('[data-slot="callout"]') as HTMLElement
+      fireEvent.click(within(note).getByRole('button', { name: 'Sign in again to Claude Code' }))
+      expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
+      expect(useStore.getState().paletteDialog).toBe('launch')
+    })
   })
 })

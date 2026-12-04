@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { SignedOutAlert } from '@/components/shell/signed-out-alert'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
+import { useSignInDialog } from '@/store/sign-in-dialog'
 import { agentInfo, alice, run, runRecords, serverInfo } from '@/test/fixtures'
 
 const fileProblem = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
@@ -9,7 +10,8 @@ const refusal = 'the agent refused: Authentication required'
 const claude = (over: Parameters<typeof agentInfo>[0] = {}) => agentInfo({ display_name: 'Claude Code', login_found: true, ...over })
 
 beforeEach(() => {
-  useStore.setState({ info: serverInfo, identityKey: 'alice', agentList: null, runs: {}, route: { name: 'board', params: {} } })
+  useStore.setState({ info: serverInfo, identityKey: 'alice', agentList: null, runs: {}, route: { name: 'board', params: {} }, capabilities: { gateway: 'local', methods: ['*'], ws: ['terminal'] } })
+  useSignInDialog.setState({ target: null })
 })
 
 afterEach(() => {
@@ -18,17 +20,20 @@ afterEach(() => {
 })
 
 describe('SignedOutAlert', () => {
-  it('names the signed-out agent, shows the server error verbatim, and sends the member to Agents', async () => {
+  it('names the signed-out agent, shows the server error verbatim, and opens its sign-in in place', async () => {
     vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true }), agentInfo({ name: 'codex', display_name: 'Codex' })])
     render(<SignedOutAlert />)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Claude Code is signed out')
     expect(alert.textContent).toContain(fileProblem)
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in on Agents' }))
-    expect(useStore.getState().route.name).toBe('agents')
+    const again = within(alert).getByRole('button', { name: 'Sign in again to Claude Code' })
+    expect(again.textContent).toBe('Sign in again')
+    fireEvent.click(again)
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
+    expect(useStore.getState().route.name).toBe('board')
   })
 
-  it('lists each signed-out agent in one alert', async () => {
+  it('lists each signed-out agent in one alert, with a Sign in again for each', async () => {
     vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true }), agentInfo({ name: 'codex', display_name: 'Codex', login_problem: refusal })])
     render(<SignedOutAlert />)
     const alert = await screen.findByRole('alert')
@@ -37,7 +42,17 @@ describe('SignedOutAlert', () => {
       `Claude Code is signed out${fileProblem}`,
       `Codex's sign-in was refused${refusal}`,
     ])
-    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent)).toEqual(['Sign in on Agents', 'Dismiss notification'])
+    expect(within(alert).getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'))).toEqual(['Sign in again to Claude Code', 'Sign in again to Codex', 'Dismiss notification'])
+    fireEvent.click(within(alert).getByRole('button', { name: 'Sign in again to Codex' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again' })
+  })
+
+  it('offers no sign-in where the gateway serves no terminal', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem })])
+    render(<SignedOutAlert />)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Dismiss notification'])
   })
 
   it('hides the alert until the shell is mounted again', async () => {

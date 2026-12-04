@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import type { AgentInfo } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
 
 export function launchable(agent: AgentInfo): boolean {
   return agent.installed === true && agent.login_missing !== true && agent.own_account_only !== true && !agent.unavailable
@@ -140,20 +141,23 @@ export function RefusalNotes({ agents, accountName, accountPlace }: { agents: Ag
 }
 
 /** `owner` is the shared account's owner; without it the account is the member's own. */
-export function SignedOutNote({ agent, owner, onSignIn }: { agent: AgentInfo | undefined; owner?: string; onSignIn: () => void }) {
+export function SignedOutNote({ agent, owner }: { agent: AgentInfo | undefined; owner?: string }) {
+  const canSignIn = useCanSignIn()
   if (!agent?.installed || !agent.login_problem) return null
   return (
     <Callout
       tone="needs-you"
       role="status"
       title={signedOutTitle(agent, owner)}
-      actions={!owner && <Button type="button" size="sm" variant="secondary" onClick={onSignIn}>Sign in on Agents</Button>}
+      actions={!owner && canSignIn && <Button type="button" size="sm" variant="secondary" aria-label={`Sign in again to ${agentLabel(agent, agent.name)}`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>}
     >
       <p className="font-code text-ui-sm">{agent.login_problem}</p>
-      <p className="mt-1">
-        {owner ? <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</> : 'Sign in again on the Agents page.'}
-        {agent.login_blocks_launch && ' Until then a launch here is refused, unless a workspace variable signs the agent in.'}
-      </p>
+      {(owner || agent.login_blocks_launch) && (
+        <p className="mt-1">
+          {owner && <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</>}
+          {agent.login_blocks_launch && (owner ? ' Until then' : 'Until you sign in again,') + ' a launch here is refused, unless a workspace variable signs the agent in.'}
+        </p>
+      )}
     </Callout>
   )
 }

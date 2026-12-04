@@ -146,7 +146,8 @@ describe('sign-in dialog: add', () => {
       agentLoginAdd: vi.fn(async () => ({ login_id: added.id })),
       agentLoginResult: vi.fn(() => new Promise<AgentLogin>((resolve) => { end = resolve })),
     })
-    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const onAdded = vi.fn()
+    act(() => openSignIn({ agent: 'claude', mode: 'add', onAdded }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
@@ -170,6 +171,7 @@ describe('sign-in dialog: add', () => {
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback, work, added] }))
     await act(async () => end(added))
     expect(await within(dialog).findByRole('heading', { name: 'Added spare' })).toBeDefined()
+    expect(onAdded).toHaveBeenCalledExactlyOnceWith(added)
     expect(await within(dialog).findByText('Added third in your Claude Code login order.')).toBeDefined()
     expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name, doneSign in, doneDone, done')
     expect(within(dialog).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
@@ -492,13 +494,15 @@ describe('sign-in dialog: returning', () => {
       agentLoginState: vi.fn(async () => state({ sign_in: signIn })),
       agentLoginResult: vi.fn(() => new Promise<AgentLogin>((resolve) => { end = resolve })),
     })
-    act(() => openSignIn({ agent: 'claude', mode: 'add', login: signIn.login_id }))
+    const onAdded = vi.fn()
+    act(() => openSignIn({ agent: 'claude', mode: 'add', login: signIn.login_id, onAdded }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('heading', { name: 'Sign in to work again' })).toBeDefined()
     expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('1Sign in2Done')
     await act(async () => end({ ...work, problem: undefined }))
     expect(await within(dialog).findByRole('heading', { name: 'Signed in again: work' })).toBeDefined()
     expect(await within(dialog).findByText('Kept second in your Claude Code login order.')).toBeDefined()
+    expect(onAdded).not.toHaveBeenCalled()
   })
 
   it("shows a refused sign-in again in the server's words, and that the login was not signed in again", async () => {
