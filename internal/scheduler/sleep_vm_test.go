@@ -299,6 +299,48 @@ func TestAResumeSetsTheCachePoolFromTheMember(t *testing.T) {
 	}
 }
 
+// Deleting a closed VM sets its cache mount to the member's pool before the
+// teardown promotes or rebuilds the cache.
+func TestADeleteSetsTheCachePoolFromTheMember(t *testing.T) {
+	t.Parallel()
+	e, _, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if err := e.sched.CloseRun(t.Context(), run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatalf("close the session: %v", err)
+	}
+	cid := e.cid(t, run.ID)
+	if err := e.sched.DeleteRun(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("delete the closed session: %v", err)
+	}
+	want := filepath.Join(e.cfg.Homes.CacheRoot(), string(run.HomeMember()), "runs", "data")
+	if got, ok := sr.cacheSetFor(cid); !ok || got != want {
+		t.Fatalf("the delete set cache path %q (set %v), want the member pool %q", got, ok, want)
+	}
+}
+
+// A capture that boots a stopped VM to commit its work sets the cache mount to
+// the member's pool before the boot rebuilds the cache.
+func TestACaptureSetsTheCachePoolFromTheMember(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, nil)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	cid := e.cid(t, run.ID)
+	// The wake is refused, so ending the session captures by booting the VM
+	// rather than resuming it.
+	vr.refuse.Store(true)
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatalf("close the sleeping session: %v", err)
+	}
+	waitFor(t, "the capture boot", func() bool { return vr.boots.Load() == 1 })
+	want := filepath.Join(e.cfg.Homes.CacheRoot(), string(run.HomeMember()), "runs", "data")
+	if got, ok := vr.cacheSetFor(cid); !ok || got != want {
+		t.Fatalf("the capture set cache path %q (set %v), want the member pool %q", got, ok, want)
+	}
+}
+
 // A save keeps every process, so a dev server keeps a VM awake only while
 // it uses the CPU, whether the agent runs it as a background shell or a
 // terminal has it in the foreground.
