@@ -295,6 +295,23 @@ describe('went ahead and asking', () => {
     expect(asking([failed, ask('run_a', question({})), permission]).map((item) => item.kind)).toEqual(['permission', 'ask', 'failed'])
   })
 
+  it('reads the list again on a question event on a desktop board without app badging', async () => {
+    atViewport(1280)
+    await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+    useStore.setState({ route: { name: 'board', params: {} }, capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] } })
+    const list = vi.spyOn(api, 'attentionList').mockResolvedValue({ items: [] })
+    onTestFinished(() => {
+      list.mockRestore()
+      useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined })
+    })
+    render(<AppShell />)
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    list.mockClear()
+    act(() => useStore.getState().noteQuestionEvent())
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+  })
+
   it('sends the board\'s Answer to Needs you at the question', () => {
     useStore.getState().setAskItems({ run_a: { reason: 'Asks you', question: 'q-7' } })
     onTestFinished(() => useStore.getState().setAskItems(null))

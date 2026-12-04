@@ -279,6 +279,15 @@ export function useAttentionSupported(): boolean {
   return useCapability().hasMethod('attention.list') && !unsupported
 }
 
+/** Reads the list again on each `run.question` event, which moves no session, so the board and a session's header offer a new question's Answer. */
+export function useQuestionRefresh() {
+  const supported = useAttentionSupported()
+  const events = useStore((s) => s.questionEvents)
+  useEffect(() => {
+    if (supported && events > 0) void refreshAttention()
+  }, [supported, events])
+}
+
 let feedTimer: ReturnType<typeof setTimeout> | null = null
 let feeds = 0
 
