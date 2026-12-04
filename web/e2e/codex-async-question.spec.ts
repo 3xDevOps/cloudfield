@@ -35,6 +35,14 @@ test('a Codex async question is dismissed with a notice', async ({ page, aether 
   await expect(detail).toContainText('To answer, send your answer as a message.')
   await expect(detail).toContainText('Codex asked:')
   await expect(detail).toContainText('Should I run the pending database migrations before deploying')
-  expect(await detail.evaluate((p) => p.scrollHeight <= p.clientHeight + 1)).toBe(true)
+  // The text sits in an inline span; the clamp, if any, is on its block
+  // container, which must hold the span's last line.
+  const fits = await detail.evaluate((span) => {
+    let box = span.parentElement!
+    while (getComputedStyle(box).display === 'inline') box = box.parentElement!
+    const text = span.getBoundingClientRect()
+    return box.clientHeight > 0 && box.scrollHeight <= box.clientHeight + 1 && text.bottom <= box.getBoundingClientRect().bottom + 1
+  })
+  expect(fits).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('codex-async-question.png') })
 })

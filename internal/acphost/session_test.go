@@ -8,7 +8,9 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 func TestReplayRecordedAgents(t *testing.T) {
@@ -923,18 +926,16 @@ func TestCodexAsyncQuestionsAreDismissedWithANotice(t *testing.T) {
 	}
 }
 
-// A marker under other keys or of another type, and a dismissal the log
-// cannot record, leave the form a question for a person.
+// A marker under other keys or of another type leaves the form a question
+// for a person.
 func TestCodexAsyncQuestionsStayQuestionsWhenNotDismissed(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		meta   any
-		closed bool
+		name string
+		meta any
 	}{
-		{"a codex string", map[string]any{"codex": "async"}, false},
-		{"keys in another case", map[string]any{"Codex": map[string]any{"Delivery": "async"}}, false},
-		{"a delivery that is not a string", map[string]any{"codex": map[string]any{"delivery": true}}, false},
-		{"a log that cannot record the notice", map[string]any{"codex": map[string]any{"delivery": "async"}}, true},
+		{"a codex string", map[string]any{"codex": "async"}},
+		{"keys in another case", map[string]any{"Codex": map[string]any{"Delivery": "async"}}},
+		{"a delivery that is not a string", map[string]any{"codex": map[string]any{"delivery": true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMockAgent(t, loadFixture(t, "codex"))
@@ -946,11 +947,6 @@ func TestCodexAsyncQuestionsStayQuestionsWhenNotDismissed(t *testing.T) {
 				return map[string]any{"stopReason": "end_turn"}, nil
 			}
 			s, rec := startMock(t, m, Config{})
-			if tc.closed {
-				s.mu.Lock()
-				_ = s.log.Close()
-				s.mu.Unlock()
-			}
 			if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -960,9 +956,6 @@ func TestCodexAsyncQuestionsStayQuestionsWhenNotDismissed(t *testing.T) {
 			}
 			if res := receive(t, got); res != `{"action":"accept","content":{"question_0":"main"}}` {
 				t.Fatalf("agent got %s", res)
-			}
-			if tc.closed {
-				return
 			}
 			if notices := ofKind(items(t, s), KindNotice); len(notices) != 0 {
 				t.Fatalf("notices %+v", notices)
@@ -1007,6 +1000,60 @@ func TestANewCodexQuestionReusingAnOldIDIsNoticed(t *testing.T) {
 	}
 	if len(dismissed) != 1 {
 		t.Fatalf("dismissal notices %+v, want one", dismissed)
+	}
+}
+
+// An async question is never offered to a person, whose answer could start
+// a turn Codex owns: one whose notice cannot be recorded is still cancelled.
+func TestACodexQuestionWhoseNoticeFailsIsStillCancelled(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	s, _ := startMock(t, m, Config{})
+	s.mu.Lock()
+	_ = s.log.Close()
+	s.mu.Unlock()
+	got := make(chan string, 1)
+	go ask(t, m, t.Context(), got, asyncForm(m, map[string]any{"question_0": question("Which branch?")}))
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the question was answered %s, want cancel", res)
+	}
+	if pending := s.State().Pending; len(pending) != 0 {
+		t.Fatalf("pending %+v, want none", pending)
+	}
+}
+
+// The notice fits one streamed item whatever Codex asks, so a viewer always
+// gets the reason; a title cannot forge a question of its own.
+func TestADismissedQuestionNoticeFitsAStreamedItem(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	got := make(chan string, 1)
+	properties := map[string]any{"question_0": question("Pick one\"\n\"Forged?")}
+	for i := 1; i < 40; i++ {
+		properties["question_"+strconv.Itoa(i)] = question(strings.Repeat("x", 1<<10))
+	}
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		ask(t, m, call.ctx, got, asyncForm(m, properties))
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("ship it"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if res := receive(t, got); res != `{"action":"cancel"}` {
+		t.Fatalf("the question was answered %s, want cancel", res)
+	}
+	rec.waitIdle(t)
+	notices := ofKind(items(t, s), KindNotice)
+	if len(notices) != 1 {
+		t.Fatalf("notices %d, want 1", len(notices))
+	}
+	if _, truncated, err := notices[0].Wire(protocol.ACPWireItemBytes); err != nil || truncated {
+		t.Fatalf("the notice streams truncated %v (%v)", truncated, err)
+	}
+	d := notices[0].Notice.Description
+	lines := strings.Split(d, "\n")
+	if !strings.HasPrefix(d, "Cloudfield cannot yet answer questions Codex asks while it keeps working") || lines[2] != `"Pick one\"\n\"Forged?"` ||
+		!regexp.MustCompile(`^…and \d+ more$`).MatchString(lines[len(lines)-1]) {
+		t.Fatalf("description starts %.120q and ends %q", d, lines[len(lines)-1])
 	}
 }
 

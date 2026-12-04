@@ -20,6 +20,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -829,21 +830,14 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		}
 	}
 	// codex-acp asks Codex's async questions this way (#1928): an answer can
-	// start a turn Codex owns, which the session does not track for Codex.
-	// A question the notice cannot be recorded for goes to a person.
+	// start a turn Codex owns, which the session does not track for Codex,
+	// so one is never offered to a person.
 	if p.Mode == "form" && asyncQuestion(params) {
-		titles := questionTitles(p.RequestedSchema)
-		n := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Cloudfield cannot yet answer questions" +
-			" Codex asks while it keeps working, so it dismissed them. To answer, send your answer as a message.\nCodex asked:\n" +
-			strings.Join(titles, "\n")}
-		if len(titles) > 1 {
-			n.Title = "Codex questions dismissed"
+		n := dismissalNotice(questionTitles(p.RequestedSchema))
+		if err := c.events.notice(n); err != nil {
+			c.logger.Error("acphost: dismissed a Codex question the session could not show", "questions", n.Description, "error", err)
 		}
-		err := c.events.notice(n)
-		if err == nil {
-			return map[string]any{"action": "cancel"}, nil
-		}
-		c.logger.Warn("acphost: asking a person a Codex question whose dismissal could not be recorded", "error", err)
+		return map[string]any{"action": "cancel"}, nil
 	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
 	switch p.Mode {
@@ -895,8 +889,30 @@ func questionTitles(schema json.RawMessage) []string {
 		if json.Unmarshal(raw, &q) != nil || json.Unmarshal(q["title"], &title) != nil || title == "" {
 			title = "question_" + strconv.Itoa(i)
 		}
-		quoted = append(quoted, `"`+title+`"`)
+		quoted = append(quoted, strconv.Quote(title))
 	}
+}
+
+// dismissalNotice says why Codex's questions were dismissed and what to do,
+// then quotes them as long as the notice fits one streamed item, saying how
+// many it leaves out.
+func dismissalNotice(titles []string) Notice {
+	n := Notice{Severity: "warning", Title: "Codex question dismissed", Description: "Cloudfield cannot yet answer questions" +
+		" Codex asks while it keeps working, so it dismissed them. To answer, send your answer as a message.\nCodex asked:"}
+	if len(titles) > 1 {
+		n.Title = "Codex questions dismissed"
+	}
+	// Room for the item around the notice and for the line naming the rest.
+	budget := protocol.ACPWireItemBytes - 1<<10
+	for i, title := range titles {
+		next := n.Description + "\n" + title
+		if b, _ := json.Marshal(Notice{Severity: n.Severity, Title: n.Title, Description: next}); len(b) > budget {
+			n.Description += fmt.Sprintf("\n…and %d more", len(titles)-i)
+			break
+		}
+		n.Description = next
+	}
+	return n
 }
 
 // wait registers a pending request and blocks until it is answered, the
