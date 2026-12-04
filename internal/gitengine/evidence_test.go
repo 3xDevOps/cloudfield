@@ -884,7 +884,8 @@ func TestEvidencePruneWaitingForEngineLocksHoldsNoClone(t *testing.T) {
 
 // A loose file with more than one link keeps its name after an evidence
 // prune, as the startup compaction does (#1811); the loose files of the
-// other packed objects go.
+// other packed objects go, and so does an object gc prunes even when its
+// file has more than one link.
 func TestEvidencePruneKeepsAHardlinkedLooseFile(t *testing.T) {
 	e := newUnitEngine(t)
 	seedEvidenceWorkspace(t, e, "ws1")
@@ -898,8 +899,25 @@ func TestEvidencePruneKeepsAHardlinkedLooseFile(t *testing.T) {
 	if err = os.Link(file, other); err != nil {
 		t.Fatal(err)
 	}
+	unreachable, err := e.gitInput(t.Context(), repo, e.gitEnv(), []byte("no ref names this\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachableFile := filepath.Join(repo, "objects", unreachable[:2], unreachable[2:])
+	if err = os.Link(unreachableFile, filepath.Join(filepath.Dir(repo), "unreachable-link")); err != nil {
+		t.Fatal(err)
+	}
 	if err = e.pruneEvidence(t.Context(), "ws1"); err != nil {
 		t.Fatal(err)
+	}
+	if _, catErr := e.git(t.Context(), repo, "cat-file", "-e", unreachable); catErr == nil {
+		t.Error("an unreachable object with a second link was not pruned")
+	}
+	if exists(unreachableFile) {
+		t.Error("the repository's name of a pruned object with a second link was restored")
+	}
+	if exists(filepath.Join(repo, evidencePruneKeep)) {
+		t.Error("the evidence prune left its keep directory")
 	}
 	kept, err := os.Stat(file)
 	if err != nil {

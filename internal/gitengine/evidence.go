@@ -26,7 +26,7 @@ const (
 	evidencePrunePending = "aether-evidence-prune"
 	// evidencePruneKeep holds, while the gc runs, a second name of each
 	// loose object file that has more than one link, so the prune keeps
-	// those files as the startup compaction does (#1811).
+	// those of the objects it keeps as the startup compaction does (#1811).
 	evidencePruneKeep    = "aether-evidence-prune-keep"
 	evidencePruneDelay   = 30 * time.Second
 	evidencePruneTimeout = 5 * time.Minute
@@ -426,7 +426,7 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	defer release()
 	keep := filepath.Join(repo, evidencePruneKeep)
 	if err = holdLinkedLoose(repo, keep); err != nil {
-		return errors.Join(err, restoreLinkedLoose(repo, keep))
+		return errors.Join(err, e.restoreLinkedLoose(ctx, repo, keep))
 	}
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
@@ -438,7 +438,7 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if runErr != nil {
 		runErr = fmt.Errorf("gitengine: prune evidence objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
 	}
-	if err = errors.Join(runErr, restoreLinkedLoose(repo, keep)); err != nil {
+	if err = errors.Join(runErr, e.restoreLinkedLoose(ctx, repo, keep)); err != nil {
 		return err
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -492,9 +492,10 @@ func holdLinkedLoose(repo, keep string) error {
 	return nil
 }
 
-// restoreLinkedLoose gives every file in keep back its name in repo's
-// objects where that name is gone, then removes keep.
-func restoreLinkedLoose(repo, keep string) error {
+// restoreLinkedLoose gives each file in keep whose object repo still has
+// back its name in repo's objects where that name is gone, then removes
+// keep. Objects gc prunes are not restored.
+func (e *Engine) restoreLinkedLoose(ctx context.Context, repo, keep string) error {
 	held, err := os.ReadDir(keep)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -502,11 +503,26 @@ func restoreLinkedLoose(repo, keep string) error {
 	if err != nil {
 		return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
 	}
+	var ids []string
 	for _, file := range held {
-		id := file.Name()
-		if !validObjectID(id) {
-			continue
+		if id := file.Name(); validObjectID(id) {
+			ids = append(ids, id)
 		}
+	}
+	var present []string
+	if len(ids) > 0 {
+		var listing bytes.Buffer
+		if err = e.runGroupGit(ctx, repo, strings.NewReader(strings.Join(ids, "\n")+"\n"), &listing,
+			"cat-file", "--batch-check=%(objectname)"); err != nil {
+			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
+		}
+		for line := range strings.SplitSeq(listing.String(), "\n") {
+			if validObjectID(line) {
+				present = append(present, line)
+			}
+		}
+	}
+	for _, id := range present {
 		dir := filepath.Join(repo, "objects", id[:2])
 		if err = os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("gitengine: restore linked loose objects: %w", err)
