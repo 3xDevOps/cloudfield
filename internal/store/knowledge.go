@@ -27,6 +27,12 @@ const (
 	KnowledgeProposed   KnowledgeState = "proposed"
 	KnowledgeActive     KnowledgeState = "active"
 	KnowledgeSuperseded KnowledgeState = "superseded"
+	// KnowledgeInvalidated is an item a person withdrew or a proposal a
+	// person rejected; a person may restore it.
+	KnowledgeInvalidated KnowledgeState = "invalidated"
+	// KnowledgeExpired is an item past its expires_at. Readers see an item
+	// past it as expired before the sweep marks it.
+	KnowledgeExpired KnowledgeState = "expired"
 )
 
 type KnowledgeTrust string
@@ -91,6 +97,8 @@ type KnowledgeItem struct {
 	PinnedAt     *time.Time
 	ExpiresAt    *time.Time
 	NoteKind     MemoryKind
+	StateBy      domain.MemberID
+	StateReason  string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	Current      KnowledgeVersion
@@ -123,7 +131,7 @@ const knowledgeVersionCols = `v.version, v.title, v.body, v.files, v.source, v.s
 	v.harness, v.model, v.commit_sha, v.cite_blobs, v.approved_by, v.approved_at, v.created_at`
 
 const knowledgeCols = `i.id, i.type, i.directive, i.workspace_id, i.scope_kind, i.scope_ref, i.state, i.trust, i.version,
-	i.superseded_by, i.owner_member_id, i.pinned_by, i.pinned_at, i.expires_at, i.note_kind, i.created_at, i.updated_at, ` + knowledgeVersionCols
+	i.superseded_by, i.owner_member_id, i.pinned_by, i.pinned_at, i.expires_at, i.note_kind, i.state_by, i.state_reason, i.created_at, i.updated_at, ` + knowledgeVersionCols
 
 const knowledgeFrom = ` FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version`
 
@@ -172,12 +180,15 @@ func scanKnowledge(row interface{ Scan(...any) error }) (*KnowledgeItem, error) 
 	)
 	v, err := scanKnowledgeVersion(row, &item.ID, &item.Type, &item.Directive, &item.WorkspaceID, &item.ScopeKind, &item.ScopeRef,
 		&item.State, &item.Trust, &item.Version, &item.SupersededBy, &item.OwnerID, &item.PinnedBy, &pinned, &expires,
-		&item.NoteKind, &created, &updated)
+		&item.NoteKind, &item.StateBy, &item.StateReason, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
 	item.Current = *v
 	item.PinnedAt, item.ExpiresAt = decodeTimePtr(pinned), decodeTimePtr(expires)
+	if (item.State == KnowledgeActive || item.State == KnowledgeProposed) && item.ExpiresAt != nil && !item.ExpiresAt.After(time.Now()) {
+		item.State, item.StateReason = KnowledgeExpired, "expired"
+	}
 	item.CreatedAt, item.UpdatedAt = decodeTime(created), decodeTime(updated)
 	return &item, nil
 }
@@ -299,6 +310,21 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 	if item == nil {
 		return errors.New("store: create knowledge: item is required")
 	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: create knowledge: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = createKnowledge(ctx, tx, item); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: create knowledge: commit: %w", err)
+	}
+	return nil
+}
+
+func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error {
 	policy, err := checkKnowledge(item)
 	if err != nil {
 		return err
@@ -321,11 +347,6 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 	} else if item.Current.Source == MemoryFromMember {
 		trust = KnowledgeTrustConfirmed
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: create knowledge: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	reach, err := runReach(ctx, tx, item.Current.RunID)
 	if err != nil {
 		return err
@@ -343,9 +364,6 @@ func (d *DB) CreateKnowledge(ctx context.Context, item *KnowledgeItem) error {
 	stored, err := readKnowledge(ctx, tx, item.WorkspaceID, id, nil)
 	if err != nil {
 		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("store: create knowledge: commit: %w", err)
 	}
 	*item = *stored
 	return nil
@@ -581,17 +599,21 @@ func (d *DB) RecordKnowledgeCites(ctx context.Context, id string, version int, b
 	return nil
 }
 
-// KnowledgeQuery selects active items. Words match any word in the
+// KnowledgeQuery selects items in States, active ones when empty, an item
+// past its expiry counting as expired. Words match any word in the
 // current version's title, body and files, titles weighing most; without
 // words the newest come first. Session outcomes copied from memory are
 // left out unless Sessions asks for them alone. A non-nil Workspaces
-// leaves out items whose stored reach lies outside it.
+// leaves out items whose stored reach lies outside it. A set Run is the
+// session that reads: of the proposals, it gets only those it wrote.
 type KnowledgeQuery struct {
 	Workspace  domain.WorkspaceID
 	Workspaces []domain.WorkspaceID
 	Words      string
 	Type       KnowledgeType
+	States     []KnowledgeState
 	Sessions   bool
+	Run        domain.RunID
 	Limit      int
 }
 
@@ -600,18 +622,33 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 	if q.Workspace == "" || q.Limit <= 0 {
 		return nil, errors.New("store: search knowledge: workspace and a positive limit are required")
 	}
-	where, args := `i.workspace_id = ? AND i.state = 'active' AND i.note_kind <> 'outcome'`, []any{q.Workspace}
+	states := q.States
+	if len(states) == 0 {
+		states = []KnowledgeState{KnowledgeActive}
+	}
+	encoded, err := json.Marshal(states)
+	if err != nil {
+		return nil, fmt.Errorf("store: search knowledge: %w", err)
+	}
+	outcome := `<>`
 	if q.Sessions {
-		where = `i.workspace_id = ? AND i.state = 'active' AND i.note_kind = 'outcome'`
+		outcome = `=`
+	}
+	where := `i.workspace_id = ? AND i.note_kind ` + outcome + ` 'outcome'
+		AND CASE WHEN i.state IN ('active', 'proposed') AND i.expires_at <= ? THEN 'expired' ELSE i.state END IN (SELECT value FROM json_each(?))`
+	args := []any{q.Workspace, time.Now().UnixNano(), string(encoded)}
+	if q.Run != "" {
+		where += ` AND (i.state <> 'proposed' OR EXISTS (SELECT 1 FROM knowledge_versions p WHERE p.item_id = i.id AND p.version = 1 AND p.run_id = ?))`
+		args = append(args, q.Run)
 	}
 	if q.Type != "" {
 		where += ` AND i.type = ?`
 		args = append(args, q.Type)
 	}
 	if q.Workspaces != nil {
-		reach, err := reachArgs(q.Workspaces)
-		if err != nil {
-			return nil, fmt.Errorf("store: search knowledge: %w", err)
+		reach, reachErr := reachArgs(q.Workspaces)
+		if reachErr != nil {
+			return nil, fmt.Errorf("store: search knowledge: %w", reachErr)
 		}
 		where += ` AND ` + knowledgeReached
 		args = append(args, reach[0])
@@ -638,11 +675,12 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 
 // purgeRunKnowledge erases what deleting session run erases, requirement
 // R3 of the knowledge layer plan: its unpinned notes, from memory too, and
-// its unpinned knowledge and lessons still at trust agent. A pinned item,
-// one with authority and one a person activated stay; a kept outcome note
-// loses every earlier version of its report, as overwriting it in memory
-// erased that text. The pin is read from the knowledge store. Each purged
-// item leaves a tombstone carrying its reach.
+// its unpinned knowledge and lessons still at trust agent, each judged by the
+// session that wrote its current text. A pinned item, one with authority and
+// one a person activated stay; a kept outcome note loses every earlier
+// version of its report, as overwriting it in memory erased that text. The
+// pin is read from the knowledge store. Each purged item leaves a tombstone
+// carrying its reach.
 func purgeRunKnowledge(ctx context.Context, tx *sql.Tx, run domain.RunID) error {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
@@ -650,7 +688,7 @@ func purgeRunKnowledge(ctx context.Context, tx *sql.Tx, run domain.RunID) error 
 	}
 	rows, err := tx.QueryContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reach, reason, run_id, purged_at)
 		SELECT i.id, i.workspace_id, i.reach, 'session deleted', ?1, ?2 FROM knowledge_items i
-		WHERE i.id IN (SELECT item_id FROM knowledge_versions WHERE run_id = ?1 AND version = 1)
+		WHERE i.id IN (SELECT c.item_id FROM knowledge_versions c JOIN knowledge_items ci ON ci.id = c.item_id AND ci.version = c.version WHERE c.run_id = ?1)
 			AND i.pinned_at IS NULL AND i.trust <> 'authority'
 			AND (i.note_kind <> '' OR (i.type IN ('knowledge', 'lesson') AND i.trust = 'agent'))
 			AND NOT EXISTS (SELECT 1 FROM knowledge_versions a WHERE a.item_id = i.id AND a.approved_by <> '')

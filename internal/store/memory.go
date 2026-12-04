@@ -712,34 +712,43 @@ func (d *DB) DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID
 	return ids, nil
 }
 
-// vetThenDeleteMemory deletes the notes where selects once vet, when set,
+// vetThenDeleteMemory removes the notes where selects once vet, when set,
 // passes every one of them. A note they replaced that vet refuses stays
-// replaced instead of coming back.
+// replaced instead of coming back. Each removed note leaves a tombstone
+// with its stored reach and text hash, never its text.
 func vetThenDeleteMemory(ctx context.Context, tx *sql.Tx, vet func(*Memory) error, where string, args ...any) ([]string, error) {
-	if vet == nil {
-		return deleteMemory(ctx, tx, where, args...)
-	}
 	selected := `SELECT id FROM memory WHERE ` + where
-	doomed, err := readMemoryWhere(ctx, tx, `m.id IN (`+selected+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	for _, n := range doomed {
-		if err = vet(n); err != nil {
+	if vet != nil {
+		doomed, err := readMemoryWhere(ctx, tx, `m.id IN (`+selected+`)`, args...)
+		if err != nil {
 			return nil, err
 		}
+		for _, n := range doomed {
+			if err = vet(n); err != nil {
+				return nil, err
+			}
+		}
+		replaced, err := readMemoryWhere(ctx, tx, `m.superseded_by IN (`+selected+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range replaced {
+			if vet(n) == nil {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE memory SET superseded_by = '' WHERE id = ?`, n.ID); err != nil {
+				return nil, fmt.Errorf("keep %s replaced: %w", n.ID, err)
+			}
+		}
 	}
-	replaced, err := readMemoryWhere(ctx, tx, `m.superseded_by IN (`+selected+`)`, args...)
+	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range replaced {
-		if vet(n) == nil {
-			continue
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE memory SET superseded_by = '' WHERE id = ?`, n.ID); err != nil {
-			return nil, fmt.Errorf("keep %s replaced: %w", n.ID, err)
-		}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reason, run_id, purged_at, reach, hash)
+		SELECT m.id, m.workspace_id, 'removed', m.run_id, ?, i.reach, m.hash FROM memory m LEFT JOIN knowledge_items i ON i.id = m.id
+		WHERE m.id IN (`+selected+`)`, append([]any{now}, args...)...); err != nil {
+		return nil, fmt.Errorf("record the removed notes: %w", err)
 	}
 	return deleteMemory(ctx, tx, where, args...)
 }
@@ -797,12 +806,12 @@ func deleteMemory(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 	return ids, nil
 }
 
-// CountAgentNotesByRun counts every note run's agent wrote, replaced or
-// not.
+// CountAgentNotesByRun counts every note and knowledge version run's
+// agent wrote, replaced or not: each note's copy is one such version.
 func (d *DB) CountAgentNotesByRun(ctx context.Context, run domain.RunID) (int, error) {
 	var n int
 	if err := d.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM memory WHERE run_id = ? AND source = 'agent'`, run).Scan(&n); err != nil {
+		`SELECT COUNT(*) FROM knowledge_versions WHERE run_id = ? AND source = 'agent'`, run).Scan(&n); err != nil {
 		return 0, fmt.Errorf("store: count agent notes of session %s: %w", run, err)
 	}
 	return n, nil

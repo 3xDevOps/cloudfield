@@ -85,6 +85,7 @@ var memberRefs = map[string]bool{
 	"member_terminals.member_id":               false,
 	"knowledge_versions.author_member_id":      false,
 	"knowledge_versions.approved_by":           false,
+	"knowledge_items.state_by":                 false,
 	"memory.author_member_id":                  false,
 	"profile_heads.member_id":                  false,
 	"profile_snapshots.member_id":              false,

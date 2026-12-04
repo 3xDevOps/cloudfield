@@ -582,11 +582,24 @@ func TestKnowledgeRevisionTrustFollowsSource(t *testing.T) {
 			t.Errorf("%s %s rewritten by %s = %s %s; want %s, still %s", c.item.State, c.item.ID, c.source, got.State, got.Trust, c.want, c.item.State)
 		}
 	}
+	revisedInR2 := fact(MemoryFromMember, "A person wrote this; an agent in r2 rewrote it.")
+	if _, err := db.ReviseKnowledge(ctx, "w1", revisedInR2.ID, 1, KnowledgeVersion{Body: "Rewritten in r2.", Source: MemoryFromAgent,
+		AuthorID: "m-ada", RunID: "r2"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Deleting a session judges each item by the session that wrote its
+	// current text: none of these is r1's now.
 	if err := db.DeleteRun(ctx, "r1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := columnIDs(t, db, `SELECT id FROM knowledge_items`); !slices.Equal(got, sortedIDs(byAgent.ID, proposal.ID)) {
-		t.Errorf("items after deleting r1 = %v; want the person's rewrite and the proposal", got)
+	if got := columnIDs(t, db, `SELECT id FROM knowledge_items`); !slices.Equal(got, sortedIDs(byAgent.ID, byMember.ID, proposal.ID, revisedInR2.ID)) {
+		t.Errorf("items after deleting r1 = %v; want every rewritten item and the proposal", got)
+	}
+	if err := db.DeleteRun(ctx, "r2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnIDs(t, db, `SELECT id FROM knowledge_items`); !slices.Equal(got, sortedIDs(byAgent.ID, byMember.ID, proposal.ID)) {
+		t.Errorf("items after deleting r2 = %v; want the item r2's agent rewrote purged", got)
 	}
 }
 

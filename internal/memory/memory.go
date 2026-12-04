@@ -39,6 +39,7 @@ type Store interface {
 	DeleteMemoryByRun(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, vet func(*store.Memory) error) ([]string, error)
 	CountAgentNotesByRun(ctx context.Context, run domain.RunID) (int, error)
 	ReadMemoryBrief(ctx context.Context, q store.MemoryBriefQuery) (*store.MemoryBrief, error)
+	KnowledgeStore
 }
 
 type Config struct {

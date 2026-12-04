@@ -523,6 +523,13 @@ it and when. Notes reach the store two ways:
   deleted. Nothing is written while the session's
   owner is a viewer.
 
+The knowledge store also holds rules (`cloudfield knowledge`,
+[knowledge.md](knowledge.md)): each version's text, who wrote it, from
+which session and agent, who approved it, and who withdrew it and why.
+Withdrawing, rejecting or superseding a rule keeps every version of its
+text. A rule stays when the session that proposed it is deleted, and is
+deleted only with its workspace.
+
 Every member who reaches the workspace, viewers included, can read its
 notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an
@@ -556,7 +563,10 @@ Notes do not expire. A collaborator or admin deletes one with
 earlier reports of its outcome note when that note is pinned. For each
 deleted note, `knowledge_purges` keeps the note's id, the deleted session's
 id, the workspace, the workspaces the note reached, the reason and the
-time, never its text, until the workspace is deleted. Pinned notes stay
+time, never its text, until the workspace is deleted. Removing a note
+keeps the same, with the note's own session, and a SHA-256 of its
+lowercased, whitespace-collapsed text, so an import can skip a note you
+removed; the hash can confirm a guess of a short note's text. Pinned notes stay
 until removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.

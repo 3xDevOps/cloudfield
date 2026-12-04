@@ -582,7 +582,7 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		}
 		result, rpcErr = s.Report(ctx, run, p)
 	default:
-		if isMemoryMethod(req.Method) {
+		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)
 		} else if isDevelopmentMethod(req.Method) {
 			result, rpcErr = s.handleDevelopment(ctx, run, req.Method, req.Params)
@@ -669,13 +669,16 @@ func isDevelopmentMethod(method string) bool {
 	}
 }
 
-// leavesRun reports whether method writes somewhere other runs read.
+// leavesRun reports whether method writes somewhere other runs read:
+// every knowledge method but a read does.
 func leavesRun(method string) bool {
 	switch method {
 	case protocol.MethodCoordSend, protocol.MethodCoordAsk, protocol.MethodCoordReply, protocol.MethodMemoryAdd:
 		return true
+	case protocol.MethodKnowledgeList, protocol.MethodKnowledgeSearch, protocol.MethodKnowledgeShow:
+		return false
 	}
-	return false
+	return strings.HasPrefix(method, "knowledge.")
 }
 
 func (s *Service) refuseIsolated(ctx context.Context, run domain.RunID, method string) *protocol.Error {
