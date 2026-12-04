@@ -56,7 +56,7 @@ type registration struct {
 	// refuses the rest, since the server may have read that number.
 	key     ed25519.PrivateKey
 	signs   bool
-	nonce   []byte
+	nonce   [edgeproto.NonceSize]byte
 	writing chan struct{}
 	seq     uint64
 	failed  error
@@ -132,7 +132,7 @@ func (g *registration) writeWithin(ctx context.Context, m edgeproto.Message) err
 		return err
 	}
 	if g.signs {
-		if data, err = edgeproto.SignFrame(g.key, g.id, g.origin, g.nonce, g.version, g.seq, data); err != nil {
+		if data, err = edgeproto.SignFrame(g.key, g.id, g.origin, g.nonce[:], g.version, g.seq, data); err != nil {
 			return err
 		}
 	}
@@ -259,7 +259,10 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 
 	reg := &registration{id: id, name: hello.Name, origin: origin, policy: policy, version: version, agentVersion: hello.AgentVersion, addr: addr, ws: ws,
 		claimed: claimed, turn: make(chan struct{}, 1), ready: make(chan struct{}), writing: make(chan struct{}, 1),
-		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize, nonce: hello.NoticeNonce}
+		key: r.key, signs: hello.SignFrames && len(hello.NoticeNonce) == edgeproto.NonceSize}
+	if reg.signs {
+		reg.nonce = [edgeproto.NonceSize]byte(hello.NoticeNonce)
+	}
 	reg.ctx, reg.cancel = context.WithCancelCause(r.ctx)
 	r.mu.Lock()
 	if r.closing {

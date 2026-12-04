@@ -2238,7 +2238,8 @@ that it does. Rolling the edge back to a release that does not sign them is
 refused by every server that has recorded them: each keeps retrying and logs
 `... did not sign its control messages on this connection (the ready is not
 signed) ...`, until the edge is updated again or that server's operator runs
-`sudo cloudfield-server edge trust`. The updater's protocol check on
+`sudo cloudfield-server edge trust`, with the service's `--config <file>` if it
+has one. The updater's protocol check on
 `--rollback` does not cover this: signing is a capability the server asks for,
 not an edge protocol number, so `aether-edge-update --rollback` goes to such a
 release without a warning. Roll back below it only when you can update again or

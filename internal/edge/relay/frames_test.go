@@ -73,13 +73,16 @@ func (s *signedServer) next() edgeproto.Message {
 
 // The edge signs the ready and every later message to a server that asks,
 // at the protocol both use, numbered in the order they reach the wire,
-// whichever goroutine sends them.
+// whichever goroutine sends them. Carried, message 1, goes only to a
+// server at VersionRegionalRelay or above.
 func TestSignedControlMessagesToAServerThatAsks(t *testing.T) {
-	for _, protocol := range []int{edgeproto.Version, edgeproto.VersionRegionalRelay} {
+	for _, protocol := range []int{edgeproto.Version, edgeproto.VersionRelayOrigin} {
 		e := newEnv(t)
 		s := enrollSigned(t, e, protocol)
-		if _, ok := s.next().(edgeproto.Carried); !ok {
-			t.Fatal("message 1 is not carried")
+		if protocol >= edgeproto.VersionRegionalRelay {
+			if _, ok := s.next().(edgeproto.Carried); !ok {
+				t.Fatal("message 1 is not carried")
+			}
 		}
 		e.r.mu.Lock()
 		reg := e.r.servers[s.id]

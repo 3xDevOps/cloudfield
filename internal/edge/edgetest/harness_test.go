@@ -120,8 +120,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{t: t, github: newFakeGitHub(t), edgeDir: t.TempDir(),
 		frontAddr: "127.0.0.1:0", backAddr: "127.0.0.1:0"}
-	h.proxy = newProxy()
-	h.proxy.keyFile = filepath.Join(h.edgeDir, "edge_key")
+	h.proxy = newProxy(t, filepath.Join(h.edgeDir, "edge_key"))
 	h.startEdge()
 	t.Cleanup(h.stopEdge)
 	return h
