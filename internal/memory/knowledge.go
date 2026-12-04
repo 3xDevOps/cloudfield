@@ -508,8 +508,8 @@ func (s *Service) KnowledgeSupersede(ctx context.Context, member domain.MemberID
 }
 
 // KnowledgeInvalidate withdraws an active rule, or rejects a proposal,
-// keeping its versions: for a member who may make it active, the person
-// who answers for it, or a proposal's author.
+// keeping its versions: for a member who may make it active now, or a
+// proposal's author.
 func (s *Service) KnowledgeInvalidate(ctx context.Context, member domain.MemberID, p protocol.KnowledgeInvalidateParams) (protocol.KnowledgeItemResult, error) {
 	const method = protocol.MethodKnowledgeInvalidate
 	item, err := s.changeRule(ctx, method, member, p.WorkspaceID, p.ID, func(actor *domain.Member, item *store.KnowledgeItem) error {
