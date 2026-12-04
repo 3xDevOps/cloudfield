@@ -898,3 +898,24 @@ func TestRecoveryFenceReturnsWhatItForgot(t *testing.T) {
 		t.Errorf("fence %v, release %+v; want the file and %+v", fence, release, want)
 	}
 }
+
+// An exclusive lock whose unlock got no answer may still be held: the fence
+// it causes returns its owner and its flock handle to release.
+func TestFenceReleasesALockWhoseUnlockGotNoAnswer(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	tab.opened(1, 0, 7)
+	tab.opened(2, 0, 8)
+	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	tab.flocked(tab.beginFlock(2), answer(2, 1), false, unix.F_WRLCK)
+	unlock, flockUnlock := tab.begin(id), tab.beginFlock(2)
+	tab.lostUnlock(unlock, 0, 9)
+	tab.lostFlockUnlock(flockUnlock)
+	fence, _, release := tab.recovery()
+	slices.SortFunc(fence, func(a, b fileKey) int { return cmp.Compare(a.node, b.node) })
+	slices.SortFunc(release, func(a, b fencedLock) int { return cmp.Compare(a.h, b.h) })
+	want := []fencedLock{{id: id}, {id: lockID{node: 8}, h: 2, flock: true}}
+	if !slices.Equal(fence, []fileKey{{0, 7}, {0, 8}}) || !slices.Equal(release, want) {
+		t.Errorf("fence %v, release %+v; want both files and %+v", fence, release, want)
+	}
+}

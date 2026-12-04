@@ -625,7 +625,8 @@ func (t *lockTable) recovery() (fence []fileKey, retakes []lockRetake, release [
 
 // fencedLock is a lock a fence forgot that the service may still hold: the
 // locks of owner id on the file (a LockRelease), or with flock the flock of
-// handle h. The caller releases it once the recovery has ended.
+// handle h, including a lost one whose unlock got no answer. The caller
+// releases it before a program's lock call on the file goes out again.
 type fencedLock struct {
 	id    lockID
 	h     uint64
@@ -648,7 +649,7 @@ func (t *lockTable) fenceFile(file fileKey) (release []fencedLock) {
 	for h, f := range t.files {
 		if f.fileKey == file {
 			f.fenced = true
-			if len(f.flock.now().ranges) > 0 {
+			if len(f.flock.now().ranges) > 0 || f.flock.lost {
 				release = append(release, fencedLock{id: lockID{share: file.share, node: file.node}, h: h, flock: true})
 			}
 			fenceCalls(f.flock.out)
@@ -657,7 +658,7 @@ func (t *lockTable) fenceFile(file fileKey) (release []fencedLock) {
 	}
 	for id, r := range t.records {
 		if (fileKey{id.share, id.node}) == file {
-			if len(r.now().ranges) > 0 {
+			if len(r.now().ranges) > 0 || r.lost {
 				release = append(release, fencedLock{id: id})
 			}
 			fenceCalls(r.out)
