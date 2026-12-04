@@ -353,9 +353,10 @@ func (s *Service) QuestionSettled(ctx context.Context, q *store.Question) {
 }
 
 // SupersedeNeedsInput marks run's open needs-input question superseded: a
-// member's prompt reached the session in its place.
-func (s *Service) SupersedeNeedsInput(ctx context.Context, run domain.RunID) error {
-	superseded, err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, "")
+// member's prompt posted at posted reached the session in its place. A
+// question filed after the post is the agent's answer to it, and stays.
+func (s *Service) SupersedeNeedsInput(ctx context.Context, run domain.RunID, posted time.Time) error {
+	superseded, err := s.cfg.Questions.SupersedeNeedsInputPostedBy(ctx, run, posted)
 	if err != nil {
 		return err
 	}

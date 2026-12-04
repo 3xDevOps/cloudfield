@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -98,14 +99,33 @@ func TestControllerListsTheDefaultsOfTheirSession(t *testing.T) {
 	}
 }
 
+// deliveringRooms stamps each post with the time it was stored, then runs
+// during, as the agent would while the prompt is delivered.
+type deliveringRooms struct {
+	*handlerRoomService
+	during func()
+}
+
+func (r *deliveringRooms) Post(ctx context.Context, in collab.MessageInput) (collab.Result, error) {
+	result, err := r.handlerRoomService.Post(ctx, in)
+	posted := *result.Message
+	posted.CreatedAt = time.Now().UTC()
+	result.Message = &posted
+	if r.during != nil {
+		r.during()
+	}
+	return result, err
+}
+
 // A prompt that reaches a session waiting on its needs-input question
 // takes the question's place: a page that still shows it is refused, and
 // it no longer counts as open. One not sent, or with the questions setting
-// off, leaves it open.
+// off, leaves it open. A question the agent files while the prompt is
+// delivered asks about that prompt, and stays open.
 func TestPromptSupersedesTheNeedsInputQuestion(t *testing.T) {
 	e, _ := newQuestionEnv(t)
-	rooms := &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptNotSent, Message: &store.RoomMessage{
-		ID: "rm-1", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "postgres"}}}
+	rooms := &deliveringRooms{handlerRoomService: &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptNotSent, Message: &store.RoomMessage{
+		ID: "rm-1", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "postgres"}}}}
 	e.srv.cfg.Services.Rooms = rooms
 	run, q := waitingRun(t, e)
 	inject := func(key string) {
@@ -115,14 +135,15 @@ func TestPromptSupersedesTheNeedsInputQuestion(t *testing.T) {
 			t.Fatalf("run.inject: %v", perr)
 		}
 	}
-	state := func() string {
+	stateOf := func(id string) string {
 		t.Helper()
-		got, err := e.db.QuestionByID(t.Context(), q.ID)
+		got, err := e.db.QuestionByID(t.Context(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got.State
 	}
+	state := func() string { return stateOf(q.ID) }
 	inject("k1")
 	if got := state(); got != protocol.QuestionOpen {
 		t.Fatalf("after a prompt not sent the question is %s, want open", got)
@@ -138,9 +159,19 @@ func TestPromptSupersedesTheNeedsInputQuestion(t *testing.T) {
 	if err := e.db.SetWorkspaceQuestions(t.Context(), e.ws.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	asked := &store.Question{RunID: run.ID, Source: store.QuestionFromNeedsInput, IdempotencyKey: "needs-input:2", Text: "which schema?", Urgency: protocol.QuestionUrgencyBlocking}
+	rooms.during = func() {
+		time.Sleep(time.Millisecond)
+		if _, err := e.db.CreateQuestion(t.Context(), asked, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
 	inject("k3")
 	if got := state(); got != protocol.QuestionSuperseded {
 		t.Fatalf("after a prompt the question is %s, want superseded", got)
+	}
+	if got := stateOf(asked.ID); got != protocol.QuestionOpen {
+		t.Fatalf("a question filed while the prompt was delivered is %s, want open", got)
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: q.ID, Text: "mysql"}); perr == nil ||
 		perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "a prompt sent to it took its place") {

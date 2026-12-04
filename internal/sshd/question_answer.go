@@ -32,7 +32,7 @@ type QuestionService interface {
 	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*store.Question, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	QuestionSettled(ctx context.Context, q *store.Question)
-	SupersedeNeedsInput(ctx context.Context, run domain.RunID) error
+	SupersedeNeedsInput(ctx context.Context, run domain.RunID, posted time.Time) error
 }
 
 func (s *Server) questionService() (QuestionService, *protocol.Error) {
@@ -155,7 +155,7 @@ func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.Memb
 	if perr != nil {
 		return perr, true
 	}
-	posted, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
+	posted, _, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
 	if perr != nil {
 		if perr.Code == protocol.CodeInternal {
 			perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
@@ -329,11 +329,13 @@ func connDevice(ctx context.Context) domain.DeviceID {
 	return id.device
 }
 
-// promptAnswersInput marks run's open needs-input question superseded once
-// a prompt reached it, in a workspace with the questions setting on: the
-// prompt was the input the question waited on, so an answer from a page
-// that still shows it is refused, and it no longer counts toward the cap.
-func (s *Server) promptAnswersInput(ctx context.Context, run *domain.Run) *protocol.Error {
+// promptAnswersInput marks run's open needs-input questions filed by the
+// time the prompt was posted superseded once it reached the session, in a
+// workspace with the questions setting on: the prompt was the input they
+// waited on, so an answer from a page that still shows one is refused, and
+// it no longer counts toward the cap. A question filed during delivery is
+// the agent's reply to the prompt, and stays.
+func (s *Server) promptAnswersInput(ctx context.Context, run *domain.Run, posted time.Time) *protocol.Error {
 	svc := s.cfg.Services.Questions
 	if svc == nil {
 		return nil
@@ -345,7 +347,7 @@ func (s *Server) promptAnswersInput(ctx context.Context, run *domain.Run) *proto
 	if !ws.Questions {
 		return nil
 	}
-	if err = svc.SupersedeNeedsInput(ctx, run.ID); err != nil {
+	if err = svc.SupersedeNeedsInput(ctx, run.ID, posted); err != nil {
 		return rpcError(fmt.Errorf("the prompt reached session %s; settle its needs-input question: %w", run.ID, err))
 	}
 	return nil

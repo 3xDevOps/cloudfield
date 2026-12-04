@@ -1447,7 +1447,8 @@ question, so a connector cannot answer it with `question.answer` either.
 session can still send it a prompt with `run.inject`, as today, and the
 agent cannot tell that prompt from an answer. The session's next report of
 any outcome marks it `superseded`, and so does a `run.inject` prompt whose
-receipt is `sent`, or an answer typed into a Standard session's terminal,
+receipt is `sent` (only a question filed before the prompt was posted: one
+the agent files while the prompt is delivered stays open), or an answer typed into a Standard session's terminal,
 once the agent's working report clears the question the session showed. An
 answer from a page that still shows the question is then
 refused with `question q-… is already superseded … : the session reported

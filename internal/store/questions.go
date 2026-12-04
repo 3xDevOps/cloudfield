@@ -115,6 +115,7 @@ type QuestionStore interface {
 	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*Question, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*Question, error)
 	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error)
+	SupersedeNeedsInputPostedBy(ctx context.Context, run domain.RunID, posted time.Time) ([]*Question, error)
 }
 
 var _ QuestionStore = (*DB)(nil)
@@ -600,12 +601,27 @@ func scanQuestions(rows *sql.Rows) ([]*Question, error) {
 // but the one with id keep, and returns those it closed: the run reported
 // again.
 func (d *DB) SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error) {
+	return d.supersedeNeedsInput(ctx, run, `id <> ?`, keep)
+}
+
+// SupersedeNeedsInputPostedBy closes the run's open needs-input questions
+// created by posted, and returns those it closed: a prompt posted then
+// answered them.
+func (d *DB) SupersedeNeedsInputPostedBy(ctx context.Context, run domain.RunID, posted time.Time) ([]*Question, error) {
+	cutoff, err := encodeTime(posted)
+	if err != nil {
+		return nil, err
+	}
+	return d.supersedeNeedsInput(ctx, run, `created_at <= ?`, cutoff)
+}
+
+func (d *DB) supersedeNeedsInput(ctx context.Context, run domain.RunID, cond string, arg any) ([]*Question, error) {
 	at, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
 	rows, err := d.db.QueryContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
-		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND id <> ? RETURNING `+questionCols, at, run, keep)
+		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND `+cond+` RETURNING `+questionCols, at, run, arg)
 	if err != nil {
 		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
 	}
