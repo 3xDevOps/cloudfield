@@ -19,9 +19,11 @@ import (
 	"golang.org/x/term"
 )
 
-const loginExitMark = "aether-login-exit"
+const loginExitMark = "cloudfield-login-exit"
 
-var loginExitLine = regexp.MustCompile(`^` + loginExitMark + ` ([0-9]+)$`)
+// The old marker stays readable: login --attach can follow a sign-in a
+// client before the rename started.
+var loginExitLine = regexp.MustCompile(`^(?:` + loginExitMark + `|aether-login-exit) ([0-9]+)$`)
 
 func agentLogin(args []string) error {
 	const usage = "usage: cloudfield agent login <name> [--as <login> | --attach <login-id>]"

@@ -1354,7 +1354,7 @@ output from the built `dist/aether`, in a `console` block.
 ````markdown
 ```console
 $ dist/aether version
-aether 634dc0838 (634dc0838)
+cloudfield 634dc0838 (634dc0838)
 ```
 ````
 
