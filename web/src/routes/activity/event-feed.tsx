@@ -24,6 +24,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
   const loading = useStore((s) => s.feedLoading)
   const error = useStore((s) => s.feedError)
   const truncated = useStore((s) => s.feedTruncated)
+  const paged = useStore((s) => s.feedReached === 'page')
   const newestFirst = useMemo(() => feedItems(feed, raw).reverse(), [feed, raw])
   useHeldRuns(useMemo(() => [...new Set(feed.flatMap((event) => event.run_id || []))], [feed]))
   const scroller = useRef<HTMLDivElement>(null)
@@ -48,7 +49,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
             </p>
           )}
           {older && (
-            <Button variant="secondary" size="sm" disabled={loading} onClick={() => void olderFeed(useStore, client)}>
+            <Button variant="secondary" size="sm" disabled={loading || !paged} onClick={() => void olderFeed(useStore, client)}>
               Load older
             </Button>
           )}
