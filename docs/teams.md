@@ -409,9 +409,14 @@ bound is raised publishes the branch.
 After a session ends, its refused commits stay with its checkout on the
 server's disk; nothing publishes them until the checkout is due
 for cleanup, `--checkout-ttl` (72 hours) after the session ended. Cleanup
-then tries one publish of a HEAD the branch lacks. If that publish fails
-for any reason, the bound or another, cleanup keeps the checkout and tries
-again on a later pass. A session whose container is still kept can be made
+removes a checkout only once the session's branch holds its HEAD. When the
+branch is behind the HEAD, cleanup publishes it once. If that publish fails
+for any reason, the bound or another, or the branch cannot be read, cleanup
+keeps the checkout and tries again on a later pass. When a member pushed to
+the branch commits that do not hold the HEAD, cleanup writes nothing and
+keeps the checkout until the branch holds it or the session is deleted.
+When a member deleted the branch, cleanup does not bring it back and keeps
+the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
 live again with **Relaunch** or `cloudfield reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
 while it runs, it publishes as above.

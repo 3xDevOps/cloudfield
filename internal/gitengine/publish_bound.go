@@ -374,30 +374,44 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 	return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, casErr)
 }
 
-// keepUnpublished tries once to publish a checkout's HEAD that is not on
-// its published branch, and refuses to let the checkout go when that, or
-// telling whether there is such a HEAD, fails for any reason: removal drops
-// the only copy of those commits. Checkout cleanup tries again later. Only a
-// checkout with no identity record or no workspace repository, whose HEAD
-// no publish could ever carry, goes. A HEAD the branch already contains,
-// such as one a member fast-forwarded past, is not published again, and a
-// branch a member deleted is not brought back. A VM's publish has no bound,
-// so its checkout goes as before.
+// keepUnpublished lets a checkout go only once a ref of the workspace holds
+// its HEAD: removal drops the only copy of commits no ref holds. When the
+// branch is behind the HEAD, it publishes the HEAD once. It writes nothing
+// over a branch a member moved elsewhere or deleted, and keeps the checkout
+// beside it; it keeps it too when any of this cannot be read. Checkout
+// cleanup tries again later. Only a checkout with no identity record or no
+// workspace repository, whose HEAD no publish could ever carry, goes, and
+// so does a spare no session claimed, whose commits are its setup's alone.
+// A VM's publish has no bound, so its checkout goes as before.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
 	}
 	meta, err := e.readRunMeta(run)
-	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && meta.VM) {
+	if errors.Is(err, ErrRunMetadataNotFound) || (err == nil && (meta.VM || meta.Spare)) {
 		return nil
 	}
+	var repo, tip, head, store string
 	if err == nil {
-		var repo, tip, head string
-		if repo, tip, err = e.publishedTip(ctx, run, meta); err == nil && tip != "" {
-			if head, err = e.checkoutHead(ctx, run, checkout); err == nil && head != tip && !e.isAncestor(ctx, repo, head, tip) {
-				_, err = e.publishRunBranch(ctx, run)
-			}
+		repo, tip, err = e.publishedTip(ctx, run, meta)
+	}
+	if err == nil {
+		head, err = e.checkoutHead(ctx, run, checkout)
+	}
+	if err == nil {
+		store, err = e.snapshotStorePath(run)
+	}
+	switch {
+	case err != nil:
+	case tip == "":
+		if held, _ := e.git(ctx, repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", head); held == "" {
+			err = fmt.Errorf("its branch %s is gone and no other ref holds its HEAD %s", meta.Branch, head)
 		}
+	case head == tip || e.isAncestor(ctx, repo, head, tip):
+	case e.isAncestor(ctx, store, tip, head):
+		_, err = e.publishRunBranch(ctx, run)
+	default:
+		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	}
 	if err != nil && !errors.Is(err, ErrRepoNotFound) {
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
@@ -415,6 +429,26 @@ func (e *Engine) publishedTip(ctx context.Context, run domain.RunID, meta runMet
 	if repo, err = e.existingRepoPath(meta.Workspace); err != nil {
 		return "", "", err
 	}
-	tip, _ = e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	return repo, tip, nil
+	tip, err = e.refTip(ctx, repo, ref)
+	return repo, tip, err
+}
+
+// refTip is ref's commit in repo, "" when git confirms there is no such ref:
+// rev-parse --verify --quiet then exits 1 and prints nothing. Any other
+// failure, such as a config git cannot parse, is an error, never a missing
+// ref.
+func (e *Engine) refTip(ctx context.Context, repo, ref string) (string, error) {
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "rev-parse", "--verify", "--quiet", ref)
+	cmd.Env = e.gitEnv()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && stdout.Len() == 0 && stderr.Len() == 0 {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("gitengine: read %s of %s: %w: %s", ref, repo, err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -246,21 +247,90 @@ func TestCleanupKeepsACheckoutItCouldNotPublish(t *testing.T) {
 	}
 }
 
-// Checkout cleanup does not bring back a session branch a member deleted.
-func TestCleanupLeavesADeletedBranchDeleted(t *testing.T) {
+// Checkout cleanup does not bring back a session branch a member deleted,
+// and keeps the checkout while no ref holds its HEAD. Once one does, the
+// checkout goes.
+func TestCleanupKeepsTheCheckoutOfADeletedBranch(t *testing.T) {
 	e, _, repo := boundEngine(t)
 	ctx := t.Context()
 	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "dropped", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitRandom(t, checkout, "small.bin", 100)
+	head := commitRandom(t, checkout, "small.bin", 100)
 	runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/"+branch)
-	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
-		t.Fatalf("RemoveRunCheckout: %v", err)
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil {
+		t.Fatal("RemoveRunCheckout = nil, want the checkout kept: no ref holds its HEAD")
 	}
-	if out, err := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output(); err == nil {
+	if _, err = os.Stat(checkout); err != nil {
+		t.Fatalf("checkout whose HEAD no ref holds removed: %v", err)
+	}
+	if out, readErr := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output(); readErr == nil {
 		t.Fatalf("cleanup brought back the deleted %s at %s", branch, out)
+	}
+	runCheckoutGit(t, repo, "fetch", "--quiet", checkout, head+":refs/heads/merged")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout once another branch holds its HEAD: %v", err)
+	}
+	if _, err = os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkout survived cleanup once another branch held its HEAD: %v", err)
+	}
+}
+
+// Checkout cleanup publishes only a fast-forward of the branch. A member's
+// push that does not hold the session's HEAD stays, and so does the
+// checkout.
+func TestCleanupLeavesAMembersDivergedPushAndKeepsTheCheckout(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "diverged", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "small.bin", 100)
+	ref := "refs/heads/" + branch
+	push := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
+	runCheckoutGit(t, repo, "update-ref", ref, push)
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil {
+		t.Fatal("RemoveRunCheckout = nil, want the checkout kept beside the member's push")
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != push {
+		t.Fatalf("%s = %s after cleanup, want the member's push %s", branch, tip, push)
+	}
+	if _, err = os.Stat(checkout); err != nil {
+		t.Fatalf("checkout removed beside a diverged branch: %v", err)
+	}
+}
+
+// Checkout cleanup keeps the checkout when it cannot read the session's
+// branch, rather than taking the failure for a deleted branch.
+func TestCleanupKeepsTheCheckoutWhenTheBranchCannotBeRead(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "unreadable", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "small.bin", 100)
+	config := filepath.Join(repo, "config")
+	good, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(config, append(slices.Clone(good), "[broken\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil {
+		t.Fatal("RemoveRunCheckout = nil, want the checkout kept: the branch could not be read")
+	}
+	if _, err = os.Stat(checkout); err != nil {
+		t.Fatalf("checkout removed when its branch could not be read: %v", err)
+	}
+	if err = os.WriteFile(config, good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout once the branch reads: %v", err)
 	}
 }
 
