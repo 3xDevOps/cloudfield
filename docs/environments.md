@@ -490,10 +490,10 @@ What changes:
   soft and 524288 hard, and any user may listen on ports below 1024 and use
   `ping` ([vm-guest.md](vm-guest.md#boot)).
 - A session's VM starts, and wakes, ahead of the other VMs for the server's
-  CPUs: its unit starts with `CPUWeight=10000`, the most systemd takes,
-  where every other VM unit has the default 100. While other sessions want
-  more CPU than the server has, the kernel gives the starting VM what it
-  asks for first, up to its own CPU limit. Once the session's agent has
+  CPUs: its unit starts with `CPUWeight=1000`, where every other VM unit
+  has the default 100. While other sessions want more CPU than the server
+  has, a starting VM gets ten times the share of a running one, up to its
+  own CPU limit, which is all that the start of a session asks for. Once the session's agent has
   started, or a wake has taken it up again, the server puts the unit back
   (`systemctl set-property --runtime <unit> CPUWeight=100`); a start that
   has not got there after a minute is put back then, and a server that

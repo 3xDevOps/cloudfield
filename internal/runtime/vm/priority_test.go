@@ -29,14 +29,14 @@ func (h *harness) awaitLowered(when string) {
 	}
 }
 
-// A session VM's unit starts, and wakes, at the highest CPU weight and
+// A session VM's unit starts, and wakes, at the raised CPU weight and
 // keeps it until its start is reported done; a terminal's VM never has it.
 func TestASessionVMRunsAheadForCPUFromItsStartUntilTheStartIsDone(t *testing.T) {
 	h := newHarness(t)
 	vms := &Runtime{vms: h.engine}
 	id := h.createStarted("run-a", sessionSpec("run-a"))
-	if got := h.cpuWeight("run-a"); got != "10000" {
-		t.Fatalf("a started session VM's cpu.weight is %s, want 10000", got)
+	if got := h.cpuWeight("run-a"); got != "1000" {
+		t.Fatalf("a started session VM's cpu.weight is %s, want 1000", got)
 	}
 	vms.EndStartPriority(id)
 	h.awaitLowered("after its start was done")
@@ -47,8 +47,8 @@ func TestASessionVMRunsAheadForCPUFromItsStartUntilTheStartIsDone(t *testing.T) 
 	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.cpuWeight("run-a"); got != "10000" {
-		t.Fatalf("a woken session VM's cpu.weight is %s, want 10000", got)
+	if got := h.cpuWeight("run-a"); got != "1000" {
+		t.Fatalf("a woken session VM's cpu.weight is %s, want 1000", got)
 	}
 	vms.EndStartPriority(id)
 	h.awaitLowered("after its wake was done")
@@ -77,7 +77,7 @@ func TestTheNextServerLowersTheCPUWeightAStoppedServerLeftRaised(t *testing.T) {
 	h.createStarted("run-b", sessionSpec("run-b"))
 	h.engine.settle(t.Context())
 	h.awaitLowered("after the next server started")
-	if got := h.cpuWeight("run-b"); got != "10000" {
-		t.Errorf("the VM the next server is starting has cpu.weight %s, want 10000", got)
+	if got := h.cpuWeight("run-b"); got != "1000" {
+		t.Errorf("the VM the next server is starting has cpu.weight %s, want 1000", got)
 	}
 }

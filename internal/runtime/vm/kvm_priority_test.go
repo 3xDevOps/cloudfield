@@ -14,7 +14,7 @@ import (
 )
 
 // TestKVMSessionVMRunsAheadForCPUUntilItsStartIsDone reads the cpu.weight
-// the kernel holds for a session VM's unit: the highest from its start and
+// the kernel holds for a session VM's unit: the raised one from its start and
 // from its wake, through systemd applying the unit's settings again, and
 // the weight of every other unit once the start is reported done.
 func TestKVMSessionVMRunsAheadForCPUUntilItsStartIsDone(t *testing.T) {
@@ -37,8 +37,8 @@ func TestKVMSessionVMRunsAheadForCPUUntilItsStartIsDone(t *testing.T) {
 			}
 		}
 	}
-	if got := weight(); got != "10000" {
-		t.Fatalf("a started session VM's cpu.weight is %s, want 10000", got)
+	if got := weight(); got != "1000" {
+		t.Fatalf("a started session VM's cpu.weight is %s, want 1000", got)
 	}
 	rec, err := e.load(key)
 	if err != nil {
@@ -47,8 +47,8 @@ func TestKVMSessionVMRunsAheadForCPUUntilItsStartIsDone(t *testing.T) {
 	if err = e.units.SetProperty(t.Context(), unitName(key), "MemoryMax="+strconv.FormatInt(unitMemoryMiB(rec)<<20, 10)); err != nil {
 		t.Fatal(err)
 	}
-	if got := weight(); got != "10000" {
-		t.Fatalf("after systemd applied the unit's settings again its cpu.weight is %s, want 10000", got)
+	if got := weight(); got != "1000" {
+		t.Fatalf("after systemd applied the unit's settings again its cpu.weight is %s, want 1000", got)
 	}
 	e.endStartPriority(key)
 	lowered("after its start was done")
@@ -59,8 +59,8 @@ func TestKVMSessionVMRunsAheadForCPUUntilItsStartIsDone(t *testing.T) {
 	if err = e.restore(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	if got := weight(); got != "10000" {
-		t.Fatalf("a woken session VM's cpu.weight is %s, want 10000", got)
+	if got := weight(); got != "1000" {
+		t.Fatalf("a woken session VM's cpu.weight is %s, want 1000", got)
 	}
 	e.endStartPriority(key)
 	lowered("after its wake was done")

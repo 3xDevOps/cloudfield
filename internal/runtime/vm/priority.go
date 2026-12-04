@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	// startCPUWeight is the CPUWeight a session VM's unit starts with, the
-	// most systemd takes; cpuWeight is the one every unit has without one.
-	startCPUWeight = 10000
+	// startCPUWeight is the CPUWeight a session VM's unit starts with;
+	// cpuWeight is the one every unit has without one. Ten times the others
+	// starts a session as fast as the most systemd takes, 10000, and leaves
+	// the running sessions a share while many start at once.
+	startCPUWeight = 1000
 	cpuWeight      = 100
 	// startPriorityLimit ends the priority of a start nobody reported done.
 	startPriorityLimit = time.Minute
