@@ -50,6 +50,9 @@ func runSlack(args []string) error {
 				return olderServer(err)
 			}
 			fmt.Printf("unlinked Slack user %s (workspace %s); the bot no longer messages you\n", res.Link.UserID, res.Link.TeamID)
+			if res.LastMessageError != "" {
+				fmt.Println("slack last message failed: " + visible(res.LastMessageError))
+			}
 			return nil
 		})
 	}

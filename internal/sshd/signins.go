@@ -391,17 +391,23 @@ func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID
 	if svc == nil {
 		return nil, nil
 	}
-	via, _, _ := auditVia(ctx)
-	from := "the dashboard this server hosts"
-	if via == ViaCLI {
-		from = "a cloudfield client (the CLI, the desktop app or cloudfield gui)"
-		if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && id.client.Version != "" {
-			from += " at release " + id.client.Version
-		}
-	}
 	return svc.Inform(ctx, member, "sign-ins", push.Notice{
 		Title: "Your sign-ins were exported",
 		Body: fmt.Sprintf("At %s from %s. If it was not you, sign out of each service and in again, and read cloudfield audit.",
-			time.Now().UTC().Format("2006-01-02 15:04 UTC"), from),
+			time.Now().UTC().Format("2006-01-02 15:04 UTC"), s.callerText(ctx)),
 	})
+}
+
+// callerText is how the call behind ctx came, as a person reads it: the
+// dashboard, or a cloudfield client and its release.
+func (s *Server) callerText(ctx context.Context) string {
+	via, _, _ := auditVia(ctx)
+	if via != ViaCLI {
+		return "the dashboard this server hosts"
+	}
+	from := "a cloudfield client (the CLI, the desktop app or cloudfield gui)"
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && id.client.Version != "" {
+		from += " at release " + id.client.Version
+	}
+	return from
 }

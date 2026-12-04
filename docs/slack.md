@@ -97,6 +97,13 @@ revoked, your member is removed, or the server runs under `edge-access
 approved-devices` and that device is not approved. A link made over a member
 SSH key or a tailnet connection has no device.
 
+Unlinking, or revoking the device the link was made from, first sends you a
+last message in Slack: the link ended, how, when, from which `cloudfield`
+client or the dashboard, and that notices of sign-in exports and imports no
+longer arrive there. When Slack refuses it, the link still ends and
+`cloudfield slack unlink` or `cloudfield device revoke` prints
+`slack last message failed: <error>`.
+
 ## What it sends
 
 Exactly what web push sends ([the table of needs and lines](networking.md#notifications)),

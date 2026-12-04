@@ -892,7 +892,11 @@ Delivery to a device is attempted, not guaranteed: a push provider that
 rejects it is only logged on the server. The audit entry is the record you
 can count on: it is written before the file is returned, and when it cannot
 be written no file is returned. With no device turned on and no Slack link,
-nobody is told. Each sign-ins
+nobody is told. Unlinking Slack, or revoking the device it was linked from,
+first sends the linked Slack user a last message saying the link ended, how,
+from where, and that these notices no longer arrive there
+([slack.md](slack.md#link-your-slack-account)); the "Last sign-ins export / import"
+line in **Settings → Memory** is where you can always look. Each sign-ins
 export is in the audit history as a security entry with the encrypted file's
 SHA-256 as its target and none of its content; a dry run and a refused
 export are recorded with no target.

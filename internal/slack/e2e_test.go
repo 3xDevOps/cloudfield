@@ -2,6 +2,10 @@ package slack
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -14,11 +18,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/cost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"golang.org/x/crypto/ssh"
 )
 
 type e2eRuns struct {
@@ -219,5 +226,141 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 	}
 	for _, id := range []string{"env-link", "env-press", "env-reply"} {
 		eventually(t, "the ack of "+id, func() bool { return h.slack.acked(id) })
+	}
+}
+
+// slackRef is the Slack service a control server built before it serves.
+type slackRef struct{ s *Service }
+
+func (r *slackRef) Status(ctx context.Context, member domain.MemberID) (protocol.SlackStatusResult, error) {
+	return r.s.Status(ctx, member)
+}
+func (r *slackRef) Code(grant sshd.ConnectorGrant) (protocol.SlackLinkResult, error) {
+	return r.s.Code(grant)
+}
+func (r *slackRef) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {
+	return r.s.Unlink(ctx, member)
+}
+func (r *slackRef) Farewell(ctx context.Context, member domain.MemberID, device domain.DeviceID, text string) (bool, error) {
+	return r.s.Farewell(ctx, member, device, text)
+}
+
+// Unlinking Slack, or revoking the device a link was made from, first
+// tells the linked Slack user that the link ends and from where, so an
+// export after it is not hidden by a quiet link; a last message Slack
+// refuses still ends the link, and the caller sees why it was not sent.
+func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	bus, err := events.NewInProc(ctx, nil)
+	if err != nil {
+		t.Fatalf("bus: %v", err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	ref := &slackRef{}
+	srv, err := sshd.New(sshd.Config{Addr: "127.0.0.1:0", HostKeyPath: filepath.Join(t.TempDir(), "host_ed25519_key"),
+		Store: h.db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: &e2eRuns{}, Name: "build-box", Services: sshd.Services{Slack: ref}})
+	if err != nil {
+		t.Fatalf("sshd.New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	h.svc, err = New(Config{Store: h.db, AppToken: "xapp-test", BotToken: "xoxb-test", Name: "build-box",
+		API: h.slack.srv.URL + "/api/", HTTP: h.slack.srv.Client(),
+		Local: func(ctx context.Context, grant sshd.ConnectorGrant, id string) (Caller, error) {
+			if checkErr := srv.CheckConnectorGrant(ctx, grant); checkErr != nil {
+				return nil, checkErr
+			}
+			return srv.ConnectorLocal(grant, id, Client, Scopes), nil
+		}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = h.svc.Close() })
+	ref.s = h.svc
+	notice := push.Notice{Title: "Your sign-ins were exported", Body: "At 2026-12-04 09:00 UTC"}
+	lastPost := func() string {
+		posts := h.slack.posts()
+		if len(posts) == 0 {
+			return ""
+		}
+		return posts[len(posts)-1].Text
+	}
+
+	h.link()
+	var unlinked protocol.SlackUnlinkResult
+	if raw, perr := srv.Local(h.ada.ID).Call(ctx, protocol.MethodSlackUnlink, nil); perr != nil {
+		t.Fatalf("slack.unlink: %v", perr)
+	} else if err = json.Unmarshal(raw, &unlinked); err != nil || unlinked.LastMessageError != "" {
+		t.Fatalf("slack.unlink = %s, %v", raw, err)
+	}
+	if got := lastPost(); !strings.Contains(got, "Slack is no longer linked to Cloudfield: you unlinked it") ||
+		!strings.Contains(got, "from the dashboard this server hosts") || !strings.Contains(got, "sign-in exports and imports") {
+		t.Fatalf("last message = %q, want it to say the link ended, how, and what no longer arrives", got)
+	}
+	posted := len(h.slack.posts())
+	if err = h.svc.Notice(ctx, h.ada.ID, notice); err != nil || len(h.slack.posts()) != posted {
+		t.Fatalf("an export's notice after the unlink = %v, %d new posts; want no link and no post", err, len(h.slack.posts())-posted)
+	}
+
+	h.link()
+	h.slack.refuseNext("chat.postMessage", "channel_not_found")
+	raw, perr := srv.Local(h.ada.ID).Call(ctx, protocol.MethodSlackUnlink, nil)
+	if perr != nil || json.Unmarshal(raw, &unlinked) != nil || !strings.Contains(unlinked.LastMessageError, "channel_not_found") {
+		t.Fatalf("slack.unlink when the last message fails = %s, %v; want unlinked with Slack's error", raw, perr)
+	}
+	if _, err = h.db.GetSlackLink(ctx, h.ada.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the link after a failed last message: %v, want it ended", err)
+	}
+
+	deviceKey := func() string {
+		pub, _, keyErr := ed25519.GenerateKey(rand.Reader)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		key, keyErr := ssh.NewPublicKey(pub)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		return edgeproto.DeviceKeyLine(key)
+	}
+	identity := &domain.Identity{Member: h.ada.ID, Provider: "github", Subject: "sub-test", Login: "login-test"}
+	if err = h.db.BindIdentity(ctx, identity); err != nil {
+		t.Fatal(err)
+	}
+	dev := &domain.Device{Member: h.ada.ID, Provider: "github", Subject: identity.Subject, Login: identity.Login,
+		Credential: deviceKey(), Label: "test", Status: domain.DeviceApproved}
+	if err = h.db.RegisterDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.db.PutSlackLink(ctx, &store.SlackLink{Member: h.ada.ID, Device: dev.ID, TeamID: "T1", UserID: "U1", Channel: "D1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	raw, perr = srv.Local(h.ada.ID).Call(ctx, protocol.MethodMemberDeviceRevoke, json.RawMessage(`{"device_id":"`+string(dev.ID)+`"}`))
+	var revoked protocol.MemberDeviceResult
+	if perr != nil || json.Unmarshal(raw, &revoked) != nil || revoked.SlackMessageError != "" {
+		t.Fatalf("member.device.revoke = %s, %v", raw, perr)
+	}
+	if got := lastPost(); !strings.Contains(got, "Slack is no longer linked to Cloudfield: the device it was linked from, "+string(dev.ID)+", was revoked") {
+		t.Fatalf("last message = %q, want it to say the device ended the link", got)
+	}
+	posted = len(h.slack.posts())
+	if err = h.svc.Notice(ctx, h.ada.ID, notice); !errors.As(err, new(push.Final)) || len(h.slack.posts()) != posted {
+		t.Fatalf("an export's notice after the revoke = %v; want the link refused for good and no post", err)
+	}
+
+	dev2 := &domain.Device{Member: h.ada.ID, Provider: "github", Subject: identity.Subject, Login: identity.Login,
+		Credential: deviceKey(), Label: "test-2", Status: domain.DeviceApproved}
+	if err = h.db.RegisterDevice(ctx, dev2); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.db.PutSlackLink(ctx, &store.SlackLink{Member: h.ada.ID, Device: dev2.ID, TeamID: "T1", UserID: "U1", Channel: "D1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	h.slack.refuseNext("chat.postMessage", "channel_not_found")
+	raw, perr = srv.Local(h.ada.ID).Call(ctx, protocol.MethodMemberDeviceRevoke, json.RawMessage(`{"device_id":"`+string(dev2.ID)+`"}`))
+	revoked = protocol.MemberDeviceResult{}
+	if perr != nil || json.Unmarshal(raw, &revoked) != nil || revoked.Device.Status != string(domain.DeviceRevoked) ||
+		!strings.Contains(revoked.SlackMessageError, "channel_not_found") {
+		t.Fatalf("member.device.revoke when the last message fails = %s, %v; want revoked with Slack's error", raw, perr)
 	}
 }

@@ -459,6 +459,16 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	if dev.Status == domain.DeviceRevoked {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("device %s is already revoked", dev.ID)}
 	}
+	// A Slack link made from the device ends with it: its last message goes
+	// first, and one that cannot be sent does not keep the device.
+	var slackErr error
+	if svc := s.cfg.Services.Slack; svc != nil {
+		var linked bool
+		linked, slackErr = svc.Farewell(ctx, dev.Member, dev.ID, s.slackFarewell(ctx, fmt.Sprintf("the device it was linked from, %s, was revoked", dev.ID)))
+		if !linked {
+			slackErr = nil
+		}
+	}
 	// Only while its status is the one the check above was made on: a
 	// device approved meanwhile is no longer an admin's to deny.
 	if err = ids.RevokeDevice(ctx, dev.ID, dev.Status); errors.Is(err, store.ErrNotFound) {
@@ -474,7 +484,11 @@ func (s *Server) memberDeviceRevoke(ctx context.Context, member domain.MemberID,
 	}
 	s.publishDevice(ctx, member, dev.ID, dev.Status)
 	slog.Info("sshd: device revoked", "actor", member, "member", dev.Member, "device", dev.ID)
-	return protocol.MemberDeviceResult{Device: deviceToWire(dev)}, nil
+	out := protocol.MemberDeviceResult{Device: deviceToWire(dev)}
+	if slackErr != nil {
+		out.SlackMessageError = slackErr.Error()
+	}
+	return out, nil
 }
 
 // newInvitation checks the account an invitation names exactly as the edge

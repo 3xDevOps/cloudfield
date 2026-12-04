@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -22,6 +23,17 @@ type SlackService interface {
 	// Unlink removes member's link and returns it, or returns
 	// store.ErrNotFound.
 	Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error)
+	// Farewell posts text to member's linked Slack user, only to a link
+	// made from device when it is set; linked reports whether there was
+	// such a link.
+	Farewell(ctx context.Context, member domain.MemberID, device domain.DeviceID, text string) (linked bool, err error)
+}
+
+// slackFarewell is the last message a Slack link gets, saying why it ends
+// and from where.
+func (s *Server) slackFarewell(ctx context.Context, why string) string {
+	return fmt.Sprintf("Slack is no longer linked to Cloudfield: %s, at %s from %s. Notices of sign-in exports and imports no longer arrive here.",
+		why, time.Now().UTC().Format("2006-01-02 15:04 UTC"), s.callerText(ctx))
 }
 
 func init() {
@@ -76,6 +88,9 @@ func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, _ json
 	if perr != nil {
 		return nil, perr
 	}
+	// The last message goes before the link ends; one that cannot be sent
+	// does not keep the link.
+	linked, sendErr := svc.Farewell(ctx, member, "", s.slackFarewell(ctx, "you unlinked it"))
 	link, err := svc.Unlink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf(
@@ -86,5 +101,9 @@ func (s *Server) slackUnlink(ctx context.Context, member domain.MemberID, _ json
 	}
 	noteChange(ctx)
 	slog.Info("sshd: slack unlinked", "member", member, "slack_user", link.UserID)
-	return protocol.SlackUnlinkResult{Link: link}, nil
+	out := protocol.SlackUnlinkResult{Link: link}
+	if linked && sendErr != nil {
+		out.LastMessageError = sendErr.Error()
+	}
+	return out, nil
 }

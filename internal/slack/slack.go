@@ -201,6 +201,24 @@ func codeHash(c string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Farewell posts text to member's linked Slack user, the last message
+// before the link ends; with device set, only to a link made from that
+// device. linked reports whether there was such a link.
+func (s *Service) Farewell(ctx context.Context, member domain.MemberID, device domain.DeviceID, text string) (linked bool, err error) {
+	link, err := s.cfg.Store.GetSlackLink(ctx, member)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if device != "" && link.Device != device {
+		return false, nil
+	}
+	_, err = s.post(ctx, message{Channel: link.Channel, Text: escape(text), Blocks: []block{section("plain_text", text)}})
+	return true, err
+}
+
 func (s *Service) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {
 	link, err := s.cfg.Store.DeleteSlackLink(ctx, member)
 	if err != nil {
