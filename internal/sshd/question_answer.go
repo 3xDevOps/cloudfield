@@ -116,7 +116,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	if q.Source == store.QuestionFromNeedsInput {
-		if perr = s.deliverNeedsInputAnswer(ctx, member, q, p.Text); perr != nil {
+		if perr = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
 			if err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); err != nil {
 				perr.Message += fmt.Sprintf("; question %s stays answered: %v", q.ID, err)
 			} else {
@@ -129,9 +129,11 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 }
 
 // deliverNeedsInputAnswer posts text as the run's next prompt the way
-// run.inject does, and refuses when it was not sent.
+// run.inject does, and refuses when it was not sent. Each answer is its own
+// post: rooms replay a key's first receipt, so a reopened question's next
+// answer would otherwise get the failed one back.
 func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.MemberID, q *store.Question, text string) *protocol.Error {
-	inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: "question:" + q.ID})
+	inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
 	out, perr := s.runInject(ctx, member, inject)
 	if perr != nil {
 		return perr

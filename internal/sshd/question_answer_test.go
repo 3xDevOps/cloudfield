@@ -250,6 +250,16 @@ func TestNeedsInputAnswerNotSentReopensTheQuestion(t *testing.T) {
 	if q, err := e.db.QuestionByID(t.Context(), needs.ID); err != nil || q.State != protocol.QuestionOpen {
 		t.Fatalf("question = %+v, %v; want open", q, err)
 	}
+	rooms := e.srv.cfg.Services.Rooms.(*handlerRoomService)
+	first := rooms.postInput.IdempotencyKey
+	rooms.postResult = collab.Result{Receipt: collab.ReceiptSent, Message: &store.RoomMessage{
+		ID: "rm-2", WorkspaceID: e.ws.ID, RunID: e.run.ID, Kind: store.RoomMessageSteerRequest, Body: "eu-west"}}
+	if got, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: needs.ID, Text: "eu-west"}); perr != nil || got != protocol.QuestionAnswered {
+		t.Fatalf("answer again once the terminal takes it = %q, %v; want answered", got, perr)
+	}
+	if again := rooms.postInput.IdempotencyKey; again == first {
+		t.Fatalf("the second answer reused the failed post's key %q, which rooms replay", first)
+	}
 }
 
 // An answer that lost to the default says when it was taken and that a
