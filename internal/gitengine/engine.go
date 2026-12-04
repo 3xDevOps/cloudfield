@@ -126,16 +126,15 @@ type Engine struct {
 	// index, including the diff watcher and evidence capture.
 	snapshotLocks map[domain.RunID]*sync.Mutex
 	// repoMaintenanceMu prevents internal repository writers from racing
-	// the evidence prune's and the compaction's gc.
+	// evidence object pruning and repacking.
 	repoMaintenanceMu sync.Mutex
 	// repoLocks holds one lock per workspace repository. A clone of the
-	// repository, which links or copies each object file it lists, and
-	// shareHistory's check and pin of a fork point hold it shared; a gc,
-	// which deletes object files, and the repository's removal hold it
-	// alone. Nothing waits for it while holding fileWriteMu,
-	// repoMaintenanceMu or mu, and nothing holding it waits for those:
-	// shareHistory only tries it, and the rest only try those under it
-	// (lockRepoRewrite). mu guards the map.
+	// repository, which links or copies each object file it lists, holds it
+	// shared; a gc or compaction, which deletes object files, and the
+	// repository's removal hold it alone. Nothing waits for it while
+	// holding fileWriteMu, repoMaintenanceMu or mu, and nothing holding it
+	// waits for those: they only try those under it (lockRepoRewrite). mu
+	// guards the map.
 	repoLocks map[domain.WorkspaceID]*sync.RWMutex
 	// alternatesMu makes a snapshot store's alternates check and rewrite one
 	// step, so a checkout read cannot undo the switch that shares a store.

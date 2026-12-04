@@ -133,7 +133,7 @@ func TestWritesCompactTheWorkspaceRepository(t *testing.T) {
 			t.Fatalf("loose objects 60 s after a publish: %d (before it: %d), want them packed", looseObjects(t, e, repo), before)
 		}
 	}
-	// The gc packs before it prunes; its lock is free once it is done.
+	// The compaction holds the lock until it is done.
 	done := e.repoLock("ws1")
 	done.RLock()
 	defer done.RUnlock()
@@ -143,13 +143,67 @@ func TestWritesCompactTheWorkspaceRepository(t *testing.T) {
 			t.Errorf("objects %s reaches after the compaction: %v", ref, revErr)
 		}
 	}
-	for name, id := range map[string]string{"pinned commit": pinned, "held commit": held, "young unreachable blob": young} {
+	// A fetch can find an old unreachable commit present and point a ref at
+	// it without copying it, so the compaction prunes nothing.
+	for name, id := range map[string]string{"pinned commit": pinned, "held commit": held, "young unreachable blob": young, "unreachable blob three weeks old": old} {
 		if _, catErr := e.git(ctx, repo, "cat-file", "-e", id); catErr != nil {
 			t.Errorf("%s %s is gone after the compaction: %v", name, id, catErr)
 		}
 	}
-	if _, catErr := e.git(ctx, repo, "cat-file", "-e", old); catErr == nil {
-		t.Errorf("unreachable blob older than gc.pruneExpire survived; the compaction did not prune")
+}
+
+// git maintenance run is explicit, so maintenance.auto=false in gitEnv,
+// which only stops the maintenance fetch and push would start, does not
+// stop it (run-command.c, run_auto_maintenance).
+func TestCompactionRunsTheGCAndTheLooseObjectsTask(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 7,000 loose objects no ref reaches, and some a loose ref does.
+	unreachable := writeLooseCommit(t, e, repo, "refs/heads/gone", "gone", 40, 7000)
+	if _, err = e.git(ctx, repo, "update-ref", "-d", "refs/heads/gone"); err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/aether/held/run-held", "held", 1, 200)
+	if err = e.compactRepo(ctx, "ws1"); err != nil {
+		t.Fatal(err)
+	}
+	if n := looseObjects(t, e, repo); n != 0 {
+		t.Errorf("loose objects after a compaction: %d, want 0", n)
+	}
+	// Only the loose-objects task packs an unreachable object.
+	if exists(filepath.Join(repo, "objects", unreachable[:2], unreachable[2:])) {
+		t.Error("the unreachable object is still loose: the loose-objects task did not pack it, or prune-packed did not delete its loose copy")
+	}
+	if _, catErr := e.git(ctx, repo, "cat-file", "-e", unreachable); catErr != nil {
+		t.Errorf("unreachable object gone after a compaction: %v", catErr)
+	}
+	// Only the gc task packs refs.
+	if exists(filepath.Join(repo, "refs", "aether", "held", "run-held")) {
+		t.Error("refs/aether/held/run-held is still a loose ref: git gc did not run")
+	}
+	if _, revErr := e.git(ctx, repo, "rev-list", "--objects", "refs/aether/held/run-held"); revErr != nil {
+		t.Errorf("objects refs/aether/held/run-held reaches after the compaction: %v", revErr)
+	}
+}
+
+func TestCompactionReportsAStaleMaintenanceLock(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(repo, "objects", "maintenance.lock")
+	if err = os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.compactRepo(t.Context(), "ws1"); err == nil || !strings.Contains(err.Error(), lock) {
+		t.Fatalf("compaction with a stale %s: %v, want an error naming it", lock, err)
 	}
 }
 
@@ -223,10 +277,10 @@ func heldGCEngine(t *testing.T) (e *Engine, started, release string) {
 	}
 	bin := t.TempDir()
 	started, release = filepath.Join(bin, "started"), filepath.Join(bin, "release")
-	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = gc ]; then\n" +
+	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tcase \"$arg\" in gc | maintenance)\n" +
 		"\t\t: > '" + started + "'\n" +
 		"\t\twhile [ ! -e '" + release + "' ]; do sleep 0.05; done\n" +
-		"\tfi\ndone\nexec '" + realGit + "' \"$@\"\n"
+		"\tesac\ndone\nexec '" + realGit + "' \"$@\"\n"
 	gitPath := filepath.Join(bin, "git")
 	if err = os.WriteFile(gitPath, []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
@@ -310,10 +364,10 @@ func TestCompactionHoldsBackOnlyItsWorkspacesLaunches(t *testing.T) {
 	}
 }
 
-// shareHistory checks that the workspace repository holds a fork point and
-// then pins it; a gc in between could prune an unreachable one. It cannot
-// wait for a compaction, as its callers hold repoMaintenanceMu.
-func TestHistorySharingDuringACompactionBorrowsNothing(t *testing.T) {
+// A compaction deletes no object, so a checkout removed while one runs
+// borrows its fork point from the workspace repository as at any other
+// time, without waiting for it.
+func TestHistoryDetachedDuringACompactionBorrowsTheForkPoint(t *testing.T) {
 	e, started, release := heldGCEngine(t)
 	ctx := t.Context()
 	seedEvidenceWorkspace(t, e, "ws1")
@@ -321,38 +375,33 @@ func TestHistorySharingDuringACompactionBorrowsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := func(run domain.RunID) string {
-		checkout, _, launchErr := e.CreateRunCheckout(ctx, "ws1", run, "main", "share", "")
-		if launchErr != nil {
-			t.Fatal(launchErr)
-		}
-		if writeErr := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte(string(run)+"\n"), 0o600); writeErr != nil {
-			t.Fatal(writeErr)
-		}
-		if _, treeErr := e.writeSnapshotTreeLocked(ctx, run, checkout); treeErr != nil {
-			t.Fatal(treeErr)
-		}
-		store, storeErr := e.snapshotStorePath(run)
-		if storeErr != nil {
-			t.Fatal(storeErr)
-		}
-		return store
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "share", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	borrows := func(run domain.RunID, store string) bool {
-		_, pinErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", historyPinRoot+string(run))
-		return exists(filepath.Join(store, "objects", "info", "alternates")) || pinErr == nil
+	if err = os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("notes\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	during, after := snapshot("run-during"), snapshot("run-after")
+	tree, err := e.writeSnapshotTreeLocked(ctx, "run1", checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := e.snapshotStorePath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/aether/held/run-held", "held", 40, 3000)
+	before := looseObjects(t, e, repo)
 
 	compacted := make(chan error, 1)
 	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
 	for deadline := time.Now().Add(10 * time.Second); !exists(started); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the compaction never started git gc")
+			t.Fatal("the compaction never started git maintenance")
 		}
 	}
 	removed := make(chan error, 1)
-	go func() { removed <- e.RemoveRunCheckout(ctx, "run-during") }()
+	go func() { removed <- e.RemoveRunCheckout(ctx, "run1") }()
 	select {
 	case removeErr := <-removed:
 		if removeErr != nil {
@@ -361,8 +410,11 @@ func TestHistorySharingDuringACompactionBorrowsNothing(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("a checkout removal waited for the compaction")
 	}
-	if borrows("run-during", during) {
-		t.Fatal("history detached during a compaction borrows from the workspace repository")
+	if !exists(filepath.Join(store, "objects", "info", "alternates")) {
+		t.Error("history detached during a compaction does not borrow from the workspace repository")
+	}
+	if _, pinErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", historyPinRoot+"run1"); pinErr != nil {
+		t.Errorf("history detached during a compaction has no pin: %v", pinErr)
 	}
 	if err = os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -370,11 +422,11 @@ func TestHistorySharingDuringACompactionBorrowsNothing(t *testing.T) {
 	if err = <-compacted; err != nil {
 		t.Fatal(err)
 	}
-	if err = e.RemoveRunCheckout(ctx, "run-after"); err != nil {
-		t.Fatal(err)
+	if after := looseObjects(t, e, repo); after >= before/10 {
+		t.Fatalf("loose objects %d before the compaction, %d after; it did not pack them", before, after)
 	}
-	if !borrows("run-after", after) {
-		t.Fatal("history detached with no compaction running does not borrow the fork point")
+	if _, revErr := e.git(ctx, store, "rev-list", "--objects", tree); revErr != nil {
+		t.Fatalf("the detached history cannot read its snapshot after the compaction: %v", revErr)
 	}
 }
 

@@ -2014,22 +2014,24 @@ that error; a refused store waits for the next start, and the server logs
 A push, a session's publish, a mirror refresh, a file save or an evidence
 capture can leave loose objects in the workspace repository, and the server
 turns off the `git gc` that git would start after a fetch or push. Instead, 30
-seconds after such a write, the server runs `git gc --auto` on that
-repository; later writes in those 30 seconds share it. It does nothing until
-git estimates more than `gc.auto` loose objects (6,700 by default, estimated
-from `objects/17`). Then it packs them, keeps every object a branch, a
-`refs/aether/` ref or a reflog reaches, and deletes only unreachable objects
-older than two weeks (`gc.pruneExpire`). It usually takes a few seconds.
-While it runs, a launch in that workspace waits for it before cloning, and
-that workspace's evidence prune and its deletion wait for it; nothing else
-waits. A session whose
-checkout is removed while its workspace's gc runs keeps its own copy of
-the fork point instead of borrowing it, until the next server start shrinks
-it. A repository whose loose objects built up on a server without this gc
-gets one long first run, 44 to 199 seconds for 100,000 loose objects on a
-loaded 8-CPU host, and holds back that workspace's launches once. A gc that
-fails or runs past 15 minutes logs
+seconds after such a write, the server compacts that repository; later writes
+in those 30 seconds share the run. It runs `git gc --auto`, which packs the
+reachable loose objects once git estimates more than `gc.auto` of them (6,700
+by default, estimated from `objects/17`); then `git maintenance run --auto
+--task=loose-objects`, which packs every loose object once there are 6,700
+(`maintenance.loose-objects.auto`); then `git prune-packed`. It deletes no
+object: `gc.pruneExpire=never` keeps unreachable ones, in a pack. Only the
+evidence prune ([privacy.md](privacy.md)) deletes objects. A compaction usually takes a few
+seconds. While it runs, a launch in that workspace waits for it before
+cloning, and that workspace's evidence prune and its deletion wait for it;
+nothing else waits. A repository whose loose objects built up on a server
+without compaction gets one long first run, which can take minutes for
+100,000 loose objects, and holds back that workspace's
+launches once. A run that fails or runs past 15 minutes logs
 `gitengine: compaction failed; the next write into the repository retries it`.
+A leftover `objects/maintenance.lock` stops every compaction of that
+repository; the log names it, and deleting it lets the next write's
+compaction run.
 
 A member's containers share one uid:gid mapping, so a launch under another
 mapping is refused while one of them is live. A closed session whose cleanup

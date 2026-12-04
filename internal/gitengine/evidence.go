@@ -315,7 +315,7 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if err != nil {
 		return err
 	}
-	if runErr := e.runGC(ctx, repo, e.gitEnv(), "--prune=now", "--quiet"); runErr != nil {
+	if runErr := e.runRepoGit(ctx, repo, e.gitEnv(), "gc", "--prune=now", "--quiet"); runErr != nil {
 		return fmt.Errorf("gitengine: prune evidence objects: %w", runErr)
 	}
 	if removeErr := os.Remove(filepath.Join(repo, evidencePrunePending)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

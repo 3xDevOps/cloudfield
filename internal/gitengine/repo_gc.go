@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -154,17 +156,26 @@ func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID, eng
 	return unlock, nil
 }
 
-// compactRepo runs git gc --auto on ws's repository. Since gitEnv turns
-// off the gc and maintenance that fetch and push would start, this is
-// what packs the loose objects writes leave there. gc --auto does nothing
-// until objects/17 holds more than gc.auto/256 loose objects (27 at the
-// default 6700), and then keeps every object a ref or reflog reaches and
-// every unreachable one younger than gc.pruneExpire (two weeks).
+// compactRepo packs the loose objects that writes leave in ws's
+// repository, since gitEnv turns off the gc and maintenance that fetch and
+// push would start. It never deletes an object, only loose copies of
+// packed ones and packs whose objects it has repacked, so nothing a writer,
+// a session's history or a fetch that finds an old commit already present
+// relies on can go:
 //
-// Unlike the evidence prune it takes no engine-wide lock: what a
-// concurrent write has just written is younger than that, so no writer
-// loses an object to it, and shareHistory's check and pin of a fork point
-// hold the workspace's lock shared.
+//   - git gc --auto packs the reachable loose objects once objects/17
+//     holds more than gc.auto/256 of them (27 at the default 6700), and
+//     folds more than gc.autoPackLimit (50) packs into one, with
+//     unreachable objects in a cruft pack. gc.pruneExpire=never keeps it
+//     from pruning.
+//   - The unreachable objects it leaves loose, git maintenance's
+//     loose-objects task packs once there are maintenance.loose-objects.auto
+//     loose objects, up to 50,000 a run. Run after the gc, it finds only
+//     what the gc left.
+//   - That task deletes the loose copies it packs only on its next run, so
+//     prune-packed deletes them now.
+//
+// It takes no engine-wide lock. Only the evidence prune deletes objects.
 func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) error {
 	unlock, err := e.lockRepoRewrite(ctx, ws)
 	if err != nil {
@@ -175,20 +186,35 @@ func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) error {
 	if err != nil {
 		return err
 	}
+	// git maintenance run --auto quietly does nothing while this lock file
+	// exists, and nothing else runs maintenance here, so one that exists
+	// is stale and would stop every compaction.
+	lock := filepath.Join(repo, "objects", "maintenance.lock")
+	if _, statErr := os.Stat(lock); statErr == nil {
+		return fmt.Errorf("gitengine: compact workspace repository: %s exists and stops git maintenance; remove it", lock)
+	}
 	// A detached gc would go on rewriting the repository after the locks
 	// are released.
-	if err = e.runGC(ctx, repo, e.gitEnv("gc.autoDetach=false"), "--auto", "--quiet"); err != nil {
-		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+	env := e.gitEnv("gc.autoDetach=false", "gc.pruneExpire=never", "maintenance.loose-objects.auto=6700")
+	for _, args := range [][]string{
+		{"gc", "--auto", "--quiet"},
+		{"maintenance", "run", "--auto", "--quiet", "--task=loose-objects"},
+		{"prune-packed", "--quiet"},
+	} {
+		if err = e.runRepoGit(ctx, repo, env, args...); err != nil {
+			return fmt.Errorf("gitengine: compact workspace repository: git %s: %w", strings.Join(args, " "), err)
+		}
 	}
 	return nil
 }
 
-func (e *Engine) runGC(ctx context.Context, repo string, env []string, args ...string) error {
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, append([]string{"-C", repo, "-c", "safe.directory=*", "gc"}, args...)...)
+// runRepoGit runs a git that rewrites repo's object store.
+func (e *Engine) runRepoGit(ctx context.Context, repo string, env []string, args ...string) error {
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, append([]string{"-C", repo, "-c", "safe.directory=*"}, args...)...)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	// gc's repack, pack-objects and prune children outlive a killed gc and
+	// Its repack, pack-objects and prune children outlive a killed git and
 	// would keep rewriting the repository after the locks are released.
 	if err := runInProcessGroup(cmd); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
