@@ -1,5 +1,5 @@
 #!/bin/sh
-# Smoke test of a built aether-edge image (images/edge/Dockerfile):
+# Smoke test of a built edge image (images/edge/Dockerfile):
 #
 #   sh scripts/edge-image-smoke.sh <image> [<runtime>]
 #
@@ -73,14 +73,41 @@ ok "no shell"
 
 healthcheck=$(rt image inspect --format '{{json .Config.Healthcheck}}' "$image")
 case $healthcheck in
-*'"healthcheck"'*) ok "declares HEALTHCHECK aether-edge healthcheck" ;;
-*) fail "the image declares no aether-edge healthcheck: $healthcheck" ;;
+*'"/usr/local/bin/cloudfield-edge","healthcheck"'*) ok "declares HEALTHCHECK cloudfield-edge healthcheck" ;;
+*) fail "the image declares no cloudfield-edge healthcheck: $healthcheck" ;;
 esac
+entrypoint=$(rt image inspect --format '{{json .Config.Entrypoint}}' "$image")
+[ "$entrypoint" = '["/usr/local/bin/cloudfield-edge"]' ] || fail "the entrypoint is $entrypoint, want [\"/usr/local/bin/cloudfield-edge\"]"
+ok "entrypoint cloudfield-edge"
+
+# Installed updaters run aether-edge, so both names answer in every image.
+for cmd in cloudfield-edge aether-edge; do
+	rt run --rm --entrypoint "/usr/local/bin/$cmd" "$image" version --json >"$work/version-$cmd" 2>&1 ||
+		fail "$cmd version --json: $(cat "$work/version-$cmd")"
+	ok "$cmd version --json: $(cat "$work/version-$cmd")"
+done
+cmp -s "$work/version-cloudfield-edge" "$work/version-aether-edge" || fail "the two names print different versions"
+for cmd in cloudfield-edge aether-edge; do
+	status=0
+	rt run --rm --entrypoint "/usr/local/bin/$cmd" "$image" no-such-command >"$work/out" 2>&1 || status=$?
+	if [ "$status" -ne 2 ] || ! grep -q "^$cmd: unknown command \"no-such-command\"" "$work/out"; then
+		fail "$cmd no-such-command: exit $status, want 2 and a line starting $cmd: $(cat "$work/out")"
+	fi
+done
+ok "each name says its own name in its errors"
+
+# Released updaters grep release-check's output for "aether-edge:"
+# (scripts/edge-update.sh), and run it through the entrypoint.
+status=0
+rt run --rm "$image" release-check >"$work/out" 2>&1 || status=$?
+[ "$status" -ne 0 ] || fail "release-check with no flags succeeded"
+grep -q '^aether-edge: ' "$work/out" || fail "release-check through the entrypoint does not start aether-edge: $(cat "$work/out")"
+ok "release-check through the entrypoint still starts aether-edge: $(head -n 1 "$work/out")"
 
 # 2. Without configuration it refuses to start and says why.
 status=0
 rt run --rm "$image" >"$work/out" 2>&1 || status=$?
-if [ "$status" -ne 1 ] || ! grep -q -- '--signin-origin must be https://host\[:port\], not ""; set it or AETHER_EDGE_SIGNIN_ORIGIN' "$work/out"; then
+if [ "$status" -ne 1 ] || ! grep -q -- '^cloudfield-edge: --signin-origin must be https://host\[:port\], not ""; set it or AETHER_EDGE_SIGNIN_ORIGIN' "$work/out"; then
 	fail "with no configuration: exit $status, want 1 naming --signin-origin: $(cat "$work/out")"
 fi
 ok "no configuration: $(cat "$work/out")"
@@ -88,7 +115,7 @@ ok "no configuration: $(cat "$work/out")"
 # healthy <container> waits until its healthcheck --ready passes.
 healthy() {
 	i=0
-	until rt exec "$1" /usr/local/bin/aether-edge healthcheck --ready >"$work/health" 2>&1; do
+	until rt exec "$1" /usr/local/bin/cloudfield-edge healthcheck --ready >"$work/health" 2>&1; do
 		i=$((i + 1))
 		if [ "$i" -ge 30 ] || [ "$(rt inspect --format '{{.State.Running}}' "$1")" != true ]; then
 			fail "$1 is not healthy: $(cat "$work/health")
@@ -152,6 +179,11 @@ rt volume create "$name-r" >/dev/null
 # cleanly; the signing key outlives the container with its volume.
 start "$name-1" "$name-a"
 ok "GitHub-only configuration is healthy"
+for cmd in cloudfield-edge aether-edge; do
+	rt exec "$name-1" "/usr/local/bin/$cmd" healthcheck --ready --json >"$work/out" 2>&1 ||
+		fail "$cmd healthcheck --ready --json in a running edge: $(cat "$work/out")"
+done
+ok "both names pass healthcheck --ready --json in a running edge"
 first=$(fingerprint "$name-1")
 stop "$name-1"
 rt rm "$name-1" >/dev/null
@@ -171,10 +203,14 @@ ok "a new volume makes a new edge key $third"
 # 4. A running edge backs up through docker exec, refuses a restore, and a
 # restore into the stopped edge's volume keeps its edge key.
 start "$name-4" "$name-a"
-rt exec "$name-4" /usr/local/bin/aether-edge backup - >"$work/streamed.db" 2>"$work/out" ||
+rt exec "$name-4" /usr/local/bin/cloudfield-edge backup - >"$work/streamed.db" 2>"$work/out" ||
 	fail "backup - in a running edge: $(cat "$work/out")"
 [ "$(head -c 15 "$work/streamed.db")" = "SQLite format 3" ] || fail "backup - wrote no SQLite database"
 ok "backup - from a running edge: $(cat "$work/out")"
+rt exec "$name-4" aether-edge backup - >"$work/old-name.db" 2>"$work/out" ||
+	fail "aether-edge backup - in a running edge, as an installed updater runs it: $(cat "$work/out")"
+[ "$(head -c 15 "$work/old-name.db")" = "SQLite format 3" ] || fail "aether-edge backup - wrote no SQLite database"
+ok "aether-edge backup - from a running edge, by name from the PATH"
 rt exec "$name-4" /usr/local/bin/aether-edge backup /var/lib/aether-edge/backups/smoke.db >"$work/out" 2>&1 ||
 	fail "backup to a file in a running edge: $(cat "$work/out")"
 status=0
