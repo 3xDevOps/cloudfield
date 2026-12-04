@@ -236,7 +236,8 @@ carry up to 64 MiB, and `workspace.import`, whose first fetch of a large reposit
 slow, get 15 minutes. `agent.login.result` waits for a Claude Code
 sign-in: up to 10 minutes for its terminal to open, 5 for its container to
 start and 15 for the sign-in after that, so it gets those 30 minutes plus 60
-seconds.
+seconds. `agent.login.cancel` waits up to 6 minutes for the sign-in to end,
+so it gets those plus 60 seconds.
 Only that call's channel closes: a slow server
 handler is not a dead connection, so the connection, its streams and its
 other calls stay up. The keepalive below drops a dead one. A `run.launch`
@@ -1479,7 +1480,15 @@ whose launch failed before creating a session launches again; so does one
 after the server stopped in the instant between creating the session and
 recording it. When recording the session fails, the launch answers the store
 error naming the session it started: a retry with that key would launch
-again, so look the session up instead.
+again, so look the session up instead. A [member merge](teams.md#link-or-merge-sign-ins)
+gives the survivor the absorbed member's keys: the survivor's retry with
+the same params replays the absorbed member's session, and other params
+are `-32003`. Under a key both members used, the survivor's own launch
+keeps it. A launch still between reserving its key and recording its
+session when the merge lands fails: it is refused because the member was
+merged, or it answers the recording error above. Either way the
+reservation moves with no session, and the survivor's retry launches
+again.
 
 `run.pr.status` and `run.pr.feedback` default an omitted `expected` to the
 checkout's branch and head, and an omitted `target` to the pull request the
@@ -1626,7 +1635,7 @@ empty fields omitted.
 | `memory.search` | `{"workspace_id":"...","words":"lease reattach","kind":"gotcha","source":"agent"\|"member"\|"report"\|"answer","file":"web/bun.lock","all":false,"replaced":false,"pinned":false,"limit":10}` (all but `workspace_id` optional; without `words` the newest come first; `source` keeps notes from that source; `all` includes replaced notes and `replaced` keeps only them; `pinned` keeps pinned notes; `limit` is 1 to 100, default 10) | `{"items":[MemoryItem]}`, best first |
 | `memory.show` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem,"chain":[MemoryItem]}`; `chain` holds the notes it replaced and was replaced by, in replacement order ([memory.md](memory.md#what-a-note-holds)) |
 | `memory.brief` | `{"workspace_id":"...","member_id":"..."}` (`member_id` optional, default the caller) | `{"text":"<team-memory workspace=..."}`: the brief a new session of that member gets now, `""` when there is nothing to brief |
-| `memory.add` | `{"workspace_id":"...","kind":"decision"\|"convention"\|"gotcha"\|"preference","text":"...","files":["..."],"supersedes":"note-...","scope":"workspace"\|"member","pin":false}` (only `workspace_id`, `kind` and `text` required) | `{"item":MemoryItem,"duplicate":false,"similar":[MemoryItem]}`; with `duplicate` the item is the live note that already holds the text; up to 3 `similar` live notes |
+| `memory.add` | `{"workspace_id":"...","kind":"decision"\|"convention"\|"gotcha"\|"preference","text":"...","files":["..."],"supersedes":"note-...","scope":"workspace"\|"member","pin":false}` (only `workspace_id`, `kind` and `text` required) | `{"item":MemoryItem,"duplicate":false,"similar":[MemoryItem],"warnings":["..."]}`; with `duplicate` the item is the live note that already holds the text; up to 3 `similar` live notes; `warnings`, omitted when empty, names what failed after the note was stored |
 | `memory.pin` | `{"workspace_id":"...","id":"note-...","scope":"workspace"\|"member"}` (`scope` optional, default the note's own) | `{"item":MemoryItem}` |
 | `memory.unpin` | `{"workspace_id":"...","id":"note-..."}` | `{"item":MemoryItem}` |
 | `memory.rm` | `{"workspace_id":"...","id":"note-..."}` or `{"workspace_id":"...","run_id":"run-..."}` | `{"ids":["note-..."]}`, the notes deleted, sorted |
@@ -1662,19 +1671,42 @@ caller already keeps for the same `workspace_id`, or for none, fails with
 `-32003` `already remembered as preference <id>`. None of these writes
 anything.
 
-### Export method
+### Export and import methods
 
 `member.export` builds the caller's [portable export](privacy.md#portable-export)
-in memory and returns it. Any member may call it for their own data; a
-connector is refused (`-32001`). Every call is audited with the file's
-SHA-256 as the target.
+in memory and returns it; `member.import` adds a file's preferences and
+notes as the caller's own. Any member may call them for their own data; a
+connector is refused (`-32001`). Every call the server dispatches to the
+method is audited; for an import whose `content_base64` decodes, the
+target is the file's SHA-256, also when the import refused it. A call
+refused before dispatch is not audited: the version gate (`-32005`), a
+member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `member.export` | `{"only":["preferences","notes"],"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added item carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
-An unknown section, or a file over 4 MiB, fails with `-32602`; the second
-names the largest section to leave out with `--only`.
+An unknown section, or a file over 4 MiB, fails with `-32602`; on export
+the message names the largest section to leave out with `--only`. Import
+also fails with `-32602`, writing nothing, for a file that is not format
+`cloudfield-export` version 1, is not valid UTF-8, holds more items than
+an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
+section it reads, a key that section does not have, a key twice, or a key
+not in lowercase as `cloudfield export` writes it; its message never
+quotes the file. The size, UTF-8 and surrogate checks cover the whole
+file; the item count and key checks cover only the sections it reads. A
+`leave_out` entry that is empty,
+repeated, also a key of `workspaces`, or not the workspace of any item in
+the sections imported fails with `-32602`, naming the entry by position.
+The plan covers the `leave_out` list, so a write sending another list
+fails with `-32003`. A write without a `plan` fails with
+`-32602`, and one whose `plan` differs from what the server would now do
+fails with `-32003`, writing nothing; past that check each item is written
+on its own and reported with its outcome. The gateway admits a
+`member.import` body of up to 6.3 MiB, room for a 4 MiB file in base64,
+and counts it against the two import slots `config.import` uses, with the
+same body and response time limits (see the HTTP proxy limits below).
 
 ### Session branch and pull request methods
 
@@ -1992,11 +2024,13 @@ The generic HTTP proxy caps ordinary `/api/v1` JSON bodies at 1 MiB,
 and `config.import`, `home.upload`, `files.upload` and `terminal.file` at 96 MiB. The 64 MiB file and
 per-request import limits remain authoritative after JSON decoding. The SSH control-channel line cap is
 96 MiB, allowing base64 import requests without unbounded framing.
-The HTTP gateway admits at most two imports at once, before reading their
+The HTTP gateway admits at most two imports (`config.import` and
+`member.import` together) at once, before reading their
 bodies, and retains admission through backend processing and the response.
-Excess requests receive HTTP 503 (`configuration import capacity is busy;
-retry later`) without being read; a refusal here reaches no server and is
-not audited. An import body must make progress within 30 seconds and
+Excess requests receive HTTP 503 without being read: `configuration import
+capacity is busy; retry later` for `config.import`, `member import capacity
+is busy; retry later` for `member.import`. A refusal here reaches no server
+and is not audited. An import body must make progress within 30 seconds and
 finish within 15 minutes; expired reads return HTTP 408. While a
 connection carries an admitted import, each write the server makes to its
 socket must complete within 30 seconds: the reply, a result or an error (a
@@ -2382,7 +2416,7 @@ authority.
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
-| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path` and `install_method` absent when the binary could not be probed) |
+| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cloudfield update` only where the `cloudfield` a shell runs, first on `PATH`, is the link beside this binary, else `aether update`) |
 | `update.apply` | `{}` | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"..."}` (`restart_command` only when `cloudfield-server` was replaced too) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
@@ -2867,8 +2901,8 @@ the server snapshot from loading.
   The digest is checked three times: on the download by the user, on the
   root-owned copy by root, on the installed file by the user. Linux and
   Windows are unchanged in kind; the only Linux-visible change is that the
-  banner shows `sudo aether update` before the click instead of a button
-  that fails. On Windows the banner shows `aether update` with "run it from an
+  banner shows `sudo` and `update_command` before the click instead of a button
+  that fails. On Windows the banner shows `update_command` with "run it from an
   elevated terminal (Run as administrator), or reinstall"; there is no sudo.
 - The call waits on the request context only: there is no dialog timeout,
   because a native authorization dialog has none, and a request that closed
@@ -2935,8 +2969,8 @@ the temp directory so it never holds the app directory open), and exits
     as `manual`: the same refusal the command prints, ending in ``re-run as
     `sudo aether update` ``, before anything is downloaded. If osascript
     still reports no session at launch time, ``no GUI session to show the
-    macOS authorization dialog in: ... (-1713); run `sudo aether update` in
-    a terminal on this Mac``. Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
+    macOS authorization dialog in: ... (-1713); run `sudo cloudfield update` in
+    a terminal on this Mac`` (`aether update` where no `cloudfield` runs this binary). Also a dev build, `CLOUDFIELD_NO_UPDATE_CHECK`
     set, Windows, and nothing to install: `already on <latest>, the newest
     release` when neither the server nor the latest release is ahead of
     this build (downloading it over itself would report success for work

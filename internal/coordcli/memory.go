@@ -196,6 +196,9 @@ func memoryAdd(ctx context.Context, socket string, args []string) (string, error
 			b.WriteString(memoryLine(similar, now) + "\n")
 		}
 	}
+	for _, warning := range out.Warnings {
+		fmt.Fprintf(&b, "warning: %s\n", warning)
+	}
 	return b.String(), nil
 }
 

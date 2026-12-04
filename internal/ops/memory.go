@@ -91,10 +91,17 @@ func memoryAdd(ctx context.Context, c calls, in memoryAddInput) (string, any, er
 		similar = append(similar, m.ID)
 	}
 	out := map[string]any{"id": res.Item.ID, "workspace_id": res.Item.WorkspaceID, "duplicate": res.Duplicate, "similar_ids": similar, "url": url}
+	text := fmt.Sprintf("Added %s note %s.", res.Item.Kind, res.Item.ID)
 	if res.Duplicate {
-		return fmt.Sprintf("The workspace already remembers this as note %s; nothing new was added.", res.Item.ID), out, nil
+		text = fmt.Sprintf("The workspace already remembers this as note %s; nothing new was added.", res.Item.ID)
 	}
-	return fmt.Sprintf("Added %s note %s.", res.Item.Kind, res.Item.ID), out, nil
+	if len(res.Warnings) > 0 {
+		out["warnings"] = res.Warnings
+	}
+	for _, warning := range res.Warnings {
+		text += " Warning: " + warning
+	}
+	return text, out, nil
 }
 
 func memoryPin(ctx context.Context, c calls, in memoryPinInput) (string, any, error) {

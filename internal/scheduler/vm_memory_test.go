@@ -140,7 +140,7 @@ func newMemoryEnvWith(t *testing.T, wrap func(*memoryRuntime) runtime.Runtime, o
 		cfg.hostMemory = mr.hostMemory
 		cfg.sleepAnyAgent = true
 	}}, opts...)...)
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	return e, mr
 }
 
