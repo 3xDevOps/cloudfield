@@ -582,8 +582,10 @@ off, change settings) is recorded in the timeline with who did it.
 Set your git identity under **Profile → Git identity**, or `cloudfield member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as
 the member who launched it, fixed when the container starts. Cloudfield's own
-commits (when a session finishes, is stopped or is recovered) use the session's
-current owner. With no identity set, commits use your display name and
+commits (when a session finishes, is stopped or is recovered) have the session's
+current owner as author and `Cloudfield <cloudfield@localhost>` as committer.
+Commits from earlier releases carry `aether@localhost`; a
+`.mailmap`, ruleset or bot that matches the committer address needs both. With no identity set, commits use your display name and
 `<member-id>@aether.local`, which matches no GitHub account. Signed commits show
 **Verified** on GitHub only if the commit email is verified there
 ([security.md](security.md#github-credentials-and-signing-keys)).
@@ -725,11 +727,13 @@ lists exactly what is shared.
 
 An owner can keep several Claude Code logins
 ([agents.md](agents.md#several-logins)). A share reaches every one of them the
-owner left on for shares and automatic, until the owner turns one off. A
-login billed per use is added off for shares, so a share reaches it only once
-its owner turns it on; one added by a server without the
-`logins-per-use-unshared` feature keeps the setting it has, on unless its
-owner turned it off:
+owner left on for shares and automatic, until the owner turns one off. The
+owner chooses Use for shares as they add a login, on until they first turn
+it off, and Cloudfield keeps their last choice for their next add
+([agents.md](agents.md#add-a-login)). A login billed per use is added off
+for shares whatever they chose, so a share reaches it only once its owner
+turns it on; one added by a server without the `logins-per-use-unshared`
+feature keeps the setting it has, on unless its owner turned it off:
 
 ```sh
 cloudfield agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it

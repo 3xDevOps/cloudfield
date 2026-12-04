@@ -5,6 +5,7 @@ package edgetest
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -79,7 +80,7 @@ func TestBehindNginx(t *testing.T) {
 	}
 	g := &regionalRelay{srv: httptest.NewUnstartedServer(nil)}
 	g.origin = "https://" + g.srv.Listener.Addr().String()
-	g.relay = regional.New(regional.Config{Origin: g.origin, EdgeKey: svc.EdgeKey()})
+	g.relay = regional.New(regional.Config{Origin: g.origin, EdgeKeys: []ed25519.PublicKey{svc.EdgeKey()}})
 	g.srv.Config.Handler = g.relay.Handler()
 	g.srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	t.Cleanup(g.stop)

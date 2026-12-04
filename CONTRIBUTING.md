@@ -242,8 +242,12 @@ The server accepts clients at or past the release it descends from. An older
 client is refused with:
 
 ```text
-rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop: Update in the app; Android: install the latest aether-android.apk), then retry
+rpc error -32005: this aether is <client> and the server runs <server>; update this client first: run `aether update` (desktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry
 ```
+
+A client from v0.8.7-beta.15 on is told to run `cloudfield update`, or
+`aether update` if `cloudfield` is not found; an older or unversioned one
+is told `aether update` alone.
 
 A server stamped `dev` or a bare hash refuses no client. The rule works the
 other way too: a release server refuses a dev CLI built from an older
@@ -428,10 +432,17 @@ Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
 pinned by digest, so it needs Docker and no Android SDK:
 
 ```sh
-make android         # JUnit tests, then dist/aether-android-unsigned.apk and .aab
+make android         # JUnit tests, then dist/cloudfield-android-unsigned.apk,
+                     # dist/aether-android-unsigned.apk and dist/aether-android-unsigned.aab
 make android-debug   # dist/aether-android-debug.apk, without the tests
 adb install -r dist/aether-android-debug.apk
 ```
+
+One source builds two apps by Gradle flavor. `cloudfield-android.apk` and the
+`.aab` are `ai.cloudfield.android`; `aether-android.apk` and
+`aether-android-debug.apk` are `io.aether.android`, the id the app had before
+the rename. Android treats them as separate installs. The `.aab` file keeps its `aether-` name until the
+release workflow changes.
 
 `make android` first builds the dashboard and the CLI into
 `android/app/src/main/jniLibs/<abi>/libaether.so`. A debug or unsigned APK
@@ -442,8 +453,10 @@ the Play listing in `android/listing/` and [docs/privacy.md](docs/privacy.md).
 <details>
 <summary>Signing, version codes and pinned dependencies</summary>
 
-With signing variables set, `make android` writes `dist/aether-android.apk`
-and `.aab` and fails unless both carry the keystore's certificate. Keep the
+With signing variables set, `make android` writes `dist/cloudfield-android.apk`,
+`dist/aether-android.apk` and `dist/aether-android.aab` and fails unless each
+APK and the bundle carry the keystore's certificate, and unless each APK has
+the package id above. Keep the
 keystore outside the checkout:
 
 ```sh
@@ -640,8 +653,9 @@ Promote then moves `aether-edge:beta` through `promote-edge.yml`
 
 `.github/workflows/nightly.yml` builds nightlies, and does nothing until an
 admin sets the repository variable `NIGHTLY_ENABLED` to `true`. Every 30
-minutes it takes the newest `main` commit with green push CI, waits until
-30 minutes after the last nightly was published unless an admin ran
+minutes (at :13 and :43), and whenever push CI on `main` passes, it takes
+the newest `main` commit with green push CI, waits until
+50 minutes after the last nightly was published unless an admin ran
 `gh workflow run nightly.yml` ("build now"), and has `release-build.yml` tag
 it `vX.Y.Z-nightly.N` with the next build number. `X.Y.Z` is the last stable
 with its minor bumped, or the core of a higher beta (after `v0.8.7`,
@@ -652,11 +666,23 @@ predecessor left without a release builds that tag again, but not
 before an hour has passed since the later of the tag and the newest failed
 `nightly.yml` run.
 
-A build publishes about 10 minutes after its run starts, so while new green
-commits arrive a nightly starts about every hour; a scheduled run GitHub
-starts late can put two about 45 minutes apart. GitHub delays and drops
-scheduled runs under load, so a quiet hour can also mean a run that never
-started.
+A build publishes about 10 minutes after its run starts, and the next
+nightly starts with the first run 50 minutes or more after that, so a
+nightly starts about once an hour while new green commits arrive, never
+much closer than an hour after the last. GitHub delays and drops
+scheduled runs under load; the start on a passed push CI does not depend
+on the schedule, so a merge still starts a plan, which builds once the
+50-minute wait has passed or leaves the commit to the next start. A
+`workflow_run` start runs `nightly.yml` as it is on `main`, and its `policy`
+job skips every run but a passed `push` run of `CI` on this repository's
+`main`: never a pull request, a fork or the merge queue.
+
+A run, "build now" included, builds nothing while a `promote.yml` run has
+not ended (`reason=a Promote run holds the channels group until it ends:
+<run URL>`): a Promote holds the `channels` group through its approvals,
+and a nightly queued behind it would hold the `nightly` group, stopping
+every later nightly until the Promote is decided. Once it has ended, runs
+plan as usual.
 
 Before it builds, the `signing-key` job refuses a nightly key `main` does not
 trust, so a missing public key in `nightlyKeys` fails the run before

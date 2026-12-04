@@ -29,6 +29,11 @@ var (
 func secretDetector() (*detect.Detector, error) {
 	detectorOnce.Do(func() {
 		detector, detectorErr = detect.NewDetectorDefaultConfig()
+		if detectorErr == nil {
+			// The scanned text is not reviewed source; its own gitleaks:allow
+			// marker must not hide a secret.
+			detector.IgnoreGitleaksAllow = true
+		}
 	})
 	return detector, detectorErr
 }

@@ -89,6 +89,9 @@ type MergeSettings struct {
 	ProfileHeads       []MergeProfileHead       `json:"profile_heads"`
 	AccountSharedWith  []domain.MemberID        `json:"account_shared_with"`
 	MirrorWorkspaces   []domain.WorkspaceID     `json:"mirror_workspaces"`
+	// ShareNewLogins is not discarded: the merged member keeps it off when
+	// either side chose off.
+	ShareNewLogins bool `json:"share_new_logins"`
 }
 
 // MergeSnapshot is one member as a merge plan read it. Devices carry no
@@ -438,7 +441,7 @@ func refuseLiveWork(ctx context.Context, tx *sql.Tx, a, b domain.MemberID) error
 		stop = append(stop, "handoffs "+strings.Join(handoffs, ", ")+" (they finish publishing on their own; retry in a minute)")
 	}
 	if len(runs) > 0 {
-		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id>)")
+		stop = append(stop, "sessions "+strings.Join(runs, ", ")+" (cloudfield kill <session-id>, or cloudfield close <session-id> --outcome <merged|abandoned>)")
 	}
 	for _, m := range terminals {
 		stop = append(stop, "the Environment terminal of member "+m+" (cloudfield terminal stop on that sign-in)")
@@ -491,6 +494,9 @@ func mergeSnapshot(ctx context.Context, tx *sql.Tx, id domain.MemberID) (*MergeS
 	snap := &MergeSnapshot{Member: *m}
 	s := &snap.Settings
 	s.DisplayName, s.Color, s.GitName, s.GitEmail, s.Image = m.DisplayName, m.Color, m.GitName, m.GitEmail, m.Image
+	if err = tx.QueryRowContext(ctx, `SELECT share_new_logins FROM members WHERE id = ?`, id).Scan(&s.ShareNewLogins); err != nil {
+		return nil, fmt.Errorf("store: plan merge: share new logins: %w", err)
+	}
 	if snap.Logins, err = mergeLogins(ctx, tx, id); err != nil {
 		return nil, fmt.Errorf("store: plan merge: logins: %w", err)
 	}

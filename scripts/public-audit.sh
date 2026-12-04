@@ -205,6 +205,7 @@ stays 'docs/mcp-bridge\.md' '`aether-server mcp --assistant`' # the member assis
 # An old client with no cloudfield name reads protocol.UpdateCommand:
 stays 'internal/protocol/protocol\.go' 'UpdateCommand = "aether update"' # a client older than the server
 stays '(CONTRIBUTING|docs/install)\.md' 'update this client first: run `aether update`' # people comparing the -32005 refusal
+stays '(CONTRIBUTING|docs/install)\.md' '`aether update` if `cloudfield` is not found|told `aether update`' # people comparing the -32005 refusal of a client with only aether
 stays 'docs/local-gateway\.md' '"command":"aether update"' # people comparing the 426 body
 # What an older build prints:
 stays 'docs/edge-retire\.md' '(aether-server: usage: aether-server edge|adds `to move back:` with `sudo aether-server edge move$|older than this one prints `aether mcp`)' # a reader on that older build
@@ -212,6 +213,7 @@ stays 'docs/connectors\.md' '`aether mcp` is the same command under' # a reader 
 stays 'docs/agents\.md' '`aether help agents` if `cloudfield` is not found' # an agent on a host without the cloudfield name
 # Program, process, file and unit names, not commands to type:
 stays 'cmd/aether/register\.go' '"aether server update"' # namesServerUpdate: errors from servers before the rename
+stays 'internal/cli/runssh\.go' '"# Written by `aether ssh-config`\.' # AcceptNewRunHosts: the header of the aether_config v0.10.0 and earlier wrote
 stays 'internal/serversetup/unit\.go' '"aether-server (config set <key> <value>|setup)"' # the server, against the installed unit byte for byte
 stays 'internal/edge/(client/store|service/key)\.go' '"aether (device key|edge)"' # ssh: a key comment
 stays 'cmd/aether-server/update\.go' 'ExecStart does not run `aether-server serve`' # a person reading the unit's ExecStart
