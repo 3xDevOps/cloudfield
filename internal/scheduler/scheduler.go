@@ -687,8 +687,9 @@ type supervised struct {
 	relaunching int
 	// waitYielded is set when the wait for the container's exit returned
 	// because a move held the claim: nothing waits on the container until
-	// the move finalizes it or restarts supervision.
-	waitYielded bool
+	// the move finalizes it or restarts supervision. exitYielded stays set
+	// for the container's life: nobody can answer the run any more.
+	waitYielded, exitYielded bool
 	// asleepSince is when the sleep that stopped the container set sleeping,
 	// from which a delivery waits for a wake; zero while awake. sleeping is
 	// set while the sleep is stopping the container, until sleepDone
