@@ -114,7 +114,7 @@ export default async function ({ page, open, step, shot, rpc, cli, file, note, e
     await (await choose()).setFiles(prepared)
     await expect(preview.getByRole('list', { name: 'Workspaces in the file' })).toContainText('No workspace you reach has this name.')
     await press(preview.getByRole('combobox', { name: /"old-project"/ }))
-    await press(page.getByRole('option', { name: 'project', exact: true }))
+    await press(page.getByRole('option', { name: '"project"', exact: true }))
     await press(preview.getByRole('combobox', { name: /"docs"/ }))
     await press(page.getByRole('option', { name: 'Leave its items out' }))
     const prefs = preview.getByRole('list', { name: 'Preferences' })
