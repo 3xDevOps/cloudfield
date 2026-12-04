@@ -441,6 +441,64 @@ rel=$(mktemp -d) &&
     INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
 ```
 
+## The systemd harness
+
+`TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,
+harness in `systemd_harness_integration_test.go`) runs a released
+`aether-server` under a real systemd: for systemd 249 (`ubuntu:22.04`),
+252 (`debian:12`) and 255 (`ubuntu:24.04`) it builds an image with systemd
+and Docker, and gives every case a privileged container of its own booted
+with systemd as its init. The release is laid out as `install.sh` and
+the release's own `install` command leave it, started with `systemctl enable --now`,
+and makes its own data directory and host key; cases that need a member
+link the release's client as the first, super-admin member and add a
+workspace. Each case is a step of the plan's server host move
+([docs/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
+trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
+and asserts what the release does there today:
+
+| Case | Proves |
+| --- | --- |
+| `statedirectory-through-link` | with `/var/lib/aether` a link, the released unit (`StateDirectory=aether`) exits `238/STATE_DIRECTORY` on 249 and 252 and starts on 255; a dangling link makes no directory; `StateDirectory=cloudfield` starts on all three with the same host key |
+| `dropin-under-alias` | the installed `cloudfield-server.service` alias reads only the real name's drop-in of the same file name, and `journalctl -u cloudfield-server` has no entries |
+| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): calls by the old name work and `enable` by it is refused; the journal and `ps` name `cloudfield-serv`; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read |
+| `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
+| `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
+| `restore-pre-move-archive` | backups taken before the move, restored on a moved host: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release reads the backup; an archive of only the documented list, through the whole-directory steps, makes `tar` exit 2 and restores nothing |
+| `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
+| `guard-foreground-serve` | a plain-directory host with `StateDirectory=cloudfield`, under systemd and in the foreground, keeps its real `/var/lib/aether`, key and rows |
+| `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
+
+A bind mount of `/srv/disk` stands in for a data disk. The other named
+cases are skipped with the row they wait for: `migrate-names` (SH-3) and
+the start guards (SH-1) turn theirs on, each failing first; the cases that
+need session containers, session VMs (`vm-guest-restored`) or a real disk
+need a machine, as the trial had. It needs Docker that can run privileged
+containers with a private cgroup namespace, on cgroup v2, and network
+access for the image builds. Download the release, its client and the
+release before, check them, and run it:
+
+```sh
+rel=$(mktemp -d) &&
+  gh release download v0.10.0 -R 3xDevOps/cloudfield -D "$rel/v0.10.0" \
+    -p aether-server-linux-amd64 -p aether-linux-amd64 -p checksums.txt &&
+  gh release download v0.9.0 -R 3xDevOps/cloudfield -D "$rel/v0.9.0" \
+    -p aether-server-linux-amd64 -p checksums.txt &&
+  (cd "$rel/v0.10.0" && grep -E ' aether(-server)?-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  (cd "$rel/v0.9.0" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel"/*/aether*-linux-amd64 &&
+  CLOUDFIELD_SYSTEMD_FROM="$rel/v0.10.0/aether-server-linux-amd64" \
+    CLOUDFIELD_SYSTEMD_CLIENT="$rel/v0.10.0/aether-linux-amd64" \
+    CLOUDFIELD_SYSTEMD_PREVIOUS="$rel/v0.9.0/aether-server-linux-amd64" \
+    go test -tags integration -timeout 90m -v \
+    -run '^TestIntegrationSystemdHostMove$' ./internal/server/
+```
+
+`CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
+versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` skips;
+without the first two, the whole test skips, which is what CI's
+integration jobs do.
+
 ## Real-agent smoke tests
 
 `internal/harness/smoke_integration_test.go` starts the vendors' real agent

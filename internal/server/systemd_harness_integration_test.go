@@ -1,0 +1,260 @@
+//go:build integration && linux
+
+package server
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The systemd harness runs a released aether-server, with the data
+// directory it makes, under a real systemd: one privileged container per
+// systemd version, booted with systemd as its init and Docker inside, so
+// the release starts as its own install leaves it. It reaches what a
+// container can hold; session containers, session VMs and data disks need
+// a machine (docs/testing.md, "The systemd harness").
+const (
+	systemdFromEnv     = "CLOUDFIELD_SYSTEMD_FROM"
+	systemdClientEnv   = "CLOUDFIELD_SYSTEMD_CLIENT"
+	systemdPreviousEnv = "CLOUDFIELD_SYSTEMD_PREVIOUS"
+	systemdVersionsEnv = "CLOUDFIELD_SYSTEMD_VERSIONS"
+)
+
+type systemdRelease struct {
+	version int
+	base    string
+}
+
+var systemdReleases = []systemdRelease{
+	{249, "ubuntu:22.04"},
+	{252, "debian:12"},
+	{255, "ubuntu:24.04"},
+}
+
+const systemdHostDockerfile = `ARG BASE
+FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd systemd-sysv dbus docker.io git openssh-client sqlite3 procps ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /etc/docker && printf '{"storage-driver":"vfs"}\n' > /etc/docker/daemon.json
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+`
+
+type systemdBinaries struct {
+	server, client, previous string
+}
+
+type systemdHost struct {
+	t       *testing.T
+	name    string
+	systemd int
+}
+
+func systemdReleasesToRun(t *testing.T) []systemdRelease {
+	t.Helper()
+	want := os.Getenv(systemdVersionsEnv)
+	if want == "" {
+		return systemdReleases
+	}
+	var out []systemdRelease
+	for _, v := range strings.Fields(strings.ReplaceAll(want, ",", " ")) {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			t.Fatalf("%s=%q: %v", systemdVersionsEnv, want, err)
+		}
+		found := false
+		for _, r := range systemdReleases {
+			if r.version == n {
+				out = append(out, r)
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s names systemd %d; the harness has %v", systemdVersionsEnv, n, systemdReleases)
+		}
+	}
+	return out
+}
+
+func buildSystemdImage(t *testing.T, rel systemdRelease) string {
+	t.Helper()
+	tag := fmt.Sprintf("cloudfield-systemd-harness:%d", rel.version)
+	cmd := exec.Command("docker", "build", "-q", "--build-arg", "BASE="+rel.base, "-t", tag, "-")
+	cmd.Stdin = strings.NewReader(systemdHostDockerfile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build the systemd %d image from %s: %v\n%s", rel.version, rel.base, err, out)
+	}
+	return tag
+}
+
+func startSystemdHost(t *testing.T, rel systemdRelease, image string) *systemdHost {
+	t.Helper()
+	name := fmt.Sprintf("cloudfield-systemd-%d-%d", rel.version, time.Now().UnixNano())
+	if out, err := dockerOut("run", "-d", "--name", name, "--privileged", "--cgroupns=private",
+		"--tmpfs", "/run", "--tmpfs", "/run/lock", image); err != nil {
+		t.Fatalf("start %s: %v\n%s", name, err, out)
+	}
+	t.Cleanup(func() { _, _ = dockerOut("rm", "-f", name) })
+	h := &systemdHost{t: t, name: name, systemd: rel.version}
+	h.waitShell(2*time.Minute, "systemd and Docker to start", "systemctl is-active -q docker")
+	got := h.must("systemctl --version | head -n 1")
+	if !strings.HasPrefix(got, fmt.Sprintf("systemd %d ", rel.version)) {
+		t.Fatalf("%s runs %q, want systemd %d", rel.base, got, rel.version)
+	}
+	return h
+}
+
+// in returns h reporting to t, for a subtest on the same host.
+func (h *systemdHost) in(t *testing.T) *systemdHost {
+	c := *h
+	c.t = t
+	return &c
+}
+
+func (h *systemdHost) run(user, script string) (string, error) {
+	h.t.Helper()
+	args := []string{"exec"}
+	if user != "" {
+		args = append(args, "-u", user, "-w", "/home/"+user)
+	}
+	args = append(args, h.name, "sh", "-c", script)
+	raw, err := exec.Command("docker", args...).CombinedOutput()
+	out := strings.TrimSpace(string(raw))
+	prompt := "#"
+	if user != "" {
+		prompt = "$"
+	}
+	h.t.Logf("%s %s\n%s", prompt, strings.ReplaceAll(script, "\n", "\n  "), out)
+	return out, err
+}
+
+func (h *systemdHost) sh(script string) (string, error) {
+	h.t.Helper()
+	return h.run("", script)
+}
+
+func (h *systemdHost) must(script string) string {
+	h.t.Helper()
+	out, err := h.sh(script)
+	if err != nil {
+		h.t.Fatalf("%s: %v\n%s", script, err, out)
+	}
+	return out
+}
+
+// fails runs script, which must exit non-zero, and returns its output.
+func (h *systemdHost) fails(script string) string {
+	h.t.Helper()
+	out, err := h.sh(script)
+	if err == nil {
+		h.t.Fatalf("%s exited 0, want a failure\n%s", script, out)
+	}
+	return out
+}
+
+func (h *systemdHost) waitShell(d time.Duration, what, script string) {
+	h.t.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		out, err := exec.Command("docker", "exec", h.name, "sh", "-c", script).CombinedOutput()
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("timed out after %s waiting for %s: %s: %v\n%s", d, what, script, err, out)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func (h *systemdHost) copyIn(src, dst string) {
+	h.t.Helper()
+	if out, err := dockerOut("cp", src, h.name+":"+dst); err != nil {
+		h.t.Fatalf("copy %s to %s: %v\n%s", src, dst, err, out)
+	}
+}
+
+// installRelease lays the release out as install.sh and `aether-server
+// install` do, and starts it the way install's next step prints.
+func (h *systemdHost) installRelease(bin systemdBinaries) {
+	h.t.Helper()
+	h.copyIn(bin.server, "/usr/local/bin/aether-server")
+	h.copyIn(bin.client, "/usr/local/bin/aether")
+	h.must(`ln -s aether-server /usr/local/bin/cloudfield-server
+ln -s aether /usr/local/bin/cloudfield
+aether-server install >/dev/null
+echo AETHER_NO_UPDATE_CHECK=1 > /etc/aether/aether-server.env
+systemctl daemon-reload && systemctl enable --now aether-server`)
+	h.waitServing("aether-server")
+}
+
+// waitServing waits until unit is active and the server answers on its
+// SSH port, and requires that systemd did not restart it on the way.
+func (h *systemdHost) waitServing(unit string) {
+	h.t.Helper()
+	h.waitShell(time.Minute, unit+" to serve",
+		"systemctl is-active -q "+unit+" && bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222'")
+	if got := h.unit(unit, "NRestarts"); got != "0" {
+		h.t.Fatalf("%s serves after %s restarts, want none", unit, got)
+	}
+}
+
+// startFails starts unit and waits for its main process to exit with
+// status, counted in the journal so an earlier exit does not answer.
+func (h *systemdHost) startFails(unit string, status int) {
+	h.t.Helper()
+	count := fmt.Sprintf("journalctl -u %s -o cat | grep -cF 'Main process exited, code=exited, status=%d/'", unit, status)
+	before := h.must(count + " || true")
+	h.must("systemctl start " + unit + " || true")
+	h.waitShell(time.Minute, fmt.Sprintf("%s to exit with status %d", unit, status),
+		fmt.Sprintf("test \"$(%s)\" -gt %s", count, before))
+}
+
+func (h *systemdHost) unit(unit, property string) string {
+	h.t.Helper()
+	return h.must("systemctl show -p " + property + " --value " + unit)
+}
+
+// hostKey is the fingerprint of the host key under dir, the one every
+// member's client pins.
+func (h *systemdHost) hostKey(dir string) string {
+	h.t.Helper()
+	return h.must("ssh-keygen -lf " + dir + "/ssh/host_ed25519_key | cut -d' ' -f2")
+}
+
+func (h *systemdHost) requireLink(path, target string) {
+	h.t.Helper()
+	if got := h.must("readlink " + path + " || true"); got != target {
+		h.t.Fatalf("%s links to %q, want %q", path, got, target)
+	}
+}
+
+// linkClient links the release's client as the member trial, whose first
+// link makes it the super admin, and adds the workspace demo: the row the
+// cases read back through the server.
+func (h *systemdHost) linkClient() {
+	h.t.Helper()
+	h.must("useradd -m trial")
+	if out, err := h.run("trial", `ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+cloudfield link localhost:2222 </dev/null
+cloudfield workspace add demo </dev/null`); err != nil {
+		h.t.Fatalf("link the client: %v\n%s", err, out)
+	}
+}
+
+// clientWorkspaces lists the workspaces through the client, which checks
+// the host key it pinned at link.
+func (h *systemdHost) clientWorkspaces() (string, error) {
+	h.t.Helper()
+	return h.run("trial", "cloudfield workspace list </dev/null")
+}
+
+func (h *systemdHost) rows(db string) string {
+	h.t.Helper()
+	return h.must("sqlite3 -readonly " + db + " 'select count(*) from workspaces'")
+}
