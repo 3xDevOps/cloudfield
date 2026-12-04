@@ -122,6 +122,7 @@ func (launcher) LoginProblem(domain.MemberID, domain.MemberID, string, agentharn
 	return "", false, nil
 }
 func (launcher) PendingInputs(domain.RunID) []domain.RunInputRequest           { return nil }
+func (launcher) InputState(domain.RunID) ([]domain.RunInputRequest, bool)      { return nil, false }
 func (launcher) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause  { return "" }
 func (launcher) Stalled(domain.RunID, domain.RunActivity) domain.Stall         { return "" }
 func (launcher) InputOpened(domain.RunID) map[domain.RunInputRequest]time.Time { return nil }

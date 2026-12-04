@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -105,6 +106,15 @@ func (e *engine) allocateNet() (int, error) {
 	}
 	for _, key := range keys {
 		rec, err := e.load(key)
+		if errors.Is(err, errRecordRefused) {
+			// Its unit may still hold the tap its last launch named.
+			l, _ := readLaunch(e.dir(key))
+			tap, _ := argField(l.Args, "--net", "tap")
+			if index, atoiErr := strconv.Atoi(strings.TrimPrefix(strings.TrimPrefix(tap, egressTapPrefix), tapPrefix)); atoiErr == nil {
+				used[index] = true
+			}
+			continue
+		}
 		if err != nil {
 			slog.Warn("vm runtime: skip an unreadable VM record when allocating a network", "vm", key, "error", err)
 			continue
@@ -261,7 +271,7 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 		return fmt.Errorf("vm runtime: %w", err)
 	}
 	path := filepath.Join(e.root, firewallFile)
-	if err = writeFileAtomic(path, []byte(rules.String())); err != nil {
+	if err = writeFileAtomic(e.root, path, []byte(rules.String())); err != nil {
 		return err
 	}
 	if err = e.run(ctx, "nft", "-f", path); err != nil {
@@ -321,7 +331,7 @@ func (e *engine) blockNewConnections(ctx context.Context, block bool) error {
 		return fmt.Errorf("vm runtime: %w", err)
 	}
 	path := filepath.Join(e.root, linkFile)
-	if err := writeFileAtomic(path, []byte(rules)); err != nil {
+	if err := writeFileAtomic(e.root, path, []byte(rules)); err != nil {
 		return err
 	}
 	return e.run(ctx, "nft", "-f", path)

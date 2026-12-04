@@ -252,9 +252,9 @@ describe('states', () => {
       socket.onmessage?.({ data: JSON.stringify({ ok: true, has_control: true, cols: 80, rows: 24, replay: 0 }) })
       socket.onmessage?.({ data: new TextEncoder().encode(`visit: \x1b]8;;${url}\x07\x1b[94m${url}\x1b[39m\x1b]8;;\x07\r\nPaste code here if prompted > `).buffer })
     })
-    expect((await within(region).findByRole('link', { name: 'Open Claude sign-in' })).getAttribute('href')).toBe(url)
-    await userEvent.type(within(region).getByLabelText('Paste the code'), 'code-123#state')
-    await userEvent.click(within(region).getByRole('button', { name: 'Send code' }))
+    expect((await within(region).findByRole('link', { name: 'Open sign-in page' })).getAttribute('href')).toBe(url)
+    await userEvent.type(within(region).getByLabelText('Paste code'), 'code-123#state')
+    await userEvent.click(within(region).getByRole('button', { name: 'Send' }))
     expect(socket.frames().filter((frame) => (frame as { type?: string }).type === 'input')).toEqual([
       { type: 'input', data: 'code-123#state' },
       { type: 'input', data: '\r' },
@@ -268,7 +268,7 @@ describe('states', () => {
     expect(signIns()).toHaveLength(1)
   })
 
-  it("offers Codex's link after a saved screen, and stops the sign-in when the member chooses another agent", async () => {
+  it("offers Codex's link after a saved screen, shows its terminal for the code, and stops the sign-in when the member chooses another agent", async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({
       state: 'setup', agent: undefined, sign_in_recorded: false,
       agents: [{ name: 'codex', display_name: 'Codex', ready: false, reason: 'Not signed in for the assistant' }],
@@ -283,7 +283,8 @@ describe('states', () => {
       socket.onmessage?.({ data: screen.buffer })
       socket.onmessage?.({ data: new TextEncoder().encode('1. Open this link\r\n   https://auth.openai.com/codex/device\r\n\r\n2. Enter this one-time code\r\n   WXYZ-12345\r\n').buffer })
     })
-    expect((await within(region).findByRole('link', { name: 'Open Codex sign-in' })).getAttribute('href')).toBe('https://auth.openai.com/codex/device')
+    expect((await within(region).findByRole('link', { name: 'Open sign-in page' })).getAttribute('href')).toBe('https://auth.openai.com/codex/device')
+    expect(region.querySelector('.xterm')).not.toBeNull()
     await userEvent.click(within(region).getByRole('button', { name: 'Choose another agent' }))
     expect(socket.frames().filter((frame) => (frame as { type?: string }).type === 'input')).toEqual([{ type: 'input', data: '\x03' }])
     expect(await within(aside).findByRole('list', { name: 'Agents' })).toBeDefined()
@@ -555,7 +556,7 @@ describe('confirmations', () => {
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test…"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
       { ...stop, id: 'm', method: 'run.inject', summary: 'Message a session', params: { run_id: 'run_9', message: 'Please stop and summarise' } },
     ] }) })
     const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api on "Bob"'s account/ })

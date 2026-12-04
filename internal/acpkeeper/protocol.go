@@ -54,6 +54,14 @@ const (
 	maxLine = 64 << 20
 	// stderrTail is how much of the adapter's stderr the keeper keeps.
 	stderrTail = 4 << 10
+	// timingPrefix starts the lines in which Claude Code's adapter times
+	// the phases of opening a session, such as "[session/create]
+	// sessionId=... phase=settings durationMs=12 totalMs=40", which a keeper
+	// forwards to its attacher.
+	timingPrefix = "[session/"
+	// timingLines bounds the timing lines one attachment forwards. Opening
+	// a session writes about ten.
+	timingLines = 64
 	// maxGenStep bounds how far a hello's generation may run ahead of the
 	// newest the keeper saw. A server persists each generation before its
 	// hello, so only a failed hello skips one.
@@ -79,6 +87,9 @@ const (
 	frameInputDone = "in_done"
 	frameFence     = "fence"
 	frameFenced    = "fenced"
+	// frameTiming carries one of the adapter's timing lines; an attacher
+	// that does not know it skips it.
+	frameTiming = "timing"
 )
 
 // Refusal codes.

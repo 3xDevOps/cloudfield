@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/guest/helper"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -58,6 +59,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == vm.MonitorCommand {
 		exitOn(vm.Monitor(os.Args[2:]))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == hosthome.Command {
+		exitOn(hosthome.Serve(os.Args[2:]))
 		return
 	}
 	if name := filepath.Base(os.Args[0]); name == "aether-internal" || name == "cloudfield-internal" {
@@ -323,6 +328,7 @@ type serveOptions struct {
 	checkoutTTL          *time.Duration
 	runContainerTTL      *time.Duration
 	runSleepAfter        *time.Duration
+	vmUnloadAfter        *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
@@ -350,9 +356,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		browserImage = server.DefaultBrowserImage
 	}
 	o.browserImage = fs.String("browser-image", browserImage,
-		"versioned browser companion image or digest (AETHER_BROWSER_IMAGE; never untagged or latest)")
+		"versioned browser companion image or digest (CLOUDFIELD_BROWSER_IMAGE; never untagged or latest)")
 	o.agentDefinitions = fs.String("agent-definitions", envname.Getenv("AETHER_AGENT_DEFINITIONS"),
-		`JSON object of administrator-owned agent definitions (AETHER_AGENT_DEFINITIONS)`)
+		`JSON object of administrator-owned agent definitions (CLOUDFIELD_AGENT_DEFINITIONS)`)
 	o.tailnetAutoJoin = fs.Bool("tailnet-auto-join", false, "register unknown tailnet identities as approved members instead of pending")
 	o.tailnetRequireKey = fs.Bool("tailnet-require-key", false, "additionally require pubkey verification on tailnet connections")
 	o.edgeURL = new(edgeURLValue)
@@ -380,7 +386,10 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"how long explicitly closed Standard and Enhanced session containers are retained (0 = 720h, or 168h for a container that stays frozen in memory; negative = no retention)")
 	o.runSleepAfter = fs.Duration("run-sleep-after", scheduler.DefaultRunSleepAfter,
 		"how long an idle Enhanced session of an agent that can resume its conversation keeps its container running before it is stopped until its next use (0 = never); "+
-			"unset, an idle session VM is saved to disk after "+scheduler.DefaultVMSleepAfter.String()+" instead")
+			"unset, an idle session VM falls asleep after "+scheduler.DefaultVMSleepAfter.String()+" instead")
+	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
+		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
+			"the server saves it sooner when the host runs short of memory")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -409,6 +418,11 @@ func serve(args []string) error {
 	configPath := fs.String("config", serversetup.DefaultConfigPath,
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
+		fs.PrintDefaults()
+		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n", envname.New(selfupdate.OptOutEnv))
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -473,7 +487,7 @@ func serve(args []string) error {
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
-		SelfUpdate: serverupdate.Config{Host: host, Drain: drain},
+		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
 		StallThreshold:   *o.stallThreshold,
 		FirstEventGrace:  *o.firstEventGrace,
@@ -483,6 +497,7 @@ func serve(args []string) error {
 		RunContainerTTL:  *o.runContainerTTL,
 		RunSleepAfter:    *o.runSleepAfter,
 		VMSleepAfter:     vmSleepAfter,
+		VMUnloadAfter:    *o.vmUnloadAfter,
 		MinFreeDiskBytes: *o.minFreeDisk,
 		RunCPULimit:      float64(*o.runCPUs),
 		RunMemoryBytes:   int64(*o.runMemory),

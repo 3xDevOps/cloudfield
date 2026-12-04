@@ -30,6 +30,17 @@ const (
 	refusedRetry = 5 * time.Minute
 )
 
+// Guard keeps a host's VMs from running while the link is down. Up runs
+// once a link is set up, Answered after each answered heartbeat, Down when
+// the link ends; an error from Up or Answered ends the link. Unconfirmed
+// goes into each report as fence_unconfirmed.
+type Guard interface {
+	Up() error
+	Answered() error
+	Down()
+	Unconfirmed() string
+}
+
 // linker owns the link of one host: it alone dials, and dials again, both
 // of its connections.
 type linker struct {
@@ -56,6 +67,8 @@ type ServeOptions struct {
 	Calls hostpb.HostServer
 	// Tunnel is this host's end of the tunnel. Nil refuses guest streams.
 	Tunnel Tunnel
+	// Guard, when not nil, is told of each link and each answer.
+	Guard Guard
 }
 
 // Tunnel is the host's end of the tunnel streams.
@@ -208,6 +221,12 @@ func (l *linker) session(ctx context.Context) error {
 	if _, err := openChannel(bulk, hostproto.ChannelBulk); err != nil {
 		return err
 	}
+	if l.opts.Guard != nil {
+		if err := l.opts.Guard.Up(); err != nil {
+			return err
+		}
+		defer l.opts.Guard.Down()
+	}
 	l.mu.Lock()
 	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
@@ -310,6 +329,11 @@ func (l *linker) session(ctx context.Context) error {
 			if a.ok {
 				rtt, heard = a.rtt, time.Now()
 				silence.Reset(l.grace)
+				if l.opts.Guard != nil {
+					if err := l.opts.Guard.Answered(); err != nil {
+						return err
+					}
+				}
 				if !down && a.mode != domain.HostJoined {
 					if err := openDown(); err != nil {
 						return err
@@ -377,7 +401,11 @@ func (l *linker) serveCalls(ctx context.Context, control *ssh.Client, ch ssh.Cha
 func (l *linker) sendReport(ctx context.Context, pc hostpb.PrimaryClient) error {
 	ctx, cancel := context.WithTimeout(ctx, l.grace/3)
 	defer cancel()
-	_, err := pc.Report(ctx, measure(l.dataDir, l.minFreeDisk))
+	m := measure(l.dataDir, l.minFreeDisk)
+	if l.opts.Guard != nil {
+		m.FenceUnconfirmed = l.opts.Guard.Unconfirmed()
+	}
+	_, err := pc.Report(ctx, m)
 	var r *Refused
 	if errors.As(callError(err), &r) {
 		return r

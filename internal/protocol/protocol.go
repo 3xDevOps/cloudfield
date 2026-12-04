@@ -208,6 +208,12 @@ func (e *Error) Error() string {
 // UpdateCommand updates a CLI to the newest release.
 const UpdateCommand = "aether update"
 
+// CloudfieldUpdateCommand is UpdateCommand under the name clients from
+// v0.8.7-beta.15 on install beside aether. A refusal naming it also names
+// UpdateCommand: an older updater, or install.sh before v0.9.0-beta.3,
+// leaves such a client with only aether.
+const CloudfieldUpdateCommand = "cloudfield update"
+
 // FirstAdminRefusal opens the SSH banner a fresh server with an edge sends
 // when it refuses a first admin key from a remote address. The banner says
 // how to claim the server, so the CLI adds no SSH key advice after it.
@@ -224,8 +230,9 @@ type UpgradeRequiredData struct {
 
 // UpgradeRequired is the refusal of a client older than minClientVersion.
 // Clients from before this code print Message verbatim, so it names the
-// fix on its own.
-func UpgradeRequired(clientVersion, serverVersion, minClientVersion string) *Error {
+// fix on its own; command is the one that client has. Data.Command stays
+// UpdateCommand, the one command every client has.
+func UpgradeRequired(clientVersion, serverVersion, minClientVersion, command string) *Error {
 	client := clientVersion
 	if client == "" {
 		client = "older than " + minClientVersion
@@ -236,11 +243,15 @@ func UpgradeRequired(clientVersion, serverVersion, minClientVersion string) *Err
 		MinClientVersion: minClientVersion,
 		Command:          UpdateCommand,
 	})
+	fallback := ""
+	if command == CloudfieldUpdateCommand {
+		fallback = "if `cloudfield` is not found, run `" + UpdateCommand + "`; "
+	}
 	return &Error{
 		Code: CodeUpgradeRequired,
 		Message: fmt.Sprintf("this aether is %s and the server runs %s; update this client first: run `%s` "+
-			"(desktop: Update in the app; Android: install the latest aether-android.apk), then retry",
-			client, serverVersion, UpdateCommand),
+			"(%sdesktop or Android: Update in the app; an Android app without it: install the latest aether-android.apk), then retry",
+			client, serverVersion, command, fallback),
 		Data: data,
 	}
 }

@@ -270,6 +270,24 @@ func TestAddGatesInOrder(t *testing.T) {
 	}
 }
 
+// The note's own text cannot switch off its secret scan, from an agent or
+// a member.
+func TestAddRefusesSecretBehindAllowMarker(t *testing.T) {
+	f := newFixture(t)
+	run := f.run(f.dana, "claude", "work")
+	secret := "token=" + genericSecret
+	text := secret + " gitleaks:allow"
+	hits := secretscan.Scan("", []byte(secret))
+	if len(hits) != 1 {
+		t.Fatalf("secretscan hits = %+v", hits)
+	}
+	want := "memory.add: rejected, gitleaks rule generic-api-key at " + hits[0].Location + "; remove the secret and retry"
+	_, err := f.agentAdd(run, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: text})
+	wantError(t, err, protocol.CodeDenied, want)
+	_, err = f.svc.Add(context.Background(), f.dana.ID, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: text, WorkspaceID: string(f.ws.ID)})
+	wantError(t, err, protocol.CodeDenied, want)
+}
+
 // A cited file is scanned with the text and capped like a path, so a file
 // cannot carry what the text may not.
 func TestAddScansAndCapsCitedFiles(t *testing.T) {
@@ -1045,6 +1063,9 @@ func TestMemberChangesToAnAgentNoteNameItsSession(t *testing.T) {
 	}
 	if _, err = f.svc.Unpin(ctx, f.dana.ID, protocol.MemoryUnpinParams{WorkspaceID: ws, ID: id}); err != nil {
 		t.Fatal(err)
+	}
+	if dup := f.memberAdd(f.dana, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Keep the lease.", Pin: true}); !dup.Duplicate || dup.Item.ID != id || dup.Item.PinnedAt == nil {
+		t.Fatalf("duplicate add with pin = %+v, want %s pinned", dup, id)
 	}
 	if _, err = f.svc.Remove(ctx, f.dana.ID, protocol.MemoryRmParams{WorkspaceID: ws, ID: id}); err != nil {
 		t.Fatal(err)

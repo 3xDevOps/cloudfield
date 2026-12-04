@@ -33,6 +33,10 @@ var Sections = []string{SectionPreferences, SectionNotes}
 // NeverIncluded is what no file holds, whatever was asked for.
 var NeverIncluded = []string{"agent logins", "tokens", "signing keys", "workspace secrets", "notes other members wrote"}
 
+// NeverIncludedWithAgentMemory is NeverIncluded for a file holding agent
+// memory, which can quote teammates and their notes.
+var NeverIncludedWithAgentMemory = []string{"agent logins", "tokens", "signing keys", "workspace secrets"}
+
 // File is version 1, its fields in the order the file writes them. A
 // section that was not asked for is absent; one asked for with nothing in
 // it is an empty list.
@@ -44,6 +48,7 @@ type File struct {
 	Scan          Scan         `json:"scan"`
 	Preferences   []Preference `json:"preferences,omitzero"`
 	Notes         []Note       `json:"notes,omitzero"`
+	Files         []AgentFile  `json:"files,omitzero"`
 	LeftOut       []LeftOut    `json:"left_out"`
 	NeverIncluded []string     `json:"never_included"`
 }
@@ -103,26 +108,38 @@ func New(at time.Time, serverVersion string, include map[string]bool) *File {
 	if include[SectionNotes] {
 		f.Notes = []Note{}
 	}
+	if include[SectionFiles] {
+		f.Files = []AgentFile{}
+	}
 	return f
 }
 
 // AddPreference adds p unless the secret scanner finds something in it,
 // which leaves it out as item.
 func (f *File) AddPreference(item string, p Preference) {
-	if f.clean(item, p.Text) {
+	if f.clean(item, p.Secret()) {
 		f.Preferences = append(f.Preferences, p)
 	}
 }
 
 // AddNote adds n unless the secret scanner finds something in its text or
-// files, scanned together as memory.add scans them.
+// files.
 func (f *File) AddNote(item string, n Note) {
 	if n.Files == nil {
 		n.Files = []string{}
 	}
-	if f.clean(item, strings.Join(append([]string{n.Text}, n.Files...), "\n")) {
+	if f.clean(item, n.Secret()) {
 		f.Notes = append(f.Notes, n)
 	}
+}
+
+// Secret is why the scanner leaves p out, empty when it finds nothing.
+func (p Preference) Secret() string { return Secret(p.Text) }
+
+// Secret is why the scanner leaves n out, its text and files scanned
+// together as memory.add scans them; empty when it finds nothing.
+func (n Note) Secret() string {
+	return Secret(strings.Join(append([]string{n.Text}, n.Files...), "\n"))
 }
 
 // Leave records item as left out for reason.
@@ -130,20 +147,31 @@ func (f *File) Leave(item, reason string) {
 	f.LeftOut = append(f.LeftOut, LeftOut{Item: item, Reason: reason})
 }
 
-const secretReason = "secret detected at "
+const (
+	secretReason = "secret detected at "
+)
 
 // Secret reports whether the scanner left l out.
 func (l LeftOut) Secret() bool { return strings.HasPrefix(l.Reason, secretReason) }
 
-// clean scans text without a path, since gitleaks skips whole paths when
-// given one.
-func (f *File) clean(item, text string) bool {
-	hits := secretscan.Scan("", []byte(text))
-	if len(hits) == 0 {
+// clean leaves item out when the scanner gave a reason.
+func (f *File) clean(item, reason string) bool {
+	if reason == "" {
 		return true
 	}
-	f.Leave(item, fmt.Sprintf("%s%s (%s)", secretReason, hits[0].Location, hits[0].Kind))
+	f.Leave(item, reason)
 	return false
+}
+
+// Secret is why the scanner leaves text out, empty when it finds nothing.
+// It scans without a path, since gitleaks skips whole paths when given one,
+// and a gitleaks:allow marker in the text hides nothing.
+func Secret(text string) string {
+	hits := secretscan.Scan("", []byte(text))
+	if len(hits) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s%s (%s)", secretReason, hits[0].Location, hits[0].Kind)
 }
 
 // TooLargeError refuses a file over MaxBytes and names its largest
@@ -156,7 +184,9 @@ type TooLargeError struct {
 
 func (e *TooLargeError) Error() string {
 	msg := fmt.Sprintf("the export is %d bytes, over the %d-byte limit; its largest section is %s, %d bytes", e.Size, MaxBytes, e.Section, e.SectionSize)
-	if len(e.Others) > 0 {
+	if e.Section == SectionFiles {
+		msg += "; leave it out by exporting without --agent-files and --agent-memory"
+	} else if len(e.Others) > 0 {
 		msg += "; leave it out with --only " + strings.Join(e.Others, ",")
 	}
 	return msg
@@ -172,9 +202,9 @@ func (f *File) Encode() ([]byte, error) {
 		return b, nil
 	}
 	tooLarge := &TooLargeError{Size: len(b)}
-	sections := map[string]any{SectionPreferences: f.Preferences, SectionNotes: f.Notes}
+	sections := map[string]any{SectionPreferences: f.Preferences, SectionNotes: f.Notes, SectionFiles: f.Files}
 	var included []string
-	for _, name := range Sections {
+	for _, name := range append(slices.Clip(Sections), SectionFiles) {
 		section, err := encode(sections[name])
 		if err != nil {
 			return nil, err
@@ -188,7 +218,7 @@ func (f *File) Encode() ([]byte, error) {
 		}
 	}
 	for _, name := range included {
-		if name != tooLarge.Section {
+		if name != tooLarge.Section && name != SectionFiles {
 			tooLarge.Others = append(tooLarge.Others, name)
 		}
 	}

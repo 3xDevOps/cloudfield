@@ -56,7 +56,7 @@ func (f *fixture) dbPath() string { return filepath.Join(f.dir, "aether.db") }
 
 func (f *fixture) add(t *testing.T, text string) protocol.Preference {
 	t.Helper()
-	res, err := f.svc.Add(context.Background(), f.alice, text, "", protocol.PreferenceSourceSettings, "")
+	res, err := f.svc.Add(context.Background(), f.alice, text, "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +84,28 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+// Normalize is idempotent, so a text cleaned for a preview is the text Add
+// stores: a format character removed between a letter and its accent must
+// not leave a decomposed pair that the next pass composes.
+func TestNormalizeIsIdempotent(t *testing.T) {
+	for in, want := range map[string]string{
+		"Use cafe\u200b\u0301 in labels":   "Use caf\u00e9 in labels",
+		"Use cafe\u202e\u0301 in labels":   "Use caf\u00e9 in labels",
+		"Use cafe\x07\u0301 in labels":     "Use caf\u00e9 in labels",
+		"Use \u1100\u200b\u1161 in labels": "Use \uac00 in labels",
+		"Use cafe \u0301 in labels":        "Use cafe \u0301 in labels",
+		"Use \ufb01\u200bles":              "Use files",
+	} {
+		got := Normalize(in)
+		if got != want {
+			t.Errorf("Normalize(%+q) = %+q, want %+q", in, got, want)
+		}
+		if again := Normalize(got); again != got {
+			t.Errorf("Normalize(Normalize(%+q)) = %+q, want %+q", in, again, got)
+		}
+	}
+}
+
 func TestAddRefusesBadText(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -97,12 +119,21 @@ func TestAddRefusesBadText(t *testing.T) {
 		{"Use go fmt", "", protocol.CodeInvalidParams},
 		{"Prefer table output", "ws-missing", protocol.CodeInvalidParams},
 	} {
-		if _, err := f.svc.Add(ctx, f.alice, tc.text, tc.ws, protocol.PreferenceSourceSettings, ""); code(err) != tc.code {
+		if _, err := f.svc.Add(ctx, f.alice, tc.text, tc.ws, protocol.PreferenceSourceSettings, "", true); code(err) != tc.code {
 			t.Errorf("Add(%.20q, %q) = %v, want code %d", tc.text, tc.ws, err, tc.code)
 		}
 	}
-	if _, err := f.svc.Add(ctx, f.alice, "Prefer table output", string(f.ws.ID), protocol.PreferenceSourceSettings, ""); err != nil {
+	if _, err := f.svc.Add(ctx, f.alice, "Prefer table output", string(f.ws.ID), protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatalf("Add in an existing workspace: %v", err)
+	}
+}
+
+// The preference's own text cannot switch off its secret scan.
+func TestSecretBehindAllowMarkerIsRefused(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.svc.Add(context.Background(), f.alice, "Always use token="+genericSecret+" gitleaks:allow", "", protocol.PreferenceSourceSettings, "", true)
+	if code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "gitleaks rule") {
+		t.Fatalf("Add with a secret and an allow marker = %v; want a denial naming the rule", err)
 	}
 }
 
@@ -110,7 +141,7 @@ func TestAddRefusesBadText(t *testing.T) {
 // the database.
 func TestSecretIsRefusedAndNotPersisted(t *testing.T) {
 	f := newFixture(t)
-	_, err := f.svc.Add(context.Background(), f.alice, "Always use token="+genericSecret, "", protocol.PreferenceSourceSettings, "")
+	_, err := f.svc.Add(context.Background(), f.alice, "Always use token="+genericSecret, "", protocol.PreferenceSourceSettings, "", true)
 	if code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "gitleaks rule") || strings.Contains(err.Error(), genericSecret) {
 		t.Fatalf("Add with a secret = %v; want a denial naming the rule, not the value", err)
 	}
@@ -169,7 +200,7 @@ func TestListFiltersByWorkspaceAndQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ws := range []*domain.Workspace{f.ws, other} {
-		if _, err := f.svc.Add(ctx, f.alice, "Prefer pnpm in "+ws.Name, string(ws.ID), protocol.PreferenceSourceSettings, ""); err != nil {
+		if _, err := f.svc.Add(ctx, f.alice, "Prefer pnpm in "+ws.Name, string(ws.ID), protocol.PreferenceSourceSettings, "", true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -684,7 +715,7 @@ func TestConcurrentAddsOfTheSameTextKeepOne(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Go(func() {
-			_, errs[i] = f.svc.Add(ctx, f.alice, "Prefer table  output", "", protocol.PreferenceSourceSettings, "")
+			_, errs[i] = f.svc.Add(ctx, f.alice, "Prefer table  output", "", protocol.PreferenceSourceSettings, "", true)
 		})
 	}
 	wg.Wait()
@@ -697,7 +728,7 @@ func TestConcurrentAddsOfTheSameTextKeepOne(t *testing.T) {
 			t.Errorf("duplicate add = %v, want a conflict naming %s", err, all.Preferences[0].ID)
 		}
 	}
-	if _, err = f.svc.Add(ctx, f.alice, "Prefer table output", string(f.ws.ID), protocol.PreferenceSourceSettings, ""); err != nil {
+	if _, err = f.svc.Add(ctx, f.alice, "Prefer table output", string(f.ws.ID), protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatalf("the same text for one workspace: %v", err)
 	}
 }

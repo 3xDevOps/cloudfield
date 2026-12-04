@@ -31,8 +31,8 @@ func (s *Server) Local(member domain.MemberID) *Local {
 	return &Local{s: s, member: member}
 }
 
-// AssistantLocal is Local for member's built-in assistant, whose calls a
-// handler can tell apart with fromAssistant.
+// AssistantLocal is Local for member's built-in assistant, whose calls and
+// streams a handler can tell apart with fromAssistant.
 func (s *Server) AssistantLocal(member domain.MemberID) *Local {
 	return &Local{s: s, member: member, assistant: true}
 }
@@ -178,6 +178,9 @@ func (l *Local) open(ctx context.Context, header, ack any, serve func(context.Co
 		_ = server.Close()
 		_ = client.Close()
 		return nil, errors.New("sshd: server closed")
+	}
+	if l.assistant {
+		ctx = context.WithValue(ctx, assistantCallKey{}, true)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {

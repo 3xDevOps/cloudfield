@@ -669,12 +669,12 @@ describe('the server update banner', () => {
       phase({ phase: 'preflight', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
       phase({ phase: 'applying', version: 'v1.3.0', actor_id: 'server', rule: 'available' })
       expect(screen.getByText('Updating the server to v1.3.0…')).toBeTruthy()
-      const reason = 'a session was starting when the release had downloaded; the update is tried again in 5m0s'
+      const reason = 'a session was starting when the release had downloaded; the server tries again by itself'
       phase({ phase: 'scheduled', version: 'v1.3.0', actor_id: 'server', rule: 'available', detail: reason })
       expect(screen.getByText('Server v1.3.0 is scheduled.')).toBeTruthy()
       expect(screen.getByText('Scheduled by the server, applies as soon as no session is starting.')).toBeTruthy()
       expect(screen.getByText(`The server took the last attempt back: ${reason}`)).toBeTruthy()
-      expect(screen.getByText(/^The next attempt is at /)).toBeTruthy()
+      expect(screen.getByText(/^The next attempt is no earlier than /)).toBeTruthy()
       expect(screen.queryByText(/3 sessions/)).toBeNull()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(SERVER_UPDATE_TIMEOUT_MS + 1000)
@@ -684,6 +684,20 @@ describe('the server update banner', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  test('a member\'s scheduled update the server took back says the earliest the next attempt is', async () => {
+    const pending = { version: 'v1.3.0', requested_by: alice.id, requested_at: '2026-08-14T10:06:00Z' }
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, pending, waiting: { runs: 0, paused: 0, shells: 0, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+    await screen.findByText('Server v1.3.0 is scheduled.')
+    expect(screen.getByText(/^The server took the last attempt back\. The next attempt is no earlier than /)).toBeTruthy()
+  })
+
+  test('an update taken back while a session is still starting names the session and the earliest next attempt', async () => {
+    const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-08-14T10:06:00Z', by_server: true, rule: 'available' as const }
+    render(<UpdateHost client={seedServer({ status: serverUpdateStatus({ update_available: true, auto_update: 'available', pending, waiting: { runs: 2, paused: 0, shells: 0, starting: 1, retry_at: '2026-08-14T10:20:00Z' } }) })} />)
+    await screen.findByText('Server v1.3.0 is scheduled.')
+    expect(screen.getByText(/^Waiting for 1 session to finish starting\. The server took the last attempt back\. The next attempt is no earlier than /)).toBeTruthy()
   })
 
   test('a late scheduled frame without a reason still cannot move an update backwards', async () => {

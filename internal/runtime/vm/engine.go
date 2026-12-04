@@ -35,6 +35,7 @@ type Images interface {
 	LookupBase(ref string) (vmimage.Base, error)
 	NewRootDisk(ctx context.Context, base vmimage.Base, path string) (vmimage.Disk, error)
 	NewDataDisk(ctx context.Context, path string, size int64, rootPercent int) (vmimage.Disk, error)
+	BookSave(root vmimage.Disk, base vmimage.Base) (release func(), err error)
 	SaveBase(ctx context.Context, disk vmimage.Disk, base vmimage.Base, ref string, labels map[string]string) (vmimage.Base, error)
 	Tag(source, target string) error
 	Untag(ref string) error
@@ -61,6 +62,9 @@ const (
 	stateDiskBytes = 1 << 30
 	minMemoryMiB   = 256
 	bootTimeout    = 90 * time.Second
+	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
+	// kills what is left.
+	unitStopTimeout = 30 * time.Second
 	// helperRedial is how often a wait for a booting or restored guest's
 	// helper ends the client's reconnect backoff.
 	helperRedial = 10 * time.Millisecond
@@ -111,6 +115,8 @@ type engine struct {
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
 
+	unitIDMu  sync.Mutex
+	hostHasID func(ctx context.Context, id int) (bool, error)
 	netMu     sync.Mutex
 	reserved  map[int]bool
 	dns       *dnsRelay
@@ -126,7 +132,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
-		frozenAt:   map[string]time.Time{},
+		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
 		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}
@@ -644,12 +650,15 @@ func diskArgs(disks []attached) ([]string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
-	l.MinFreeDisk = e.cfg.MinFreeDisk
+	if err := e.unitID(ctx, rec); err != nil {
+		return err
+	}
+	l.MinFreeDisk, l.UnitID = e.cfg.MinFreeDisk, rec.UnitID
 	data, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.path(rec.Key, launchFile), data); err != nil {
+	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -668,7 +677,22 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if rec.Lifetime > 0 {
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
-	properties = append(properties, sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, l)...)
+	if err := e.stopUnit(ctx, rec.Key); err != nil {
+		return err
+	}
+	if err := checkReveal(l.Reveal); err != nil {
+		return err
+	}
+	version, versionErr := e.units.ManagerVersion(ctx)
+	if versionErr != nil {
+		return versionErr
+	}
+	dataDir := filepath.Dir(e.root)
+	realDataDir, resolveErr := filepath.EvalSymlinks(dataDir)
+	if resolveErr != nil {
+		return fmt.Errorf("vm runtime: resolve the data directory %s: %w", dataDir, resolveErr)
+	}
+	properties = append(properties, sandbox(dataDir, realDataDir, e.cfg.Monitor[0], rec, l, version >= privatePIDsSince)...)
 	argv := append(append([]string{}, e.cfg.Monitor...), e.dir(rec.Key))
 	if err := os.Rename(logPath, logPath+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: keep the last monitor log of VM %s: %w", rec.Key, err)
@@ -680,6 +704,24 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if err := e.units.Start(ctx, unitName(rec.Key), argv, properties); err != nil {
 		return err
+	}
+	return nil
+}
+
+// stopUnit waits until no process of key's last unit is left: a unit still
+// deactivating reads as inactive.
+func (e *engine) stopUnit(ctx context.Context, key string) error {
+	stopCtx, cancel := context.WithTimeout(ctx, unitStopTimeout)
+	defer cancel()
+	if err := e.units.Stop(stopCtx, unitName(key)); err != nil {
+		return fmt.Errorf("vm runtime: stop the last unit of VM %s: %w", key, err)
+	}
+	_, err := os.Stat(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	switch {
+	case err == nil:
+		return fmt.Errorf("vm runtime: the last unit of VM %s still has processes after it stopped", key)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("vm runtime: check that the last unit of VM %s stopped: %w", key, err)
 	}
 	return nil
 }

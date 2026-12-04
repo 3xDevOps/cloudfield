@@ -945,15 +945,19 @@ func openConfigFile(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 }
 
 func readConfigBytes(root *os.Root, name string) ([]byte, error) {
+	return readBytesAtMost(root, name, ConfigMaxFileBytes)
+}
+
+func readBytesAtMost(root *os.Root, name string, limit int64) ([]byte, error) {
 	f, info, err := openConfigFile(root, name)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if info.Size() > ConfigMaxFileBytes {
+	if info.Size() > limit {
 		return nil, ErrConfigTooLarge
 	}
-	return io.ReadAll(io.LimitReader(f, ConfigMaxFileBytes+1))
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
 
 // beforeConfigRename lets a test create the target inside the last gap.
