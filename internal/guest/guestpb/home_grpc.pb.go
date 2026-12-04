@@ -73,8 +73,9 @@ type HomeClient interface {
 	// as a close does.
 	LockRelease(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	// LockRenew tells the service the guest is alive. The service ends every
-	// lock of a VM it has heard no lock call from for 29 to 30 seconds of its
-	// own running time, home.LockLease counted in whole seconds. A lock call
+	// lock of a VM it has heard no lock call from for home.LockLease, 30
+	// ticks it handles one a second: normally 29 to 30 seconds, later by the
+	// delay of a tick handled late by less than 3 seconds. A lock call
 	// counts only when it reaches its handler: not a repeat answered from a
 	// kept result or with EINPROGRESS, nor one refused before, so the guest
 	// never takes such an answer for a renewal. A guest that holds or waits
@@ -319,8 +320,9 @@ type HomeServer interface {
 	// as a close does.
 	LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
 	// LockRenew tells the service the guest is alive. The service ends every
-	// lock of a VM it has heard no lock call from for 29 to 30 seconds of its
-	// own running time, home.LockLease counted in whole seconds. A lock call
+	// lock of a VM it has heard no lock call from for home.LockLease, 30
+	// ticks it handles one a second: normally 29 to 30 seconds, later by the
+	// delay of a tick handled late by less than 3 seconds. A lock call
 	// counts only when it reaches its handler: not a repeat answered from a
 	// kept result or with EINPROGRESS, nor one refused before, so the guest
 	// never takes such an answer for a renewal. A guest that holds or waits

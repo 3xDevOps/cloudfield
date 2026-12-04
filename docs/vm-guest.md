@@ -431,11 +431,14 @@ mounted. It is package `internal/guest/home`, API
   `EINPROGRESS`, a call refused before its handler, as another boot's
   lock call is, and every other call renew nothing. A guest that holds or
   waits for a lock sends a lock call at least every 10 seconds
-  (`home.LockRenewInterval`), `LockRenew` when it has none other. After
-  `home.LockLease`, 30 seconds counted in whole seconds, so 29 to 30
-  seconds after the last renewal, while the VM holds a lock or one of
-  its calls waits, the lease lapses: the service ends every lock of the VM, ranges, flocks and
-  those on a read-only share's stand-in, and each wait answers `EAGAIN`
+  (`home.LockRenewInterval`), `LockRenew` when it has none other. The
+  lease, `home.LockLease`, is 30 ticks the service handles, one a second:
+  normally 29 to 30 seconds after the last renewal, as the first tick
+  can come at any point in the first second. A tick handled late by less
+  than the 3-second stall threshold below moves the lapse later by that
+  delay. When it runs out while the VM holds a lock or one of its calls
+  waits, the lease lapses: the service ends every lock of the VM, ranges,
+  flocks and those on a read-only share's stand-in, and each wait answers `EAGAIN`
   at its next try, having taken nothing. Handles stay open, and a later
   lock call on one runs as usual. The monitor log gets one line,
   `home: released the locks of a guest not heard from`. A lapse with
@@ -488,14 +491,20 @@ mounted. It is package `internal/guest/home`, API
   The guard (`checkVMMemory` and `saveForMemory`,
   `internal/scheduler/vm_memory.go`) saves one VM per 5-second check, and
   a save holds up the next for at most 30 seconds (`memorySaveHold`). A
-  save ends the monitor (`engine.save`), which frees the locks at once,
-  and a waiter in another VM takes them. The save of a frozen VM thaws
-  it, pauses its guest and writes the snapshot with the service running,
-  so a snapshot that takes longer than what is left of the lease lapses
-  the locks before the monitor ends. If that save then fails, the guest
-  resumes without them and learns so from `lock_gen`; a guest Cloud
-  Hypervisor had paused before the freeze stays paused after the failed
-  save and learns it only when it next runs. At each check `memoryCandidates` leaves out,
+  completed save has ended the monitor (`engine.save`), which frees the
+  locks at once, and a waiter in another VM takes them. The save of a
+  frozen VM thaws it, pauses its guest and writes the snapshot with the
+  service running, so a snapshot that takes longer than what is left of
+  the lease lapses the locks before the monitor ends. A save that fails
+  before it commits the snapshot resumes the guest (`resumeAfter`)
+  without the lapsed locks, and the guest learns so from `lock_gen`; a
+  guest Cloud Hypervisor had paused before the freeze stays paused and
+  learns it only when it next runs. `engine.save` records the VM as
+  saved and exited before it shuts the monitor down. A server restart
+  between the two, or a shutdown whose fallback unit stop fails too,
+  leaves the monitor serving with
+  its guest paused: its locks stay held until the lease lapses or the
+  monitor ends, as the restore of that saved VM ends it. At each check `memoryCandidates` leaves out,
   among others, a run held awake (a Background one among them), a VM
   being saved, one whose save failed within the last 5 minutes
   (`memorySaveRetry`), a launch that is neither a TUI nor an Enhanced
