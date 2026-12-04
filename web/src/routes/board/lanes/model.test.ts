@@ -129,6 +129,18 @@ describe('runSegments', () => {
     ])
   })
 
+  it('keeps an earlier request\'s recorded attention when a later one is open', () => {
+    const changes = statusChanges([status('r', 10, 'running', 'running', 'needs-you')]).get('r')!
+    const second = { ...live, state: 'needs-you' as const, stateChangedAt: at(2), needs_you_since: at(12) }
+    expect(runSegments({ run: second, shown: 'needs-you', since: at(12), changes, now, floor: -Infinity }).map((s) => [s.state, (s.start - t0) / min, (s.end - t0) / min]))
+      .toEqual([
+        ['starting', 0, 2],
+        ['running', 2, 10],
+        ['needed-attention', 10, 12],
+        ['needs-you', 12, 60],
+      ])
+  })
+
   it('dates Needs you by the card\'s own request, not the run\'s earliest one', () => {
     const steered = { ...live, stateChangedAt: at(10), needs_you_since: at(55) }
     expect(runSegments({ run: steered, shown: 'needs-you', since: at(59), changes: [], now, floor: -Infinity }).slice(-2).map((s) => [s.state, (s.start - t0) / min]))

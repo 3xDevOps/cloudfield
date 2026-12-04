@@ -66,10 +66,11 @@ interface SegmentInput {
  * span; the span since the last change shows the viewer's own presentation,
  * which alone knows Needs you, Paused and Finished: review. A request in a
  * running turn changes no status, so a Needs you the card dates by its
- * request (`since`) runs from that time to now, and the span before it keeps
- * the server's state. Spans before the history floor are unloaded:
- * `stateChangedAt` moves on status changes only, so it cannot vouch for
- * activity changes the unread history may hold.
+ * request (`since`) runs from that time to now. Before it the last history
+ * point wins; only a run with no history point takes the server's state, or
+ * Running when that state is the request itself. Spans before the history
+ * floor are unloaded: `stateChangedAt` moves on status changes only, so it
+ * cannot vouch for activity changes the unread history may hold.
  */
 export function runSegments({ run, shown, since, changes, now, floor }: SegmentInput): Segment[] {
   const created = Date.parse(run.created_at)
@@ -89,7 +90,7 @@ export function runSegments({ run, shown, since, changes, now, floor }: SegmentI
   }
   for (const change of inside) points.push({ t: clamp(change.t), state: stateOf(change.to, change.state) })
   const changedAt = clamp(Date.parse(run.stateChangedAt))
-  if (live) points.push({ t: Math.max(changedAt, inside.at(-1)?.t ?? created), state: served })
+  if (live && (asked === undefined || inside.length === 0)) points.push({ t: Math.max(changedAt, inside.at(-1)?.t ?? created), state: served })
   if (asked !== undefined) points = [...points.filter((point) => point.t < asked), { t: asked, state: current }]
   points.sort((a, b) => a.t - b.t)
   const segments: Segment[] = []
