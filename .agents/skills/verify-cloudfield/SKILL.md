@@ -1,6 +1,6 @@
 ---
 name: verify-cloudfield
-description: Launch a private, throwaway Cloudfield instance from this checkout (server, `cloudfield gui` dashboard gateway, a signed-in test member, a workspace and a scripted mock agent), drive the dashboard in dark-mode Chromium and the `cloudfield` CLI the way a person does, keep screenshots and transcripts as proof, and tear it all down. Use it to prove a dashboard, CLI or session change works in the real app, or to make the pictures for a pull request's "What it looks like".
+description: Launch a private, throwaway Cloudfield instance from this checkout (server, `cloudfield gui` dashboard gateway, a signed-in test member and optionally a second one with their own gateway, a workspace and a scripted mock agent), drive the dashboard in dark-mode Chromium and the `cloudfield` CLI the way a person does, keep screenshots and transcripts as proof, and tear it all down. Use it to prove a dashboard, CLI or session change works in the real app, or to make the pictures for a pull request's "What it looks like".
 ---
 
 # Verify Cloudfield
@@ -25,8 +25,8 @@ The helper enforces this in code:
 - Every subcommand except `launch` takes a run directory and refuses unless it matches `/tmp/cfv-XXXXXX`, is a mode-700 directory you own, and holds a `meta.json` you own that records your uid as the launcher, and (after startup) the `state.json` the stack wrote for you. A copied or another user's run is refused.
 - `cleanup` refuses while a `launch` is still starting the run (the run's `launching` file names a process that still runs: its pid and its start time from `/proc/<pid>/stat`, so the path you call the helper by does not matter). Only that launch aborts it: send it `SIGINT` or `SIGTERM` and it cleans up after itself.
 - `stack` runs only when `launch` starts it, once, on the run directory it just made: it needs the launch's one-time value in its environment and refuses when `state.json`, `supervisor.pid` or `data/` already exist.
-- `drive` and `cli` first check, as `doctor` does, that the recorded supervisor, server and gateway pids still run this run's command lines on loopback, then that the gateway's `link.status` names this run's server, and refuse otherwise. `doctor` stops before sending the gateway token once one of those process checks fails, and before any call that reaches the server once the link check fails; the stack's teardown skips asking a re-linked gateway what it owns.
-- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, `export`, `import`, and `agent login` and `agent logins`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it. A command that takes a host path gets its paths confined in code, as `export` and `import` do (see [Files](#files)).
+- `drive` and `cli` first check, as `doctor` does, that the recorded supervisor, server and gateway pids (both gateways in a run with a second member) still run this run's command lines on loopback, then that each gateway's `link.status` names this run's server, and refuse otherwise. `doctor` stops before sending the gateway token once one of those process checks fails, and before any call that reaches the server once the link check fails; the stack's teardown skips asking a re-linked gateway what it owns.
+- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, `export`, `import`, and `agent login` and `agent logins`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. `--as bob` runs it as the second member, with bob's `HOME`, `AETHER_CONFIG_DIR` and clone. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it. A command that takes a host path gets its paths confined in code, as `export` and `import` do (see [Files](#files)).
 - A drive's `local()` calls only the gateway verbs that read: `link.status`, `daemon.status`, `edge.status`, `forward.status`, `sync.status`, `update.status`, `git.identity`. The others (`link.apply`, `link.repo`, `link.switch`, `repo.push`, `forward.start`, ... in `internal/localgw/local.go`) re-link the gateway, push, forward or reach an outside service.
 - The stack starts with `env -i`, so a Cloudfield session's `AETHER_*` variables never reach it.
 
@@ -74,7 +74,8 @@ Run as your own user (not under `sudo`), from anywhere:
 
 ```sh
 H=<checkout>/.agents/skills/verify-cloudfield/control-cloudfield
-$H launch
+$H launch                    # alice only
+$H launch --second-member    # alice and bob
 ```
 
 In this order, it:
@@ -82,8 +83,8 @@ In this order, it:
 1. Checks that `dist/aether` and `dist/aether-server` report an abbreviation of the checkout's `HEAD` commit (`dist/aether version` prints `cloudfield <version> (<commit>)`; its length follows `git rev-parse --short`), that `docker` resolves to the default socket and answers, and that the daemon shows no other Cloudfield server (see the hard rule).
 2. Checks that the evidence root is yours, creates the run directory `/tmp/cfv-XXXXXX`, writes `launching` (its own pid and start time) and `meta.json` (mode 600: your uid, the full commit, whether root steps use sudo, a one-time value that lets only this launch start the stack), then prints the run and evidence directories.
 3. Links `bin/cloudfield` and `bin/cloudfield-server` to `dist/`, and builds the mock agent in its own process group, with `GOTMPDIR=<run>/go-tmp`, recording its pid and start time in `<run>/build.pid`: `CGO_ENABLED=0 go build -o <run>/bin/acp-mock ./internal/acphost/acpmock/agent`.
-4. Starts `cfv.ts stack` in the background, as root through `sudo -n` when needed. It reuses the e2e harness in `web/e2e/harness/`: `startServer` runs `aether-server serve --data-dir <run>/data --addr 127.0.0.1:<port> --config <run>/server-options --standard-image busybox:1.36` with `AETHER_FAKE_AGENT` and `AETHER_NO_UPDATE_CHECK=1`. `startGateway` runs `aether gui --json --port <port>` with its own `HOME` and `AETHER_CONFIG_DIR` under `<run>/alice/`. `seedRepo` and `seedWorkspace` create `<run>/repos/project`, link member `alice` (the first member, so `super_admin`), create workspace `project` and push `main`. The stack then copies the mock agent into the member's home on the server and registers it as agent `mock` (`agent.register`).
-5. Waits up to 180 s for `<run>/state.json`, then prints the server and gateway addresses and pids, the member id, the workspace id and the clone path. The gateway's tokened URL stays in `state.json` (mode 600) and is never printed. If the stack exits or the wait runs out, launch says which (the exit code or signal, or the 180 s limit), prints the last 30 lines of `<run>/stack.log` and runs `cleanup` itself. On success it removes `launching` just before it prints those lines.
+4. Starts `cfv.ts stack` in the background, as root through `sudo -n` when needed. It reuses the e2e harness in `web/e2e/harness/`: `startServer` runs `aether-server serve --data-dir <run>/data --addr 127.0.0.1:<port> --config <run>/server-options --standard-image busybox:1.36` with `AETHER_FAKE_AGENT` and `AETHER_NO_UPDATE_CHECK=1`. `startGateway` runs `aether gui --json --port <port>` with its own `HOME` and `AETHER_CONFIG_DIR` under `<run>/alice/`. `seedRepo` and `seedWorkspace` create `<run>/repos/project`, link member `alice` (the first member, so `super_admin`), create workspace `project` and push `main`. The stack then copies the mock agent into the member's home on the server and registers it as agent `mock` (`agent.register`). With `--second-member` it then adds `bob` the way a teammate joins by invite code (docs/teams.md, "By invite code"), as the e2e specs do: alice mints a code for every workspace she reaches (`invite`, `web/e2e/harness/setup.ts`, which calls `member.invite`), a second `startGateway` under `<run>/bob/` links with it (`link.apply` with `invite` and name `bob`), so bob is a `collaborator` of `project`; his own clone `<run>/repos/project-bob` (`cloneRepo`) is linked to the workspace with `link.repo`, the call of the onboarding Repository step's `Add remote`, and `mock` is registered for him too.
+5. Waits up to 180 s for `<run>/state.json`, then prints the server and gateway addresses and pids, the member id, the workspace id and the clone path, and the same for bob. The gateways' tokened URLs stay in `state.json` (mode 600) and are never printed. If the stack exits or the wait runs out, launch says which (the exit code or signal, or the 180 s limit), prints the last 30 lines of `<run>/stack.log` and runs `cleanup` itself. On success it removes `launching` just before it prints those lines.
 
 Until it prints the `server` line, launch owns the run. `cleanup` refuses with `launch <pid> is still starting <run>` and exits 1. To abort a launch, press Ctrl-C or send its pid `SIGINT` or `SIGTERM`: it stops the build's process group (`go` and its compile and link children), stops the stack if it has started (the stack handles `SIGTERM` from its first line), removes the run and exits 1. If launch itself was killed (`SIGKILL`), its `launching` file names a process that no longer runs (gone, or left as a zombie by a parent that does not reap it) and `cleanup` proceeds: it stops the build recorded in `build.pid` if that process still runs, then the stack.
 
@@ -108,7 +109,7 @@ Read-only. Run it before the first drive, and again after anything surprising:
 $H doctor /tmp/cfv-XXXXXX
 ```
 
-Each line is `ok` or `FAIL`. It checks that the supervisor, server and gateway pids run this run's command lines on loopback, that `dist/aether` reports an abbreviation of both `HEAD` and the launch commit, and only then, stopping at the first FAIL, that `link.status` points at this run's server, that the gateway answers this run's token (`GET /api/v1/capabilities`, version and commit), that `server.info` signs in as this run's member, that workspace `project` exists, that agent `mock` is installed, and that `docker info` answers. It ends with `worth driving` (exit 0) or `not worth driving` (exit 1). On a FAIL, clean up and launch again rather than repairing by hand.
+Each line is `ok` or `FAIL`. It checks that the supervisor, server and gateway pids run this run's command lines on loopback, that `dist/aether` reports an abbreviation of both `HEAD` and the launch commit, and only then, stopping at the first FAIL, for each gateway in turn, that `link.status` points at this run's server, that the gateway answers its token (`GET /api/v1/capabilities`, version and commit), that `server.info` signs in as its member, that the member reaches workspace `project` and that agent `mock` is installed for them; then that `docker info` answers. It ends with `worth driving` (exit 0) or `not worth driving` (exit 1). On a FAIL, clean up and launch again rather than repairing by hand.
 
 Doctor cannot see a browser. The sidebar's `Not connected` (the dashboard has no `server.info` answer yet) and `Loading session details…` are the page waiting on the same gateway calls doctor makes, so doctor times its `server.info` call and reads the load average. When the load average is above the CPU count or the call took over 2 s, it prints a `note` line (not a FAIL): wait until `uptime` drops, run doctor again, and expect such pages until then. A drive does not wait for the dashboard to connect; its `expect` calls wait up to 30 s each.
 
@@ -120,7 +121,7 @@ Doctor cannot see a browser. The sidebar's `Not connected` (the dashboard has no
 $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 ```
 
-`drive` runs as your user. It loads `@playwright/test` from `web/node_modules`, opens headless Chromium with `colorScheme: 'dark'`, as Playwright's `Desktop Chrome` (1280x720) or `Pixel 7` (412x839, touch), with the timeouts of `web/playwright.config.ts` (30 s per action and per `expect`). It records a video and calls the script's default export with:
+`drive` runs as your user. It loads `@playwright/test` from `web/node_modules`, opens headless Chromium with `colorScheme: 'dark'`, as Playwright's `Desktop Chrome` (1280x720) or `Pixel 7` (412x839, touch), with the timeouts of `web/playwright.config.ts` (30 s per action and per `expect`). It refuses to start when `DEBUG` turns on Playwright's log (a pattern starting `pw` or holding `*`) or `PWDEBUG` is set: Playwright then prints each navigation's tokened URL where no redaction sees it. It records a video and calls the script's default export with:
 
 | Name | What it is |
 | --- | --- |
@@ -128,14 +129,15 @@ $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 | `open(query?)` | opens the tokened dashboard URL, adding `&<query>`, for example `open('run=' + id)` or `open('page=needs-you')` |
 | `step(title, fn)` | awaits `fn`, logs `ok` with its time or `FAIL` with the error, and rethrows, so the first failing step ends the drive (`failure.png`, exit 1) |
 | `shot(name)` | saves `NN-name.png` and the page's ARIA snapshot `NN-name.aria.txt` |
-| `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>`; `local` throws for a verb that is not read-only (see the hard rule) |
+| `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>`; `rpc` throws for anything but one protocol method name (`run.get`), since the method becomes the URL path; `local` throws for a verb that is not read-only (see the hard rule) |
 | `file(name)` | the path of `name` in the run's `files/`, refused outside it (see [Files](#files)) |
 | `cli(...args)` | runs `cloudfield <args>` through `$H cli` synchronously (no `await`), returns `{ code, stdout, stderr }`; it does not throw on a non-zero `code` |
 | `note(key, value)` | writes `values.json`, token redacted |
 | `unreached(entry, reason)` | records an entry point this viewport cannot reach: logs `unreached: <entry>: <reason>`, adds it to `values.json` under `unreached`, and the drive's last line then reads `partial (N entry points unreached ...)` instead of `passed` (exit 0) |
 | `viewport`, `state` | `desktop` or `phone`; `{ member_id, workspace_id, server_addr, repo }` |
+| `bob` | in a run launched with `--second-member`, the second member: `{ page, open, rpc, local, cli, shot, member_id, repo }`, the same calls as alice's on bob's own gateway, page and clone. `page` is in its own browser context, so it shares no storage with alice's; `shot` saves `NN-bob-name`. `undefined` otherwise |
 
-`rpc` answers are the protocol's JSON (`internal/protocol/wire.go`); for example `run.launch` answers `{ run: { id, ... } }`.
+`rpc` answers are the protocol's JSON (`internal/protocol/wire.go`); for example `run.launch` answers `{ run: { id, ... } }`. `rpc` reaches every method the gateway proxies, `run.handoff` among them: `rpc('run.handoff', { run_id, to_member_id: bob.member_id })` gives alice's session to bob.
 
 Write your scripts outside the checkout (for example in `/tmp`). [`drives/launch-session.ts`](drives/launch-session.ts) is a complete example for feature 1, and [`drives/message-permission.ts`](drives/message-permission.ts) drives every entry point of [message-and-permission](features/message-and-permission.md). Copy their shape:
 
@@ -144,15 +146,17 @@ $H drive /tmp/cfv-XXXXXX $(dirname $H)/drives/launch-session.ts
 $H drive /tmp/cfv-XXXXXX $(dirname $H)/drives/launch-session.ts --viewport phone
 ```
 
+[`drives/two-members.ts`](drives/two-members.ts) drives both members: alice launches a session and saves a private preference, bob sees the session but not the preference, and alice hands the session to bob from More → Hand off….
+
 Prefer ARIA roles and names, route parameters and the mock agent's prompt strings, as the feature files list them. On a phone (`Pixel 7` has a coarse pointer) use `tap()`, and send from the composer with the `Send` button, because Enter adds a new line.
 
 ### Terminal
 
 ```sh
-$H cli /tmp/cfv-XXXXXX -- cloudfield <command> [args]
+$H cli /tmp/cfv-XXXXXX [--as bob] -- cloudfield <command> [args]
 ```
 
-It runs `<run>/bin/cloudfield` as the test member, with the clone `<run>/repos/project` as the working directory, so commands that need a workspace find `project`. It prints the output and appends `$ cloudfield ...`, the output and `[exit N]` to `cli-transcript.txt` in the evidence directory. `terminal` without `exec` is interactive and has no terminal here; use `terminal exec`. Commands outside the allowed list (see the hard rule) are refused. Examples that ran in the proof:
+It runs `<run>/bin/cloudfield` as the test member, with the clone `<run>/repos/project` as the working directory, so commands that need a workspace find `project`; `--as bob` runs it as bob, in `<run>/repos/project-bob`. It prints the output and appends `$ cloudfield ...` (`bob$ cloudfield ...` for bob), the output and `[exit N]` to `cli-transcript.txt` in the evidence directory. `terminal` without `exec` is interactive and has no terminal here; use `terminal exec`. Commands outside the allowed list (see the hard rule) are refused. Examples that ran in the proof:
 
 ```sh
 $H cli /tmp/cfv-XXXXXX -- cloudfield status
@@ -183,7 +187,7 @@ The argument checks have a test: `bun test ./.agents/skills/verify-cloudfield/` 
 
 Everything lands in `/tmp/cloudfield-verify-evidence-<uid>/<cfv-XXXXXX>/`, one root per user (`<uid>` is `id -u`), mode 700, which `cleanup` never removes. `launch` refuses when that root exists and is not yours.
 
-- `<label>-<viewport>/` (mode 700): `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed. A drive never reuses a directory: a second drive with the same label and viewport writes `<label>-<viewport>-2/`, then `-3/`, and prints the directory first. The label defaults to the script's file name; `--label` takes one name of letters, digits, `.`, `_` and `-`.
+- `<label>-<viewport>/` (mode 700): `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed; with a second member also `NN-bob-name.*`, `video-bob.webm` and `failure-bob.png`. A drive never reuses a directory: a second drive with the same label and viewport writes `<label>-<viewport>-2/`, then `-3/`, and prints the directory first. The label defaults to the script's file name; `--label` takes one name of letters, digits, `.`, `_` and `-`.
 - The drive's own output is `steps.log`. For a transcript of every command you ran, pipe each through `2>&1 | tee -a <file>`; the token never reaches the terminal, so the file holds none.
 - `cli-transcript.txt`: every `cli` call, its output and exit code. For `export` and `import` it shows the rebuilt arguments, absolute paths included.
 - `files/`: the run's `files/`, copied by `cleanup`.
@@ -195,7 +199,7 @@ A proof meets these standards:
 - It shows the action and the state after it: a shot before and after, not only the final screen.
 - It checks the side effect from a second view: `run.get`, `cloudfield sessions <id>`, `memory.brief`, `docker images`.
 - It names the feature id and the entry point used, and calls an unreached entry point a failure with the missing precondition, never "verified" through another path.
-- It holds test data only and never the gateway token. Page screenshots do not include an address bar. `drive`, `note` and `cli` replace the token, and any `token=<value>`, with `[token]` before they write, and when a drive ends, even when closing the browser failed, it reads every file in its evidence directory, deletes each that holds the token, and fails. Check before sharing: `grep -rl 'token=' /tmp/cloudfield-verify-evidence-$(id -u)/<cfv-XXXXXX>` prints nothing. `state.json` holds the token and is scratch, removed by cleanup.
+- It holds test data only and never a gateway token. Page screenshots do not include an address bar. `drive`, `note` and `cli` replace each gateway's token, and any `token=<value>`, with `[token]` before they write, and when a drive ends, even when closing the browser failed, it reads every file in its evidence directory, deletes each that holds either token, and fails. Check before sharing: `grep -rl 'token=' /tmp/cloudfield-verify-evidence-$(id -u)/<cfv-XXXXXX>` prints nothing. `state.json` holds the tokens and is scratch, removed by cleanup.
 
 For a pull request's "What it looks like" (docs/testing.md, "Pictures for a pull request"), the shots are already dark mode at desktop and phone width. Turn `video.webm` into a GIF with the commands there.
 
@@ -208,8 +212,8 @@ $H cleanup /tmp/cfv-XXXXXX
 Run it after every run, failed ones included. It acts only on what this run recorded or owns, never on a process name:
 
 0. Refuses and exits 1 while a `launch` is still starting the run (see Launch). When the launch that made the run died, it first stops that launch's mock-agent build: the process group of the pid in `build.pid`, if that pid still has the recorded start time.
-1. Sends `SIGTERM` to the recorded supervisor pid, after noting its child processes. The supervisor checks that the gateway is still linked to this run's server, then asks the server for its members and runs (`member.list`, `run.list`), stops the gateway, then the server (`SIGTERM`, `SIGKILL` after 10 s), then any child it started that had no handle yet (a launch aborted during startup), removes the containers `cloudfield-run-<run-id>` and `cloudfield-run-terminal-<member-id>` (and the `aether-run-` names an older server used), the agent updater containers and the saved environment images `aether/member-<member-id>:<tag>` by tag, and deletes its own port claims in `/tmp/aether-e2e-ports`: the files named for the 500 ports of its block that are regular files holding its pid, including ports it claimed but found taken and a claim an aborted startup left. After 120 s without exit, the supervisor is killed, and so are the children it had and the recorded server and gateway pids if they still run the same command lines.
-2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and the member's `aether/member-<member-id>` tags (`docker rmi <tag>`, never by image id).
+1. Sends `SIGTERM` to the recorded supervisor pid, after noting its child processes. The supervisor checks that the gateway is still linked to this run's server, then asks the server for its members and runs (`member.list`, `run.list`), stops the gateways, then the server (`SIGTERM`, `SIGKILL` after 10 s), then any child it started that had no handle yet (a launch aborted during startup), removes the containers `cloudfield-run-<run-id>` and `cloudfield-run-terminal-<member-id>` (and the `aether-run-` names an older server used), the agent updater containers and the saved environment images `aether/member-<member-id>:<tag>` of every member by tag, and deletes its own port claims in `/tmp/aether-e2e-ports`: the files named for the 500 ports of its block that are regular files holding its pid, including ports it claimed but found taken and a claim an aborted startup left. After 120 s without exit, the supervisor is killed, and so are the children it had and the recorded server and gateway pids if they still run the same command lines.
+2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and each member's `aether/member-<member-id>` tags (`docker rmi <tag>`, never by image id).
 3. Leaves `busybox:1.36` and the networks `aether-agents` and `aether-egress` alone: other runs on the daemon share them, they are cheap, and the next run reuses them.
 4. Copies `server.log`, `stack.log` and the regular files in `files/` into the evidence directory; a log copy that fails is reported and cleanup goes on.
 5. When a process of this run still runs, Docker cannot be asked, or a removal fails, it prints what is left, keeps the run directory (so the same command can run again) and exits 1. Otherwise it removes the run directory with `rm -rf --one-file-system` (as root when the run used root), `meta.json` last. Without root, when a session left root-owned files, it first hands the directory back to you with the harness's `reclaimOwnership` (a `busybox:1.36` container running `chown -R`). If something still cannot be removed, it keeps the directory and `meta.json`, prints the error and exits 1, and the same cleanup can run again.
@@ -230,21 +234,22 @@ Every step below differs from a real installation. A behavior that depends on on
 - A dev build from `dist/`, linked as `cloudfield` in a private `bin/`, stands in for an installed release: no `install.sh`, no systemd unit, no self-update, no `/etc/aether/server.conf` (the options file is empty), and `AETHER_NO_UPDATE_CHECK=1` turns off release checks.
 - The server is a child process under `sudo`, not the systemd service, on a loopback port instead of `:2222`.
 - A loopback gateway in headless Chromium stands in for the desktop app, the Android shell, the edge and the tailnet dashboard. No edge sign-in, invite through the edge or device approval is exercised.
-- The member is linked through the gateway's `link.apply` (the call the onboarding wizard's Connect step makes), not by clicking through the wizard, and the workspace comes from a local repository pushed with `repo.push`, not from GitHub. Publishing a pull request needs GitHub and is not reachable.
-- One member only. Multiplayer flows need a second gateway, which the helper does not start.
+- The members are linked through the gateway's `link.apply` (the call the onboarding wizard's Connect step makes), bob with an invite code alice minted through `member.invite`, not by clicking through the wizard, and the workspace comes from a local repository pushed with `repo.push`, not from GitHub. Publishing a pull request needs GitHub and is not reachable.
+- At most two members, `alice` (`super_admin`) and, with `--second-member`, `bob` (`collaborator`); no `admin` or `viewer`, and no join by GitHub login or edge invitation.
 - The Docker daemon is the sandbox's own and holds no other Cloudfield server; `launch` refuses the signs it can see of one (see the hard rule). Two verification runs, or a run beside `make test-e2e`, share the networks `aether-agents` and `aether-egress`, the egress proxy port and the host's memory and disk; only the first server to bind port 3128 serves egress-limited sessions, so test those with one run on the daemon.
 
 ## Helpers
 
 | File | Invocation |
 | --- | --- |
-| `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H copy-file <from-run> <file-name> <to-run>`, `$H stand-in <run> claude`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
+| `control-cloudfield` | `$H launch [--second-member]`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> [--as bob] [--pty\|--send <text>] -- cloudfield <args>`, `$H copy-file <from-run> <file-name> <to-run>`, `$H stand-in <run> claude`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
-| `cliargs.ts`, `cliargs.test.ts` | The argument checks of `export` and `import` and their test (see [Files](#files)). |
-| `stand-ins/claude` | Copied by `$H stand-in <run> claude` to the member's `~/.local/bin/claude`; `launch` does not install it, because an installed `claude` joins the launch dialog's agent list. |
+| `cliargs.ts`, `cliargs.test.ts` | The argument checks of `export` and `import` (see [Files](#files)) and of `cli`'s own flags, and their test. |
+| `stand-ins/claude` | Copied by `$H stand-in <run> claude` to alice's `~/.local/bin/claude`; `launch` does not install it, because an installed `claude` joins the launch dialog's agent list. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
 | `drives/export-import.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/export-import.ts [--viewport phone]`. |
+| `drives/two-members.ts` | A drive script for a run launched with `--second-member`: `$H drive <run> $(dirname $H)/drives/two-members.ts [--viewport phone]`. |
 | `drives/readme-demo.ts` | A drive script that records the README demo video: `$H drive <run> $(dirname $H)/drives/readme-demo.ts`. Desktop only; see [docs/media/README.md](../../../docs/media/README.md). |
 
 ## Feature map
