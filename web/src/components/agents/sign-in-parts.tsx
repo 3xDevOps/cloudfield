@@ -18,7 +18,8 @@ const rewaitMs = 1000
 
 /**
  * Waits on agent.login.result for sign-in `id` until the server says how it ended, then calls `onEnded` once.
- * A wait the server did not answer (the gateway's bound, a dropped hop, a failed fetch) is not an outcome: it waits again.
+ * A wait the server did not answer (the gateway's bound, a dropped hop, a proxy's 502 or 504 with no protocol code, a failed fetch)
+ * is not an outcome: it waits again.
  */
 export function useSignInResult(client: Pick<Api, 'agentLoginResult'>, agent: string, id: string | undefined, onEnded: (outcome: SignInOutcome) => void) {
   const ended = useRef(onEnded)
@@ -36,7 +37,7 @@ export function useSignInResult(client: Pick<Api, 'agentLoginResult'>, agent: st
         (login) => end({ login }),
         (err: unknown) => {
           if (abort.signal.aborted) return
-          if (err instanceof ApiError && !unanswered(err)) end({ refused: message(err) })
+          if (err instanceof ApiError && err.code !== undefined && !unanswered(err)) end({ refused: message(err) })
           else timer = setTimeout(wait, rewaitMs)
         },
       )

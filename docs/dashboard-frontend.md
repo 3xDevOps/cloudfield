@@ -7449,7 +7449,8 @@ nothing.", <n>
 from `sign_in.ends_at` and updated as it passes. **Cancel sign-in** calls
 `agent.login.cancel` and shows a refusal verbatim; **Close** leaves the
 sign-in running. The dialog waits on `agent.login.result`, waiting again on
-an answer the server did not give.
+an answer the server did not give, such as a proxy's 502 or 504 without a
+protocol error code.
 
 **Done** shows the login's kind and plan, email and organisation, its place
 ("Added second in your Claude Code login order") and its live **Automatic** and **Use

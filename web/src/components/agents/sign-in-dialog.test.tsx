@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SignInDialog } from '@/components/agents/sign-in-dialog'
-import { ApiError } from '@/lib/api'
+import { type Api, ApiError } from '@/lib/api'
 import type { AgentLogin, AgentLoginListResult } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, openSignIn, useSignInDialog } from '@/store/sign-in-dialog'
@@ -183,7 +183,7 @@ describe('sign-in dialog: add', () => {
     const refusal = 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Keep the key as your default login or as a workspace secret (docs/harnesses.md#use-an-api-key); nothing was added'
     show({
       agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000004' })),
-      agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal) }),
+      agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal, -32002) }),
     })
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog')
@@ -345,6 +345,21 @@ describe('sign-in dialog: returning', () => {
     expect(await within(dialog).findByRole('textbox', { name: 'Name' })).toBeDefined()
   })
 
+  it('keeps offering a running sign-in when a proxy times out the wait on its result, and waits again', async () => {
+    const signIn = { login_id: 'lgn-run00000007', name: 'elsewhere', ends_at: new Date(Date.now() + 5 * 60_000).toISOString() }
+    const result = vi.fn<Api['agentLoginResult']>()
+      .mockRejectedValueOnce(new ApiError(504, 'agent.login.result: 504 Gateway Timeout'))
+      .mockImplementation(() => new Promise<never>(() => {}))
+    const client = show({ agentLoginState: vi.fn(async () => state({ sign_in: signIn })), agentLoginResult: result })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('button', { name: 'Return to the sign-in' })
+    await waitFor(() => expect(result).toHaveBeenCalledTimes(2), { timeout: 3000 })
+    expect(client.agentLoginState).toHaveBeenCalled()
+    expect(within(dialog).getByRole('button', { name: 'Return to the sign-in' })).toBeDefined()
+    expect(within(dialog).getByRole('button', { name: 'Cancel sign-in' })).toBeDefined()
+  })
+
   it('drops the running sign-in it offers once another device ends it', async () => {
     let end = (_: AgentLogin) => {}
     const signIn = { login_id: 'lgn-run00000005', name: 'elsewhere', ends_at: new Date(Date.now() + 5 * 60_000).toISOString() }
@@ -410,7 +425,7 @@ describe('sign-in dialog: returning', () => {
     const refusal = 'this sign-in is the account and organisation your login "default" is signed in to, so your login "work" was not signed in again; sign in to the account it holds'
     show({
       agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000008' })),
-      agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal) }),
+      agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal, -32002) }),
     })
     act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id }))
     const dialog = await screen.findByRole('dialog')
