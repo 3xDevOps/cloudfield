@@ -35,7 +35,7 @@ var (
 	wDeleteDevice     = write{name: "DeleteDevice", full: true}
 	wRecordReach      = write{name: "RecordReach", full: true}
 	wDeletionApplied  = write{name: "DeletionApplied", full: true}
-	wAddEgress        = write{name: "AddEgress"}
+	wAddEgress        = write{name: "AddEgress", full: true}
 	wUseConnector     = write{name: "UseConnector"}
 	wStopRecording    = write{name: "StopRecording"}
 	wRefreshEnrolled  = write{name: "RefreshEnrolled"}

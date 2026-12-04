@@ -994,7 +994,8 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
   unblocks, account and server removal, claims and owner changes, a change of a
   server's access policy, retired sign-ins, the servers an account reached and
   the account deletions owed to them, a sign-in, which can take a GitHub login
-  from another account, and a device sign-in code's denial and its use. A
+  from another account, a device sign-in code's denial and its use, and the month's egress count,
+  so a spent budget stays spent. A
   killed edge loses no committed write. A power loss or kernel crash can roll
   back every other write since the last sync to disk, at one of those or at a
   checkpoint of the write-ahead log, never one of them, and the database stays
