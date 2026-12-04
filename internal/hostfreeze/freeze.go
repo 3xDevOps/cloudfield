@@ -45,17 +45,21 @@ type GroupState struct {
 }
 
 // Freezer is the host's hold on its VMs: the group freeze, the fence, the
-// freeze timer and the holds per VM.
+// watchdog of the host's unit and the holds per VM.
 type Freezer struct {
 	dataDir string
 	group   string
-	// command runs systemctl and nft; tests replace it.
+	// command runs nft; notify tells systemd the agent's state. Tests
+	// replace both.
 	command func(ctx context.Context, stdin string, name string, args ...string) error
+	notify  func(state string) error
 	// fenceTable and taps name the fence and the devices it cuts; root
 	// tests give their own so they never cut a real VM.
 	fenceTable, taps string
 	// confirm is confirmLimit; tests shorten it.
 	confirm time.Duration
+	// feedEvery is feedInterval; tests shorten it.
+	feedEvery time.Duration
 
 	mu sync.Mutex
 	// link counts the links; linked says the current one is up.
@@ -92,7 +96,7 @@ func newFreezer(dataDir, serverUnit, proc, group string) (*Freezer, error) {
 	if _, err := hostlink.ReadLink(dataDir); err != nil {
 		return nil, err
 	}
-	return &Freezer{dataDir: dataDir, group: group, command: runCommand, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit}, nil
+	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval}, nil
 }
 
 // serverProcess finds a running `aether-server serve`: a server started
@@ -263,7 +267,7 @@ func eventsFrozen(dir string) bool {
 
 func (f *Freezer) thawsPath() string { return filepath.Join(f.hostDir(), "thaws") }
 
-// thaws counts the primary's thaws. It is a file so the timer's
+// thaws counts the primary's thaws. It is a file so the freeze service's
 // freeze-group, another process, sees a thaw; a count, not a time, so a
 // clock step cannot fake one.
 func (f *Freezer) thaws() uint64 {
