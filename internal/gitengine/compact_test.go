@@ -2,7 +2,9 @@ package gitengine
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -158,16 +160,16 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// wrappedGitEngine is an engine whose git runs script for pack-objects,
+// wrappedGitEngine is an engine whose git runs script for the subcommand sub,
 // with "$real" set to the real git, and the real git otherwise.
-func wrappedGitEngine(t *testing.T, script string) (*Engine, string) {
+func wrappedGitEngine(t *testing.T, sub, script string) (*Engine, string) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	wrapper := "#!/bin/sh\nreal='" + realGit + "'\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = pack-objects ]; then\n" + script + "\n\tfi\ndone\nexec \"$real\" \"$@\"\n"
+	wrapper := "#!/bin/sh\nreal='" + realGit + "'\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = " + sub + " ]; then\n" + script + "\n\tfi\ndone\nexec \"$real\" \"$@\"\n"
 	gitPath := filepath.Join(bin, "git")
 	if err = os.WriteFile(gitPath, []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
@@ -186,7 +188,7 @@ func wrappedGitEngine(t *testing.T, script string) (*Engine, string) {
 // scratch; the run still counts for the day.
 func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 	// pack-objects writes its whole pack and then outlives the budget.
-	e, _ := wrappedGitEngine(t, "\t\t\"$real\" \"$@\" || exit\n\t\texec sleep 60")
+	e, _ := wrappedGitEngine(t, "pack-objects", "\t\t\"$real\" \"$@\" || exit\n\t\texec sleep 60")
 	const budget = 1500 * time.Millisecond
 	e.compactBudget = budget
 	var workspaces []domain.WorkspaceID
@@ -283,7 +285,7 @@ func TestStartupCompactionRunsOncePerDay(t *testing.T) {
 // With time for one pack, the repository with the most loose objects
 // gets it.
 func TestStartupCompactionPacksTheLoosestRepositoryFirst(t *testing.T) {
-	e, bin := wrappedGitEngine(t, "\t\techo \"$2\" >> \"$(dirname \"$0\")/packed\"")
+	e, bin := wrappedGitEngine(t, "pack-objects", "\t\techo \"$2\" >> \"$(dirname \"$0\")/packed\"")
 	order := filepath.Join(bin, "packed")
 	counts := map[domain.WorkspaceID]int{"few": compactLoose, "many": 2 * compactLoose}
 	for ws, n := range counts {
@@ -344,5 +346,167 @@ func TestStartupCompactionCapsABatchBySize(t *testing.T) {
 	}
 	if !exists(filepath.Join(repo, "objects", huge[:2], huge[2:])) {
 		t.Error("an object larger than a batch was packed")
+	}
+}
+
+// A loose file whose content hashes to another id is packed under that
+// other id, so its own id is not in the pack and its file stays.
+func TestStartupCompactionKeepsALooseFileItsPackDoesNotHold(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	real, err := e.gitInput(t.Context(), repo, e.gitEnv(), []byte("restored under the wrong name\n"), "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := real[:39] + string("0123456789abcdef"[(strings.IndexByte("0123456789abcdef", real[39])+1)%16])
+	from, to := filepath.Join(repo, "objects", real[:2], real[2:]), filepath.Join(repo, "objects", wrong[:2], wrong[2:])
+	if err = os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if !exists(to) {
+		t.Fatalf("the loose file of %s, whose content is %s, was deleted though the pack holds only %s", wrong, real, real)
+	}
+	if n := looseObjects(t, e, repo); n != 1 {
+		t.Fatalf("%d loose objects after the compaction, want only the misnamed one", n)
+	}
+}
+
+// A start stopped between moving a pack in and moving its index in leaves
+// a pack git ignores. The next start removes it, also within the day of
+// the stamp, and leaves a pack whose index did follow.
+func TestStartupCompactionRemovesAPackLeftWithoutItsIndex(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := filepath.Join(e.cfg.ReposDir, compactStamp)
+	if err = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packs := filepath.Join(repo, "objects", "pack")
+	if err = os.MkdirAll(packs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(packs, "pack-"+strings.Repeat("a", 40))
+	kept := filepath.Join(packs, "pack-"+strings.Repeat("b", 40))
+	for _, file := range []string{left + ".pack", left + ".rev", kept + ".pack", kept + ".idx"} {
+		if err = os.WriteFile(file, []byte("pack\n"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, target := range map[string]string{"left": left, "kept": kept} {
+		scratch := filepath.Join(e.cfg.ReposDir, compactScratch+name)
+		if err = os.MkdirAll(scratch, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(scratch, compactInstalling), []byte(target+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	for _, file := range []string{left + ".pack", left + ".rev"} {
+		if exists(file) {
+			t.Errorf("%s, moved in without its index, is still there", filepath.Base(file))
+		}
+	}
+	for _, file := range []string{kept + ".pack", kept + ".idx"} {
+		if !exists(file) {
+			t.Errorf("%s, whose index was in place, was removed", filepath.Base(file))
+		}
+	}
+	if scratches, globErr := filepath.Glob(filepath.Join(e.cfg.ReposDir, compactScratch+"*")); globErr != nil || len(scratches) != 0 {
+		t.Errorf("scratch after the start: %v (%v)", scratches, globErr)
+	}
+}
+
+// Deleting loose copies stops at the deadline between chunks; the packed
+// objects' loose copies left behind are harmless.
+func TestUnlinkPackedStopsAtItsDeadline(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 2*compactUnlinkChunk)
+	ids, err := looseObjectIDs(t.Context(), repo, compactBatch, compactBatchBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := map[string]bool{}
+	for _, id := range ids {
+		packed[id] = true
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	before := looseObjects(t, e, repo)
+	if err = unlinkPacked(ctx, repo, ids, packed); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unlinkPacked after its deadline = %v, want context.Canceled", err)
+	}
+	if n := looseObjects(t, e, repo); n != before {
+		t.Fatalf("unlinkPacked after its deadline deleted %d loose files", before-n)
+	}
+}
+
+// index-pack runs in its own process group, so the budget stops it and
+// everything it started.
+func TestStartupCompactionStopsIndexPackAtItsBudget(t *testing.T) {
+	e, _ := wrappedGitEngine(t, "index-pack", "\t\tsleep 60")
+	const budget = 1500 * time.Millisecond
+	e.compactBudget = budget
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	began := time.Now()
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if took := time.Since(began); took > budget+time.Second {
+		t.Fatalf("the start's compaction took %v with index-pack hung, want at most its %v budget and a second", took, budget)
+	}
+}
+
+// The stamp is written before anything is packed, so a start stopped
+// during the run does not run it again the same day.
+func TestStartupCompactionStampsBeforeItPacks(t *testing.T) {
+	e, bin := wrappedGitEngine(t, "pack-objects", "\t\t[ -e \"$(dirname \"$2\")/"+compactStamp+"\" ] && : > \"$(dirname \"$0\")/stamped\"")
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if !exists(filepath.Join(bin, "stamped")) {
+		t.Fatal("pack-objects ran before the stamp was written")
+	}
+}
+
+// With a relative data directory the scratch paths given to git, which
+// runs in the repository, are absolute.
+func TestStartupCompactionWithARelativeDataDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	e, err := New(Config{ReposDir: filepath.Join("data", "repos"), CheckoutsDir: filepath.Join("data", "checkouts")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	repo, err := e.InitWorkspaceRepo(t.Context(), "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", compactLoose)
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if n := looseObjects(t, e, repo); n != 0 {
+		t.Fatalf("%d loose objects after a compaction with a relative data directory, want 0", n)
 	}
 }

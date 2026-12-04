@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -27,15 +28,20 @@ const (
 	compactLoose      = 6700
 	compactBatch      = 10000
 	compactBatchBytes = 32 << 20
+	// compactUnlinkChunk is how many loose files a compaction deletes
+	// between looks at its deadline.
+	compactUnlinkChunk = 500
 	// compactBudget bounds what compaction adds to a server start, and
 	// compactInterval how often a start compacts at all.
 	compactBudget   = 10 * time.Second
 	compactInterval = 24 * time.Hour
 	// compactStamp, in ReposDir, holds the time of the last compaction;
 	// compactScratch prefixes the directories there that a compaction
-	// builds its packs in.
-	compactStamp   = ".compacted"
-	compactScratch = ".compact-"
+	// builds its packs in, and compactInstalling names the file in one
+	// that records the pack it is moving into a repository.
+	compactStamp      = ".compacted"
+	compactScratch    = ".compact-"
+	compactInstalling = "installing"
 )
 
 // CompactWorkspaceRepos packs loose objects that writes left in the
@@ -43,139 +49,283 @@ const (
 // would start. The server calls it at start, before anything that clones
 // or writes a workspace repository runs, so it takes no lock.
 //
-// It runs at most once per compactInterval, by the stamp it writes after a
-// run; a missing, unreadable or future stamp means it runs. Each repository
-// with compactLoose or more loose objects gets one pack, most loose objects
-// first, as their clones gain the most. The run stops at
-// compactBudget, leaving no partial pack. What does not fit, and every
-// repository's remaining loose objects, wait for a later day's start. It
-// deletes no object.
+// It first finishes what a stopped earlier start left: a pack moved into a
+// repository without its index is removed, and so is the scratch. It then
+// runs at most once per compactInterval, by the stamp it writes before it
+// packs anything; a missing, unreadable or future stamp means it runs.
+// Repositories with compactLoose or more loose objects, counted without
+// reading the files, each get one pack, most loose objects first, as their
+// clones gain the most. The run stops at compactBudget, leaving no partial
+// pack. What does not fit, and every repository's remaining loose objects,
+// wait for a later day's start. It deletes no object.
 func (e *Engine) CompactWorkspaceRepos(ctx context.Context, workspaces []domain.WorkspaceID) {
-	if scratches, err := filepath.Glob(filepath.Join(e.cfg.ReposDir, compactScratch+"*")); err == nil {
+	reposDir, err := filepath.Abs(e.cfg.ReposDir)
+	if err != nil {
+		slog.Warn("gitengine: compaction skipped", "error", err)
+		return
+	}
+	if scratches, globErr := filepath.Glob(filepath.Join(reposDir, compactScratch+"*")); globErr == nil {
 		for _, scratch := range scratches {
-			if removeErr := os.RemoveAll(scratch); removeErr != nil {
-				slog.Warn("gitengine: remove an earlier compaction's scratch directory", "path", scratch, "error", removeErr)
+			if finishErr := finishCompactScratch(scratch); finishErr != nil {
+				slog.Warn("gitengine: remove what an earlier compaction left", "path", scratch, "error", finishErr)
 			}
 		}
 	}
-	stamp := filepath.Join(e.cfg.ReposDir, compactStamp)
-	if data, err := os.ReadFile(stamp); err == nil {
+	stamp := filepath.Join(reposDir, compactStamp)
+	if data, readErr := os.ReadFile(stamp); readErr == nil {
 		last, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(string(data)))
 		if since := time.Since(last); parseErr == nil && since >= 0 && since < compactInterval {
 			return
 		}
 	}
+	// Recorded before anything is packed, so a start stopped during the run
+	// does not run it again the same day.
+	if err = writeFileAtomic(stamp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n")); err != nil {
+		slog.Warn("gitengine: compaction skipped: record its time", "error", err)
+		return
+	}
 	budget, cancel := context.WithTimeout(ctx, e.compactBudget)
 	defer cancel()
-	type batch struct {
+	type candidate struct {
 		ws    domain.WorkspaceID
 		repo  string
-		ids   []string
 		loose int
 	}
-	var batches []batch
+	var candidates []candidate
 	for _, ws := range workspaces {
-		repo, err := e.existingRepoPath(ws)
-		if err != nil {
-			slog.Warn("gitengine: compaction of a workspace repository skipped", "workspace", string(ws), "error", err)
-			continue
+		if budget.Err() != nil {
+			break
 		}
-		ids, loose, err := looseObjectIDs(budget, repo, compactBatch, e.compactBatchBytes)
-		if err != nil {
-			slog.Warn("gitengine: compaction of a workspace repository skipped", "workspace", string(ws), "error", err)
+		repo, repoErr := e.existingRepoPath(ws)
+		if repoErr == nil {
+			repo, repoErr = filepath.Abs(repo)
+		}
+		var loose int
+		if repoErr == nil {
+			loose, repoErr = countLooseObjects(budget, repo)
+		}
+		if repoErr != nil {
+			if budget.Err() == nil {
+				slog.Warn("gitengine: compaction of a workspace repository skipped", "workspace", string(ws), "error", repoErr)
+			}
 			continue
 		}
 		if loose >= compactLoose {
-			batches = append(batches, batch{ws: ws, repo: repo, ids: ids, loose: loose})
+			candidates = append(candidates, candidate{ws: ws, repo: repo, loose: loose})
 		}
 	}
-	slices.SortStableFunc(batches, func(a, b batch) int { return b.loose - a.loose })
-	for i, b := range batches {
+	slices.SortStableFunc(candidates, func(a, b candidate) int { return b.loose - a.loose })
+	for i, c := range candidates {
 		if budget.Err() != nil {
 			slog.Warn("gitengine: the start's compaction time is spent; a later day's start compacts the rest",
-				"budget", e.compactBudget, "skipped", len(batches)-i)
-			break
+				"budget", e.compactBudget, "skipped", len(candidates)-i)
+			return
 		}
-		if err := e.packLoose(budget, b.repo, b.ids); err != nil {
+		ids, listErr := looseObjectIDs(budget, c.repo, compactBatch, e.compactBatchBytes)
+		if listErr == nil && len(ids) > 0 {
+			listErr = e.packLoose(budget, reposDir, c.repo, ids)
+		}
+		if listErr != nil {
 			slog.Warn("gitengine: compaction of a workspace repository stopped; a later day's start retries it",
-				"workspace", string(b.ws), "error", err)
+				"workspace", string(c.ws), "error", listErr)
 		}
 	}
-	if err := os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		slog.Warn("gitengine: record the compaction; the next start compacts again", "error", err)
+	if budget.Err() != nil {
+		slog.Warn("gitengine: the start's compaction time is spent; a later day's start compacts the rest", "budget", e.compactBudget)
 	}
 }
 
 // packLoose packs ids into one pack without deltas, which is fast, and
-// deletes their loose copies, but no directory. The pack and its index
-// are built in a scratch directory and moved in only when complete, so a
-// run that stops leaves nothing in the repository.
-func (e *Engine) packLoose(ctx context.Context, repo string, ids []string) error {
-	scratch, err := os.MkdirTemp(e.cfg.ReposDir, compactScratch)
+// deletes the loose files of the objects its index lists, but no
+// directory. The pack and its index are built in a scratch directory and
+// moved in only when complete, so a run that stops leaves nothing in the
+// repository that the next start does not remove.
+func (e *Engine) packLoose(ctx context.Context, reposDir, repo string, ids []string) error {
+	scratch, err := os.MkdirTemp(reposDir, compactScratch)
 	if err != nil {
 		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	pack := filepath.Join(scratch, "pack.pack")
+	pack, idx := filepath.Join(scratch, "pack.pack"), filepath.Join(scratch, "pack.idx")
 	out, err := os.Create(pack)
 	if err != nil {
 		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "pack-objects", "--quiet", "--window=0", "--stdout")
-	cmd.Env = e.gitEnv()
-	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
-	cmd.Stdout = out
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	runErr := runInProcessGroup(cmd)
+	runErr := e.runGroupGit(ctx, repo, strings.NewReader(strings.Join(ids, "\n")+"\n"), out, "pack-objects", "--quiet", "--window=0", "--stdout")
 	if closeErr := out.Close(); runErr == nil {
 		runErr = closeErr
 	}
 	if runErr != nil {
-		return fmt.Errorf("gitengine: compact workspace repository: git pack-objects: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("gitengine: compact workspace repository: %w", runErr)
 	}
-	name, err := e.git(ctx, repo, "index-pack", "-o", filepath.Join(scratch, "pack.idx"), pack)
+	var name bytes.Buffer
+	if err = e.runGroupGit(ctx, repo, nil, &name, "index-pack", "-o", idx, pack); err != nil {
+		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+	}
+	packName := strings.TrimSpace(name.String())
+	if !validObjectID(packName) {
+		return fmt.Errorf("gitengine: compact workspace repository: index-pack named the pack %q", packName)
+	}
+	indexFile, err := os.Open(idx)
 	if err != nil {
 		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
 	}
-	if !validObjectID(name) {
-		return fmt.Errorf("gitengine: compact workspace repository: index-pack named the pack %q", name)
+	var listing bytes.Buffer
+	err = e.runGroupGit(ctx, repo, indexFile, &listing, "show-index")
+	_ = indexFile.Close()
+	if err != nil {
+		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+	}
+	packed := make(map[string]bool, len(ids))
+	for line := range strings.SplitSeq(listing.String(), "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 {
+			packed[fields[1]] = true
+		}
+	}
+	target := filepath.Join(repo, "objects", "pack", "pack-"+packName)
+	if err = writeFileAtomic(filepath.Join(scratch, compactInstalling), []byte(target+"\n")); err != nil {
+		return fmt.Errorf("gitengine: compact workspace repository: %w", err)
 	}
 	// git finds a pack by its index, so the index goes in last.
 	for _, ext := range []string{".pack", ".rev", ".idx"} {
-		renameErr := os.Rename(filepath.Join(scratch, "pack"+ext), filepath.Join(repo, "objects", "pack", "pack-"+name+ext))
+		renameErr := os.Rename(filepath.Join(scratch, "pack"+ext), target+ext)
 		if renameErr != nil && (ext != ".rev" || !errors.Is(renameErr, fs.ErrNotExist)) {
-			return fmt.Errorf("gitengine: compact workspace repository: %w", renameErr)
+			return errors.Join(fmt.Errorf("gitengine: compact workspace repository: %w", renameErr), removeUnindexedPack(target))
 		}
 	}
-	for _, id := range ids {
-		if removeErr := os.Remove(filepath.Join(repo, "objects", id[:2], id[2:])); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-			return fmt.Errorf("gitengine: compact workspace repository: %w", removeErr)
+	return unlinkPacked(ctx, repo, ids, packed)
+}
+
+// unlinkPacked deletes the loose files of ids that packed holds, looking at
+// ctx between chunks: a loose copy of a packed object is harmless. An id
+// packed lacks keeps its file; its content hashes to another id.
+func unlinkPacked(ctx context.Context, repo string, ids []string, packed map[string]bool) error {
+	for start := 0; start < len(ids); start += compactUnlinkChunk {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for _, id := range ids[start:min(start+compactUnlinkChunk, len(ids))] {
+			if !packed[id] {
+				slog.Warn("gitengine: a loose object is not in the pack made from it; its file is kept", "repo", repo, "object", id)
+				continue
+			}
+			if err := os.Remove(filepath.Join(repo, "objects", id[:2], id[2:])); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("gitengine: compact workspace repository: %w", err)
+			}
 		}
 	}
 	return nil
 }
 
-// looseObjectIDs counts repo's loose objects whose files take at most
-// maxBytes, and lists the first of them, up to limit objects and maxBytes
-// of their files. A larger one would not fit one compaction, so it stays
-// loose rather than make every start fail on it.
-func looseObjectIDs(ctx context.Context, repo string, limit int, maxBytes int64) (ids []string, loose int, err error) {
+// finishCompactScratch removes a scratch directory a stopped compaction
+// left, and first the pack it was moving into a repository if that pack's
+// index never followed: git ignores such a pack, and its objects are still
+// loose, as loose files go only after the index is in.
+func finishCompactScratch(scratch string) error {
+	var errs []error
+	if data, err := os.ReadFile(filepath.Join(scratch, compactInstalling)); err == nil {
+		errs = append(errs, removeUnindexedPack(strings.TrimSpace(string(data))))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	return errors.Join(append(errs, os.RemoveAll(scratch))...)
+}
+
+// removeUnindexedPack removes the pack and reverse index at target, a path
+// without its extension, unless its index is in place.
+func removeUnindexedPack(target string) error {
+	if _, err := os.Stat(target + ".idx"); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var errs []error
+	for _, ext := range []string{".pack", ".rev"} {
+		if err := os.Remove(target + ext); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// runGroupGit runs git in repo in its own process group, which ctx's end
+// stops as a whole (runInProcessGroup).
+func (e *Engine) runGroupGit(ctx context.Context, repo string, stdin io.Reader, stdout io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, append([]string{"-C", repo, "-c", "safe.directory=*"}, args...)...)
+	cmd.Env = e.gitEnv()
+	cmd.Stdin, cmd.Stdout = stdin, stdout
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := runInProcessGroup(cmd); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// writeFileAtomic replaces path with data through a temporary file beside it.
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// countLooseObjects counts repo's loose objects by name, reading no file.
+func countLooseObjects(ctx context.Context, repo string) (int, error) {
 	objects := filepath.Join(repo, "objects")
 	dirs, err := os.ReadDir(objects)
 	if err != nil {
-		return nil, 0, fmt.Errorf("gitengine: list loose objects: %w", err)
+		return 0, fmt.Errorf("gitengine: count loose objects: %w", err)
 	}
-	var size int64
-	full := false
+	loose := 0
 	for _, dir := range dirs {
 		if name := dir.Name(); dir.IsDir() && len(name) == 2 {
 			if err = ctx.Err(); err != nil {
-				return nil, 0, err
+				return 0, err
 			}
 			files, readErr := os.ReadDir(filepath.Join(objects, name))
 			if readErr != nil {
-				return nil, 0, fmt.Errorf("gitengine: list loose objects: %w", readErr)
+				return 0, fmt.Errorf("gitengine: count loose objects: %w", readErr)
+			}
+			for _, file := range files {
+				if validObjectID(name + file.Name()) {
+					loose++
+				}
+			}
+		}
+	}
+	return loose, nil
+}
+
+// looseObjectIDs lists the first of repo's loose objects, up to limit of
+// them and maxBytes of their files. An object whose file alone is larger
+// would not fit one compaction, so it stays loose rather than make every
+// start fail on it.
+func looseObjectIDs(ctx context.Context, repo string, limit int, maxBytes int64) ([]string, error) {
+	objects := filepath.Join(repo, "objects")
+	dirs, err := os.ReadDir(objects)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: list loose objects: %w", err)
+	}
+	var ids []string
+	var size int64
+	for _, dir := range dirs {
+		if name := dir.Name(); dir.IsDir() && len(name) == 2 {
+			if err = ctx.Err(); err != nil {
+				return nil, err
+			}
+			files, readErr := os.ReadDir(filepath.Join(objects, name))
+			if readErr != nil {
+				return nil, fmt.Errorf("gitengine: list loose objects: %w", readErr)
 			}
 			for _, file := range files {
 				id := name + file.Name()
@@ -184,23 +334,19 @@ func looseObjectIDs(ctx context.Context, repo string, limit int, maxBytes int64)
 				}
 				info, infoErr := file.Info()
 				if infoErr != nil {
-					return nil, 0, fmt.Errorf("gitengine: list loose objects: %w", infoErr)
+					return nil, fmt.Errorf("gitengine: list loose objects: %w", infoErr)
 				}
 				if info.Size() > maxBytes {
 					continue
 				}
-				loose++
-				if full {
-					continue
-				}
 				if size+info.Size() > maxBytes {
-					full = true
-					continue
+					return ids, nil
 				}
-				ids, size = append(ids, id), size+info.Size()
-				full = len(ids) == limit
+				if ids, size = append(ids, id), size+info.Size(); len(ids) == limit {
+					return ids, nil
+				}
 			}
 		}
 	}
-	return ids, loose, nil
+	return ids, nil
 }

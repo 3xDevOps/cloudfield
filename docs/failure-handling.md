@@ -2328,17 +2328,19 @@ capture can leave loose objects in the workspace repository, and the server
 turns off the `git gc` that git would start after a fetch or push. Instead the
 server compacts the workspace repositories when it starts, before it starts
 its services, the scheduler, SSH or the dashboard, so nothing writes into a
-repository while it is compacted, and at most once a day: it writes the time
-of the last compaction to `repos/.compacted` in the data directory, and a
-start within 24 hours of it skips compaction (a missing or unreadable file
-means it runs). It spends at most 10 seconds in all, so it never adds more
-than about 15 seconds to a start (10 seconds, then `SIGKILL` 5 seconds after
-`SIGTERM` if git has not stopped). Each repository with 6,700 or more loose
-objects gets one pack, the repository with the most loose objects first, of up
-to 10,000 of them or 32 MiB of their files, reachable or not, made with
+repository while it is compacted, and at most once a day: before it packs
+anything it writes the time to `repos/.compacted` in the data directory, and a
+start within 24 hours of it skips compaction (a missing, unreadable or future
+time means it runs). It spends at most 10 seconds in all, so it never adds
+more than about 15 seconds to a start (10 seconds, then `SIGKILL` 5 seconds
+after `SIGTERM` if git has not stopped). Each repository with 6,700 or more
+loose objects gets one pack, the repository with the most loose objects first,
+of up to 10,000 of them or 32 MiB of their files, reachable or not, made with
 `git pack-objects --window=0` in a scratch directory under `repos/` and moved
-in once complete; the server then deletes those objects' loose files. A loose
-object whose file is larger than 32 MiB stays loose. It deletes no object,
+in once complete; the server then deletes the loose files of the objects the
+new pack's index lists. A loose object whose file is larger than 32 MiB stays
+loose. A pack that a stopped start moved in without its index is removed at
+the next start, whatever the time in `repos/.compacted`. It deletes no object,
 packs no refs and expires no reflogs. Only the evidence prune
 ([privacy.md](privacy.md)) deletes objects, and its `git gc` folds the packs
 together. The remaining loose objects, and repositories the 10 seconds did not
