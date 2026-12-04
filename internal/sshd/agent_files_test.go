@@ -246,10 +246,10 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(home, ".claude/agents")); err != nil {
 		t.Fatal(err)
 	}
-	crafted := craftedFile(t, portable.NewAgentFile("claude", "agents/x.md", []byte("planted")),
+	crafted := craftedFile(t, portable.NewAgentFile("claude", `agents/x" (y.md`, []byte("planted")),
 		portable.NewAgentFile("claude", "commands/big.md", []byte(strings.Repeat("a", portable.MaxAgentFileBytes+1))))
 	res = confirmed(t, bobC, protocol.MemberImportParams{Content: crafted, AgentFiles: true, Overwrite: true})
-	if got := outcomes(res); !strings.HasPrefix(got[0], "file 1 leave ") || got[1] != "file 2 leave over the 256 KiB limit" {
+	if got := outcomes(res); got[0] != `file 1 leave ".claude/agents/x\" (y.md" is refused: only regular files and folders are served, and symlinks or hard links are never followed` || got[1] != "file 2 leave over the 256 KiB limit" {
 		t.Fatalf("import through a symlink and over the limit = %q", got)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 || read(".claude/commands/big.md") != "" {

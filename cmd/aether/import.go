@@ -148,8 +148,8 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 // would be or were added. Every text, cited file and workspace name is a
 // quoted field, so no text can pass for another field: a note line reads
 // `convention: "Use bun" files "web/package.json"`, a scoped preference
-// `"Use tabs" in "api"`; a valid kind and "(scope member)" come from
-// closed sets and print bare. A reason is server text that Go-quotes each
+// `"Use tabs" in "api"`, an agent file `"~/.claude/CLAUDE.md" (22 bytes)`;
+// a valid kind and "(scope member)" come from closed sets and print bare. A reason is server text that Go-quotes each
 // file value it names, so it gets escapeInvisible alone, which doubles no
 // backslash. An item whose workspace id is in byID, the person's
 // --workspace targets, was mapped by id and also shows the id, since two
@@ -170,7 +170,7 @@ func renderImport(res protocol.MemberImportResult, preview bool, byID map[string
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
 		case it.Path != "":
-			text = fmt.Sprintf("~/%s (%d bytes)", visible(it.Path), it.Size)
+			text = fmt.Sprintf("%s (%d bytes)", quoted("~/"+it.Path), it.Size)
 			if it.Memory {
 				text += ", agent memory"
 			}

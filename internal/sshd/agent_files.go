@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -45,6 +46,19 @@ func homeFailure(err error) error {
 		return &protocol.Error{Code: configError(refusal.Err).Code, Message: refusal.Reason}
 	}
 	return &protocol.Error{Code: protocol.CodeUnavailable, Message: configFailureDetail(err)}
+}
+
+// fileReason is homeFailure's message for the agent file at p, with the
+// path the home names bare at its start, p or one of its folders, in Go's
+// quoted form, as an import reason gives every value from the file.
+func fileReason(p string, err error) string {
+	msg := rpcError(homeFailure(err)).Message
+	for q := p; q != "."; q = path.Dir(q) {
+		if rest, ok := strings.CutPrefix(msg, q+" "); ok {
+			return strconv.Quote(q) + " " + rest
+		}
+	}
+	return msg
 }
 
 // exportAgentFiles adds the caller's files on the slots asked for to f,
@@ -184,7 +198,7 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 			case errors.Is(err, memberhome.ErrConfigNotFound):
 				it.Outcome = protocol.ImportAdd
 			case err != nil:
-				it.Outcome, it.Reason = protocol.ImportLeave, rpcError(homeFailure(err)).Message
+				it.Outcome, it.Reason = protocol.ImportLeave, fileReason(it.Path, err)
 			case bytes.Equal(have, content):
 				it.Outcome, it.Reason = protocol.ImportSkip, "already there"
 			case portable.Binary(have):
@@ -210,6 +224,6 @@ func (s *Server) planFiles(member domain.MemberID, list []portable.AgentFile, p 
 // showed.
 func (s *Server) writeFile(member domain.MemberID, it *protocol.MemberImportItem, content []byte) {
 	if _, err := s.cfg.Homes.HomeWrite(member, it.Path, content, it.Replaces); err != nil {
-		it.Outcome, it.Reason = protocol.ImportLeave, rpcError(homeFailure(err)).Message
+		it.Outcome, it.Reason = protocol.ImportLeave, fileReason(it.Path, err)
 	}
 }

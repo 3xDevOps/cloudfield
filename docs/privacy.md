@@ -666,12 +666,13 @@ nothing is written, and the command asks you to run it again. Past that
 check each item is written on its own, so a duplicate or lost access that
 arrives during the write leaves that item skipped or left out after others
 were added; the result lists each item as added, skipped or left out.
-Each item is one line. Each text, cited file and workspace name, from the
-file or the one it would go to, is shown in double quotes, so no text can
-pass for another part of the line: a preference reads `"Use tabs" in
-"api"`, a note `would add to "backend"` then `convention: "Use bun" files
-"web/package.json" "web/bun.lock"`, with `(scope member)` after the kind
-when it is `member`. A kind `cloudfield memory add` takes and `(scope
+Each item is one line. Each text, cited file, agent file path and
+workspace name, from the file or the one it would go to, is shown in
+double quotes, so no text can pass for another part of the line: a
+preference reads `"Use tabs" in "api"`, a note `would add to "backend"`
+then `convention: "Use bun" files "web/package.json" "web/bun.lock"`, with
+`(scope member)` after the kind when it is `member`, and an agent file
+`would write` then `"~/.claude/CLAUDE.md" (22 bytes)`. A kind `cloudfield memory add` takes and `(scope
 member)` come from fixed sets and are shown bare; any other kind is
 quoted. When `--workspace OLD=<id>` picked the workspace by id, the id
 follows its name, `would add to "dup" (<id>)` or `"Use tabs" in "dup"
