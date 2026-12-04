@@ -302,7 +302,8 @@ mounted. It is package `internal/guest/home`, API
   program running on the host (`ETXTBSY`), which may be the same file but
   cannot be opened again. A handle carries
   the `node` of the file it was opened on and the index of the `share` it
-  was opened through. A call naming a handle whose id the service holds
+  was opened through; the helper sends the `node` and not yet the
+  `share`. A call naming a handle whose id the service holds
   for another file, or for one host file through another share, as after
   another `Open` gave that id a new file, is stale too: `Read`, `Write`,
   `Fsync`, `Getattr` (with or without a path), `Setattr` and `Release`
@@ -401,8 +402,11 @@ mounted. It is package `internal/guest/home`, API
   has no room to keep changes nothing, renews nothing and answers with
   `lock_seq` 0: `ENOLCK` for `Lock` and `LockRelease`, `EBUSY` for
   `Release`, which then closes nothing. Its repeat is decided by the rule
-  above, never refused for calls that ran unkept around it, so once
-  done-below makes room it runs as a first attempt. Since such a call
+  above and is not refused for calls of its boot that ran unkept after the
+  boot claimed the locks, so once done-below makes room it runs as a first
+  attempt. One numbered among the calls that ran unkept before the claim
+  fails with `EIO`, like any repeat numbered there, since a `Release`
+  there may have run. Since such a call
   never runs unkept, it no longer widens the span of calls that did: an
   ordinary call that never reached the service, numbered between one that
   ran unkept and a refused one, runs on its repeat, where it would have
