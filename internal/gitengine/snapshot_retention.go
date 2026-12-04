@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,7 +36,7 @@ func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return err
 	}
-	base, err := e.gitCheckout(ctx, run, checkout, "rev-parse", meta.Base+"^{tree}")
+	base, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", meta.Base+"^{tree}")
 	if err != nil {
 		return err
 	}
@@ -138,8 +139,9 @@ func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh 
 }
 
 // detachSnapshotStore moves the store off the checkout's objects before the
-// checkout goes. The caller stops the watcher and holds repoMaintenanceMu
-// before snapshotLock, matching evidence capture's lock order.
+// checkout goes, or removes it with the checkout (removeUnreadableStore). The
+// caller stops the watcher and holds repoMaintenanceMu before snapshotLock,
+// matching evidence capture's lock order.
 func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, checkout string) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -159,16 +161,15 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return err
 	}
-	if _, _, checkErr := e.checkoutGitFiles(checkout); errors.Is(checkErr, ErrInvalidPath) {
-		// The checkout's .git is not read: the store keeps the objects it
-		// holds and borrows the rest from the workspace repository.
-		repo, repoErr := e.repoPath(meta.Workspace)
-		if repoErr != nil {
-			return repoErr
+	borrowed, err := e.borrowedRepo(store)
+	if err != nil {
+		return err
+	}
+	if borrowed == "" {
+		removed, removeErr := e.removeUnreadableStore(ctx, run, checkout, store)
+		if removed || removeErr != nil {
+			return removeErr
 		}
-		return e.switchAlternates(ctx, store, repo, run)
-	} else if checkErr != nil {
-		return checkErr
 	}
 	if initErr := e.initSnapshotStore(ctx, run, checkout, store); initErr != nil {
 		return initErr
@@ -180,7 +181,36 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	if err != nil {
 		return err
 	}
-	return e.shareHistory(ctx, run, store, repo)
+	if err = e.shareHistory(ctx, run, store, repo); err != nil {
+		return err
+	}
+	return e.removeIndexCopies(run, store)
+}
+
+// removeUnreadableStore removes a store that still reads the checkout's
+// objects when the checkout's .git fails the check, or when the store has
+// recorded no snapshot (no refs/aether/base), and reports whether it did.
+func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, checkout, store string) (bool, error) {
+	_, _, err := e.checkoutGitFiles(checkout)
+	if errors.Is(err, ErrInvalidPath) {
+		slog.Debug("gitengine: remove snapshot store with checkout", "run", string(run), "error", err)
+	} else if err != nil {
+		return false, err
+	} else {
+		base, _, baseErr := e.gitBareBounded(ctx, store, 256, "for-each-ref", "--format=%(objectname)", "refs/aether/base")
+		if baseErr != nil || strings.TrimSpace(base) != "" {
+			return false, baseErr
+		}
+		// A store from before refs/aether/base keeps its published tip in
+		// lastTreeFile, which initSnapshotStore imports.
+		if _, statErr := os.Stat(filepath.Join(store, lastTreeFile)); !errors.Is(statErr, fs.ErrNotExist) {
+			return false, statErr
+		}
+	}
+	if err = os.RemoveAll(store); err != nil {
+		return false, fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, err)
+	}
+	return true, nil
 }
 
 // historyPinRoot holds, in a workspace repository, one ref per snapshot store

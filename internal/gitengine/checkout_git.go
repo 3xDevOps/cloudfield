@@ -2,6 +2,8 @@ package gitengine
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -12,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
@@ -31,6 +35,9 @@ func (e *Engine) openCheckoutGit(checkout string) (_ *os.Root, objects string, e
 	}
 	defer func() { _ = root.Close() }()
 	gitRoot, err := rootfs.OpenRoot(root, ".git")
+	if errors.Is(err, rootfs.ErrWrongType) {
+		return nil, "", fmt.Errorf("%w: open %s/.git: %v", ErrInvalidPath, checkout, err)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("gitengine: open %s/.git: %w", checkout, err)
 	}
@@ -47,6 +54,9 @@ func (e *Engine) openCheckoutGit(checkout string) (_ *os.Root, objects string, e
 		return nil, "", fmt.Errorf("gitengine: inspect %s/.git/info: %w", checkout, lerr)
 	}
 	objectsRoot, err := rootfs.OpenRoot(gitRoot, "objects")
+	if errors.Is(err, rootfs.ErrWrongType) {
+		return nil, "", fmt.Errorf("%w: open %s/.git/objects: %v", ErrInvalidPath, checkout, err)
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("gitengine: open %s/.git/objects: %w", checkout, err)
 	}
@@ -103,45 +113,249 @@ func (e *Engine) checkoutGitFiles(checkout string) (index, objects string, err e
 	return filepath.Join(gitRoot.Name(), "index"), objects, nil
 }
 
-// seedCheckoutIndex checks a run checkout's .git as openCheckoutGit does and
-// copies .git/index to dst through rootfs, so the bytes checked are the bytes
-// git reads. A split index's .git/sharedindex.<id> is copied beside dst, as
-// git looks for it next to the index it reads. A checkout without an index
-// writes nothing. It returns the object-store path.
-func (e *Engine) seedCheckoutIndex(checkout, dst string) (objects string, err error) {
+// checkoutIndex is a checkout's .git/index and, for a split index, the name
+// and bytes of the .git/sharedindex.<id> it names. data is nil when the
+// checkout has no index.
+type checkoutIndex struct {
+	data       []byte
+	sharedName string
+	shared     []byte
+}
+
+// readCheckoutIndex checks a run checkout's .git as openCheckoutGit does and
+// reads .git/index, and a split index's shared index, through rootfs, so the
+// bytes checked are the bytes git reads. It returns the object-store path.
+func (e *Engine) readCheckoutIndex(checkout string) (index checkoutIndex, objects string, err error) {
 	gitRoot, objects, err := e.openCheckoutGit(checkout)
+	if err != nil {
+		return checkoutIndex{}, "", err
+	}
+	defer func() { _ = gitRoot.Close() }()
+	index.data, err = readIndexFile(gitRoot, checkout, "index")
+	if errors.Is(err, fs.ErrNotExist) {
+		return checkoutIndex{}, objects, nil
+	}
+	if err != nil {
+		return checkoutIndex{}, "", err
+	}
+	hashSize, err := e.indexHashSize(checkout)
+	if err != nil {
+		return checkoutIndex{}, "", err
+	}
+	if index.sharedName = sharedIndexName(index.data, hashSize); index.sharedName != "" {
+		if index.shared, err = readIndexFile(gitRoot, checkout, index.sharedName); err != nil {
+			return checkoutIndex{}, "", err
+		}
+	}
+	return index, objects, nil
+}
+
+// indexHashSize is the object-id length in the checkout's index.
+func (e *Engine) indexHashSize(checkout string) (int, error) {
+	format, err := e.checkoutObjectFormat(checkout)
+	if format == "sha256" {
+		return 32, err
+	}
+	return 20, err
+}
+
+// writeIndexCopy writes index to dst, and a split index's shared index
+// beside it, where git looks for it. A checkout without an index writes
+// nothing.
+func writeIndexCopy(index checkoutIndex, dst string) error {
+	if index.data == nil {
+		return nil
+	}
+	if err := os.WriteFile(dst, index.data, 0o600); err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
+	}
+	if index.sharedName == "" {
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(dst), index.sharedName), index.shared, 0o600); err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's shared index: %w", err)
+	}
+	return nil
+}
+
+// checkoutIndexPrefix names the snapshot store's copy directories of the
+// checkout's index, each followed by the SHA-256 of the checkout index it
+// was seeded from and holding index and any shared index beside it. A copy
+// is reused until the checkout's index changes, so the stat refresh git
+// writes into it carries over from one read to the next.
+const checkoutIndexPrefix = "checkout-index-"
+
+func (e *Engine) indexCopyLock(run domain.RunID) *sync.RWMutex {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.indexCopyLocks == nil {
+		e.indexCopyLocks = make(map[domain.RunID]*sync.RWMutex)
+	}
+	lock := e.indexCopyLocks[run]
+	if lock == nil {
+		lock = &sync.RWMutex{}
+		e.indexCopyLocks[run] = lock
+	}
+	return lock
+}
+
+// checkoutIndexCopy returns a server-owned copy of the checkout's index for
+// git to read and write its stat refresh into, the checkout's object-store
+// path, and release, which ends the use of the copy. It is the store's copy
+// while the store reads the checkout's objects, and a temporary one before
+// the store exists or once it borrows a workspace repository.
+func (e *Engine) checkoutIndexCopy(run domain.RunID, checkout string) (index, objects string, release func(), err error) {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return "", "", nil, err
+	}
+	read, objects, err := e.readCheckoutIndex(checkout)
+	if err != nil {
+		return "", "", nil, err
+	}
+	e.alternatesMu.Lock()
+	defer e.alternatesMu.Unlock()
+	borrowed, err := e.borrowedRepo(store)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if _, statErr := os.Stat(filepath.Join(store, "HEAD")); statErr != nil || borrowed != "" {
+		dir, tempErr := os.MkdirTemp("", "cloudfield-checkout-index-")
+		if tempErr != nil {
+			return "", "", nil, fmt.Errorf("gitengine: copy the index of %s: %w", run, tempErr)
+		}
+		release = func() { _ = os.RemoveAll(dir) }
+		if err = writeIndexCopy(read, filepath.Join(dir, "index")); err != nil {
+			release()
+			return "", "", nil, err
+		}
+		return filepath.Join(dir, "index"), objects, release, nil
+	}
+	sum := "none"
+	if read.data != nil {
+		hash := sha256.Sum256(read.data)
+		sum = hex.EncodeToString(hash[:])
+	}
+	dir := filepath.Join(store, checkoutIndexPrefix+sum)
+	if _, err = os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		if err = seedIndexCopy(read, dir); err != nil {
+			return "", "", nil, err
+		}
+	} else if err != nil {
+		return "", "", nil, fmt.Errorf("gitengine: inspect the index copy of %s: %w", run, err)
+	}
+	lock := e.indexCopyLock(run)
+	if lock.TryLock() {
+		err = removeOlderIndexCopies(store, dir)
+		lock.Unlock()
+		if err != nil {
+			return "", "", nil, err
+		}
+	}
+	lock.RLock()
+	return filepath.Join(dir, "index"), objects, lock.RUnlock, nil
+}
+
+// seedIndexCopy writes read into a new directory and renames it to dir, so
+// a git never finds dir part written.
+func seedIndexCopy(read checkoutIndex, dir string) error {
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+".tmp-")
+	if err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if err = writeIndexCopy(read, filepath.Join(tmp, "index")); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, dir); err != nil {
+		return fmt.Errorf("gitengine: copy a checkout's index: %w", err)
+	}
+	return nil
+}
+
+// removeOlderIndexCopies removes every index copy directory of store but
+// keep, and, in keep, a git lock file older than snapshotTimeout: a git
+// killed while writing its refresh left it, and it would refuse every
+// later refresh. The caller holds the run's index copy write lock.
+func removeOlderIndexCopies(store, keep string) error {
+	copies, err := filepath.Glob(filepath.Join(store, checkoutIndexPrefix+"*"))
+	if err != nil {
+		return err
+	}
+	for _, dir := range copies {
+		if dir != keep {
+			if err = os.RemoveAll(dir); err != nil {
+				return fmt.Errorf("gitengine: remove an older index copy: %w", err)
+			}
+		}
+	}
+	locks, err := filepath.Glob(filepath.Join(keep, "*.lock"))
+	if err != nil {
+		return err
+	}
+	for _, name := range locks {
+		if info, statErr := os.Stat(name); statErr == nil && time.Since(info.ModTime()) > snapshotTimeout {
+			if err = os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("gitengine: remove a stale index lock: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// removeIndexCopies removes all of store's index copy directories once no
+// git reads them.
+func (e *Engine) removeIndexCopies(run domain.RunID, store string) error {
+	lock := e.indexCopyLock(run)
+	lock.Lock()
+	defer lock.Unlock()
+	return removeOlderIndexCopies(store, "")
+}
+
+// seedCheckoutIndex copies the checkout's index, by way of its copy that
+// git keeps refreshed, to dst, as a whole index with no shared index: it is
+// staged in a temporary directory beside dst, unsplit there, and renamed to
+// dst, so nothing else is left beside dst. A checkout without an index
+// writes nothing. It returns the object-store path.
+func (e *Engine) seedCheckoutIndex(ctx context.Context, run domain.RunID, checkout, dst string) (objects string, err error) {
+	src, objects, release, err := e.checkoutIndexCopy(run, checkout)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = gitRoot.Close() }()
-	data, err := readIndexFile(gitRoot, checkout, "index")
+	defer release()
+	data, err := os.ReadFile(src)
 	if errors.Is(err, fs.ErrNotExist) {
 		return objects, nil
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
 	}
-	if err = os.WriteFile(dst, data, 0o600); err != nil {
-		return "", fmt.Errorf("gitengine: copy %s/.git/index: %w", checkout, err)
-	}
-	format, err := e.checkoutObjectFormat(checkout)
+	hashSize, err := e.indexHashSize(checkout)
 	if err != nil {
 		return "", err
 	}
-	hashSize := 20
-	if format == "sha256" {
-		hashSize = 32
+	index := checkoutIndex{data: data, sharedName: sharedIndexName(data, hashSize)}
+	if index.sharedName != "" {
+		if index.shared, err = os.ReadFile(filepath.Join(filepath.Dir(src), index.sharedName)); err != nil {
+			return "", fmt.Errorf("gitengine: read the index copy of %s: %w", run, err)
+		}
 	}
-	name := sharedIndexName(data, hashSize)
-	if name == "" {
-		return objects, nil
-	}
-	shared, err := readIndexFile(gitRoot, checkout, name)
+	tmp, err := os.MkdirTemp(filepath.Dir(dst), "seed-index-")
 	if err != nil {
+		return "", fmt.Errorf("gitengine: seed the index of %s: %w", run, err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	staged := filepath.Join(tmp, "index")
+	if err = writeIndexCopy(index, staged); err != nil {
 		return "", err
 	}
-	if err = os.WriteFile(filepath.Join(filepath.Dir(dst), name), shared, 0o600); err != nil {
-		return "", fmt.Errorf("gitengine: copy %s/.git/%s: %w", checkout, name, err)
+	if index.sharedName != "" {
+		if _, _, err = e.gitWorktree(ctx, checkout, filepath.Dir(dst), staged, 0, "update-index", "--no-split-index"); err != nil {
+			return "", err
+		}
+	}
+	if err = os.Rename(staged, dst); err != nil {
+		return "", fmt.Errorf("gitengine: seed the index of %s: %w", run, err)
 	}
 	return objects, nil
 }
@@ -150,11 +364,11 @@ func (e *Engine) seedCheckoutIndex(checkout, dst string) (objects string, err er
 // refusing it before any read when it is larger than MaxSnapshotInputBytes.
 func readIndexFile(gitRoot *os.Root, checkout, name string) ([]byte, error) {
 	file, err := rootfs.Open(gitRoot, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	if errors.Is(err, rootfs.ErrWrongType) {
+		return nil, fmt.Errorf("%w: read %s/.git/%s: %v", ErrInvalidPath, checkout, name, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: read %s/.git/%s: %v", ErrInvalidPath, checkout, name, err)
+		return nil, fmt.Errorf("gitengine: read %s/.git/%s: %w", checkout, name, err)
 	}
 	defer func() { _ = file.Close() }()
 	tooLarge := fmt.Errorf("%w: %s/.git/%s is larger than %d bytes", ErrSnapshotStorageLimit, checkout, name, MaxSnapshotInputBytes)

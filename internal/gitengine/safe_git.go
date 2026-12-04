@@ -355,6 +355,7 @@ func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index
 		"-c", "core.quotePath=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "core.fsmonitor=false",
+		"-c", "core.splitIndex=false",
 		"-c", "diff.external=",
 	}
 	if len(args) > 0 && args[0] == "diff" {
@@ -419,17 +420,14 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	// git reads a server-owned copy of the index; a missing file is an empty
-	// index, as for a checkout that has none.
-	dir, err := os.MkdirTemp("", "aether-checkout-index-")
-	if err != nil {
-		return "", false, fmt.Errorf("gitengine: copy index for session %s: %w", run, err)
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	index := filepath.Join(dir, "index")
-	if _, err = e.seedCheckoutIndex(checkout, index); err != nil {
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return "", false, err
 	}
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
 	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
 }
 

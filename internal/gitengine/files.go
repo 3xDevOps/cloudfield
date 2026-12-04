@@ -879,7 +879,7 @@ func (e *Engine) FileDiff(ctx context.Context, run domain.RunID, path string) (P
 	if mkErr := os.MkdirAll(filepath.Join(objects, "info"), 0o700); mkErr != nil {
 		return Patch{}, fmt.Errorf("gitengine: scratch objects for session %s: %w", run, mkErr)
 	}
-	checkoutObjects, err := e.seedCheckoutIndex(checkout, index)
+	checkoutObjects, err := e.seedCheckoutIndex(ctx, run, checkout, index)
 	if err != nil {
 		return Patch{}, err
 	}

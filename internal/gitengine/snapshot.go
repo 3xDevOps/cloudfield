@@ -463,7 +463,7 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	if err = e.initSnapshotStore(ctx, run, checkout, store); err != nil {
 		return "", false, err
 	}
-	index, err := e.scratchIndex(store, checkout, run)
+	index, err := e.scratchIndex(ctx, store, checkout, run)
 	if err != nil {
 		return "", false, err
 	}
@@ -841,7 +841,7 @@ func borrowObjects(dir, borrowed string, run domain.RunID) (string, error) {
 
 // scratchIndex is scratchObjects plus a staging index, for the commands
 // that write one.
-func (e *Engine) scratchIndex(dir, checkout string, run domain.RunID) (string, error) {
+func (e *Engine) scratchIndex(ctx context.Context, dir, checkout string, run domain.RunID) (string, error) {
 	index, err := e.scratchObjects(dir, checkout, run)
 	if err != nil {
 		return "", err
@@ -854,7 +854,7 @@ func (e *Engine) scratchIndex(dir, checkout string, run domain.RunID) (string, e
 	// Seeding from the checkout's own index carries git's stat cache over,
 	// so staging costs a scan of the worktree rather than a rehash of every
 	// tracked file. A checkout without one still works.
-	if _, err := e.seedCheckoutIndex(checkout, index); err != nil {
+	if _, err := e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
 		return "", err
 	}
 	return index, nil

@@ -2250,9 +2250,11 @@ Removing a checkout first moves the session's diff history out of it into
 events from the event log. If any step fails, the checkout stays and the
 server logs `scheduler: checkout gc: capture before cleanup` with the session,
 the attempt, the next retry time and the error. Retries wait 15 minutes,
-doubling to at most 6 hours, and continue until cleanup succeeds; nothing is
-removed without its history. The wait restarts from 15 minutes when the
-server restarts.
+doubling to at most 6 hours, and continue until cleanup succeeds. The wait
+restarts from 15 minutes when the server restarts. A checkout whose `.git` the
+server will not read, such as one where `.git` is a file or `.git/objects` is a
+symlink, is removed together with its recorded history: that history is read
+through the checkout.
 
 That store holds only what the session's snapshots added. It reads the fork
 point from the repository of the session's workspace in `repos/` (for an

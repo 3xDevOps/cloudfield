@@ -248,39 +248,80 @@ func TestAnOversizedIndexIsRefusedWithoutBeingRead(t *testing.T) {
 	}
 }
 
-// TestRemovingACheckoutWithARefusedGitShape removes a checkout whose .git the
-// server refuses to read. The removal goes on, and the run's history still
-// renders what its snapshot store holds.
+// TestRemovingACheckoutWithARefusedGitShape removes checkouts whose .git the
+// server refuses to read, or whose snapshot store recorded nothing. The
+// removal goes on and takes the store with it. A checkout whose .git is only
+// too large to copy keeps its recorded history.
 func TestRemovingACheckoutWithARefusedGitShape(t *testing.T) {
-	shapes := map[string]func(t *testing.T, checkout string){
-		"a commondir file": func(t *testing.T, checkout string) {
+	cases := []struct {
+		name        string
+		listingOnly bool
+		keepsStore  bool
+		plant       func(t *testing.T, checkout string)
+	}{
+		{name: "a commondir file", plant: func(t *testing.T, checkout string) {
 			writeGitFile(t, filepath.Join(checkout, ".git", "commondir"), "../other\n")
-		},
-		"a linked .git/info": func(t *testing.T, checkout string) {
+		}},
+		{name: "a linked .git/info", plant: func(t *testing.T, checkout string) {
 			linkOut(t, filepath.Join(checkout, ".git", "info"))
-		},
-		"a linked .git/objects/pack": func(t *testing.T, checkout string) {
+		}},
+		{name: "a linked .git/objects/pack", plant: func(t *testing.T, checkout string) {
 			linkOut(t, filepath.Join(checkout, ".git", "objects", "pack"))
-		},
+		}},
+		{name: "a linked .git/objects", plant: func(t *testing.T, checkout string) {
+			linkOut(t, filepath.Join(checkout, ".git", "objects"))
+		}},
+		{name: ".git as a file", plant: func(t *testing.T, checkout string) {
+			if err := os.RemoveAll(filepath.Join(checkout, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			writeGitFile(t, filepath.Join(checkout, ".git"), "gitdir: ../elsewhere\n")
+		}},
+		{name: "an oversized index", keepsStore: true, plant: func(t *testing.T, checkout string) {
+			if err := os.Truncate(filepath.Join(checkout, ".git", "index"), 64<<30); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a listing-only store", listingOnly: true, plant: func(*testing.T, string) {}},
+		{name: "a listing-only store and a linked .git/info", listingOnly: true, plant: func(t *testing.T, checkout string) {
+			linkOut(t, filepath.Join(checkout, ".git", "info"))
+		}},
 	}
-	i := 0
-	for name, plant := range shapes {
-		i++
-		t.Run(name, func(t *testing.T) {
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			ws := domain.WorkspaceID("ws-remove" + string(rune('a'+i)))
 			run := domain.RunID("run-remove" + string(rune('a'+i)))
 			e, checkout := gitFilesCheckout(t, ws, run)
-			from, to := snapshotRange(t, e, run, checkout)
-			plant(t, checkout)
-			if err := e.RemoveRunCheckout(t.Context(), run); err != nil {
+			var from, to string
+			if c.listingOnly {
+				if _, err := e.FilesTree(t.Context(), ws, run, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				from, to = snapshotRange(t, e, run, checkout)
+			}
+			store, err := e.snapshotStorePath(run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Stat(filepath.Join(store, "HEAD")); err != nil {
+				t.Fatalf("no snapshot store before removal: %v", err)
+			}
+			c.plant(t, checkout)
+			if err = e.RemoveRunCheckout(t.Context(), run); err != nil {
 				t.Fatalf("remove checkout: %v", err)
 			}
-			if _, err := os.Lstat(checkout); !os.IsNotExist(err) {
+			if _, err = os.Lstat(checkout); !os.IsNotExist(err) {
 				t.Fatalf("checkout still present: %v", err)
 			}
-			patch, err := e.RunPatch(t.Context(), run, PatchRequest{From: from, To: to})
-			if err != nil || !strings.Contains(patch.Text, "+two") {
-				t.Fatalf("range after removal = %q, %v; want the second edit", patch.Text, err)
+			if _, err = os.Lstat(store); c.keepsStore == os.IsNotExist(err) {
+				t.Fatalf("snapshot store after removal: %v; want kept %v", err, c.keepsStore)
+			}
+			if c.keepsStore {
+				patch, patchErr := e.RunPatch(t.Context(), run, PatchRequest{From: from, To: to})
+				if patchErr != nil || !strings.Contains(patch.Text, "+two") {
+					t.Fatalf("range after removal = %q, %v; want the second edit", patch.Text, patchErr)
+				}
 			}
 		})
 	}
