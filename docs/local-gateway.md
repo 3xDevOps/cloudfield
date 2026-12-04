@@ -2131,8 +2131,10 @@ after checkout cleanup. Consecutive unchanged trees do not add duplicate refs.
 Range reads and evidence imports share the snapshot lock with explicit
 deletion. Published interval refs change atomically, and in-flight pins protect
 delivered endpoints across ref or event-publication failures.
-Watch snapshots and cumulative-diff staging bound visible input at 128 MiB
-(evidence keeps its 64 MiB input bound); these limits do not evict history.
+Watch snapshots and cumulative-diff staging bound at 128 MiB the content the
+workspace repository does not already hold (evidence keeps its 64 MiB bound,
+counted the same way); in a VM session both bound every file. These limits do
+not evict history.
 A cumulative response after checkout cleanup is the last recorded snapshot,
 not a live filesystem read, and carries `recorded:true`. It is measured
 against the tree of the effective base that snapshot's stats used, which the
