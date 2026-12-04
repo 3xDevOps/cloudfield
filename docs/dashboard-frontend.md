@@ -7473,7 +7473,9 @@ added login sends `replace` with the login's id; a running sign-in whose
 `sign_in.replaces` names a login is one too, so returning to it from Agents
 titles it "Sign in to <name> again" and the card "Sign-in again for
 <name>". It ends as "Signed in again: <name>", the login kept in its place,
-or as "Not signed in again: <name>" with the server's words.
+or as "Not signed in again: <name>" with the server's words. **Sign in
+again** of a login the list no longer has, as one removed on another
+device, says "Login <name> is no longer in your logins." with **Close**.
 
 A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab

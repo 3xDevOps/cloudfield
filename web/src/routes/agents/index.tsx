@@ -244,7 +244,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
                           onChanged={logins.reload}
                           onSignIn={canSignIn ? (login) => openSignIn(login.id === 'default'
                             ? { agent: loginAgent, mode: agent.login_problem ? 'again' : 'first' }
-                            : { agent: loginAgent, mode: 'again', login: login.id }) : undefined}
+                            : { agent: loginAgent, mode: 'again', login: login.id, name: login.name }) : undefined}
                         />
                       )}
                       {canAddLogin && (

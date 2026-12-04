@@ -264,6 +264,15 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             <Button disabled={busy} onClick={() => start(replacing.name, { replace: replacing.id })}>Start sign-in</Button>
           </div>
         </>
+      ) : replaces && logins ? (
+        <>
+          <StepBody>
+            <Callout tone="failed" role="alert">Login {(replaces === target.login && target.name) || replaces} is no longer in your logins.</Callout>
+          </StepBody>
+          <div className={dialogFooterClass}>
+            <Button variant="secondary" onClick={closeSignIn}>Close</Button>
+          </div>
+        </>
       ) : named ? (
         <NameStep
           taken={(logins ?? []).map((login) => login.name)}

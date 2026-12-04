@@ -270,6 +270,16 @@ describe('sign-in dialog: reading the logins', () => {
     expect(within(dialog).getByRole('switch', { name: 'Use for shares' })).toHaveProperty('disabled', true)
   })
 
+  it('says a login removed elsewhere is gone, instead of reading forever', async () => {
+    const user = userEvent.setup()
+    show({ agentLoginState: vi.fn(async () => state({ logins: [fallback] })) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id, name: 'work' }))
+    const dialog = await screen.findByRole('dialog')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Login work is no longer in your logins.')
+    await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).find((button) => button.textContent === 'Close')!)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('shows a failed read of the logins verbatim, with Retry and Cancel', async () => {
     const user = userEvent.setup()
     const client = show({ agentLoginState: vi.fn(async () => { throw new Error('agent.login.list: the server is restarting') }) })

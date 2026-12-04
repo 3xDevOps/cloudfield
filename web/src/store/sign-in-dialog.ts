@@ -6,7 +6,7 @@ import { useStore } from '@/store'
  * `again` signs a login in again. `login` is the added login `again` replaces, or the running sign-in `add` returns to.
  * Nothing a person types is kept here, and nothing here is persisted.
  */
-export type SignInTarget = { agent: string; mode: 'first' | 'add' | 'again'; login?: string }
+export type SignInTarget = { agent: string; mode: 'first' | 'add' | 'again'; login?: string; name?: string }
 
 export const useSignInDialog = create<{ target: SignInTarget | null }>(() => ({ target: null }))
 
