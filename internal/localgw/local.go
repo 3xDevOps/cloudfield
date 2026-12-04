@@ -582,7 +582,7 @@ func noLinkedRepo(cfg cli.Config) *protocol.Error {
 // noAetherRemote names the link command that adds the remote for ws to
 // cfg's repository.
 func noAetherRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no remote for this server; add one named aether with the Add remote button or `" +
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether or cloudfield remote for this server; add one named aether with the Add remote button or `" +
 		cli.LinkCommand(cli.SelfCommand(), cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 

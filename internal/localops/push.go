@@ -28,9 +28,9 @@ func (e pushRefusal) Error() string { return e.msg }
 func (e pushRefusal) Is(target error) bool { return target == ErrPushPrecondition }
 
 // ErrNoAetherRemote marks the precondition refusal of a repository with
-// no remote for the linked server, so a caller that knows the link can name the
-// command that adds it.
-var ErrNoAetherRemote = errors.New("the repository has no remote for this server")
+// no aether or cloudfield remote for the linked server, so a caller that
+// knows the link can name the command that adds it.
+var ErrNoAetherRemote = errors.New("the repository has no aether or cloudfield remote for this server")
 
 type noRemoteRefusal struct{ pushRefusal }
 
@@ -225,7 +225,7 @@ func pushPreflight(cfg cli.Config, repo, branch string) (Remote, error) {
 		return Remote{}, fmt.Errorf("localops: read git remotes: %w", err)
 	}
 	if remote.Name == "" {
-		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no remote for this server; add one named aether with the Add remote button or `%s link <server-address-or-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
+		return Remote{}, noRemoteRefusal{pushRefusal{fmt.Sprintf("%s has no aether or cloudfield remote for this server; add one named aether with the Add remote button or `%s link <server-address-or-id> --repo <path> --workspace <name-or-id>`", repo, cli.SelfCommand())}}
 	}
 	return remote, nil
 }
