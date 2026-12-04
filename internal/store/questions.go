@@ -138,8 +138,10 @@ func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
 }
 
 // CreateQuestion stores q as open for its run's current owner and reports
-// whether it is new. A retry under q's idempotency key, or a question
-// with the text of one the run holds open, returns that question instead.
+// whether it is new. A retry under q's idempotency key returns the question
+// filed under it, or ErrQuestionKeyConflict unless text, source, urgency and
+// in_person match; an open question of the run alike in all four is
+// returned instead too, so neither returns one with weaker admission.
 // With maxOpen above zero it fails ErrQuestionCap when the open questions
 // of the run's lead and the lead's live subsessions reach maxOpen; those
 // of runs that ended count against no one.
@@ -174,7 +176,7 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 		prior, txErr := scanQuestion(tx.QueryRowContext(ctx,
 			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND idempotency_key = ?`, q.RunID, q.IdempotencyKey))
 		if txErr == nil {
-			if prior.Text != q.Text || prior.Source != q.Source {
+			if prior.Text != q.Text || prior.Source != q.Source || prior.InPerson != q.InPerson || prior.Urgency != q.Urgency {
 				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
 			}
 			*q = *prior
@@ -184,8 +186,8 @@ func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool
 			return txErr
 		}
 		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
-			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? LIMIT 1`,
-			q.RunID, q.Source, q.Text, boolToInt(q.InPerson)))
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND source = ? AND text = ? AND in_person = ? AND urgency = ? LIMIT 1`,
+			q.RunID, q.Source, q.Text, boolToInt(q.InPerson), q.Urgency))
 		if txErr == nil {
 			*q = *prior
 			return nil

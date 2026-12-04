@@ -1417,8 +1417,10 @@ with a report and do not ask on their own. Those sessions report
 A session holds at most 3 open questions; a live subsession's count against
 its lead, and those of sessions that ended count against nobody. A fourth is
 refused with `CodeConflict`. A question with the text of one the session holds
-open, from the same kind of ask and with the same `in_person`, returns that
-question's id.
+open, from the same kind of ask and with the same `urgency` and `in_person`,
+returns that question's id. A retry under an earlier ask's `idempotency_key`
+returns that question only when its text, kind of ask, `urgency` and
+`in_person` match, and is refused with `CodeConflict` otherwise.
 
 Every outcome of `coord.report` may carry up to 3 `questions` for the owner,
 each `{"text", "options", "pick", "reason", "default", "deadline_minutes",

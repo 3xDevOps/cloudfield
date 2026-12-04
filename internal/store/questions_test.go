@@ -246,18 +246,27 @@ func TestReopenQuestionResolvesAgainstWhatHappenedMeanwhile(t *testing.T) {
 	}
 }
 
-// The same text asked in person is a new question, not the open one a
-// connector may answer.
-func TestInPersonAskIsNotTheOpenQuestion(t *testing.T) {
+// The same text asked in person or with another urgency is a new question,
+// not the open one a connector may answer; a retry under the open one's key
+// that asks it so is a key conflict.
+func TestStricterAskIsNotTheOpenQuestion(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	ws := mustCreateWorkspace(t, db)
 	m := mustCreateMember(t, db)
 	run := mustCreateRun(t, db, ws.ID, m.ID, domain.RunRunning)
 	open := mustAsk(t, db, run.ID, "Tag v1.2?")
-	q := &Question{RunID: run.ID, Source: QuestionFromReport, IdempotencyKey: "in-person", Text: "Tag v1.2?", InPerson: true}
-	if created, err := db.CreateQuestion(ctx, q, 3); err != nil || !created || q.ID == open.ID || !q.InPerson {
-		t.Fatalf("in-person ask = %+v, %v, %v; want a new in-person question", q, created, err)
+	for _, stricter := range []Question{{InPerson: true}, {Urgency: "blocking"}} {
+		retry := stricter
+		retry.RunID, retry.Source, retry.IdempotencyKey, retry.Text = run.ID, QuestionFromReport, open.IdempotencyKey, open.Text
+		if _, err := db.CreateQuestion(ctx, &retry, 3); !errors.Is(err, ErrQuestionKeyConflict) {
+			t.Fatalf("retry of %s as %+v = %v, want a key conflict", open.ID, stricter, err)
+		}
+		q := stricter
+		q.RunID, q.Source, q.IdempotencyKey, q.Text = run.ID, QuestionFromReport, fmt.Sprintf("stricter-%t-%s", q.InPerson, q.Urgency), open.Text
+		if created, err := db.CreateQuestion(ctx, &q, 3); err != nil || !created || q.ID == open.ID {
+			t.Fatalf("ask %+v = %+v, %v, %v; want a new question", stricter, q, created, err)
+		}
 	}
 }
 
