@@ -669,6 +669,9 @@ type fakeHelper struct {
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
+	// sockets makes Connect reach the control sockets of running
+	// supervisors, as a helper that has the call does.
+	sockets bool
 	// finals are dev-exec's own exit records, which outlive the helper's.
 	finals map[string]int
 	// freezes records Freeze and Thaw calls in order.
@@ -773,6 +776,52 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 	data, _ := json.Marshal(state)
 	return string(data)
 }
+
+// Connect reaches a running supervisor's control socket once sockets is
+// set; without it the helper predates the call.
+func (g *fakeHelper) Connect(_ context.Context, _, path string) (process, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.sockets {
+		return nil, errors.ErrUnsupported
+	}
+	for id, p := range g.procs {
+		if argv := p.spec.Argv; len(argv) > 4 && argv[1] == devexec.Command && devexec.ControlSocket(argv[3]) == path && !p.exited() {
+			return &fakeControlSocket{g: g, key: argv[3], execID: id}, nil
+		}
+	}
+	return nil, guest.ErrNoSocket
+}
+
+// fakeControlSocket is a connection to a supervisor's control socket: it
+// answers the request written to it as the supervisor does.
+type fakeControlSocket struct {
+	missingProc
+	g           *fakeHelper
+	key, execID string
+}
+
+func (s *fakeControlSocket) Attach(bool) runtime.Attachment {
+	reply, held := io.Pipe()
+	asked, request := io.Pipe()
+	go func() {
+		var r devexec.Request
+		if json.NewDecoder(asked).Decode(&r) != nil {
+			return
+		}
+		s.g.mu.Lock()
+		answer := s.g.control(s.key, s.execID, r.ClaimToken, r.Action)
+		s.g.mu.Unlock()
+		_, _ = io.WriteString(held, answer+"\n")
+		_ = held.Close()
+	}()
+	return &fakeAttachment{stdout: reply, stderr: strings.NewReader(""), stdin: request, closed: func() {
+		_ = held.CloseWithError(io.ErrClosedPipe)
+		_ = asked.CloseWithError(io.ErrClosedPipe)
+	}}
+}
+
+func (s *fakeControlSocket) CloseStdin(context.Context) error { return nil }
 
 func (g *fakeHelper) Process(id string) process {
 	g.mu.Lock()
@@ -1022,10 +1071,17 @@ func (missingProc) Wait(context.Context) (int, error) { return 0, guest.ErrNotFo
 
 type fakeAttachment struct {
 	stdout, stderr io.Reader
-	closed         func()
+	// stdin takes the input; nil drops it.
+	stdin  io.WriteCloser
+	closed func()
 }
 
-func (a *fakeAttachment) Stdin() io.WriteCloser                    { return nopWriteCloser{} }
+func (a *fakeAttachment) Stdin() io.WriteCloser {
+	if a.stdin != nil {
+		return a.stdin
+	}
+	return nopWriteCloser{}
+}
 func (a *fakeAttachment) Stdout() io.Reader                        { return a.stdout }
 func (a *fakeAttachment) Stderr() io.Reader                        { return a.stderr }
 func (a *fakeAttachment) Resize(context.Context, uint, uint) error { return nil }

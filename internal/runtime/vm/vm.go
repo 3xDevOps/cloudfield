@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -391,6 +392,13 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 		return r.vms.recoverExec(ctx, key, identity)
 	}
 	return r.Docker.RecoverExec(ctx, identity)
+}
+
+func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
+	if key, ok := vmKey(id); ok {
+		return r.vms.dialSocket(ctx, key, path)
+	}
+	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
 }
 
 func (r *Runtime) SettingUp(id runtime.ID) bool {
