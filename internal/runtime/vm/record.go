@@ -186,11 +186,15 @@ func (e *engine) store(rec *record) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode VM %q: %w", rec.Key, err)
 	}
-	return writeFileAtomic(e.path(rec.Key, recordFile), data)
+	return writeFileAtomic(e.root, e.path(rec.Key, recordFile), data)
 }
 
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+// writeFileAtomic writes data to path through a temporary file made in
+// tmpDir, which must be on path's filesystem. A file the server trusts in a
+// VM's directory, which the VM's unit writes, gets e.root: no unit sees
+// the temporary file there.
+func writeFileAtomic(tmpDir, path string, data []byte) error {
+	tmp, err := os.CreateTemp(tmpDir, "."+filepath.Base(path)+".*")
 	if err != nil {
 		return fmt.Errorf("vm runtime: write %s: %w", path, err)
 	}

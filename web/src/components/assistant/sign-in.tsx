@@ -181,8 +181,6 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         replayed.current = false
         setSaid('')
         setRefused(undefined)
-        // A size measured before the attach was accepted was dropped.
-        if (live.current) attached.resize(live.current.cols, live.current.rows)
         if (line.current && !typed.current) {
           typed.current = true
           attached.send(line.current)

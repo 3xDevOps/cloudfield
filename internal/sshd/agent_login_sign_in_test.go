@@ -25,6 +25,10 @@ type signInSeam struct {
 	running   *protocol.AgentLoginSignIn
 	reached   []string
 	cancelErr error
+	// settle, when set, adds the running sign-in's login during
+	// RunningLoginSignIn: before or after it reads the running sign-in.
+	settle           func()
+	settleBeforeRead bool
 }
 
 func (f *signInSeam) BeginLoginSignIn(_ context.Context, _ domain.MemberID, _, name string, added func(domain.AgentLogin)) (domain.LoginID, error) {
@@ -50,7 +54,14 @@ func (f *signInSeam) CancelLoginSignIn(context.Context, domain.MemberID, string,
 }
 
 func (f *signInSeam) RunningLoginSignIn(domain.MemberID, string) *protocol.AgentLoginSignIn {
-	return f.running
+	if f.settle != nil && f.settleBeforeRead {
+		f.settle()
+	}
+	running := f.running
+	if f.settle != nil && !f.settleBeforeRead {
+		f.settle()
+	}
+	return running
 }
 
 var signInParams = map[string]json.RawMessage{
@@ -145,6 +156,76 @@ func TestAgentLoginListShowsTheRunningSignInAndASignedOutLogin(t *testing.T) {
 	seam.cancelErr = errors.New("test: its login directory could not be removed")
 	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginCancel, protocol.AgentLoginParams{Agent: "claude", LoginID: "lgn-signin0000"}); perr == nil || !strings.Contains(perr.Message, "its login directory could not be removed") {
 		t.Fatalf("cancel = %v; want what could not be removed", perr)
+	}
+}
+
+// A list read while the sign-in adds its login shows the sign-in or the
+// login, once, whichever side of the addition its reads fall.
+func TestAgentLoginListDuringASettlingSignInShowsItOnce(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		e := newLoginEnv(t)
+		seam := &signInSeam{settleBeforeRead: before}
+		e.srv.cfg.LoginSignIns = seam
+		if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "next"}); perr != nil {
+			t.Fatal(perr)
+		}
+		seam.settle = func() {
+			seam.settle = nil
+			e.seed(t, e.member.ID, "lgn-signin0000", "next", "ada@next.example.test")
+			if before {
+				seam.running = nil
+			}
+		}
+		out, raw := e.list(t, e.member.ID)
+		if got := ids(out.Logins); got != "default,next" || out.SignIn != nil {
+			t.Fatalf("settling before the sign-in is read %v: list = %s; want the added login and no sign-in", before, raw)
+		}
+	}
+}
+
+// An added login whose files cannot be read lists the error a launch on it
+// fails with, and nothing of what the files hold.
+func TestAgentLoginListShowsALoginItCannotRead(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-torn000000", "torn", "ada@torn.example.test")
+	dir, err := e.logins.Path(e.member.ID, "claude", "lgn-torn000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(`{"claudeAiOauth":{"refreshToken":"test-refresh-torn"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, raw := e.list(t, e.member.ID)
+	if !strings.Contains(out.Logins[1].Problem, "credentials.json is not valid JSON") || strings.Contains(raw, "test-refresh") {
+		t.Fatalf("list = %s; want torn's problem naming its unreadable file and no credential", raw)
+	}
+
+	e.seed(t, e.member.ID, "lgn-bent000000", "bent", "ada@bent.example.test")
+	bent, err := e.logins.Path(e.member.ID, "claude", "lgn-bent000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(bent, "identity.json"), []byte(`{"kind":"subscription","email":"ada@bent`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.seed(t, e.member.ID, "lgn-gone000000", "gone", "ada@gone.example.test")
+	gone, err := e.logins.Path(e.member.ID, "claude", "lgn-gone000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	out, raw = e.list(t, e.member.ID)
+	problems := map[string]string{}
+	for _, l := range out.Logins {
+		problems[l.ID] = l.Problem
+	}
+	if !strings.Contains(problems["lgn-bent000000"], "identity.json is not valid JSON") || strings.Contains(raw, "ada@bent") {
+		t.Fatalf("list = %s; want bent's problem naming identity.json and none of its content", raw)
+	}
+	if !strings.Contains(problems["lgn-gone000000"], "lgn-gone000000") || strings.Contains(raw, "test-refresh") {
+		t.Fatalf("list = %s; want gone's problem naming its missing directory and no credential", raw)
 	}
 }
 

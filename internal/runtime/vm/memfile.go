@@ -273,7 +273,7 @@ func privateMemory(dir string) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: saved VM configuration in %s: %w", dir, err)
 	}
-	return writeFileAtomic(path, data)
+	return writeFileAtomic(dir, path, data)
 }
 
 // swapSnapshot puts the saved state in next at dir. What dir held, the

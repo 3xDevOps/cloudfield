@@ -295,10 +295,12 @@ func (s *Scheduler) signInGoes(ctx context.Context, sign *loginSignIn) error {
 
 // cleanUpSignIn removes a sign-in's container, retrying a failed removal,
 // and only once it is gone releases the member's container user and the
-// sign-in's transcript. While the container may live, its directory stays:
-// the next start finds the container by it.
+// sign-in's transcript. While the container may live or the transcript
+// stays, nothing is added and its directory stays: the next start finds
+// both by it.
 func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error {
 	var err error
+retry:
 	for wait := time.Second; ; wait *= 2 {
 		if err = s.removeByCreationKey(ctx, loginSignInCreationKey(sign.id)); err == nil || wait > 4*time.Second {
 			break
@@ -306,25 +308,25 @@ func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error 
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
+			err = errors.Join(err, ctx.Err())
+			break retry
 		}
 	}
 	if err != nil {
 		err = fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
+	} else {
+		s.releaseTerminalReservation(sign.holder)
+		if err = s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
+			err = fmt.Errorf("its terminal transcript could not be removed, so nothing was added; the server removes it at its next start: %w", err)
+		}
+	}
+	if err != nil {
 		s.mu.Lock()
 		sign.created = false
 		sign.left = errors.Join(sign.left, err)
 		s.mu.Unlock()
-		return err
 	}
-	s.releaseTerminalReservation(sign.holder)
-	if err := s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
-		slog.Warn("scheduler: remove a sign-in's transcript", "login", sign.id, "error", err)
-		s.mu.Lock()
-		sign.left = errors.Join(sign.left, fmt.Errorf("its terminal transcript could not be removed: %w", err))
-		s.mu.Unlock()
-	}
-	return nil
+	return err
 }
 
 // finishLoginSignIn runs once the sign-in command ended: it removes the
@@ -361,14 +363,10 @@ func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, e
 	if ended {
 		return
 	}
-	// A directory whose volume stays is left for the next start's reconcile,
-	// which finds the volume through it.
+	// A directory whose container, transcript or volume stays is left for
+	// the next start's reconcile, which finds them through it.
 	if err != nil && created {
-		removeErr := s.RemoveLoginVolume(context.Background(), sign.member, sign.agent, sign.id)
-		if removeErr == nil {
-			removeErr = s.cfg.Logins.Remove(sign.member, sign.agent, sign.id)
-		}
-		if removeErr != nil {
+		if removeErr := s.removeSignInLeftovers(context.Background(), sign.member, sign.agent, sign.id); removeErr != nil {
 			slog.Warn("scheduler: remove a login that was not added", "login", sign.id, "error", removeErr)
 			s.mu.Lock()
 			sign.left = errors.Join(sign.left, fmt.Errorf("its login directory could not be removed; the server removes it at its next start: %w", removeErr))
@@ -641,8 +639,8 @@ func (r endingReader) Read(p []byte) (int, error) {
 // ReconcileLogins makes the login directories match the rows: a directory
 // a merge gave another member moves to them, and one with no row, a
 // sign-in that ended or that the server stopped during, goes with its
-// container and transcript. A directory stays while its container may
-// live, so a later reconcile finds the container again.
+// container, transcript and volume. A directory stays while any of them
+// may, so a later reconcile finds them again.
 func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID) error {
 	if s.cfg.Logins == nil {
 		return nil
@@ -663,18 +661,9 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 		owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			if removeErr := s.removeByCreationKey(ctx, loginSignInCreationKey(l.ID)); removeErr != nil {
+			if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
 				errs = append(errs, fmt.Errorf("login %s: %w", l.ID, removeErr))
-				continue
 			}
-			if s.cfg.PTY != nil {
-				errs = append(errs, s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(l.Member, l.ID)))
-			}
-			if volumeErr := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); volumeErr != nil {
-				errs = append(errs, volumeErr)
-				continue
-			}
-			errs = append(errs, s.cfg.Logins.Remove(l.Member, l.Agent, l.ID))
 		case err != nil:
 			errs = append(errs, fmt.Errorf("login %s: %w", l.ID, err))
 		case owner != l.Member:
@@ -688,6 +677,25 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// removeSignInLeftovers removes what a sign-in of login id that added no
+// login left: its container, its transcript, its volume, and last its
+// directory, which stays on any failure so the next reconcile finds the
+// rest by it.
+func (s *Scheduler) removeSignInLeftovers(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error {
+	if err := s.removeByCreationKey(ctx, loginSignInCreationKey(id)); err != nil {
+		return err
+	}
+	if s.cfg.PTY != nil {
+		if err := s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(member, id)); err != nil {
+			return err
+		}
+	}
+	if err := s.RemoveLoginVolume(ctx, member, agent, id); err != nil {
+		return err
+	}
+	return s.cfg.Logins.Remove(member, agent, id)
 }
 
 // RemoveLoginVolume removes the volume the subpath mounts of member's login

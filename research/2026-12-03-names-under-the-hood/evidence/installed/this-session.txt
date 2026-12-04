@@ -1,0 +1,66 @@
+== env names containing AETHER or CLOUDFIELD
+AETHER_ACCOUNT_MEMBER_ID
+AETHER_CACHE_DIR
+AETHER_ENHANCED
+AETHER_HARNESS
+AETHER_RUN_ID
+AETHER_WORKSPACE_ID
+CLOUDFIELD_BACKGROUND
+CLOUDFIELD_ENHANCED
+CLOUDFIELD_HARNESS
+CLOUDFIELD_IDLE_WAKE
+CLOUDFIELD_MANAGED_HOOKS
+CLOUDFIELD_ROLE_CARD
+CLOUDFIELD_RUN_ID
+CLOUDFIELD_SUBSESSION
+== ls -d
+/aether-cache
+/opt/aether
+/run/aether
+/run/aether-acp
+/run/aether-acp-command
+/run/aether-guest
+/run/aether-omp
+/run/aether-signing
+/usr/local/bin/aether-internal
+/usr/local/bin/cloudfield-internal
+== uname -r
+6.18.63-aether
+== mount targets containing aether or cloudfield
+/run/aether-guest/data
+/run/aether-guest/home
+/run/aether-guest/cache
+/aether-cache
+/opt/aether/aether-server
+/usr/local/bin/aether-internal
+/usr/local/bin/cloudfield-internal
+/run/aether
+/run/aether-guest/programs/0
+/run/aether-guest/programs/1
+/run/aether-guest/checkouts/run-<id>
+/run/aether-guest/data/git/run-<id>
+/run/aether/coord3.sock
+/var/lib/docker/volumes/aether-home-<hash>/_data
+== ps comm names containing aether or cloudfield
+      4 aether-internal
+      5 aether-server
+== git remote -v (host replaced)
+origin	https://<host>/3xDevOps/aether.git (fetch)
+origin	https://<host>/3xDevOps/aether.git (push)
+== git config --local key names
+core.repositoryformatversion
+core.filemode
+core.bare
+core.logallrefupdates
+remote.origin.url
+remote.origin.fetch
+branch.main.remote
+branch.main.merge
+aether.base
+aether.branch
+aether.workspace
+== ls -la /usr/local/bin (names)
+-rwxr-xr-x aether-internal 06:23 1
+-rwxr-xr-x cloudfield-internal 06:23 1
+== git config key of GIT_CONFIG_KEY_0
+safe.directory

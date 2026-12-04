@@ -1,0 +1,42 @@
+log: storm-tmpfs-kill-3000-record.edge.log
+servers enrolled (lines): 3336
+enrollments refused (lines): 10411
+
+per minute: enrolled refused
+05:02 3000 0
+05:03 229 188
+05:04 60 2432
+05:05 26 4572
+05:06 21 3219
+
+refusal reasons (server ids and addresses removed):
+   9573 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+    833 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+      5 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+
+goroutine dump: 10040 goroutines; frames by count:
+   9243 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   9243 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   9243 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+   8907 github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Enroll
+   8907 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).ServerConnected
+   8907 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+   8906 database/sql.(*DB).retry
+   8870 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+   8870 modernc.org/sqlite/lib._btreeBeginTrans
+   8686 database/sql.withLock
+   8665 modernc.org/sqlite/lib._sqlite3VdbeExec
+   8665 modernc.org/sqlite/lib._sqlite3Step
+   8665 modernc.org/sqlite/lib.Xsqlite3_step
+   8594 github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).EnrollServer
+   8594 database/sql.(*DB).exec
+   8594 database/sql.(*DB).ExecContext.func1
+   8594 database/sql.(*DB).ExecContext
+   8593 database/sql.(*DB).execDC
+   8586 modernc.org/sqlite/lib._unixShmLock
+   8586 modernc.org/sqlite/lib._sqlite3OsShmLock
+   8567 database/sql.ctxDriverExec
+   8567 database/sql.(*DB).execDC.func2()
+   8485 modernc.org/sqlite/lib._pthreadMutexEnter
+   8485 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+   8235 modernc.org/sqlite/lib._walTryBeginRead
