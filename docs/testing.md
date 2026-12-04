@@ -468,6 +468,7 @@ and asserts what the release does there today:
 | `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
 | `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
 | `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
+| `update-through-alias-released` | `v0.9.0`, installed by its own `install.sh` and swapped to layout H with `data-dir /var/lib/cloudfield`, updates itself to `v0.10.0` with `cloudfield-server update --version v0.10.0`: the real files `cloudfield-server` and `cloudfield` hold `v0.10.0`, `.prev` takes the real names and holds `v0.9.0`, the old names stay links, the unit runs `/usr/local/bin/cloudfield-server`, and the pinned client reads its workspace on the same key |
 
 A bind mount of `/srv/disk` stands in for a data disk. The move's own
 cases, which need `migrate-names`, the start guards, the restore steps or
@@ -475,7 +476,9 @@ a machine, are added by the rows that implement them.
 
 It needs Docker that can run privileged containers with a private cgroup
 namespace and its own network namespace, on cgroup v2, and network access
-for the image builds. It does not change the machine's kernel settings,
+for the image builds and for `update-through-alias-released`, which
+fetches `v0.9.0`'s `install.sh` and both releases from GitHub inside its
+container. It does not change the machine's kernel settings,
 clock, devices or consoles, and loads no kernel module itself (Docker inside
 the container may make the kernel load the netfilter modules it needs, as
 Docker on the machine does): the images mask the units that would
@@ -505,8 +508,9 @@ rel=$(mktemp -d) &&
 ```
 
 `CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
-versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` and
-`layout-h`'s `old-manual-rollback` skip;
+versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand`,
+`update-through-alias-released` and `layout-h`'s `old-manual-rollback`
+skip;
 without the first two, the whole test skips, which is what CI's
 integration jobs do. With them set and no Docker daemon answering, it fails.
 
