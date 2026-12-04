@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { AppShell } from '@/components/shell/app-shell'
 import { api } from '@/lib/api'
 import type { AttentionItem, AttentionQuestion } from '@/lib/types'
-import { asking, useAttention, wentAhead } from '@/routes/needs-you/attention'
+import { targetRoute } from '@/routes/board/card-action'
+import { useAnswerRefusals } from '@/routes/needs-you/ask-card'
+import { asking, refreshAttention, useAttention, wentAhead } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
 import { bob, fakeApi, run, workspace } from '@/test/fixtures'
@@ -28,46 +30,65 @@ const ask = (run_id: string, q: AttentionQuestion, reason = 'Asks you, and works
   kind: 'ask', run_id, workspace_id: workspace.id, title: `session ${run_id}`, harness: 'claude', reason, since: '2026-12-04T13:00:00Z', question: q,
 })
 
-async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] = [], width = 1280) {
+const lookedKey = () => `cloudfield.needs-you.looked.${useStore.getState().info!.member.id}`
+
+async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] = [], width = 1280, { looked, focus }: { looked?: string; focus?: string } = {}) {
   atViewport(width, width < 768 ? { pointer: 'coarse' } : undefined)
   localStorage.clear()
+  useAnswerRefusals.setState({}, true)
   useStore.getState().setOnboarded(true)
   await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+  if (looked) localStorage.setItem(lookedKey(), looked)
   useStore.setState({
     runs: {},
-    route: { name: 'needs-you', params: {} },
+    route: { name: 'needs-you', params: focus ? { question: focus } : {} },
     capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] },
   })
   const list = vi.spyOn(api, 'attentionList').mockResolvedValue({ items, defaulted })
   onTestFinished(() => {
     list.mockRestore()
-    useAttention.setState({ items: null, defaulted: undefined })
+    useAttention.setState({ items: null, defaulted: undefined, error: undefined })
   })
   render(<AppShell />)
-  return within(await screen.findByRole('list', { name: 'Needs you' }))
+  return { cards: within(await screen.findByRole('list', { name: 'Needs you' })), list }
 }
 
 describe('a session\'s question in Needs you', () => {
   it('shows the question, its pick, default and deadline, and answers with one button per option', async () => {
     const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
     onTestFinished(() => answer.mockRestore())
-    const cards = await showNeedsYou([ask('run_a', question({}))])
+    const { cards } = await showNeedsYou([ask('run_a', question({}))])
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(card.getByText('Merge #12 now?')).toBeDefined()
     expect(card.getByText(/checks are green/)).toBeDefined()
     expect(card.getByText(/if nobody answers/)).toBeDefined()
-    expect(card.getByRole('button', { name: 'Merge now' }).className).toMatch(/ bg-action /)
-    expect(card.getByRole('button', { name: 'Wait for the review' }).className).not.toMatch(/ bg-action /)
-    fireEvent.click(card.getByRole('button', { name: 'Wait for the review' }))
+    const answers = within(card.getByRole('group', { name: 'Answers to session run_a' }))
+    expect(answers.getByRole('button', { name: 'Answer: Merge now' }).className).toMatch(/ bg-action /)
+    expect(answers.getByRole('button', { name: 'Answer: Wait for the review' }).className).not.toMatch(/ bg-action /)
+    fireEvent.click(answers.getByRole('button', { name: 'Answer: Wait for the review' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-1', { option_id: 'wait' }))
     expect(await card.findByText('Answered')).toBeDefined()
+  })
+
+  it('names each answer apart from the app\'s own buttons, and wraps a long one whole on a phone', async () => {
+    const long = 'Rebase onto main, rerun the whole integration suite, and merge only if every shard passes on the first try'
+    const { cards } = await showNeedsYou([ask('run_a', question({ options: [{ id: 'open', label: 'Open session' }, { id: 'long', label: long }], pick: 'open', default: 'open' }))], [], 390)
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    const answers = within(card.getByRole('group', { name: 'Answers to session run_a' }))
+    expect(answers.getByRole('button', { name: 'Answer: Open session' })).toBeDefined()
+    expect(answers.queryByRole('button', { name: 'Open session' })).toBeNull()
+    expect(card.getAllByRole('button', { name: 'Open session' })).toHaveLength(1)
+    const wrapped = answers.getByRole('button', { name: `Answer: ${long}` })
+    expect(wrapped.className).toMatch(/\bwhitespace-normal\b/)
+    expect(wrapped.className).toMatch(/\bh-auto\b/)
+    expect(wrapped.className).not.toMatch(/\bwhitespace-nowrap\b/)
   })
 
   it('answers in words, and shows the server\'s refusal as it is', async () => {
     const refusal = 'question.answer: session run_a belongs to Ada and nobody controls it, so its questions are theirs to answer; ask them, or take control in the dashboard'
     const answer = vi.spyOn(api, 'questionAnswer').mockRejectedValue(new Error(refusal))
     onTestFinished(() => answer.mockRestore())
-    const cards = await showNeedsYou([ask('run_a', question({ in_person: true }))])
+    const { cards } = await showNeedsYou([ask('run_a', question({ in_person: true }))])
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(card.getByText(/Only you can answer/)).toBeDefined()
     fireEvent.click(card.getByRole('button', { name: 'Answer in words' }))
@@ -77,41 +98,98 @@ describe('a session\'s question in Needs you', () => {
     expect((await card.findByRole('alert')).textContent).toBe(refusal)
   })
 
+  it('keeps showing a refusal once the question left the list', async () => {
+    const uncertain = 'question.answer: the answer may have reached session run_a, so question q-1 stays answered: its delivery, room message rm-1, is uncertain (write_uncertain); check the session before sending it again'
+    const answer = vi.spyOn(api, 'questionAnswer').mockRejectedValue(new Error(uncertain))
+    onTestFinished(() => answer.mockRestore())
+    const { cards, list } = await showNeedsYou([ask('run_a', question({ source: 'needs-input' }))])
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    fireEvent.click(card.getByRole('button', { name: 'Answer: Merge now' }))
+    await waitFor(() => expect(answer).toHaveBeenCalled())
+    list.mockResolvedValue({ items: [], defaulted: [] })
+    await refreshAttention()
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'session run_a: Merge #12 now?' })).toBeNull())
+    const shown = (await screen.findByText('Your answer to session run_a')).closest('[role="alert"]')
+    expect(shown?.textContent).toContain(uncertain)
+  })
+
   it('offers no answer while another member controls the session', async () => {
-    const cards = await showNeedsYou([ask('run_a', question({}))])
+    const { cards } = await showNeedsYou([ask('run_a', question({}))])
     useStore.getState().upsertRun(run({ id: 'run_a', controller_member_id: bob.id }))
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(await card.findByText(/controls this session, so the question is theirs to answer/)).toBeDefined()
-    expect(card.queryByRole('button', { name: 'Merge now' })).toBeNull()
+    expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
     expect(card.getByRole('button', { name: 'Open session' })).toBeDefined()
   })
 
-  it('dismisses a question of a session that ended, which nothing reads', async () => {
+  it('launches a follow-up with the answer, or dismisses, a question nothing reads since its session ended', async () => {
     const dismiss = vi.spyOn(api, 'questionDismiss').mockResolvedValue({ state: 'dismissed' })
-    onTestFinished(() => dismiss.mockRestore())
-    const cards = await showNeedsYou([ask('run_e', question({ ended: true }), 'Asked you before it ended')])
+    const answer = vi.spyOn(api, 'questionAnswer')
+    onTestFinished(() => {
+      dismiss.mockRestore()
+      answer.mockRestore()
+    })
+    const { cards } = await showNeedsYou([ask('run_e', question({ ended: true }), 'Asked you before it ended')])
     const card = within(cards.getByRole('group', { name: 'session run_e: Merge #12 now?' }))
     expect(card.getByText(/nothing reads an answer now/)).toBeDefined()
-    expect(card.queryByRole('button', { name: 'Merge now' })).toBeNull()
+    expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
+    fireEvent.click(card.getByRole('button', { name: 'Follow up: Merge now' }))
+    expect(answer).not.toHaveBeenCalled()
+    const { paletteDialog, paletteLaunchTask } = useStore.getState()
+    expect(paletteDialog).toBe('launch')
+    expect(paletteLaunchTask).toContain('Follow up on session "session run_e" (run_e)')
+    expect(paletteLaunchTask).toContain('Merge #12 now?')
+    expect(paletteLaunchTask).toContain('My answer: merge (Merge now)')
+    useStore.getState().closePaletteDialog()
     fireEvent.click(card.getByRole('button', { name: 'Dismiss' }))
     await waitFor(() => expect(dismiss).toHaveBeenCalledWith('q-1'))
     expect(await card.findByText('Dismissed')).toBeDefined()
   })
 
-  it('lists what went ahead on its default, and sends a different answer late', async () => {
+  it('opens at the question a link names', async () => {
+    const { cards } = await showNeedsYou([ask('run_a', question({})), ask('run_b', question({ id: 'q-2' }))], [], 1280, { focus: 'q-2' })
+    await waitFor(() => expect((document.activeElement as HTMLElement | null)?.dataset.question).toBe('q-2'))
+    expect(cards.getAllByRole('listitem').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('went ahead on their default', () => {
+  it('lists what went ahead, and sends a different answer late while the session is live', async () => {
     const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered_late' })
     onTestFinished(() => answer.mockRestore())
     const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted' }), 'Went ahead on its default: Wait for the review'), since: new Date().toISOString() }
-    await showNeedsYou([ask('run_a', question({}))], [went], 390)
-    const section = within(screen.getByRole('region', { name: /Went ahead on their default · 1/ }))
+    const ended = { ...ask('run_x', question({ id: 'q-3', state: 'defaulted', ended: true }), 'Went ahead on its default: Wait for the review'), since: new Date().toISOString() }
+    await showNeedsYou([ask('run_a', question({}))], [went, ended], 390)
+    const section = within(screen.getByRole('region', { name: /Went ahead on their default · 2/ }))
+    const over = within(section.getByRole('group', { name: 'session run_x: Merge #12 now?' }))
+    expect(over.getByText(/takes no other answer now/)).toBeDefined()
+    expect(over.queryByRole('button', { name: 'Send a different answer' })).toBeNull()
     const card = within(section.getByRole('group', { name: 'session run_d: Merge #12 now?' }))
     expect(card.getByText(/Went ahead with:/)).toBeDefined()
-    expect(card.queryByRole('button', { name: 'Merge now' })).toBeNull()
+    expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
     fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
-    expect(card.queryByRole('button', { name: 'Wait for the review' })).toBeNull()
-    fireEvent.click(card.getByRole('button', { name: 'Merge now' }))
+    expect(card.queryByRole('button', { name: 'Answer: Wait for the review' })).toBeNull()
+    fireEvent.click(card.getByRole('button', { name: 'Answer: Merge now' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-2', { option_id: 'merge' }))
     expect(await card.findByText('Sent: the session reads it after its default')).toBeDefined()
+  })
+
+  it('reads the defaults since the last look, and records the look only from a read it showed', async () => {
+    const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted' })), since: '2026-12-01T09:00:00Z' }
+    const { list } = await showNeedsYou([ask('run_a', question({}))], [went], 1280, { looked: '2026-11-27T18:00:00Z' })
+    await waitFor(() => expect(list).toHaveBeenCalledWith({ defaulted_since: '2026-11-27T18:00:00Z' }))
+    await screen.findByRole('region', { name: /Went ahead on their default · 1/ })
+    await waitFor(() => expect(localStorage.getItem(lookedKey())).toBe('2026-12-01T09:00:00Z'))
+  })
+
+  it('records no look while the list cannot be read', async () => {
+    const { list } = await showNeedsYou([ask('run_a', question({}))])
+    list.mockRejectedValue(new Error('attention.list: no answer in 15s'))
+    useAttention.setState({ items: null, defaulted: undefined })
+    await refreshAttention()
+    useAttention.setState({ defaulted: [{ ...ask('run_d', question({ id: 'q-2', state: 'defaulted' })), since: '2026-12-01T09:00:00Z' }] })
+    expect(await screen.findByText('attention.list: no answer in 15s')).toBeDefined()
+    expect(localStorage.getItem(lookedKey())).toBeNull()
   })
 })
 
@@ -119,10 +197,17 @@ describe('went ahead and asking', () => {
   it('lists only what defaulted since the last look, and counts no defaulted question', () => {
     const old = { ...ask('run_a', question({ state: 'defaulted' })), since: '2026-12-04T10:00:00Z' }
     const fresh = { ...ask('run_b', question({ id: 'q-2', state: 'defaulted' })), since: '2026-12-04T12:00:00Z' }
-    expect(wentAhead([old, fresh], Date.parse('2026-12-04T11:00:00Z'))).toEqual([fresh])
-    expect(wentAhead(undefined, 0)).toEqual([])
+    expect(wentAhead([old, fresh], '2026-12-04T11:00:00Z')).toEqual([fresh])
+    expect(wentAhead([old], undefined)).toEqual([old])
+    expect(wentAhead(undefined, undefined)).toEqual([])
     const permission: AttentionItem = { kind: 'permission', run_id: 'run_a', workspace_id: workspace.id, title: 't', harness: 'claude', reason: 'Permission requested' }
     const failed: AttentionItem = { ...permission, kind: 'failed', reason: 'Agent reported failure' }
     expect(asking([failed, ask('run_a', question({})), permission]).map((item) => item.kind)).toEqual(['permission', 'ask', 'failed'])
+  })
+
+  it('sends the board\'s Answer to Needs you at the question', () => {
+    useStore.getState().setAskItems({ run_a: { reason: 'Asks you', question: 'q-7' } })
+    onTestFinished(() => useStore.getState().setAskItems(null))
+    expect(targetRoute({ id: 'run_a' }, 'question')).toEqual({ name: 'needs-you', params: { question: 'q-7' } })
   })
 })

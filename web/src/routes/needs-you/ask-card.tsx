@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { create } from 'zustand'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { CodeBlock } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -14,9 +16,57 @@ import type { AttentionItem, AttentionQuestion } from '@/lib/types'
 import { refreshAttention } from '@/routes/needs-you/attention'
 import { runRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
+import { useStale } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 const label = (q: AttentionQuestion, id: string) => q.options?.find((option) => option.id === id)?.label ?? id
+
+/**
+ * The server's refusal of each question's last answer, by question id. Kept apart from the card: an answer whose
+ * delivery may have reached the session leaves its question answered, so the card leaves the list and the page
+ * shows the refusal on its own (AnswerRefusals).
+ */
+export const useAnswerRefusals = create<Record<string, { title: string; text: string }>>(() => ({}))
+
+const refused = (id: string, refusal?: { title: string; text: string }) =>
+  useAnswerRefusals.setState((all) => {
+    const { [id]: _, ...rest } = all
+    return refusal ? { ...rest, [id]: refusal } : rest
+  })
+
+/** The refusals of answers whose question is no longer listed, each until the person dismisses it. */
+export function AnswerRefusals({ listed }: { listed: string[] }) {
+  const refusals = useAnswerRefusals()
+  const gone = Object.entries(refusals).filter(([id]) => !listed.includes(id))
+  if (gone.length === 0) return null
+  return (
+    <div className="mb-3 flex flex-col gap-3">
+      {gone.map(([id, refusal]) => (
+        <Callout
+          key={id}
+          tone="failed"
+          role="alert"
+          title={`Your answer to ${refusal.title}`}
+          actions={<Button size="sm" variant="secondary" onClick={() => refused(id)}>Dismiss</Button>}
+        >
+          {refusal.text}
+        </Callout>
+      ))}
+    </div>
+  )
+}
+
+/** The task of a session that carries an answer to a question whose session ended with nothing to read it. */
+export function followUpTask(item: AttentionItem, q: AttentionQuestion, answer: string): string {
+  return [
+    `Follow up on session "${item.title}" (${item.run_id}), which ended before its question was answered.`,
+    '',
+    'Its question:',
+    q.text,
+    '',
+    `My answer: ${answer}`,
+  ].join('\n')
+}
 
 /** What the person sees of a question besides its text: the session's pick, its default and when it is taken, how urgent it is, and who may answer. */
 function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAhead: boolean }) {
@@ -39,48 +89,75 @@ function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAh
       {q.urgency === 'blocking' && q.source !== 'needs-input' && <li>Blocking: the session says its work waits on this.</li>}
       {q.urgency === 'fyi' && <li>For your information: it does not wait on you.</li>}
       {q.in_person && <li className="text-text">Only you can answer: no connector or assistant may.</li>}
-      {q.ended && <li>{q.to_parent ? 'The session ended: your answer goes to its parent session.' : 'The session ended: nothing reads an answer now.'}</li>}
+      {q.ended && !wentAhead && (
+        <li>{q.to_parent ? 'The session ended: your answer goes to its parent session.' : 'The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.'}</li>
+      )}
+      {q.ended && wentAhead && <li>The session ended, so it takes no other answer now.</li>}
     </ul>
   )
 }
 
-/** One button per option, the session's pick first and primary, an answer in words, and Dismiss for a session that ended. */
-function Answer({ item, question: q, respond, dismiss, onDone }: {
+/**
+ * The answers: one button per option, the session's pick first and primary, an answer in words, and Dismiss for a
+ * session that ended. With `followUp`, nothing reads an answer, so each answer launches a follow-up session with it.
+ */
+function Answer({ item, question: q, followUp, dismiss, onDone }: {
   item: AttentionItem
   question: AttentionQuestion
-  respond: boolean
+  followUp: boolean
   dismiss: boolean
   onDone: (state: string) => void
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string>()
+  const error = useAnswerRefusals((s) => s[q.id]?.text)
   const [writing, setWriting] = useState(false)
   const [text, setText] = useState('')
   const late = usePastDeadline(busy !== null)
+  const stale = useStale()
   const send = async (key: string, act: () => Promise<{ state: string }>) => {
     if (busy !== null) return
     setBusy(key)
-    setError(undefined)
+    refused(q.id)
     try {
       const { state } = await act()
       onDone(state === 'answered_late' ? 'Sent: the session reads it after its default' : state === 'dismissed' ? 'Dismissed' : 'Answered')
       void refreshAttention()
     } catch (err) {
-      setError(message(err))
+      refused(q.id, { title: item.title, text: message(err) })
     } finally {
       setBusy(null)
     }
   }
+  const choose = (key: string, answer: { option_id: string } | { text: string }, shown: string) => {
+    if (followUp) useStore.getState().openLaunchWithTask(followUpTask(item, q, shown))
+    else void send(key, () => api.questionAnswer(q.id, answer))
+  }
   const sending = (key: string, text: string) => (busy === key ? (late ? stillWaiting : 'Sending…') : text)
-  const options = (respond ? q.options ?? [] : [])
+  const options = (q.options ?? [])
     .filter((option) => q.state !== 'defaulted' || option.id !== q.default)
     .sort((a, b) => Number(b.id === q.pick) - Number(a.id === q.pick))
+  const verb = followUp ? 'Follow up' : 'Answer'
   const words = () => {
     const answer = text.trim()
-    if (answer) void send('text', () => api.questionAnswer(q.id, { text: answer }))
+    if (answer) choose('text', { text: answer }, answer)
   }
   return (
     <>
+      {options.length > 0 && !writing && (
+        <div role="group" aria-label={`${verb}s to ${item.title}`} className="flex flex-col gap-2">
+          {options.map((option) => (
+            <Button
+              key={option.id}
+              variant={option.id === q.pick ? 'primary' : 'secondary'}
+              className="h-auto min-h-7 justify-start py-1.5 text-left break-words whitespace-normal coarse:h-auto coarse:min-h-11"
+              disabled={busy !== null || stale}
+              onClick={() => choose(`option:${option.id}`, { option_id: option.id }, `${option.id} (${option.label})`)}
+            >
+              {sending(`option:${option.id}`, `${verb}: ${option.label}`)}
+            </Button>
+          ))}
+        </div>
+      )}
       {writing ? (
         <form
           className="flex flex-col gap-2"
@@ -105,21 +182,12 @@ function Answer({ item, question: q, respond, dismiss, onDone }: {
           />
           <div className="grid grid-cols-2 gap-2">
             <RequestAction type="button" label="Cancel" disabled={busy !== null} onClick={() => setWriting(false)} />
-            <RequestAction type="submit" label={sending('text', 'Send')} variant="primary" disabled={busy !== null || !text.trim()} />
+            <RequestAction type="submit" label={sending('text', followUp ? 'Launch a follow-up' : 'Send')} variant="primary" disabled={busy !== null || !text.trim()} />
           </div>
         </form>
       ) : (
-        <RequestActions extras={respond && <Button size="sm" variant="link" onClick={() => setWriting(true)}>Answer in words</Button>}>
+        <RequestActions extras={<Button size="sm" variant="link" onClick={() => setWriting(true)}>{followUp ? 'Follow up in words' : 'Answer in words'}</Button>}>
           {dismiss && <RequestAction label={sending('dismiss', 'Dismiss')} disabled={busy !== null} onClick={() => void send('dismiss', () => api.questionDismiss(q.id))} />}
-          {options.map((option) => (
-            <RequestAction
-              key={option.id}
-              label={sending(option.id, option.label)}
-              variant={option.id === q.pick ? 'primary' : 'secondary'}
-              disabled={busy !== null}
-              onClick={() => void send(option.id, () => api.questionAnswer(q.id, { option_id: option.id }))}
-            />
-          ))}
         </RequestActions>
       )}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
@@ -128,11 +196,11 @@ function Answer({ item, question: q, respond, dismiss, onDone }: {
 }
 
 /**
- * A question a session asked its owner, by question: its text, the session's pick and reason, its default and
- * deadline, and its answers. `wentAhead` is one that took its default: Send a different answer reaches the session
- * as a late answer.
+ * A question a session asked the viewer, by question: its text, the session's pick and reason, its default and
+ * deadline, and its answers. `wentAhead` is one that took its default: while its session is live, Send a different
+ * answer reaches it as a late answer. `focused` is the question a link opened Needs you at.
  */
-export function AskCard({ item, wentAhead = false }: { item: AttentionItem; wentAhead?: boolean }) {
+export function AskCard({ item, wentAhead = false, focused = false }: { item: AttentionItem; wentAhead?: boolean; focused?: boolean }) {
   const q = item.question!
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
@@ -141,13 +209,19 @@ export function AskCard({ item, wentAhead = false }: { item: AttentionItem; went
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const [done, setDone] = useState<string>()
   const [again, setAgain] = useState(false)
+  const ref = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (!focused) return
+    ref.current?.scrollIntoView?.({ block: 'center' })
+    ref.current?.focus({ preventScroll: true })
+  }, [focused])
   const open = () => {
     const route = runRoute(item.run_id)
     navigate(route.name, route.params, { remember: false })
   }
-  const answers = !holder && !done && (!wentAhead || again)
+  const answers = !holder && !done && (!wentAhead || (again && !q.ended))
   return (
-    <li>
+    <li ref={ref} tabIndex={-1} data-question={q.id} className="rounded-panel outline-none focus-visible:ring-2 focus-visible:ring-accent">
       <RequestCard
         aria-label={`${item.title}: ${q.text}`}
         tone={wentAhead ? 'review' : 'needs-you'}
@@ -169,9 +243,9 @@ export function AskCard({ item, wentAhead = false }: { item: AttentionItem; went
           <RequestFooter className="static">
             {holder && <p className="text-ui-sm text-muted">{holderName} controls this session, so the question is theirs to answer.</p>}
             {done && <p role="status" className="text-ui-sm text-muted">{done}</p>}
-            {answers && <Answer key={q.id} item={item} question={q} respond={!q.ended || q.to_parent === true} dismiss={q.ended === true} onDone={setDone} />}
+            {answers && <Answer key={q.id} item={item} question={q} followUp={q.ended === true && !q.to_parent} dismiss={q.ended === true && !wentAhead} onDone={setDone} />}
             <RequestActions>
-              {wentAhead && !again && !done && !holder && <RequestAction label="Send a different answer" onClick={() => setAgain(true)} />}
+              {wentAhead && !again && !done && !holder && !q.ended && <RequestAction label="Send a different answer" onClick={() => setAgain(true)} />}
               <RequestAction label="Open session" onClick={open} />
             </RequestActions>
           </RequestFooter>

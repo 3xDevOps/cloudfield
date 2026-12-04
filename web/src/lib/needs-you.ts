@@ -31,13 +31,19 @@ export interface StateContext {
   /** The server's ended items, by run ID, with its words; null or absent until attention.list is read. */
   endedItems?: Record<string, string> | null
   /** The sessions with a question to the viewer, by run ID, with the server's words for the oldest; absent until attention.list is read. */
-  askItems?: Record<string, string> | null
+  askItems?: Record<string, AskItem> | null
   /** Server time minus this device's, in ms. */
   serverOffset?: number
   now: number
 }
 
-export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes'
+export type NeedsYouTarget = 'request' | 'run' | 'terminal' | 'changes' | 'notes' | 'question'
+
+/** A session's question to the viewer as Needs you lists it: the server's words, and the question's id. */
+export interface AskItem {
+  reason: string
+  question: string
+}
 
 export type NeedsYouID =
   | 'sudo'
@@ -257,12 +263,12 @@ export const needsYouConditions: NeedsYouCondition[] = [
   // session has one row, they come after its agent's own requests.
   condition({
     id: 'ask',
-    target: 'run',
+    target: 'question',
     background: true,
     always: true,
     holds: (run, ctx) => ctx.askItems?.[run.id] !== undefined,
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
-    reason: (run, ctx) => ctx.askItems?.[run.id] ?? '',
+    reason: (run, ctx) => ctx.askItems?.[run.id]?.reason ?? '',
     action: () => ({ kind: 'open', label: 'Answer' }),
   }),
   condition({

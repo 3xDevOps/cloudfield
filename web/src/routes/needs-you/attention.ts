@@ -13,7 +13,7 @@ import { byChange, type RunTree, type SidebarGroup } from '@/store/selectors'
 
 interface Attention {
   items: AttentionItem[] | null
-  /** Questions that went ahead on their default in live sessions (`defaulted` of attention.list). */
+  /** Questions of the viewer's sessions, live or ended, that went ahead on their default (`defaulted` of attention.list). */
   defaulted?: AttentionItem[]
   error?: string
   /** The gateway answered method-not-found: a gateway that advertises every method may still lack this one. */
@@ -32,7 +32,7 @@ useAttention.subscribe((state, previous) => {
   if (state.items === previous.items) return
   useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
   // The server lists a session's questions oldest first: the first one's words stand for them.
-  useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, item.reason])))
+  useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, { reason: item.reason, question: item.question!.id }])))
 })
 
 const rank = (item: AttentionItem) => {
@@ -48,28 +48,54 @@ export function asking(items: AttentionItem[]): AttentionItem[] {
 /** Kept per member, so a shared browser holds no other member's time. */
 const lookedKey = (member: string) => `cloudfield.needs-you.looked.${member}`
 
-/** When the viewer last opened Needs you on this device, in ms, 0 for never; it records now and keeps the earlier time for this visit. */
-export function useLastLooked(member: string | undefined): number {
-  const [looked] = useState(() => {
-    try {
-      return member ? Number(localStorage.getItem(lookedKey(member))) || 0 : 0
-    } catch {
-      return 0
-    }
-  })
+function readLooked(member: string): string | undefined {
+  try {
+    const looked = localStorage.getItem(lookedKey(member))
+    return looked && !Number.isNaN(Date.parse(looked)) ? looked : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The defaults attention.list lists are those after this time (`defaulted_since`); unset, the server's last day. */
+let defaultedSince: string | undefined
+
+/**
+ * The newest default the viewer saw in Needs you on this device, in server time, absent for none; kept for this
+ * visit while the list reads the defaults after it, however long ago that was.
+ */
+export function useLastLooked(member: string | undefined): string | undefined {
+  const [looked] = useState(() => (member ? readLooked(member) : undefined))
   useEffect(() => {
-    try {
-      if (member) localStorage.setItem(lookedKey(member), String(Date.now()))
-    } catch {
-      // Without storage every visit lists the last day's.
+    if (!looked) return
+    defaultedSince = looked
+    void refreshAttention()
+    return () => {
+      defaultedSince = undefined
     }
-  }, [member])
+  }, [looked])
   return looked
 }
 
+/** Records what a successful read showed as seen: the newest default in `shown`, by the server's clock. */
+export function useMarkLooked(member: string | undefined, shown: AttentionItem[], read: boolean) {
+  const newest = shown.reduce<string | undefined>((top, item) => (item.since && (!top || Date.parse(item.since) > Date.parse(top)) ? item.since : top), undefined)
+  useEffect(() => {
+    if (!member || !read || !newest) return
+    const looked = readLooked(member)
+    if (looked && Date.parse(looked) >= Date.parse(newest)) return
+    try {
+      localStorage.setItem(lookedKey(member), newest)
+    } catch {
+      // Without storage every visit lists the last day's.
+    }
+  }, [member, read, newest])
+}
+
 /** Went ahead on their default: the questions that took their default after `looked`. */
-export function wentAhead(defaulted: AttentionItem[] | undefined, looked: number): AttentionItem[] {
-  return (defaulted ?? []).filter((item) => item.since !== undefined && Date.parse(item.since) > looked)
+export function wentAhead(defaulted: AttentionItem[] | undefined, looked: string | undefined): AttentionItem[] {
+  const after = looked ? Date.parse(looked) : -Infinity
+  return (defaulted ?? []).filter((item) => item.since !== undefined && Date.parse(item.since) > after)
 }
 
 /** Finished: review the result. Passive, so it never counts toward the badge. */
@@ -160,7 +186,7 @@ async function read(): Promise<boolean> {
   const current = () => attempt === fetches && same()
   try {
     const { items, defaulted } = await Promise.race([
-      api.attentionList(),
+      api.attentionList(defaultedSince ? { defaulted_since: defaultedSince } : {}),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
     if (!current()) return false

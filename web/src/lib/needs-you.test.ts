@@ -82,7 +82,7 @@ const rows: {
     // The server's question stands in for the needs-input row it replaces.
     id: 'ask',
     run: record({ state: 'needs-you', reason: 'needs input: which database?' }),
-    ctx: { askItems: { run_1: 'Waits on your answer' } },
+    ctx: { askItems: { run_1: { reason: 'Waits on your answer', question: 'q-1' } } },
     reason: 'Waits on your answer',
   },
   {
