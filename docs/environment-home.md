@@ -352,13 +352,14 @@ no lock on notes.txt
 - `RANGE` is the locked bytes; a `flock` always covers the whole file.
 - A session is named only when it is yours, mounts your home, or runs on your
   agent account: your own by its title (none for a session without one),
-  another member's by that member's name. `STATE` is a closed session's final
-  status, even while its sandbox still runs; otherwise `paused` or the
-  session's status. Your Environment terminal's is `running`.
+  another member's by that member's name. `STATE` is the session's state,
+  such as `running` or `paused`; a closed session shows its final status even
+  while its sandbox still runs. Your Environment terminal's is `running`.
 - `unknown holder` is a lock the server cannot name, with only its kind, mode
   and range: another member's Environment terminal, a session not related to
-  you, a process outside every session, a `flock` whose taker has exited, or
-  an OFD lock (`F_OFD_SETLK`) a container session holds.
+  you, a process outside every session, a `flock` whose taker has exited, an
+  OFD lock (`F_OFD_SETLK`) a container session holds, or a lock the server
+  could not read within its limits.
 - `no lock` means none was seen. The kernel does not list locks as one
   snapshot, so a lock held throughout can be missed: ask again.
 - A session in a virtual machine holds its locks only inside its VM, and so
