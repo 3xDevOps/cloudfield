@@ -240,7 +240,7 @@ func cmdDB(args []string) error {
 			return err
 		}},
 		{"EnrollServer (write; once per enrollment)", func(int) error {
-			_, err := st.EnrollServer(ctx, serverIDs[rand.IntN(*n)], "srv", edgeproto.PolicyAccount,
+			_, _, err := st.EnrollServer(ctx, serverIDs[rand.IntN(*n)], "srv", edgeproto.PolicyAccount,
 				edgestore.Enrollment{RelayOrigin: "https://relay.example.test", AgentVersion: "v0.0.0-edgescale", At: time.Now()})
 			return err
 		}},

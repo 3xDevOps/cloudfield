@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -105,9 +104,7 @@ func holdWriteLock(t *testing.T, path string) (release func()) {
 // report what the edge stores, half of them ownerless, while another
 // connection holds the write lock: none of them needs the lock, which
 // would fail them with SQLITE_BUSY after the busy timeout, and nothing is
-// committed. Once the lock is free, the same reconnects on an edge that
-// records each enrollment's origin and time, at a later time each, commit
-// every one.
+// committed, with origins recorded or not.
 func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	s, err := Open(path)
@@ -122,13 +119,14 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 		}
 	}
 	committed := commits(t, path)
-	release := sync.OnceFunc(holdWriteLock(t, path))
-	defer release()
+	defer holdWriteLock(t, path)()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for i, r := range servers {
-		if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
-			t.Fatalf("enroll %s: claimed %v, %v", r.id, claimed, err)
+		for _, e := range []Enrollment{{}, testEnrollment} {
+			if claimed, _, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
+				t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
+			}
 		}
 		if i%2 == 1 {
 			if err := s.DropOwner(ctx, r.id); err != nil {
@@ -143,22 +141,6 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	}
 	if n := committed(); n != 0 {
 		t.Fatalf("unchanged reconnects committed: data_version moved by %d", n)
-	}
-	release()
-
-	e := testEnrollment
-	for _, r := range servers {
-		e.At = e.At.Add(time.Second)
-		before := committed()
-		if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
-			t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
-		}
-		if committed() == before {
-			t.Errorf("enroll %s with origins recorded: nothing committed", r.id)
-		}
-		if got := readServerState(t, s, r.id).at; got.Int64 != e.At.UnixNano() {
-			t.Errorf("%s enrolled at %d, want %d", r.id, got.Int64, e.At.UnixNano())
-		}
 	}
 }
 
@@ -184,7 +166,7 @@ func TestReconnectDuringFirstClaim(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		claimed, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount, Enrollment{})
+		claimed, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount, Enrollment{})
 		done <- result{claimed, err}
 	}()
 	var res result
@@ -222,7 +204,7 @@ func TestFailedComparisonWrites(t *testing.T) {
 	if err := s.rdb.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := s.EnrollServer(ctx, r.id, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
+	if claimed, _, err := s.EnrollServer(ctx, r.id, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
 		t.Errorf("enroll: claimed %v, %v", claimed, err)
 	}
 	if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(other)); err != nil {
@@ -372,7 +354,7 @@ func TestRealChangeIsStored(t *testing.T) {
 		}
 		want := stateOf(r, stored, r.entries, r.owner)
 		want.name, want.policy = name, policy
-		claimed, err := s.EnrollServer(ctx, r.id, name, policy, e)
+		claimed, _, err := s.EnrollServer(ctx, r.id, name, policy, e)
 		if err == nil && !claimed {
 			err = errors.New("enrolled as unclaimed")
 		}
@@ -399,10 +381,10 @@ func TestRealChangeIsStored(t *testing.T) {
 			e.AgentVersion = "v1.0.1"
 			return enroll(r, r.name, edgeproto.PolicyAccount, e)
 		}},
-		{name: "enrollment time", apply: func(r reconnecting) (serverState, error) {
+		{name: "name, with its enrollment time", apply: func(r reconnecting) (serverState, error) {
 			e := testEnrollment
 			e.At = e.At.Add(time.Nanosecond)
-			return enroll(r, r.name, edgeproto.PolicyAccount, e)
+			return enroll(r, "renamed", edgeproto.PolicyAccount, e)
 		}},
 		{name: "owner", apply: func(r reconnecting) (serverState, error) {
 			return stateOf(r, testEnrollment, r.entries, other), s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(other))
@@ -504,7 +486,7 @@ func TestRealChangeIsStored(t *testing.T) {
 	if err := s.DropOwner(ctx, "unknown"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("ownerless report of an unknown server: %v", err)
 	}
-	if claimed, err := s.EnrollServer(ctx, "unknown", "new", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
+	if claimed, _, err := s.EnrollServer(ctx, "unknown", "new", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
 		t.Errorf("enroll an unknown server: claimed %v, %v", claimed, err)
 	}
 	if err := s.BlockAccount(ctx, r.owner.Provider, r.owner.Subject, testNow); err != nil {
@@ -512,6 +494,98 @@ func TestRealChangeIsStored(t *testing.T) {
 	}
 	if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(r.owner)); !errors.Is(err, ErrAccountBlocked) {
 		t.Errorf("the same owner, now blocked: %v", err)
+	}
+}
+
+// TestEnrollmentTimeBatched reconnects 100 claimed servers that changed
+// neither origin nor build while another connection holds the write
+// lock, with origins recorded: within the hour of their stored
+// enrollment time and past it, nothing commits, and only the reconnects
+// past it report the time stale. RefreshEnrolled then records all 100
+// times in one commit.
+func TestEnrollmentTimeBatched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "edge.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close() //nolint:errcheck // test cleanup
+	servers := seedReconnecting(t, s, 100)
+	committed := commits(t, path)
+	release := holdWriteLock(t, path)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var seen []Seen
+	for _, after := range []time.Duration{time.Hour, time.Hour + time.Nanosecond} {
+		e := testEnrollment
+		e.At = e.At.Add(after)
+		for _, r := range servers {
+			claimed, stale, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e)
+			if err != nil || !claimed || stale != (after > time.Hour) {
+				t.Fatalf("enroll %s %v after its stored time: claimed %v, stale %v, %v", r.id, after, claimed, stale, err)
+			}
+			if stale {
+				seen = append(seen, Seen{ID: r.id, RelayOrigin: e.RelayOrigin, At: e.At})
+			}
+		}
+	}
+	if n := committed(); n != 0 {
+		t.Fatalf("reconnects with the same origin and build committed: data_version moved by %d", n)
+	}
+	release()
+	if n := committed(); n != 0 {
+		t.Fatalf("data_version moved by %d before RefreshEnrolled", n)
+	}
+	if err := s.RefreshEnrolled(ctx, seen); err != nil {
+		t.Fatal(err)
+	}
+	if n := committed(); n != 1 {
+		t.Fatalf("RefreshEnrolled of %d servers: data_version moved by %d, want 1", len(seen), n)
+	}
+	for _, r := range servers {
+		want := testEnrollment
+		want.At = want.At.Add(time.Hour + time.Nanosecond)
+		if got := readServerState(t, s, r.id); !sameState(got, stateOf(r, want, r.entries, r.owner)) {
+			t.Fatalf("%s after RefreshEnrolled: %+v", r.id, got)
+		}
+	}
+}
+
+// TestLateRefreshChangesNothing records a refresh queued at the relay
+// origin the server then moved away from, the move itself timed earlier
+// as when two enrollments of one server overlap, and a refresh older
+// than one already recorded: neither changes the stored enrollment.
+func TestLateRefreshChangesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "edge.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close() //nolint:errcheck // test cleanup
+	ctx := context.Background()
+	servers := seedReconnecting(t, s, 2)
+	moved, refreshed := servers[0], servers[1]
+	stale := testEnrollment.At.Add(2 * time.Hour)
+	move := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: testEnrollment.AgentVersion, At: stale.Add(-time.Second)}
+	if _, _, err := s.EnrollServer(ctx, moved.id, moved.name, edgeproto.PolicyAccount, move); err != nil {
+		t.Fatal(err)
+	}
+	newer := testEnrollment
+	newer.At = stale.Add(time.Minute)
+	if err := s.RefreshEnrolled(ctx, []Seen{{ID: refreshed.id, RelayOrigin: testRelay, At: newer.At}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshEnrolled(ctx, []Seen{
+		{ID: moved.id, RelayOrigin: testRelay, At: stale},
+		{ID: refreshed.id, RelayOrigin: testRelay, At: stale},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readServerState(t, s, moved.id); !sameState(got, stateOf(moved, move, moved.entries, moved.owner)) {
+		t.Errorf("moved server after a late refresh: %+v, want %+v", got, move)
+	}
+	if got := readServerState(t, s, refreshed.id); !sameState(got, stateOf(refreshed, newer, refreshed.entries, refreshed.owner)) {
+		t.Errorf("refreshed server after an older refresh: %+v, want %+v", got, newer)
 	}
 }
 

@@ -2042,8 +2042,9 @@ exported, and the series of each regional relay
 never migrates or writes, and prints who the edge last saw on each origin pair,
 or on the pair of `--origin <relay origin>`. On a database below schema 2 it
 prints that nothing is recorded yet. The edge records only while an option that
-retires a pair is set, then for every pair: each claimed server's relay origin,
-time and build at each enrollment or claim; each pending sign-in's, device
+retires a pair is set, then for every pair: each claimed server's relay origin
+and build at each enrollment or claim, and its time, which an enrollment that
+changes nothing else updates at most once an hour; each pending sign-in's, device
 token's and session's sign-in origin when it is issued; for a device token or
 session issued earlier, the origin it is next used at, on the API or through the
 relay, and for a device sign-in started earlier and completed while recording,
@@ -2061,7 +2062,7 @@ begins a new period. A shorter run without the option in between writes
 nothing, so the period does not show it, and neither does an image rolled back
 in that time; what such a run issued has no origin. Per pair the report lists the servers
 last enrolled or claimed at its relay origin (id, name, owner login, build,
-when; a name or build that holds a non-printing character is printed quoted),
+when, to within an hour; a name or build that holds a non-printing character is printed quoted),
 and counts by last use within 1, 7 and 30 days and in all: device tokens issued
 at its sign-in origin, those first seen there, accounts with an unexpired
 session there, accounts with device tokens there and none recorded at another

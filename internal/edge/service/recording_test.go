@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
@@ -185,8 +186,20 @@ func TestEnrollmentRecordsOrigin(t *testing.T) {
 	if got := h.column(t, `SELECT relay_origin FROM connector_use WHERE server_id = ?`, id); got != testRelay2 {
 		t.Errorf("connector use records %q", got)
 	}
+	enrolledAt := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id)
+	h.clock.Advance(time.Hour + time.Second)
+	seen := h.clock.Now().UnixNano()
+	if claimed, err := relay.Enroll(context.Background(), id, "workstation", edgeproto.PolicyAccount, testRelay, "v2.1.0"); err != nil || !claimed {
+		t.Fatalf("enroll again past the hour: %v %v", claimed, err)
+	}
+	if got := h.column(t, `SELECT enrolled_at FROM servers WHERE id = ?`, id); got != enrolledAt {
+		t.Errorf("an enrollment that changed nothing but its time wrote it at once: %s, was %s", got, enrolledAt)
+	}
 	if err := h.svc.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if got := h.column(t, `SELECT enrolled_at = ? FROM servers WHERE id = ?`, seen, id); got != "1" {
+		t.Errorf("a recording edge's close did not record the queued enrollment time")
 	}
 	if got := h.column(t, `SELECT stopped_at = ? FROM origin_recording`, h.clock.Now().UnixNano()); got != "1" {
 		t.Errorf("a recording edge's close did not record when it stopped")

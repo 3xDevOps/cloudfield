@@ -61,11 +61,11 @@ func cmdWrites(args []string) error {
 	}{
 		{"ServerBlocked (read)", func(id *identity) error { _, err := st.ServerBlocked(ctx, id.serverID); return err }},
 		{"EnrollServer, values unchanged (no origin recording)", func(id *identity) error {
-			_, err := st.EnrollServer(ctx, id.serverID, "srv-"+strconv.Itoa(id.idx), edgeproto.PolicyAccount, edgestore.Enrollment{})
+			_, _, err := st.EnrollServer(ctx, id.serverID, "srv-"+strconv.Itoa(id.idx), edgeproto.PolicyAccount, edgestore.Enrollment{})
 			return err
 		}},
 		{"EnrollServer, origin recording", func(id *identity) error {
-			_, err := st.EnrollServer(ctx, id.serverID, "srv-"+strconv.Itoa(id.idx), edgeproto.PolicyAccount,
+			_, _, err := st.EnrollServer(ctx, id.serverID, "srv-"+strconv.Itoa(id.idx), edgeproto.PolicyAccount,
 				edgestore.Enrollment{RelayOrigin: "http://127.0.0.1:1", AgentVersion: "v0.0.0-edgescale", At: time.Now()})
 			return err
 		}},

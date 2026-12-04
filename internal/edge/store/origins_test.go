@@ -148,11 +148,11 @@ func TestOriginWriters(t *testing.T) {
 	}
 	claim(t, s, serverA, "alpha", me)
 	later := testNow.Add(time.Hour)
-	if claimed, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount,
+	if claimed, _, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount,
 		Enrollment{RelayOrigin: testRelay2, AgentVersion: "v2.0.0", At: later}); err != nil || !claimed {
 		t.Fatalf("enroll = %v, %v", claimed, err)
 	}
-	if claimed, err := s.EnrollServer(ctx, serverB, "beta", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
+	if claimed, _, err := s.EnrollServer(ctx, serverB, "beta", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
 		t.Fatalf("enroll an unclaimed server = %v, %v", claimed, err)
 	}
 	var origin, build string
@@ -164,7 +164,7 @@ func TestOriginWriters(t *testing.T) {
 	if n := countRows(t, s, "servers"); n != 1 {
 		t.Fatalf("enrolling an unclaimed server created a row: %d servers", n)
 	}
-	if _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil {
+	if _, _, err := s.EnrollServer(ctx, serverA, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRow(`SELECT relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, serverA).
@@ -441,7 +441,7 @@ func TestRetiringReport(t *testing.T) {
 	me, other := owner(), edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
 	claim(t, s, serverA, "alpha", me)
 	claim(t, s, serverB, "beta", other)
-	if _, err = s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount,
+	if _, _, err = s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount,
 		Enrollment{RelayOrigin: testRelay2, AgentVersion: "v2.0.0", At: testNow}); err != nil {
 		t.Fatal(err)
 	}
