@@ -823,3 +823,46 @@ func TestEvidencePruneWaitsForClonesHoldingNoEngineLock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEvidencePruneWaitingForEngineLocksHoldsNoClone(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	// Another workspace's slow mirror fetch holds fileWriteMu.
+	e.fileWriteMu.Lock()
+	pruned := make(chan error, 1)
+	go func() { pruned <- e.pruneEvidence(t.Context(), "ws1") }()
+	clone := e.repoLock("ws1")
+	for range 200 {
+		if !clone.TryRLock() {
+			break
+		}
+		clone.RUnlock()
+		time.Sleep(time.Millisecond)
+	}
+	launched := make(chan error, 1)
+	go func() {
+		_, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "launch", "")
+		launched <- err
+	}()
+	select {
+	case err := <-launched:
+		if err != nil {
+			t.Errorf("launch while the prune waits for fileWriteMu: %v", err)
+		}
+		launched = nil
+	case <-time.After(10 * time.Second):
+		t.Error("a launch waited for another workspace's hold of fileWriteMu behind a pending prune")
+	}
+	select {
+	case err := <-pruned:
+		t.Fatalf("the prune finished while fileWriteMu was held: %v", err)
+	default:
+	}
+	e.fileWriteMu.Unlock()
+	if launched != nil {
+		<-launched
+	}
+	if err := <-pruned; err != nil {
+		t.Fatal(err)
+	}
+}
