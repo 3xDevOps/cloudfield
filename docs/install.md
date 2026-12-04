@@ -1041,6 +1041,12 @@ path the binary started from; on Windows, where `cloudfield` is a
 `--server-id` default to the linked server, with its key. Pass
 `--server-id <id> --edge-url <edge>` (through the edge) or `--server` only for a
 different server. `cloudfield daemon run` runs in the foreground.
+Without `--remote`, the daemon picks the clone's remote when it starts and
+prints it: `aether` when the clone has it, wherever it points; else a
+`cloudfield` remote whose URL is on the server's address or edge host; else
+`aether`. A `cloudfield` remote that points elsewhere, such as your own
+upstream, is never used. A `--remote aether` or `--remote cloudfield` the clone lacks falls back
+to the remote it picks, with a line saying so.
 
 A workspace's base branch is whatever members push, unless an admin gives it
 a source mirror: a read-only repository the server fetches from, with a deploy
