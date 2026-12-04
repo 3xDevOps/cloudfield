@@ -346,9 +346,10 @@ func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeprot
 // one transaction. The caller validates the entries. A member entry for
 // an account whose deletion the server is owed (PendingDeletions) is not
 // stored: the server has not removed it yet. A directory equal to the
-// stored one, in the same order, records nothing: the server pushes its
-// directory at every enrollment. Only a read that proves it skips the
-// writer.
+// stored one, in the same order, records nothing unless the server also
+// stores a member entry for an account whose deletion it is owed: the
+// server pushes its directory at every enrollment. Only a read that
+// proves it skips the writer.
 func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
 	return s.replaceDirectory(ctx, serverID, entries, nil)
 }
@@ -367,7 +368,7 @@ func (s *Store) ReplaceRetriedDirectory(ctx context.Context, serverID string, en
 }
 
 func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed *time.Time) error {
-	if same, err := s.sameDirectory(ctx, serverID, entries); err == nil && same {
+	if same, err := s.sameDirectory(ctx, serverID, entries, pushed); err == nil && same {
 		return nil
 	}
 	if s.directoryTx != nil {
@@ -443,10 +444,20 @@ func storedEntry(e edgeproto.DirectoryEntry) entryRow {
 // sameDirectory reports whether the claimed server serverID stores
 // exactly entries, in their order: the first entry that matches an
 // account gives its role, and rows are inserted, so numbered, in the
-// order pushed.
-func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) (bool, error) {
+// order pushed. It reports false while serverID stores a member entry
+// for an account whose deletion it is owed, or, for a retried push
+// (pushed not nil), is owed a deletion recorded at or after pushed.
+func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed *time.Time) (bool, error) {
+	var since sql.NullInt64
+	if pushed != nil {
+		since = sql.NullInt64{Int64: unix(*pushed), Valid: true}
+	}
 	rows, err := s.rdb.QueryContext(ctx, `SELECT e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at
-		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id WHERE s.id = ? ORDER BY e.rowid`, serverID)
+		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id
+		WHERE s.id = ? AND NOT EXISTS (SELECT 1 FROM pending_account_deletions d WHERE d.server_id = s.id
+			AND (d.created_at >= ? OR EXISTS (SELECT 1 FROM directory_entries m WHERE m.server_id = s.id
+				AND m.kind = 'member' AND m.provider = d.provider AND m.subject = d.subject)))
+		ORDER BY e.rowid`, serverID, since)
 	if err != nil {
 		return false, err
 	}
