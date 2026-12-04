@@ -154,25 +154,27 @@ func foldKey(key string) string {
 // Frontmatter is why a is left out for its frontmatter, empty when it is
 // kept: on a Frontmatter slot, a file whose first non-blank line starts
 // with "---" must close that block with a "---" line, and each other line
-// in it must be blank, a comment, indented by spaces under a key, or a
-// plain key at column 0 that is none of grantKeys.
+// in it must be blank, a comment, indented by spaces or a "- " item under
+// a key, or a plain key at column 0 that is none of grantKeys. A lone CR
+// ends a line, as it does for the YAML parser Claude Code uses.
 func (a AgentFile) Frontmatter() string {
 	if s, _ := SlotOf(a.Agent, a.Path); !s.Frontmatter {
 		return ""
 	}
-	lines := strings.Split(strings.TrimPrefix(string(a.Content()), "\ufeff"), "\n")
+	text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.TrimPrefix(string(a.Content()), "\ufeff"))
+	lines := strings.Split(text, "\n")
 	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
 		lines = lines[1:]
 	}
-	if len(lines) == 0 || !strings.HasPrefix(lines[0], "---") {
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "---") || strings.Trim(lines[0], "- \t") == "" && strings.TrimRight(lines[0], " \t") != "---" {
 		return ""
 	}
-	if strings.TrimRight(lines[0], " \t\r") != "---" {
+	if strings.TrimRight(lines[0], " \t") != "---" {
 		return "its frontmatter cannot be read: text follows the opening ---"
 	}
 	declared, keyed := []string{}, false
 	for _, line := range lines[1:] {
-		line = strings.TrimRight(line, " \t\r")
+		line = strings.TrimRight(line, " \t")
 		switch {
 		case line == "---":
 			if len(declared) > 0 {
@@ -181,7 +183,7 @@ func (a AgentFile) Frontmatter() string {
 			return ""
 		case line == "" || line[0] == '#':
 			continue
-		case line[0] == ' ' && keyed:
+		case keyed && (line[0] == ' ' || line == "-" || strings.HasPrefix(line, "- ")):
 			continue
 		}
 		key, _, ok := strings.Cut(line, ":")

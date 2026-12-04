@@ -638,8 +638,9 @@ permission prompts, and `allowed-tools` lets tools run without asking
 [skills](https://code.claude.com/docs/en/skills)). Such a file is left out
 and listed under `left_out` with the key, never its value, and so is one
 whose frontmatter does not end or has a line that is not a plain key at
-column 0 or a value indented under one. Keys are matched ignoring case,
-`-` and `_`. Codex's `AGENTS.md` has no frontmatter.
+column 0 or a value under one (indented, or a `- ` list item). A carriage
+return ends a line, with or without a newline after it. Keys are matched
+ignoring case, `-` and `_`. Codex's `AGENTS.md` has no frontmatter.
 A symlink is never followed, and a file over 256 KiB or not text is not
 taken; each is listed under `left_out`. A file the secret scanner flags is
 left out by its path, never its content. The file stores each as the
