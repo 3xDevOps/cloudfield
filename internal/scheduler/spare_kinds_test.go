@@ -108,6 +108,23 @@ func (e *testEnv) subsession(t *testing.T, parent *domain.Run, key string, id do
 		domain.LaunchOptions{ReservedRunID: reserved.RunID, FromCommit: base, FromBranch: parent.Branch})
 }
 
+// waitSpares waits until the member has a ready spare for every kind of
+// launch they made. One that still starts holds their cache lock, and a
+// launch that finds the lock held leaves the spare it was reserved under.
+func (e *testEnv) waitSpares(t *testing.T) {
+	t.Helper()
+	waitFor(t, "a spare for every kind of launch the member made", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		for _, slot := range e.sched.members[e.member.ID].slots {
+			if slot.spare == nil || !slot.spare.ready {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // leadWithSpare launches a lead and its first subsession, and returns the
 // lead with the spare then made for its next one, not yet reserved.
 func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.RunID) {
@@ -119,16 +136,17 @@ func leadWithSpare(t *testing.T, e *testEnv) (parent *domain.Run, spare domain.R
 		t.Fatal(err)
 	}
 	e.opened(t, first.ID)
-	waitFor(t, "the spare for the lead's next subsession", func() bool {
-		e.sched.mu.Lock()
-		defer e.sched.mu.Unlock()
-		for target, slot := range e.sched.members[e.member.ID].slots {
-			if target.parent == parent.ID && slot.spare != nil && slot.spare.ready {
-				spare = slot.spare.run
-			}
+	e.waitSpares(t)
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	for target, slot := range e.sched.members[e.member.ID].slots {
+		if target.parent == parent.ID {
+			spare = slot.spare.run
 		}
-		return spare != ""
-	})
+	}
+	if spare == "" {
+		t.Fatal("no spare for the lead's next subsession")
+	}
 	return parent, spare
 }
 
@@ -150,6 +168,7 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	if own := e.launchClaude(t, "not a subsession", domain.LaunchOptions{}); own.ID == spare {
 		t.Fatal("a launch that is no subsession claimed the spare made for one")
 	}
+	e.waitSpares(t)
 	e.reserve(t, parent, spare)
 	vm := e.rt.byName(string(spare))
 	if vm.spec.Env[coordtransport.SubsessionEnv] != "1" {

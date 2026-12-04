@@ -210,12 +210,22 @@ func TestTheGuardDoesNotWaitForASpareWithNoVMYet(t *testing.T) {
 	t.Parallel()
 	e, rt := newSpareEnv(t)
 	session, _ := spareAndSession(t, e, rt)
-	e.sched.dropSpares(t.Context(), true, nil)
-	// The dropped spare's removal takes the cache lock too, after the
-	// destroy dropSpares waits for.
-	e.waitNoSpares(t)
+	e.sched.mu.Lock()
+	slots := e.sched.members[e.member.ID].slots
+	var target spareTarget
+	for kind := range slots {
+		target = kind
+	}
+	e.sched.mu.Unlock()
+	// The kind of launch is forgotten with its spare until the cache lock
+	// is held: the start that made the spare goes on to make the member's
+	// next, which would be another of this kind.
+	e.sched.DropSpares(t.Context(), e.member.ID, true)
 	unlock := e.sched.cfg.Homes.LockCaches(e.member.ID)
 	defer unlock()
+	e.sched.mu.Lock()
+	slots[target] = &spareSlot{last: time.Now()}
+	e.sched.mu.Unlock()
 	e.sched.goSpares(e.member.ID)
 	waitFor(t, "the spare's start to reach the cache lock", func() bool {
 		spares, err := e.sched.cfg.Store.ListSpareRuns(t.Context())
