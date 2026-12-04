@@ -33,9 +33,9 @@ export interface TimelineSlice {
   feedOlder: boolean
   /**
    * How far the current opening read got: `head` once its probe found the
-   * log head, `page` once a data page, forward or older, landed after that.
-   * Only at `page` do rows on screen run up to `feedCursor`; before it the
-   * cursor is an earlier read's or the bare floor.
+   * log head, `page` once a forward data page landed after that. Only at
+   * `page` do rows on screen run up to `feedCursor`; before it the cursor is
+   * an earlier read's or the bare floor, so "Load older" waits for `page`.
    */
   feedReached: 'nothing' | 'head' | 'page'
   /** Bumped per open; a read with a stale stamp writes nothing, so old-filter pages never land in the new feed. */
@@ -121,7 +121,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
           ? [...s.feed, ...fresh].sort((a, b) => a.seq - b.seq)
           : s.feed,
         feedCursor: Math.max(s.feedCursor, cursor),
-        feedReached: s.feedReached === 'nothing' ? 'nothing' : 'page',
+        feedReached: 'page',
       }
     }),
   setFeedLoading: (feedLoading, feedError = null) =>

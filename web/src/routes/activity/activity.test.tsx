@@ -650,7 +650,27 @@ describe('activity reader', () => {
     expect(useStore.getState().feedTruncated).toBe(false)
   })
 
-  it('keeps rows Load older showed after a failed first page and reads on from them on reconnect', async () => {
+  it('offers Load older only once a forward page landed, so a reconnect reads the head again', async () => {
+    const { client, log } = growingLogApi()
+    log.failPage = true
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+    log.failPage = false
+
+    const older = screen.getByRole('button', { name: 'Load older' })
+    expect(older).toHaveProperty('disabled', true)
+    fireEvent.click(older)
+
+    log.head = head + 1200
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(log.head - window)
+    expect(useStore.getState().feed.map((e) => e.seq)).not.toContain(3400)
+  })
+
+  it('reads the window under a live event when the first page failed and Load older was clicked', async () => {
     const { client, log } = growingLogApi()
     log.failPage = true
     openActivity(client)
@@ -658,18 +678,18 @@ describe('activity reader', () => {
     log.failPage = false
 
     fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
-    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400]))
+    log.head = head + 1
+    act(() => {
+      useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: log.head })
+      useStore.setState({ lastSeq: log.head })
+    })
 
-    log.head = head + 200
-    const before = windowsAsked(client).length
-    reconnect()
-
-    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
-    expect(windowsAsked(client)[before]).toBe(head - window)
-    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
+    await vi.waitFor(() => expect(windowsAsked(client)).toContain(log.head - window))
+    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
+    expect(useStore.getState().feedCursor).toBe(log.head)
   })
 
-  it('reads the head again on reconnect when Load older ran from a floor whose probe failed', async () => {
+  it('offers no Load older from a floor whose probe failed', async () => {
     const { client, log } = growingLogApi()
     openActivity(client)
     await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
@@ -679,14 +699,28 @@ describe('activity reader', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('502')
     log.failProbe = false
 
+    const before = windowsAsked(client).length
+    const older = screen.getByRole('button', { name: 'Load older' })
+    expect(older).toHaveProperty('disabled', true)
+    fireEvent.click(older)
+    expect(windowsAsked(client)).toHaveLength(before)
+  })
+
+  it('keeps rows Load older showed and reads on from the head on reconnect', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
     fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
     await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400]))
 
+    log.head = head + 200
     const before = windowsAsked(client).length
     reconnect()
 
-    await vi.waitFor(() => expect(windowsAsked(client).length).toBeGreaterThan(before))
-    expect(windowsAsked(client)[before]).toBe(head - window)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(head)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
   })
 
   it('abandons a read the view has already moved on from', async () => {
@@ -733,5 +767,6 @@ describe('raw events', () => {
 
     expect(await screen.findByText(/502 Bad Gateway/)).toBeTruthy()
     expect(screen.queryByText('Nothing recorded for this session yet.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Load older' })).toHaveProperty('disabled', true)
   })
 })

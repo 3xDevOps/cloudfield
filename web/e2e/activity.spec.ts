@@ -38,7 +38,8 @@ test('Activity narrows the log from one filter and switches to agent messages', 
 
   // Every read of a filter opens with a probe past the log head; holding or
   // failing it shows what the list holds before the new filter's rows arrive.
-  let probe: 'pass' | 'hold' | 'fail' = 'pass'
+  let probe: 'pass' | 'hold' | 'fail' | 'far' = 'pass'
+  let pages: 'pass' | 'fail' = 'pass'
   let probes = 0
   let release = () => {}
   let held = Promise.resolve()
@@ -47,9 +48,12 @@ test('Activity narrows the log from one filter and switches to agent messages', 
     held = new Promise<void>((resolve) => { release = resolve })
   }
   await page.route('**/api/v1/workspace.timeline', async (route) => {
-    if (route.request().postDataJSON().after_seq !== Number.MAX_SAFE_INTEGER) return route.continue()
+    if (route.request().postDataJSON().after_seq !== Number.MAX_SAFE_INTEGER) {
+      return pages === 'fail' ? route.fulfill({ status: 500 }) : route.continue()
+    }
     probes++
     if (probe === 'fail') return route.fulfill({ status: 500 })
+    if (probe === 'far') return route.fulfill({ json: { events: [], next_seq: 10_000, more: false } })
     if (probe === 'hold') await held
     return route.continue()
   })
@@ -80,12 +84,25 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   await expect(rows).toHaveCount(0)
   probe = 'pass'
 
+  // A head far past the window, then a failed first page: Load older stays
+  // disabled until a forward page lands, so it never reads under a floor the
+  // rows on screen do not reach.
+  const older = page.getByRole('button', { name: 'Load older' })
+  probe = 'far'
+  pages = 'fail'
+  await show('Session state')
+  await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toBeVisible()
+  await expect(older).toBeDisabled()
+  probe = 'pass'
+  pages = 'pass'
+
   // A live event lands after the probe failed: the next read opens this
   // filter's window at the head, not where Session state's read stopped, so
   // the earlier protection changes show beside the live one.
   probe = 'fail'
   await show('Session protection')
   await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toBeVisible()
+  await expect(older).toBeDisabled()
   probe = 'pass'
   await alice.api.rpc('run.protect', { run_id: run.id, protected: true })
   await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toHaveCount(0)

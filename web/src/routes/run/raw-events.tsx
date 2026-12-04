@@ -16,6 +16,7 @@ function RawEvents({ run, client }: { run: RunRecord; client: Api }) {
   const loading = useStore((s) => s.feedLoading)
   const error = useStore((s) => s.feedError)
   const truncated = useStore((s) => s.feedTruncated)
+  const paged = useStore((s) => s.feedReached === 'page')
   const pinned = filters.workspaceID === run.workspace_id && filters.runID === run.id
 
   // Runs before the pin below, so it restores the filters Activity chose.
@@ -44,7 +45,7 @@ function RawEvents({ run, client }: { run: RunRecord; client: Api }) {
       {truncated && <p className="text-ui-sm text-muted">Stopped after {pageBudget} entries, so part of this stretch is not shown.</p>}
       {older && (
         <div>
-          <Button variant="ghost" size="sm" disabled={loading} onClick={() => void olderFeed(useStore, client)}>Load older</Button>
+          <Button variant="ghost" size="sm" disabled={loading || !paged} onClick={() => void olderFeed(useStore, client)}>Load older</Button>
         </div>
       )}
     </div>
