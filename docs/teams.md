@@ -434,12 +434,19 @@ session's repositories does not stop the others.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
-refused, its page shows a line under its header for each repository not
-published; the session's status and reason stay what its end set:
+refused, its page shows a **Branch not published** box under its header
+for each repository not published, with a copy button on the command; the
+session's status and reason stay what its end set, and its timeline gets
+the same words:
 
 ```
-Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay with the session's checkout, and the server, when it starts and then every hour, publishes them once the bound is raised. To raise it, an operator runs on the server: sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are 584 MiB (612368384 bytes), over this workspace's 512 MiB bound. To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 612368384
+The commits are kept; the server publishes them within the hour after that, or when it next starts.
 ```
+
+When the size was cut short, it reads `at least <size>`, the box asks for a
+bound above it, and the command ends in `<bytes>` for you to fill in.
 
 The server tries each such publish again when it starts and then every
 hour, whatever `--checkout-ttl` is. A try moves the branch to the session's
@@ -449,10 +456,10 @@ tip a member pushed that the HEAD descends from. A try at an unchanged
 bound packs nothing; each change of the bound packs once, even to a bound
 still below the size, and so does the first try after a server restart. A
 try has no deadline: like any publish, it fails once its pack stops
-arriving for 2 minutes. Once the branch holds the HEAD, the line goes and
+arriving for 2 minutes. Once the branch holds the HEAD, the box goes and
 the session's timeline notes the publish. When a member deleted the
 branch, or moved it to a commit that does not hold the HEAD, the try writes
-nothing and the line says so instead:
+nothing and the box says so instead:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: a member moved it to a commit that does not hold the session's HEAD <commit>. The commits stay with the session's checkout until a ref of the workspace holds that HEAD or the session is deleted.
