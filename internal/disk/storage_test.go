@@ -220,3 +220,11 @@ func TestCachePoolsShareGlobalInodeAccountingWithoutFollowingLinks(t *testing.T)
 		t.Fatal("invalid cache root was reported as an empty inventory")
 	}
 }
+
+func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
+	for _, name := range []string{"aether.db", "aether.db-wal", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
+		if kind, _ := componentOwner(name); kind != "database" {
+			t.Errorf("%s counts as %s, want database", name, kind)
+		}
+	}
+}

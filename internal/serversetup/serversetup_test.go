@@ -11,6 +11,32 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
+func TestConfigFileReadsTheNewPathElseTheOld(t *testing.T) {
+	dir := t.TempDir()
+	newPath, oldPath := filepath.Join(dir, "cloudfield", "server.conf"), filepath.Join(dir, "aether", "server.conf")
+	if got := configFile(newPath, oldPath); got != oldPath {
+		t.Fatalf("neither: %s, want %s", got, oldPath)
+	}
+	if err := os.Symlink("cloudfield", filepath.Join(dir, "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if got := configFile(newPath, oldPath); got != oldPath {
+		t.Fatalf("a link to itself at the new name: %s, want %s", got, oldPath)
+	}
+	if err := os.Remove(filepath.Join(dir, "cloudfield")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "cloudfield"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := configFile(newPath, oldPath); got != newPath {
+		t.Fatalf("both: %s, want %s", got, newPath)
+	}
+}
+
 func TestParseIgnoresCommentsAndBlankLines(t *testing.T) {
 	values, err := Parse(strings.NewReader(`# the listen address
 

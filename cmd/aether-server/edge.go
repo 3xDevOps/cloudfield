@@ -72,7 +72,8 @@ func (v *accessPolicyValue) Set(s string) error {
 // uses. extra, when set, declares the command's own flags.
 func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveOptions, string, []string, error) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	configPath := fs.String("config", serversetup.DefaultConfigPath, "options file to read")
+	defaultConfig := serversetup.ConfigFile()
+	configPath := fs.String("config", defaultConfig, "options file to read")
 	o := serveFlags(fs)
 	if extra != nil {
 		extra(fs)
@@ -80,7 +81,7 @@ func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveO
 	if err := fs.Parse(args); err != nil {
 		return nil, "", nil, err
 	}
-	config, _, err := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
+	config, _, err := applyConfigFile(fs, *configPath, *configPath == defaultConfig)
 	if err != nil {
 		return nil, "", nil, err
 	}

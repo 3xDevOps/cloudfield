@@ -422,7 +422,8 @@ func serve(args []string) error {
 		cancel()
 	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", serversetup.DefaultConfigPath,
+	defaultConfig := serversetup.ConfigFile()
+	configPath := fs.String("config", defaultConfig,
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
 	fs.Usage = func() {
@@ -433,7 +434,7 @@ func serve(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
+	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == defaultConfig || *configPath == serversetup.DefaultConfigPath)
 	if configErr != nil {
 		return configErr
 	}
