@@ -442,7 +442,19 @@ func (s *Server) edgeInvitee(ctx context.Context, ids store.IdentityStore, accou
 	// approves the device first, under either policy, after the person
 	// joining was told whose member they would act as.
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount || inv.Member != "" {
-		return nil, s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		err = s.invitationDevice(ctx, ids, inv, account, keyLine, label)
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		// Since joinedInvitation read it, the invitation closed or the
+		// account became a member.
+		if m, lookupErr := ids.GetMemberByIdentity(ctx, account.Provider, account.Subject); !errors.Is(lookupErr, store.ErrNotFound) {
+			return m, lookupErr
+		}
+		if _, joinErr := s.joinedInvitation(ctx, ids, account, invitation, secret); joinErr != nil {
+			return nil, joinErr
+		}
+		return nil, err
 	}
 	m, err := s.acceptInvitation(ctx, ids, inv, account)
 	if errors.Is(err, store.ErrNotFound) {
