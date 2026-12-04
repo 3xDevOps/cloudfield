@@ -797,7 +797,11 @@ func (e *Engine) scratchObjects(dir, checkout string, run domain.RunID) (string,
 	if repo, err := e.borrowedRepo(dir); err != nil || repo != "" {
 		return filepath.Join(dir, "index"), err
 	}
-	return borrowObjects(dir, filepath.Join(checkout, ".git", "objects"), run)
+	_, objects, err := e.checkoutGitFiles(checkout)
+	if err != nil {
+		return "", err
+	}
+	return borrowObjects(dir, objects, run)
 }
 
 // borrowObjects is scratchObjects for any object database to borrow from.
@@ -850,7 +854,11 @@ func (e *Engine) scratchIndex(dir, checkout string, run domain.RunID) (string, e
 	// Seeding from the checkout's own index carries git's stat cache over,
 	// so staging costs a scan of the worktree rather than a rehash of every
 	// tracked file. A checkout without one still works.
-	data, err := os.ReadFile(filepath.Join(checkout, ".git", "index"))
+	ckIndex, _, err := e.checkoutGitFiles(checkout)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(ckIndex)
 	if err != nil {
 		return index, nil
 	}

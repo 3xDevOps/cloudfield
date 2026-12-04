@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -169,6 +168,10 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
+	_, objects, err := e.checkoutGitFiles(checkout)
+	if err != nil {
+		return "", err
+	}
 	// The ref update below expects this value, so a fetch that overlapped
 	// another fails instead of moving the ref back. Empty means absent.
 	old, err := e.resolveCheckoutRef(checkout, ref)
@@ -186,7 +189,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
 		return "", err
 	}
-	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+filepath.Join(checkout, ".git", "objects"))
+	env := append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+objects)
 	haves := []string{dst.Base}
 	if tip, tipErr := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+dst.Branch); tipErr == nil {
 		haves = append(haves, tip)

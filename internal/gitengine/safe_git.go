@@ -419,7 +419,10 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	if _, objectsErr := e.scratchObjects(store, checkout, run); objectsErr != nil {
 		return "", false, objectsErr
 	}
-	index := filepath.Join(checkout, ".git", "index")
+	index, _, err := e.checkoutGitFiles(checkout)
+	if err != nil {
+		return "", false, err
+	}
 	out, over, err := e.gitWorktree(ctx, checkout, store, index, limit, args...)
 	return out, over, err
 }

@@ -315,6 +315,43 @@ func (e *Engine) openCheckoutRoot(checkout string) (*os.Root, error) {
 	return rootfs.OpenRoot(e.checkoutsRoot, filepath.ToSlash(rel))
 }
 
+// checkoutGitFiles opens a run checkout's own Git metadata through rootfs so no
+// component is a symlink leading out of the checkout, and returns the index and
+// object-store paths the server's git commands use. It refuses a .git or
+// .git/objects that is not a real directory, a .git/index that is not a
+// regular file, and any .git/objects/info/alternates (a run checkout is a
+// clone --local and has none); a missing index is allowed and its path still
+// returned, as a fresh checkout has none. FileDiff opens the same files the
+// same way.
+func (e *Engine) checkoutGitFiles(checkout string) (index, objects string, err error) {
+	root, err := e.openCheckoutRoot(checkout)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = root.Close() }()
+	gitRoot, err := rootfs.OpenRoot(root, ".git")
+	if err != nil {
+		return "", "", fmt.Errorf("gitengine: open checkout git directory %s: %w", checkout, err)
+	}
+	defer func() { _ = gitRoot.Close() }()
+	objectsRoot, err := rootfs.OpenRoot(gitRoot, "objects")
+	if err != nil {
+		return "", "", fmt.Errorf("gitengine: open checkout git objects %s: %w", checkout, err)
+	}
+	defer func() { _ = objectsRoot.Close() }()
+	if _, lerr := objectsRoot.Lstat("info/alternates"); !errors.Is(lerr, fs.ErrNotExist) {
+		return "", "", fmt.Errorf("%w: checkout git objects %s has an alternates file", ErrInvalidPath, checkout)
+	}
+	if info, lerr := gitRoot.Lstat("index"); lerr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", "", fmt.Errorf("%w: checkout git index %s is not a regular file", ErrInvalidPath, checkout)
+		}
+	} else if !errors.Is(lerr, fs.ErrNotExist) {
+		return "", "", fmt.Errorf("gitengine: inspect checkout git index %s: %w", checkout, lerr)
+	}
+	return filepath.Join(gitRoot.Name(), "index"), objectsRoot.Name(), nil
+}
+
 func (e *Engine) readCheckoutFile(checkout, path string, maxBytes int) ([]byte, bool, int64, error) {
 	file, opened, err := e.OpenCheckoutFile(checkout, path)
 	if err != nil {
