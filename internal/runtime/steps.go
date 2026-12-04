@@ -97,6 +97,11 @@ func Part(ctx context.Context, name string, args ...any) {
 // total_ms, every step as <name>_ms in the order they ended, and then every
 // part. Time after the last step is in the total only.
 func LogSteps(ctx context.Context, msg string, args ...any) {
+	LogStepsAt(ctx, slog.LevelInfo, msg, args...)
+}
+
+// LogStepsAt is LogSteps at level.
+func LogStepsAt(ctx context.Context, level slog.Level, msg string, args ...any) {
 	s, _ := ctx.Value(stepsKey{}).(*steps)
 	if s == nil {
 		return
@@ -109,7 +114,7 @@ func LogSteps(ctx context.Context, msg string, args ...any) {
 		args = append(args, p.attrs...)
 		p.mu.Unlock()
 	}
-	slog.Info(msg, args...)
+	slog.Log(ctx, level, msg, args...)
 }
 
 func milliseconds(d time.Duration) float64 {

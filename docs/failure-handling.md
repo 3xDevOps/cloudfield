@@ -1443,12 +1443,8 @@ INFO scheduler: wake steps run=<run id> attempt=1 host_cpu_some_avg10=... runnin
 
 Steps are in the order they ended, and each covers everything since the step
 before it. `total_ms` is the whole launch or wake; what it holds beyond the
-steps came after the last one. A launch that fails logs no such line. A wake
-that fails after its admission logs its line with `error=` and the error;
-one refused before that started nothing and logs none. `attempt` counts the
-wakes this server process tried since the session fell asleep, failed ones
-included, so a wake that keeps failing shows as a rising `attempt`. A step
-that did not run is absent: a session in a Docker container has
+steps came after the last one. A launch or wake that fails logs no such
+line. A step that did not run is absent: a session in a Docker container has
 none of the steps from `image_ms` to `helper_boot_ms`, and a wake that
 started the session from its disks has a launch's steps from `prepare_ms` to
 `helper_boot_ms` as well. A step that ran twice, as in such a wake or in a
@@ -1479,6 +1475,17 @@ launch retried on an older image, is on the line twice.
 | `helper_ms` | Wake: until the guest's helper answers. |
 | `saved_state_ms` | Wake: setting the guest's clock and recording the wake. The saved state stays: the guest's memory is mapped from it. |
 | `reattach_ms` | Wake: taking up the agent, its terminal, the diff watch and the terminals again. In a Docker container, also starting the container. |
+
+A wake that fails logs what its line would hold, and `error=`, on its
+failure line instead: at INFO for the first failure, and at DEBUG for each
+after it until a wake succeeds, as an owed wake is tried again every 30
+seconds. `attempt` counts the wakes this server process tried since the
+session fell asleep, failed ones included.
+
+```
+INFO scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds run=<run id> attempt=1 ... error=... total_ms=... wait_for_save_ms=... admission_ms=...
+DEBUG scheduler: wake a sleeping session run=<run id> attempt=2 ... error=... total_ms=... wait_for_save_ms=... admission_ms=...
+```
 
 An Enhanced session's launch returns before its agent has started. The start
 logs its own line when it ends, also when it failed, in which case
