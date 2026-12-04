@@ -199,6 +199,8 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
   const [read, setRead] = useState<ServerLiveSessionLimit | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
+  /** The browser keeps an unfinished number such as `1e` out of the value, which then reads as empty. */
+  const [malformed, setMalformed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const load = useCallback(() => {
@@ -212,6 +214,7 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
   useEffect(() => {
     setRead(null)
     setDraft(null)
+    setMalformed(false)
     if (offered) load()
   }, [offered, load])
   if (!offered) return null
@@ -226,7 +229,7 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
   const saved = read.max_live_sessions_per_member
   const shown = draft ?? (saved ? String(saved) : '')
   const typed = shown.trim() === '' ? 0 : Number(shown)
-  const invalid = !Number.isInteger(typed) || typed < 0 ? 'The limit must be a whole number, 0 or more.' : null
+  const invalid = malformed || !Number.isInteger(typed) || typed < 0 ? 'The limit must be a whole number, 0 or more.' : null
   const suggested = read.most_live
   const save = () => {
     setSaving(true)
@@ -264,10 +267,16 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
             placeholder="No limit"
             value={shown}
             disabled={saving}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value)
+              setMalformed(event.target.validity.badInput)
+            }}
           />
           {suggested > 0 && String(suggested) !== shown && (
-            <Button size="sm" variant="secondary" disabled={saving} onClick={() => setDraft(String(suggested))}>
+            <Button size="sm" variant="secondary" disabled={saving} onClick={() => {
+              setDraft(String(suggested))
+              setMalformed(false)
+            }}>
               Use {suggested}
             </Button>
           )}
