@@ -57,6 +57,27 @@ func TestLinkGivesEachBinaryItsSecondName(t *testing.T) {
 	assertLayout(t, dir, "bin")
 }
 
+// On a host moved to the Cloudfield names the real files have the second
+// names, and the first names are what Link makes.
+func TestLinkGivesAMovedHostItsOldNames(t *testing.T) {
+	skipOnWindows(t)
+	dir := t.TempDir()
+	writeBinaries(t, dir, "bin", "cloudfield", "cloudfield-server")
+	for range 2 {
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for bin, link := range map[string]string{"cloudfield": "aether", "cloudfield-server": "aether-server"} {
+		if info, err := os.Lstat(filepath.Join(dir, bin)); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("%s = %v, %v; want the regular file kept", bin, info, err)
+		}
+		if target, err := os.Readlink(filepath.Join(dir, link)); err != nil || target != bin {
+			t.Fatalf("%s -> %q, %v; want a link to %s", link, target, err, bin)
+		}
+	}
+}
+
 func TestLinkSkipsABinaryThatIsNotThere(t *testing.T) {
 	skipOnWindows(t)
 	dir := t.TempDir()

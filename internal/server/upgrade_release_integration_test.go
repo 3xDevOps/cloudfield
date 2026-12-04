@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // upgradeFromEnv names a published aether-server binary older than this
@@ -199,6 +200,23 @@ func TestIntegrationUpgradeFromReleaseMidTurn(t *testing.T) {
 	}
 	if got := strings.TrimSpace(runGit(t, dir, env, "log", "-1", "--format=%s", "FETCH_HEAD")); !strings.HasPrefix(got, "cloudfield: ") {
 		t.Errorf("the session started on the release ends with the commit %q, want a subject that starts with \"cloudfield: \"", got)
+	}
+
+	// This build reads the release's layout and writes no new name in it;
+	// the release put back by hand refuses the database this build opened.
+	e.termCleanly(t)
+	if got := StorePath(e.dataDir); got != filepath.Join(e.dataDir, "aether.db") {
+		t.Errorf("this build serves %s, want the release's aether.db", got)
+	}
+	if _, err := os.Lstat(filepath.Join(e.dataDir, "cloudfield.db")); !os.IsNotExist(err) {
+		t.Errorf("cloudfield.db after the update: %v, want none", err)
+	}
+	conf := filepath.Join(root, "server.conf")
+	downgrade := exec.CommandContext(ctx, oldBin, "serve", "--config", conf, "--data-dir", e.dataDir, "--addr", e.addr, "--standard-image", soakImage)
+	downgrade.Env = append(os.Environ(), selfupdate.OptOutEnv+"=1")
+	out, err := downgrade.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "is newer than this binary supports") {
+		t.Errorf("the release put back by hand: %v\n%s\nwant its schema refusal", err, out)
 	}
 }
 

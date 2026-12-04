@@ -24,6 +24,8 @@ const (
 	systemdClientEnv   = "CLOUDFIELD_SYSTEMD_CLIENT"
 	systemdPreviousEnv = "CLOUDFIELD_SYSTEMD_PREVIOUS"
 	systemdVersionsEnv = "CLOUDFIELD_SYSTEMD_VERSIONS"
+	systemdTreeEnv     = "CLOUDFIELD_SYSTEMD_TREE"
+	systemdBaseEnv     = "CLOUDFIELD_SYSTEMD_BASE"
 )
 
 type systemdRelease struct {
@@ -73,7 +75,7 @@ const (
 )
 
 type systemdBinaries struct {
-	server, client, previous string
+	server, client, previous, tree, base string
 }
 
 type systemdHost struct {

@@ -415,7 +415,8 @@ func serve(args []string) error {
 		linkSecondNames(host)
 	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	configPath := fs.String("config", serversetup.DefaultConfigPath,
+	defaultConfig := serversetup.ConfigFile()
+	configPath := fs.String("config", defaultConfig,
 		"options file; values here lose to flags passed on the command line")
 	o := serveFlags(fs)
 	fs.Usage = func() {
@@ -426,7 +427,7 @@ func serve(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == serversetup.DefaultConfigPath)
+	_, from, configErr := applyConfigFile(fs, *configPath, *configPath == defaultConfig || *configPath == serversetup.DefaultConfigPath)
 	if configErr != nil {
 		return configErr
 	}
@@ -436,6 +437,9 @@ func serve(args []string) error {
 		if err := json.Unmarshal([]byte(*o.agentDefinitions), &harnesses); err != nil {
 			return fmt.Errorf("invalid --agent-definitions JSON: %w", err)
 		}
+	}
+	if err := server.CheckDataDir(*o.dataDir); err != nil {
+		return err
 	}
 	// The last update's swap record is read before the store opens: a
 	// start that has to roll back must do so before this binary migrates
