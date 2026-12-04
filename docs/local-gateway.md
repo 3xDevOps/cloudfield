@@ -2653,8 +2653,11 @@ the server snapshot from loading.
   wherever it points, so the workspace check below names it. The user in the
   URL is not compared. A `cloudfield` remote that points elsewhere, such as a
   contributor's upstream, is never used. `link.repo` updates the remote it
-  picks and adds `aether` when there is none; `remote` in the `link.repo`
-  and `repo.push` answers names it. Below, `aether` stands for that remote.
+  picks, and the other of the two when it is on the server's host too, and
+  adds `aether` when there is none; `remote` in the `link.repo` and
+  `repo.push` answers names the picked one. `cloudfield edge` moves each of
+  the two that is on the old address. Below, `aether` stands for the picked
+  remote.
 - `repo.push` seeds the workspace. It first asks the `aether` remote for
   its copy of `<base>` with `git ls-remote --heads`, where `<base>` is that
   workspace's base branch. Only when the remote answers a tip does it fetch

@@ -153,27 +153,45 @@ type Remote struct {
 // before, so a caller's workspace check names it. The zero Remote is a
 // repository with neither.
 func CheckoutRemote(cfg cli.Config, repo string) (Remote, error) {
-	names, err := remotes(repo)
+	aliases, err := serverRemotes(repo)
 	if err != nil {
 		return Remote{}, err
 	}
+	return pickRemote(cfg, aliases), nil
+}
+
+func pickRemote(cfg cli.Config, aliases []Remote) Remote {
 	var aether Remote
+	for _, r := range aliases {
+		if _, ok := cfg.GitURLWorkspace(r.URL); ok {
+			return r
+		}
+		if r.Name == "aether" {
+			aether = r
+		}
+	}
+	return aether
+}
+
+// serverRemotes lists repo's cloudfield and aether remotes, in that order,
+// with their push URLs.
+func serverRemotes(repo string) ([]Remote, error) {
+	names, err := remotes(repo)
+	if err != nil {
+		return nil, err
+	}
+	var found []Remote
 	for _, name := range []string{"cloudfield", "aether"} {
 		if !slices.Contains(names, name) {
 			continue
 		}
 		url, err := pushURL(repo, name)
 		if err != nil {
-			return Remote{}, err
+			return nil, err
 		}
-		if _, ok := cfg.GitURLWorkspace(url); ok {
-			return Remote{Name: name, URL: url}, nil
-		}
-		if name == "aether" {
-			aether = Remote{Name: name, URL: url}
-		}
+		found = append(found, Remote{Name: name, URL: url})
 	}
-	return aether, nil
+	return found, nil
 }
 
 // pushURL is where a push to repo's remote name lands. `--push` is what

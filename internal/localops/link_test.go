@@ -327,27 +327,72 @@ func TestRepoForReadsAnOldConfigsCloneThroughCloudfield(t *testing.T) {
 }
 
 // Moving a link onto an edge moves the remote that pointed at the old
-// address under its own name, and the user in its URL is not compared.
+// address under its own name, and the user in its URL is not compared. A
+// config that names its clone only in Repo moves it too.
 func TestMoveRemoteMovesACloudfieldRemote(t *testing.T) {
 	requireGit(t)
 	testhome.Isolate(t)
+	for _, legacy := range []bool{false, true} {
+		prev := cli.Config{Addr: "old.example:2222", User: "aether"}
+		repo := t.TempDir()
+		git(t, repo, "init")
+		git(t, repo, "remote", "add", "cloudfield", cli.GitURL("cloudfield", prev.GitHost(), "ws_1"))
+		if legacy {
+			prev.Repo = repo
+		} else {
+			prev.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: repo}}
+		}
+		cfg := prev
+		cfg.Addr, cfg.ServerID = "", testServerID
+
+		moved, err := MoveRemote(prev, cfg, io.Discard, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Remote{"cloudfield", cli.GitURL("aether", cfg.GitHost(), "ws_1")}
+		if moved != want {
+			t.Fatalf("legacy %v: MoveRemote = %+v, want %+v", legacy, moved, want)
+		}
+		if got := git(t, repo, "remote", "get-url", "cloudfield"); got != want.URL {
+			t.Fatalf("legacy %v: cloudfield = %q, want %q", legacy, got, want.URL)
+		}
+	}
+}
+
+// A clone with both cloudfield and aether on the server's host keeps them
+// together when linked to another workspace and when the link moves to an
+// edge, so a released client reading aether follows.
+func TestLinkAndMoveKeepBothRemotesOnTheHost(t *testing.T) {
+	requireGit(t)
+	testhome.Isolate(t)
 	prev := cli.Config{Addr: "old.example:2222", User: "aether"}
-	cfg := cli.Config{User: "aether", ServerID: testServerID}
 	repo := t.TempDir()
 	git(t, repo, "init")
-	git(t, repo, "remote", "add", "cloudfield", cli.GitURL("cloudfield", prev.GitHost(), "ws_1"))
-	cfg.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: repo}}
+	git(t, repo, "remote", "add", "cloudfield", cli.GitURL("aether", prev.GitHost(), "ws_1"))
+	git(t, repo, "remote", "add", "aether", cli.GitURL("aether", prev.GitHost(), "ws_1"))
+	prev.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_2", Path: repo}}
 
+	url := cli.GitURL("aether", prev.GitHost(), "ws_2")
+	if name, err := GitRemote(prev, repo, url, io.Discard, io.Discard); err != nil || name != "cloudfield" {
+		t.Fatalf("GitRemote = %q, %v; want cloudfield", name, err)
+	}
+	for _, name := range []string{"cloudfield", "aether"} {
+		if got := git(t, repo, "remote", "get-url", name); got != url {
+			t.Fatalf("after link %s = %q, want %q", name, got, url)
+		}
+	}
+
+	cfg := prev
+	cfg.Addr, cfg.ServerID = "", testServerID
 	moved, err := MoveRemote(prev, cfg, io.Discard, io.Discard)
-	if err != nil {
-		t.Fatal(err)
+	want := Remote{"cloudfield", cli.GitURL("aether", cfg.GitHost(), "ws_2")}
+	if err != nil || moved != want {
+		t.Fatalf("MoveRemote = %+v, %v; want %+v", moved, err, want)
 	}
-	want := Remote{"cloudfield", cli.GitURL("aether", cfg.GitHost(), "ws_1")}
-	if moved != want {
-		t.Fatalf("MoveRemote = %+v, want %+v", moved, want)
-	}
-	if got := git(t, repo, "remote", "get-url", "cloudfield"); got != want.URL {
-		t.Fatalf("cloudfield = %q, want %q", got, want.URL)
+	for _, name := range []string{"cloudfield", "aether"} {
+		if got := git(t, repo, "remote", "get-url", name); got != want.URL {
+			t.Fatalf("after move %s = %q, want %q", name, got, want.URL)
+		}
 	}
 }
 
@@ -392,8 +437,9 @@ func TestMoveRemoteMovesEveryLinkedClone(t *testing.T) {
 	first := clone(cli.GitURL("aether", prev.GitHost(), "ws_1"))
 	second := clone(cli.GitURL("aether", prev.GitHost(), "ws_2"))
 	other := clone(cli.GitURL("aether", "other.example:2222", "ws_3"))
-	cfg.Repo = second
-	cfg.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: first}, {WorkspaceID: "ws_2", Path: second}, {WorkspaceID: "ws_3", Path: other}}
+	prev.Repo = second
+	prev.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: first}, {WorkspaceID: "ws_2", Path: second}, {WorkspaceID: "ws_3", Path: other}}
+	cfg.Repo, cfg.Repos = prev.Repo, prev.Repos
 
 	if _, err := MoveRemote(prev, cfg, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
