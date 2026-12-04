@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -11,11 +12,14 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/rootfs"
@@ -32,11 +36,13 @@ type heldContent struct {
 }
 
 // treeEntry is one blob a capture would retain: its id when known, the path
-// it was found at and its size.
+// it was found at and its size, and for a file in the checkout the stat it
+// was read at.
 type treeEntry struct {
 	id   string
 	path string
 	size uint64
+	stat fileStat
 }
 
 const (
@@ -48,14 +54,6 @@ const (
 	hashBatchFiles = 256
 	hashChunk      = 1 << 20
 )
-
-// captureRefusal is a preflight refusal kept so that the next capture of
-// the same unchanged files refuses again without hashing them.
-type captureRefusal struct {
-	limit     uint64
-	signature string
-	err       error
-}
 
 func (e *Engine) heldRepo(run domain.RunID) (heldContent, error) {
 	if e.cfg.Relay != nil {
@@ -75,36 +73,44 @@ func (e *Engine) heldRepo(run domain.RunID) (heldContent, error) {
 // newFileBytes hashes files, read through root, as Git would store them,
 // largest first, and sums those whose blob repo lacks. It stops as soon as
 // that sum passes limit, so the sum is then a lower bound. A file that
-// changes while it is read counts as new.
-func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, files []treeEntry, limit uint64) (uint64, []treeEntry, error) {
+// changes while it is read counts as new. A file whose stat matches its
+// entry in known is not read again; the ids it read or reused are returned
+// for the next call.
+func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, files []treeEntry, limit uint64, known map[string]treeEntry) (uint64, []treeEntry, map[string]treeEntry, error) {
 	format, err := e.git(ctx, repo, "rev-parse", "--show-object-format")
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	slices.SortStableFunc(files, func(a, b treeEntry) int { return cmp.Compare(b.size, a.size) })
 	var need uint64
 	var found []treeEntry
 	counted := make(map[string]bool)
+	hashed := make(map[string]treeEntry)
 	for start := 0; start < len(files) && need <= limit; {
 		end, read := start, uint64(0)
 		for end < len(files) && end-start < hashBatchFiles && (end == start || read+files[end].size <= hashBatchBytes) {
-			read += files[end].size
+			if _, ok := known[files[end].path]; !ok {
+				read += files[end].size
+			}
 			end++
 		}
 		batch := files[start:end]
 		start = end
 		var ids []string
 		for i := range batch {
-			if batch[i].id, err = blobID(ctx, root, batch[i].path, batch[i].size, format); err != nil {
-				return 0, nil, err
+			if prior, ok := known[batch[i].path]; ok && prior.size == batch[i].size && prior.stat == batch[i].stat {
+				batch[i].id = prior.id
+			} else if batch[i].id, err = blobID(ctx, root, batch[i].path, batch[i].size, format); err != nil {
+				return 0, nil, nil, err
 			}
 			if validObjectID(batch[i].id) {
 				ids = append(ids, batch[i].id)
+				hashed[batch[i].path] = batch[i]
 			}
 		}
 		missing, err := e.missingObjects(ctx, repo, ids)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		for _, file := range batch {
 			if validObjectID(file.id) && !missing[file.id] {
@@ -123,7 +129,149 @@ func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, f
 			}
 		}
 	}
-	return need, found[:min(len(found), largestNewFiles)], nil
+	return need, found[:min(len(found), largestNewFiles)], hashed, nil
+}
+
+// changedFiles lists, in checkout, the untracked files and the tracked ones
+// whose stat differs from their entry in index: the files git add must read.
+// It compares the stat itself rather than ask git ls-files --modified, which
+// reads a file whose size did not change to compare its content. A file
+// written in the second the index was written may not show in its stat, so
+// it is listed too.
+func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, checkout, index string, listingLimit int, limitErr error) ([]string, error) {
+	listing, over, err := e.gitStaged(ctx, checkout, index, listingLimit, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: list evidence input for session %s: %w", run, err)
+	}
+	if over {
+		return nil, fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+	}
+	paths := strings.Split(listing, "\x00")
+	indexInfo, err := os.Stat(index)
+	if errors.Is(err, fs.ErrNotExist) {
+		return paths, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: stat staging index for session %s: %w", run, err)
+	}
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "--git-dir", filepath.Dir(index), "-c", "safe.directory=*", "-c", "core.quotePath=false",
+		"ls-files", "-z", "--debug", "-s")
+	cmd.Env = append(e.gitEnv(), "GIT_INDEX_FILE="+index)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: list staging index for session %s: %w", run, err)
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, fmt.Errorf("gitengine: list staging index for session %s: %w", run, err)
+	}
+	reader := bufio.NewReader(stdout)
+	listed := len(listing)
+	var parseErr error
+	for {
+		entry, readErr := readIndexEntry(reader)
+		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				parseErr = readErr
+			}
+			break
+		}
+		if entry.mode != "100644" && entry.mode != "100755" {
+			continue
+		}
+		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), filepath.FromSlash(entry.path)))
+		if statErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if entry.stat.matches(statOf(info)) && entry.stat.mtime < indexInfo.ModTime().Truncate(time.Second).UnixNano() {
+			continue
+		}
+		if listed += len(entry.path) + 1; listed > listingLimit {
+			parseErr = fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+			break
+		}
+		paths = append(paths, entry.path)
+	}
+	if parseErr != nil {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("gitengine: list staging index for session %s: %w: %s", run, waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return paths, nil
+}
+
+// fileStat is a file's size, modification and change times in nanoseconds,
+// and inode.
+type fileStat struct {
+	mtime, ctime int64
+	ino, size    uint64
+}
+
+// matches reports whether s, an index entry's stat, which keeps inode and
+// size in 32 bits, is file's.
+func (s fileStat) matches(file fileStat) bool {
+	return s.mtime == file.mtime && s.ctime == file.ctime &&
+		s.ino == uint64(uint32(file.ino)) && s.size == uint64(uint32(file.size))
+}
+
+// indexEntry is one entry of `git ls-files -z --debug -s`.
+type indexEntry struct {
+	mode string
+	path string
+	stat fileStat
+}
+
+// readIndexEntry reads "<mode> <id> <stage>\t<path>\0" and the five debug
+// lines git prints after it: ctime, mtime, dev and ino, uid and gid, size
+// and flags.
+func readIndexEntry(r *bufio.Reader) (indexEntry, error) {
+	header, err := r.ReadString(0)
+	if err != nil {
+		if errors.Is(err, io.EOF) && header == "" {
+			return indexEntry{}, io.EOF
+		}
+		return indexEntry{}, fmt.Errorf("gitengine: read staging index entry: %w", err)
+	}
+	meta, path, ok := strings.Cut(strings.TrimSuffix(header, "\x00"), "\t")
+	mode, _, _ := strings.Cut(meta, " ")
+	if !ok {
+		return indexEntry{}, fmt.Errorf("gitengine: malformed staging index entry %q", header)
+	}
+	entry := indexEntry{mode: mode, path: path}
+	values := make(map[string]string)
+	for range 5 {
+		line, lineErr := r.ReadString('\n')
+		if lineErr != nil {
+			return indexEntry{}, fmt.Errorf("gitengine: read staging index entry %q: %w", path, lineErr)
+		}
+		for field := range strings.SplitSeq(strings.TrimSpace(line), "\t") {
+			if key, value, found := strings.Cut(field, ": "); found {
+				values[key] = value
+			}
+		}
+	}
+	entry.stat.ctime = indexTime(values["ctime"])
+	entry.stat.mtime = indexTime(values["mtime"])
+	entry.stat.ino, _ = strconv.ParseUint(values["ino"], 10, 64)
+	entry.stat.size, _ = strconv.ParseUint(values["size"], 10, 64)
+	return entry, nil
+}
+
+// indexTime parses "<seconds>:<nanoseconds>" as nanoseconds.
+func indexTime(value string) int64 {
+	sec, nsec, _ := strings.Cut(value, ":")
+	s, _ := strconv.ParseInt(sec, 10, 64)
+	ns, _ := strconv.ParseInt(nsec, 10, 64)
+	return s*int64(time.Second) + ns
 }
 
 // blobID is the id of the blob holding path's content, "" when the file no

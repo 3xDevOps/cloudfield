@@ -42,7 +42,7 @@ func TestNewFileBytesStopsAtTheLimitLargestFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	need, found, err := e.newFileBytes(t.Context(), root, repo, files, 2<<20)
+	need, found, _, err := e.newFileBytes(t.Context(), root, repo, files, 2<<20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,22 +72,6 @@ func TestCopyObjectsReturnsIndexPackError(t *testing.T) {
 	err := e.copyObjects(ctx, from, filepath.Join(t.TempDir(), "missing"), names.String())
 	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "retain evidence objects") {
 		t.Fatalf("copyObjects into a missing repository = %v (context %v), want index-pack's error at once", err, ctx.Err())
-	}
-}
-
-func TestCapturePreflightKeepsItsRefusal(t *testing.T) {
-	e, _, checkout := newContentSession(t, "ws-again", "run-again", 0)
-	bigFile(t, filepath.Join(checkout, "results.bin"), 1, MaxSnapshotInputBytes+8)
-	first := e.writeSnapshotTreeOnce(t, "run-again", checkout)
-	if !errors.Is(first, ErrSnapshotStorageLimit) {
-		t.Fatalf("snapshot of a new file over the limit = %v, want ErrSnapshotStorageLimit", first)
-	}
-	if again := e.writeSnapshotTreeOnce(t, "run-again", checkout); again != first {
-		t.Fatalf("second snapshot of the same files = %v, want the kept refusal", again)
-	}
-	bigFile(t, filepath.Join(checkout, "results.bin"), 2, 8)
-	if err := e.writeSnapshotTreeOnce(t, "run-again", checkout); err != nil {
-		t.Fatalf("snapshot after shrinking the file = %v", err)
 	}
 }
 

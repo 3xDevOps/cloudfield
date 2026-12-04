@@ -3,8 +3,6 @@ package gitengine
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -83,11 +81,11 @@ func (e *Engine) snapshotLock(run domain.RunID) *sync.Mutex {
 // after staging.
 //
 // With no workspace repository it sums every tracked and untracked file, as
-// the checkout's own index lists them. Otherwise it reads only the files the
-// index's stat cache does not vouch for, and untracked ones, and when those
-// pass limit it counts the ones whose content the workspace repository
-// lacks, so a file that is only stat-dirty counts nothing. A refusal is kept
-// until those files change, so a diff watch does not hash them again.
+// the checkout's own index lists them. Otherwise it takes the untracked
+// files and the tracked ones whose stat differs from index, which git add
+// must read: their sum may not pass the free disk, and when it passes limit
+// it counts the ones whose content the workspace repository lacks, so a
+// file that is only stat-dirty counts nothing.
 func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, checkout, index string, held heldContent, limit uint64, limitErr error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -102,20 +100,19 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		return fmt.Errorf("%w: cannot inspect free disk", limitErr)
 	}
 	listingLimit := int(limit) + (1 << 20)
-	var listing string
-	var over bool
+	var paths []string
 	if held.repo == "" {
-		listing, over, err = e.gitCheckoutBounded(ctx, run, checkout, listingLimit,
+		listing, over, listErr := e.gitCheckoutBounded(ctx, run, checkout, listingLimit,
 			"ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	} else {
-		listing, over, err = e.gitStaged(ctx, checkout, index, listingLimit,
-			"ls-files", "-z", "--modified", "--others", "--exclude-standard")
-	}
-	if err != nil {
-		return fmt.Errorf("gitengine: list evidence input for session %s: %w", run, err)
-	}
-	if over {
-		return fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+		if listErr != nil {
+			return fmt.Errorf("gitengine: list evidence input for session %s: %w", run, listErr)
+		}
+		if over {
+			return fmt.Errorf("%w: staged file listing exceeds %d bytes", limitErr, listingLimit)
+		}
+		paths = strings.Split(listing, "\x00")
+	} else if paths, err = e.changedFiles(ctx, run, checkout, index, listingLimit, limitErr); err != nil {
+		return err
 	}
 	root, err := e.openCheckoutRoot(checkout)
 	if err != nil {
@@ -124,9 +121,8 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 	defer func() { _ = root.Close() }()
 	var total uint64
 	var files []treeEntry
-	signature := sha256.New()
 	seen := make(map[string]struct{})
-	for path := range strings.SplitSeq(listing, "\x00") {
+	for _, path := range paths {
 		if path == "" {
 			continue
 		}
@@ -164,38 +160,29 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 			return fmt.Errorf("%w: retained Git input exceeds %d bytes", limitErr, limit)
 		}
 		total += size
-		files = append(files, treeEntry{path: path, size: size})
-		_, _ = fmt.Fprintf(signature, "%s\x00%d\x00%d\x00", path, size, info.ModTime().UnixNano())
+		files = append(files, treeEntry{path: path, size: size, stat: statOf(info)})
 	}
-	need := total
-	if total > limit {
-		key := hex.EncodeToString(signature.Sum(nil))
-		e.mu.Lock()
-		refusal, ok := e.captureRefusals[run]
-		e.mu.Unlock()
-		if ok && refusal.limit == limit && refusal.signature == key {
-			return refusal.err
-		}
-		var found []treeEntry
-		if need, found, err = e.newFileBytes(ctx, root, held.repo, files, limit); err != nil {
-			return err
-		}
-		if need > limit {
-			refusalErr := newContentError(limitErr, held, need, limit, found, true)
-			e.mu.Lock()
-			if e.captureRefusals == nil {
-				e.captureRefusals = make(map[domain.RunID]captureRefusal)
-			}
-			e.captureRefusals[run] = captureRefusal{limit: limit, signature: key, err: refusalErr}
-			e.mu.Unlock()
-			return refusalErr
-		}
+	if total > free {
+		return fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
+	}
+	if total <= limit {
+		return nil
 	}
 	e.mu.Lock()
-	delete(e.captureRefusals, run)
+	known := e.captureIDs[run]
 	e.mu.Unlock()
-	if need > free {
-		return fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
+	need, found, ids, err := e.newFileBytes(ctx, root, held.repo, files, limit, known)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if e.captureIDs == nil {
+		e.captureIDs = make(map[domain.RunID]map[string]treeEntry)
+	}
+	e.captureIDs[run] = ids
+	e.mu.Unlock()
+	if need > limit {
+		return newContentError(limitErr, held, need, limit, found, true)
 	}
 	return nil
 }
