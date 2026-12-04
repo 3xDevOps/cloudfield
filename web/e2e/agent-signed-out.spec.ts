@@ -43,7 +43,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await expect(alert).toContainText('Claude Code is signed out')
   await expect(alert).toContainText(fileProblem)
   const dismiss = alert.getByRole('button', { name: 'Dismiss notification' })
-  const signIn = alert.getByRole('button', { name: 'Sign in again to Claude Code' })
+  const signIn = alert.getByRole('button', { name: 'Sign in to Claude Code again' })
   const signInBox = await signIn.boundingBox()
   const dismissBox = await dismiss.boundingBox()
   expect(signInBox).not.toBeNull()

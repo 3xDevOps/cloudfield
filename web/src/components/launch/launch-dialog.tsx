@@ -176,6 +176,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   }
   const picked = login ? ownLogins?.find((item) => item.id === login.id) : undefined
   const pickedLogin = loginsOffered && picked ? picked.id : ''
+  const signedIn = pickedLogin && pickedLogin !== 'default' && !picked?.problem ? loginAgent : undefined
   // A picked login is sent only once a fresh read of the list holds it; until then the launch waits.
   const loginWait = loginsOffered && login && !picked ? (ownRead === null ? 'reading' : ownRead.error !== null ? 'unread' : 'gone') : null
   // For a member who saved "your logins only", read several logins before or picked one, the list decides what is sent:
@@ -512,7 +513,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       role="alert"
       title="Launch failed"
       actions={signedOut ? (
-        <Button type="button" size="sm" variant="secondary" aria-label={`Sign in again to ${signedOut.name}`} onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in again</Button>
+        <Button type="button" size="sm" variant="secondary" aria-label={`Sign in to ${signedOut.name} again`} hint={`Sign in to ${signedOut.name} again`} onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in again</Button>
       ) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
         : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}
@@ -610,7 +611,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} />
+          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} signedIn={signedIn} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
           {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}

@@ -140,6 +140,7 @@ export function RunFields({
   linked,
   account,
   owner,
+  signedIn,
 }: {
   choice: ReturnType<typeof useAgentChoice>
   task: string
@@ -152,6 +153,7 @@ export function RunFields({
   linked?: React.ReactNode
   account?: React.ReactNode
   owner?: string
+  signedIn?: string
 }) {
   const { agents, lastAgents, harness, mode, noAgents } = choice
   const shown = agents ?? lastAgents
@@ -174,6 +176,7 @@ export function RunFields({
             onChange={(name) => { onChoice?.(); choice.choose(name) }}
             onSetUp={noAgents ? undefined : onSetUp}
             owner={owner}
+            signedIn={signedIn}
             disabled={disabled || agents === null}
           />
         </div>

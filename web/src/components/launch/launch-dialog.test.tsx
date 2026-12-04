@@ -1925,6 +1925,19 @@ describe('login', () => {
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull())
   })
 
+  it('shows the agent Ready while a signed-in added login is picked, though the default login is missing', async () => {
+    const gone = { ...logins[1]!, id: 'lgn-gone0000001', name: 'gone', problem: 'Claude OAuth access token is expired' }
+    vi.mocked(api.agentList).mockResolvedValue([claude({ login_found: false })])
+    vi.mocked(api.agentLoginList).mockResolvedValue([logins[0]!, logins[1]!, gone])
+    await open()
+    const picker = await screen.findByRole('combobox', { name: 'Login' })
+    expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeSign in after launch')
+    await pickOption(picker, 'work')
+    await waitFor(() => expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeReady'))
+    await pickOption(picker, /^gone/)
+    await waitFor(() => expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeSign in after launch'))
+  })
+
   describe('signing in from the launch', () => {
     beforeEach(() => {
       useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
@@ -1969,7 +1982,7 @@ describe('login', () => {
       fireEvent.click(launchButton())
       const alert = (await screen.findByText('Launch failed')).closest('[role="alert"]') as HTMLElement
       expect(alert.textContent).toContain(refusal)
-      fireEvent.click(within(alert).getByRole('button', { name: 'Sign in again to work' }))
+      fireEvent.click(within(alert).getByRole('button', { name: 'Sign in to work again' }))
       expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
     })
 
@@ -1977,7 +1990,7 @@ describe('login', () => {
       vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
       await open()
       const note = (await screen.findByText('Claude Code is signed out')).closest('[data-slot="callout"]') as HTMLElement
-      fireEvent.click(within(note).getByRole('button', { name: 'Sign in again to Claude Code' }))
+      fireEvent.click(within(note).getByRole('button', { name: 'Sign in to Claude Code again' }))
       expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
       expect(useStore.getState().paletteDialog).toBe('launch')
     })
