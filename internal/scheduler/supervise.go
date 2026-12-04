@@ -376,18 +376,28 @@ func (s *Scheduler) sweepRetained(ctx context.Context) {
 			s.finalize(entry, entry.exitCode)
 			continue
 		}
-		if settle && !due {
-			entry.lifecycleMu.Lock()
+		if !settle && !due {
+			continue
+		}
+		entry.lifecycleMu.Lock()
+		// A close a person acknowledged can give the capture up while this
+		// sweep waits for the lock.
+		s.mu.Lock()
+		waiting := s.captureWaitingLocked(entry)
+		s.mu.Unlock()
+		switch {
+		case waiting:
+		case due:
+			if err := s.expireRetainedLocked(ctx, entry, ""); err != nil {
+				slog.Warn("scheduler: retained expiry", "run", entry.runID, "error", err)
+				s.waitAfterDestroyFailure(ctx, entry)
+			}
+		default:
 			if err := s.settleRetainedCompletion(ctx, entry); err != nil {
 				slog.Warn("scheduler: settle retained run", "run", entry.runID, "error", err)
 			}
-			entry.lifecycleMu.Unlock()
 		}
-		if due {
-			if err := s.expireRetained(ctx, entry); err != nil {
-				slog.Warn("scheduler: retained expiry", "run", entry.runID, "error", err)
-			}
-		}
+		entry.lifecycleMu.Unlock()
 	}
 }
 
@@ -477,16 +487,21 @@ func (s *Scheduler) expireRetained(ctx context.Context, entry *supervised) error
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
 	err := s.expireRetainedLocked(ctx, entry, "")
-	if err == nil {
-		return nil
+	if err != nil {
+		s.waitAfterDestroyFailure(ctx, entry)
 	}
+	return err
+}
+
+// waitAfterDestroyFailure waits on entry's container again after an expiry
+// whose destroy failed. Caller holds entry.lifecycleMu.
+func (s *Scheduler) waitAfterDestroyFailure(ctx context.Context, entry *supervised) {
 	s.mu.Lock()
 	retry := s.runs[entry.runID] == entry && entry.retained && entry.destroyPending
 	s.mu.Unlock()
 	if retry {
 		s.startRetainedWaitAfterDestroyFailure(ctx, entry)
 	}
-	return err
 }
 
 // expireRetainedLocked is called with entry.lifecycleMu held. actor is the

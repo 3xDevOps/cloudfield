@@ -281,6 +281,41 @@ func TestARemovalPendingSessionClosesAsWithoutAcknowledgement(t *testing.T) {
 	}
 }
 
+// A sweep that found the capture due before an acknowledged close gave it
+// up does not boot the VM after the close.
+func TestASweepBehindAnAcknowledgedCloseLeavesTheVM(t *testing.T) {
+	t.Parallel()
+	e, vr, _, run, advance, _ := closeAVMThatCannotBoot(t)
+	vr.mu.Lock()
+	vr.bootErr = nil
+	vr.mu.Unlock()
+	advance(cleanupRetryMax)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	entry.lifecycleMu.Lock()
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		e.sched.sweepRetained(context.Background())
+	}()
+	select {
+	case <-swept:
+		entry.lifecycleMu.Unlock()
+		t.Fatal("the sweep did not wait for the close")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := e.sched.giveUpCapture(t.Context(), entry); err != nil {
+		entry.lifecycleMu.Unlock()
+		t.Fatalf("give the capture up: %v", err)
+	}
+	entry.lifecycleMu.Unlock()
+	<-swept
+	if vr.boots.Load() != 1 || e.rt.byName(string(run)) == nil {
+		t.Fatalf("%d capture boots, VM there %t after the sweep; want no boot and the VM kept", vr.boots.Load(), e.rt.byName(string(run)) != nil)
+	}
+}
+
 // Disk reclaim leaves the VM of a session closed without its work: its disk
 // may hold the only copy, and only a delete removes it.
 func TestDiskReclaimKeepsAVMClosedWithoutItsWork(t *testing.T) {
