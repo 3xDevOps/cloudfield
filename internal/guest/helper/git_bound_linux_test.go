@@ -223,6 +223,32 @@ func TestAStoppedVMKeepsAndPublishesTheAgentsRefusedCommit(t *testing.T) {
 	}
 }
 
+// A VM that resets a refused HEAD back to its published branch is not
+// published at the refused HEAD by cleanup, once it is stopped and the
+// bound raised: the reset is what the session left.
+func TestAStoppedVMKeepsTheResetOfARefusedHead(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	runGit(t, p.checkout, "add", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	published := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch)
+	runGit(t, p.checkout, "reset", "--quiet", "--hard", published)
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != published {
+		t.Fatalf("PublishRunBranch after the reset = %q, %v; want %s", got, err, published)
+	}
+	p.down.Store(true)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != published {
+		t.Fatalf("%s = %s, want the reset's %s", p.branch, got, published)
+	}
+}
+
 // A VM's publish of a merge of a release only a workspace tag holds copies
 // only the merge from the VM: the release stays the workspace's.
 func TestVMPublishOfATaggedReleaseMergeCopiesOnlyTheMerge(t *testing.T) {

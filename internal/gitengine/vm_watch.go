@@ -395,7 +395,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return err
 	}
-	_, ref, err := publishRefs(run, meta)
+	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return err
 	}
@@ -405,6 +405,15 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// idle timeout bounds a stalled VM.
 	if head == have {
 		e.forgetRefusal(run)
+		// A HEAD refused earlier may still be staged; once the VM stops, a
+		// publish of what it staged would undo this move back.
+		lock := e.snapshotLock(run)
+		lock.Lock()
+		_, err = e.git(ctx, store, "update-ref", staged, head)
+		lock.Unlock()
+		if err != nil {
+			return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
+		}
 		return nil
 	}
 	bound, err := e.publishBound(ctx, run, repo, head)
