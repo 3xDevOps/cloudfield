@@ -349,6 +349,7 @@ func TestConnClosedDropsTheCarriedConnection(t *testing.T) {
 	e.dir.addMember(b.id, account("1"))
 	e.connect(t, b, token)
 	own := next[edgeproto.Open](t, b)
+	eventually(t, "the splice", func() bool { return e.r.Metrics().Splices == 1 })
 
 	send(t, b.ws, edgeproto.ConnClosed{ConnID: first.ConnID})
 	send(t, b.ws, edgeproto.ConnClosed{ConnID: own.ConnID})
