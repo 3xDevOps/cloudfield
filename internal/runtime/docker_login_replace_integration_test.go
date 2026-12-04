@@ -16,9 +16,10 @@ import (
 // TestDockerSubpathLoginSignedInAgain signs an added login in again the way
 // the server does, by renaming a sign-in's files over the login's, while
 // session A runs on it: session B then starts and passes the inode check on
-// the new files, and A keeps running on the credentials file it mounted;
-// A's profile directory is emptied. A reopened A resolves its mounts again,
-// as the engine does at every start, and gets the new files.
+// the new files, and A keeps running on the credentials file and profile
+// directory it mounted, the latter kept beside the login. A reopened A
+// resolves its mounts again, as the engine does at every start, and gets
+// the new files.
 func TestDockerSubpathLoginSignedInAgain(t *testing.T) {
 	t.Parallel()
 	d := newSubpathDocker(t)
@@ -79,11 +80,13 @@ func TestDockerSubpathLoginSignedInAgain(t *testing.T) {
 	if got := strings.Fields(mustSh(t, d, a, "ls -di "+credentials))[0]; got != strconv.FormatUint(oldInode, 10) {
 		t.Fatalf("session A's credentials are inode %s; want the old %d", got, oldInode)
 	}
-	// A directory cannot be renamed over one that holds anything, so the
-	// login's old profile directory went with the sign-in's directory: A
-	// keeps the directory, now empty.
-	if code, out := sh(t, d, a, "ls -A "+profile); code != 0 || out != "" {
-		t.Fatalf("session A's profile directory after the swap: exit %d, %q; want it there and empty", code, out)
+	wantContent(t, d, a, profile+"/profile", "test-old-profile")
+	mustSh(t, d, a, "printf test-refreshed > "+profile+"/profile")
+	if got := readHost(t, filepath.Join(work+".replaced", "lgn-again00000", "profile")); got != "test-refreshed" {
+		t.Fatalf("session A's refresh reached %q; want the kept profile", got)
+	}
+	if readHost(t, filepath.Join(work, memberhome.LoginAnthropic, "profile")) != "test-new-profile" {
+		t.Fatal("session A's refresh reached the login's new profile")
 	}
 
 	if err := d.Stop(t.Context(), a, 2*time.Second); err != nil {

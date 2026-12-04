@@ -460,10 +460,10 @@ the login being signed in again.
 
 Cancelled, failed or timed out, it leaves the login's files as they were. A
 login removed while it ran is not added back: `login work was removed while
-you signed in; nothing was added`. A session running on the login keeps the
-credentials file it started with; a Console login's sessions lose its old
-Anthropic profile directory's contents and read as signed out. A session
-started or reopened afterwards gets the new sign-in.
+you signed in; nothing was added`. A session running on the login, yours or
+a teammate's, keeps the old sign-in's files and runs on until it ends. A
+session started, or a closed session's kept container reopened, afterwards
+gets the new sign-in.
 
 ### Manage logins
 

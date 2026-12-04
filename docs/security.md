@@ -595,11 +595,15 @@ What they do not stop:
   wrote, which a `claude` planted in the home can forge (above). A login that
   recorded no account takes any sign-in of its kind and is turned off for
   shares. The new files are renamed into the login's directory, never written
-  into the old ones, so a session running on the login keeps the credentials
-  file it mounted, and its refreshes go there, not to the new sign-in; a
-  running session on a Console login finds its Anthropic profile directory
-  emptied. A session started or a kept container reopened afterwards mounts
-  the new files. The [audit history](connectors.md#audit-history) records
+  into the old ones, so a session running on the login keeps the files it
+  mounted, and its refreshes go there, not to the new sign-in. The old
+  Anthropic profile directory is moved to
+  `<data-dir>/logins/<member-id>/claude/<login-id>.replaced/` and removed
+  once no session or kept container is on the login: at the server's next
+  start, when the login is signed in again or removed, or when another
+  sign-in adds a login. A session started or a kept container reopened
+  afterwards mounts the new files. The
+  [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a

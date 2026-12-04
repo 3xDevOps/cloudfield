@@ -682,7 +682,8 @@ func (r endingReader) Read(p []byte) (int, error) {
 // a merge gave another member moves to them, and one with no row, a
 // sign-in that ended or that the server stopped during, goes with its
 // container and transcript. A directory stays while its container may
-// live, so a later reconcile finds the container again.
+// live, so a later reconcile finds the container again. What a sign-in
+// again kept beside a login goes once no container may mount it.
 func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID) error {
 	if s.cfg.Logins == nil {
 		return nil
@@ -725,6 +726,8 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 				continue
 			}
 			errs = append(errs, s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID))
+		default:
+			errs = append(errs, s.dropKept(ctx, l.Member, l.Agent, l.ID))
 		}
 	}
 	return errors.Join(errs...)

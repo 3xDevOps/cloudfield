@@ -638,6 +638,10 @@ A Claude Code login added with `cloudfield agent login claude --as <name>`
 | `anthropic/` | A Console login's Anthropic profile, with its token |
 | `identity.json` | The kind, plan, email and organisation Claude Code recorded at sign-in, as the sign-in's container left them: Cloudfield drops a field over 256 bytes or with a control character, and checks nothing else |
 
+Signing a login in again moves its old `anthropic/` beside it, into
+`<login-id>.replaced/`, until no session or kept container is on the login
+([security.md](security.md#several-logins)).
+
 While the sign-in runs, its scratch copy of Claude Code's configuration is
 kept there and the server records its terminal in a transcript; both are
 removed once its container is. When the container cannot be removed, the
