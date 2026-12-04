@@ -29,6 +29,11 @@ type Runs interface {
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
 	// ChildLogin is the login a subsession of owner starts from on its
 	// parent's account.
+	// ReserveSpare returns the session ID of the spare session that waits
+	// for a subsession of parent, for the subsession to be reserved
+	// under, or "". ReleaseSpare gives back one nothing was reserved under.
+	ReserveSpare(member domain.MemberID, parent domain.RunID, harness string, account domain.MemberID) domain.RunID
+	ReleaseSpare(member domain.MemberID, run domain.RunID)
 	ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
 	LoginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, harness string, mode domain.LaunchMode) (string, error)
 	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)

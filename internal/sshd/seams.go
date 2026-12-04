@@ -235,6 +235,9 @@ type RunController interface {
 	// launch, which no member can see or stop; with wait it returns once
 	// the spare's sandbox is gone.
 	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
+	// SpareAhead counts member as about to launch in workspace, so the
+	// spare sessions of their launches there are made or kept.
+	SpareAhead(member domain.MemberID, workspace domain.WorkspaceID)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
 	// DraftEnvironment returns a recipe drafted from what member's

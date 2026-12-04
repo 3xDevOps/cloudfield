@@ -170,7 +170,13 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 		Purpose: req.Purpose, Task: req.Task, BaseCommit: base, BaseBranch: p.parent.Branch,
 		Fallback: spec.fallback, IdempotencyKey: req.IdempotencyKey, RequestHash: requestHash(req),
 	}
+	// A spare session that waits for a subsession of this kind becomes it.
+	spare := s.cfg.Runs.ReserveSpare(p.owner, p.parent.ID, spec.harness, spec.account)
+	c.RunID = spare
 	reserved, replay, err := s.cfg.Store.ReserveChild(ctx, c)
+	if spare != "" && (err != nil || reserved.RunID != spare) {
+		s.cfg.Runs.ReleaseSpare(p.owner, spare)
+	}
 	if err != nil {
 		return protocol.ChildReceipt{}, rpcErr(method, err)
 	}

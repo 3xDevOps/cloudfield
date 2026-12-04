@@ -10,8 +10,112 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+// TestKVMAPausedSparesCheckoutAdvancesToALaterBase starts a spare session's
+// VM at a workspace's base and stops its vCPUs, as a waiting spare's are.
+// A commit lands on the base branch, and the test claims the spare as the
+// scheduler does: resume, bring the checkout to that commit, name its
+// branch. The checkout is then on the named branch at the new commit, the
+// workspace's repository has the branch there, and the session's diff
+// counts from the new commit and shows only what the session changed.
+func TestKVMAPausedSparesCheckoutAdvancesToALaterBase(t *testing.T) {
+	h := newCheckoutHost(t)
+	const ws, key = domain.WorkspaceID("ws-spare-base"), "run-spare-base"
+	base := h.workspace(t, ws, 50)
+	repo := filepath.Join(h.repos, string(ws)+".git")
+	t.Cleanup(func() { _ = h.e.destroy(context.Background(), key) })
+	t.Cleanup(func() { _ = h.git.RemoveRunHistory(context.Background(), key) })
+	checkout, made, err := h.git.CreateSpareCheckoutAt(t.Context(), ws, key, base, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.boot(t, key, checkout, "1000:1000")
+	if err = h.git.StartDiffWatch(t.Context(), ws, key); err != nil {
+		t.Fatal(err)
+	}
+	cpu := func() uint64 {
+		t.Helper()
+		stat, cpuErr := h.e.unitCPU(key)
+		if cpuErr != nil {
+			t.Fatal(cpuErr)
+		}
+		return stat.UsageUsec
+	}
+	running := cpu()
+	time.Sleep(10 * time.Second)
+	running = cpu() - running
+	if err = h.e.pauseVCPUs(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	if !h.e.halted(t.Context(), key) {
+		t.Fatal("the spare's vCPUs run after the pause")
+	}
+	paused := cpu()
+	clone := t.TempDir()
+	hostGit(t, clone, "clone", "--quiet", repo, ".")
+	if err = os.WriteFile(filepath.Join(clone, "later.txt"), []byte("landed while the spare waited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hostGit(t, clone, "add", ".")
+	hostGit(t, clone, "commit", "--quiet", "-m", "later")
+	hostGit(t, clone, "push", "--quiet", "origin", "main")
+	later := hostGit(t, repo, "rev-parse", "main")
+	time.Sleep(10 * time.Second)
+	paused = cpu() - paused
+	t.Logf("CPU the VM's unit used in 10 s: %d ms idle with its vCPUs running, %d ms with them stopped", running/1000, paused/1000)
+	if paused > running/2 {
+		t.Errorf("the paused VM used %d ms of CPU in 10 s, the running one %d ms", paused/1000, running/1000)
+	}
+
+	began := time.Now()
+	if err = h.e.resume(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	resumed := time.Since(began)
+	if err = h.git.AdvanceSpareBase(t.Context(), key, later); err != nil {
+		t.Fatal(err)
+	}
+	h.sh(t, key, "git -c core.hooksPath=/dev/null merge --ff-only --quiet "+later)
+	advanced := time.Since(began) - resumed
+	branch, err := h.git.NameRunBranch(t.Context(), key, "a task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.sh(t, key, "git branch -m "+made+" "+branch)
+	t.Logf("claim of a spare paused for 10 s: resume %s, checkout brought one commit ahead %s, whole claim %s",
+		resumed.Round(time.Millisecond), advanced.Round(time.Millisecond), time.Since(began).Round(time.Millisecond))
+
+	if got := h.sh(t, key, "git rev-parse HEAD && git symbolic-ref --short HEAD && git rev-parse origin/main && cat later.txt && git status --porcelain"); got != later+"\n"+branch+"\n"+later+"\nlanded while the spare waited" {
+		t.Fatalf("the claimed checkout is at\n%s\nwant %s on %s with origin/main there, later.txt and nothing changed", got, later, branch)
+	}
+	if got := hostGit(t, repo, "rev-parse", "refs/heads/"+branch); got != later {
+		t.Fatalf("the workspace's repository has %s at %s, want %s", branch, got, later)
+	}
+	h.sh(t, key, "echo mine > mine.txt")
+	for timeout := time.After(time.Minute); ; {
+		select {
+		case ev := <-h.diffs:
+			p := ev.Payload.(events.RunDiffPayload)
+			var paths []string
+			for _, f := range p.Files {
+				paths = append(paths, f.Path)
+			}
+			if len(paths) == 0 || p.Tree == "" {
+				continue
+			}
+			if p.Base != later || strings.Join(paths, " ") != "mine.txt" {
+				t.Fatalf("the session's diff counts %v from %s, want mine.txt alone from %s", paths, p.Base, later)
+			}
+			return
+		case <-timeout:
+			t.Fatal("no run.diff with mine.txt")
+		}
+	}
+}
 
 // TestKVMASpareVMPublishesItsCacheOnlyOncePublished boots a VM whose cache
 // disk is unpublished, as a spare session's is, has it write to the cache

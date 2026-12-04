@@ -250,6 +250,17 @@ func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 	return r.Docker.Pause(ctx, id)
 }
 
+// PauseVCPUs stops the vCPUs of a session VM with Cloud Hypervisor's pause,
+// which keeps its memory and tells the guest it was stopped. Resume starts
+// them again.
+func (r *Runtime) PauseVCPUs(ctx context.Context, id runtime.ID) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return fmt.Errorf("vm runtime: %s is not a VM", id)
+	}
+	return r.vms.pauseVCPUs(ctx, key)
+}
+
 func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, false)

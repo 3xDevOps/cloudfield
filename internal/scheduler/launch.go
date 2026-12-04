@@ -315,9 +315,14 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// A reserved identity that already has a run is a replay: its base was
 	// captured on the original handoff, and a new fetch could fail or differ.
 	reservedID := opts.ReservedRunID
+	// parent is the session this launch is a subsession of, and reserved
+	// the spare's session ID that subsession was reserved under.
+	var parent, reserved domain.RunID
 	if reservedID != "" {
 		existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
-		if getErr == nil {
+		if getErr == nil && existing.Spare {
+			reserved, parent = reservedID, existing.ParentRunID
+		} else if getErr == nil {
 			requested := &domain.Run{
 				ID: reservedID, WorkspaceID: workspace,
 				MemberID: member, AccountMemberID: account, AccountLogin: opts.AccountLogin, Task: task,
@@ -328,7 +333,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			}
 			return s.freshen(ctx, existing), nil
 		}
-		if !errors.Is(getErr, store.ErrNotFound) {
+		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return nil, getErr
 		}
 	}
@@ -353,16 +358,24 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	if sp == nil && s.spareReady(member) {
+	if sp == nil && (reserved != "" || reservedID == "" && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
-		if spareable(run, opts, profile) {
-			if claimed, claimErr := s.claimSpare(ctx, run, ws, actor, profile, opts); claimed != nil || claimErr != nil {
+		kind, spareable := spareTargetOf(run, opts, profile, parent)
+		if held := s.takeSpare(member, kind, reserved); held != nil {
+			claimed, claimErr := s.claimSpare(ctx, held, kind, spareable, run, ws, actor, profile, opts)
+			if claimed != nil || claimErr != nil {
 				if claimed != nil && !opts.Scheduled {
-					target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
+					target = &kind
 				}
 				return claimed, claimErr
+			}
+		}
+		// The session starts under the ID of the spare it missed.
+		if reserved != "" {
+			if err = s.awaitSpareGone(ctx, reserved); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -411,8 +424,14 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	}
 	if sp != nil {
 		s.hideSpare(sp, run.ID)
-	} else if spareable(run, opts, profile) && !opts.Scheduled {
-		target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
+	} else if !opts.Scheduled {
+		// The row names its parent once it exists.
+		if stored, getErr := s.cfg.Store.GetRun(ctx, run.ID); getErr == nil {
+			parent = stored.ParentRunID
+		}
+		if kind, spareable := spareTargetOf(run, opts, profile, parent); spareable {
+			target = &kind
+		}
 	}
 	// Written before Created names the session to anyone and before
 	// Admitted lets a handoff of it in: either could set a choice this
@@ -725,7 +744,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err != nil {
 		return nil, fmt.Errorf("read the session's parent: %w", err)
 	}
-	if stored.ParentRunID != "" {
+	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.parent != "" {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
 	limits, err := s.runLimits(ctx, run.Limits)

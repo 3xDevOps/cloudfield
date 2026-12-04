@@ -85,11 +85,11 @@ run: sudo ln -s aether /usr/local/bin/cloudfield
   ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
   `cloudfield-server install` warns below this.
   With `session-runtime vm`, the server keeps each member who launches
-  Enhanced Claude Code sessions a
-  [spare session](enhanced-sessions.md#spare-sessions) for 15 minutes after
-  a launch, and makes one only while twice that memory reserve plus 1 GiB
-  stays available. What a spare holds once Claude Code has started is not
-  measured. A started session VM with no agent held 139 to 140 MiB in the VM
+  Enhanced sessions
+  [spare sessions](enhanced-sessions.md#spare-sessions) for 2 hours after
+  a launch, at most 16 at once, and makes one only while twice that memory
+  reserve plus 1 GiB stays available. A waiting spare uses no CPU. What a
+  spare holds once its agent has started is not measured. A started session VM with no agent held 139 to 140 MiB in the VM
   tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian

@@ -825,7 +825,7 @@ and the server retries the destroy. The
 brake cannot wait for a removal: on a check that finds memory below the
 floor it freezes as described below, which takes nothing from a session,
 and starts the spares' removal. A spare's VM is never frozen
-or saved. A spare is made only while twice the floor plus 1 GiB, and what
+or saved: while it waits its vCPUs are stopped, and it keeps its memory. A spare is made only while twice the floor plus 1 GiB, and what
 admitted starts have yet to take, is available, and never while the guard
 is saving VMs, the host stalls on memory, a saved
 session waits for memory or a
@@ -1493,30 +1493,37 @@ INFO scheduler: agent start run=<run id> total_ms=... admission_ms=... ... agent
 ```
 
 A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
-logs neither line. It logs one of these, a claim with how long it took from
-finding the spare to the agent having the task, or a miss with what
-differed, after which the launch's own `launch steps` line follows:
+logs neither line. It logs one of these, a claim or a miss with what
+differed, after which the launch's own `launch steps` line follows. A
+claim's `took` runs from finding the spare to the agent having the task.
+Of it, `resume` is the start of the spare's vCPUs and `base` bringing its
+checkout to the launch's base, 0 when that had not moved. `waited` is how
+long the spare was ready before the launch:
 
 ```sh
 sudo journalctl -u aether-server | grep -E 'scheduler: launch (claimed|missed) the spare session'
 ```
 
 ```
-INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration>
+INFO scheduler: launch claimed the spare session member=<member id> run=<run id> took=<duration> resume=<duration> base=<duration> waited=<duration>
 INFO scheduler: launch missed the spare session member=<member id> run=<run id> reason="<what differs>"
 ```
 
 `reason` is one of `its session ended`, `its session is busy`, `another
-member or account`, `another workspace`, `another agent or mode`, `another
-permission tier or limits`, `the base moved`, `the member's profile
-changed`, `the member's caches are busy`, `the session's environment
-changed`, `name its branch: ...` or `claim its session: ...` with the error
-of making the branch or of the write that failed, or the error of a read
-that failed. `scheduler: spare session
-ready member=<member id> run=<run id>` marks a spare whose agent has
-started, and `scheduler: no spare session member=<member id> error=...` one
-that could not be made, which is not tried again before the member's next
-launch. Making a spare logs its own `launch steps` and `agent start` lines
+kind of launch`, `another member or account`, `another workspace`, `another
+agent or mode`, `another base branch`, `the member's profile changed`, `the
+member's caches are busy`, `the session's environment changed`, `resume its
+VM: ...`, `bring its checkout to the launch's base: ...`, `name its branch:
+...` or `claim its session: ...` with the error of that step, or the error
+of a read that failed. To count how many launches a spare served, compare
+the `launch claimed` lines with the `launch steps` lines of sessions that
+are not spares. `scheduler: spare session
+ready member=<member id> run=<run id> took=<duration> paused=true` marks a
+spare whose agent has started, with how long making it took and whether its
+vCPUs were stopped, and `scheduler: no spare session member=<member id>
+error=...` one that could not be made, which is not tried again before the
+member's next launch of that kind. `scheduler: removed a spare session for
+a newer kind of launch` marks one that went at the member's limit. Making a spare logs its own `launch steps` and `agent start` lines
 under the run ID that `spare session ready` names, so leave those IDs out
 when you measure what members waited for. A spare whose removal fails logs `scheduler: remove a spare session;
 trying again run=<run id> error=...` and is removed again on every poll

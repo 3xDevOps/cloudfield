@@ -557,6 +557,19 @@ func (e *engine) pause(ctx context.Context, key string) error {
 	return nil
 }
 
+func (e *engine) pauseVCPUs(ctx context.Context, key string) error {
+	unlock := e.lock(key)
+	defer unlock()
+	if _, err := e.requireRunning(ctx, key, "pause"); err != nil {
+		return err
+	}
+	// As in save: a pause that lands is not left behind an error.
+	if err := newCHAPI(e.path(key, apiSocket)).pause(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("vm runtime: pause VM %s: %w", key, err)
+	}
+	return nil
+}
+
 func (e *engine) resume(ctx context.Context, key string) error {
 	unlock := e.lock(key)
 	defer unlock()

@@ -29,7 +29,11 @@ import (
 )
 
 type fakeRuns struct {
-	db *store.DB
+	// spare is the session ID of the spare session that waits for a
+	// subsession, and released those given back.
+	spare    domain.RunID
+	released []domain.RunID
+	db       *store.DB
 	// inflight counts launches still running: repairStarted can mark a
 	// child started once its row exists, before its launch has finished.
 	inflight atomic.Int32
@@ -149,6 +153,14 @@ func (f *fakeRuns) LoginPayer(context.Context, domain.WorkspaceID, domain.Member
 
 func (f *fakeRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
 	return f.perUse, nil
+}
+
+func (f *fakeRuns) ReserveSpare(domain.MemberID, domain.RunID, string, domain.MemberID) domain.RunID {
+	return f.spare
+}
+
+func (f *fakeRuns) ReleaseSpare(_ domain.MemberID, run domain.RunID) {
+	f.released = append(f.released, run)
 }
 
 // ChildLogin inherits an added login and starts on the default otherwise.
@@ -415,6 +427,18 @@ func TestRunSettingOverridesOnlyWhileItsSetterOwnsTheRun(t *testing.T) {
 	}
 	if _, err := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex"}); code(err) != protocol.CodeDenied {
 		t.Fatalf("after a handoff to a member with subsessions off = %v, want denied", err)
+	}
+}
+
+// A subsession is reserved under the session ID of the spare session that
+// waits for one of its kind, so its launch claims that spare.
+func TestStartReservesTheSubsessionUnderItsSparesID(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.spare = "run-spare"
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID != "run-spare" || len(h.runs.released) != 0 {
+		t.Fatalf("started %s and gave back %v, want the subsession under the spare's ID", got.RunID, h.runs.released)
 	}
 }
 

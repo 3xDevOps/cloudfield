@@ -137,6 +137,10 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 	if err != nil {
 		return nil, false, err
 	}
+	// A subsession a spare session waits for takes that session's ID.
+	if c.RunID != "" {
+		id = string(c.RunID)
+	}
 	order, err := jsonText(c.Fallback.Order, "[]")
 	if err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)

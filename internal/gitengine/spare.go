@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 // spareRefRoot holds the ref each spare session's checkout is published
@@ -56,6 +58,48 @@ func (e *Engine) reserveRunRef(ctx context.Context, repo, base string, run domai
 		return "", "", err
 	}
 	return runBranch(prefix, "", shortID(run)), ref, nil
+}
+
+// AdvanceSpareBase brings the checkout of spare session run, which is in
+// its VM and still at its base, the commits up to commit, a descendant of
+// that base: it installs them there with origin/<base branch> at commit,
+// as a fetch leaves them, and moves the spare's hidden ref. The caller
+// fast-forwards the checkout. The spare's fork point stays its old base,
+// and its changes count from commit, as a session's do once it has merged
+// newer upstream work (effectiveBase).
+func (e *Engine) AdvanceSpareBase(ctx context.Context, run domain.RunID, commit string) error {
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return err
+	}
+	if !meta.Spare || meta.Claim != "" || !meta.VM || meta.BaseBranch == "" {
+		return fmt.Errorf("gitengine: session %s is not a spare in a VM on a base branch", run)
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return err
+	}
+	if _, err = e.git(ctx, repo, "merge-base", "--is-ancestor", meta.Base, commit); err != nil {
+		return fmt.Errorf("gitengine: %s is not ahead of %s, the base of spare session %s: %w", commit, meta.Base, run, err)
+	}
+	g, err := e.vmGit(ctx, run)
+	if err != nil {
+		return err
+	}
+	pack, writer := io.Pipe()
+	go func() {
+		_ = writer.CloseWithError(e.packObjects(ctx, repo, []string{commit}, []string{meta.Base}, writer))
+	}()
+	err = g.Install(ctx, string(run), []guest.RefUpdate{{Ref: "refs/remotes/origin/" + meta.BaseBranch, New: commit, Old: meta.Base}}, "claim: "+commit, "", pack)
+	_ = pack.CloseWithError(io.ErrClosedPipe)
+	if err != nil {
+		return fmt.Errorf("gitengine: advance spare session %s: %w", run, vmErr(err))
+	}
+	// Fails for a spare whose hooks committed: its history is not commit's.
+	if _, err = e.git(ctx, repo, "update-ref", spareRef(run), commit, meta.Base); err != nil {
+		return fmt.Errorf("gitengine: advance spare session %s: %w", run, err)
+	}
+	return nil
 }
 
 // NameRunBranch gives spare session run the branch a launch of task
