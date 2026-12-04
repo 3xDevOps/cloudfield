@@ -637,3 +637,25 @@ func TestAStoppedVMsCleanupPublishesAnAmendOfItsOwnTip(t *testing.T) {
 		t.Fatalf("%s = %s after cleanup, want the amend %s", p.branch, got, amend)
 	}
 }
+
+// A git service starting on a fresh session does not move the branch back
+// to the fork point from a member's push made before its first report.
+func TestAStartingGitServiceKeepsAMembersPushPastTheForkPoint(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	work := t.TempDir()
+	runGit(t, work, "clone", "--quiet", "--branch", p.branch, p.repo, work)
+	member := commitRandomIn(t, work, "member.bin", 100)
+	runGit(t, work, "push", "--quiet", "origin", p.branch)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the service's first HEAD report", func() bool {
+		_, err := os.Stat(filepath.Join(p.sessionStore(), "reported-head"))
+		return err == nil
+	})
+	p.host.StopDiffWatch(testRun)
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != member {
+		t.Fatalf("%s = %s after the service started, want the member's %s", p.branch, got, member)
+	}
+}

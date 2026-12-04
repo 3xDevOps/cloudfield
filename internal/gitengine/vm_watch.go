@@ -453,6 +453,11 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return err
 	}
+	// A session that staged nothing yet has its branch where it was made,
+	// at the fork point: that is what it published.
+	if last == "" {
+		last = meta.Base
+	}
 	// A git service that starts again reports the HEAD it last reported; once
 	// published, it is not published again over a branch a member deleted or
 	// pushed past.
