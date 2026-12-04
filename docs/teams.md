@@ -384,10 +384,7 @@ pack with objects the repository already holds.
 | --- | --- |
 | A member's `git push` over SSH | 2 GiB |
 | A session publishing its branch, which happens each time its HEAD moves and when it ends | 512 MiB |
-
-A VM session (`session-runtime vm`) is not bound by the workspace: one copy
-of its new commits, for a publish or the server's final commit, takes at
-most 4 GiB and must leave 128 MiB of the server's disk free.
+| The server's final commit of a VM session's changes (`session-runtime vm`) | 512 MiB |
 
 Over its bound, a push prints git's refusal, then the pack's size, the bound
 and the command that raises it. git's own lines name no size for a push of
@@ -406,11 +403,12 @@ cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the
   sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
 ```
 
-A refused publish leaves the branch where it was and the commits in the
-session. The agent gets the refusal in its inbox, and the session's page
-shows it in Chat and under Details' **Agent messages**, once per published
-tip and bound, and once more after a server restart if the size changed.
-The size is counted as for a push, and counted again only for a new HEAD or
+A refused publish or commit leaves the branch where it was and the commits
+in the session. The agent gets the refusal in its inbox, and the session's
+page shows it in Chat and under Details' **Agent messages**, once per
+published tip and bound, and once more after a server restart if the size
+changed. The size is counted as for a push, except that a pack a VM sends
+is counted for at most 2 minutes, and counted again only for a new HEAD or
 bound:
 
 ```
@@ -434,8 +432,8 @@ on, a publish checks the session's objects as a fetch would, with the
 repository's `fetch.fsck.<msg-id>` severities. A refused publish of one of a
 session's repositories does not stop the others.
 
-After a session ends, its refused commits stay with its checkout on the
-server's disk; nothing publishes them until the checkout is due
+After a session ends, its refused commits stay with its checkout, in a VM
+or on the server's disk; nothing publishes them until the checkout is due
 for cleanup, `--checkout-ttl` (72 hours) after the session ended, except
 for an ended subsession: its parent's `aether-internal subsession fetch`
 publishes the checkout of the branch it fetches as cleanup does, so after
@@ -459,7 +457,22 @@ waiting for cleanup. Both commands name the repository as one shell
 argument, quoted when the data directory's path needs it, and use `sudo`
 because the default install runs the server as root and keeps the data
 directory private to it; on an install that runs the server as another
-user, run them as that user. To set the bound for every write to one workspace, run that
+user, run them as that user. A VM session's commits
+are kept by copying them into the server's store for that session, which
+works while the VM is stopped; for cleanup, a VM session's HEAD is the
+last one copied there, and a VM that copied none goes. Cleanup also keeps
+the VM's disk while the HEAD the VM last reported never reached that
+store, unless that HEAD is over what one copy may bring. The server's final commit of a VM's changes is charged for every
+object its staged files add to the VM's HEAD, its last snapshot and the
+fork point, even one another branch of the workspace holds, such as a
+file the session restored from that branch. A VM's git service
+that starts again reports its HEAD, so a HEAD refused before it started is
+published once the bound is raised. Every copy of a VM's commits, into that
+store, on into the workspace repository, or for the final commit, brings at
+most 4 GiB whatever the bound, `0` included, and must leave 128 MiB of the
+data disk free. A copy into the store over that fails with its own error in
+the server log, and cleanup does not wait for that HEAD. A publish from the
+store over it fails with its own error and the commits stay in the store. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 

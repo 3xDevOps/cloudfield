@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
 // A publish moves the branch to the HEAD it checked against the bound, even
@@ -358,6 +360,83 @@ func TestRestartedWatchPublishesARefusedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
+}
+
+// The import of a VM's staged HEAD into the workspace repository holds a
+// share of the server's free disk while it writes, as the copy from the VM
+// does, so imports and copies running together cannot each spend the same
+// free space. The share is about what the import writes, never the
+// workspace's bound or a copy's cap: an import into a workspace with no
+// bound leaves the rest of the disk to every other workspace's receives.
+func TestAVMImportReservesTheDiskItWrites(t *testing.T) {
+	dir := t.TempDir()
+	if free, err := disk.Free(dir); err != nil || free < uint64(4*maxVMPackBytes) {
+		t.Skipf("needs %d bytes of free disk; free = %d, %v", 4*maxVMPackBytes, free, err)
+	}
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "import", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "data.bin", 1000)
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
+	runCheckoutGit(t, repo, "config", boundKey, "0")
+	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.InitWorkspaceRepo(ctx, "ws2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := make(chan error, 1)
+	go func() {
+		imported <- e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, bound)
+	}()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, statErr := os.Stat(started); statErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the import never reached its index-pack")
+		}
+	}
+	e.vmReceiveMu.Lock()
+	reserved := e.vmReceiveReserved
+	e.vmReceiveMu.Unlock()
+	snapshotGrant, snapshotErr := e.reserveVMReceive(other, maxVMPackBytes)
+	if snapshotErr == nil {
+		e.releaseVMReceive(snapshotGrant)
+	}
+	if err = os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-imported; err != nil {
+		t.Fatalf("importVMHead: %v", err)
+	}
+	if reserved == 0 {
+		t.Fatal("the import wrote into the workspace repository holding no share of the free disk")
+	}
+	if reserved > 4<<20 {
+		t.Fatalf("the import of a 1000-byte commit held %d bytes of the free disk, want about what it writes", reserved)
+	}
+	if snapshotErr != nil || snapshotGrant != maxVMPackBytes {
+		t.Fatalf("a snapshot receive into another workspace during the import got %d bytes, %v; want %d (the import holds %d)", snapshotGrant, snapshotErr, maxVMPackBytes, reserved)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
 }
 
 // The evidence gc, which prunes every object no ref reaches, waits for a

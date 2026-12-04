@@ -24,8 +24,10 @@ import (
 )
 
 // maxVMPackBytes bounds one pack of a snapshot, whose input is bounded by
-// MaxSnapshotInputBytes; maxVMHistoryBytes one pack of new commits, which a
-// checkout on the server's disk publishes whatever their size.
+// MaxSnapshotInputBytes; maxVMHistoryBytes one copy of new commits from a VM,
+// into the session's store or on into the workspace repository, whatever
+// the workspace's bound. Each copy reserves its cap of the free disk up
+// front, so a bound of its own, unlimited included, must not size it.
 const (
 	maxVMPackBytes    = MaxSnapshotInputBytes
 	maxVMHistoryBytes = 4 << 30
@@ -37,8 +39,8 @@ const (
 // delta whose claimed result is larger aborts that one command before the
 // host memory is touched. It is git's default core.bigFileThreshold, pinned
 // here and as that config so the two cannot drift. The cap does not depend on
-// the pack-size budget: the history budget is 4 GiB, which is too much memory
-// for a few hostile pack bytes to command.
+// the pack-size budget: an operator can raise the publish bound far past what
+// is safe for a few hostile pack bytes to command.
 const guestReceiveAllocLimit = 512 << 20
 
 // guestReceiveConfig is the -c run of every such command, and guestReceiveEnv
@@ -148,7 +150,8 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 
 // fetchVMObjects copies from the VM every object reachable from wants that
 // store lacks, in a pack of at most limit bytes and of no more than leaves
-// the server's disk 128 MiB free. index-pack --strict checks every object it receives and
+// the server's disk 128 MiB free; a pack over limit itself fails with
+// errPackTooLarge. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
 // only ever holds whole histories, whatever the VM sends. What the store
 // may then read from the workspace repository, a wanted tree or commit it
@@ -459,40 +462,38 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 		return fmt.Errorf("gitengine: %w for objects from session %s", err, run)
 	}
 	defer e.releaseVMReceive(grant)
+	bounded := grant == limit
 	limit = grant
 	g, err := e.vmGit(ctx, run)
 	if err != nil {
 		return err
 	}
-	var present []string
-	for _, id := range haves {
-		if validObjectID(id) && e.hasObject(ctx, store, id) {
-			present = append(present, id)
+	present, err := e.presentObjects(ctx, store, haves)
+	if err != nil {
+		return err
+	}
+	// A receive cut short, at the limit or for any other reason, leaves
+	// index-pack's partial pack in the quarantine, which goes with it.
+	quarantine, err := os.MkdirTemp(filepath.Join(store, "objects"), "tmp_objdir-incoming-")
+	if err != nil {
+		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
+	}
+	defer func() { _ = os.RemoveAll(quarantine) }()
+	if err = os.Mkdir(filepath.Join(quarantine, "pack"), 0o700); err != nil {
+		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
+	}
+	// A file, not GIT_ALTERNATE_OBJECT_DIRECTORIES, which git splits on
+	// ':', a character a data directory may hold.
+	var objects string
+	if objects, err = filepath.Abs(filepath.Join(store, "objects")); err == nil {
+		if err = os.Mkdir(filepath.Join(quarantine, "info"), 0o700); err == nil {
+			err = os.WriteFile(filepath.Join(quarantine, "info", "alternates"), []byte(objects+"\n"), 0o600)
 		}
 	}
-	env := guestReceiveEnv(e.gitEnv())
-	quarantine := ""
-	if check != nil {
-		if quarantine, err = os.MkdirTemp(filepath.Join(store, "objects"), "tmp_objdir-incoming-"); err != nil {
-			return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
-		}
-		defer func() { _ = os.RemoveAll(quarantine) }()
-		if err = os.Mkdir(filepath.Join(quarantine, "pack"), 0o700); err != nil {
-			return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
-		}
-		// A file, not GIT_ALTERNATE_OBJECT_DIRECTORIES, which git splits on
-		// ':', a character a data directory may hold.
-		var objects string
-		if objects, err = filepath.Abs(filepath.Join(store, "objects")); err == nil {
-			if err = os.Mkdir(filepath.Join(quarantine, "info"), 0o700); err == nil {
-				err = os.WriteFile(filepath.Join(quarantine, "info", "alternates"), []byte(objects+"\n"), 0o600)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
-		}
-		env = append(env, "GIT_OBJECT_DIRECTORY="+quarantine)
+	if err != nil {
+		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
 	}
+	env := append(guestReceiveEnv(e.gitEnv()), "GIT_OBJECT_DIRECTORY="+quarantine)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// --max-input-size bounds the compressed pack, not what it expands to.
@@ -531,6 +532,15 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 		cancel()
 	}
 	waitErr := cmd.Wait()
+	// Past the limit nothing reaches index-pack, so the idle window above
+	// also bounds how long the rest of the pack is counted.
+	var tooLarge *guest.PackTooLargeError
+	if errors.As(sendErr, &tooLarge) {
+		if !bounded {
+			return fmt.Errorf("gitengine: receive objects of session %s: %w: the pack is over the %d bytes the server's free disk leaves: %v", run, ErrSnapshotStorageLimit, limit, sendErr)
+		}
+		return &packOverBound{size: tooLarge.Size, whole: tooLarge.Whole, detail: fmt.Sprintf("session %s: %v", run, sendErr)}
+	}
 	if sendErr != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, sendErr)
 	}
@@ -542,11 +552,10 @@ func (e *Engine) receiveVMObjects(ctx context.Context, run domain.RunID, store s
 			return fmt.Errorf("gitengine: session %s sent a pack without %s", run, id)
 		}
 	}
-	if check == nil {
-		return nil
-	}
-	if err = check(env); err != nil {
-		return err
+	if check != nil {
+		if err = check(env); err != nil {
+			return err
+		}
 	}
 	return migrateQuarantine(quarantine, filepath.Join(store, "objects", "pack"))
 }
@@ -636,21 +645,30 @@ func (e *Engine) releaseVMReceive(grant int64) {
 	e.vmReceiveMu.Unlock()
 }
 
-// checkVMReceiveSpace refuses a receive into path that would leave the disk
-// below the floor once in-flight grants are counted. It is the lighter check
-// for a copy whose size is already bounded, such as the branch fetch into the
-// workspace repository after its objects passed the reserved store receive.
-func (e *Engine) checkVMReceiveSpace(path string) error {
-	e.vmReceiveMu.Lock()
-	defer e.vmReceiveMu.Unlock()
-	free, err := disk.Free(path)
+// presentObjects is the valid ids among ids that store holds, read with one
+// git however many there are.
+func (e *Engine) presentObjects(ctx context.Context, store string, ids []string) ([]string, error) {
+	var input strings.Builder
+	for _, id := range ids {
+		if validObjectID(id) {
+			input.WriteString(id + "\n")
+		}
+	}
+	if input.Len() == 0 {
+		return nil, nil
+	}
+	// A missing object prints "<id> missing", which is not an object id.
+	out, err := e.gitInput(ctx, store, e.gitEnv(), []byte(input.String()), "cat-file", "--batch-check=%(objectname)")
 	if err != nil {
-		return fmt.Errorf("%w: cannot inspect free disk", ErrSnapshotStorageLimit)
+		return nil, err
 	}
-	if int64(free)-e.vmReceiveReserved <= 2*maxVMPackBytes {
-		return fmt.Errorf("%w: the server has too little free disk", ErrSnapshotStorageLimit)
+	var present []string
+	for _, line := range strings.Split(out, "\n") {
+		if validObjectID(line) {
+			present = append(present, line)
+		}
 	}
-	return nil
+	return present, nil
 }
 
 func (e *Engine) hasObject(ctx context.Context, store, id string) bool {
@@ -691,11 +709,9 @@ func (e *Engine) PackObjects(ctx context.Context, run domain.RunID, wants, haves
 			return fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	var present []string
-	for _, id := range haves {
-		if validObjectID(id) && e.hasObject(ctx, store, id) {
-			present = append(present, id)
-		}
+	present, err := e.presentObjects(ctx, store, haves)
+	if err != nil {
+		return err
 	}
 	return e.packObjects(ctx, store, wants, present, w)
 }
