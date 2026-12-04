@@ -361,6 +361,16 @@ the account:
 | Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json`, or in the legacy `~/.claude/.config.json` where that exists | No: the API bills it | No |
 | Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
 
+A home can hold more than one of these. Cloudfield labels it by the first it
+finds of a subscription, a Console API key, and an Anthropic profile. Two of
+those pairs follow Anthropic's published order
+([authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence)):
+"If `/login` saved an API key and `CI` isn't set, Claude Code uses that key
+instead of" a profile, and a `user_oauth` profile ranks "below a claude.ai
+login that still works". Which of a subscription and a saved Console API key
+Claude Code uses is not documented, so for a home holding both, Cloudfield's
+subscription label may not name the account Claude Code bills.
+
 All three sign in your own Standard, Enhanced and Background sessions, which
 mount your whole home, and count as **Login found**. An
 Isolated session works on a copy of your home that it
