@@ -65,10 +65,11 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const words = stateWords(card, undefined, now)
   return (
     <>
-      <Header>{[agentName ?? run.harness, stateName(card), elapsed(run.created_at, lane.end)].join(' · ')}</Header>
+      <Header>{[agentName ?? run.harness, stateName(card)].join(' · ')}</Header>
       <p className="mt-0.5 text-ui font-medium break-words">{lane.title}</p>
       <Facts
         items={[
+          `Started ${clockTime(run.created_at, now)} · ${run.finished_at ? 'ran' : 'running'} ${elapsed(run.created_at, lane.end)}`,
           words.label !== stateName(card) && words.label,
           words.detail,
           card.next,
