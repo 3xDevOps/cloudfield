@@ -156,6 +156,74 @@ func TestServerCreatesOnlyPlainFilesWithoutSetIDBits(t *testing.T) {
 	}
 }
 
+// Share 1 pins home/dir/login.json beneath the writable home share 0, so the
+// directory that holds it is reachable as 0/dir. A rename or remove of that
+// directory, or of what would clobber it, is refused, while an unrelated
+// directory of the same share still moves and is removed.
+func TestServerKeepsADirectoryHoldingAPin(t *testing.T) {
+	dir, s := fixture(t)
+	ctx := t.Context()
+	if err := os.Mkdir(filepath.Join(dir, "home/free"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, errno := range map[string]int32{
+		"rename the directory": func() int32 {
+			r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/dir", NewPath: "0/dir-old"})
+			return r.GetErrno()
+		}(),
+		"remove the directory": func() int32 {
+			r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: "0/dir", Dir: true})
+			return r.GetErrno()
+		}(),
+		"rename onto the directory": func() int32 {
+			r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/free", NewPath: "0/dir"})
+			return r.GetErrno()
+		}(),
+	} {
+		if syscall.Errno(errno) != unix.EBUSY {
+			t.Errorf("%s = %v, want EBUSY", name, syscall.Errno(errno))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home/dir/login.json")); err != nil {
+		t.Errorf("the directory holding the pin was changed: %v", err)
+	}
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/free", NewPath: "0/free-moved"}); r.GetErrno() != 0 {
+		t.Errorf("rename of an unrelated directory = %v, want 0", syscall.Errno(r.GetErrno()))
+	}
+	if r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: "0/free-moved", Dir: true}); r.GetErrno() != 0 {
+		t.Errorf("remove of an unrelated directory = %v, want 0", syscall.Errno(r.GetErrno()))
+	}
+}
+
+// An Isolated session serves the home read-only, so a directory holding a pin
+// is never renamed or removed on the real home: the guest's overlay copies it
+// up to the VM disk (proven end to end under the kvm build tag). The host
+// refuses the write with EROFS and the real home stays intact.
+func TestServerNeverMovesAnIsolatedHomeDirectory(t *testing.T) {
+	dir := t.TempDir()
+	h := filepath.Join(dir, "home")
+	for _, d := range []string{h, filepath.Join(h, "dir")} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(h, "dir/login.json"), []byte("token-1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(Config{Shares: []Share{{Source: h, ReadOnly: true}, {Source: h, Subpath: "dir/login.json"}}}, Reserve{MinFree: -1})
+	t.Cleanup(s.close)
+	ctx := t.Context()
+	if r, _ := s.Rename(ctx, &guestpb.HomeRenameRequest{Path: "0/dir", NewPath: "0/dir-old"}); syscall.Errno(r.GetErrno()) != unix.EROFS {
+		t.Errorf("rename on the read-only lower = %v, want EROFS", syscall.Errno(r.GetErrno()))
+	}
+	if r, _ := s.Remove(ctx, &guestpb.HomeRemoveRequest{Path: "0/dir", Dir: true}); syscall.Errno(r.GetErrno()) != unix.EROFS {
+		t.Errorf("remove on the read-only lower = %v, want EROFS", syscall.Errno(r.GetErrno()))
+	}
+	if data, _ := os.ReadFile(filepath.Join(h, "dir/login.json")); string(data) != "token-1" {
+		t.Errorf("the real home was changed through an isolated session: %q", data)
+	}
+}
+
 func TestServerOpensAHandleAgainAfterARestart(t *testing.T) {
 	dir, s := fixture(t)
 	ctx := t.Context()
