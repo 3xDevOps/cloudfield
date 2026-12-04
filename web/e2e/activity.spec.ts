@@ -16,7 +16,7 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server.addr, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  await alice.api.rpc('run.launch', {
+  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
     workspace_id: workspaces[0].id,
     harness: 'fake',
     mode: 'headless',
@@ -33,6 +33,8 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   await expect(rows.filter({ hasText: 'Completed' }).first()).toBeVisible()
   await expect(rows.filter({ hasText: 'Session instructions' }).first()).toBeVisible()
   await expect(feed.getByText(/run\.status|needs-attention/)).toHaveCount(0)
+  await alice.api.rpc('run.protect', { run_id: run.id, protected: true })
+  await alice.api.rpc('run.protect', { run_id: run.id, protected: false })
 
   // Every read of a filter opens with a probe past the log head; holding or
   // failing it shows what the list holds before the new filter's rows arrive.
@@ -77,6 +79,21 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toBeVisible()
   await expect(rows).toHaveCount(0)
   probe = 'pass'
+
+  // A live event lands after the probe failed: the next read opens this
+  // filter's window at the head, not where Session state's read stopped, so
+  // the earlier protection changes show beside the live one.
+  probe = 'fail'
+  await show('Session protection')
+  await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toBeVisible()
+  probe = 'pass'
+  await alice.api.rpc('run.protect', { run_id: run.id, protected: true })
+  await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toHaveCount(0)
+  const { events: protections } = await alice.api.rpc<{ events: unknown[] }>('workspace.timeline', {
+    workspace_id: workspaces[0].id, types: ['run.protected'], after_seq: 0, limit: 200,
+  })
+  await expect(rows).toHaveCount(protections.length)
+  await expect(rows.filter({ hasText: 'You removed the session’s protection' })).toHaveCount(1)
 
   await show('Session state')
   await expect(rows.first()).toBeVisible()

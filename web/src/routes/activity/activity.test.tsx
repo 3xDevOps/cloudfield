@@ -82,7 +82,7 @@ function seed() {
     feedFloor: 0,
     feedCursor: 0,
     feedOlder: false,
-    feedCleared: false,
+    feedReached: 'nothing',
     feedRequest: 0,
     feedLoading: false,
     feedError: null,
@@ -556,59 +556,137 @@ describe('activity reader', () => {
     await vi.waitFor(() => expect(useStore.getState().feedTruncated).toBe(false))
   })
 
-  // Retrying a failed filter switch is not this view's to change: the old
-  // filter's rows leave the list, and the retry reads what it read while they
-  // stood there, a drain from the cursor the first read reached (the head).
-  function failingProbeApi() {
-    let fail = false
+  // A log that grows from `head` while reads fail: probes answer its head,
+  // forward pages walk it 200 at a time, and Load older finds `olderHistory`.
+  function growingLogApi() {
+    const log = { head, failProbe: false, failPage: false }
     const client = fakeApi({
       workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
         const after = q.after_seq ?? 0
         if (after >= Number.MAX_SAFE_INTEGER) {
-          if (fail) throw new Error('502 Bad Gateway')
-          return { events: [], next_seq: head, more: false }
+          if (log.failProbe) throw new Error('502 Bad Gateway')
+          return { events: [], next_seq: log.head, more: false }
         }
-        return { events: after < head ? history : [], next_seq: head, more: false }
+        if (log.failPage) throw new Error('connection reset')
+        if (after < head - window) return { events: olderHistory, next_seq: head - window, more: false }
+        const next = Math.min(after + 200, log.head)
+        return { events: [], next_seq: next, more: next < log.head }
       }),
     })
-    return { client, failProbes: (on: boolean) => { fail = on } }
+    return { client, log }
   }
 
-  async function switchFilterAndFail(client: Api, failProbes: (on: boolean) => void) {
+  function reconnect() {
+    act(() => useStore.setState({ connection: 'offline' }))
+    act(() => useStore.setState({ connection: 'live' }))
+  }
+
+  function openActivity(client: Api) {
     seed()
+    useStore.setState({ connection: 'live' })
     render(<ActivityRoute params={{}} client={client} />)
-    expect(await screen.findByText(/waiting on a question/)).toBeDefined()
-    failProbes(true)
-    await openFilter()
-    await pickOption(screen.getByLabelText('Show'), 'Session state')
-    expect((await screen.findByRole('alert')).textContent).toContain('502')
-    expect(useStore.getState().feed).toHaveLength(0)
-    failProbes(false)
   }
 
-  it('drains from the first read\'s cursor when a live event follows a failed filter switch', async () => {
-    const { client, failProbes } = failingProbeApi()
-    await switchFilterAndFail(client, failProbes)
-    const calls = vi.mocked(client.workspaceTimeline).mock.calls.length
+  async function showType(label: string) {
+    if (!screen.queryByRole('dialog')) await openFilter()
+    await pickOption(screen.getByLabelText('Show'), label)
+  }
 
+  it('reads the new filter\'s window when a live event lands after its probe failed', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    log.failProbe = true
+    await showType('Session state')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    log.failProbe = false
+
+    const before = windowsAsked(client).length
     act(() => {
       useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 })
       useStore.setState({ lastSeq: head + 5 })
     })
 
-    await vi.waitFor(() => expect(vi.mocked(client.workspaceTimeline).mock.calls.length).toBe(calls + 1))
-    expect(vi.mocked(client.workspaceTimeline).mock.calls[calls][0].after_seq).toBe(head)
+    await vi.waitFor(() => expect(windowsAsked(client).length).toBeGreaterThan(before))
+    expect(windowsAsked(client)[before]).toBe(head - window)
   })
 
-  it('drains from the first read\'s cursor when an event the new filter skips follows a failed filter switch', async () => {
-    const { client, failProbes } = failingProbeApi()
-    await switchFilterAndFail(client, failProbes)
-    const calls = vi.mocked(client.workspaceTimeline).mock.calls.length
+  it('reads the head again on reconnect when a return to an empty filter failed its probe', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+    await showType('Session state')
+    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
+    expect(useStore.getState().feed).toHaveLength(0)
 
-    act(() => useStore.setState({ lastSeq: head + 5 }))
+    log.head = head + 1200
+    log.failProbe = true
+    await showType('Every event')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    log.failProbe = false
 
-    await vi.waitFor(() => expect(vi.mocked(client.workspaceTimeline).mock.calls.length).toBe(calls + 1))
-    expect(vi.mocked(client.workspaceTimeline).mock.calls[calls][0].after_seq).toBe(head)
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(log.head - window)
+    expect(useStore.getState().feedTruncated).toBe(false)
+  })
+
+  it('reads the head again on reconnect when the first page after a good probe failed', async () => {
+    const { client, log } = growingLogApi()
+    log.failPage = true
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+    log.failPage = false
+
+    log.head = head + 1200
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(log.head - window)
+    expect(useStore.getState().feedTruncated).toBe(false)
+  })
+
+  it('keeps rows Load older showed after a failed first page and reads on from them on reconnect', async () => {
+    const { client, log } = growingLogApi()
+    log.failPage = true
+    openActivity(client)
+    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
+    log.failPage = false
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400]))
+
+    log.head = head + 200
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(log.head))
+    expect(windowsAsked(client)[before]).toBe(head - window)
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400])
+  })
+
+  it('reads the head again on reconnect when Load older ran from a floor whose probe failed', async () => {
+    const { client, log } = growingLogApi()
+    openActivity(client)
+    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
+
+    log.failProbe = true
+    await showType('Session state')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    log.failProbe = false
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    await vi.waitFor(() => expect(useStore.getState().feed.map((e) => e.seq)).toEqual([3400]))
+
+    const before = windowsAsked(client).length
+    reconnect()
+
+    await vi.waitFor(() => expect(windowsAsked(client).length).toBeGreaterThan(before))
+    expect(windowsAsked(client)[before]).toBe(head - window)
   })
 
   it('abandons a read the view has already moved on from', async () => {

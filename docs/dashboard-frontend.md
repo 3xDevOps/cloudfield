@@ -6547,11 +6547,13 @@ in **Needs you**.
   `run.pr` and `workspace.presence`
   only when asked for by type),
   skipping a sequence already held. The cursor follows only while the window
-  is whole - no read in flight, failed or cut short - and a view reads from
-  the cursor again when the stream reconnects. A failed or cut-short read is
-  retried on the next event applied (a failed opening read reopens the
-  window), so one bad response does not pin the error until the user changes a
-  filter. A read that reaches the log head clears the cut-short notice. "Load
+  is whole - no read in flight, failed or cut short. A view reads again when
+  the stream reconnects, and retries a failed or cut-short read on the next
+  event applied, so one bad response does not pin the error until the user
+  changes a filter. Either read goes on from the cursor only once a page has
+  landed after the current open's probe found the head, forward or through
+  "Load older", since only then do the rows on screen run up to it; otherwise
+  it probes the head again. A read that reaches the log head clears the cut-short notice. "Load
   older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
