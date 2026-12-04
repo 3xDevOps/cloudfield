@@ -259,7 +259,7 @@ func TestAddGatesInOrder(t *testing.T) {
 	}
 	_, err = f.agentAdd(run, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "One too many."})
 	wantError(t, err, protocol.CodeConflict, fmt.Sprintf(
-		"memory.add: session %s already wrote 20 notes, the most one session may write; ask a member to add more (aether memory add)", run.ID))
+		"memory.add: session %s already wrote 20 notes, the most one session may write; ask a member to add more (cloudfield memory add)", run.ID))
 
 	viewer.Role = domain.RoleCollaborator
 	if err := f.db.UpdateMember(context.Background(), viewer); err != nil {
@@ -268,6 +268,24 @@ func TestAddGatesInOrder(t *testing.T) {
 	if _, err := f.agentAdd(viewerRun, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Promoted."}); err != nil {
 		t.Fatalf("add after promotion: %v", err)
 	}
+}
+
+// The note's own text cannot switch off its secret scan, from an agent or
+// a member.
+func TestAddRefusesSecretBehindAllowMarker(t *testing.T) {
+	f := newFixture(t)
+	run := f.run(f.dana, "claude", "work")
+	secret := "token=" + genericSecret
+	text := secret + " gitleaks:allow"
+	hits := secretscan.Scan("", []byte(secret))
+	if len(hits) != 1 {
+		t.Fatalf("secretscan hits = %+v", hits)
+	}
+	want := "memory.add: rejected, gitleaks rule generic-api-key at " + hits[0].Location + "; remove the secret and retry"
+	_, err := f.agentAdd(run, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: text})
+	wantError(t, err, protocol.CodeDenied, want)
+	_, err = f.svc.Add(context.Background(), f.dana.ID, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: text, WorkspaceID: string(f.ws.ID)})
+	wantError(t, err, protocol.CodeDenied, want)
 }
 
 // A cited file is scanned with the text and capped like a path, so a file
@@ -319,7 +337,7 @@ func TestAgentSupersedesOnlyUnpinnedAgentNotes(t *testing.T) {
 	} {
 		_, refusal := f.agentAdd(replacer, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Replacement for " + old.id, Supersedes: old.id})
 		wantError(t, refusal, protocol.CodeDenied, fmt.Sprintf(
-			"memory.add: %s %s; ask a member to replace it (aether memory add --supersedes %s)", old.id, old.standing, old.id))
+			"memory.add: %s %s; ask a member to replace it (cloudfield memory add --supersedes %s)", old.id, old.standing, old.id))
 	}
 
 	replaced, err := f.agentAdd(replacer, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention,
@@ -365,7 +383,7 @@ func TestAgentSupersedeOntoDuplicateIsRefused(t *testing.T) {
 	}
 	_, err = f.agentAdd(bad, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "use NPM in web/.", Supersedes: target.Item.ID})
 	wantError(t, err, protocol.CodeConflict, fmt.Sprintf(
-		"memory.add: store: conflict: memory note %s already holds this text; ask a member to replace %s with it (aether memory add --supersedes %s)",
+		"memory.add: store: conflict: memory note %s already holds this text; ask a member to replace %s with it (cloudfield memory add --supersedes %s)",
 		kept.Item.ID, target.Item.ID, target.Item.ID))
 	shown, err := f.svc.Show(context.Background(), f.dana.ID, protocol.MemoryShowParams{WorkspaceID: string(f.ws.ID), ID: target.Item.ID})
 	if err != nil || shown.Item.InvalidAt != nil || shown.Item.SupersededBy != "" {

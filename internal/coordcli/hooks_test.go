@@ -511,7 +511,7 @@ func TestSessionStartAppendsTheMemoryBrief(t *testing.T) {
 		t.Fatalf("sessionStart must carry the role card, then the brief: %q", got)
 	}
 	briefErr.Store(&protocol.Error{Code: protocol.CodeInternal, Message: "memory.brief: database is locked"})
-	if got := start(); !strings.HasPrefix(got, "You are Cloudfield session run-1") || !strings.HasSuffix(got, "\nTeam memory brief unavailable: memory.brief: database is locked [aether error -32603]") {
+	if got := start(); !strings.HasPrefix(got, "You are Cloudfield session run-1") || !strings.HasSuffix(got, "\nTeam memory brief unavailable: memory.brief: database is locked [cloudfield error -32603]") {
 		t.Fatalf("a failed brief must keep the role card and show the error: %q", got)
 	}
 	t.Setenv(coordtransport.RoleCardEnv, "1")

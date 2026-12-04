@@ -172,20 +172,20 @@ func TestAvailableRulePausesAfterAStartingSessionUndidAnAttempt(t *testing.T) {
 	if got := e.read(t, e.self); got != "the old binary" || calls != 2 {
 		t.Fatalf("binary %q after %d busy reads, want no attempt during the pause", got, calls)
 	}
-	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(startingPause).UTC().Format(time.RFC3339) {
+	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(retryPause).UTC().Format(time.RFC3339) {
 		t.Fatalf("waiting = %+v, want the next attempt 5 minutes out", st.Waiting)
 	}
 	// A second undone attempt doubles the pause.
-	e.now = e.now.Add(startingPause + time.Second)
+	e.now = e.now.Add(retryPause + time.Second)
 	calls = 0
 	e.svc.Tick(t.Context())
 	for range 3 {
 		e.phase(t)
 	}
-	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(2*startingPause).UTC().Format(time.RFC3339) {
+	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt != e.now.Add(2*retryPause).UTC().Format(time.RFC3339) {
 		t.Fatalf("waiting = %+v, want the next attempt 10 minutes out", st.Waiting)
 	}
-	e.now = e.now.Add(2*startingPause + time.Second)
+	e.now = e.now.Add(2*retryPause + time.Second)
 	calls = 3
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
@@ -193,7 +193,43 @@ func TestAvailableRulePausesAfterAStartingSessionUndidAnAttempt(t *testing.T) {
 	}
 }
 
-// The pause after an undone attempt is capped at startingPauseMax however
+// The pause belongs to the request whose attempt was taken back: a member's
+// request for the same release is not held by the server's own pause.
+func TestPauseDoesNotHoldAMembersRequestForTheSameRelease(t *testing.T) {
+	e := autoEnv(t, selfupdate.ChannelNightly)
+	e.setAutoUpdate(t, store.AutoUpdateAvailable)
+	e.svc.checkAndSchedule(t.Context())
+	e.phase(t)
+	calls := 0
+	e.svc.cfg.Busy = func(context.Context) domain.ServerBusy {
+		calls++
+		if calls == 2 {
+			return domain.ServerBusy{Runs: 1, Starting: 1}
+		}
+		return domain.ServerBusy{}
+	}
+	e.svc.Tick(t.Context())
+	for range 3 {
+		e.phase(t)
+	}
+	if st := e.status(t); st.Waiting == nil || st.Waiting.RetryAt == "" {
+		t.Fatalf("waiting = %+v, want the server's own update paused", st.Waiting)
+	}
+	if _, _, err := e.svc.Update(t.Context(), "mem_a", protocol.ServerUpdateParams{Version: "v0.9.0-nightly.13", When: protocol.ServerUpdateIdle}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantPending(t, "v0.9.0-nightly.13", "mem_a")
+	if st := e.status(t); st.Waiting != nil {
+		t.Fatalf("waiting = %+v, want nothing holding the member's update on an idle server", st.Waiting)
+	}
+	e.underSystemd = true
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != newServerBinary {
+		t.Fatalf("binary = %q, want the member's update applied at the next poll", got)
+	}
+}
+
+// The pause after an undone attempt is capped at retryPauseMax however
 // many attempts in a row a starting session has undone.
 func TestAvailableRulePauseStaysAtTheCapAfterManyUndoneAttempts(t *testing.T) {
 	e := autoEnv(t, selfupdate.ChannelNightly)
@@ -208,16 +244,16 @@ func TestAvailableRulePauseStaysAtTheCapAfterManyUndoneAttempts(t *testing.T) {
 		}
 		return domain.ServerBusy{}
 	}
-	version := e.pending(t).Version
+	pending := *e.pending(t)
 	e.svc.mu.Lock()
-	e.svc.startingUndone, e.svc.startingFor = 25, version
+	e.svc.pauses, e.svc.pausedFor = 25, pending
 	e.svc.mu.Unlock()
 	e.svc.Tick(t.Context())
 	e.svc.mu.Lock()
-	until := e.svc.startingUntil
+	until := e.svc.pausedUntil
 	e.svc.mu.Unlock()
-	if want := e.now.Add(startingPauseMax); !until.Equal(want) {
-		t.Fatalf("startingUntil = %v, want %v, the cap after 25 undone attempts", until, want)
+	if want := e.now.Add(retryPauseMax); !until.Equal(want) {
+		t.Fatalf("pausedUntil = %v, want %v, the cap after 25 undone attempts", until, want)
 	}
 }
 
@@ -353,7 +389,7 @@ func TestScheduledUpdateClosesStartsWithoutForceAndKeepsThemClosed(t *testing.T)
 	}
 
 	closer.busy, closer.forces, closer.reopens = domain.ServerBusy{Runs: 1}, nil, 0
-	e.now = e.now.Add(2*startingPause + time.Second)
+	e.now = e.now.Add(2*retryPause + time.Second)
 	e.svc.Tick(t.Context())
 	if got := e.read(t, e.self); got != newServerBinary {
 		t.Fatal("the update did not apply once nothing was starting")
@@ -463,8 +499,8 @@ func TestAvailableRulePauseBelongsToItsRelease(t *testing.T) {
 		e.phase(t)
 		e.underSystemd = true
 		e.svc.mu.Lock()
-		e.svc.startingUndone, e.svc.startingFor = 3, "v0.9.0-nightly.12"
-		e.svc.startingUntil = e.now.Add(startingPauseMax)
+		e.svc.pauses, e.svc.pausedFor = 3, store.PendingServerUpdate{Version: "v0.9.0-nightly.12"}
+		e.svc.pausedUntil = e.now.Add(retryPauseMax)
 		e.svc.mu.Unlock()
 		return e
 	}
@@ -496,10 +532,10 @@ func TestAvailableRulePauseBelongsToItsRelease(t *testing.T) {
 		}
 		e.svc.Tick(t.Context())
 		e.svc.mu.Lock()
-		until := e.svc.startingUntil
+		until := e.svc.pausedUntil
 		e.svc.mu.Unlock()
-		if want := e.now.Add(startingPause); !until.Equal(want) {
-			t.Fatalf("startingUntil = %v, want %v, the first pause for this release", until, want)
+		if want := e.now.Add(retryPause); !until.Equal(want) {
+			t.Fatalf("pausedUntil = %v, want %v, the first pause for this release", until, want)
 		}
 	})
 }

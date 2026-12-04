@@ -217,7 +217,7 @@ func linkToWire(l *store.SlackLink) protocol.SlackLink {
 func (s *Service) local(ctx context.Context, link *store.SlackLink) (Caller, error) {
 	c, err := s.cfg.Local(ctx, sshd.ConnectorGrant{Member: link.Member, Device: link.Device}, link.UserID)
 	if err != nil {
-		return nil, fmt.Errorf("your Slack link no longer works (%v); run aether slack link again", err)
+		return nil, fmt.Errorf("your Slack link no longer works (%v); run cloudfield slack link again", err)
 	}
 	return c, nil
 }

@@ -24,6 +24,9 @@ The home survives every stop, save, reset and server restart:
 - Agent logins and other files the agent writes.
 - Agent configuration, uploaded with `cloudfield config push` or edited in
   **Files**.
+- Your environment recipe, `~/.aether/environment.sh`: the setup script that
+  rebuilds what you installed outside the home
+  ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
   `~/.ssh/aether_signing.pub`, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the
@@ -212,10 +215,10 @@ identity in `~/.gitconfig` in step with your name and address.
 
 | Error | Fix |
 | --- | --- |
-| `github: not logged in to github.com in the environment terminal; run aether github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
+| `github: not logged in to github.com in the environment terminal; run cloudfield github connect: HTTP 401: Bad credentials` | Run `cloudfield github connect`. The line ends with gh's own reason. |
 | `github: the gh login on github.com lacks the admin:ssh_signing_key scope; run gh auth refresh -h github.com -s admin:ssh_signing_key in the environment terminal` | Run the command it names. Nothing in the home was changed. |
 | `github: gh ssh-key list on the account does not include the signing key Cloudfield generated for this member (SHA256:...); this is not about your own GitHub keys` | Run `cloudfield github connect` again. |
-| `github: gh is not on PATH in the environment terminal; ask a server admin to run aether server update, then run aether terminal stop and open the terminal again: ...` | See [No gh in the environment](#no-gh-in-the-environment). |
+| `github: gh is not on PATH in the environment terminal; ask a server admin to run cloudfield server update, then run cloudfield terminal stop and open the terminal again: ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 | `github: the gh in the environment terminal is too old to check the login: 2.81.0 is the oldest gh that answers auth status --json; ...` | See [No gh in the environment](#no-gh-in-the-environment). |
 
 A missing `ssh-keygen` on the server host refuses the command before
@@ -279,7 +282,8 @@ created 1, replaced 0, skipped 1 identical, refused 1, left out 4 in ~/.claude (
   `.aether-profile-ignore` are never read. `cloudfield config ls` lists each
   agent's credential and runtime paths.
 - A file the secret scanner flags is left out on your computer, so its bytes
-  never leave it. There is no override.
+  never leave it. There is no override, and a `gitleaks:allow` comment in the
+  file does not exempt it.
 - A file over 64 MiB is left out with `<size> bytes is over the 64 MiB upload
   limit; copy it onto the server from cloudfield terminal`.
 - A file the server has with different content is refused and the server's
@@ -308,7 +312,7 @@ session files. It shows your whole home, dotfiles included. Each row's **…** m
 deletes. Drag a row onto a folder to move it, or drag files from your desktop
 to upload. Deleting, moving and replacing ask first, and there is no trash.
 
-- Nothing is filtered in **Files**. The upload exclusions apply to `aether
+- Nothing is filtered in **Files**. The upload exclusions apply to `cloudfield
   config push` only.
 - Credential files show a lock and cannot be opened, edited, downloaded,
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,

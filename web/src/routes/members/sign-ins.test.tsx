@@ -365,7 +365,7 @@ describe('accept a merge', () => {
 
   it('lists a proposal whose plan the server refused, and the viewer\'s own, each with Cancel', async () => {
     seed()
-    const unplanned: MergeProposal = { id: 'prop_2', minted_id: alice.id, proposer_id: bob.id, keep_settings_of: bob.id, plan_digest: 'd', expires_at: '2026-10-14T00:10:00Z', refusal: 'member mem_bob is pending; approve first: aether member approve mem_bob' }
+    const unplanned: MergeProposal = { id: 'prop_2', minted_id: alice.id, proposer_id: bob.id, keep_settings_of: bob.id, plan_digest: 'd', expires_at: '2026-10-14T00:10:00Z', refusal: 'member mem_bob is pending; approve first: cloudfield member approve mem_bob' }
     const outgoing: MergeProposal = { id: 'prop_3', minted_id: minted.id, proposer_id: alice.id, keep_settings_of: alice.id, plan_digest: 'd', expires_at: '2026-10-14T00:10:00Z', plan }
     const client = fakeApi({ memberMergePending: vi.fn(async () => [unplanned, outgoing]), memberMergeCancel: vi.fn(async () => ({ cancelled: 1 })) })
     render(<SignInsSection client={client} self={alice} />)

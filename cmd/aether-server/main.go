@@ -203,16 +203,32 @@ example:
   sudo cloudfield-server member role <member-id> super_admin
 `,
 	"host": `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
+       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service]
+       cloudfield-server host serve [--data-dir <dir>]
+       cloudfield-server host status [--data-dir <dir>]
+       cloudfield-server host list [--config <file>]
+       cloudfield-server host remove <host-id> [--config <file>]
 
-print a join code another machine joins this server with as a host, a
-machine that runs session VMs for it; the code works once, for 30 minutes
-and 5 attempts, and replaces any earlier one. --address is the address the
-host dials, printed beside the code; the default is this machine's name and
-the SSH port. It refuses to run while the database is older than this
-binary: update the server first
+a host is a machine that runs session VMs for a Cloudfield server, its
+primary (docs/machines.md)
+
+join-code, on the server, prints a code another machine joins with; it works
+once, for 30 minutes and 5 attempts, and replaces any earlier one. --address
+is the address the host dials; the default is this machine's name and the SSH
+port. It refuses to run while the database is older than this binary
+
+join, on the new machine, reads the code (input hidden, or stdin), checks
+the server's key against it, joins, and installs and starts
+aether-host.service; --no-service leaves running host serve to you
+
+serve keeps the link; status prints it and exits 0 when connected, 3 when not
+
+list, on the server, prints every host and its link; remove refuses a
+host's key from then on and disconnects it
 
 example:
   sudo cloudfield-server host join-code --address server.example:2222
+  sudo cloudfield-server host join server.example:2222
 `,
 	"slack": `usage: cloudfield-server slack setup [--config <file>]
        cloudfield-server slack remove [--config <file>]
@@ -251,7 +267,7 @@ func exitOn(err error) {
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)
-	case errors.Is(err, errNotConnected):
+	case errors.Is(err, errNotConnected), errors.Is(err, errHostNotLinked):
 		os.Exit(3)
 	}
 	os.Exit(1)
@@ -270,7 +286,7 @@ commands:
   edge     status | claim-code | trust | leave
   device   approve <code> | review: approve or revoke members' edge devices
   member   role <member-id> <role>: set a member's role
-  host     join-code: a code another machine joins this server with as a host
+  host     join-code | join <address> | serve | status | list | remove: add a machine that runs session VMs (docs/machines.md)
   slack    setup | remove: store or remove the Slack bot's tokens (docs/slack.md)
   dictation install [--gpu] | status | remove: speech-to-text for the dashboard (docs/dictation.md)
   vm       install: what sessions in VMs need (session-runtime vm)
@@ -328,7 +344,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.webPort = fs.Int("web-port", 0,
 		"serve the dashboard over HTTPS on this host's tailnet addresses at this port (0 = off; 443 makes it https://<magicdns-name>/)")
 	o.standardImage = fs.String("standard-image", server.DefaultStandardImage,
-		"published standard environment image recommended at workspace creation")
+		"standard environment image: what environments and sessions start from until a member saves their own")
 	browserImage := envname.Getenv("AETHER_BROWSER_IMAGE")
 	if browserImage == "" {
 		browserImage = server.DefaultBrowserImage

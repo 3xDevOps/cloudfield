@@ -171,7 +171,7 @@ func (s *Scheduler) holdAwake(ctx context.Context, run domain.RunID) (release fu
 			s.mu.Unlock()
 			return func() {}, nil
 		}
-		if !entry.sleeping && entry.asleepSince.IsZero() {
+		if !entry.sleeping && entry.asleepSince.IsZero() && entry.waking == nil {
 			entry.awake++
 			s.mu.Unlock()
 			return func() {
@@ -215,9 +215,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 				return fmt.Errorf("wait for the session to finish falling asleep: %w", ctx.Err())
 			}
 			continue
-		case entry.asleepSince.IsZero():
-			s.mu.Unlock()
-			return nil
+		// A wake clears asleepSince before it posts its notice and lets its
+		// callers go after: one let in on asleepSince alone could deliver a
+		// prompt ahead of the notice.
 		case entry.waking != nil:
 			done := entry.waking
 			s.mu.Unlock()
@@ -234,6 +234,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 				return failed
 			}
 			continue
+		case entry.asleepSince.IsZero():
+			s.mu.Unlock()
+			return nil
 		case entry.retained:
 			s.mu.Unlock()
 			return ErrClosedAsleep
@@ -255,6 +258,8 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		cancel()
 		if err != nil {
 			err = fmt.Errorf("wake the session: %w", err)
+		} else {
+			s.noteWake(ctx, entry.runID, how)
 		}
 		s.mu.Lock()
 		failedBefore, failing := entry.wakeErr != nil, entry.wakeErrSince
@@ -299,7 +304,6 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 			slog.Info("scheduler: a sleeping session woke after its wakes failed", attrs...)
 		}
 		runtime.LogSteps(wakeCtx, "scheduler: wake steps", "run", entry.runID)
-		s.noteWake(ctx, entry.runID, how)
 		return nil
 	}
 }
@@ -643,7 +647,7 @@ func (s *Scheduler) sleepIdle(ctx context.Context) {
 			after = s.cfg.VMSleepAfter
 		}
 		sleeps := enhanced || saving && e.launchMode == domain.LaunchTUI
-		if after <= 0 || !sleeps || e.sleeping || !e.asleepSince.IsZero() || e.containerID == "" || now.Sub(e.saveFailedAt) < after {
+		if after <= 0 || !sleeps || e.sleeping || !e.asleepSince.IsZero() || e.containerID == "" || now.Sub(e.saveFailedAt) < after || now.Sub(e.saveRefusedAt) < min(after, saveRefusedRetry) {
 			continue
 		}
 		c := candidate{e: e, after: after, saving: saving, enhanced: enhanced}

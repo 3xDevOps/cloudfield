@@ -284,7 +284,7 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	e := newTestEnv(t, nil)
 	signer, _ := e.joinHost(t)
 	client := e.linkHost(t, signer)
-	for _, kind := range []string{"session", "direct-tcpip", "cloudfield-host-down@1"} {
+	for _, kind := range []string{"session", "direct-tcpip", hostproto.ChannelStream} {
 		_, _, err := client.OpenChannel(kind, nil)
 		var open *ssh.OpenChannelError
 		if !errors.As(err, &open) || open.Reason != ssh.UnknownChannelType {
@@ -298,6 +298,11 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	pc, err := openControl(t, client)
 	if err != nil {
 		t.Fatal(err)
+	}
+	_, _, err = client.OpenChannel(hostproto.ChannelDown, nil)
+	var early *ssh.OpenChannelError
+	if !errors.As(err, &early) || early.Reason != ssh.Prohibited || early.Message != errHostChannelEarly {
+		t.Fatalf("down channel before hello = %v; want it refused", err)
 	}
 	// Nothing is answered before Hello, and a host older than the minimum
 	// is refused with the text it shows.
@@ -557,5 +562,36 @@ func TestHostTailnetOutageFailsClosed(t *testing.T) {
 	}
 	if err := bare.srv.checkHostTailnet(context.Background(), lan); err != nil {
 		t.Fatalf("LAN address with no resolver = %v; want admitted", err)
+	}
+}
+
+// The primary calls a host unreachable once grace has passed since the
+// last heartbeat it answered, and closes that control connection, without
+// waiting for TCP to notice a cut.
+func TestSilentHostIsUnreachableAfterGrace(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, h := e.joinHost(t)
+	pc, err := openControl(t, e.linkHost(t, signer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	if _, err = pc.Heartbeat(context.Background(), &hostpb.HeartbeatRequest{Seq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if st := e.srv.hosts.stateAt(h.ID, now); st.Link != protocol.HostLinkConnected {
+		t.Fatalf("state after a heartbeat = %+v", st)
+	}
+	later := now.Add(hostproto.Grace + time.Second)
+	if st := e.srv.hosts.stateAt(h.ID, later); st.Link != protocol.HostLinkUnreachable {
+		t.Fatalf("state %s after the last heartbeat = %+v; want unreachable", hostproto.Grace+time.Second, st)
+	}
+	e.srv.hosts.mu.Lock()
+	control := e.srv.hosts.hosts[h.ID].control
+	e.srv.hosts.mu.Unlock()
+	if e.srv.hosts.silent(h.ID, control, now) || !e.srv.hosts.silent(h.ID, control, later) {
+		t.Fatal("silent: want false within grace and true after it")
 	}
 }

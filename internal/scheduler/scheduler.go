@@ -144,6 +144,10 @@ type Config struct {
 	// MinFreeBytes overrides the filesystem reserve; zero is automatic and
 	// negative disables disk admission only. Existing work is never evicted.
 	MinFreeBytes int64
+	// Ledger books what the server writes to the data filesystem, and is
+	// the one the VM image store books in. Nil makes one over DataDir that
+	// keeps no room for saving VM memory.
+	Ledger *disk.Ledger
 	// Managed run and member-environment ceilings; zero selects automatic
 	// up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -248,10 +252,9 @@ type Scheduler struct {
 	reclaimSpent reclaimPass
 	// reclaimSweptAt is when reclaim last swept caches, images and scratch
 	// above the low watermark. Guarded by reclaimMu.
-	reclaimSweptAt       time.Time
-	idleCloseMu          sync.Mutex
-	pressureSkipLog      sync.Once
-	capacityReservations uint64
+	reclaimSweptAt  time.Time
+	idleCloseMu     sync.Mutex
+	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
 	// startsClosed refuses every admission once a server update is
@@ -708,13 +711,16 @@ type supervised struct {
 	// a wake restores with every process. asleepRunning is set while a
 	// sleeping VM recovery did not save still runs, so a wake only resumes
 	// it. saveFailedAt is the last failed save, which the sleep sweep waits
-	// a full sleep delay after.
+	// a full sleep delay after. saveRefusedAt is the last save bookSave did
+	// not let start, which the sleep sweep waits saveRefusedRetry after and
+	// the memory guard does not wait for.
 	// memorySaving counts the saves running that sleeping does not mark: one
 	// the memory guard or an admission started, also once heldSave stopped
 	// waiting for it, and the save again after a failed wake.
 	asleepSaved   bool
 	asleepRunning bool
 	saveFailedAt  time.Time
+	saveRefusedAt time.Time
 	memorySaving  int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the
@@ -927,6 +933,9 @@ func New(cfg Config) (*Scheduler, error) {
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
 	}
+	if s.cfg.Ledger == nil {
+		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
+	}
 	s.acp = newACPDriver(s)
 	s.appServer = newAppServerDriver(s)
 	// vm-single held launch records that servers before omp's broker and
@@ -970,7 +979,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	// A shutdown during either read is a clean stop, as during recovery.
 	if s.cfg.EventSeq != nil {
 		if start, err = s.cfg.EventSeq(ctx); err != nil {
-			return recoveryError(fmt.Errorf("scheduler: read the event log's position: %w", err))
+			return recoveryError(ctx, fmt.Errorf("scheduler: read the event log's position: %w", err))
 		}
 	}
 	limits, err := s.subscribeUsageLimits(ctx, start, true)
@@ -978,20 +987,20 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return recoveryError(fmt.Errorf("scheduler: subscribe to usage limits: %w", err))
+		return recoveryError(ctx, fmt.Errorf("scheduler: subscribe to usage limits: %w", err))
 	}
 	if err := s.recoverRuns(ctx); err != nil {
 		_ = limits.Close()
-		return recoveryError(err)
+		return recoveryError(ctx, err)
 	}
 	s.removeLeftoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
-		return recoveryError(err)
+		return recoveryError(ctx, err)
 	}
 	if err := s.recoverDevelopment(ctx); err != nil {
 		_ = limits.Close()
-		return recoveryError(err)
+		return recoveryError(ctx, err)
 	}
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
@@ -1072,11 +1081,14 @@ func (s *Scheduler) Start(ctx context.Context) error {
 
 // recoveryError drops only the cancellation the caller's own shutdown caused,
 // so a stopped scheduler reports a clean shutdown while a real failure that
-// merely raced it still reaches Server.Run. Matching the error is exact:
-// modernc.org/sqlite and database/sql both surface an interrupted statement or
-// Rows as ctx.Err(), so it wraps context.Canceled.
-func recoveryError(err error) error {
+// merely raced it still reaches Server.Run. A store read cut short by the
+// shutdown usually wraps ctx.Err(), but can surface as SQLITE_INTERRUPT when
+// the cancel lands as the query returns its first row.
+func recoveryError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	if ctx.Err() != nil && store.IsInterrupted(err) {
 		return nil
 	}
 	return err
@@ -1171,7 +1183,7 @@ func (s *Scheduler) adapterInstalled(member, account domain.MemberID, profile ha
 // errMemberDefinitionOnly refuses member's own harness definition on
 // another member's account. A member definition declares no login the
 // owner agreed to share, so only server-wide definitions can.
-var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (aether-server --agent-definitions) can declare the login it shares")
+var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares")
 
 // launchProfile resolves the profile and argv templates. Precedence: the
 // server-wide admin spec, then member's stored definition, then the shipped
@@ -1219,7 +1231,7 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 	case inRegistry:
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:
-		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: aether agent add %s", harnessName, harnessName)
+		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: cloudfield agent add %s", harnessName, harnessName)
 	}
 	if memberDefined && account != member {
 		return harness.Profile{}, nil, fmt.Errorf("scheduler: harness %q %w", harnessName, errMemberDefinitionOnly)

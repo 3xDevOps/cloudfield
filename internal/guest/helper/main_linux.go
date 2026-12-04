@@ -35,10 +35,11 @@ var forwarded = []os.Signal{
 // process. Go's ForkExec keeps one of the helper's Ps until the child's
 // exec, and a VM may have only one: a child that entered a directory or
 // executed a program on the file service, which the helper serves, would
-// hang the VM. The child starts in / with an empty environment, so its Go
-// runtime ignores the program's GOMEMLIMIT or GODEBUG. It sets no_new_privs
-// on itself when asked, since Go cannot set it between fork and exec, then
-// enters its working directory and executes the program.
+// hang the VM. The child starts in / with only its own GODEBUG in its
+// environment, so its Go runtime ignores the program's GOMEMLIMIT or
+// GODEBUG. It sets no_new_privs on itself when asked, since Go cannot set it
+// between fork and exec, then enters its working directory and executes the
+// program.
 const startArg = "start"
 
 // enterRootArg runs the helper binary as the first step of a process

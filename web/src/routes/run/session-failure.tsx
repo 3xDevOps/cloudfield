@@ -215,7 +215,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
         ) : own ? (
           <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
         ) : (
-          <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">aether agent login {run.harness}</code>; {then}.</p>
+          <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">cloudfield agent login {run.harness}</code>; {then}.</p>
         )}
         {methods.length > 0 && (
           <ul className="mt-1 list-disc pl-5 text-ui-sm">

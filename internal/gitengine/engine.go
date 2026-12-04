@@ -306,13 +306,13 @@ const updateHook = `#!/bin/sh
 refname="$1" oldrev="$2" newrev="$3"
 case "$refname" in
 refs/aether/*)
-	echo "aether: rejected write to protected ref $refname: mirror refs are owned by the Cloudfield server" >&2
+	echo "cloudfield: rejected write to protected ref $refname: mirror refs are owned by the Cloudfield server" >&2
 	exit 1
 	;;
 esac
 mirrorbase="$(git config --local --get aether.mirror.base 2>/dev/null || true)"
 if [ -n "$mirrorbase" ] && [ "$refname" = "$mirrorbase" ]; then
-	echo "aether: rejected write to protected ref $refname: this mirrored base is owned by the upstream; use the configured upstream to update it" >&2
+	echo "cloudfield: rejected write to protected ref $refname: this mirrored base is owned by the upstream; use the configured upstream to update it" >&2
 	exit 1
 fi
 case "$refname" in refs/heads/aether/run-* | refs/heads/cloudfield/run-*) ;; *) exit 0 ;; esac
@@ -320,7 +320,7 @@ zero="0000000000000000000000000000000000000000"
 [ "$oldrev" = "$zero" ] && exit 0 # branch creation is allowed
 [ "$newrev" = "$zero" ] && exit 0 # deletion: receive.denyDeletes decides
 git merge-base --is-ancestor "$oldrev" "$newrev" && exit 0
-echo "aether: rejected non-fast-forward push to $refname: session branches are owned by the Cloudfield server" >&2
+echo "cloudfield: rejected non-fast-forward push to $refname: session branches are owned by the Cloudfield server" >&2
 exit 1
 `
 

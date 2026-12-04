@@ -35,6 +35,7 @@ type Images interface {
 	LookupBase(ref string) (vmimage.Base, error)
 	NewRootDisk(ctx context.Context, base vmimage.Base, path string) (vmimage.Disk, error)
 	NewDataDisk(ctx context.Context, path string, size int64, rootPercent int) (vmimage.Disk, error)
+	BookSave(root vmimage.Disk, base vmimage.Base) (release func(), err error)
 	SaveBase(ctx context.Context, disk vmimage.Disk, base vmimage.Base, ref string, labels map[string]string) (vmimage.Base, error)
 	Tag(source, target string) error
 	Untag(ref string) error
@@ -115,6 +116,7 @@ type engine struct {
 	reserved  map[int]bool
 	dns       *dnsRelay
 	listenDNS func() (*dnsRelay, error)
+	primary   []netip.Addr
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup

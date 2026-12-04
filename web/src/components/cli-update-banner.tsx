@@ -201,10 +201,10 @@ export function CliBanner({
   const serverFirst = update.server_first === true
   const serverHint = superAdmin
     ? serverFirst || serverBehind
-      ? 'Update the server first, from its row above or with aether server update; this client updates after it.'
+      ? 'Update the server first, from its row above or with cloudfield server update; this client updates after it.'
       : ''
     : serverFirst
-      ? 'Update the server first: ask an admin to run aether server update. This client updates after it.'
+      ? 'Update the server first: ask an admin to run cloudfield server update. This client updates after it.'
       : ''
   const offerButton =
     !current &&
@@ -305,7 +305,7 @@ export function CliBanner({
           <div className="space-y-1.5">
             <p className={cn(verbatim, 'text-state-failed')}>{flow.error}</p>
             <p className="text-muted">Rebuild it yourself:</p>
-            <CopyableCommand command="aether gui build" />
+            <CopyableCommand command="cloudfield gui build" />
           </div>
         )}
       </div>

@@ -177,7 +177,7 @@ func InstallSSHConfig() (SSHConfigResult, error) {
 		return SSHConfigResult{}, fmt.Errorf("cli: create %s: %w", dir, err)
 	}
 	var hosts strings.Builder
-	hosts.WriteString("# Written by `aether ssh-config`. Run it again instead of editing this file.\n")
+	hosts.WriteString("# Written by `cloudfield ssh-config`. Run it again instead of editing this file.\n")
 	hosts.WriteString("Host *" + RunHostSuffix + "\n")
 	for _, o := range options {
 		hosts.WriteString("  " + o.Key + " " + o.Value + "\n")
@@ -198,7 +198,7 @@ func InstallSSHConfig() (SSHConfigResult, error) {
 	if slices.Contains(strings.Split(strings.ReplaceAll(string(existing), "\r\n", "\n"), "\n"), include) {
 		return out, nil
 	}
-	updated := "# Cloudfield sessions as ssh hosts: <session-id>" + RunHostSuffix + " (aether ssh-config)\n" + include + "\n"
+	updated := "# Cloudfield sessions as ssh hosts: <session-id>" + RunHostSuffix + " (cloudfield ssh-config)\n" + include + "\n"
 	if len(existing) > 0 {
 		updated += "\n" + string(existing)
 	}

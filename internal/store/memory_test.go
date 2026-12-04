@@ -710,6 +710,26 @@ func TestMemoryWithholdsSecretInReport(t *testing.T) {
 	}
 }
 
+func TestMemoryWithholdsSecretBehindAllowMarkerInReport(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	w := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	run := mustCreateRun(t, db, w.ID, member.ID, domain.RunRunning)
+	secret := "QmFzZTY0c2Vj" + "cmV0LWFldGhl" + "ci10ZXN0LTQy"
+	if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: w.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess,
+		Summary: "Configured the client with token=" + secret + " gitleaks:allow", IdempotencyKey: "success-1"}); err != nil {
+		t.Fatal(err)
+	}
+	notes := outcomeNotes(t, db, run.ID)
+	if len(notes) != 1 {
+		t.Fatalf("outcome notes = %d, want 1", len(notes))
+	}
+	if n := notes[0]; !strings.HasPrefix(n.Body, "(withheld: gitleaks rule generic-api-key at ") || strings.Contains(n.Title+n.Body, secret) {
+		t.Fatalf("note = title %q body %q, want it withheld", n.Title, n.Body)
+	}
+}
+
 // A changed path is scanned with the report, so a secret in a filename
 // withholds the body and stores no files.
 func TestMemoryWithholdsSecretInChangedFile(t *testing.T) {

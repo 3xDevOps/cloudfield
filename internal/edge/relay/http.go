@@ -84,8 +84,8 @@ func (r *Relay) noteHTTPLimit(serverID string) {
 	r.httpLimited[serverID] = now
 	inProgress := 0
 	if !burst {
-		for _, o := range r.conns {
-			if o.serverID == serverID && o.kind == edgeproto.KindHTTP {
+		for o := range r.byServer[serverID] {
+			if o.kind == edgeproto.KindHTTP {
 				inProgress++
 			}
 		}
@@ -105,8 +105,8 @@ func (r *Relay) admitHTTPLocked(reg *registration) error {
 		return noMCPEndpoint{name: reg.name, id: reg.id, agentVersion: reg.agentVersion}
 	}
 	n := 0
-	for _, o := range r.conns {
-		if o.serverID == reg.id && o.kind == edgeproto.KindHTTP {
+	for o := range r.byServer[reg.id] {
+		if o.kind == edgeproto.KindHTTP {
 			n++
 		}
 	}

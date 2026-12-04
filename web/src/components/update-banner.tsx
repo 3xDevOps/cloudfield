@@ -271,7 +271,7 @@ function ShellBanner() {
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <p className="font-medium">The desktop app is out of date.</p>
           <p className="text-ui-sm text-muted">
-            Built by aether {desktopBridge()?.shellVersion}; serving {cliVersion}.
+            Built by cloudfield {desktopBridge()?.shellVersion}; serving {cliVersion}.
           </p>
         </div>
         <p className="text-ui-sm text-muted">
@@ -289,7 +289,7 @@ function ShellBanner() {
             Rebuild instructions
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <CopyableCommand command="aether gui build" />
+            <CopyableCommand command="cloudfield gui build" />
           </CollapsibleContent>
         </Collapsible>
       </div>
@@ -328,20 +328,18 @@ function noButtonsLine(
 function waitingLine(waiting: ServerUpdateWaiting | undefined, rule?: AutoUpdate, explained = false): string {
   if (!waiting) return ''
   const starting = waiting.starting ?? 0
-  if (rule === 'available') {
-    if (starting > 0) return `Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`
-    const retry = waiting.retry_at ? checkedTime(waiting.retry_at) : ''
-    if (!retry) return ''
-    return explained ? `The next attempt is at ${retry}.` : `A session was starting when the release had downloaded. The next attempt is at ${retry}.`
-  }
   const parts: string[] = []
-  if (waiting.runs > 0) {
+  if (rule !== 'available' && waiting.runs > 0) {
     parts.push(`${waiting.runs} ${waiting.runs === 1 ? 'session' : 'sessions'}`)
   }
-  if (waiting.shells > 0) {
+  if (rule !== 'available' && waiting.shells > 0) {
     parts.push(`${waiting.shells} open ${waiting.shells === 1 ? 'shell' : 'shells'}`)
   }
-  return parts.length ? `Waiting for ${parts.join(' and ')}.` : ''
+  const lines = parts.length ? [`Waiting for ${parts.join(' and ')}.`] : []
+  if (rule === 'available' && starting > 0) lines.push(`Waiting for ${starting} ${starting === 1 ? 'session' : 'sessions'} to finish starting.`)
+  const retry = waiting.retry_at ? checkedTime(waiting.retry_at) : ''
+  if (retry) lines.push(explained ? `The next attempt is no earlier than ${retry}.` : `The server took the last attempt back. The next attempt is no earlier than ${retry}.`)
+  return lines.join(' ')
 }
 
 function confirmLine(active: number): string {
@@ -468,7 +466,7 @@ function ServerRow({ client, target }: { client: Api; target: UpdateTarget }) {
           <p className="font-medium">{headline}</p>
           {target.state === 'available' ? (
             <p className="text-ui-sm text-muted">
-              The server runs {running}. Ask an admin to run <Code>aether server update</Code>; this client
+              The server runs {running}. Ask an admin to run <Code>cloudfield server update</Code>; this client
               updates after it.
             </p>
           ) : (

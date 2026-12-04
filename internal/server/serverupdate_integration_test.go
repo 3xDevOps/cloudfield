@@ -239,7 +239,7 @@ func TestIntegrationServerUpdateAppliesWhenIdle(t *testing.T) {
 
 	// A clean TUI harness exit leaves a reusable login shell, so the run
 	// remains active until the operator explicitly resolves it.
-	att.waitOutput(t, "[aether] harness exited with code 0")
+	att.waitOutput(t, "[cloudfield] harness exited with code 0")
 	if err := ctrl.Call(protocol.MethodRunInject, protocol.RunInjectParams{
 		RunID: launched.Run.ID, Message: "printf 'update-login-shell-ready\\n'", IdempotencyKey: "serverupdate-login",
 	}, nil); err != nil {

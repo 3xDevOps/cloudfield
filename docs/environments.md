@@ -119,7 +119,8 @@ pushed to a registry.
 - The new image also records the standard image your environment started
   from, and the id the runtime reports for it, as the labels
   `aether.standard-image` and `aether.standard-image-id`; later saves keep
-  them. An image saved before Cloudfield recorded them has neither. The
+  them. An image saved before Cloudfield recorded them has neither, and a
+  [recipe](#recipe) drafted from it names no standard image. The
   standard image lists its own manual apt packages, the SHA-256 of each of
   its apt source files, and the paths under `/usr/local` and `/opt` in
   `/usr/share/aether/baseline`, and every image saved from it keeps that
@@ -158,7 +159,7 @@ container starts from such an image. If any file has one, the save fails,
 for example:
 
 ```
-scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run aether env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
+scheduler: save environment: nothing was saved, because the committed image would not start: 3 paths are owned by a uid or gid above 65535, which no container can map (3 owned by 231072:231072; for example /etc, /etc/passwd, /usr). Your environment and its unsaved changes are kept, and new sessions still start from your saved image <tag>. Run cloudfield env save again; if it fails the same way, see "Saved image checks" in docs/environments.md
 ```
 
 The rejected image is removed. Your saved image does not change, and your
@@ -231,10 +232,95 @@ Saved images live only in the server's Docker. If an operator removes yours,
 your sessions and terminal fail with an error that names the missing tag:
 
 ```
-scheduler: saved environment image "<tag>" is missing from the runtime; run aether env reset to return to the standard image
+scheduler: saved environment image "<tag>" is missing from the runtime; run cloudfield env reset to return to the standard image
 ```
 
 Cloudfield does not fall back to the standard image silently. Run `cloudfield env reset`.
+
+## Recipe
+
+A recipe is a setup script you keep in your home at `~/.aether/environment.sh`
+and run yourself. It is how your environment moves to a newer standard image
+or to another Cloudfield server, where a saved image cannot follow (a server
+moved to hardware of the same CPU architecture can carry it:
+[install.md](install.md#what-lives-in-the-data-directory)). Cloudfield never
+runs it.
+
+Draft one from what your environment holds:
+
+```sh
+cloudfield env draft
+```
+
+The command starts your environment if it is stopped, as `cloudfield terminal
+exec` does, and runs read-only commands in it with `/bin/sh` and a fixed
+`PATH`, not your login shell, so your shell start-up files do not run. It
+prints the draft on standard output and the next step on standard error. It
+writes the draft to `~/.aether/environment.sh`, executable, only when that
+file does not exist; otherwise nothing changes, and `cloudfield env draft
+--overwrite` replaces it.
+
+The draft starts with `#!/bin/sh` and `set -e`, and its header names the
+standard image your environment started from, and says so when your saved
+image could not start and the environment runs an older one. It holds:
+
+- apt packages marked manual (`apt-mark showmanual`) that the standard image
+  does not mark manual, as `sudo apt-get install -y`. Names only, no versions.
+- A `TODO` line for each apt source file the standard image does not have, or
+  has with other content (`/etc/apt/sources.list` and the `.list` and
+  `.sources` files in `/etc/apt/sources.list.d`). Add those sources by hand
+  before the install line: the draft never copies a source, whose address
+  can hold a token, nor its key.
+- Global npm packages: from your npm prefix as `npm install -g`, from the
+  image's Node as `sudo npm install -g`. npm, corepack and the agents and
+  adapters Cloudfield installs are left out; a package `npm link` put there
+  gets a `TODO` line instead.
+- Paths under `/usr/local` and `/opt`, two levels deep, that no apt package
+  owns and the standard image does not have, as comments with their size.
+  Nothing says how they were installed: add that command yourself.
+
+A name that is not a valid package or source name, and a path with a control
+character, a Unicode format character or invalid UTF-8, is left out with a
+`# not listed, unexpected name` line that shows it quoted. When a command fails, the draft says
+`# Could not read the <what>; none are listed.` instead of listing nothing.
+Anything else is missing: a file copied to `/usr/bin`, an edit in `/etc`, a pip
+or cargo install outside your home.
+
+The standard image lists its own packages, the SHA-256 of its apt source
+files, and its paths in `/usr/share/aether/baseline`. An environment from an
+image without that list, a standard image built before it or a saved image
+made from one, gets no packages and no paths in its draft, because compared
+with the wrong base most of them would be wrong, and a `TODO` line for every
+apt source file. `grep Commandline: /var/log/apt/history.log` in your
+environment shows the apt commands run there.
+
+Edit the recipe in **Files** or the terminal, then rebuild a fresh
+environment from it. On your computer:
+
+```sh
+cloudfield env reset
+cloudfield terminal
+```
+
+In the environment's shell that opens:
+
+```sh
+bash ~/.aether/environment.sh
+```
+
+Leave that shell running: when the `main` shell exits, the environment stops,
+and a save needs it running. In another shell on your computer, or with
+**Save environment** in the dashboard:
+
+```sh
+cloudfield env save
+```
+
+On another server, put the file in your home there and do the same.
+
+A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
+logins, outside [egress control](#egress-control). Anyone who can write your
+home can change it, your own sessions included. Read it before you run it.
 
 ## Docker inside sessions
 
@@ -440,8 +526,10 @@ What changes:
   started on them), if another session's went back after this one started,
   if the stop had to kill the VM, or if the start or a server restart came
   before the write finished. Nor did they if writing them could leave
-  the data filesystem with less free than its reserve (`--min-free-disk`)
-  plus 4 GiB, the level below which the server starts deleting stopped
+  the data filesystem, after every write the server has under way, with less
+  free than its growth line plus 4 GiB
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)),
+  the level below which the server starts deleting stopped
   sessions' state: the member's newest caches stay as they were, and the
   server log gives the sizes. Nor did they while the server was writing
   another session's, of any member: nothing waits for that write, so
@@ -628,10 +716,12 @@ before the agent, **variables** set in the session's sandbox, and optional
 **egress control**, which limits the hosts sessions can reach. A variable can be
 marked **secret**.
 
-An admin edits both under **Environment** on the workspace's settings page
+The workspace's owner or a super admin
+([roles](teams.md#roles)) edits both under **Environment** on the workspace's settings page
 (workspace switcher → **Workspace settings**, or the workspace's **Settings**
 in **Manage workspaces**), or with `cloudfield workspace env`. Every
-member can read the script, the variable names and the non-secret values.
+member who reaches the workspace can read the script, the variable names and
+the non-secret values.
 
 A change applies to sessions launched afterwards. An existing container keeps its
 variables and never reruns the script, so pausing, reopening or switching the
@@ -703,8 +793,8 @@ cloudfield workspace env set --secret NPM_TOKEN < token.txt
 cloudfield workspace env set --secret NPM_TOKEN     # on a terminal: prompts, input hidden
 ```
 
-`cloudfield workspace env list` and the dashboard show only the name, to admins as
-well. To change a secret, set it again.
+`cloudfield workspace env list` and the dashboard show only the name, even to
+the workspace's owner or a super admin. To change a secret, set it again.
 
 Import a `.env` file to add many at once. Values are stored as secrets unless
 you pass `--plain`. The dashboard's **Import .env…** previews each line first.
@@ -733,7 +823,7 @@ one-off file in one session, upload it in that session's **Files**.
 
 ### Egress control
 
-Off by default. When an admin turns it on, the workspace's new sessions reach only
+Off by default. When the workspace's owner or a super admin turns it on, the workspace's new sessions reach only
 the hosts on its list, which starts as the hosts agents need (below):
 
 ```sh
@@ -772,12 +862,12 @@ server's own, so an allowed name cannot lead to the host or your LAN. A refused
 request gets a 403 that reads, in its body and, for `CONNECT`, its status line:
 
 ```
-aether: egress to example.org denied; allow it with aether workspace env egress allow --workspace <workspace-id> example.org
+cloudfield: egress to example.org denied; allow it with cloudfield workspace env egress allow --workspace <workspace-id> example.org
 ```
 
 The session's timeline gets the same line once per host, for up to 20 hosts.
 
-Until an admin edits it, the list is the hosts below. Agent telemetry, update
+Until the owner or a super admin edits it, the list is the hosts below. Agent telemetry, update
 checks and error reports are left out. pi, oh-my-pi and OpenCode need the host
 of whichever provider they sign in to. A
 [model gateway](harnesses.md#per-agent-setup) needs its host allowed, and one

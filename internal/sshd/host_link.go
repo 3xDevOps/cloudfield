@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -32,10 +33,12 @@ const refusedLinger = time.Second
 const hostProbeTimeout = 5 * time.Second
 
 // serveHost serves a host's connection. It never reaches member code: a
-// host opens one control or one bulk channel, and nothing else is served.
+// host opens one control or one bulk channel, and on its control
+// connection, once its Hello was accepted, its down channel and tunnel
+// streams. Nothing else is served.
 func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.ServerConn,
 	chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request, abort func()) {
-	c := &hostConn{sconn: sconn, abort: abort}
+	c := &hostConn{sconn: sconn, abort: abort, join: sconn.Permissions.Extensions[hostJoinExtension] != ""}
 	ok, evict := s.hosts.add(id, c, time.Now())
 	for _, old := range evict {
 		old.abort()
@@ -45,14 +48,23 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 		s.hosts.refused(id, BannerSecondHostCopy, time.Now())
 		return
 	}
-	s.spawn(func() { s.watchHost(ctx, id, abort) })
+	s.spawn(func() { s.watchHost(ctx, id, c) })
 	s.spawn(func() { ssh.DiscardRequests(reqs) })
 	idle := time.AfterFunc(s.cfg.handshakeTimeout, abort)
 	defer idle.Stop()
 	var refused string
 	for nc := range chans {
 		kind := nc.ChannelType()
-		if kind != hostproto.ChannelControl && kind != hostproto.ChannelBulk {
+		switch {
+		case kind == hostproto.ChannelControl || kind == hostproto.ChannelBulk:
+		case kind == hostproto.ChannelDown || kind == hostproto.ChannelStream && s.cfg.HostStreams != nil:
+			if refused != "" {
+				_ = nc.Reject(ssh.Prohibited, refused)
+			} else {
+				s.spawn(func() { s.hostChannel(ctx, id, c, nc) })
+			}
+			continue
+		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 			continue
 		}
@@ -84,17 +96,122 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 	}
 }
 
+// errHostChannelEarly refuses a down channel or tunnel stream opened
+// anywhere but on a control connection whose Hello was accepted.
+const errHostChannelEarly = "open this channel on the control connection after Hello"
+
+// hostChannel takes a down channel or a tunnel stream the host opened.
+func (s *Server) hostChannel(ctx context.Context, id domain.HostID, c *hostConn, nc ssh.NewChannel) {
+	if !s.hosts.isCurrent(id, c) {
+		_ = nc.Reject(ssh.Prohibited, errHostChannelEarly)
+		return
+	}
+	if nc.ChannelType() == hostproto.ChannelStream {
+		s.cfg.HostStreams(ctx, id, nc)
+		return
+	}
+	// Claimed before the store is read, so a host opening many at once
+	// costs one read; the claim is given back when the open is refused.
+	if why := s.hosts.claimDown(id, c); why != "" {
+		_ = nc.Reject(ssh.Prohibited, why)
+		return
+	}
+	h, err := s.cfg.Store.GetHost(ctx, id)
+	if err != nil {
+		s.hosts.releaseDown(c)
+		_ = nc.Reject(ssh.ConnectionFailed, fmt.Sprintf("read this host: %v", err))
+		return
+	}
+	if h.Mode == domain.HostJoined {
+		s.hosts.releaseDown(c)
+		_ = nc.Reject(ssh.Prohibited, "this host takes no calls until it is turned on")
+		return
+	}
+	ch, chReqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	s.spawn(func() { ssh.DiscardRequests(chReqs) })
+	conn := chanconn.New(ch, c.sconn.LocalAddr(), c.sconn.RemoteAddr())
+	gc, err := chanconn.Client(conn)
+	if err != nil {
+		_ = ch.Close()
+		return
+	}
+	s.hosts.setCalls(c, hostpb.NewHostClient(gc))
+	select {
+	case <-ctx.Done():
+	case <-conn.Done():
+	}
+	s.hosts.setCalls(c, nil)
+	_ = gc.Close()
+}
+
+// ErrHostNotLinked is a host with no control connection that said Hello,
+// or, for its calls, no down channel on it.
+var ErrHostNotLinked = errors.New("the host is not linked to this server")
+
+// HostCalls returns the client of the calls host serves on its down
+// channel.
+func (s *Server) HostCalls(host domain.HostID) (hostpb.HostClient, error) {
+	_, calls := s.hosts.current(host)
+	if calls == nil {
+		return nil, fmt.Errorf("%w: it has no down channel", ErrHostNotLinked)
+	}
+	return calls, nil
+}
+
+// OpenHostGuest opens a guest stream to host on its control connection,
+// with extra as its payload. ctx bounds the wait for the host's answer.
+func (s *Server) OpenHostGuest(ctx context.Context, host domain.HostID, extra []byte) (ssh.Channel, error) {
+	c, _ := s.hosts.current(host)
+	if c == nil {
+		return nil, ErrHostNotLinked
+	}
+	type opened struct {
+		ch  ssh.Channel
+		err error
+	}
+	extra = bytes.Clone(extra)
+	done := make(chan opened, 1)
+	go func() {
+		ch, reqs, err := c.sconn.OpenChannel(hostproto.ChannelGuest, extra)
+		if err == nil {
+			go ssh.DiscardRequests(reqs)
+		}
+		done <- opened{ch, err}
+	}()
+	select {
+	case o := <-done:
+		return o.ch, o.err
+	case <-ctx.Done():
+		go func() {
+			if o := <-done; o.ch != nil {
+				_ = o.ch.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
 // watchHost closes the connection of a host that is removed: one removed
 // before the connection was registered, which Close could not find, and
-// one removed by another process, such as a console command.
-func (s *Server) watchHost(ctx context.Context, id domain.HostID, abort func()) {
+// one removed by another process, such as a console command. It closes a
+// control connection that answered no heartbeat within the grace period
+// too, so a link cut without a TCP reset ends then, not when TCP gives up.
+func (s *Server) watchHost(ctx context.Context, id domain.HostID, c *hostConn) {
 	tick := time.NewTicker(s.cfg.revalidateInterval)
 	defer tick.Stop()
 	for {
 		h, err := s.cfg.Store.GetHost(ctx, id)
 		if errors.Is(err, store.ErrNotFound) || err == nil && h.RemovedAt != nil {
 			slog.Info("sshd: closing a removed host's connection", "host", id)
-			abort()
+			c.abort()
+			return
+		}
+		if s.hosts.silent(id, c, time.Now()) {
+			slog.Info("sshd: closing a host's control connection that answered no heartbeat", "host", id, "grace", hostproto.Grace)
+			c.abort()
 			return
 		}
 		select {
@@ -165,6 +282,11 @@ func (s *Server) hostDisconnected(id domain.HostID, c *hostConn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), authTimeout)
 	defer cancel()
+	if h, err := s.cfg.Store.GetHost(ctx, id); errors.Is(err, store.ErrNotFound) || err == nil && h.RemovedAt != nil {
+		slog.Info("sshd: removed host disconnected", "host", id, "last_heard", heard)
+	} else if !c.join {
+		slog.Info("sshd: host disconnected; its link is unreachable", "host", id, "last_heard", heard)
+	}
 	if err := s.cfg.Store.TouchHost(ctx, id, heard); err != nil {
 		slog.Warn("sshd: record when a host was last seen", "host", id, "error", err)
 	}
@@ -188,11 +310,12 @@ func (s *Server) serveHostControl(ctx context.Context, id domain.HostID, c *host
 // primaryService is hostpb.Primary for one control connection.
 type primaryService struct {
 	hostpb.UnimplementedPrimaryServer
-	s     *Server
-	id    domain.HostID
-	conn  *hostConn
-	hello atomic.Bool
-	asked atomic.Bool
+	s        *Server
+	id       domain.HostID
+	conn     *hostConn
+	hello    atomic.Bool
+	asked    atomic.Bool
+	reported atomic.Bool
 }
 
 var errNoHello = status.Error(codes.FailedPrecondition, "say Hello first")
@@ -245,6 +368,7 @@ func (p *primaryService) Hello(ctx context.Context, req *hostpb.HelloRequest) (*
 	if err := p.s.cfg.Store.SetHostHello(ctx, p.id, req.GetHostname(), req.GetRelease(), int(req.GetProtocol()), addr); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "record this host's hello: %v", err)
 	}
+	p.s.hosts.greeted(p.conn)
 	p.hello.Store(true)
 	p.touch(ctx, touch, now)
 	slog.Info("sshd: host connected", "host", p.id, "release", req.GetRelease(), "protocol", req.GetProtocol(), "addr", addr)
@@ -282,6 +406,9 @@ func (p *primaryService) Report(_ context.Context, r *hostpb.MachineReport) (*ho
 	}
 	if !p.s.hosts.reported(p.id, p.conn, r, time.Now()) {
 		return nil, p.replaced()
+	}
+	if !p.reported.Swap(true) {
+		slog.Info("sshd: host reported", "host", p.id, "memory_bytes", r.GetMemTotalBytes(), "cpus", r.GetCpuCount(), "kvm", r.GetKvm())
 	}
 	return &hostpb.ReportReply{}, nil
 }
