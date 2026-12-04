@@ -48,19 +48,6 @@ func commitRandom(t *testing.T, checkout, name string, size int) string {
 	return runCheckoutGit(t, checkout, "rev-parse", "HEAD")
 }
 
-// packBytes is the size of the pack git pack-objects writes in dir for revs,
-// one per line.
-func packBytes(t *testing.T, dir, revs string, args ...string) int {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "pack-objects", "--revs", "--stdout", "-q"}, args...)...)
-	cmd.Stdin = strings.NewReader(revs)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git pack-objects: %v", err)
-	}
-	return len(out)
-}
-
 // pushOverBound is the receive-pack input of a push of a 100000-byte commit
 // on main to refs/heads/big, over a bound of 20000 bytes set in repo.
 func pushOverBound(t *testing.T, repo string) string {
@@ -102,6 +89,25 @@ func TestWorkspaceBoundReadsOnlyTheWorkspaceRepository(t *testing.T) {
 	runCheckoutGit(t, repo, "config", boundKey, "lots")
 	if _, err := e.workspaceBound(ctx, repo, defaultPushBound); err == nil {
 		t.Fatal("an unreadable bound was taken")
+	}
+}
+
+// The command a refused push prints raises the bound as printed, whatever
+// the data directory's name: here it holds a space.
+func TestThePushRefusalsCommandRunsAsPrinted(t *testing.T) {
+	e, repo := pushEngine(t, filepath.Join(t.TempDir(), "Cloudfield Data"))
+	var stderr strings.Builder
+	_, _ = e.ReceivePack(t.Context(), "ws1", strings.NewReader(pushOverBound(t, repo)), io.Discard, &stderr)
+	_, command, found := strings.Cut(stderr.String(), "an operator runs on the server:\n  ")
+	if !found {
+		t.Fatalf("the pusher read no command:\n%s", stderr.String())
+	}
+	command = strings.Replace(strings.TrimSpace(command), "<bytes>", "10m", 1)
+	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+		t.Fatalf("the printed command %q failed: %v\n%s", command, err, out)
+	}
+	if got := runCheckoutGit(t, repo, "config", boundKey); got != "10m" {
+		t.Fatalf("%s = %q after the printed command, want 10m", boundKey, got)
 	}
 }
 

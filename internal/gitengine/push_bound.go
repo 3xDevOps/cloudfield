@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // defaultPushBound bounds the pack one member push sends a workspace
@@ -64,7 +65,7 @@ func describeBound(n int64) string {
 }
 
 func raiseBoundCommand(repo string) string {
-	return "git -C " + repo + " config " + boundKey + " <bytes>"
+	return "git -C " + shellquote.Quote(repo) + " config " + boundKey + " <bytes>"
 }
 
 // pushRefusal is what a member whose push of a size-byte pack git refused at
