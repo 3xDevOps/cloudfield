@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -64,11 +65,16 @@ func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID
 	if p.DryRun {
 		return out, nil
 	}
-	if !s.sealing.TryLock() {
-		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: method + ": the server is encrypting another sign-ins file; retry in a few seconds"}
+	s.sealWaiting.Add(1)
+	select {
+	case s.sealing <- struct{}{}:
+		s.sealWaiting.Add(-1)
+	case <-ctx.Done():
+		s.sealWaiting.Add(-1)
+		return nil, rpcError(fmt.Errorf("%s: waiting for another sign-ins file to be encrypted: %w", method, ctx.Err()))
 	}
 	sealed, err := signinfile.Seal(payload, p.Passphrase)
-	s.sealing.Unlock()
+	<-s.sealing
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -143,6 +149,7 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 			// unknown, which the output shows as no account.
 			identity, _ := homes.DefaultIdentity(member, signinfile.Claude)
 			account := claudeAccount(identity)
+			account.Plan = claudePlan(fields)
 			add(signinfile.SignIn{Agent: signinfile.Claude, Slot: signinfile.DefaultSlot, Account: account, Fields: fields},
 				memberhome.LoginSubscription, accountText(account), true, len(dropped))
 		}
@@ -157,11 +164,18 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 		return signinfile.Payload{}, protocol.MemberSignInsExportResult{}, err
 	}
 	if data, ok := home(signinfile.CodexFile); ok {
-		if fields, dropped, ok := named("~/"+signinfile.CodexFile, data, signinfile.Fields[signinfile.CodexFile]); ok {
-			kind, moves := codexKind(fields)
-			if kind != "" {
-				add(signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: fields}, kind, "", moves, len(dropped))
+		fields, dropped, ok := named("~/"+signinfile.CodexFile, data, signinfile.Fields[signinfile.CodexFile])
+		kind, moves, unused := codexKind(fields)
+		switch {
+		case !ok:
+		case slices.ContainsFunc(dropped, func(d string) bool { return strings.HasPrefix(d, "auth_mode ") }):
+			leave(signinfile.Codex, "its auth_mode is neither chatgpt nor apikey; "+signInAgain)
+		case kind != "":
+			if raw, held := fields[unused]; held && string(raw) != "null" {
+				delete(fields, unused)
+				dropped = append(dropped, unused)
 			}
+			add(signinfile.SignIn{Agent: signinfile.Codex, Slot: signinfile.DefaultSlot, Fields: fields}, kind, "", moves, len(dropped))
 		}
 	}
 	if data, ok := home(signinfile.GitHubFile); ok {
@@ -298,8 +312,9 @@ func claudeSubscription(fields map[string]json.RawMessage) bool {
 
 // codexKind is the kind of the login Codex uses from fields, chosen as
 // Codex does: auth_mode, else an API key when the file has one, else a
-// ChatGPT sign-in, which moves. Empty when that login has no key or token.
-func codexKind(fields map[string]json.RawMessage) (string, bool) {
+// ChatGPT sign-in, which moves; unused names the other login's field. Kind
+// is empty when the login Codex uses has no key or token.
+func codexKind(fields map[string]json.RawMessage) (kind string, moves bool, unused string) {
 	var mode, key string
 	var tokens struct {
 		Access  string `json:"access_token"`
@@ -313,11 +328,21 @@ func codexKind(fields map[string]json.RawMessage) (string, bool) {
 	}
 	switch {
 	case mode == "apikey" && key != "":
-		return "API key", false
+		return "API key", false, "tokens"
 	case mode != "apikey" && (tokens.Access != "" || tokens.Refresh != ""):
-		return "ChatGPT sign-in", true
+		return "ChatGPT sign-in", true, "OPENAI_API_KEY"
 	}
-	return "", false
+	return "", false, ""
+}
+
+// claudePlan is the subscription type of fields, which Keep left with only
+// the exact field names.
+func claudePlan(fields map[string]json.RawMessage) string {
+	var oauth struct {
+		SubscriptionType string `json:"subscriptionType"`
+	}
+	_ = json.Unmarshal(fields["claudeAiOauth"], &oauth)
+	return oauth.SubscriptionType
 }
 
 func claudeAccount(id memberhome.LoginIdentity) signinfile.Account {

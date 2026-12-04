@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -130,8 +131,8 @@ func (s *Service) Clear(ctx context.Context, id domain.RunID) error {
 }
 
 // Notice posts a new message, which Slack notifies of, to the member's
-// linked DM; a member with no link hears nothing. A link that no longer
-// works is a push.Final error, which trying again cannot cure.
+// linked DM; a member with no link hears nothing. A link the server
+// refuses for good is a push.Final error, which trying again cannot cure.
 func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Notice) error {
 	link, err := s.cfg.Store.GetSlackLink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
@@ -141,8 +142,11 @@ func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Not
 		return err
 	}
 	c, err := s.local(ctx, link)
-	if err != nil {
+	if errors.As(err, new(sshd.GrantRefused)) {
 		return push.Final{Err: err}
+	}
+	if err != nil {
+		return err
 	}
 	var info protocol.ServerInfoResult
 	if err = call(ctx, c, protocol.MethodServerInfo, nil, &info); err != nil {

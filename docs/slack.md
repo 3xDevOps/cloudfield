@@ -179,5 +179,6 @@ Messages already sent stay in Slack ([privacy.md](privacy.md#slack)).
 | `cloudfield slack` shows `not connected: slack: auth.test: invalid_auth`, or `apps.connections.open` with `invalid_auth` or `not_authed` | A token was revoked or mistyped. Run `sudo cloudfield-server slack setup` again |
 | `cloudfield slack` shows `not connected:` with a network error | The server cannot reach slack.com. It honours `HTTPS_PROXY` from `/etc/aether/aether-server.env` |
 | The bot answers `your Slack link no longer works (...); run cloudfield slack link again` | The device or member behind the link is gone; link again |
+| The bot answers `check your Slack link: ...` | The server could not read its own store to check the link; try again, and read the server log if it repeats |
 | The bot answers `That code is wrong, expired or already used. Run cloudfield slack link for a new one.` | Run `cloudfield slack link` again |
 | Messages stop arriving | Run `cloudfield slack` and check your link; see the list of what stops a link in [Link your Slack account](#link-your-slack-account) |

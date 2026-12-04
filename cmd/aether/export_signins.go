@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -62,7 +61,9 @@ typed /login in a session on your shared account, it is theirs.
 // shows what the sign-ins file holds before it asks for the passphrase.
 func exportWithSignIns(c *protocol.Client, w, tty io.Writer, path string, p protocol.MemberExportParams) error {
 	sealed := filepath.Join(filepath.Dir(path), "cloudfield-logins-"+time.Now().Format(time.DateOnly)+".age")
-	if sameName(filepath.Base(path), filepath.Base(sealed)) {
+	// Windows, macOS and a casefolded Linux directory take names without
+	// case.
+	if strings.EqualFold(filepath.Base(path), filepath.Base(sealed)) {
 		return fmt.Errorf("--out %s is the name the sign-ins file takes; choose another; nothing was written", path)
 	}
 	if _, err := os.Lstat(sealed); err == nil && !p.DryRun {
@@ -173,13 +174,4 @@ func signInsPassphrase(tty io.Writer) (string, error) {
 		return "", fmt.Errorf("show the passphrase warning: %w; nothing was written", err)
 	}
 	return pass, nil
-}
-
-// sameName reports whether two file names in one directory are one file:
-// Windows and macOS compare names without case.
-func sameName(a, b string) bool {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
 }

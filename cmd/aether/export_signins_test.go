@@ -172,9 +172,6 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 
 	typed(t)
 	clash := filepath.Join(t.TempDir(), strings.ToUpper(filepath.Base(sealed)))
-	if runtime.GOOS == "linux" {
-		clash = filepath.Join(filepath.Dir(clash), filepath.Base(sealed))
-	}
 	err = exportWithSignIns(fakeControlMethods(t, srv.replies()), &bytes.Buffer{}, &bytes.Buffer{}, clash, protocol.MemberExportParams{})
 	if err == nil || !strings.Contains(err.Error(), "is the name the sign-ins file takes") {
 		t.Fatalf("--out at the sign-ins file's name = %v, want refused", err)

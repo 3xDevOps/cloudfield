@@ -36,7 +36,7 @@ type MemberSignIn struct {
 // did not hold the file back.
 type MemberSignInsExportResult struct {
 	Content       []byte             `json:"content_base64,omitempty"`
-	Size          int                `json:"size"`
+	Size          int                `json:"size,omitempty"`
 	SHA256        string             `json:"sha256,omitempty"`
 	SignIns       []MemberSignIn     `json:"sign_ins"`
 	LeftOut       []portable.LeftOut `json:"left_out"`

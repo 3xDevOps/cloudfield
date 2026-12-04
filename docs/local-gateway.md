@@ -1696,7 +1696,7 @@ app relaying for the member and the assistant (`-32001`). Before it returns
 a file it notifies the member on their devices and in Slack. When the
 devices cannot be looked up it returns an error and no file; when Slack
 refuses, it returns the file with Slack's error in `slack_error`. While
-the server encrypts another sign-ins file it refuses with `-32003`; retry. It
+the server encrypts another sign-ins file, the call waits for it. It
 writes its security entry in the audit history before it returns the file,
 with the file's SHA-256 as the target, and returns no file when that write
 fails. `passphrase` is never recorded.

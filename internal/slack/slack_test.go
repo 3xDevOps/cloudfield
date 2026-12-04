@@ -261,7 +261,7 @@ func TestRevokedGrantStopsActions(t *testing.T) {
 	run := h.newRun("Fix auth")
 	h.need(run, push.Need{Member: run.MemberID, Key: "k", Body: "Needs you"})
 	ts := h.message(run).TS
-	h.local.setErr(errors.New("device revoked"))
+	h.local.setErr(sshd.GrantRefused{Err: errors.New("device revoked")})
 	other := h.newRun("Other work")
 	if err := h.svc.Need(bg, other, push.Need{Member: other.MemberID, Key: "k", Body: "Needs you"}); err != nil {
 		t.Fatalf("Need with a revoked link = %v, want nil: trying again cannot deliver it", err)
@@ -489,9 +489,14 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 		t.Fatalf("context of a notice of no workspace = %q, want the dashboard", l.context)
 	}
 
-	h.local.setErr(errors.New("member removed in this test"))
+	h.local.setErr(sshd.GrantRefused{Err: errors.New("member removed in this test")})
 	err := h.svc.Notice(bg, h.ada.ID, n)
-	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || len(h.slack.posts()) != 3 {
-		t.Fatalf("Notice on a link that no longer works = %v, want a Final error and no post", err)
+	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || !strings.Contains(err.Error(), "slack link again") || len(h.slack.posts()) != 3 {
+		t.Fatalf("Notice on a link that no longer works = %v, want a Final error to link again and no post", err)
+	}
+	h.local.setErr(errors.New("database is locked in this test"))
+	err = h.svc.Notice(bg, h.ada.ID, n)
+	if err == nil || errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "database is locked in this test") || strings.Contains(err.Error(), "link again") {
+		t.Fatalf("Notice while the link cannot be checked = %v, want a retryable error that does not say to link again", err)
 	}
 }

@@ -216,8 +216,11 @@ func linkToWire(l *store.SlackLink) protocol.SlackLink {
 // local is the client link acts through, or why it no longer may.
 func (s *Service) local(ctx context.Context, link *store.SlackLink) (Caller, error) {
 	c, err := s.cfg.Local(ctx, sshd.ConnectorGrant{Member: link.Member, Device: link.Device}, link.UserID)
+	if errors.As(err, new(sshd.GrantRefused)) {
+		return nil, fmt.Errorf("your Slack link no longer works (%w); run cloudfield slack link again", err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("your Slack link no longer works (%v); run cloudfield slack link again", err)
+		return nil, fmt.Errorf("check your Slack link: %w", err)
 	}
 	return c, nil
 }

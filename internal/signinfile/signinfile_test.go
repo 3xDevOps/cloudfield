@@ -54,6 +54,11 @@ func TestKeepCarriesOnlyNamedFields(t *testing.T) {
 		string(fields["claudeAiOauth"]) != `{"expiresAt":1,"subscriptionType":null}` {
 		t.Fatalf("structured values: kept %s, dropped %q, %v", fields["claudeAiOauth"], dropped, err)
 	}
+	for _, scopes := range []string{"null", "[null]", `["user:inference",null]`, `"user:inference"`} {
+		if _, dropped, err = Keep([]byte(`{"claudeAiOauth":{"scopes":`+scopes+`}}`), Fields[ClaudeFile]); err != nil || !slices.Equal(dropped, []string{"claudeAiOauth.scopes"}) {
+			t.Fatalf("scopes %s: dropped %q, %v; want it dropped", scopes, dropped, err)
+		}
+	}
 	if _, dropped, err = Keep([]byte(`{"last_refresh":{"made-up":"nested"},"tokens":{"access_token":["made-up"]}}`), Fields[CodexFile]); err != nil ||
 		!slices.Equal(dropped, []string{"last_refresh", "tokens.access_token"}) {
 		t.Fatalf("structured codex values: dropped %q, %v", dropped, err)

@@ -923,7 +923,9 @@ func (s *Server) closeMemberConns(member domain.MemberID) {
 // it. Only relayed connections ever hold a device awaiting approval, so
 // it is admitted as a relayed one.
 func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
-	if _, err := s.memberFor(ctx, id.member); err != nil {
+	if _, err := s.memberFor(ctx, id.member); errors.Is(err, errMemberRemoved) {
+		return GrantRefused{Err: err}
+	} else if err != nil {
 		return err
 	}
 	if id.device == "" {
@@ -934,11 +936,14 @@ func (s *Server) checkConnIdentity(ctx context.Context, id connIdentity) error {
 		return err
 	}
 	dev, err := ids.GetDevice(ctx, id.device)
+	if errors.Is(err, store.ErrNotFound) {
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s: %w", id.device, err)}
+	}
 	if err != nil {
 		return fmt.Errorf("sshd: device %s: %w", id.device, err)
 	}
 	if !s.deviceAdmitted(dev, true) {
-		return fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)
+		return GrantRefused{Err: fmt.Errorf("sshd: device %s is %s", id.device, dev.Status)}
 	}
 	return nil
 }

@@ -793,8 +793,9 @@ its content, and with the file's SHA-256 when the file's bytes decode.
 ### Sign-ins
 
 `cloudfield export --logins` also writes your sign-ins to a second file,
-`cloudfield-logins-<YYYY-MM-DD>.age` beside the export file, mode 0600,
-encrypted with a passphrase. The export file is the same, byte for byte, as
+`cloudfield-logins-<YYYY-MM-DD>.age` beside the export file, encrypted
+with a passphrase. On Linux and macOS it gets mode 0600; on Windows it takes
+its folder's permissions, so keep it in a folder only you can read. The export file is the same, byte for byte, as
 without `--logins`. Before it asks for the passphrase, the CLI lists each
 sign-in the file would hold, what it leaves out and why, and the
 consequences below; with `--dry-run` it stops there and writes nothing.
@@ -842,15 +843,16 @@ as the `age` tool makes them, and shows it once on the terminal. A
 passphrase you type is asked twice and needs at least 15 characters, a floor
 that does not stop guessing on a stolen file. The CLI reads it only from a
 terminal and shows a made one only on one: with stdin or stderr redirected,
-`--logins` refuses, and a failed write of the passphrase stops the export
-before anything is written. `--out` cannot be the sign-ins file's own name.
+`--logins` refuses at the prompt, and a failed write of the passphrase stops
+the export before anything is written. `--dry-run`, and the list printed
+before the prompt, work with output redirected. `--out` cannot be the
+sign-ins file's own name, compared without case.
 It travels to the server in the request, over your own
 authenticated connection; the server encrypts the file in memory, writes
 nothing to the data directory or your home, and does not store, log or
 return the passphrase. The server's operator could still see it. Encrypting
-takes about 256 MiB, so the server encrypts one sign-ins file at a time and
-refuses another meanwhile with `the server is encrypting another sign-ins
-file; retry in a few seconds`.
+takes about 256 MiB, so the server encrypts one sign-ins file at a time;
+another export waits its turn.
 
 The file is [age](https://github.com/C2SP/C2SP/blob/main/age.md) v1 with a
 passphrase (scrypt at work factor 18), ASCII-armored, written by
@@ -883,9 +885,11 @@ through a `cloudfield` client, with its release, or the server's dashboard.
 When the server cannot look up your devices in its own store, no file is
 returned. When Slack refuses the notice, the file is still returned and
 `cloudfield export --logins` prints `slack notice failed: <error>` after it.
-With no device turned on and no Slack link, nobody is told, and the audit
-entry is the only record. The audit entry is written before the file is
-returned, and when it cannot be written no file is returned. Each sign-ins
+Delivery to a device is attempted, not guaranteed: a push provider that
+rejects it is only logged on the server. The audit entry is the record you
+can count on: it is written before the file is returned, and when it cannot
+be written no file is returned. With no device turned on and no Slack link,
+nobody is told. Each sign-ins
 export is in the audit history as a security entry with the encrypted file's
 SHA-256 as its target and none of its content; a dry run and a refused
 export are recorded with no target.

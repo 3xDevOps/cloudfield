@@ -120,8 +120,8 @@ func Keep(data []byte, allow map[string][]string) (map[string]json.RawMessage, [
 // array of strings for one of stringLists, else a scalar.
 func typed(path string, raw json.RawMessage) bool {
 	if slices.Contains(stringLists, path) {
-		var list []string
-		return json.Unmarshal(raw, &list) == nil
+		var list []*string
+		return json.Unmarshal(raw, &list) == nil && list != nil && !slices.Contains(list, nil)
 	}
 	raw = bytes.TrimSpace(raw)
 	return len(raw) > 0 && raw[0] != '{' && raw[0] != '['
