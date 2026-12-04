@@ -81,24 +81,27 @@ func ParseSSHArgs(args []string) (SSHArgs, error) {
 // EdgeSSHCommand is the ssh command git runs to reach edge links: this
 // binary's edge-ssh, quoted for the shell git runs it with.
 func EdgeSSHCommand() (string, error) {
-	exe, err := selfPath()
+	exe, err := SelfPath()
 	if err != nil {
 		return "", err
 	}
 	return shellquote.Quote(exe) + " edge-ssh", nil
 }
 
-// selfPath is this binary as a saved command should name it: by the PATH
-// entry that leads to it when there is one. On Linux os.Executable resolves
-// symlinks, often to a versioned directory an upgrade deletes, and a git or
-// ssh configuration keeps the command for good.
-func selfPath() (string, error) {
+// SelfPath is this binary as a saved command should name it: by the PATH
+// entry cloudfield, else aether, when that entry is this binary. On Linux
+// os.Executable resolves symlinks, often to a versioned directory an upgrade
+// deletes, and a git, ssh or service configuration keeps the command for
+// good.
+func SelfPath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("cli: resolve aether binary path: %w", err)
 	}
-	if onPath, err := exec.LookPath("aether"); err == nil && sameFile(onPath, exe) {
-		exe = onPath
+	for _, name := range []string{"cloudfield", "aether"} {
+		if onPath, err := exec.LookPath(name); err == nil && sameFile(onPath, exe) {
+			return onPath, nil
+		}
 	}
 	return exe, nil
 }
