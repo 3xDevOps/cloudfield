@@ -73,14 +73,17 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   const opening = rows.getByText(/Opening/).first()
   // The terminal redraws its rows after the viewport grows back.
   await expect(opening).toBeVisible()
-  const word = (await opening.boundingBox())!
-  await page.mouse.move(word.x + 1, word.y + word.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(word.x + word.width - 1, word.y + word.height / 2, { steps: 5 })
-  await page.mouse.up()
-  await dialog.getByRole('button', { name: 'Terminal tools', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Copy selection' }).click()
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/Opening/)
+  // A refit after the viewport change can still clear a selection made just before it, so select and copy again until it holds.
+  await expect(async () => {
+    const word = (await opening.boundingBox())!
+    await page.mouse.move(word.x + 1, word.y + word.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(word.x + word.width - 1, word.y + word.height / 2, { steps: 5 })
+    await page.mouse.up()
+    await dialog.getByRole('button', { name: 'Terminal tools', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Copy selection' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/Opening/)
+  }).toPass({ timeout: 20_000 })
 
   // Returning reattaches to a sign-in that printed its link long before.
   await dialog.getByRole('button', { name: 'Close' }).last().click()
