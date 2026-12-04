@@ -168,8 +168,6 @@ stays 'cmd/aether/gui_build\.go' 'aether gui build --source builds the app' # Wi
 stays 'cmd/aether/init\.go' 'aether init prepares a Linux server' # Windows: the runtime.GOOS == "windows" branch
 stays '(internal/localgw/rebuild\.go|docs/local-gateway\.md)' 'run `aether gui build`, or reinstall' # Windows: the shell too old to update itself
 stays 'internal/selfupdate/update\.go' 're-run `aether update` from an elevated terminal' # Windows: the elevated-terminal branch
-stays 'docs/local-gateway\.md' 'On Windows the banner shows `aether update`' # Windows: the banner's Windows line
-stays 'web/src/components/cli-update-banner\.tsx' "windows \\? 'aether update'" # Windows: the banner's Windows line
 stays 'scripts/install\.ps1' 'aether (gui build|link|login)' # Windows: install.ps1 runs only there
 stays 'docs/install\.md' '(Then it runs `aether gui build`, which installs|only if you ran `aether gui build --source`)' # Windows: install.ps1 and the Windows removal steps
 # Run on another machine, whose install may have no cloudfield name yet:
@@ -194,7 +192,7 @@ stays '(internal/edge/(relay/http|service/universal)\.go|web/src/routes/settings
 stays 'docs/(connectors|edge|edge-retire)\.md' '(an admin first runs `sudo aether-server update`|upgrade it: sudo aether-server update`|runs sudo aether-server update`|aether-server update`, `403 this server|   sudo aether-server update$)' # an admin whose server is too old for connectors or this edge address
 stays 'docs/edge-retire\.md' '`aether-server install` writes' # an admin whose server is too old for this edge address
 # The binary's directory is not writable, or the server has no root unit:
-stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(selfupdate/update|localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|store/updates\.ts)|docs/(install|local-gateway|dashboard-frontend|security|edge-retire)\.md)' 'sudo aether update' # a person where the CLI could not make its cloudfield name; sudo resets HOME
+stays '(cmd/aether/update\.go|cmd/aether-server/update\.go|internal/(selfupdate/update|localgw/update|serverupdate/serverupdate)\.go|web/src/(components/(cli-)?update-banner\.tsx|lib/types\.ts|store/updates\.ts)|docs/(install|local-gateway|dashboard-frontend|security|edge-retire)\.md)' '(sudo )?aether update' # a person where no cloudfield runs the CLI, or it could not be probed; sudo resets HOME
 stays 'docs/local-gateway\.md' 'rename between its steps\. `sudo aether$' # a person where the CLI could not make its cloudfield name; sudo resets HOME
 # Inside a session or sandbox, where only /opt/aether/aether-server exists:
 stays 'cmd/aether-server/main\.go' 'usage: aether-server package-exchange' # agents and people in a session
