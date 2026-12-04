@@ -389,7 +389,8 @@ cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the
 A refused publish or commit leaves the branch where it was and the commits
 in the session. The agent gets the refusal in its inbox, and the session's
 page shows it in Chat and under Details' **Agent messages**, once per
-published tip and bound. The size is counted as for a push, except that a
+published tip and bound, and once more after a server restart if the size
+changed. The size is counted as for a push, except that a
 pack a VM sends is counted for at most 2 minutes:
 
 ```

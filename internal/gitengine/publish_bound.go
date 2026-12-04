@@ -227,16 +227,22 @@ func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head 
 
 // refusePublish turns a publish of head refused at bound into the refusal a
 // person and the agent read, and tells the session once for the tip the
-// branch is at (before) and the bound. Any other error passes through.
+// branch is at (before) and the bound: a later HEAD refused while both stay
+// is not told again. Any other error passes through.
 func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMeta, repo, head, before string, bound int64, err error) error {
 	var pack *packOverBound
 	if !errors.As(err, &pack) {
 		return err
 	}
-	return e.tellRefusal(ctx, key, packRefusal{
+	r := packRefusal{
 		head: head, bound: bound, episode: "publish:" + before,
 		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, pack: pack},
-	})
+	}
+	e.mu.Lock()
+	prior, ok := e.refused[key]
+	e.mu.Unlock()
+	r.told = ok && prior.told && prior.episode == r.episode && prior.bound == bound
+	return e.tellRefusal(ctx, key, r)
 }
 
 // refuseCommit is refusePublish for the server's commit of a session's
@@ -255,11 +261,13 @@ func (e *Engine) refuseCommit(ctx context.Context, key domain.RunID, meta runMet
 
 // tellRefusal tells the session about r unless it was told, remembers a
 // publish refusal with whether the telling worked, and returns the refusal.
+// The inbox refuses a key used again with other words, so the key carries
+// everything the words do.
 func (e *Engine) tellRefusal(ctx context.Context, key domain.RunID, r packRefusal) error {
 	var tellErr error
 	if !r.told && e.cfg.TellRun != nil {
 		run, _ := domain.ParentRun(key)
-		idempotency := "pack-refused:" + string(key) + ":" + r.episode + ":" + strconv.FormatInt(r.refusal.bound, 10)
+		idempotency := "pack-refused:" + string(key) + ":" + r.episode + ":" + strconv.FormatInt(r.refusal.bound, 10) + ":" + describeSize(r.refusal.pack.size, r.refusal.pack.whole)
 		if tellErr = e.cfg.TellRun(ctx, run, r.refusal.notice(), idempotency); tellErr != nil {
 			tellErr = fmt.Errorf("gitengine: tell session %s: %w", run, tellErr)
 		}

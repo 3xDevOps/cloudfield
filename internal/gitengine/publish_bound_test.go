@@ -18,11 +18,13 @@ import (
 )
 
 // toldRuns records what the engine tells sessions, as a server inbox keyed by
-// idempotency would keep it: a repeat of a key adds nothing.
+// idempotency would keep it: a repeat of a key adds nothing, and a key used
+// again with another body is refused.
 type toldRuns struct {
-	mu     sync.Mutex
-	bodies map[string]string
-	runs   []domain.RunID
+	mu       sync.Mutex
+	bodies   map[string]string
+	runs     []domain.RunID
+	attempts int
 	// full refuses that many tells, as a session inbox at its cap does.
 	full int
 }
@@ -30,15 +32,26 @@ type toldRuns struct {
 func (r *toldRuns) tell(_ context.Context, run domain.RunID, body, key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.attempts++
 	if r.full > 0 {
 		r.full--
 		return errors.New("inbox full")
 	}
-	if _, ok := r.bodies[key]; !ok {
+	prior, ok := r.bodies[key]
+	switch {
+	case !ok:
 		r.bodies[key] = body
 		r.runs = append(r.runs, run)
+	case prior != body:
+		return fmt.Errorf("idempotency key %q was used with different message inputs", key)
 	}
 	return nil
+}
+
+func (r *toldRuns) tries() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.attempts
 }
 
 func (r *toldRuns) messages() []string {
@@ -206,6 +219,13 @@ func TestDiffWatchTellsARefusalOnce(t *testing.T) {
 	time.Sleep(time.Second)
 	if msgs := told.messages(); len(msgs) != 1 {
 		t.Fatalf("session told %d times, want once: %q", len(msgs), msgs)
+	}
+	// The larger pack of the new HEAD is the same episode: the watch's
+	// retries write nothing more to the inbox.
+	tries := told.tries()
+	time.Sleep(time.Second)
+	if again := told.tries(); again != tries {
+		t.Fatalf("the watch tried the inbox %d more times for a refusal it already told", again-tries)
 	}
 	runCheckoutGit(t, repo, "config", boundKey, "10m")
 	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
