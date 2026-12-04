@@ -1455,7 +1455,12 @@ sent stays. The store then relies on the workspace repository for what was
 held, and that repository's `git gc` cannot see the store, so the server
 adds those blobs to the session's pin `refs/aether/held/<run-id>` there
 before it tells the guest they are held, and a snapshot tree the repository
-already had before it relies on it: a blob held only under
+already had before it relies on it. The guest also leaves out everything the
+fork point reaches, its ancestors' files too, so before each receive the
+server makes the fork-point commit a further parent of a commit on that pin;
+a tree entry naming a commit would keep nothing through `git gc`. The fork
+point is the same for the whole session, so it is added once, and the pin
+gains no parent on later receives. A blob held only under
 a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin

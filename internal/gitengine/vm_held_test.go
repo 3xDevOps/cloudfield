@@ -174,7 +174,7 @@ func TestPinHeldTreesWaitsForARunningPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- e.pinHeldTrees(context.Background(), repo, run, []string{tree}) }()
+	go func() { done <- e.pinBorrowed(context.Background(), repo, run, []string{tree}, nil) }()
 	select {
 	case err := <-done:
 		release()
@@ -272,7 +272,7 @@ func TestARestartSeedsOnlyWhatThePinNames(t *testing.T) {
 	e, repo, blob, run := heldRepoWithBlob(t)
 	ctx := context.Background()
 	tree := gitOutput(t, repo, "rev-parse", "refs/heads/research^{tree}")
-	if err := e.pinHeldTrees(ctx, repo, run, []string{tree}); err != nil {
+	if err := e.pinBorrowed(ctx, repo, run, []string{tree}, nil); err != nil {
 		t.Fatal(err)
 	}
 	kept, err := e.pinnedObjects(ctx, repo, heldPinRoot+string(run))
