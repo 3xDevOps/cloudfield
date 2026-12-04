@@ -668,7 +668,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				d.s.mu.Unlock()
 				// The move stops this session, which waits for this
 				// callback to return.
-				d.s.goMove(func() { d.usageLimit(entry, oneShot, st, message) })
+				d.s.goMove(func() { d.usageLimit(entry, r, oneShot, st, message) })
 				return
 			}
 			if acphost.AuthRequired(st.Failed) {
@@ -702,7 +702,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				d.s.goMove(func() { d.reopenLost(entry, r, st.Failed) })
 				return
 			}
-			d.turnState(entry, oneShot, st)
+			d.turnState(entry, r, oneShot, st)
 		},
 		OnInputs: func(pending []domain.RunInputRequest) {
 			d.report(runID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: pending}}})
@@ -788,18 +788,18 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		// how the failed turn ends.
 	case oneShot && modelErr != nil:
 		// Unattended, the task would otherwise run on the agent's default model.
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
 	case oneShot && effortErr != nil:
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
 	case how == openContinue && !fresh:
 	case oneShot && how == openSent && sess.State().TurnInFlight:
 		// The continuation's turn runs on; its end ends the run.
 	case oneShot && how == openSent:
-		d.endSent(ctx, entry, sess, run)
+		d.endSent(ctx, entry, r, sess, run)
 	case oneShot && adopt != nil && sess.State().TurnInFlight:
 		// The adopted turn runs on; its end ends the run.
 	case oneShot:
-		d.startOneShot(ctx, entry, sess, fresh, prompt)
+		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
 		if _, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil); err != nil {
 			slog.Warn("scheduler: send the task to the agent", "run", runID, "error", err)
@@ -822,6 +822,12 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		}
 	}
 	return nil
+}
+
+func (d *acpDriver) current(run domain.RunID) *acpRun {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.runs[run]
 }
 
 func (d *acpDriver) stopping(r *acpRun) bool {
@@ -867,18 +873,20 @@ func (d *acpDriver) wakeLocked(run domain.RunID) {
 }
 
 // disconnected records err as why the run has no agent session.
-func (d *acpDriver) disconnected(entry *supervised, err error) {
+func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	slog.Warn("scheduler: enhanced session failed", "run", entry.runID, "error", err)
-	d.setRun(entry.runID, &acpRun{err: err})
+	r := &acpRun{err: err}
+	d.setRun(entry.runID, r)
 	d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
 	d.unsentBehind(entry.runID)
+	return r
 }
 
 func (d *acpDriver) fail(entry *supervised, err error) {
-	d.disconnected(entry, err)
+	r := d.disconnected(entry, err)
 	idle := agentstatus.Report{State: agentstatus.Idle, Reason: acpFailedReason + err.Error()}
 	if d.oneShot(entry) {
-		d.endOneShot(entry, false, idle)
+		d.endOneShot(entry, r, false, idle)
 		return
 	}
 	go d.report(entry.runID, idle)

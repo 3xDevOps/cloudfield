@@ -411,7 +411,7 @@ func (s *Scheduler) resumeUsageMove(entry *supervised) {
 		}
 		switch {
 		case acp:
-			s.acp.usageLimit(entry, mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(message)}, message)
+			s.acp.usageLimit(entry, s.acp.current(entry.runID), mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(message)}, message)
 		case mode == domain.LaunchTUI:
 			s.continueStandard(entry, message)
 		}
@@ -1067,7 +1067,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		// The follow-up move supersedes the continuation this one owed.
 		s.clearAccountSwap(entry, swap)
 		s.goMove(func() {
-			s.acp.usageLimit(entry, run.Mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(again)}, again)
+			s.acp.usageLimit(entry, s.acp.current(entry.runID), run.Mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(again)}, again)
 		})
 	case run.Mode == domain.LaunchTUI:
 		s.goMove(func() { s.continueStandard(entry, again) })

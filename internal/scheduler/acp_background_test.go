@@ -231,6 +231,44 @@ func TestBackgroundRunOverACPTurnEndOutlastsAReleasedMoveClaim(t *testing.T) {
 	}
 }
 
+// A turn-state callback, such as one reading a refused sign-in, can outlast
+// the stop grace: once a move has published the replacement, the stopped
+// agent's turn end must not end it.
+func TestBackgroundRunOverACPLateTurnEndSkipsTheReplacement(t *testing.T) {
+	t.Parallel()
+	e, _ := newBackgroundEnv(t, enhancedAgent, true)
+	run := e.launchBackground(t, enhancedAgent, acpmock.PromptWait)
+	waitFor(t, "the turn", func() bool {
+		return e.sched.acp.session(run.ID) != nil && e.sched.acp.session(run.ID).State().TurnInFlight
+	})
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	cid := entry.containerID
+	e.sched.mu.Unlock()
+	stopped := e.sched.acp.current(run.ID)
+	if err := e.sched.acp.stopAdapter(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	replacement := &fakeContainer{id: cid, state: "running", done: make(chan struct{})}
+	e.rt.mu.Lock()
+	e.rt.containers[cid] = replacement
+	e.rt.mu.Unlock()
+	next := &acpRun{}
+	e.sched.acp.setRun(run.ID, next)
+	e.sched.acp.turnState(entry, stopped, true, acphost.TurnState{Reason: "end_turn"})
+	waitFor(t, "the turn's end to let go of the lock", func() bool {
+		e.sched.acp.mu.Lock()
+		defer e.sched.acp.mu.Unlock()
+		return e.sched.acp.ops[run.ID] == nil
+	})
+	e.sched.acp.mu.Lock()
+	ended := next.ended
+	e.sched.acp.mu.Unlock()
+	if sent := e.rt.sent(); ended || len(sent) != 0 || replacement.currentState() != "running" {
+		t.Fatalf("the replacement got %v, ended %v, and is %s, want no signal and running", sent, ended, replacement.currentState())
+	}
+}
+
 func TestBackgroundRunOverACPFailsWhenItsSettingIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

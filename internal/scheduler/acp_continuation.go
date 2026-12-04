@@ -60,7 +60,7 @@ func (d *acpDriver) sendContinuation(entry *supervised, swap *accountSwap) {
 		d.continuationSkipped(sess, entry, swap)
 	case err == nil || usageLimited(err):
 	case d.oneShot(entry):
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: " + err.Error()})
+		d.endOneShot(entry, d.current(entry.runID), false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the continuation to the agent: " + err.Error()})
 	default:
 		slog.Warn("scheduler: send the continuation to the agent", "run", entry.runID, "error", err)
 	}
@@ -142,7 +142,7 @@ func (d *acpDriver) continuationSkipped(sess *acphost.Session, entry *supervised
 // a continuation's turn that ended ends the run as a restart reads any
 // turn's end, one cut short is resumed, and with no trace of it the run
 // ends saying the continuation may not have arrived.
-func (d *acpDriver) endSent(ctx context.Context, entry *supervised, sess *acphost.Session, run *domain.Run) {
+func (d *acpDriver) endSent(ctx context.Context, entry *supervised, r *acpRun, sess *acphost.Session, run *domain.Run) {
 	d.s.mu.Lock()
 	swap := entry.accountSwap
 	d.s.mu.Unlock()
@@ -153,11 +153,11 @@ func (d *acpDriver) endSent(ctx context.Context, entry *supervised, sess *acphos
 	switch {
 	case sent == 0:
 		reason := "the session moved to " + d.s.accountLabel(ctx, swap.to(), run.Harness) + "; the continuation prompt may not have been delivered"
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: reason})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: reason})
 	case acphost.LastItem(sess.Log(), acphost.KindTurnEnd).Seq < sent:
-		d.startOneShot(ctx, entry, sess, true, oneShotResume)
+		d.startOneShot(ctx, entry, r, sess, true, oneShotResume)
 	default:
-		d.startOneShot(ctx, entry, sess, false, oneShotResume)
+		d.startOneShot(ctx, entry, r, sess, false, oneShotResume)
 	}
 }
 

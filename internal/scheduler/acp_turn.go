@@ -42,7 +42,7 @@ func heldByTasks(report agentstatus.Report) bool {
 	return backgroundWork(report) && report.Reason != agentstatus.ReasonBackground
 }
 
-func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnState) {
+func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acphost.TurnState) {
 	// The first state after a sign-in restart shows the refusal, unless a
 	// turn started meanwhile.
 	d.s.mu.Lock()
@@ -82,7 +82,7 @@ func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnSt
 		// An interrupted session is ended by its connection's end or
 		// resumed by startOneShot.
 		if st.Reason != "" && st.Reason != "interrupted" {
-			d.endOneShot(entry, st.Reason == "end_turn", turnEndReport(st.Reason))
+			d.endOneShot(entry, r, st.Reason == "end_turn", turnEndReport(st.Reason))
 		}
 		return
 	}
@@ -115,7 +115,7 @@ func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnSt
 
 // usageLimit handles a turn that failed on the account's usage limit: the
 // run continues on another account, or stops with the reason why not.
-func (d *acpDriver) usageLimit(entry *supervised, oneShot bool, st acphost.TurnState, message string) {
+func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st acphost.TurnState, message string) {
 	outcome, stopped := d.s.continueLiveRun(entry, false, message)
 	switch outcome {
 	case usageContinued, usageShutdown, usageSkipped:
@@ -124,7 +124,7 @@ func (d *acpDriver) usageLimit(entry *supervised, oneShot bool, st acphost.TurnS
 	d.s.clearUsageLimit(entry)
 	switch outcome {
 	case usageRefused:
-		d.turnState(entry, oneShot, st)
+		d.turnState(entry, r, oneShot, st)
 	case usageNoFallback:
 		report := agentstatus.Report{State: agentstatus.Idle, Reason: stopped}
 		if !oneShot {
@@ -134,12 +134,12 @@ func (d *acpDriver) usageLimit(entry *supervised, oneShot bool, st acphost.TurnS
 		d.s.mu.Lock()
 		entry.failReason = stopped
 		d.s.mu.Unlock()
-		d.endOneShot(entry, false, report)
+		d.endOneShot(entry, r, false, report)
 	}
 }
 
 // startOneShot sends prompt, the task with the run instructions it needs.
-func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, sess *acphost.Session, fresh bool, prompt string) {
+func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpRun, sess *acphost.Session, fresh bool, prompt string) {
 	if !fresh {
 		last := acphost.LastItem(sess.Log(), acphost.KindTurnEnd)
 		reset := acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq
@@ -148,13 +148,13 @@ func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, sess *a
 			prompt = oneShotResume
 		case last.StopReason == "", last.StopReason == "interrupted" && reset:
 		default:
-			d.endOneShot(entry, last.StopReason == "end_turn", turnEndReport(last.StopReason))
+			d.endOneShot(entry, r, last.StopReason == "end_turn", turnEndReport(last.StopReason))
 			return
 		}
 	}
 	// The turn's own end reports a usage limit and a refused sign-in.
 	if _, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
 	}
 }
 
@@ -180,10 +180,10 @@ func turnEndReport(stop string) agentstatus.Report {
 }
 
 // Only the first call for a session ends it, and its session takes no input
-// from then on.
-func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Report) {
+// from then on. r is the agent whose end this is: a turn-state callback can
+// outlast the stop grace and run once a move has published another.
+func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agentstatus.Report) {
 	d.mu.Lock()
-	r := d.runs[entry.runID]
 	skip := d.closed || r == nil || r.stopping || r.ended
 	live := r != nil && r.session != nil
 	if !skip {
