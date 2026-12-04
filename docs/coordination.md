@@ -1446,7 +1446,9 @@ question, so a connector cannot answer it with `question.answer` either.
 session can still send it a prompt with `run.inject`, as today, and the
 agent cannot tell that prompt from an answer. The session's next report of
 any outcome marks it `superseded`, and so does a `run.inject` prompt whose
-receipt is `sent`, so an answer from a page that still shows the question is
+receipt is `sent`, or an answer typed into a Standard session's terminal,
+once the agent's working report clears the question the session showed. An
+answer from a page that still shows the question is then
 refused with `question q-… is already superseded … : the session reported
 again, or a prompt sent to it took its place`.
 
@@ -1485,8 +1487,8 @@ kind `ask` of its own, keyed by its question id under `question`, beside the
 session's own row: a permission request on the same session hides none of its
 questions. A needs-input question replaces the session's needs-input row, so
 it is listed once, to its recipient alone, while the session still waits on
-input or after the session ended: answered in the session itself, it drops
-off the list. A question is listed only to
+input or after the session ended while it still waited: answered in the
+session itself, it is `superseded` and drops off the list. A question is listed only to
 the member who may answer it, as `question.answer` admits them: the member in
 control of the session while one is, else its owner, with Steer on it.
 Anyone else, the owner included while a teammate controls the session, lists
