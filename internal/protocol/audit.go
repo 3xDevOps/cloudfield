@@ -21,7 +21,8 @@ type AuditListParams struct {
 
 // AuditEntry is one audited call. Via is dashboard, cli, connector or
 // assistant; ConnectorID and Client name the connector, such as ChatGPT,
-// or the Slack link.
+// or the Slack link; a sign-ins export from the CLI gives the client's
+// release in Client.
 // Target is the run, connector or member acted on. Outcome is ok,
 // or error with the protocol error code in Code.
 type AuditEntry struct {
