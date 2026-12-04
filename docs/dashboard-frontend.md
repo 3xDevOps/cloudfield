@@ -9099,7 +9099,8 @@ from a nightly is not older than that nightly.
   (`src/routes/settings/auto-update.tsx`), shown once `server.update_status`
   carries `auto_update`: **Off**, **When idle** and **As soon as released**
   pills for a super admin, the current value as a badge for everyone else,
-  and under it what the current value does
+  and under it what the current value does, including how often the server
+  looks for a release: every 6 hours under Off, every 5 minutes otherwise
   ([install.md](install.md#automatic-updates)). Off and When idle save at
   once with `server.auto_update_set`. As soon as released first asks
   **Update as soon as a release is out?**, which lists what a person with a
@@ -9121,9 +9122,12 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  on nightly, *at most about once an hour* published, of which the server's
-  6-hour check installs *up to about 4 a day, each a restart*, more when someone
-  checks for updates by hand or a release is rolled back. Once saved,
+  on nightly, *at most about once an hour* published, and the server
+  *restarts about that often*, within 5 minutes of each nightly, more when a
+  nightly is built by hand or a release is rolled back. On a server that
+  follows nightly the dialog's first line adds *This server follows nightly,
+  so it restarts up to about once an hour*, and its last item that *each
+  restart cuts attached terminals and refuses launches for a moment*. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,
