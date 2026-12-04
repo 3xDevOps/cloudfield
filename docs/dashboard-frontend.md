@@ -7495,8 +7495,8 @@ again** of a login the list no longer has, as one removed on another
 device, says "Login <name> is no longer in your logins." with **Close**.
 
 When `agent.login.list` carries `added_refused`, the server starts no
-added login of this agent (on a server whose sessions run in VMs, for
-one): **Add login** and each added login's **Sign in again** show
+added login of this agent (on a server whose `--agent-definitions` entry
+gives `claude` its own executable, for one): **Add login** and each added login's **Sign in again** show
 disabled, and one line under **Add login**, "Added logins cannot run on
 this server:" and the reason verbatim, describes them all
 (`aria-describedby`). The dialog opened in add or again mode shows the
@@ -7504,7 +7504,16 @@ title "Added logins cannot run on this server", the reason verbatim and
 **Close**, with no steps, and a sign-in that ended refused offers no
 **Start again**. The default login's
 **Sign in** stays. **Start again** of a **Sign in again** shows only while
-that read still lists the login.
+that read still lists the login and carries no `replace_refused`.
+
+When `agent.login.list` carries `replace_refused` and not `added_refused`,
+the server adds logins but signs none in again (on a server whose sessions
+run in VMs): each added login's **Sign in again** shows disabled, and one
+line under **Add login**, "Sign in again cannot run on this server:" and the
+reason verbatim, describes them (`aria-describedby`); the line shows only
+while there is an added login. **Add login** stays. The dialog opened for
+**Sign in again** of an added login shows the title "Sign in again cannot
+run on this server", the reason verbatim and **Close**.
 
 A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab
