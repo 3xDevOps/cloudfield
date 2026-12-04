@@ -18,7 +18,7 @@ type lockID struct {
 	node, owner uint64
 }
 
-// lockCall is a call out that can change records. Its answer's lock_seq is
+// lockCall is a call out that can change records or a flock. Its answer's lock_seq is
 // above mark, the highest heard when it was sent, since the service decided
 // it after that answer.
 type lockCall struct {
@@ -45,9 +45,14 @@ const (
 	stepEnd
 	// stepRelease ends the record if h is linked to it.
 	stepRelease
+	// stepOnlyOther is a refused non-waiting flock: the service dropped the
+	// open file's flock only if it was of another type than the one asked.
+	stepOnlyOther
 )
 
-// lockStep is one change, at key 2*lock_seq.
+// lockStep is one change at key: 2*lock_seq for an answer, 2*mark+1 for a
+// call whose answer was lost or never numbered, which the service ran after
+// mark if at all.
 type lockStep struct {
 	key        uint64
 	kind       stepKind
@@ -62,7 +67,8 @@ type lockStep struct {
 const releaseEndsRecord = true
 
 // lockState is what the guest believes the service holds for one record:
-// its ranges and the handles linked to it, any of whose Release ends it.
+// its ranges and the handles linked to it, any of whose Release ends it. An
+// open file's flock is the range [0, 0].
 type lockState struct {
 	ranges []lockRange
 	links  []uint64
@@ -75,8 +81,9 @@ func (s lockState) apply(st lockStep) lockState {
 		if st.typ != unix.F_UNLCK && !slices.Contains(s.links, st.h) {
 			s.links = append(slices.Clone(s.links), st.h)
 		}
-		// The service ends a record at its last range.
-		if len(s.ranges) == 0 {
+		// The service ends a record at its last range; a lost unlock may not
+		// have run, so the record may still be linked.
+		if len(s.ranges) == 0 && st.key%2 == 0 {
 			s = lockState{}
 		}
 	case stepEnd:
@@ -87,6 +94,10 @@ func (s lockState) apply(st lockStep) lockState {
 			if releaseEndsRecord || len(s.links) == 0 {
 				s = lockState{}
 			}
+		}
+	case stepOnlyOther:
+		if len(s.ranges) > 0 && s.ranges[0].typ != st.typ {
+			s = lockState{}
 		}
 	}
 	return s
@@ -100,13 +111,18 @@ type held struct {
 	out   map[*lockCall]struct{}
 }
 
-func (h *held) now() lockState {
+func (h *held) at(key uint64) lockState {
 	s := h.base
 	for _, st := range h.steps {
+		if st.key >= key {
+			break
+		}
 		s = s.apply(st)
 	}
 	return s
 }
+
+func (h *held) now() lockState { return h.at(math.MaxUint64) }
 
 func (h *held) add(st lockStep) {
 	i, _ := slices.BinarySearchFunc(h.steps, st.key, func(a lockStep, k uint64) int { return cmp.Compare(a.key, k) })
@@ -131,8 +147,19 @@ func (h *held) done(c *lockCall) {
 	}
 }
 
+// lockDue is an unlock whose answer was lost, sent after mark.
+type lockDue struct{ start, end, mark uint64 }
+
 type lockRecord struct {
 	held
+	// due are unlocks answered 0 to the program whose answer was lost, sent
+	// again before the owner's next call on the file until one succeeds.
+	due []lockDue
+}
+
+type lockedFile struct {
+	flock    held
+	flockDue *lockDue
 }
 
 // lockTable is what the VM's programs believe they hold through the mount,
@@ -144,10 +171,17 @@ type lockTable struct {
 	// seq is the highest lock_seq heard from run.
 	seq     uint64
 	records map[lockID]*lockRecord
+	files   map[uint64]*lockedFile
 }
 
 func newLockTable() *lockTable {
-	return &lockTable{records: map[lockID]*lockRecord{}}
+	return &lockTable{records: map[lockID]*lockRecord{}, files: map[uint64]*lockedFile{}}
+}
+
+func (t *lockTable) opened(h uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.files[h] = &lockedFile{flock: held{out: map[*lockCall]struct{}{}}}
 }
 
 func (t *lockTable) call(ids []lockID, h uint64) *lockCall {
@@ -181,6 +215,14 @@ func (t *lockTable) releasing(h uint64) *lockCall {
 			r.out[c] = struct{}{}
 		}
 	}
+	return c
+}
+
+func (t *lockTable) beginFlock(h uint64) *lockCall {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.call(nil, h)
+	t.files[h].flock.out[c] = struct{}{}
 	return c
 }
 
@@ -223,6 +265,10 @@ func (t *lockTable) newRun(run string) (lost bool) {
 		r.done(nil)
 		t.settle(id, r)
 	}
+	for _, f := range t.files {
+		clear(f.flock.out)
+		f.flock.done(nil)
+	}
 	return lost
 }
 
@@ -254,10 +300,45 @@ func (t *lockTable) ranged(c *lockCall, a lockAnswer, h, start, end uint64, typ 
 	}
 	if !stale && a.seq != 0 && a.errno == 0 {
 		r.add(lockStep{key: 2 * a.seq, start: start, end: end, typ: typ, h: h})
+		if typ == unix.F_UNLCK {
+			r.due = slices.DeleteFunc(r.due, func(d lockDue) bool { return d.start == start && d.end == end })
+		}
 	}
 	r.done(c)
 	t.settle(id, r)
 	return lost, stale
+}
+
+// lostUnlock ends an unlock call whose answer was lost: the program was
+// told 0, so the bytes are no longer believed held. A LockRelease whose
+// answer was lost is the unlock of [0, offsetMax].
+func (t *lockTable) lostUnlock(c *lockCall, start, end uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	id := c.ids[0]
+	r := t.records[id]
+	if r == nil {
+		return
+	}
+	if c.run == t.run {
+		r.add(lockStep{key: 2*c.mark + 1, start: start, end: end, typ: unix.F_UNLCK})
+		r.due = append(r.due, lockDue{start, end, c.mark})
+	}
+	r.done(c)
+	t.settle(id, r)
+}
+
+// dueUnlocks returns the unlocks of id to send before its next call.
+func (t *lockTable) dueUnlocks(id lockID) []lockRange {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var u []lockRange
+	if r := t.records[id]; r != nil {
+		for _, d := range r.due {
+			u = append(u, lockRange{d.start, d.end, unix.F_UNLCK})
+		}
+	}
+	return u
 }
 
 // ownerReleased ends a LockRelease of c's owner: the owner closed a
@@ -272,14 +353,15 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 		return lost, stale
 	}
 	if !stale && a.seq != 0 && a.errno == 0 {
-		r.add(lockStep{key: 2 * a.seq, kind: stepEnd})
+		r.ended(lockStep{key: 2 * a.seq, kind: stepEnd})
 	}
 	r.done(c)
 	t.settle(id, r)
 	return lost, stale
 }
 
-// released ends c, the Release of c.h. Only an answer of 0 with a number
+// released ends c, the Release of c.h; the file is forgotten once the
+// Release ran. Only an answer of 0 with a number
 // releases; EBUSY, a refusal at the kept bound, changes nothing and the
 // caller sends the Release again. ESTALE means the service holds the id for
 // another file: an Open of another client rebound it, which ended the
@@ -306,12 +388,46 @@ func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 			continue
 		}
 		if key != 0 {
-			r.add(lockStep{key: key, kind: stepRelease, h: c.h})
+			r.ended(lockStep{key: key, kind: stepRelease, h: c.h})
 		}
 		r.done(c)
 		t.settle(id, r)
 	}
+	if key != 0 {
+		delete(t.files, c.h)
+	}
 	return lost, stale
+}
+
+// lostRelease ends c, a Release whose answer was lost and that the caller
+// gave up: the program closed the file, so what the Release ends is no
+// longer believed held, though the service may still hold it. If it ran, it
+// ran at a point no number gives and is not sent again, as for ESTALE, so
+// it reports a loss in its run.
+func (t *lockTable) lostRelease(c *lockCall) (lost bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, id := range c.ids {
+		if r := t.records[id]; r != nil {
+			if c.run == t.run {
+				r.ended(lockStep{key: 2*c.mark + 1, kind: stepRelease, h: c.h})
+				lost = true
+			}
+			r.done(c)
+			t.settle(id, r)
+		}
+	}
+	delete(t.files, c.h)
+	return lost
+}
+
+// ended adds a step that may end r; if apply says it does, it also ends the
+// unlocks due that were sent before it.
+func (r *lockRecord) ended(st lockStep) {
+	if b := r.at(st.key); st.kind == stepEnd || len(b.links) > 0 && len(b.apply(st).links) == 0 {
+		r.due = slices.DeleteFunc(r.due, func(d lockDue) bool { return 2*d.mark+1 < st.key })
+	}
+	r.add(st)
 }
 
 // failed ends c, which got no answer (EIO: the call's time limit, or a
@@ -333,19 +449,79 @@ func (t *lockTable) failed(c *lockCall) (lost bool) {
 			lost = c.run == t.run
 		}
 	}
+	if f := t.files[c.h]; f != nil {
+		if _, out := f.flock.out[c]; out {
+			f.flock.done(c)
+			lost = c.run == t.run
+		}
+	}
 	return lost
 }
 
-// settle forgets r once it holds nothing and nothing of it is out.
+// settle forgets r once it holds nothing, owes nothing and nothing of it is
+// out.
 func (t *lockTable) settle(id lockID, r *lockRecord) {
-	if len(r.out) == 0 && len(r.base.ranges) == 0 {
+	if len(r.out) == 0 && len(r.base.ranges) == 0 && len(r.due) == 0 {
 		delete(t.records, id)
 	}
 }
 
-// holds reports whether the VM holds or waits for a lock. t.mu is held.
+// flocked ends a flock call through c.h with its answer (#1858's rules),
+// except EINPROGRESS to a wait, as ranged.
+func (t *lockTable) flocked(c *lockCall, a lockAnswer, wait bool, typ int16) (lost, stale bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lost, stale = t.answered(c, a)
+	if !stale && a.errno == unix.EINPROGRESS {
+		return lost, stale
+	}
+	f := t.files[c.h]
+	switch {
+	case stale || a.seq == 0:
+	case a.errno == 0:
+		f.flock.add(lockStep{key: 2 * a.seq, typ: typ, h: c.h})
+		if f.flockDue != nil && c.mark >= f.flockDue.mark {
+			f.flockDue = nil
+		}
+	case !wait:
+		f.flock.add(lockStep{key: 2 * a.seq, kind: stepOnlyOther, typ: typ})
+	}
+	f.flock.done(c)
+	return lost, stale
+}
+
+// lostFlockUnlock ends a flock unlock whose answer was lost.
+func (t *lockTable) lostFlockUnlock(c *lockCall) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	f := t.files[c.h]
+	if c.run == t.run {
+		f.flock.add(lockStep{key: 2*c.mark + 1, typ: unix.F_UNLCK})
+		f.flockDue = &lockDue{mark: c.mark}
+	}
+	f.flock.done(c)
+}
+
+// dueFlockUnlock reports whether h's flock unlock is to be sent again before
+// its next flock call.
+func (t *lockTable) dueFlockUnlock(h uint64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.files[h].flockDue != nil
+}
+
+// holds reports whether the VM holds, waits for or owes a lock. t.mu is
+// held.
 func (t *lockTable) holds() bool {
-	return len(t.records) > 0
+	if len(t.records) > 0 {
+		return true
+	}
+	for _, f := range t.files {
+		if len(f.flock.out) > 0 || len(f.flock.now().ranges) > 0 || f.flockDue != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // holding reports whether the guest renews its lease and stamps its calls.
