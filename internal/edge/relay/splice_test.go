@@ -54,20 +54,24 @@ func (w rolloverWriter) Write(p []byte) (int, error) {
 	return 0, errors.New("peer went away")
 }
 
+// TestFailedWriteGivesNothingBackToTheNextMonth starts from an empty and
+// from the largest count: neither the give-back nor the bytes past the
+// largest count carry into the next month.
 func TestFailedWriteGivesNothingBackToTheNextMonth(t *testing.T) {
-	e := newEnv(t)
-	src, peer := net.Pipe()
-	t.Cleanup(func() { _ = src.Close() })
-	go func() {
-		_, _ = peer.Write([]byte("0123456789"))
-		_ = peer.Close()
-	}()
-	e.r.pipe(nil, rolloverWriter{t: t, r: e.r}, src)
-	if got := e.r.Metrics().EgressThisMonth; got != 0 {
-		t.Fatalf("egress of the new month = %d, want 0", got)
-	}
-	if got := pending(e.r); got != 0 {
-		t.Fatalf("pending = %d, want 0", got)
+	for _, before := range []int64{0, math.MaxInt64} {
+		e := newEnv(t)
+		e.r.egress.add(uint64(before))
+		relayOnce(t, e.r, rolloverWriter{t: t, r: e.r}, "0123456789")
+		if got := e.r.Metrics().EgressThisMonth; got != 0 {
+			t.Fatalf("from %d: egress of the new month = %d, want 0", before, got)
+		}
+		if got := pending(e.r); got != 0 {
+			t.Fatalf("from %d: pending = %d, want 0", before, got)
+		}
+		relayOnce(t, e.r, shortWriter{}, "0123456789")
+		if got := e.r.Metrics().EgressThisMonth; got != 2 {
+			t.Fatalf("from %d: egress of the new month after 2 delivered = %d, want 2", before, got)
+		}
 	}
 }
 
@@ -84,19 +88,92 @@ func TestFailedWriteAtTheLargestCountGivesBackOnlyCountedBytes(t *testing.T) {
 	} {
 		e := newEnv(t)
 		e.r.egress.add(uint64(tc.before))
-		src, peer := net.Pipe()
-		t.Cleanup(func() { _ = src.Close() })
-		go func() {
-			_, _ = peer.Write([]byte("0123456789"))
-			_ = peer.Close()
-		}()
-		e.r.pipe(nil, shortWriter{}, src)
+		relayOnce(t, e.r, shortWriter{}, "0123456789")
 		if got := e.r.Metrics().EgressThisMonth; got != tc.want {
 			t.Errorf("from %d: egress %d, want %d", tc.before, got, tc.want)
 		}
 		if got := pending(e.r); got != tc.want {
 			t.Errorf("from %d: pending %d, want %d", tc.before, got, tc.want)
 		}
+	}
+}
+
+// relayOnce pipes data from a fresh peer to dst.
+func relayOnce(t *testing.T, r *Relay, dst net.Conn, data string) {
+	t.Helper()
+	src, peer := net.Pipe()
+	t.Cleanup(func() { _ = src.Close() })
+	go func() {
+		_, _ = peer.Write([]byte(data))
+		_ = peer.Close()
+	}()
+	r.pipe(nil, dst, src)
+}
+
+// meanwhileWriter runs meanwhile while a write is in flight, then delivers
+// the first delivered bytes and fails the rest.
+type meanwhileWriter struct {
+	net.Conn
+	meanwhile func()
+	delivered int
+}
+
+func (w meanwhileWriter) Write(p []byte) (int, error) {
+	w.meanwhile()
+	if len(p) <= w.delivered {
+		return len(p), nil
+	}
+	return w.delivered, errors.New("peer went away")
+}
+
+// TestFailedWriteKeepsTheLargestCountAnotherCountReached fails a write
+// after something else took the month's count to its largest: the give-back
+// leaves it there, as everything delivered is still past it.
+func TestFailedWriteKeepsTheLargestCountAnotherCountReached(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		before    int64
+		data      string
+		delivered int
+		meanwhile func(t *testing.T, r *Relay)
+	}{
+		{
+			name:      "regional report",
+			before:    math.MaxInt64 - 100,
+			data:      "0123456789",
+			delivered: 2,
+			meanwhile: func(_ *testing.T, r *Relay) { r.egress.add(100) },
+		},
+		{
+			name:      "regional reports past the largest unsigned count",
+			before:    math.MaxInt64,
+			data:      "0123456789",
+			delivered: 2,
+			meanwhile: func(_ *testing.T, r *Relay) {
+				r.egress.add(math.MaxUint64)
+				r.egress.add(math.MaxUint64 - 5)
+			},
+		},
+		{
+			name:   "another connection",
+			before: math.MaxInt64 - 5,
+			data:   "01234",
+			meanwhile: func(t *testing.T, r *Relay) {
+				relayOnce(t, r, meanwhileWriter{meanwhile: func() {}, delivered: 5}, "56789")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.r.egress.add(uint64(tc.before))
+			relayOnce(t, e.r, meanwhileWriter{meanwhile: func() { tc.meanwhile(t, e.r) }, delivered: tc.delivered}, tc.data)
+			if got := e.r.Metrics().EgressThisMonth; got != math.MaxInt64 {
+				t.Errorf("egress %d, want %d", got, int64(math.MaxInt64))
+			}
+			if got := pending(e.r); got != math.MaxInt64 {
+				t.Errorf("pending %d, want %d", got, int64(math.MaxInt64))
+			}
+		})
 	}
 }
 
