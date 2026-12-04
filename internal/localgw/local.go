@@ -478,7 +478,7 @@ func (g *Gateway) localLinkRepo(r *http.Request, body []byte) (any, *protocol.Er
 		}
 	}
 	g.local.mu.Lock()
-	cfg, url, _, err := localops.LinkRepo(g.local.cfg, params.Repo, wsID)
+	cfg, remote, _, err := localops.LinkRepo(g.local.cfg, params.Repo, wsID)
 	if err == nil {
 		g.local.cacheConfig(cfg)
 	}
@@ -495,7 +495,7 @@ func (g *Gateway) localLinkRepo(r *http.Request, body []byte) (any, *protocol.Er
 		Remote string `json:"remote"`
 		URL    string `json:"url"`
 		Origin string `json:"origin,omitempty"`
-	}{Repo: cfg.Repo, Remote: "aether", URL: url, Origin: origin}, nil
+	}{Repo: cfg.Repo, Remote: remote.Name, URL: remote.URL, Origin: origin}, nil
 }
 
 // recordWorkspaceOrigin teaches the workspace where the just-linked clone
@@ -640,7 +640,7 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 	if perr != nil {
 		return nil, perr
 	}
-	comparison, err := localops.CompareBranch(cfg.Repo, ws.BaseBranch)
+	comparison, err := localops.CompareBranch(cfg, cfg.Repo, ws.BaseBranch)
 	if errors.Is(err, localops.ErrNoAetherRemote) {
 		return nil, noAetherRemote(cfg, ws)
 	}
@@ -657,13 +657,13 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 		Behind          int    `json:"behind"`
 		Output          string `json:"output"`
 	}{
-		Branch: ws.BaseBranch, Remote: "aether",
+		Branch: ws.BaseBranch, Remote: comparison.Remote,
 		LocalCommit: comparison.Local, WorkspaceCommit: comparison.Workspace,
 		Ahead: comparison.Ahead, Behind: comparison.Behind, Output: comparison.Output,
 	}
 	switch comparison.State {
 	case localops.BranchMissing, localops.BranchAhead:
-		output, err := localops.Push(cfg.Repo, ws.BaseBranch)
+		output, err := localops.Push(cfg, cfg.Repo, ws.BaseBranch)
 		result.Output += output
 		if errors.Is(err, localops.ErrPushRejected) {
 			// Another member moved the workspace branch between the
@@ -672,7 +672,7 @@ func (g *Gateway) localRepoPush(r *http.Request, body []byte) (any, *protocol.Er
 			// the caller can act on; when the second compare no longer
 			// explains the rejection, git's own words stand rather than a
 			// state that claims a push that never landed.
-			again, cmpErr := localops.CompareBranch(cfg.Repo, ws.BaseBranch)
+			again, cmpErr := localops.CompareBranch(cfg, cfg.Repo, ws.BaseBranch)
 			if cmpErr == nil && (again.State == localops.BranchBehind || again.State == localops.BranchDiverged) {
 				result.Output += again.Output
 				result.LocalCommit, result.WorkspaceCommit = again.Local, again.Workspace
@@ -705,7 +705,7 @@ func (g *Gateway) localRepoFastForward(r *http.Request, body []byte) (any, *prot
 	if perr != nil {
 		return nil, perr
 	}
-	result, err := localops.FastForward(cfg.Repo, ws.BaseBranch)
+	result, err := localops.FastForward(cfg, cfg.Repo, ws.BaseBranch)
 	if errors.Is(err, localops.ErrNoAetherRemote) {
 		return nil, noAetherRemote(cfg, ws)
 	}
@@ -722,14 +722,14 @@ func (g *Gateway) localRepoFastForward(r *http.Request, body []byte) (any, *prot
 }
 
 // checkRemoteWorkspace refuses a repository operation whose branch was read
-// from one workspace while the `aether` remote points at another. The remote
-// URL carries the workspace ID, so the two can disagree whenever link.repo
-// last ran for a different workspace - and the answer would otherwise report
-// success for a workspace this repository never seeded. A repo with no
-// remote at all passes through to the operation's own refusal, which names
-// the fix.
+// from one workspace while the clone's remote for this server points at
+// another. The remote URL carries the workspace ID, so the two can disagree
+// whenever link.repo last ran for a different workspace - and the answer
+// would otherwise report success for a workspace this repository never
+// seeded. A repo with no remote at all passes through to the operation's
+// own refusal, which names the fix.
 func checkRemoteWorkspace(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	url, err := localops.AetherRemoteURL(cfg.Repo)
+	remote, err := localops.CheckoutRemote(cfg, cfg.Repo)
 	if err != nil {
 		// This check reads the repository before the push does, so a
 		// folder the user has since moved or deleted fails here first.
@@ -737,9 +737,9 @@ func checkRemoteWorkspace(cfg cli.Config, ws protocol.Workspace) *protocol.Error
 		// moment later, in the user's own terms.
 		return nil
 	}
-	if want := cli.GitURL(cfg.User, cfg.GitHost(), ws.ID); url != "" && url != want {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "the aether remote in " + cfg.Repo +
-			" points at " + url + ", not workspace " + ws.Name + "; add the remote for this workspace first"}
+	if got, ok := cfg.GitURLWorkspace(remote.URL); remote.Name != "" && (!ok || got != ws.ID) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: "the " + remote.Name + " remote in " + cfg.Repo +
+			" points at " + remote.URL + ", not workspace " + ws.Name + "; add the remote for this workspace first"}
 	}
 	return nil
 }
@@ -770,7 +770,7 @@ func (g *Gateway) localPull(r *http.Request, body []byte) (any, *protocol.Error)
 	if err = json.Unmarshal(result, &coords); err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "decode pull coordinates: " + err.Error()}
 	}
-	pullResult, err := localops.Pull(cfg.Repo, cfg.User, cfg.GitHost(), coords)
+	pullResult, err := localops.Pull(cfg, cfg.Repo, coords)
 	if perr := repoGitError(err); perr != nil {
 		return nil, perr
 	}

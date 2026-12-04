@@ -64,11 +64,20 @@ func (e *SetupError) Error() string {
 }
 
 // StartError reports a program that could not be executed: Code is 127 when
-// it was not found and 126 when it could not run.
+// it was not found and 126 when it could not run. TimedOut reports that the
+// helper gave up waiting for the program to start and killed it before it
+// ran, as in a guest short of CPU or still loading its memory: nothing of
+// it runs, and the same spawn may work a moment later.
 type StartError struct {
-	Code int
-	Err  error
+	Code     int
+	Err      error
+	TimedOut bool
 }
+
+// slowStartWords is how a helper from before StartError.TimedOut reports a
+// start it gave up on: by its message alone, with the code of any other
+// failed start.
+const slowStartWords = "the program did not start within"
 
 func (e *StartError) Error() string { return e.Err.Error() }
 func (e *StartError) Unwrap() error { return e.Err }
@@ -322,9 +331,14 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]BootStep, error) {
 func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) {
 	_, err := c.api.Spawn(ctx, &guestpb.SpawnRequest{Process: spec.proto()})
 	if err != nil {
-		for _, detail := range status.Convert(err).Details() {
+		st := status.Convert(err)
+		for _, detail := range st.Details() {
 			if failure, ok := detail.(*guestpb.SpawnFailure); ok && (failure.GetExitCode() == 126 || failure.GetExitCode() == 127) {
-				return nil, &StartError{Code: int(failure.GetExitCode()), Err: fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(status.Convert(err).Message()))}
+				return nil, &StartError{
+					Code:     int(failure.GetExitCode()),
+					Err:      fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(st.Message())),
+					TimedOut: st.Code() == codes.DeadlineExceeded || strings.Contains(st.Message(), slowStartWords),
+				}
 			}
 		}
 		return nil, fmt.Errorf("guest: spawn %s: %w", spec.ID, err)

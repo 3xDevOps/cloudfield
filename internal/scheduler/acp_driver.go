@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -30,6 +31,11 @@ const (
 	// acpConnectTimeout bounds starting the adapter and opening its session:
 	// a cold npm adapter takes seconds, a hung one must not hold a launch.
 	acpConnectTimeout = time.Minute
+	// acpReattachTimeout bounds a wake reaching the keeper of the agent its
+	// VM was saved with, apart from acpConnectTimeout: a guest still loading
+	// its memory after a restore, or short of CPU, takes its time to answer,
+	// and the agent it holds is worth the wait.
+	acpReattachTimeout = 2 * time.Minute
 	// acpLoginTimeout bounds the store and home reads behind a turn's end.
 	acpLoginTimeout = 10 * time.Second
 	// acpRecoveryWait bounds how long a call waits for recovery.
@@ -71,7 +77,8 @@ type acpDriver struct {
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
-	behind map[domain.RunID][]acphost.Queued
+	behind    map[domain.RunID][]acphost.Queued
+	reminders sync.WaitGroup
 }
 
 // opLock and waiter entries live only while someone holds or waits on them.
@@ -457,17 +464,22 @@ const (
 
 var errKeeperUnreached = errors.New("reattach to the agent's keeper")
 
+func (s *Scheduler) reattachTimeout() time.Duration {
+	return cmp.Or(s.cfg.reattachTimeout, acpReattachTimeout)
+}
+
 func (d *acpDriver) connect(ctx context.Context, entry *supervised, how acpOpen) {
 	defer d.lockOp(entry.runID)()
 	d.connectLocked(ctx, entry, how)
 }
 
 func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how acpOpen) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpConnectTimeout)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
 	if err := d.open(ctx, entry, how); err != nil {
 		if acphost.AuthRequired(err) {
-			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(ctx, entry.runID), err, refusedUnrestarted))
+			loginCtx, cancel := context.WithTimeout(ctx, acpLoginTimeout)
+			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(loginCtx, entry.runID), err, refusedUnrestarted))
+			cancel()
 			// A Background run's exit detail keeps only its start.
 			d.s.mu.Lock()
 			if entry.launchMode == domain.LaunchHeadless {
@@ -489,18 +501,20 @@ func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how ac
 // openContinue or openWake, and returns the failure instead of recording it.
 func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acpOpen) error {
 	defer d.lockOp(entry.runID)()
-	ctx, cancel := context.WithTimeout(ctx, acpConnectTimeout)
-	defer cancel()
 	return d.open(ctx, entry, how)
 }
 
 // open runs under the run's op lock. openRestore and openWake with no live
 // session first reattach to the keeper an earlier server process, or the
 // VM a wake restored, left running and adopt its session; every other open,
-// or a reattach that failed while ctx was live, stops that keeper and starts
-// the adapter under a new one. One that ctx's end cut short proves nothing
-// about the keeper, which stays recorded for the next open.
-func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) error {
+// or a reattach that failed in time, stops that keeper and starts the
+// adapter under a new one. A reattach that ran out of time proves nothing
+// about the keeper, which stays recorded, and its agent running, for the
+// next open. An open has acpConnectTimeout; a wake's reattach has
+// acpReattachTimeout instead, and what follows it acpConnectTimeout anew.
+func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) error {
+	ctx, cancel := context.WithTimeout(parent, acpConnectTimeout)
+	defer cancel()
 	ahead := d.takeKeeperAhead(entry.runID)
 	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
 	if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
@@ -548,7 +562,19 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
 	if (how == openRestore || how == openWake || how == openSent) && kept && !fresh {
-		exec, keeper, bridge, err = d.reattach(ctx, entry, managed, cid, protect)
+		reach := ctx
+		if how == openWake {
+			var stop context.CancelFunc
+			reach, stop = context.WithTimeout(parent, d.s.reattachTimeout())
+			defer stop()
+		}
+		exec, keeper, bridge, err = d.reattach(reach, entry, managed, cid, protect)
+		unreached := reach.Err() != nil
+		if how == openWake {
+			var stop context.CancelFunc
+			ctx, stop = context.WithTimeout(parent, acpConnectTimeout)
+			defer stop()
+		}
 		if err == nil {
 			state := keeper.State()
 			adopt = &acphost.Adoption{Initialize: state.Initialize, Session: state.Session, SessionID: state.SessionID, ReplayWait: acpRecoveryWait, Subagents: state.Subagents}
@@ -557,7 +583,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 			}
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
 		} else {
-			if ctx.Err() != nil {
+			if unreached {
 				return fmt.Errorf("%w: %w", errKeeperUnreached, err)
 			}
 			slog.Warn("scheduler: reattach to the agent's keeper", "run", entry.runID, "error", err)
@@ -589,7 +615,9 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 			if err = d.restoreHome(ctx, entry); err != nil {
 				return err
 			}
-			d.stopStaleExec(ctx, entry)
+			if err = d.stopStaleExec(ctx, entry); err != nil {
+				return err
+			}
 			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
 		}
 		if err == nil {
@@ -663,7 +691,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				d.s.mu.Unlock()
 				// The move stops this session, which waits for this
 				// callback to return.
-				d.s.goMove(func() { d.usageLimit(entry, oneShot, st, message) })
+				d.s.goMove(func() { d.usageLimit(entry, r, oneShot, st, message) })
 				return
 			}
 			if acphost.AuthRequired(st.Failed) {
@@ -697,7 +725,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				d.s.goMove(func() { d.reopenLost(entry, r, st.Failed) })
 				return
 			}
-			d.turnState(entry, oneShot, st)
+			d.turnState(entry, r, oneShot, st)
 		},
 		OnInputs: func(pending []domain.RunInputRequest) {
 			d.report(runID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: pending}}})
@@ -789,18 +817,18 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		// how the failed turn ends.
 	case oneShot && modelErr != nil:
 		// Unattended, the task would otherwise run on the agent's default model.
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
 	case oneShot && effortErr != nil:
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
 	case how == openContinue && !fresh:
 	case oneShot && how == openSent && sess.State().TurnInFlight:
 		// The continuation's turn runs on; its end ends the run.
 	case oneShot && how == openSent:
-		d.endSent(ctx, entry, sess, run)
+		d.endSent(ctx, entry, r, sess, run)
 	case oneShot && adopt != nil && sess.State().TurnInFlight:
 		// The adopted turn runs on; its end ends the run.
 	case oneShot:
-		d.startOneShot(ctx, entry, sess, fresh, prompt)
+		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
 		receipt, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil)
 		if err != nil {
@@ -832,6 +860,12 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		}
 	}
 	return nil
+}
+
+func (d *acpDriver) current(run domain.RunID) *acpRun {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.runs[run]
 }
 
 func (d *acpDriver) stopping(r *acpRun) bool {
@@ -877,18 +911,20 @@ func (d *acpDriver) wakeLocked(run domain.RunID) {
 }
 
 // disconnected records err as why the run has no agent session.
-func (d *acpDriver) disconnected(entry *supervised, err error) {
+func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	slog.Warn("scheduler: enhanced session failed", "run", entry.runID, "error", err)
-	d.setRun(entry.runID, &acpRun{err: err})
+	r := &acpRun{err: err}
+	d.setRun(entry.runID, r)
 	d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
 	d.unsentBehind(entry.runID)
+	return r
 }
 
 func (d *acpDriver) fail(entry *supervised, err error) {
-	d.disconnected(entry, err)
+	r := d.disconnected(entry, err)
 	idle := agentstatus.Report{State: agentstatus.Idle, Reason: acpFailedReason + err.Error()}
 	if d.oneShot(entry) {
-		d.endOneShot(entry, false, idle)
+		d.endOneShot(entry, r, false, idle)
 		return
 	}
 	go d.report(entry.runID, idle)

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
@@ -118,6 +119,9 @@ type engine struct {
 	// started and has not lowered yet.
 	startPriority      map[string]*time.Timer
 	startPriorityLimit time.Duration
+	// controlWait is how long one question to a supervisor's control
+	// socket may take.
+	controlWait time.Duration
 
 	unitIDMu  sync.Mutex
 	hostHasID func(ctx context.Context, id int) (bool, error)
@@ -137,7 +141,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
-		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit,
+		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
 		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
 	}

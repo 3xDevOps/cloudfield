@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/cli"
 )
 
 // commit adds one file and commits it, returning the new tip.
@@ -27,7 +29,7 @@ func commit(t *testing.T, repo, name, contents string) string {
 func seededClone(t *testing.T) (string, string, string) {
 	t.Helper()
 	first, remote := seedRepos(t, "main")
-	if _, err := Push(first, "main"); err != nil {
+	if _, err := Push(cli.Config{}, first, "main"); err != nil {
 		t.Fatalf("seeding push: %v", err)
 	}
 	tip := git(t, first, "rev-parse", "main")
@@ -56,7 +58,7 @@ func TestCompareBranchReportsAWorkspaceWithoutTheBranch(t *testing.T) {
 	requireGit(t)
 	local, _ := seedRepos(t, "main")
 
-	cmp, err := CompareBranch(local, "main")
+	cmp, err := CompareBranch(cli.Config{}, local, "main")
 	if err != nil {
 		t.Fatalf("CompareBranch: %v", err)
 	}
@@ -79,7 +81,7 @@ func TestCompareBranchReportsTheSameCommit(t *testing.T) {
 	requireGit(t)
 	clone, _, tip := seededClone(t)
 
-	cmp, err := CompareBranch(clone, "main")
+	cmp, err := CompareBranch(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("CompareBranch: %v", err)
 	}
@@ -99,7 +101,7 @@ func TestCompareBranchReportsALocalBranchAhead(t *testing.T) {
 	clone, _, _ := seededClone(t)
 	tip := commit(t, clone, "mine.txt", "my work\n")
 
-	cmp, err := CompareBranch(clone, "main")
+	cmp, err := CompareBranch(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("CompareBranch: %v", err)
 	}
@@ -122,13 +124,13 @@ func TestCompareBranchReportsAWorkspaceAheadOfTheClone(t *testing.T) {
 	clone, remote, _ := seededClone(t)
 	serverTip := advance(t, remote)
 
-	if _, err := Push(clone, "main"); err == nil {
+	if _, err := Push(cli.Config{}, clone, "main"); err == nil {
 		t.Fatal("the seeding push succeeded over a workspace that is ahead")
 	} else if !strings.Contains(err.Error(), "fetch first") {
 		t.Fatalf("git refused for another reason: %v", err)
 	}
 
-	cmp, err := CompareBranch(clone, "main")
+	cmp, err := CompareBranch(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("CompareBranch: %v", err)
 	}
@@ -149,7 +151,7 @@ func TestCompareBranchReportsDivergence(t *testing.T) {
 	serverTip := advance(t, remote)
 	mine := commit(t, clone, "mine.txt", "my work\n")
 
-	cmp, err := CompareBranch(clone, "main")
+	cmp, err := CompareBranch(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("CompareBranch: %v", err)
 	}
@@ -169,7 +171,7 @@ func TestFastForwardAdvancesTheCheckedOutBranch(t *testing.T) {
 	clone, remote, _ := seededClone(t)
 	serverTip := advance(t, remote)
 
-	result, err := FastForward(clone, "main")
+	result, err := FastForward(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("FastForward: %v", err)
 	}
@@ -201,7 +203,7 @@ func TestFastForwardUpdatesTheRefWhenAnotherBranchIsCheckedOut(t *testing.T) {
 	git(t, clone, "switch", "-c", "feature")
 	feature := commit(t, clone, "feature.txt", "wip\n")
 
-	result, err := FastForward(clone, "main")
+	result, err := FastForward(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("FastForward: %v", err)
 	}
@@ -232,7 +234,7 @@ func TestFastForwardReportsADirtyWorktree(t *testing.T) {
 	}
 	git(t, clone, "add", "scratch.txt")
 
-	result, err := FastForward(clone, "main")
+	result, err := FastForward(cli.Config{}, clone, "main")
 	if err != nil {
 		t.Fatalf("FastForward: %v", err)
 	}
@@ -247,7 +249,7 @@ func TestFastForwardRefusesDivergedBranches(t *testing.T) {
 	advance(t, remote)
 	mine := commit(t, clone, "mine.txt", "my work\n")
 
-	_, err := FastForward(clone, "main")
+	_, err := FastForward(cli.Config{}, clone, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -264,7 +266,7 @@ func TestFastForwardRefusesWhenThereIsNothingToCatchUpWith(t *testing.T) {
 	requireGit(t)
 	clone, _, _ := seededClone(t)
 
-	_, err := FastForward(clone, "main")
+	_, err := FastForward(cli.Config{}, clone, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -284,7 +286,7 @@ func TestFastForwardStopsOnAnEditTheCatchUpWouldOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := FastForward(clone, "main")
+	_, err := FastForward(cli.Config{}, clone, "main")
 	if err == nil {
 		t.Fatal("FastForward overwrote an uncommitted change")
 	}
@@ -314,7 +316,7 @@ func TestFastForwardKeepsTheBranchUpstream(t *testing.T) {
 	advance(t, remote)
 	git(t, clone, "switch", "-c", "feature")
 
-	if _, err := FastForward(clone, "main"); err != nil {
+	if _, err := FastForward(cli.Config{}, clone, "main"); err != nil {
 		t.Fatalf("FastForward: %v", err)
 	}
 	if got := git(t, clone, "config", "--get", "branch.main.remote"); got != "origin" {
@@ -336,7 +338,7 @@ func TestFastForwardRefusesABranchHeldByAnotherWorktree(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "held")
 	git(t, clone, "worktree", "add", other, "main")
 
-	_, err := FastForward(clone, "main")
+	_, err := FastForward(cli.Config{}, clone, "main")
 	if err == nil {
 		t.Fatal("FastForward moved a branch another worktree has checked out")
 	}
@@ -377,7 +379,7 @@ func TestFastForwardNamesPruneForAWorktreeGitLost(t *testing.T) {
 		t.Fatalf("remove the held worktree: %v", err)
 	}
 
-	_, err := FastForward(clone, "main")
+	_, err := FastForward(cli.Config{}, clone, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -405,7 +407,7 @@ func TestFastForwardNamesAWorktreePathWithANewline(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "held\nbranch refs/heads/main")
 	git(t, clone, "worktree", "add", other, "main")
 
-	_, err := FastForward(clone, "main")
+	_, err := FastForward(cli.Config{}, clone, "main")
 	if !errors.Is(err, ErrPushPrecondition) {
 		t.Fatalf("err = %v, want a precondition refusal", err)
 	}
@@ -437,7 +439,7 @@ func TestWorktreeRefusalQuotesTheCommandsItPrints(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tc.in.refusal(repo, "main")
+			got := tc.in.refusal(repo, "aether/main", "main")
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("refusal does not carry %s:\n%s", tc.want, got)
 			}
@@ -454,7 +456,7 @@ func TestWorktreeRefusalQuotesTheCommandsItPrints(t *testing.T) {
 // spaces but allow `$`, `;` and parentheses - so the ref is an argument
 // too, not just the paths.
 func TestWorktreeRefusalQuotesTheBranchRef(t *testing.T) {
-	got := heldWorktree{path: "/w"}.refusal("/repo", "fix/$(whoami)")
+	got := heldWorktree{path: "/w"}.refusal("/repo", "aether/fix/$(whoami)", "fix/$(whoami)")
 	if !strings.Contains(got, "merge --ff-only 'aether/fix/$(whoami)'") {
 		t.Fatalf("refusal leaves the ref open to substitution: %s", got)
 	}

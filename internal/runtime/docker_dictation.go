@@ -110,7 +110,7 @@ func (d *Docker) StartDictation(ctx context.Context, spec DictationSpec) (ID, er
 	created, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:     &container.Config{Image: spec.Image, User: spec.User, Entrypoint: spec.Entrypoint, Labels: labels},
 		HostConfig: host,
-		Name:       "aether-dictation-" + spec.Owner,
+		Name:       "cloudfield-dictation-" + spec.Owner,
 	})
 	if err != nil {
 		return "", fmt.Errorf("runtime: create dictation engine container: %w", err)

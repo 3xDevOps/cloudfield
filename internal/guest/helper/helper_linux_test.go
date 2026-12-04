@@ -32,6 +32,9 @@ var (
 func TestMain(m *testing.M) {
 	// A process spawned with NoNewPrivileges starts as this binary.
 	if len(os.Args) > 2 && os.Args[1] == "guest" {
+		if len(os.Args) > 4 && os.Args[2] == startArg {
+			holdSlowStart(os.Args[4])
+		}
 		os.Exit(Main(os.Args[2:]))
 	}
 	// Orphans of the tests' commands come to this process, as they come to

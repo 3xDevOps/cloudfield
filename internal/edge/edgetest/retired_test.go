@@ -139,7 +139,7 @@ func TestRetiredPair(t *testing.T) {
 	}
 
 	ready := h.readyTo(t, moves, from)
-	if want := (edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: relayA, Replacement: relayB}); !slices.Equal(ready.Notices, edgeproto.Notices{want}) ||
+	if want := (edgeproto.Notice{State: edgeproto.NoticeRetired, Origin: relayA, Replacement: relayB}); !slices.Equal(ready.Notices.Sent, []edgeproto.Notice{want}) ||
 		slices.Contains(ready.RelayOrigins, relayA) {
 		t.Errorf("ready to the server at B: notices %+v, relay origins %v; want %+v and no %s", ready.Notices, ready.RelayOrigins, want, relayA)
 	}

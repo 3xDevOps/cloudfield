@@ -15,8 +15,10 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -28,7 +30,7 @@ import (
 )
 
 const (
-	defaultNamePrefix = "aether-run-"
+	defaultNamePrefix = "cloudfield-run-"
 
 	labelManaged       = "aether.managed"
 	labelSetupScript   = "aether.setup-script"
@@ -93,7 +95,7 @@ var _ Runtime = (*Docker)(nil)
 
 type DockerOption func(*Docker)
 
-// WithNamePrefix defaults to "aether-run-".
+// WithNamePrefix defaults to "cloudfield-run-".
 func WithNamePrefix(prefix string) DockerOption {
 	return func(d *Docker) { d.namePrefix = prefix }
 }
@@ -809,6 +811,14 @@ func (c *countingReader) Read(p []byte) (int, error) {
 func (d *Docker) Pause(ctx context.Context, id ID) error {
 	if _, err := d.cli.ContainerPause(ctx, string(id), client.ContainerPauseOptions{}); err != nil {
 		return fmt.Errorf("runtime: pause container: %w", err)
+	}
+	return nil
+}
+
+// Signal signals the container's init, which passes it to the main process.
+func (d *Docker) Signal(ctx context.Context, id ID, sig syscall.Signal) error {
+	if _, err := d.cli.ContainerKill(ctx, string(id), client.ContainerKillOptions{Signal: strconv.Itoa(int(sig))}); err != nil {
+		return fmt.Errorf("runtime: signal container: %w", err)
 	}
 	return nil
 }

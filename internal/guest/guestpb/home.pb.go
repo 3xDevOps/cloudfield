@@ -317,8 +317,23 @@ func (x *HomeEntryReply) GetAttr() *HomeAttr {
 }
 
 type HomeErrnoReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Errno         int32                  `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Errno int32                  `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"`
+	// lock_seq is set by Lock, LockRelease and Release: it counts up, from 1
+	// in each run of the service, in the order the service decided the calls'
+	// answers. An Open that replaces a handle id's file also ends that file's
+	// locks, and carries no number. The guest applies lock answers to its own
+	// lock table in this order, not in operation order. A replayed answer
+	// carries its first number. The numbers skip: a Getlk and each try of a
+	// wait use one, so a missing number is no lost answer, and the guest
+	// neither waits for gaps to fill nor drops an answer because a higher
+	// one arrived; where two outstanding operations of one owner overlap, the
+	// higher number's effect wins on the overlap. 0 is an answer given before
+	// the service looked at the locks (an invalid request, a handle it does
+	// not hold or whose file is no regular one, EINPROGRESS, an interceptor's
+	// refusal), which changed nothing. A new run of the service, under a new
+	// service id, counts from 1 again and holds no locks.
+	LockSeq       uint64 `protobuf:"varint,2,opt,name=lock_seq,json=lockSeq,proto3" json:"lock_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -356,6 +371,13 @@ func (*HomeErrnoReply) Descriptor() ([]byte, []int) {
 func (x *HomeErrnoReply) GetErrno() int32 {
 	if x != nil {
 		return x.Errno
+	}
+	return 0
+}
+
+func (x *HomeErrnoReply) GetLockSeq() uint64 {
+	if x != nil {
+		return x.LockSeq
 	}
 	return 0
 }
@@ -1377,10 +1399,12 @@ func (x *HomeStatfsReply) GetFrsize() uint32 {
 // HomeLockRequest names a lock on the regular file a handle has open. The
 // service holds it as a host lock, so it conflicts with every other VM's
 // and every host process's lock on that file; on a read-only share it holds
-// only within this VM. Lock never waits: a conflict is errno EAGAIN. A
+// only within this VM. Without wait, a conflict is errno EAGAIN. A
 // handle the service does not hold, as after it restarted, is errno EBADFD
 // and changes nothing: the guest opens the file again, then sets its locks
-// again.
+// again. That Open replaces the handle's open file and ends its locks
+// without a lock_seq, so it must not run concurrently with another call on
+// the handle, which can reopen it by path and take a lock first.
 type HomeLockRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Handle *HomeHandle            `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -1396,7 +1420,30 @@ type HomeLockRequest struct {
 	Start uint64 `protobuf:"varint,5,opt,name=start,proto3" json:"start,omitempty"`
 	End   uint64 `protobuf:"varint,6,opt,name=end,proto3" json:"end,omitempty"`
 	// pid is the guest process asking, which a Getlk this lock blocks reports.
-	Pid           uint32 `protobuf:"varint,7,opt,name=pid,proto3" json:"pid,omitempty"`
+	Pid uint32 `protobuf:"varint,7,opt,name=pid,proto3" json:"pid,omitempty"`
+	// wait asks Lock to poll up to 10 seconds for a conflicting lock to go.
+	// With type F_UNLCK it is EINVAL and changes no lock. Its outcome is kept
+	// as any mutating call's. A repeated answer is the first run's, with its
+	// lock_seq: 0 means that call took the lock, not that it is still held.
+	// Four answers never reach a program. After a lost reply or EINPROGRESS,
+	// an earlier attempt of this operation still running, the guest repeats
+	// the same operation. After EAGAIN, the slice ended with nothing taken,
+	// or EBUSY, 32 calls of the service already wait, it sends a new
+	// operation, after a pause for EBUSY: the same one would get the kept
+	// answer again for ever. A waiting flock never converts: while the
+	// handle's open file holds a flock of the other type, it answers EEXIST
+	// at once and changes nothing, and one of the type held answers 0. The
+	// guest converts with a Lock without wait first, which the kernel does in
+	// one step, and waits only if that answered EAGAIN. Any answer but 0 to a
+	// flock without wait of another type than the one held that carries a
+	// lock_seq means the open file holds no flock; one with lock_seq 0
+	// changed nothing. After EEXIST it starts the conversion again with the
+	// Lock without wait at once. Unlike Linux, whose sleeper waits for the
+	// conflicting holder to let go, that can drop a flock another user of
+	// the open file took during the wait while the holder is still there. A
+	// try that finds the wait's handle released or naming another file ends
+	// it with EBADFD; a release or rebind after the last try answers EAGAIN.
+	Wait          bool `protobuf:"varint,8,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1478,6 +1525,13 @@ func (x *HomeLockRequest) GetPid() uint32 {
 		return x.Pid
 	}
 	return 0
+}
+
+func (x *HomeLockRequest) GetWait() bool {
+	if x != nil {
+		return x.Wait
+	}
+	return false
 }
 
 // HomeLockReply is the first lock that conflicts with the one asked for,
@@ -1589,9 +1643,10 @@ const file_home_proto_rawDesc = "" +
 	"\x06handle\x18\x02 \x01(\v2\x1b.aether.guest.v1.HomeHandleR\x06handle\"U\n" +
 	"\x0eHomeEntryReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12-\n" +
-	"\x04attr\x18\x02 \x01(\v2\x19.aether.guest.v1.HomeAttrR\x04attr\"&\n" +
+	"\x04attr\x18\x02 \x01(\v2\x19.aether.guest.v1.HomeAttrR\x04attr\"A\n" +
 	"\x0eHomeErrnoReply\x12\x14\n" +
-	"\x05errno\x18\x01 \x01(\x05R\x05errno\"\xb5\x02\n" +
+	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x19\n" +
+	"\block_seq\x18\x02 \x01(\x04R\alockSeq\"\xb5\x02\n" +
 	"\x12HomeSetattrRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x123\n" +
 	"\x06handle\x18\x02 \x01(\v2\x1b.aether.guest.v1.HomeHandleR\x06handle\x12\x17\n" +
@@ -1665,7 +1720,7 @@ const file_home_proto_rawDesc = "" +
 	"\x05ffree\x18\x06 \x01(\x04R\x05ffree\x12\x14\n" +
 	"\x05bsize\x18\a \x01(\rR\x05bsize\x12\x18\n" +
 	"\anamelen\x18\b \x01(\rR\anamelen\x12\x16\n" +
-	"\x06frsize\x18\t \x01(\rR\x06frsize\"\xc0\x01\n" +
+	"\x06frsize\x18\t \x01(\rR\x06frsize\"\xd4\x01\n" +
 	"\x0fHomeLockRequest\x123\n" +
 	"\x06handle\x18\x01 \x01(\v2\x1b.aether.guest.v1.HomeHandleR\x06handle\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\x04R\x05owner\x12\x14\n" +
@@ -1673,7 +1728,8 @@ const file_home_proto_rawDesc = "" +
 	"\x04type\x18\x04 \x01(\rR\x04type\x12\x14\n" +
 	"\x05start\x18\x05 \x01(\x04R\x05start\x12\x10\n" +
 	"\x03end\x18\x06 \x01(\x04R\x03end\x12\x10\n" +
-	"\x03pid\x18\a \x01(\rR\x03pid\"s\n" +
+	"\x03pid\x18\a \x01(\rR\x03pid\x12\x12\n" +
+	"\x04wait\x18\b \x01(\bR\x04wait\"s\n" +
 	"\rHomeLockReply\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\x05R\x05errno\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\rR\x04type\x12\x14\n" +

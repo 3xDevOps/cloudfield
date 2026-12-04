@@ -11,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	acp "github.com/coder/acp-go-sdk"
 )
 
@@ -63,7 +62,6 @@ func TestRestartNeverResendsAContinuationBeingSent(t *testing.T) {
 				// task's turn ended on the limit.
 				e.share(t)
 				writeHomeFiles(t, e.ownerHome, ".codex/auth.json")
-				endsBackgroundRuns(e.testEnv)
 				stopped := make(chan struct{})
 				e.sched.UseUsageFallback(UsageFallback{Usage: &readHook{QuotaReader: codexUsage{}, during: func() {
 					go func() {
@@ -135,7 +133,6 @@ func TestRestartLetsAContinuationsTurnFinish(t *testing.T) {
 	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
 		cfg.Harnesses["codex"] = HarnessSpec{HeadlessArgs: []string{"fake-agent", "-p", "{task}"}, ACPArgs: []string{"acp-mock"}}
 	})
-	endsBackgroundRuns(e.testEnv)
 	writeHomeFiles(t, e.adaHome, ".codex/auth.json")
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, acpmock.PromptThink, "codex", domain.LaunchHeadless)
 	if err != nil {
@@ -160,24 +157,6 @@ func TestRestartLetsAContinuationsTurnFinish(t *testing.T) {
 	}
 	if got := e.waitStoreStatus(t, run.ID, domain.RunFailed); !strings.Contains(got.Reason, "cancelled") {
 		t.Fatalf("run ended with %q; want the cancelled turn's end", got.Reason)
-	}
-}
-
-// endsBackgroundRuns makes a Background run's supervisor exit 0 on SIGUSR1
-// and 1 on SIGUSR2, as it ends the run.
-func endsBackgroundRuns(e *testEnv) {
-	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
-		c, err := e.rt.get(id)
-		if err != nil {
-			return 1, "", err
-		}
-		switch strings.Join(argv, " ") {
-		case "/bin/sh -c kill -USR1 1":
-			c.exitNow(0)
-		case "/bin/sh -c kill -USR2 1":
-			c.exitNow(1)
-		}
-		return 0, "", nil
 	}
 }
 

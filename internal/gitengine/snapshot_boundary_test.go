@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,8 +156,10 @@ func TestSnapshotPublishedPairIsAtomicOnRefLockFailure(t *testing.T) {
 		t.Fatalf("evidence lost during snapshot publication: %+v, %v", patch, err)
 	}
 	inflight, _, err := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(objectname)", "refs/aether/inflight/")
-	if err != nil || len(strings.Fields(inflight)) != 2 {
-		t.Fatalf("inflight interval is not bounded to two pins: %q, %v", inflight, err)
+	pinned := strings.Fields(inflight)
+	slices.Sort(pinned)
+	if err != nil || len(slices.Compact(pinned)) != 2 {
+		t.Fatalf("inflight interval does not pin exactly its two trees: %q, %v", inflight, err)
 	}
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)

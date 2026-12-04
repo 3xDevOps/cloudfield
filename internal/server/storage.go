@@ -224,6 +224,10 @@ func attributeStorage(ctx context.Context, d Deps, u *disk.Usage, now time.Time)
 				e.Reason = "Dictation engine VM disks; deleted after 10 minutes without a clip and when the server stops"
 				continue
 			}
+			if strings.HasPrefix(e.Key, "login-signin-") {
+				e.Reason = "VM of an agent login's sign-in; deleted when the sign-in ends"
+				continue
+			}
 			if attributeMemberVM(ctx, d.Spares, e) {
 				continue
 			}

@@ -59,9 +59,11 @@ function RunLink({ runID }: { runID: string }) {
   )
 }
 
+export const rowGrid = "grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']"
+
 function Row({ time, dot, who, children, runID }: { time: string; dot?: Tone; who: ReactNode; children: ReactNode; runID?: string }) {
   return (
-    <div className="grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] hover:bg-hover sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']">
+    <div className={`${rowGrid} hover:bg-hover`}>
       <span className="pt-0.5 text-ui-sm text-muted tabular-nums [grid-area:time] max-sm:text-right">
         <RelativeTime at={time} />
       </span>
@@ -92,9 +94,14 @@ export const VisitRow = memo(function VisitRow({ visit }: { visit: Visit }) {
   )
 })
 
+/** Agent-message rows name both runs in their words and carry no session link unless shown raw. */
+export function isAgentMessage(type: string): boolean {
+  return type === 'coord.message' || type === 'coord.message.acked'
+}
+
 export const EventRow = memo(function EventRow({ event, raw }: { event: Event; raw: boolean }) {
   const status = event.type === 'run.status' ? statusTone((event.payload ?? {}) as Partial<RunStatusPayload>) : undefined
-  const message = event.type === 'coord.message' || event.type === 'coord.message.acked'
+  const message = isAgentMessage(event.type)
   const kind = message ? ((event.payload as Partial<CoordMessagePayload>)?.kind ?? 'message') : ''
   // The server writes a held mail wake as the session's owner, who did nothing.
   const mailWake = event.type === 'workspace.room_message' && (event.payload as { via?: string } | undefined)?.via === agentMailVia

@@ -307,8 +307,8 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 			return enrollment{}, pinMismatch(only.Key, ready.EdgeKey)
 		}
 		e := enrollment{ready: ready, protocol: protocol}
-		if edgeproto.VerifyNotices(ready.EdgeKey, a.serverID, origin, noticeNonce, ready.Notices, ready.NoticesSignature) == nil {
-			e.notices = ready.Notices
+		if e.notices, err = a.verifiedNotices(ready.EdgeKey, origin, noticeNonce, ready); err != nil {
+			return enrollment{}, err
 		}
 		return e, nil
 	}
@@ -328,8 +328,9 @@ func (a *Agent) handshake(ctx context.Context, c *websocket.Conn, origin string,
 	if e.pinned {
 		slog.Info("edge: pinned edge key", "edge", origin, "fingerprint", edgeproto.EdgeKeyFingerprint(ready.EdgeKey))
 	}
-	if edgeproto.VerifyNotices(ready.EdgeKey, a.serverID, origin, noticeNonce, ready.Notices, ready.NoticesSignature) == nil {
-		e.notices = ready.Notices
+	if e.notices, err = a.verifiedNotices(ready.EdgeKey, origin, noticeNonce, ready); err != nil {
+		e.pin.close()
+		return enrollment{}, err
 	}
 	return e, nil
 }

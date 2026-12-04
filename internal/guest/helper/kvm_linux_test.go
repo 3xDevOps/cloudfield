@@ -109,7 +109,7 @@ func TestKVMHelper(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	self, err := os.Executable()
+	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestKVMHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	helperDisk, err := store.HelperDisk(ctx, self, filepath.Join(dir, "helper.raw"))
+	helperDisk, err := store.HelperDisk(ctx, exe, filepath.Join(dir, "helper.raw"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestKVMHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err = os.Link(self, filepath.Join(share, "bin", "aether-internal")); err != nil {
+	if err = os.Link(exe, filepath.Join(share, "bin", "aether-internal")); err != nil {
 		t.Fatal(err)
 	}
 	coord := filepath.Join(share, "run-aether", "coord3.sock")

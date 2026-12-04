@@ -169,6 +169,14 @@ function retry(store: RootStore, client: Api): Promise<void> {
 }
 
 /**
+ * The forward read goes first: both reads share the request stamp, so one
+ * runs per click and the other failure stays on screen with its own Retry.
+ */
+export function retryFeed(store: RootStore, client: Api = api): Promise<void> {
+  return store.getState().feedError ? retry(store, client) : olderFeed(store, client)
+}
+
+/**
  * The reader pages forward only, so a probe past the end finds the log head
  * and the window starts `feedWindow` before it.
  */
@@ -233,6 +241,9 @@ async function read(
   id: number,
 ): Promise<boolean> {
   const filters = store.getState().feedFilters
+  const forward = until === 0
+  const settle = (error: string | null) =>
+    forward ? store.getState().setFeedLoading(false, error) : store.getState().settleOlderFeed(error)
   let cursor = after
   try {
     for (let page = 0; page < maxPages; page++) {
@@ -241,19 +252,25 @@ async function read(
       if (store.getState().feedRequest !== id) return true
       store.getState().appendFeed(got.events, got.next_seq)
       cursor = got.next_seq
-      if (!got.more || (until > 0 && cursor >= until)) {
+      if (!got.more) {
+        // Read through to the head, which an older read with no upper bound
+        // can also do: nothing past the cursor is missing.
+        if (!forward) store.getState().settleOlderFeed(null)
         store.getState().setFeedLoading(false)
-        // Read through to the head, nothing past the cursor is missing.
-        if (until === 0) store.getState().setFeedTruncated(false)
+        store.getState().setFeedTruncated(false)
+        return true
+      }
+      if (until > 0 && cursor >= until) {
+        settle(null)
         return true
       }
     }
-    store.getState().setFeedLoading(false)
+    settle(null)
     store.getState().setFeedTruncated(true)
     return true
   } catch (err) {
     if (store.getState().feedRequest === id) {
-      store.getState().setFeedLoading(false, message(err))
+      settle(message(err))
       return false
     }
     return true

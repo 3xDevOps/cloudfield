@@ -267,9 +267,14 @@ func rpcError(err error) error {
 	var failed *execError
 	switch {
 	case errors.As(err, &failed):
-		st, detailErr := status.New(codes.FailedPrecondition, failed.Error()).WithDetails(&guestpb.SpawnFailure{ExitCode: int32(failed.code)})
+		code := codes.FailedPrecondition
+		// guest.StartError.TimedOut: nothing of the program runs.
+		if errors.Is(failed.err, errSlowStart) {
+			code = codes.DeadlineExceeded
+		}
+		st, detailErr := status.New(code, failed.Error()).WithDetails(&guestpb.SpawnFailure{ExitCode: int32(failed.code)})
 		if detailErr != nil {
-			return status.Error(codes.FailedPrecondition, failed.Error())
+			return status.Error(code, failed.Error())
 		}
 		return st.Err()
 	case errors.Is(err, errUnknown):
