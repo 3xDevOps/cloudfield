@@ -908,6 +908,11 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("server: look up the files knowledge cites; the next start resumes", "recorded", recorded, "error", err)
 		}
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireKnowledge(runCtx, s.db)
+	}()
 	go func() {
 		defer wg.Done()
 		if err := s.sched.Start(runCtx); err != nil {
