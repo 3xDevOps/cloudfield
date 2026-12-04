@@ -22,8 +22,8 @@ import (
 // TestKVMASwitchedSpareIsTheSessionAColdStartMakes starts a spare at a
 // workspace's base. A lead session's branch, forked before that base, then
 // gets a commit, and the test switches the spare's checkout to the lead's
-// commit and names its branch, the steps of a claim, which takes them only
-// for a commit ahead of the spare's. A session started cold from the same
+// commit and names its branch, the steps of a claim for a launch from
+// another commit than the spare's. A session started cold from the same
 // commit is the measure. Both must agree in every file, the index, HEAD,
 // the refs, the git config, what .git holds, the recorded fork point and
 // base branch, the snapshot store's baseline, and in what their diff watch
