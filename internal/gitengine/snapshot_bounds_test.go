@@ -5,6 +5,8 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/sha1"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -267,5 +269,59 @@ func TestReserveVMReceiveSharesHeadroom(t *testing.T) {
 	e.releaseVMReceive(grant)
 	if _, err := e.reserveVMReceive(dir, 1<<20); err != nil {
 		t.Fatalf("reserve after release: %v", err)
+	}
+}
+
+// writeIndexV2 replaces dir/.git/index with a version 2 index holding one
+// entry per name. Git refuses such names when it writes an index itself.
+func writeIndexV2(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.WriteString("DIRC")
+	_ = binary.Write(&buf, binary.BigEndian, [2]uint32{2, uint32(len(names))})
+	blob, err := hex.DecodeString("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		start := buf.Len()
+		_ = binary.Write(&buf, binary.BigEndian, [10]uint32{6: 0o100644})
+		buf.Write(blob)
+		_ = binary.Write(&buf, binary.BigEndian, uint16(len(name)))
+		buf.WriteString(name)
+		buf.Write(make([]byte, 8-(buf.Len()-start)%8))
+	}
+	sum := sha1.Sum(buf.Bytes())
+	buf.Write(sum[:])
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index"), buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCaptureRefusesAPathWithParentSegments(t *testing.T) {
+	for _, fileExists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("file exists %v", fileExists), func(t *testing.T) {
+			e := newUnitEngine(t)
+			seedEvidenceWorkspace(t, e, "ws-staged-path")
+			checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-staged-path", "run-staged-path", "main", "capture", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(filepath.Dir(checkout), "outside")
+			if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+				t.Fatal(mkErr)
+			}
+			if fileExists {
+				if writeErr := os.WriteFile(filepath.Join(dir, "outside.txt"), []byte("x"), 0o600); writeErr != nil {
+					t.Fatal(writeErr)
+				}
+			}
+			writeIndexV2(t, checkout, "x/../../outside/outside.txt")
+			err = e.checkEvidenceCaptureBounds(t.Context(), "run-staged-path", checkout)
+			want := `gitengine: Git returned an invalid staged path "x/../../outside/outside.txt"`
+			if err == nil || err.Error() != want {
+				t.Fatalf("capture bounds = %v, want %s", err, want)
+			}
+		})
 	}
 }

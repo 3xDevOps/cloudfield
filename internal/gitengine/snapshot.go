@@ -137,8 +137,7 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		}
 		seen[path] = struct{}{}
 		rel := filepath.FromSlash(path)
-		if filepath.IsAbs(rel) || rel == "." || rel == ".." ||
-			strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("gitengine: Git returned an invalid staged path %q", path)
 		}
 		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), rel))
