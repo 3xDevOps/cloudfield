@@ -60,7 +60,7 @@ var systemdCases = []systemdCase{
 	{name: "pre-move-archive-at-root-on-mount", waits: "SH-1: guard (d) names the root-disk case after a pre-move archive extracted at / on a mount-point host"},
 	{name: "pre-move-backup-schema", waits: "SH-3: a v0.10.0 backup restored after the move; migrate-names applies the schema steps"},
 	{name: "start-without-disk-before-undo", waits: "SH-1 and SH-3: files a start without the disk left under /var/lib/aether; a start before the undo refuses, the undo starts on the disk with the same key"},
-	{name: "mount-unit-disk", waits: "SH-3: migrate-names on a data disk mounted by a .mount unit"},
+	{name: "mount-unit-disk", waits: "a machine and SH-3: a mount-point data directory with a `.mount` unit, with `umount` run while sessions hold files on the disk, and a failure injected at each later by-hand line, each followed by the undo block (trial M4)"},
 	{name: "update-staged-before-move", waits: "SH-3: an update staged just before migrate-names; it refuses after the stop"},
 	{name: "self-link-new-name", waits: "SH-3: migrate-names with /var/lib/cloudfield a link to itself"},
 	{name: "env-file-present-absent", waits: "SH-3: the move with aether-server.env present and absent"},
