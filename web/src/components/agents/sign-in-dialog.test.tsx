@@ -123,7 +123,7 @@ describe('sign-in dialog: add', () => {
     const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
     expect(share).toHaveProperty('disabled', true)
     expect(share.getAttribute('aria-checked')).toBe('true')
-    expect(within(dialog).getByText('This server adds a subscription login on for shares; turn it off on the last step.')).toBeDefined()
+    expect(within(dialog).getByText('This server always adds a subscription login for shares; turn sharing off on the last step.')).toBeDefined()
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'spare', {})
@@ -151,6 +151,9 @@ describe('sign-in dialog: add', () => {
     await user.type(code, 'console-sentinel')
     await user.click(within(dialog).getByRole('button', { name: 'Send' }))
     expect(inputs(socket)).toEqual(['console-sentinel', '\r'])
+    expect(within(dialog).getByText('Finishing the sign-in…')).toBeDefined()
+    expect(within(dialog).getByRole('button', { name: 'Cancel sign-in' })).toHaveProperty('disabled', true)
+    expect(within(dialog).queryByText(/If you do not finish/)).toBeNull()
     expect((code as HTMLInputElement).value).toBe('')
     expect(JSON.stringify(useSignInDialog.getState())).not.toContain('sentinel')
     expect(JSON.stringify(useStore.getState(), (_, value: unknown) => typeof value === 'function' ? undefined : value)).not.toContain('sentinel')
@@ -158,7 +161,7 @@ describe('sign-in dialog: add', () => {
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback, work, added] }))
     await act(async () => end(added))
     expect(await within(dialog).findByRole('heading', { name: 'Added spare' })).toBeDefined()
-    expect(await within(dialog).findByText('Added as number 3 in your order.')).toBeDefined()
+    expect(await within(dialog).findByText('Added third in your Claude Code login order.')).toBeDefined()
     expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name, doneSign in, doneDone, done')
     expect(within(dialog).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
     expect(within(dialog).getByText(/^Off, because a teammate's session here would be charged per use to Test Org\./)).toBeDefined()
@@ -274,6 +277,37 @@ describe('sign-in dialog: returning', () => {
     expect(await within(dialog).findByRole('heading', { name: 'Sign in to work again' })).toBeDefined()
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'work', { replace: work.id })
+  })
+
+  it('returns to a running sign-in again as one, and ends with the login kept in its place', async () => {
+    let end = (_: AgentLogin) => {}
+    const signIn = { login_id: 'lgn-run00000003', name: 'work', replaces: work.id, ends_at: new Date(Date.now() + 5 * 60_000).toISOString() }
+    show({
+      agentLoginState: vi.fn(async () => state({ sign_in: signIn })),
+      agentLoginResult: vi.fn(() => new Promise<AgentLogin>((resolve) => { end = resolve })),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add', login: signIn.login_id }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByRole('heading', { name: 'Sign in to work again' })).toBeDefined()
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('1Sign in2Done')
+    await act(async () => end({ ...work, problem: undefined }))
+    expect(await within(dialog).findByRole('heading', { name: 'Signed in again: work' })).toBeDefined()
+    expect(await within(dialog).findByText('Kept second in your Claude Code login order.')).toBeDefined()
+  })
+
+  it("shows a refused sign-in again in the server's words, and that the login was not signed in again", async () => {
+    const user = userEvent.setup()
+    const refusal = 'this sign-in is the account and organisation your login "default" is signed in to, so your login "work" was not signed in again; sign in to the account it holds'
+    show({
+      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000008' })),
+      agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal) }),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(refusal)
+    expect(within(dialog).getByRole('heading', { name: 'Not signed in again: work' })).toBeDefined()
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).querySelector('[aria-current="step"]')!.textContent).toBe('Not signed in, failed')
   })
 })
 

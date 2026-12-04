@@ -87,8 +87,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   paste?: boolean
   /** From tablet width the terminal starts at 12 rows and grows with what it printed. */
   grow?: boolean
-  /** Replaces Close and Done; `exited` is whether the terminal's process ended. */
-  footer?: (exited: boolean) => ReactNode
+  /** Replaces Close and Done; `exited` is whether the terminal's process ended, `finishing` whether a code was sent and the sign-in still runs. */
+  footer?: (exited: boolean, finishing: boolean) => ReactNode
   className?: string
   /** The terminal's box, whose height the fit addon sizes the terminal from. */
   terminalClassName?: string
@@ -275,7 +275,15 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         </Callout>
       )}
       {!settled && (
-        <div className="flex flex-col gap-3 rounded-panel bg-chrome p-3">
+        <div className="relative rounded-panel bg-chrome p-3">
+        {/* Between a sent code and the outcome the panel keeps its height, so the terminal below does not jump. */}
+        {sent && (
+          <div className="absolute inset-0 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 p-3">
+            <p role="status" className="flex items-center gap-2 text-ui-sm text-muted"><Spinner />Finishing the sign-in…</p>
+            <Button size="sm" variant="ghost" onClick={() => setSent(false)}>Send another code</Button>
+          </div>
+        )}
+        <div className={cn('flex flex-col gap-3', sent && 'invisible')}>
           {link && !dropped ? (
             <div className="flex flex-wrap items-center gap-2">
               <code ref={urlText} title={link} className="min-w-0 flex-1 basis-48 truncate font-code text-ui-sm text-muted">{link}</code>
@@ -297,9 +305,9 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
                 <Input id={codeField} value={code} disabled={!said} autoComplete="off" spellCheck={false} placeholder="Code from the sign-in page" className="min-w-0 flex-1" onFocus={() => setPasting(true)} onBlur={() => setPasting(false)} onChange={(event) => setCode(event.target.value)} />
                 <Button variant="secondary" type="submit" disabled={!code.trim() || dropped}>Send</Button>
               </span>
-              {sent && <p className="text-ui-sm text-muted">Code sent. The terminal shows whether {name} accepted it.</p>}
             </form>
           )}
+        </div>
         </div>
       )}
       {refusedLink && (
@@ -319,7 +327,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
           <TerminalPane controller={controller} keys={!pasting} />
         </div>
       )}
-      {footer ? footer(ended) : (
+      {footer ? footer(ended, sent && !settled) : (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={ended ? 'primary' : 'secondary'} onClick={onDone}>{ended ? 'Done' : 'Close'}</Button>
           {!settled && !shown && !forced && <Button size="sm" variant="ghost" onClick={() => setShown(true)}>Show terminal</Button>}

@@ -113,7 +113,7 @@ export function RunningSignIn({ signIn, client, agent, onReturn, onCancelled, cl
       tone="neutral"
       role="status"
       className={className}
-      title={<span className="text-text">Sign-in for <span className="font-code">{signIn.name}</span> is still running</span>}
+      title={<span className="text-text">Sign-in{signIn.replaces && ' again'} for <span className="font-code">{signIn.name}</span> is still running</span>}
       actions={
         <>
           <Button size="sm" onClick={onReturn}>Return to the sign-in</Button>

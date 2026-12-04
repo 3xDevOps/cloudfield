@@ -2,8 +2,13 @@
 // server: its sign-in runs the stand-in `claude` in a container of its own,
 // so every case needs Docker. See sign-in.ts for the stand-in's endings.
 
-import { expect, test } from './fixtures'
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { Page } from '@playwright/test'
+
+import { expect, test, type Aether, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
+import { memberID } from './harness/setup'
 import { claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
@@ -19,7 +24,7 @@ test('adds a subscription login and shows what was added with its switches live'
   await pasteCode(dialog, 'sub-ada')
   await expect(dialog.getByRole('heading', { name: 'Added team-max' })).toBeVisible({ timeout: 60_000 })
   await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max · ada@example.com · Test Org')
-  await expect(dialog.getByText('Added as number 2 in your order.')).toBeVisible()
+  await expect(dialog.getByText('Added second in your Claude Code login order.')).toBeVisible()
   const share = dialog.getByRole('switch', { name: 'Use for shares' })
   await expect(share).toBeChecked()
   await share.click()
@@ -127,4 +132,89 @@ test('nothing pasted into the sign-in is kept in the browser', async ({ page, ae
   await page.reload()
   await expect(claudeRow(page)).toBeVisible()
   expect(await storedText(page)).not.toContain(sentinel)
+})
+
+type Listed = { logins: { id: string; name: string; shared: boolean; problem?: string }[]; share_new: boolean }
+
+/** Adds a login through the dialog with `code`, leaving its Use for shares as `shared` on the Name step, and closes Done. */
+async function addLogin(page: Page, name: string, code: string, shared?: boolean) {
+  await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
+  const dialog = signInDialog(page)
+  await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
+  const share = dialog.getByRole('switch', { name: 'Use for shares' })
+  if (shared !== undefined && (await share.getAttribute('aria-checked') === 'true') !== shared) await share.click()
+  await dialog.getByRole('button', { name: 'Start sign-in' }).click()
+  await expectLink(dialog)
+  await pasteCode(dialog, code)
+  await expect(dialog.getByRole('heading', { name: `Added ${name}` })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(dialog).toBeHidden()
+}
+
+/** Signs member's added login out as an expired sign-in with no refresh token would: only its made-up credentials file changes. */
+async function signOut(aether: Aether, member: Member, id: string) {
+  const file = path.join(aether.server.dataDir, 'logins', await memberID(member), 'claude', id, 'credentials.json')
+  writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: 'test-access', expiresAt: Date.now() - 60_000, scopes: ['user:inference'], subscriptionType: 'max' } }) + '\n', { mode: 0o600 })
+}
+
+test('the share choice made on one add is where the next add starts', async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice')
+  const bob = await aether.member('bob')
+  await bob.api.local('link.apply', { addr: aether.server.addr, invite: await aether.invite(alice), name: 'bob' })
+  await alice.api.rpc('account.share', { member_id: await memberID(bob) })
+  await openAgents(page, alice)
+  await addLogin(page, 'first', 'sub-first', false)
+  expect((await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).share_new).toBe(false)
+
+  await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
+  const dialog = signInDialog(page)
+  const share = dialog.getByRole('switch', { name: 'Use for shares' })
+  await expect(share).not.toBeChecked()
+  await expect(share).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await addLogin(page, 'second', 'sub-second')
+  const { logins } = await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })
+  expect(logins.filter((login) => login.name !== 'default').map((login) => [login.name, login.shared])).toEqual([['first', false], ['second', false]])
+})
+
+test('Sign in again of a signed-out added login keeps it in place', async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice')
+  await openAgents(page, alice)
+  await addLogin(page, 'work', 'sub-work')
+  const before = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')!
+  await signOut(aether, alice, before.id)
+  await page.reload()
+  const row = claudeRow(page).getByRole('listitem', { name: 'Login work' })
+  await row.getByRole('button', { name: 'Sign in again to work' }).click()
+  const dialog = signInDialog(page)
+  await expect(dialog.getByRole('heading', { name: 'Sign in to work again' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Start sign-in' }).click()
+  await expectLink(dialog)
+  await pasteCode(dialog, 'sub-work')
+  await expect(dialog.getByRole('heading', { name: 'Signed in again: work' })).toBeVisible({ timeout: 60_000 })
+  await expect(dialog.getByText('Kept second in your Claude Code login order.')).toBeVisible()
+  const after = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.id === before.id)!
+  expect(after.name).toBe('work')
+  expect(after.problem).toBeUndefined()
+})
+
+test("Sign in again to another account shows the server's refusal and leaves the login as it was", async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice')
+  await openAgents(page, alice)
+  await addLogin(page, 'work', 'sub-work')
+  const before = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')!
+  await signOut(aether, alice, before.id)
+  await page.reload()
+  await claudeRow(page).getByRole('listitem', { name: 'Login work' }).getByRole('button', { name: 'Sign in again to work' }).click()
+  const dialog = signInDialog(page)
+  await dialog.getByRole('button', { name: 'Start sign-in' }).click()
+  await expectLink(dialog)
+  await pasteCode(dialog, 'sub-other')
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'agent.login.result: this sign-in is other@example.com in organisation Test Org, not work@example.com in organisation Test Org, the account your login "work" holds, so it was not signed in again; add it as a new login',
+    { timeout: 60_000 },
+  )
+  await expect(dialog.getByRole('heading', { name: 'Not signed in again: work' })).toBeVisible()
+  const after = (await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.id === before.id)!
+  expect(after.problem).toBeDefined()
 })

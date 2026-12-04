@@ -7408,8 +7408,9 @@ anyone, so this has no effect until you share it.", and its value is still
 sent. **Start sign-in** calls `agent.login.add` with `shared`. A server
 without the `logins-share-choice` feature adds a subscription login shared
 whatever it is sent: there the switch shows on and disabled, saying "This
-server adds a subscription login on for shares; turn it off on the last
-step.", and no `shared` is sent.
+server always adds a subscription login for shares; turn sharing off on the
+last step.", and no `shared` is sent. A line says Automatic is on and what
+it does.
 
 **Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
 `SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
@@ -7418,7 +7419,10 @@ the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
 **Paste code** field that types the code and Enter into the terminal and
 clears itself; the code stays in that field's state alone. Until the
 sign-in prints something, a spinner says "Starting the sign-in…" and the
-field is disabled. While the field has focus, a touch screen's terminal key
+field is disabled. Once a code is sent, the panel keeps its height and
+shows "Finishing the sign-in…" with **Send another code**, and the footer
+drops the countdown and disables **Cancel sign-in** until the outcome. While
+the field has focus, a touch screen's terminal key
 bar is hidden, and a terminal made shorter, as by a keyboard, keeps its
 last rows in view. A device code is
 read in the terminal, never picked out of its words. The terminal opens only
@@ -7437,7 +7441,7 @@ sign-in running. The dialog waits on `agent.login.result`, waiting again on
 an answer the server did not give.
 
 **Done** shows the login's kind and plan, email and organisation, its place
-("Added as number <n> in your order") and its live **Automatic** and **Use
+("Added second in your Claude Code login order") and its live **Automatic** and **Use
 for shares** switches, the same calls as on its row; a login billed per use
 says why it is off for shares. A sign-in that added nothing shows the
 server's words verbatim, with **Start again**.
@@ -7451,7 +7455,11 @@ another device finds it: the Claude Code row and every dialog entry show
 filled Sign in or Return to the sign-in, it holds the header primary, so the
 phone tab bar's **New** is drawn unfilled. The page waits on its result and reads
 the list again when it ends or the dialog closes. **Sign in again** of an
-added login sends `replace` with the login's id.
+added login sends `replace` with the login's id; a running sign-in whose
+`sign_in.replaces` names a login is one too, so returning to it from Agents
+titles it "Sign in to <name> again" and the card "Sign-in again for
+<name>". It ends as "Signed in again: <name>", the login kept in its place,
+or as "Not signed in again: <name>" with the server's words.
 
 A default login signs in as `cloudfield agent login` does: the agent's
 `login_command` runs in a fresh Environment terminal tab

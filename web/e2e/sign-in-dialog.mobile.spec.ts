@@ -35,8 +35,9 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
   const dialog = signInDialog(page)
   const viewport = page.viewportSize()!
+  // The sheet slides up as it opens, so its box is read once it has landed.
+  await expect.poll(async () => (await dialog.boundingBox())?.y ?? Infinity).toBeLessThanOrEqual(1)
   const box = (await dialog.boundingBox())!
-  expect(box.y).toBeLessThanOrEqual(1)
   expect(Math.round(box.y + box.height)).toBeGreaterThanOrEqual(viewport.height - 1)
 
   const start = dialog.getByRole('button', { name: 'Start sign-in' })
