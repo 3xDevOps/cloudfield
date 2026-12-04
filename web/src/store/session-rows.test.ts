@@ -224,9 +224,6 @@ describe('session rows from the item log', () => {
     const agent = (id: string) => tool(1, id, 'other', `Agent ${id}`, 'in_progress', { tool_name: 'Agent' })
     const open = (items: SessionItem[]) => liveActivity(turnOf([item('turn_start', 1), ...items], false))?.label
     expect(open([agent('a1'), agent('a2')])).toBe('Waiting on 2 subagents')
-    const stopped = (id: string) => tool(1, id, 'think', `Agent ${id}`, 'in_progress', { subagent: { description: id, stopped: true } })
-    expect(open([agent('a1'), stopped('a2')])).toBe('Waiting on 1 subagent')
-    expect(open([stopped('a2')])).toBe('Working')
     expect(open([agent('a1'), agent('a2'), tool(1, 'r', 'read', 'Read a.go', 'in_progress', { locations: [{ path: 'a.go' }] })])).toBe('Reading a.go')
   })
 

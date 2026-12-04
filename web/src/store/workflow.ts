@@ -126,7 +126,6 @@ const agentStates: Record<AgentState, { state: WorkflowState; detail?: string }>
   done: { state: 'completed' },
   failed: { state: 'failed' },
   stopped: { state: 'interrupted', detail: 'Stopped when its turn ended' },
-  interrupted: { state: 'interrupted', detail: 'Interrupted' },
   launched: { state: 'running', detail: 'Started in the background' },
   unknown: { state: 'unknown', detail: 'Its launch is not loaded' },
 }

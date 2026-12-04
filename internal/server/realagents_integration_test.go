@@ -567,13 +567,15 @@ func (a *realAgentRun) turnBodies(turn string) []string {
 	return out
 }
 
-// subagentPrompt waits for the newest snapshot of the subagent launch call
-// whose input carries tag, the one the subagent page shows, to hold the whole
-// prompt that started it.
+// subagentPrompt waits for the newest snapshot of the call that launched the
+// subagent, whose input carries tag, to hold the whole prompt that started it:
+// Claude Code's subagent launch call, and for Codex, which Cloudfield does not
+// ask for subagent sessions (harness.Capabilities.HiddenSubagents), the
+// spawnAgent tool call codex-acp renders through CollabAgentReporter.
 func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, tag, prompt string) {
 	t.Helper()
 	var got []string
-	a.waitFor(ctx, t, "the subagent's Prompt on its launch call", func() bool {
+	a.waitFor(ctx, t, "the subagent's prompt on the call that launched it", func() bool {
 		page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
 		if err != nil {
 			t.Fatalf("ACP history: %v", err)
@@ -584,7 +586,7 @@ func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, tag, pr
 			var in struct {
 				Prompt string `json:"prompt"`
 			}
-			if tc := it.ToolCall; tc != nil && tc.Subagent != nil {
+			if tc := it.ToolCall; tc != nil && (a.agent == "codex" && tc.Title == "spawnAgent" || a.agent != "codex" && tc.Subagent != nil) {
 				_ = json.Unmarshal(tc.RawInput, &in)
 				last[tc.ID] = in.Prompt
 				tagged[tc.ID] = tagged[tc.ID] || strings.Contains(string(tc.RawInput), tag)

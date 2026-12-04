@@ -109,10 +109,10 @@ type sessionResult struct {
 // _auth/status_update, _claude/sdkMessage and promptAnswered arrive in wire
 // order; request calls may interleave. update's parent is empty for the
 // agent's session and the launch id for a subagent session's.
-// restoredSubagent gets the subagent updates session/load replays.
+// replayedSubagent gets the subagent updates session/load replays.
 type connEvents interface {
 	update(parent string, raw json.RawMessage)
-	restoredSubagent(parent string, c subagentChild, adopted bool)
+	replayedSubagent(c subagentChild)
 	authStatus(raw json.RawMessage)
 	sdkMessage(raw json.RawMessage)
 	promptAnswered()
@@ -566,7 +566,7 @@ func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage
 		}
 		if c.replaying.Load() && replayedKind(n.Update) {
 			if isChild {
-				c.events.restoredSubagent(parent, child, false)
+				c.events.replayedSubagent(child)
 			}
 			return nil, nil
 		}

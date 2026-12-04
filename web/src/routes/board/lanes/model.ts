@@ -272,7 +272,7 @@ function agentLanes(run: RunLane, load: AgentLoad, now: number): Lane[] {
       label: agentLabel(agent),
       state,
       start: parse(agent.startedAt),
-      end: parse(agent.settledAt) ?? (state === 'running' ? now : parse(state === 'interrupted' ? agent.stoppedAt : agent.turnEndedAt) ?? now),
+      end: parse(agent.settledAt) ?? (state === 'running' ? now : parse(agent.turnEndedAt) ?? now),
     })
     if (depth === agentDepth && agent.children.length > 0) {
       out.push({ kind: 'note', key: `${key}:nested`, level: run.level + depth + 1, parentKey: key, runID, text: `Nested tree · ${count(id)} agents`, retry: false })

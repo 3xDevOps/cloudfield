@@ -420,7 +420,7 @@ export function liveActivity(turn: Turn | undefined): LiveActivity | null {
   if (request) return { label: 'Waiting for your answer', tone: 'needs-you' }
   const current = [...running.values()].filter((call) => !isLaunch(call)).at(-1)
   if (current) return { label: toolLabel(current, 'running'), tone: 'working' }
-  const agents = [...running.values()].filter((call) => !call.subagent?.stopped).length
+  const agents = [...running.values()].length
   if (agents) return { label: `Waiting on ${agents} ${agents === 1 ? 'subagent' : 'subagents'}`, tone: 'working' }
   if (last?.kind === 'thought' && !last.message?.complete) return { label: 'Thinking', tone: 'working' }
   if (last?.kind === 'message' && last.message?.role === 'assistant' && !last.message.complete) return null

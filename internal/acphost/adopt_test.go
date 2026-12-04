@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,14 +15,14 @@ import (
 )
 
 // adoptLog is an item log whose turn 2 is open after turn 1 ended.
-func adoptLog(t *testing.T, open ...Item) string {
+func adoptLog(t *testing.T) string {
 	t.Helper()
 	path := t.TempDir() + "/run.items.jsonl"
 	log, err := OpenLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, it := range append([]Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}, {Kind: KindTurnStart, Turn: 2}}, open...) {
+	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}, {Kind: KindTurnStart, Turn: 2}} {
 		if err := log.Append(&it); err != nil {
 			t.Fatal(err)
 		}
@@ -275,135 +274,6 @@ func TestAdoptionKeepsTheSubagentsTheKeeperReported(t *testing.T) {
 	}
 	if tc := lastCalls(items(t, s))["t1"]; tc == nil || tc.ParentID != "subagent:child" {
 		t.Fatalf("the permission's tool call %+v", tc)
-	}
-}
-
-func TestAnAdoptedSubagentKeepsItsTask(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "codex"))
-	announced, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": map[string]any{
-		"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const task = `{"description":"explorer","prompt":"Map the billing module"}`
-	s, rec := startMock(t, m, Config{LogPath: adoptLog(t, Item{Kind: KindToolCall, Turn: 2, ToolCall: &ToolCall{
-		ID: "subagent:child", Title: "Explorer", ToolKind: "think", Status: "in_progress", RawInput: json.RawMessage(task), Subagent: &Subagent{Description: "Explorer"},
-	}}), Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: []json.RawMessage{announced},
-	}})
-	rec.waitIdle(t)
-	state := func(state map[string]any) {
-		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "state": state})
-	}
-	state(map[string]any{"state": "running"})
-	m.update(map[string]any{
-		"sessionUpdate": "session_message", "messageId": "activity-2:to:child", "senderSessionId": m.sessionID(), "recipientSessionId": "child",
-		"content": []map[string]any{{"type": "text", "text": "Also check Windows"}},
-	})
-	state(map[string]any{"state": "idle", "stopReason": "end_turn"})
-	waitFor(t, "the child's end", func() bool {
-		tc := lastCalls(items(t, s))["subagent:child"]
-		return tc != nil && tc.Status == "completed"
-	})
-	var calls []string
-	for _, it := range ofKind(items(t, s), KindToolCall) {
-		if it.ToolCall.ID == "subagent:child" {
-			calls = append(calls, it.ToolCall.Status+" "+string(it.ToolCall.RawInput))
-		}
-	}
-	if want := []string{"in_progress " + task, "in_progress " + task, "completed " + task}; !slices.Equal(calls, want) {
-		t.Fatalf("the adopted launch call was written as\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
-	}
-	if unknown := ofKind(items(t, s), KindUnknown); len(unknown) != 0 {
-		t.Fatalf("updates kept as unknown: %+v", unknown)
-	}
-}
-
-// The keeper reports a child spawned while no server was attached, whose
-// announcement and task are still among the frames it sends again.
-func TestASubagentSpawnedWhileTheServerWasAwayTakesItsTask(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "codex"))
-	announcement := map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer"}
-	announced, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": announcement})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, rec := startMock(t, m, Config{LogPath: adoptLog(t), Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: []json.RawMessage{announced},
-	}})
-	rec.waitIdle(t)
-	m.update(announcement)
-	m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "state": map[string]any{"state": "running"}})
-	m.update(map[string]any{
-		"sessionUpdate": "session_message", "messageId": "spawn:to:child", "senderSessionId": m.sessionID(), "recipientSessionId": "child",
-		"content": []map[string]any{{"type": "text", "text": "Map the billing module"}},
-	})
-	waitFor(t, "the running child's prompt", func() bool {
-		tc := lastCalls(items(t, s))["subagent:child"]
-		return tc != nil && tc.Status == "in_progress" && string(tc.RawInput) == `{"description":"explorer","prompt":"Map the billing module"}`
-	})
-}
-
-// An interrupted child stays stopped through a later patch that names no
-// state, such as the capabilities patch StandardSubagentEventRouter.ts
-// publishes after a child's work ends.
-func TestAnAdoptedInterruptedSubagentStaysStopped(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "codex"))
-	announced, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": map[string]any{
-		"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{}, "title": "Reviewer", "description": "reviewer",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const task = `{"description":"reviewer","prompt":"Review the diff"}`
-	s, rec := startMock(t, m, Config{LogPath: adoptLog(t, Item{Kind: KindToolCall, Turn: 2, ToolCall: &ToolCall{
-		ID: "subagent:child", Title: "Reviewer", ToolKind: "think", Status: "in_progress", RawInput: json.RawMessage(task),
-		Subagent: &Subagent{Description: "Reviewer", Session: "child", Stopped: true},
-	}}), Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: []json.RawMessage{announced},
-	}})
-	rec.waitIdle(t)
-	m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{"cancel": nil}})
-	waitFor(t, "the patched launch call", func() bool { return len(ofKind(items(t, s), KindToolCall)) == 2 })
-	if tc := lastCalls(items(t, s))["subagent:child"]; tc.Status != "in_progress" || tc.Subagent == nil || !tc.Subagent.Stopped || string(tc.RawInput) != task {
-		t.Fatalf("the patched launch call %+v, want it stopped with its task", tc)
-	}
-}
-
-// Restoring children reads the item log once, not once per child.
-func TestRestoringSubagentsReadsTheLogOnce(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "codex"))
-	var announced []json.RawMessage
-	for _, id := range []string{"a", "b"} {
-		raw, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": map[string]any{
-			"sessionUpdate": "subagent_update", "sessionId": id, "capabilities": map[string]any{}, "title": id,
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		announced = append(announced, raw)
-	}
-	launch := func(id, prompt string) Item {
-		return Item{Kind: KindToolCall, Turn: 2, ToolCall: &ToolCall{ID: "subagent:" + id, Title: id, ToolKind: "think", Status: "in_progress",
-			RawInput: json.RawMessage(`{"prompt":"` + prompt + `"}`), Subagent: &Subagent{Description: id, Session: id}}}
-	}
-	s, rec := startMock(t, m, Config{LogPath: adoptLog(t, launch("a", "first"), launch("b", "first")), Adopt: &Adoption{
-		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: announced[:1],
-	}})
-	rec.waitIdle(t)
-	// A record the log gains after the first restore is not read again.
-	s.mu.Lock()
-	newer := launch("b", "newer")
-	if err := s.log.Append(&newer); err != nil {
-		s.mu.Unlock()
-		t.Fatal(err)
-	}
-	s.mu.Unlock()
-	m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "b", "capabilities": map[string]any{}, "title": "b"})
-	waitFor(t, "b's launch call", func() bool { return len(ofKind(items(t, s), KindToolCall)) == 4 })
-	if tc := lastCalls(items(t, s))["subagent:b"]; string(tc.RawInput) != `{"prompt":"first"}` {
-		t.Fatalf("b restored as %s, want the record the first restore read", tc.RawInput)
 	}
 }
 

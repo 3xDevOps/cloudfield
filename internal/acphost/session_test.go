@@ -407,33 +407,6 @@ func TestToolCallMerge(t *testing.T) {
 	}
 }
 
-func TestTheMockCodexSubagentShowsItsTask(t *testing.T) {
-	agentIn, hostOut := io.Pipe()
-	hostIn, agentOut := io.Pipe()
-	go func() {
-		acpmock.New(loadFixture(t, "codex")).Serve(agentIn, agentOut)
-		_ = agentOut.Close()
-	}()
-	rec := newRecorder()
-	s, err := Start(t.Context(), hostIn, hostOut, rec.config(Config{LogPath: filepath.Join(t.TempDir(), "run.items.jsonl"), Cwd: "/workspace", Logger: discard}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close(); <-s.Done() })
-	if _, err := s.Prompt(context.Background(), textPrompt(acpmock.PromptCodexSubagent), false, nil); err != nil {
-		t.Fatal(err)
-	}
-	rec.waitIdle(t)
-	root := "subagent:" + loadFixture(t, "codex").SessionID() + ":subagent:"
-	calls := lastCalls(items(t, s))
-	if tc := calls[root+"019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"]; tc == nil || tc.Status != "completed" || string(tc.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
-		t.Fatalf("the subagent's launch call %+v", tc)
-	}
-	if tc := calls[root+"019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"]; tc == nil || tc.Subagent == nil || !tc.Subagent.Stopped || string(tc.RawInput) != `{"description":"reviewer","prompt":"Review the diff"}` {
-		t.Fatalf("the interrupted subagent's launch call %+v", tc)
-	}
-}
-
 func TestSubagentItemsKeepTheirParent(t *testing.T) {
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
@@ -1563,6 +1536,7 @@ func TestInitializeDeclaresSubagentSessions(t *testing.T) {
 	}{
 		{"default", Config{}, true},
 		{"claude", Config{ClaudeCode: true}, false},
+		{"hidden subagents", Config{HiddenSubagents: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMockAgent(t, loadFixture(t, "codex"))

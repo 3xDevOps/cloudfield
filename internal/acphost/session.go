@@ -76,6 +76,9 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// HiddenSubagents keeps the session from declaring subagent sessions,
+	// for an agent whose child sessions Cloudfield does not read.
+	HiddenSubagents bool
 	// AgentCommand is the ACP server's executable. A terminal auth method's
 	// args belong to it.
 	AgentCommand string
@@ -218,12 +221,9 @@ type Session struct {
 	mu sync.Mutex
 	// Serialize option RPCs without holding mu, which inbound updates need
 	// before the SDK can finish the corresponding response.
-	optionMu sync.Mutex
-	options  optionCatalog
-	proj     *projector
-	// launches holds the item log's newest record of each subagent launch
-	// call, read once (loggedLaunchLocked).
-	launches   map[string]ToolCall
+	optionMu   sync.Mutex
+	options    optionCatalog
+	proj       *projector
 	turn       int64
 	turnActive bool
 	starting   *turnAck
@@ -327,7 +327,6 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.turnEnded = sync.NewCond(&s.mu)
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.proj = newProjector(s.projectLocked, s.armFlush, s.activityLocked)
-	s.proj.logged = s.loggedLaunchLocked
 	// An adapter an earlier server opened may not send assistant frames.
 	s.proj.framed = cfg.ClaudeCode && cfg.Adopt == nil
 	go s.notify.run()
@@ -384,7 +383,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
 	// tool calls whose results background task tracking reads.
-	s.conn.childSessions = !cfg.ClaudeCode
+	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
 	if cfg.SystemPrompt != "" || cfg.ClaudeCode {
 		s.conn.sessionMeta = map[string]any{}
 	}

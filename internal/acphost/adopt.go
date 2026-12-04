@@ -50,7 +50,7 @@ func (s *Session) adopt(openTurn bool) error {
 		}
 		parent, known := s.conn.parentOf(n.SessionID)
 		if child, ok := parseSubagent(n.Update); known && ok && s.conn.adopt(n.SessionID, parent, child) {
-			s.restoredSubagent(parent, child, true)
+			s.replayedSubagent(child)
 		}
 	}
 	pending := PendingRequests(s.log)

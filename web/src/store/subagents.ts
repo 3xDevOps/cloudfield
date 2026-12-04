@@ -2,12 +2,11 @@ import type { BackgroundTask, SessionItem, SessionToolCall, WorkflowAgent } from
 import { isLaunch, toolLabel, toolStatus, type Rehome, type SessionRow, type Turn } from '@/store/session-rows'
 
 /** A background task's own status wins; otherwise done and failed come from
- * the launching call's status; interrupted is a call still in progress whose
- * subagent reports its own turn cancelled; stopped is one still in progress
- * when its turn ended; launched is a Workflow or background Agent call that returned
+ * the launching call's status; stopped is a call still in progress when its
+ * turn ended; launched is a Workflow or background Agent call that returned
  * once its work started; unknown is a subagent whose launching call is not
  * loaded. */
-export type AgentState = 'running' | 'done' | 'failed' | 'stopped' | 'interrupted' | 'launched' | 'unknown'
+export type AgentState = 'running' | 'done' | 'failed' | 'stopped' | 'launched' | 'unknown'
 
 export interface Subagent {
   id: string
@@ -27,8 +26,6 @@ export interface Subagent {
   settledSeq?: number
   turnEndedAt?: string
   turnEndedSeq?: number
-  /** When the newest snapshot first said the child's own turn was cancelled. */
-  stoppedAt?: string
   items: SessionItem[]
   children: string[]
   latest?: SessionItem
@@ -144,8 +141,7 @@ export function indexItems(index: AgentIndex, items: SessionItem[], older = fals
   for (const item of items) {
     const call = item.tool_call
     const known = call && calls.get(call.id)
-    // A child session the agent announced stays one agent across turns.
-    const reused = known && item.turn > known.turn && !known.open && !call.subagent?.session && (!older || fresh.has(call.id))
+    const reused = known && item.turn > known.turn && !known.open && (!older || fresh.has(call.id))
     if (reused && isLaunch(call) && agents[resolve(aliases, call.id, item.seq)]?.launchSeq !== undefined) {
       aliases = writable(aliases, index.aliases)
       aliases.set(call.id, { key: `${call.id}@${item.seq}`, seq: item.seq })
@@ -186,8 +182,6 @@ export function indexItems(index: AgentIndex, items: SessionItem[], older = fals
         if (call.tool_name === 'Workflow') agent.workflow = true
         if (runsInBackground(call)) agent.background = true
         if (agent.callSeq === undefined || item.seq > agent.callSeq || (item.seq === agent.callSeq && agent.callTruncated)) {
-          if (!call.subagent?.stopped) agent.stoppedAt = undefined
-          else if (!agent.call?.subagent?.stopped) agent.stoppedAt = item.time
           agent.call = call
           agent.callSeq = item.seq
           agent.callTruncated = Boolean(item.truncated)
@@ -326,9 +320,6 @@ export function agentState(agent: Subagent): AgentState {
     if (!agent.workflow && !agent.background) return 'done'
     return (agent.activeSeq ?? -1) > (agent.settledSeq ?? Infinity) ? 'running' : 'launched'
   }
-  // A child session reports its own state: no parent turn end overrides it.
-  if (agent.call.subagent?.stopped) return 'interrupted'
-  if (agent.call.subagent?.session && status === 'in_progress') return 'running'
   return agent.turnEndedSeq !== undefined && (agent.activeSeq ?? -1) < agent.turnEndedSeq ? 'stopped' : 'running'
 }
 
@@ -436,7 +427,7 @@ export function agentLoaded(agent: Subagent, oldestSeq: number): boolean {
   return agent.opened === true && agent.launchSeq! >= oldestSeq && first > agent.launchSeq!
 }
 
-const barRank: Partial<Record<AgentState, number>> = { running: 0, failed: 1, stopped: 2, interrupted: 2 }
+const barRank: Partial<Record<AgentState, number>> = { running: 0, failed: 1, stopped: 2 }
 
 /** Every subagent and workflow the main agent launched, or whose launch is
  * not loaded, one `<w|a>:<state>:<id>` line each: running ones oldest first,

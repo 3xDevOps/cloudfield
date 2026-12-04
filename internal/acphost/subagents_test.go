@@ -106,31 +106,17 @@ func textByParent(its []Item) map[string]string {
 func TestSubagentSessionsNest(t *testing.T) {
 	its := streamItems(t, "codex_subagents.jsonl")
 	const (
-		c1 = "subagent:01a10f44-babd-7b33-acc2-f76b86997d09:subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
-		c2 = "subagent:01a10f44-babd-7b33-acc2-f76b86997d09:subagent:019a2c3e-7a44-7e02-8c5d-2b3c4d5e6f02"
-		c3 = "subagent:01a10f44-babd-7b33-acc2-f76b86997d09:subagent:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"
+		c1 = "subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
+		c2 = "subagent:019a2c3e-7a44-7e02-8c5d-2b3c4d5e6f02"
+		c3 = "subagent:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"
 	)
 	last := checkCalls(t, its, map[string]callWant{
 		c1: {"", "completed"}, c2: {c1, "completed"}, c3: {"", "in_progress"},
-		"call_c1_read": {c1, "completed"}, "call_c2_grep": {c2, "completed"}, "call_send_c1": {"", "completed"},
+		"call_c1_read": {c1, "completed"}, "call_c2_grep": {c2, "completed"},
 	})
 	if l := last[c1]; l.Title != "Explorer" || l.ToolKind != "think" || l.ToolName != "" ||
-		!reflect.DeepEqual(l.Subagent, &Subagent{Description: "Explorer", Session: c1[len("subagent:"):]}) || string(l.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
+		!reflect.DeepEqual(l.Subagent, &Subagent{Description: "Explorer"}) || string(l.RawInput) != `{"prompt":"Map the billing module"}` {
 		t.Fatalf("launch %+v", l)
-	}
-	for id, in := range map[string]string{
-		c2: `{"description":"worker","prompt":"Find the callers of Total"}`,
-		c3: `{"description":"reviewer","prompt":"Review the diff"}`,
-	} {
-		if got := string(last[id].RawInput); got != in {
-			t.Fatalf("%s input %s, want %s", id, got, in)
-		}
-	}
-	stopped, done := slices.IndexFunc(its, func(it Item) bool {
-		return it.Kind == KindToolCall && it.ToolCall.ID == c3 && it.ToolCall.Subagent != nil && it.ToolCall.Subagent.Stopped
-	}), slices.IndexFunc(its, func(it Item) bool { return it.Kind == KindMessage && it.Message.Text == "The audit is done." })
-	if stopped < 0 || stopped > done || !last[c3].Subagent.Stopped {
-		t.Fatalf("the interrupted reviewer is not stopped before the parent goes on: %+v", its)
 	}
 	want := map[string]string{"": "Delegating the audit.The audit is done.", c1: "Reading the billing module.", c2: "Two callers found."}
 	if got := textByParent(its); !reflect.DeepEqual(got, want) {
@@ -144,137 +130,17 @@ func TestSubagentSessionsNest(t *testing.T) {
 	}
 }
 
-// The cases replay codex-acp 2.13.0's src/__tests__/CodexACPAgent/data
-// snapshots for ACP v1 (live-core-v1-delegation, -ambiguous-delegation,
-// -identity, and the activity message of "streams a child before the
-// parent's activity"), after the child's announcement. Before the ambiguous
-// case's messages come the sendInput calls Codex starts before it
-// completes them (codex-rs core multi_agents/send_input.rs), which the
-// upstream test leaves out.
-func TestACodexSubagentsTaskIsTheMessageItsSpawnSent(t *testing.T) {
-	text := func(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
-	send := func(id string) map[string]any {
-		return map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": "sendInput", "kind": "other", "status": "in_progress",
-			"rawInput": map[string]any{"prompt": "Check the tests"}}
-	}
-	type update struct {
-		child bool
-		u     map[string]any
-	}
-	for _, tc := range []struct {
-		name, prompt string
-		stream       func(root, child string) []update
-	}{
-		{"linked spawn and follow-up", "Find the bug", func(root, child string) []update {
-			return []update{
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
-				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "task-1", "senderSessionId": root, "recipientSessionId": child, "senderMessageId": "spawn:to:worker", "content": text("Find the bug")}},
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "recipientMessageId": "task-1"}},
-				{true, map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "first", "content": map[string]any{"type": "text", "text": "First answer"}}},
-				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "reply:to:" + root, "senderSessionId": child, "recipientSessionId": root, "content": text("Found the cause")}},
-				{false, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "send", "title": "sendInput", "kind": "other", "status": "in_progress", "rawInput": map[string]any{"prompt": "Also check Windows"}}},
-				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "task-2", "recipientSessionId": child, "content": text("Also check Windows")}},
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "send:to:worker", "senderSessionId": root, "recipientSessionId": child, "recipientMessageId": "task-2", "content": text("Also check Windows")}},
-				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "task-2", "senderSessionId": root, "senderMessageId": "send:to:worker"}},
-				{false, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "send", "status": "completed"}},
-			}
-		}},
-		{"activity message only", "Check the failing test", func(root, child string) []update {
-			return []update{
-				{true, map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "first", "content": map[string]any{"type": "text", "text": "Already working"}}},
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "activity-worker:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Check the failing test")}},
-			}
-		}},
-		{"spawn without a task, then two identical inputs", "", func(root, child string) []update {
-			return []update{
-				{false, send("send-1")},
-				{false, send("send-2")},
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "send-1:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Check the tests")}},
-				{false, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "send-1", "status": "completed"}},
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "send-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Check the tests")}},
-				{false, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "send-2", "status": "completed"}},
-				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "received", "recipientSessionId": child, "content": text("Check the tests")}},
-			}
-		}},
-		// StandardSubagentEventRouter.ts reportActivityMessage sends an
-		// interacted activity, a follow-up, as it sends a started one.
-		{"a hidden message after the child's first turn", "", func(root, child string) []update {
-			return []update{
-				{false, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}}},
-				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Also check Windows")}},
-			}
-		}},
-		{"a message with no sender", "", func(_, child string) []update {
-			return []update{
-				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "item-user", "recipientSessionId": child, "content": text("Agent delegation")}},
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newMockAgent(t, loadFixture(t, "codex"))
-			root := m.sessionID()
-			child := root + ":subagent:worker"
-			launch := "subagent:" + child
-			release := make(chan struct{})
-			m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker"})
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
-				for _, u := range tc.stream(root, child) {
-					if u.child {
-						m.updateOn(child, u.u)
-					} else {
-						m.update(u.u)
-					}
-				}
-				<-release
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
-				return map[string]any{"stopReason": "end_turn"}, nil
-			}
-			s, rec := startMock(t, m, Config{})
-			if _, err := s.Prompt(context.Background(), textPrompt("delegate"), false, nil); err != nil {
-				t.Fatal(err)
-			}
-			if tc.prompt != "" {
-				want := `{"prompt":"` + tc.prompt + `"}`
-				waitFor(t, "the running child's prompt", func() bool {
-					l := lastCalls(items(t, s))[launch]
-					return l != nil && l.Status == "in_progress" && string(l.RawInput) == want
-				})
-			}
-			close(release)
-			rec.waitIdle(t)
-			its := items(t, s)
-			if unknown := ofKind(its, KindUnknown); len(unknown) != 0 {
-				t.Fatalf("updates kept as unknown: %+v", unknown)
-			}
-			var prompts []string
-			for _, it := range ofKind(its, KindToolCall) {
-				if it.ToolCall.ID == launch {
-					var in struct {
-						Prompt string `json:"prompt"`
-					}
-					_ = json.Unmarshal(it.ToolCall.RawInput, &in)
-					prompts = append(prompts, in.Prompt)
-				}
-			}
-			if len(prompts) == 0 || prompts[len(prompts)-1] != tc.prompt || tc.prompt == "" && slices.ContainsFunc(prompts, func(p string) bool { return p != "" }) {
-				t.Fatalf("the launch call's prompts %q, want %q", prompts, tc.prompt)
-			}
-		})
-	}
-}
-
 func TestDraftSubagentUpdates(t *testing.T) {
 	its := streamItems(t, "rfd_subagents.jsonl")
 	const r1, r2, r3 = "subagent:rfd-child-1", "subagent:rfd-child-2", "subagent:rfd-child-3"
 	last := checkCalls(t, its, map[string]callWant{
 		r1: {"", "completed"}, r2: {r1, "failed"}, r3: {"", "in_progress"}, "r2-test": {r2, "completed"},
 	})
-	if l := last[r1]; l.Title != "Review the diff" || !reflect.DeepEqual(l.Subagent, &Subagent{Description: "Review the diff", Session: "rfd-child-1"}) ||
+	if l := last[r1]; l.Title != "Review the diff" || !reflect.DeepEqual(l.Subagent, &Subagent{Description: "Review the diff"}) ||
 		string(l.RawInput) != `{"description":"Reviews the auth changes"}` {
 		t.Fatalf("a state-only update lost the labels: %+v", l)
 	}
-	if l := last[r3]; l.Title != "" || !reflect.DeepEqual(l.Subagent, &Subagent{Session: "rfd-child-3"}) {
+	if l := last[r3]; l.Title != "" || !reflect.DeepEqual(l.Subagent, &Subagent{}) {
 		t.Fatalf("a null title was not cleared: %+v", l)
 	}
 	if got := textByParent(its)[r1]; got != "Looking at auth.go." {
@@ -394,233 +260,6 @@ func TestLoadRelearnsSubagentSessions(t *testing.T) {
 	}
 	if got := textByParent(its)["subagent:old"]; got != "Later work." {
 		t.Fatalf("subagent text after load %q", got)
-	}
-}
-
-// A restarted session learns an old child again without its prompt:
-// codex-acp 2.13.0 replays the announcement and messages on session/load
-// (StandardSubagentEventRouter.ts beginHistoryReplay), and a new adapter
-// process announces it again after session/resume (materializePending). The
-// item log holds the task the launch call showed.
-func TestARestoredCodexSubagentKeepsItsTask(t *testing.T) {
-	for _, load := range []bool{true, false} {
-		t.Run(map[bool]string{true: "load", false: "resume"}[load], func(t *testing.T) {
-			m := newMockAgent(t, loadFixture(t, "codex"))
-			root := m.sessionID()
-			child := root + ":subagent:worker"
-			launch := "subagent:" + child
-			const task = `{"description":"worker","prompt":"Find the bug"}`
-			path := filepath.Join(t.TempDir(), "run.items.jsonl")
-			log, err := OpenLog(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{
-				ID: launch, Title: "Worker", ToolKind: "think", Status: "completed", RawInput: json.RawMessage(task), Subagent: &Subagent{Description: "Worker"},
-			}}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
-				if err := log.Append(&it); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := log.Close(); err != nil {
-				t.Fatal(err)
-			}
-			text := func(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
-			if load {
-				m.resume = func() *acp.RequestError { return &acp.RequestError{Code: -32603, Message: "Internal error"} }
-				m.load = func() *acp.RequestError {
-					m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker", "description": "worker"})
-					m.update(map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")})
-					m.updateOn(child, map[string]any{"sessionUpdate": "session_message", "messageId": "task-1", "senderSessionId": root, "recipientSessionId": child, "senderMessageId": "spawn:to:worker", "content": text("Find the bug")})
-					m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
-					return nil
-				}
-			}
-			m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
-				if !load {
-					m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker"})
-				}
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
-				m.update(map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Also check Windows")})
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
-				return map[string]any{"stopReason": "end_turn"}, nil
-			}
-			s, rec := startMock(t, m, Config{SessionID: root, LogPath: path})
-			rec.waitIdle(t)
-			if method := map[bool]string{true: acp.AgentMethodSessionLoad, false: acp.AgentMethodSessionResume}[load]; !m.called(method) {
-				t.Fatalf("methods %v", m.methods)
-			}
-			if n := len(ofKind(items(t, s), KindToolCall)); n != 1 {
-				t.Fatalf("the restore wrote %d tool calls, want the logged one", n)
-			}
-			if _, err := s.Prompt(context.Background(), textPrompt("again"), false, nil); err != nil {
-				t.Fatal(err)
-			}
-			rec.waitIdle(t)
-			var calls []string
-			for _, it := range ofKind(items(t, s), KindToolCall) {
-				calls = append(calls, it.ToolCall.Status+" "+string(it.ToolCall.RawInput))
-			}
-			want := []string{"completed " + task, "in_progress " + task, "completed " + task}
-			if !load {
-				// The announcement writes the call again, as the log left it.
-				want = slices.Insert(want, 1, "completed "+task)
-			}
-			if !slices.Equal(calls, want) {
-				t.Fatalf("the restored launch call was written as\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
-			}
-			if unknown := ofKind(items(t, s), KindUnknown); len(unknown) != 0 {
-				t.Fatalf("updates kept as unknown: %+v", unknown)
-			}
-		})
-	}
-}
-
-// The reader keeps what it can trust from a shape it does not expect and
-// writes nothing it cannot attribute.
-func TestTheSubagentReaderOnShapesItDoesNotExpect(t *testing.T) {
-	text := func(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
-	type update struct {
-		session string // "" for the root, "child" or "ghost"
-		u       map[string]any
-	}
-	for _, tc := range []struct {
-		name string
-		// input is the launch call's last raw input, "" for no call.
-		input   string
-		stopped bool
-		unknown int
-		stream  func(root, child string) []update
-	}{
-		{"a state it does not know", `{"description":"worker","prompt":"Find the bug"}`, false, 0, func(root, child string) []update {
-			return []update{
-				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "paused", "stopReason": "cancelled"}}},
-			}
-		}},
-		// StandardSubagentEventRouter.ts sends unknown for thread/closed,
-		// thread/archived and notLoaded: no new work.
-		{"a thread that closes after an interruption", `{"description":"worker","prompt":"Find the bug"}`, true, 0, func(root, child string) []update {
-			return []update{
-				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "cancelled"}}},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "unknown"}}},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{"cancel": nil}}},
-			}
-		}},
-		{"a message to a child never announced", `{"description":"worker"}`, false, 0, func(root, _ string) []update {
-			return []update{{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:ghost", "senderSessionId": root, "recipientSessionId": root + ":subagent:ghost", "content": text("Haunt")}}}
-		}},
-		{"updates from a session never announced", `{"description":"worker"}`, false, 0, func(_, _ string) []update {
-			return []update{
-				{"ghost", map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Boo"}}},
-				{"ghost", map[string]any{"sessionUpdate": "subagent_update", "sessionId": "ghost-child", "capabilities": map[string]any{}, "title": "Ghost"}},
-			}
-		}},
-		{"duplicate frames", `{"description":"worker","prompt":"Find the bug"}`, false, 0, func(root, child string) []update {
-			task := map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}
-			return []update{
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker", "description": "worker"}},
-				{"", task}, {"", task},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}}},
-				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Also check Windows")}},
-			}
-		}},
-		{"an interrupted child that runs again", `{"description":"worker","prompt":"Find the bug"}`, false, 0, func(root, child string) []update {
-			return []update{
-				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "cancelled"}}},
-				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}}},
-			}
-		}},
-		{"a session_message that does not decode", `{"description":"worker"}`, false, 1, func(root, child string) []update {
-			return []update{{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": "Find the bug"}}}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newMockAgent(t, loadFixture(t, "codex"))
-			root := m.sessionID()
-			child := root + ":subagent:worker"
-			release := make(chan struct{})
-			m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker", "description": "worker"})
-				m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
-				for _, u := range tc.stream(root, child) {
-					switch u.session {
-					case "":
-						m.update(u.u)
-					case "ghost":
-						m.updateOn(root+":subagent:ghost", u.u)
-					}
-				}
-				<-release
-				return map[string]any{"stopReason": "end_turn"}, nil
-			}
-			s, rec := startMock(t, m, Config{})
-			if _, err := s.Prompt(context.Background(), textPrompt("delegate"), false, nil); err != nil {
-				t.Fatal(err)
-			}
-			launch := "subagent:" + child
-			waitFor(t, "the stream", func() bool {
-				its := items(t, s)
-				l := lastCalls(its)[launch]
-				return l != nil && string(l.RawInput) == tc.input && len(ofKind(its, KindUnknown)) == tc.unknown
-			})
-			close(release)
-			rec.waitIdle(t)
-			its := items(t, s)
-			calls := lastCalls(its)
-			if len(calls) != 1 || calls[launch].Status != "in_progress" || calls[launch].Subagent.Stopped != tc.stopped || string(calls[launch].RawInput) != tc.input {
-				t.Fatalf("tool calls %+v, want only %s in progress with %s", calls, launch, tc.input)
-			}
-			for _, it := range ofKind(its, KindMessage) {
-				if it.Message.Role == "assistant" {
-					t.Fatalf("a message from a session never announced was kept: %+v", it.Message)
-				}
-			}
-			if unknown := ofKind(its, KindUnknown); len(unknown) != tc.unknown {
-				t.Fatalf("unknown items %+v, want %d", unknown, tc.unknown)
-			}
-		})
-	}
-}
-
-// A launch call whose logged input is not an object restores no prompt and
-// closes attribution, so a later message is no task.
-func TestARestoredSubagentWithAnUnreadableLaunchInput(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "codex"))
-	root := m.sessionID()
-	child := root + ":subagent:worker"
-	launch := "subagent:" + child
-	path := filepath.Join(t.TempDir(), "run.items.jsonl")
-	log, err := OpenLog(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{
-		ID: launch, Title: "Worker", ToolKind: "think", Status: "completed", RawInput: json.RawMessage(`["cut"]`), Subagent: &Subagent{Description: "Worker"},
-	}}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
-		if err := log.Append(&it); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := log.Close(); err != nil {
-		t.Fatal(err)
-	}
-	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
-		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker"})
-		m.update(map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child,
-			"content": []map[string]any{{"type": "text", "text": "Also check Windows"}}})
-		return map[string]any{"stopReason": "end_turn"}, nil
-	}
-	s, rec := startMock(t, m, Config{SessionID: root, LogPath: path})
-	rec.waitIdle(t)
-	if _, err := s.Prompt(context.Background(), textPrompt("again"), false, nil); err != nil {
-		t.Fatal(err)
-	}
-	rec.waitIdle(t)
-	if l := lastCalls(items(t, s))[launch]; l == nil || l.Status != "completed" || string(l.RawInput) != `{}` {
-		t.Fatalf("the restored launch call %+v, want completed with no prompt", l)
 	}
 }
 

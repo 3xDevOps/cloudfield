@@ -539,9 +539,8 @@ Standard session whose agent sets `IdleWake` in its capabilities
 (`internal/harness/capabilities.go`); the others skip it. A session must never
 need you while its subagent works. It should show `working`, or
 `waiting-agents` when Standard Claude Code ends the turn with the subagent
-still running in the background. A Codex subagent does not hold a session
-working (Standard Codex sends no signal for it, and Enhanced shows it in the
-timeline only), and Standard Claude Code's Stop hook can arrive
+still running in the background. Cloudfield gets no
+signal for a Codex subagent, and Standard Claude Code's Stop hook can arrive
 without the subagent among its background tasks, so those sessions can read as
 idle; the test logs their idle states as a known gap and fails any other.
 
@@ -594,14 +593,17 @@ moving to one.
 (`internal/server/realagents_codex_integration_test.go`) reads what the real
 Enhanced Codex adapter offers without a model: its sign-in methods must be
 `api-key` and `chat-gpt-device-code` (the session's keeper sets
-`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must list the models of the
-catalog Codex bundles, since the mock answers no `/models`. It then switches
-the session to the `read-only` mode, where the mock's `escalated` step asks
+`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must hold three
+exact ids of the catalog Codex bundles, since the mock answers no `/models`.
+It then switches the session to the `read-only` mode, after which the session
+must still hold the whole option list, and the mock's `escalated` step asks
 Codex to run a command outside its sandbox: the session must wait on an
-approval titled by the command, the run must need you, and allowing it once
+approval titled by the command while the run needs you, and allowing it once
 must run the command. In `TestIntegrationRealAgents` an Enhanced session's
-`subagent` turn must also leave the subagent's launch call holding the prompt
-that started it.
+`subagent` turn must also leave the newest snapshot of the call that launched
+the subagent holding the whole prompt: Claude Code's launch call, and Codex's
+`spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
+sessions.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message

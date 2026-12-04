@@ -53,17 +53,9 @@ type projector struct {
 	// does not log it again.
 	framed  bool
 	chunked map[string]string
-	// logged finds the newest record of a launch call in the item log.
-	logged func(launch string) (ToolCall, bool)
 }
 
-// subagentLabels are a child's labels. parent is the launch id of the
-// session that announced it; tasked closes its task attribution (see
-// subagentTask). stopped is set while its last turn ended cancelled.
-type subagentLabels struct {
-	title, description, prompt, status, parent string
-	tasked, stopped                            bool
-}
+type subagentLabels struct{ title, description, prompt, status string }
 
 type openText struct {
 	kind   Kind
@@ -231,56 +223,8 @@ func (p *projector) project(kind, parent string, raw json.RawMessage) bool {
 			return false
 		}
 		p.subagent(parent, c)
-	case "session_message":
-		return p.subagentTask(parent, raw)
 	default:
 		return false
-	}
-	return true
-}
-
-// subagentTask reads a message between agent sessions. A child's task
-// attribution is open from its announcement until the first message the
-// session that announced it sends it, or until the child ends a turn. That
-// message becomes the child's prompt when it went through a call the agent
-// does not show (a spawn or an activity): one through a shown call such as
-// sendInput is a follow-up, which that call already shows. Every other view
-// of a message adds no item. It reports false for a payload that does not
-// decode.
-func (p *projector) subagentTask(parent string, raw json.RawMessage) bool {
-	var u struct {
-		MessageID string `json:"messageId"`
-		Sender    string `json:"senderSessionId"`
-		Recipient string `json:"recipientSessionId"`
-		Content   []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if json.Unmarshal(raw, &u) != nil {
-		return false
-	}
-	launch := "subagent:" + u.Recipient
-	l, known := p.labels[launch]
-	// codex-acp names a sender's view <call id>:to:<recipient thread>.
-	call := strings.LastIndex(u.MessageID, ":to:")
-	if !known || l.tasked || l.prompt != "" || l.parent != parent || u.Sender == "" || call < 0 {
-		return true
-	}
-	l.tasked = true
-	p.labels[launch] = l
-	if _, shown := p.tools[u.MessageID[:call]]; shown {
-		return true
-	}
-	var text strings.Builder
-	for _, block := range u.Content {
-		if block.Type == "text" {
-			text.WriteString(block.Text)
-		}
-	}
-	if text.Len() > 0 {
-		prompt := text.String()
-		p.subagent(l.parent, subagentChild{Launch: launch, Prompt: &prompt})
 	}
 	return true
 }
@@ -296,14 +240,9 @@ func (p *projector) subagent(parent string, c subagentChild) {
 		}
 		return
 	}
-	_, known := p.labels[c.Launch]
 	l, ok := p.label(c)
 	if !ok {
 		return
-	}
-	if !known {
-		l.parent = parent
-		p.labels[c.Launch] = l
 	}
 	in := map[string]any{}
 	if l.description != "" {
@@ -314,26 +253,16 @@ func (p *projector) subagent(parent string, c subagentChild) {
 	}
 	label, _ := cutTail(l.title, maxLinkBytes)
 	kind := string(acp.ToolKindThink)
-	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label, Session: c.ID, Stopped: l.stopped}, publish: c.Prompt != nil})
+	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label}})
 }
 
 // label merges what an update says about a child with a launch id Aether
-// made up into the child's labels, starting from its launch call in the
-// item log when there is one. It reports false for the agent's own launch
-// call and for a child no announcement introduced.
+// made up into the child's labels. It reports false for the agent's own
+// launch call and for a child no announcement introduced.
 func (p *projector) label(c subagentChild) (subagentLabels, bool) {
 	l, known := p.labels[c.Launch]
 	if c.ToolCall || !known && !c.Announces {
 		return l, false
-	}
-	// A child a restart learns again is the one its logged launch call shows.
-	if !known && p.logged != nil {
-		if tc, ok := p.logged(c.Launch); ok {
-			var in struct{ Description, Prompt string }
-			_ = json.Unmarshal(tc.RawInput, &in)
-			l.title, l.description, l.prompt, l.status, l.tasked = tc.Title, in.Description, in.Prompt, tc.Status, true
-			l.stopped = tc.Subagent != nil && tc.Subagent.Stopped
-		}
 	}
 	if c.Title != nil {
 		l.title, _ = cutTail(*c.Title, maxShrunkString)
@@ -345,10 +274,6 @@ func (p *projector) label(c subagentChild) (subagentLabels, bool) {
 		l.prompt, _ = cutTail(*c.Prompt, maxRawBytes)
 	}
 	l.status = cmp.Or(c.Status, l.status)
-	if c.Status != "" || c.Ended {
-		l.stopped = c.Stopped
-	}
-	l.tasked = l.tasked || c.Ended
 	p.labels[c.Launch] = l
 	return l, true
 }
@@ -521,8 +446,6 @@ type toolPatch struct {
 	rawOutput any
 	meta      map[string]any
 	subagent  *Subagent
-	// publish writes the call at once, as for a status change.
-	publish bool
 }
 
 // tool merges an update into the tool call's state; absent fields keep
@@ -625,7 +548,7 @@ func (p *projector) tool(id string, patch toolPatch) {
 
 	final := c.Status == string(acp.ToolCallStatusCompleted) || c.Status == string(acp.ToolCallStatusFailed)
 	// No later endTurn writes what a call that outlived its turn holds back.
-	if !known || final || st.ended || relabelled || patch.publish || c.Status != st.emittedStatus || c.Title != st.emittedTitle ||
+	if !known || final || st.ended || relabelled || c.Status != st.emittedStatus || c.Title != st.emittedTitle ||
 		len(st.output) >= toolOutputGrowth || st.skipped+1 >= toolSkipLimit {
 		p.emitTool(st)
 		if !final {

@@ -6,7 +6,6 @@ import type { SessionHistory, SessionItem, WorkflowProgress } from '@/lib/sessio
 import { CenterView } from '@/components/shell/center-view'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
-import { summary } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
@@ -174,32 +173,6 @@ describe('subagents in the session view', () => {
     await userEvent.click(within(inspector).getByRole('button', { name: 'Close subagent' }))
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'session' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Subagent' })).toBeNull())
-  })
-
-  it('reads a subagent interrupted while its parent works as interrupted, one left open by its turn end as stopped then', async () => {
-    open()
-    acpSocket().open({}, [
-      item('turn_start', 1),
-      launch(1, 'a1', 'Find usages', 'in_progress'),
-      launch(1, 'a2', 'Check tests', 'in_progress', { subagent: { description: 'Check tests', type: 'Explore', stopped: true } }),
-    ])
-    const log = await screen.findByRole('log', { name: 'Chat' })
-    const interrupted = await within(log).findByRole('button', { name: 'Check tests, Explore, Interrupted' })
-    expect(within(interrupted).getByText('Interrupted')).toBeDefined()
-    expect(within(log).getByRole('button', { name: /^2 subagents · 1 running, 1 interrupted$/ })).toBeDefined()
-    await userEvent.click(interrupted)
-    const inspector = await screen.findByRole('dialog', { name: 'Subagent' })
-    expect(within(inspector).getAllByText('Interrupted').length).toBeGreaterThan(0)
-    expect(within(inspector).queryByText('Stopped', { exact: true })).toBeNull()
-    expect(within(log).getAllByText('Waiting on 1 subagent').length).toBeGreaterThan(0)
-
-    cleanup()
-    open()
-    acpSocket().open({}, transcript())
-    const endedLog = await screen.findByRole('log', { name: 'Chat' })
-    await openSteps(endedLog, /^Delegated 2 tasks/)
-    const ended = await within(endedLog).findByRole('button', { name: 'Check tests, Explore, Stopped' })
-    expect(within(ended).getByText('Stopped when its turn ended')).toBeDefined()
   })
 
   it('opens an agent from the address and walks up the breadcrumbs from a nested one', async () => {
@@ -680,11 +653,5 @@ describe('a workflow', () => {
     expect(inspector.getByRole('button', { name: 'Bisect login, Failed' })).toBeDefined()
     expect(inspector.getByText('await agent("x")')).toBeDefined()
     expect(inspector.queryByText('Loading the prompt…')).toBeNull()
-  })
-})
-
-describe('a subagents summary', () => {
-  it('counts stopped and interrupted subagents apart', () => {
-    expect(summary(['a:running:a1', 'a:stopped:a2', 'a:interrupted:a3', 'a:interrupted:a4'])).toBe('4 subagents · 1 running, 1 stopped, 2 interrupted')
   })
 })

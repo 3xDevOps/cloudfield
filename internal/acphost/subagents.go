@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"math"
 	"strings"
 )
 
@@ -23,9 +22,6 @@ type subagentChild struct {
 
 	Title, Type, Description, Prompt *string
 	Status                           string
-	// Ended is set for a state that ends the child's turn, Stopped for one
-	// that ends it cancelled.
-	Ended, Stopped bool
 }
 
 // parseSubagent reads a subagent update. It reports false for any other
@@ -69,8 +65,6 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 		var state string
 		if json.Unmarshal(u.State, &state) == nil {
 			c.Status = subagentStatus(state, "")
-			c.Ended = state == "completed" || state == "failed" || state == "cancelled"
-			c.Stopped = state == "cancelled"
 		}
 	case "subagent_update":
 		c.ID, c.Announces = u.SessionID, true
@@ -82,8 +76,6 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 		if json.Unmarshal(u.State, &state) == nil {
 			stop, _ := state.StopReason.(string)
 			c.Status = subagentStatus(state.State, stop)
-			c.Ended = state.State == "idle" || state.State == "completed" || state.State == "failed"
-			c.Stopped = state.State == "idle" && stop == "cancelled"
 		}
 	default:
 		return c, false
@@ -95,51 +87,13 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 	return c, c.ID != "" && len(c.Launch) <= maxLinkBytes
 }
 
-// restoredSubagent labels a child a restart finds announced: a subagent
-// update session/load replays, or one the keeper reported on adoption,
-// both from the session parent names. label takes a child the item log
-// holds from its launch call, attribution closed. A child the log does not
-// hold keeps attribution open on adoption, where the keeper still sends its
-// announcement and task, and closed on load, which replays every message
-// again.
-func (s *Session) restoredSubagent(parent string, c subagentChild, adopted bool) {
+// replayedSubagent restores the labels of a subagent update session/load
+// replays. The item log already holds its launch call; a later state change
+// writes the call again.
+func (s *Session) replayedSubagent(c subagentChild) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, known := s.proj.labels[c.Launch]
-	l, ok := s.proj.label(c)
-	if !ok || known {
-		return
-	}
-	l.parent = parent
-	l.tasked = l.tasked || !adopted
-	s.proj.labels[c.Launch] = l
-}
-
-// loggedLaunchLocked finds the newest record of a launch call in the item
-// log. The first call reads the log once, backwards, for every launch call;
-// a launch the session writes later is labelled already.
-func (s *Session) loggedLaunchLocked(launch string) (ToolCall, bool) {
-	if s.launches == nil {
-		s.launches = map[string]ToolCall{}
-		for before := int64(math.MaxInt64); ; {
-			items, err := s.log.ReadBefore(before, 512)
-			if err != nil || len(items) == 0 {
-				break
-			}
-			for i := len(items) - 1; i >= 0; i-- {
-				tc := items[i].ToolCall
-				if items[i].Kind != KindToolCall || tc == nil || tc.Subagent == nil {
-					continue
-				}
-				if _, seen := s.launches[tc.ID]; !seen {
-					s.launches[tc.ID] = *tc
-				}
-			}
-			before = items[0].Seq
-		}
-	}
-	tc, ok := s.launches[launch]
-	return tc, ok
+	s.proj.label(c)
 }
 
 // patchedString reads a draft patch field: nil when omitted, empty when
@@ -156,12 +110,11 @@ func patchedString(raw json.RawMessage) *string {
 }
 
 // subagentStatus maps a child's state to its launch call's status. A
-// cancelled child leaves it in progress, marked stopped: a later message can
-// wake the child. Unknown, which codex-acp sends when it loses sight of a
-// thread, is no evidence of work and changes nothing.
+// cancelled or disconnected child leaves it in progress: a call still open
+// when its turn ended reads as stopped.
 func subagentStatus(state, stop string) string {
 	switch state {
-	case "running", "requires_action":
+	case "running", "requires_action", "unknown":
 		return "in_progress"
 	case "completed":
 		return "completed"
