@@ -19,11 +19,12 @@ import (
 // container can hold; session containers, session VMs and data disks need
 // a machine (docs/testing.md, "The systemd harness").
 const (
-	systemdFromEnv     = "CLOUDFIELD_SYSTEMD_FROM"
-	systemdClientEnv   = "CLOUDFIELD_SYSTEMD_CLIENT"
-	systemdPreviousEnv = "CLOUDFIELD_SYSTEMD_PREVIOUS"
-	systemdVersionsEnv = "CLOUDFIELD_SYSTEMD_VERSIONS"
-	systemdUpdateToEnv = "CLOUDFIELD_SYSTEMD_UPDATE_TO"
+	systemdFromEnv       = "CLOUDFIELD_SYSTEMD_FROM"
+	systemdClientEnv     = "CLOUDFIELD_SYSTEMD_CLIENT"
+	systemdPreviousEnv   = "CLOUDFIELD_SYSTEMD_PREVIOUS"
+	systemdVersionsEnv   = "CLOUDFIELD_SYSTEMD_VERSIONS"
+	systemdUpdateFromEnv = "CLOUDFIELD_SYSTEMD_UPDATE_FROM"
+	systemdUpdateToEnv   = "CLOUDFIELD_SYSTEMD_UPDATE_TO"
 )
 
 type systemdRelease struct {

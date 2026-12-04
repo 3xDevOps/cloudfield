@@ -50,7 +50,7 @@ No case gave the answer that sends decision 2 to (c).
 | S1 | 249, 252 | Link to a live dir, mode 0755, dangling: `Failed at step STATE_DIRECTORY spawning /usr/local/bin/aether-server: Not a directory` (dangling: `No such file or directory`), `status=238/STATE_DIRECTORY`, restart loop. Link kept, nothing created, mode not changed. | differs | No replacement, no empty directory (not the (c) answer), but every old unit text (`StateDirectory=aether`) fails to start on a moved host: an old `install`, the by-hand block before PR 2's unit, a pre-R1 binary. PR 4 adds the error to the by-hand, restore and downgrade texts. |
 | S1 | 255 | Live and 0755: server starts through the link (target mode stays 755, not set to 700). Dangling: `Failed to set up special execution directory in /var/lib: No such file or directory`, 238; nothing created. | as designed (live); differs (mode) | None beyond 249's. |
 | S2 | 249, 252, 255 | On layout H: `Id=cloudfield-server.service`; `restart`, `show --property=...`, `cat` exit 0 by the old name; `enable aether-server`: `Refusing to operate on alias name or linked unit file: aether-server.service`, exit 1; exe `/usr/local/bin/cloudfield-server`. | as designed | Q2 closes. |
-| S3 | 249, 252, 255 | One drop-in under each name, both called `trial.conf`: only the real name's is loaded, in both layouts (`DropInPaths` lists only that one). Run later by PR 4's harness (case `layout-h/dropin-own-name`, 249, 252, 255, layout H): a drop-in under the alias's directory with a file name of its own is loaded, and so is one through a link at the old directory name. | as designed (a different file name is read); the same file name: the real name's wins | Step 3 need not move `aether-server.service.d/*`: those files keep applying under the alias unless `cloudfield-server.service.d/` holds a file of the same name, which hides the old one. |
+| S3 | 249, 252, 255 | One drop-in under each name, both called `trial.conf`: only the real name's is loaded, in both layouts (`DropInPaths` lists only that one). Run later by PR 4's harness (case `layout-h/dropin-own-name`, 249, 252, 255, layout H): a drop-in under the alias's directory with a file name of its own is loaded, and so is one through a link at the old directory name. | as designed (a different file name is read); the same file name: the real name's wins | Step 3 need not move `aether-server.service.d/*`: those files keep applying under the alias unless `cloudfield-server.service.d/` holds a file of the same name, which hides the old one; it refuses a file name both hold, naming both paths. |
 | S4 | 249, 252, 255 | `_COMM=cloudfield-serv`, `SYSLOG_IDENTIFIER=cloudfield-server` (not cut); through a link both are the link's name. `journalctl -u <alias>` prints `-- No entries --`; on H `-u aether-server` shows only lines from before the swap. `pgrep -x cloudfield-serv` matches. | as designed | Release note and decision 5 name these. |
 | S5 | 249, 252, 255 | `cloudfield.slice -> aether.slice` loads as its own slice ("Slice /cloudfield", `CPUWeight` not set); units land in `/cloudfield.slice/`. | as designed (second slice) | None. |
 | S6 | 249, 252, 255 | Weights 50/50/100/100. Both session slices busy: system .29-.31, user .35-.36, each session slice .17-.18. One: system .34-.37, user .42-.44, aether .21-.22. | as designed | Decision 4's numbers stand. |
@@ -394,9 +394,12 @@ safe is not yet shown.
    name's is loaded on every version; a file name the real name's directory
    lacks is loaded from the alias's directory, and so is a directory link
    at the old name (PR 4 harness, case `layout-h/dropin-own-name`, 249, 252,
-   255). An operator's `aether-server.service.d/*` keeps applying after the
-   exchange without a move, unless a file of the same name is written under
-   `cloudfield-server.service.d/`. An `Environment=` line from the
+   255, layout H). An operator's `aether-server.service.d/*` keeps applying
+   after the exchange without a move, unless a file of the same name is
+   under `cloudfield-server.service.d/`: the move refuses a file name both
+   directories hold before the exchange, naming both paths, since after it
+   the new directory's file would silently replace the old one. An
+   `Environment=` line from the
    alias's directory reaches the running server (case
    `layout-h/dropin-setting-takes-effect`); other settings: not tested.
 4. Unit exchange: `systemctl disable` of either name removes the other name's

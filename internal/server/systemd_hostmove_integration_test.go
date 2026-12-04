@@ -37,7 +37,7 @@ var systemdCases = []systemdCase{
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
 
 	{name: "update-through-alias-released", run: caseUpdateThroughAliasReleased, waits: "SH-1, as its first step, before it writes any product code: it needs no new code, but a running updater in the container that fetches v0.9.0 and v0.10.0 from the network and leaves real .prev binaries (trial U1)"},
-	{name: "close-by-hand-old-binary", run: caseCloseByHandOldBinary, waits: "SH-1: its updater's swap record naming the real cloudfield.db on a moved host; v0.10.0's names the aether.db link, so closeByHand replaces the link with the snapshot"},
+	{name: "close-by-hand-old-binary", run: caseCloseByHandOldBinary, waits: "SH-1: an aether-server whose updater's swap record names the real cloudfield.db on a moved host, as CLOUDFIELD_SYSTEMD_UPDATE_FROM; v0.10.0's names the aether.db link, so its closeByHand replaces the link with the snapshot"},
 	{name: "vm-guest-restored", waits: "a machine: session VMs need /dev/kvm and `aether-server vm install` (trial V1, V3 with the guest's boot id or uptime saved outside the guest before it sleeps)"},
 	{name: "sessions-through-link", waits: "a machine: session containers need the session image and Sysbox (trial D1)"},
 	{name: "umount-under-live-session", waits: "a machine: a data disk and live sessions (trial M1)"},
@@ -49,7 +49,8 @@ var systemdCases = []systemdCase{
 	{name: "umount-held-not-vm", waits: "SH-3: migrate-names' printed text naming the holder by fuser"},
 	{name: "omp-uid-pgrep", waits: "SH-3: migrate-names' rename of aether-omp"},
 	{name: "omp-killed-after-usermod", waits: "SH-3: migrate-names' rename of aether-omp, killed between usermod and groupmod"},
-	{name: "dropin-provenance", waits: "SH-3: migrate-names' drop-in move and --undo"},
+	{name: "dropin-provenance", waits: "SH-3: a.conf only under aether-server.service.d, b.conf only under cloudfield-server.service.d, migrate-names killed mid-move, then --undo: each file in its own directory"},
+	{name: "dropin-same-name-refused", waits: "SH-3: one file name under both aether-server.service.d and cloudfield-server.service.d; migrate-names refuses before the unit exchange and names both paths"},
 	{name: "rerun-no-database", waits: "SH-3 and SH-1: migrate-names rerun on the empty root-disk directory"},
 	{name: "restore-steps", waits: "SH-3 and SH-5: both restore blocks as the docs print them, run from a sudoer's non-root shell, through migrate-names, for pre- and post-move archives, whole and of only the documented list, on a plain directory and a mount point: the backup's database, same host key, edge enrolment and push key, stored paths under /var/lib/cloudfield"},
 	{name: "restore-steps-against-live-dir", waits: "SH-3 and SH-5: a server restored by the steps compared with one restored over the live directory on v0.10.0 (invites/, assistant/, evidence/, connector/)"},
@@ -66,7 +67,7 @@ var systemdCases = []systemdCase{
 	{name: "rows-both-prefixes", waits: "SH-3: stored rows naming /var/lib/aether and /var/lib/cloudfield, read after the move"},
 	{name: "old-install-after-move", waits: "SH-3: the release's aether-server install, scripts/install.sh --version and scripts/deploy-test.sh on a moved host"},
 	{name: "update-and-trial-rollback-after-move", waits: "SH-1 and a release the container can fetch: --version downgrade to an SH-1 release, a failing trial restoring cloudfield.db.pre-update"},
-	{name: "undo-fstab-each-line", waits: "a machine and SH-1: a data disk with an fstab line, umount while sessions hold files, the by-hand block stopped after each line, a start before the undo refused, then the undo block: the disk back at /var/lib/aether with the same key (trial M1, M2)"},
+	{name: "undo-fstab-each-line", waits: "a machine and SH-1: a data disk with an fstab line, umount while sessions hold files, the by-hand block stopped after each line; a start there serves the original disk and key (systemd mounts it again at /var/lib/aether, trial M2) or refuses, and never makes a new key; then the undo block: the disk back at /var/lib/aether with the same key, and the original pinned client reads its workspace (trial M1, M2)"},
 	{name: "restart-probes-across-move", waits: "SH-3 and a machine: the restart acceptance probes across update, migrate-names, wake of a pre-move session and SIGKILL"},
 	{name: "undo-after-reboot", waits: "a machine: a reboot at each by-hand line with the disk in fstab and without, then the undo (trial M5)"},
 	{name: "vm-saved-before-move", waits: "a machine and SH-3: a VM saved before the move and woken after it from its snapshot; BindPaths names no /var/lib/aether, the guest's processes and memory survive (trial V2)"},
@@ -199,7 +200,7 @@ func caseLayoutH(t *testing.T, h *systemdHost, bin systemdBinaries) {
 			t.Fatalf("Id by the old name = %q, want cloudfield-server.service", got)
 		}
 		for _, name := range []string{"aether-server", "cloudfield-server"} {
-			h.must("systemctl restart " + name)
+			h.must(restartAfterReset + name)
 			h.waitServing("cloudfield-server")
 		}
 		h.must("systemctl cat aether-server >/dev/null")
@@ -224,7 +225,7 @@ func caseLayoutH(t *testing.T, h *systemdHost, bin systemdBinaries) {
 			t.Fatalf("ps -o args= shows %q, want /usr/local/bin/cloudfield-server serve ...", got)
 		}
 		cursor := h.must("journalctl -n 1 --show-cursor -o cat | sed -n 's/^-- cursor: //p'")
-		h.must("systemctl restart aether-server")
+		h.must(restartAfterReset + "aether-server")
 		h.waitServing("cloudfield-server")
 		after := "journalctl --after-cursor='" + cursor + "' -o cat "
 		h.waitShell(time.Minute, "the startup in the journal under the real name", after+"-u cloudfield-server | grep -F 'serving SSH on :2222'")
@@ -256,7 +257,7 @@ systemctl daemon-reload`)
 mkdir /etc/systemd/system/aether-server.service.d
 printf '%s\n' '[Service]' 'Environment=TRIAL_SETTING=from-alias-dir' > /etc/systemd/system/aether-server.service.d/operator.conf
 systemctl daemon-reload
-systemctl restart aether-server`)
+` + restartAfterReset + "aether-server")
 		h.waitServing("cloudfield-server")
 		h.must("tr '\\0' '\\n' </proc/$(systemctl show -p MainPID --value cloudfield-server)/environ | grep -x TRIAL_SETTING=from-alias-dir")
 	})
@@ -281,7 +282,7 @@ systemctl stop aether-server`)
 mv /usr/local/bin/cloudfield.prev /usr/local/bin/aether.prev
 mv /usr/local/bin/aether-server.prev /usr/local/bin/aether-server
 mv /usr/local/bin/aether.prev /usr/local/bin/aether
-systemctl start aether-server`)
+` + startAfterReset)
 		h.waitServing("cloudfield-server")
 		h.must("test ! -L /usr/local/bin/aether-server")
 		if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
@@ -339,8 +340,9 @@ systemctl enable --now aether-server`)
 	h.must("cmp /usr/local/bin/aether-server /root/aether-server.previous")
 	h.linkClient()
 	key := h.hostKey("/var/lib/aether")
-	h.must(layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\nsystemctl start aether-server")
+	h.must(layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\ncp /usr/local/bin/cloudfield /root/aether.previous\nsystemctl start aether-server")
 	h.waitServing("cloudfield-server")
+	h.copyIn(bin.client, "/root/aether.release")
 
 	h.must("cloudfield-server update --version v0.10.0")
 	h.waitServing("cloudfield-server")
@@ -349,8 +351,12 @@ systemctl enable --now aether-server`)
 	h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
 	h.must(`cmp /usr/local/bin/cloudfield-server /root/aether-server.release
 cmp /usr/local/bin/cloudfield-server.prev /root/aether-server.previous
-test -f /usr/local/bin/cloudfield.prev && test ! -L /usr/local/bin/cloudfield.prev
-test ! -e /usr/local/bin/aether-server.prev && test ! -e /usr/local/bin/aether.prev`)
+cmp /usr/local/bin/cloudfield /root/aether.release
+cmp /usr/local/bin/cloudfield.prev /root/aether.previous
+test ! -L /usr/local/bin/cloudfield-server.prev
+test ! -L /usr/local/bin/cloudfield.prev
+test ! -e /usr/local/bin/aether-server.prev
+test ! -e /usr/local/bin/aether.prev`)
 	if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
 		t.Fatalf("after the update the unit runs %q, want /usr/local/bin/cloudfield-server", got)
 	}
@@ -366,22 +372,27 @@ test ! -e /usr/local/bin/aether-server.prev && test ! -e /usr/local/bin/aether.p
 	}
 }
 
-// caseCloseByHandOldBinary: on layout H, the release's own updater updates
-// to CLOUDFIELD_SYSTEMD_UPDATE_TO, a later release with a schema step, and
-// writes its swap record. The record is set back to verifying with a
-// snapshot taken before the update, the state of a trial the new binary has
-// not committed, and the release is put back by hand by the new manual
-// rollback line. Its closeByHand must restore the snapshot onto the real
-// cloudfield.db and leave aether.db a link (plan, aether.db: Tests).
-func caseCloseByHandOldBinary(t *testing.T, h *systemdHost, bin systemdBinaries) {
-	to := os.Getenv(systemdUpdateToEnv)
-	if to == "" {
-		t.Skipf("set %s to a release after %s's with a schema step", systemdUpdateToEnv, systemdFromEnv)
+// caseCloseByHandOldBinary: CLOUDFIELD_SYSTEMD_UPDATE_FROM, an
+// aether-server with SH-1's swap record, replaces the installed release; on
+// layout H its own updater updates to CLOUDFIELD_SYSTEMD_UPDATE_TO, a later
+// release with a schema step, and writes the record. The record is set back
+// to verifying with a snapshot taken before the update, the state of a trial
+// the new binary has not committed, and UPDATE_FROM is put back by hand by
+// the new manual rollback line. Its closeByHand must restore the snapshot
+// onto the real cloudfield.db and leave aether.db a link (plan, aether.db:
+// Tests). With v0.10.0 as UPDATE_FROM the record names the aether.db link,
+// which closeByHand replaces, and the case fails.
+func caseCloseByHandOldBinary(t *testing.T, h *systemdHost, _ systemdBinaries) {
+	from, to := os.Getenv(systemdUpdateFromEnv), os.Getenv(systemdUpdateToEnv)
+	if from == "" || to == "" {
+		t.Skipf("set %s to an aether-server with SH-1's swap record and %s to a later release with a schema step", systemdUpdateFromEnv, systemdUpdateToEnv)
 	}
-	h.copyIn(bin.server, "/root/aether-server.release")
+	h.copyIn(from, "/root/aether-server.release")
 	h.linkClient()
 	key := h.hostKey("/var/lib/aether")
-	h.must(layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\nsystemctl start aether-server")
+	h.must(`systemctl stop aether-server
+cp /root/aether-server.release /usr/local/bin/aether-server
+` + layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\nsystemctl start aether-server")
 	h.waitServing("cloudfield-server")
 	h.must(`systemctl stop aether-server
 sqlite3 /var/lib/cloudfield/cloudfield.db '.backup /root/before-update.db'
@@ -653,6 +664,9 @@ const documentedBackupList = "aether.db repos transcripts homes logins signing-k
 // startAfterReset clears systemd's start rate limit, five starts in ten
 // seconds, which cases that start the server again and again would hit.
 const startAfterReset = "systemctl reset-failed aether-server\nsystemctl start aether-server"
+
+// restartAfterReset, followed by a unit name, restarts it the same way.
+const restartAfterReset = "systemctl reset-failed aether-server\nsystemctl restart "
 
 // caseUndoOriginalClient: the by-hand block for a data disk mounted at
 // /var/lib/aether with no fstab line, stopped after each line k, then a

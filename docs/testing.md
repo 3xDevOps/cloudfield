@@ -478,8 +478,11 @@ failing first; the cases that need session containers, session VMs
 trial had. `update-through-alias-released`, `v0.9.0`'s own updater to
 `v0.10.0` on the swapped names, needs no new code but fetches both
 releases from the network; SH-1 turns it on first.
-`close-by-hand-old-binary` updates to `CLOUDFIELD_SYSTEMD_UPDATE_TO`, a
-later release with a schema step, and skips without it. `go test -v` lists each with what it waits for. It needs Docker that can run privileged
+`close-by-hand-old-binary` installs `CLOUDFIELD_SYSTEMD_UPDATE_FROM`, an
+`aether-server` with SH-1's swap record, updates it to
+`CLOUDFIELD_SYSTEMD_UPDATE_TO`, a later release with a schema step, and
+skips without both; with `v0.10.0` as `CLOUDFIELD_SYSTEMD_UPDATE_FROM` it
+fails. `go test -v` lists each with what it waits for. It needs Docker that can run privileged
 containers with a private cgroup namespace, on cgroup v2, and network
 access for the image builds. Download the release, its client and the
 release before, check them, and run it:

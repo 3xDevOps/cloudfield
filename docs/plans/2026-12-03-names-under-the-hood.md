@@ -872,8 +872,8 @@ Each could change a decision above; each says how it is found out.
   `journalctl -u` under an alias, the slice link, `usermod -l` and
   `groupmod -n` on a busy user, a VM saved before the move and woken after
   PR 3's rewrite (255 only), and `systemctl --user enable` of a unit whose
-  `Alias=` names an existing file. Since run by PR 4's harness on all three:
-  a drop-in under the alias's directory with a file name of its own, and
+  `Alias=` names an existing file. Since run by PR 4's harness on all three,
+  on layout H: a drop-in under the alias's directory with a file name of its own, and
   one through a link at the old directory name, are both read (case
   `layout-h/dropin-own-name`). Still not run: `journalctl --user -u`
   through a user unit's alias, the VM cases on 249 and 252, and whether the
@@ -1040,6 +1040,10 @@ PR 3, on PR 4's harness (with PR 1's guards):
 - `dropin-provenance`: `a.conf` only under the old directory and `b.conf`
   only under the new; a kill mid-move, then `--undo`: each file back in its
   own directory (round 2, omp 5).
+- `dropin-same-name-refused`: one file name under both
+  `aether-server.service.d/` and `cloudfield-server.service.d/`:
+  `migrate-names` refuses before the unit exchange and names both paths
+  (PR 4 review round 3, omp 1).
 - `rerun-no-database`: `migrate-names` rerun after the by-hand block's
   `umount`, on the empty root-disk directory: refuses, creates no database
   (round 2, Opus, noted outside that round's findings).
@@ -1550,12 +1554,16 @@ aether-server` is refused as an alias, loudly. Unit monitors see the old unit
 gone. Drop-ins under the alias: systemd 249, 252 and 255 read a drop-in
 left in `aether-server.service.d/` after the exchange when its file name
 differs from every file in `cloudfield-server.service.d/`, and read one
-through a link at the old directory name; a file of the same name in both
-directories is read only from the real name's (PR 4 cases
-`layout-h/dropin-own-name`, `dropin-under-alias`). So the command need not
-move `aether-server.service.d/`; a file it or the operator writes into
-`cloudfield-server.service.d/` under a name the old directory also holds
-hides the old one. That an operator's drop-ins under the old name keep
+through a link at the old directory name (PR 4 case
+`layout-h/dropin-own-name`, layout H); a file of the same name in both
+directories is read only from the real name's (trial S3, both layouts; PR 4
+case `dropin-under-alias`, the installed layout). So the command need not
+move `aether-server.service.d/`, but before the exchange it refuses a file
+name both directories hold and names both paths: until the exchange the
+old directory's file is the one read, after it the new one's would be,
+silently (named case `dropin-same-name-refused`). A file the operator
+writes into `cloudfield-server.service.d/` after the move under a name the
+old directory also holds hides the old one. That an operator's drop-ins under the old name keep
 applying rests on systemd listing their paths (`DropInPaths`), and, for an
 `Environment=` line in a file of its own name, on the running server
 getting it (PR 4 case `layout-h/dropin-setting-takes-effect`, 249, 252,
@@ -1802,8 +1810,9 @@ SSH banner and subsystems (edge); `aether.mirror.*`, `refs/aether/*` (git);
 - systemd 249, 252, 255 with `StateDirectory=aether` when `/var/lib/aether` is a
   link; drop-ins under an alias; `journalctl -u` through an alias: answered
   by trial 01 and PR 4's harness on Ubuntu 22.04, Debian 12, Ubuntu 24.04
-  (drop-ins under the alias's directory are read unless the real name's
-  directory holds a file of the same name).
+  (on layout H, drop-ins under the alias's directory are read unless the
+  real name's directory holds a file of the same name; in the installed
+  layout only the same-name case ran).
 - Whether a VM saved before the move resumes after it. The move rewrites
   `vm.json` and `launch.json`, so no unit binds a path named through the
   link and systemd's ordering of such binds is not relied on; Cloud
