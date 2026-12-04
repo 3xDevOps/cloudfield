@@ -1,10 +1,13 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // At the live session limit a launch is refused, and so is the relaunch of
@@ -46,4 +49,36 @@ func TestLiveSessionLimitRefusesLaunchAndRelaunch(t *testing.T) {
 	if r, err := e.sched.Relaunch(ctx, closed.ID, e.member.ID); err != nil || r.Status != domain.RunRunning {
 		t.Fatalf("Relaunch under the limit = %+v, %v; want it running", r, err)
 	}
+}
+
+// limitRaceStore lets every check before the row's own pass, as when an
+// admin lowers the limit just after them, and has launches waiting.
+type limitRaceStore struct {
+	store.Store
+}
+
+func (limitRaceStore) CheckLiveSessionLimit(context.Context, domain.MemberID) error { return nil }
+
+func (limitRaceStore) OpenLaunchIntents(context.Context) (int, error) { return 1, nil }
+
+// A claim of the spare that the limit refuses ends the launch with the
+// limit, and never sends it to wait behind other launches.
+func TestTheLimitRefusingASpareClaimRefusesTheLaunch(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	if err := e.db.SetMaxLiveSessionsPerMember(t.Context(), "", 1); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.cfg.Store = limitRaceStore{Store: e.sched.cfg.Store}
+	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{Queue: true})
+	var limit *store.LiveSessionLimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("launch whose spare claim the limit refused = %v; want the limit", err)
+	}
+	waitFor(t, "the refused spare to go", func() bool {
+		_, err := e.db.WithSpares().GetRun(t.Context(), spare)
+		return errors.Is(err, store.ErrNotFound)
+	})
 }

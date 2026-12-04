@@ -134,6 +134,11 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	}
 	if err = s.cfg.Store.ClaimSpareRun(ctx, run); err != nil {
 		miss("claim its session: " + err.Error())
+		// The limit refuses a cold launch too: the launch ends here, and
+		// never waits behind others as one refused for room would.
+		if limit := (*store.LiveSessionLimitError)(nil); errors.As(err, &limit) {
+			return nil, err
+		}
 		return nil, nil
 	}
 	s.cfg.Bus.(runHider).Show(run.ID)
