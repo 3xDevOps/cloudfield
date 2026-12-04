@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync/atomic"
 
@@ -65,7 +66,13 @@ func describeBound(n int64) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
+// raiseBoundCommand is the command that raises repo's bound, naming the
+// repository absolutely, as a server started with a relative data directory
+// keeps it relative.
 func raiseBoundCommand(repo string) string {
+	if abs, err := filepath.Abs(repo); err == nil {
+		repo = abs
+	}
 	return "sudo git -C " + shellquote.Quote(repo) + " config " + boundKey + " <bytes>"
 }
 

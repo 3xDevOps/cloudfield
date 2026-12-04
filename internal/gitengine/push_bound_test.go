@@ -176,3 +176,14 @@ func TestTheBoundAnIncludedConfigSetsCounts(t *testing.T) {
 		t.Fatalf("bound = %d, %v; want the included 100m", got, err)
 	}
 }
+
+// A server started with a relative data directory prints the command with
+// the repository's absolute path, which runs from any directory.
+func TestThePushRefusalsCommandNamesTheRepositoryAbsolutely(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	got := pushRefusal(filepath.Join("data", "repos", "ws1.git"), 20000, 100000, true)
+	if want := "sudo git -C " + filepath.Join(dir, "data", "repos", "ws1.git") + " config "; !strings.Contains(got, want) {
+		t.Fatalf("the pusher reads\n%s\nwant the command to start %q", got, want)
+	}
+}
