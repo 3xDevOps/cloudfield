@@ -1502,7 +1502,7 @@ Named wherever it is applied. Whenever a preference or a standing decision is ap
 **Stop applying this** calls `knowledge.stop(id)`:
 
 - On a preference, standing or said in one session, it turns off the row's existing `enabled` flag. Every reader checks that flag: the resolver for standing and run-scoped rows alike, the Assistant's reads (which already skip a disabled row, `internal/preference/preference.go:157-162`) and export. It is separate from **Use in my sessions**, which only decides whether a standing preference may reach sessions at all. The preference's member stops a standing preference; a run-scoped one may be stopped by the session's owner or by its speaker. The member turns it back on in the Preferences tab.
-- On a standing decision, the decider, an admin of its scope, or a delegate under a grant within that role (as for **Withdraw**, section 13) withdraws it for everyone. Anyone else in whose own sessions it applies stops it for their own sessions only: it leaves the packs of the sessions that member owns and, from T8, answers none of their asks, and the decision's row shows the decider "stopped in their own sessions by <member>". The member undoes it on the Decisions tab. On a session the person does not own, the decision is named with who can withdraw it, and no **Stop applying this** is shown.
+- On a standing decision, the decider, an admin of its scope, or a delegate under a grant within that role (as for **Withdraw**, section 13) withdraws it for everyone. Anyone else in whose own sessions it applies stops it for their own sessions only: it leaves the packs of the sessions that member owns and, from T8, answers none of their asks, and the decision's row shows the decider "stopped in their own sessions by <member>". The member undoes it on the Decisions tab. On any session, including one they do not own, the decider and admins of its scope see **Stop applying this**, labelled "withdraws it for everyone". On a session they do not own, anyone else sees the decision named with who can withdraw it and no button, since stopping it there would not change that session.
 - On a rule it is refused, since rules are not personal.
 
 Running sessions are re-resolved (section 7.3.2).
@@ -1599,7 +1599,7 @@ Residual risks:
 The mocks below are dark-mode screenshots at desktop (1440×900) and phone
 (390×844) width. They are built from the dashboard's own components with
 test data. They are pictures, not product code. They live on the branch
-`assets/knowledge-layer-mocks` at commit 8f604cd, with the throwaway page and the script that rendered them.
+`assets/knowledge-layer-mocks` at commit 07e4c0c, with the throwaway page and the script that rendered them.
 
 ### The Knowledge page
 
@@ -1654,27 +1654,22 @@ On a phone, the same section sits in the Details bottom sheet.
 
 ### Mocks
 
-The Overview, Preferences and Session Context mocks predate the Keep or
-Remove list (section 8.3). Where they show **Pause**, **Resume**, "may be
-outdated" or "overridden 2 of the last 5", the design now has **Stop
-applying this**, the Keep or Remove list and an overrule count. They also
-predate the speaker on each preference line, the per-person stop on
-decisions, and "changed since this was applied" on applied refs.
-
 | Screen | Desktop | Phone |
 | --- | --- | --- |
-| Overview | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/01-overview-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/01-overview-phone.png) |
-| Rules, with a hold and a proposal | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/02-rules-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/02-rules-phone.png) |
-| Rule detail and outdated sessions | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/03-rule-detail-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/03-rule-detail-phone.png) |
-| Preferences (yours) | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/04-preferences-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/04-preferences-phone.png) |
-| Knowledge | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/05-knowledge-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/05-knowledge-phone.png) |
-| Lessons | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/06-lessons-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/06-lessons-phone.png) |
-| Decisions | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/07-decisions-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/07-decisions-phone.png) |
-| Review | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/08-review-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/08-review-phone.png) |
-| Session Context | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09-run-context-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09-run-context-phone.png) |
-| Session Context, outdated session | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09b-run-context-outdated-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09b-run-context-outdated-phone.png) |
-| Session Context, held back items | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09c-run-context-bottom-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/09c-run-context-bottom-phone.png) |
-| Sessions (fleet view) | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/10-fleet-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/8f604cd459a168a72a0676322a0124e96aac9c50/shots/10-fleet-phone.png) |
+| Overview | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/01-overview-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/01-overview-phone.png) |
+| Rules, with a hold and a proposal | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/02-rules-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/02-rules-phone.png) |
+| Rule detail and outdated sessions | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/03-rule-detail-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/03-rule-detail-phone.png) |
+| Preferences (yours) | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/04-preferences-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/04-preferences-phone.png) |
+| Knowledge | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/05-knowledge-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/05-knowledge-phone.png) |
+| Lessons | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/06-lessons-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/06-lessons-phone.png) |
+| Decisions | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/07-decisions-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/07-decisions-phone.png) |
+| Review | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/08-review-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/08-review-phone.png) |
+| Review, seen by that collaborator | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/08b-review-other-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/08b-review-other-phone.png) |
+| Session Context | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09-run-context-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09-run-context-phone.png) |
+| Session Context, outdated session | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09b-run-context-outdated-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09b-run-context-outdated-phone.png) |
+| Session Context, held back items | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09c-run-context-bottom-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09c-run-context-bottom-phone.png) |
+| Session Context, seen by that collaborator | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09d-run-context-other-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/09d-run-context-other-phone.png) |
+| Sessions (fleet view) | [desktop](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/10-fleet-desktop.png) | [phone](https://raw.githubusercontent.com/3xDevOps/cloudfield/07e4c0cab50993b96eae60da95a6fce074a06d9c/shots/10-fleet-phone.png) |
 
 ### From the person's side
 
