@@ -64,14 +64,14 @@ func (r *codexSaveRuntime) Restore(ctx context.Context, id runtime.ID) error {
 
 // asleepCodexVM launches a Standard Codex session in a VM, lets it go idle
 // and puts it to sleep, its VM saved.
-func asleepCodexVM(t *testing.T) (*testEnv, domain.RunID, *codexmock.Server) {
+func asleepCodexVM(t *testing.T, opts ...func(*Config)) (*testEnv, domain.RunID, *codexmock.Server) {
 	t.Helper()
 	var sr *codexSaveRuntime
-	e, rt, _ := newCodexEnv(t, func(cfg *Config) {
+	e, rt, _ := newCodexEnv(t, append(opts, func(cfg *Config) {
 		cfg.VMSleepAfter = time.Nanosecond
 		sr = &codexSaveRuntime{codexRuntime: cfg.Runtime.(*codexRuntime), saved: map[runtime.ID]string{}}
 		cfg.Runtime = sr
-	})
+	})...)
 	e.idleGuestCPU()
 	run, _ := e.launchOn(t, "codex")
 	srv, _ := rt.bridge(t, 1)
@@ -213,8 +213,8 @@ func TestMailToAStandardCodexSessionPausedAsItWokeStaysOwed(t *testing.T) {
 		t.Fatalf("the pause during the wake's notice returned %v, want once nil", paused)
 	}
 	err := <-mail
-	if err == nil || errors.Is(err, domain.ErrPromptRefused) {
-		t.Fatalf("the mail to the paused session returned %v, which marks its batch woken", err)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("the mail to the paused session returned %v, want ErrInvalidTransition, which leaves its batch owed", err)
 	}
 	if got := codexPrompts(srv); got != before {
 		t.Fatalf("the paused session's app-server took %d prompts", got-before)
@@ -229,6 +229,52 @@ func TestMailToAStandardCodexSessionPausedAsItWokeStaysOwed(t *testing.T) {
 	}
 	if got := codexPrompts(srv); got != before+1 {
 		t.Fatalf("the Codex app-server took %d prompts for the batch, want one", got-before)
+	}
+}
+
+// A member can resume the session paused during the wake's notice between
+// the end of the mail's wait and Wake's choice of where the mail goes. Read
+// apart, the pause and the app-server could make Wake take the session for
+// one whose hook takes its mail, and return nil with nothing sent.
+func TestMailToAStandardCodexSessionResumedAsItsWakeEndsIsPrompted(t *testing.T) {
+	t.Parallel()
+	var waited func(domain.RunID)
+	e, run, srv := asleepCodexVM(t, func(cfg *Config) {
+		cfg.wakeWaited = func(r domain.RunID) { waited(r) }
+	})
+	resumed := make(chan error, 1)
+	waited = func(r domain.RunID) { resumed <- e.sched.Resume(context.Background(), r, e.member.ID) }
+
+	var paused []error
+	before := -1
+	mail := make(chan error, 1)
+	onWakeNotice(t, e, run, func(bool) {
+		before = codexPrompts(srv)
+		ctx := &wakeEntered{Context: context.Background(), entered: make(chan struct{})}
+		go func() { mail <- e.sched.Wake(ctx, run, "Cloudfield has 1 unacknowledged inbox item(s).") }()
+		select {
+		case <-ctx.entered:
+		case <-time.After(30 * time.Second):
+			t.Error("the mail did not wait on the wake")
+			return
+		}
+		paused = append(paused, e.sched.Pause(context.Background(), run, e.member.ID))
+	})
+
+	if err := e.sched.WakeRun(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("the wake: %v", err)
+	}
+	if len(paused) != 1 || paused[0] != nil {
+		t.Fatalf("the pause during the wake's notice returned %v, want once nil", paused)
+	}
+	if err := <-mail; err != nil {
+		t.Fatalf("the mail to the session resumed as its wake ended: %v", err)
+	}
+	if err := <-resumed; err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if got := codexPrompts(srv); got != before+1 {
+		t.Fatalf("the Codex app-server took %d prompts for the mail, want one", got-before)
 	}
 }
 

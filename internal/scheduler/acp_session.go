@@ -446,22 +446,30 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	}
 	if s.asleepStandardVM(run) {
 		// The save cut the agent's mail hook and app-server bridge; both
-		// connect again once the VM runs. The hook then takes the mail. A
-		// typed wake has no hook: its line waits for the woken terminal.
+		// connect again once the VM runs. A session with a hook takes the
+		// mail there. A typed wake has no hook: its line waits for the woken
+		// terminal.
 		if err := s.WakeRun(ctx, run, ""); err != nil {
 			return err
 		}
-		if !typed && !s.attachedAppServer(run) {
-			// A member can pause a Codex session once its wake has let go of
-			// the lifecycle lock. Its mail is not delivered and stays owed.
+		if s.cfg.wakeWaited != nil {
+			s.cfg.wakeWaited(run)
+		}
+		if !typed {
+			// A member can pause or resume the session once its wake has let
+			// go of the lifecycle lock, so one read decides.
 			s.mu.Lock()
 			entry := s.runs[run]
-			paused := entry != nil && entry.appServer && entry.paused
+			appServer := entry != nil && entry.appServer
+			paused := appServer && entry.paused
 			s.mu.Unlock()
-			if paused {
+			switch {
+			case !appServer:
+				return nil
+			case paused:
 				return fmt.Errorf("%w: the session was paused as it woke", ErrInvalidTransition)
 			}
-			return nil
+			return s.appServer.wake(ctx, run, prompt, reminder)
 		}
 	}
 	if typed {
