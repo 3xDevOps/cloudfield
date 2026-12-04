@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -72,6 +75,11 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		if limit < bound && errors.Is(err, errPackTooLarge) {
 			return "", fmt.Errorf("gitengine: session %s: %w: its changes are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, limit, err)
 		}
+		if errors.Is(err, errPackTooLarge) {
+			if markErr := os.WriteFile(filepath.Join(store, vmCommitRefusedFile), nil, 0o600); markErr != nil {
+				return "", fmt.Errorf("gitengine: record the refused commit of session %s: %w", run, markErr)
+			}
+		}
 		return "", e.refuseCommit(ctx, run, meta, repo, head, bound, err)
 	}
 	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
@@ -82,7 +90,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 		return "", err
 	}
 	if strings.TrimSpace(headTree) == tree {
-		return "", e.recordFinalTree(run, tree)
+		return "", errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
 	if err != nil {
@@ -97,7 +105,19 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return commit, e.recordFinalTree(run, tree)
+	return commit, errors.Join(e.forgetRefusedCommit(store), e.recordFinalTree(run, tree))
+}
+
+// vmCommitRefusedFile, in a VM session's store, marks a commit of the
+// session's changes refused at the workspace's bound: the changes are on
+// the VM's disk alone, which cleanup keeps until a commit of them succeeds.
+const vmCommitRefusedFile = "commit-refused"
+
+func (e *Engine) forgetRefusedCommit(store string) error {
+	if err := os.Remove(filepath.Join(store, vmCommitRefusedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitengine: forget a refused commit: %w", err)
+	}
+	return nil
 }
 
 // recordFinalTree records tree, committed into the checkout, as what a

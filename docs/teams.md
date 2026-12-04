@@ -462,7 +462,10 @@ are kept by copying them into the server's store for that session, which
 works while the VM is stopped; for cleanup, a VM session's HEAD is the
 last one copied there, and a VM that copied none goes. Cleanup also keeps
 the VM's disk while the HEAD the VM last reported never reached that
-store, unless that HEAD is over what one copy may bring. The server's final commit of a VM's changes is charged for every
+store, unless that HEAD is over what one copy may bring, and while the
+server's commit of the VM's changes was refused at the bound: those
+changes are on the VM's disk alone until a commit of them succeeds, as
+when the session is relaunched after the bound is raised. The server's final commit of a VM's changes is charged for every
 object its staged files add to the VM's HEAD, its last snapshot and the
 fork point, even one another branch of the workspace holds, such as a
 file the session restored from that branch. A VM's git service
