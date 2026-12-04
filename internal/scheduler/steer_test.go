@@ -1051,14 +1051,15 @@ func TestMemberDismissalOpensAnAlreadyFinishedRun(t *testing.T) {
 
 func TestCloseRunRelabelsWhileExitCleanupFinalizes(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
 	barrier := &destroyBarrierRuntime{
-		Runtime: e.rt,
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
+	e := newTestEnv(t, func(cfg *Config) {
+		barrier.Runtime = cfg.Runtime
+		cfg.Runtime = barrier
+	})
 	t.Cleanup(barrier.releaseNow)
-	e.sched.cfg.Runtime = barrier
 
 	run, c := e.launchFake(t, "close during exit cleanup")
 	c.exitNow(0)
