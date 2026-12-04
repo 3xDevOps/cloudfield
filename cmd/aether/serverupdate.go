@@ -52,9 +52,9 @@ type serverUpdateOptions struct {
 const serverUpdateUsage = "usage: cloudfield server update [--status] [--version <tag>] [--when now|idle] [--allow-downgrade] [--cancel] [--yes] [--auto off|idle|available]"
 
 // autoUpdateMeaning says what each automatic-updates setting does, in the
-// words the dashboard's Settings uses. Nightly cuts a release at most every
-// 4 hours (scripts/nightly-plan.sh), so "available" can restart a nightly
-// server 6 times a day.
+// words the dashboard's Settings uses. Nightly publishes about every hour
+// (scripts/nightly-plan.sh), but the server looks only every 6 hours
+// (internal/serverupdate/check.go) or when someone checks by hand.
 var autoUpdateMeaning = map[string]string{
 	protocol.AutoUpdateOff:  "off: the server never updates itself; it tells its super admins when a release is out",
 	protocol.AutoUpdateIdle: "when idle: the server applies a release once no session is working, no terminal is attached and no ssh connection into a session is open",
@@ -62,8 +62,8 @@ var autoUpdateMeaning = map[string]string{
 		"Agents keep working, except one the server cannot reattach to, such as one in a sandbox from before agent keepers: " +
 		"an Enhanced turn is interrupted and a Background task can be sent again to a new session; " +
 		"attached terminals and ssh connections into sessions are cut, a launch or wake that arrives while the server restarts is refused until it is back, " +
-		"and every older app and CLI must update before it connects again. A scheduled nightly is cut at most every 4 hours, " +
-		"so on nightly that is 6 times a day, more when an admin cuts builds by hand",
+		"and every older app and CLI must update before it connects again. Nightly publishes at most about once an hour and the server checks every 6 hours, " +
+		"so on nightly it installs up to about 4 a day on its own, more when someone checks for updates by hand or a release is rolled back",
 }
 
 // parseServerUpdate parses the flags of "aether server update". --status
@@ -297,32 +297,32 @@ func waitingLine(w *protocol.ServerUpdateWaiting, rule string) string {
 	if w == nil {
 		return "nothing is holding it back; it applies on the next poll"
 	}
-	if rule == protocol.AutoUpdateAvailable {
-		switch {
-		case w.Starting > 0:
-			return "waiting: " + plural(w.Starting, "session") + " still starting"
-		case w.RetryAt != "":
-			return "waiting: a session was starting when the release had downloaded; the next attempt is at " + shortTime(w.RetryAt)
-		}
-		return "waiting: the server could not tell whether a session is starting"
-	}
-	parts := make([]string, 0, 4)
+	available := rule == protocol.AutoUpdateAvailable
+	parts := make([]string, 0, 5)
 	if w.Starting > 0 {
 		parts = append(parts, plural(w.Starting, "session")+" still starting")
 	}
-	// A session that is starting is one of the runs too.
-	if working := w.Runs - w.Starting; working > 0 {
-		parts = append(parts, plural(working, "session")+" still working")
+	if !available {
+		// A session that is starting is one of the runs too.
+		if working := w.Runs - w.Starting; working > 0 {
+			parts = append(parts, plural(working, "session")+" still working")
+		}
+		if w.Shells > 0 {
+			parts = append(parts, plural(w.Shells, "attached terminal")+" open")
+		}
+		if w.Paused > 0 {
+			// Named because a paused run shows as running in `aether sessions`;
+			// leaving it out would make the count look wrong.
+			parts = append(parts, plural(w.Paused, "paused session")+" not holding it back")
+		}
 	}
-	if w.Shells > 0 {
-		parts = append(parts, plural(w.Shells, "attached terminal")+" open")
-	}
-	if w.Paused > 0 {
-		// Named because a paused run shows as running in `aether sessions`;
-		// leaving it out would make the count look wrong.
-		parts = append(parts, plural(w.Paused, "paused session")+" not holding it back")
+	if w.RetryAt != "" {
+		parts = append(parts, "the server took the last attempt back and tries again no earlier than "+shortTime(w.RetryAt))
 	}
 	if len(parts) == 0 {
+		if available {
+			return "waiting: the server could not tell whether a session is starting"
+		}
 		// The server reported busy without naming anything this client
 		// understands, which means it is running a newer protocol.
 		return "waiting: the server did not say what for"

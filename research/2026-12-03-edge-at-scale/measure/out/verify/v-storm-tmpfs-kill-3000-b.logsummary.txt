@@ -1,0 +1,43 @@
+log: v-storm-tmpfs-kill-3000-b.edge.log
+servers enrolled (lines): 4067
+enrollments refused (lines): 12776
+
+per minute: enrolled refused
+05:30 3000 0
+05:31 475 0
+05:32 403 2036
+05:33 69 6268
+05:34 120 4472
+
+refusal reasons (server ids and addresses removed):
+  12628 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+     81 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+     64 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+      3 "relay: send to server <id>: failed to write msg: use of closed network connection"
+
+goroutine dump: 4959 goroutines; frames by count:
+   3388 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+   3388 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+   3388 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+   2327 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+   2326 github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Enroll
+   2326 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).ServerConnected
+   2310 database/sql.(*DB).retry
+   2298 database/sql.withLock
+   2280 github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).EnrollServer
+   2280 database/sql.(*DB).execDC
+   2280 database/sql.(*DB).exec
+   2280 database/sql.(*DB).ExecContext.func1
+   2280 database/sql.(*DB).ExecContext
+   2266 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+   2266 modernc.org/sqlite/lib._btreeBeginTrans
+   2262 modernc.org/sqlite/lib._sqlite3VdbeExec
+   2262 modernc.org/sqlite/lib._sqlite3Step
+   2262 modernc.org/sqlite/lib.Xsqlite3_step
+   2255 database/sql.ctxDriverExec
+   2255 database/sql.(*DB).execDC.func2()
+   1786 modernc.org/sqlite/lib._pthreadMutexEnter
+   1786 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+   1062 github.com/3xDevOps/cloudfield/internal/edge/relay.readControl
+   1061 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration.gowrap3()
+   1061 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveRegistration

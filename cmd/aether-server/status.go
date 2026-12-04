@@ -31,7 +31,11 @@ func statusCmd(args []string) error {
 	// left out.
 	pid, _ := strconv.Atoi(unitPID())
 	now := time.Now()
-	machine := scheduler.MeasureMachine(pid, *o.dataDir, *o.minFreeDisk)
+	saveMemory, err := server.SaveMemory(*o.sessionRuntime)
+	if err != nil {
+		return err
+	}
+	machine := scheduler.MeasureMachine(pid, *o.dataDir, *o.minFreeDisk, saveMemory)
 	vms, counted, vmsErr, hours, countsErr := statusHistory(context.Background(), server.StorePath(*o.dataDir), now)
 	printStatus(os.Stdout, sshd.CapacityResult(machine, vms, hours, now), counted, now, vmsErr, countsErr)
 	_, _ = fmt.Fprintf(os.Stdout, "\nMeasured by this command with the options in %s: a server started before they changed still runs with its own.\n", configPath)
@@ -85,10 +89,14 @@ func printStatus(w io.Writer, r protocol.ServerCapacityResult, counted, now time
 		p("disk     not measured: %s", r.DiskError)
 	}
 	for _, d := range r.Disks {
-		p("disk     %s: %s free of %s; the server keeps %s, and a launch needs at least %s above that", d.Name, gib(d.FreeBytes), gib(d.TotalBytes), gib(d.ReserveBytes), gib(r.StartDiskBytes))
+		kept := gib(d.ReserveBytes)
+		if d.SaveBandBytes > 0 {
+			kept += ", " + gib(d.SaveBandBytes) + " of it for saving session VM memory"
+		}
+		p("disk     %s: %s free of %s; the server keeps %s, and a launch needs at least %s above that", d.Name, gib(d.FreeBytes), gib(d.TotalBytes), kept, gib(r.StartDiskBytes))
 	}
 	if !r.DiskUnchecked {
-		p("         (the running server also checks the filesystems of its container or VM runtime, which this command does not measure)")
+		p("         (more by what the running server's writes under way, such as a save of VM memory, have booked; this command sees neither that nor the filesystems of the server's container or VM runtime, which the server also checks)")
 	}
 	switch {
 	case vmsErr != nil:
