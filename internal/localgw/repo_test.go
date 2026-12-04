@@ -191,7 +191,7 @@ func TestLocalRepoPushNamesTheLinkThatAddsTheRemote(t *testing.T) {
 	for _, verb := range []string{"repo.push", "repo.fast-forward"} {
 		rec := do(g, http.MethodPost, "/local/v1/"+verb, `{}`, true)
 		perr := decodeError(t, rec.Body.Bytes())
-		if want := "`cloudfield link host:2222 --name prod --repo " + shellquote.Quote(local) + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
+		if want := "has no remote for this server; add one named aether with the Add remote button or `" + cli.SelfCommand() + " link host:2222 --name prod --repo " + shellquote.Quote(local) + " --workspace wsp_1`"; perr.Code != protocol.CodeInvalidState || !strings.HasSuffix(perr.Message, want) {
 			t.Errorf("%s: error = %+v, want it to end with %s", verb, perr, want)
 		}
 	}
@@ -695,7 +695,7 @@ func TestLocalRepoPushRefusesWhenTheOnlyCloudfieldRemoteIsElsewhere(t *testing.T
 	localGit(t, local, "remote", "set-url", "cloudfield", "ssh://git@elsewhere:22"+foreign)
 
 	rec := do(g, http.MethodPost, "/local/v1/repo.push", pushBody(t, wsID), true)
-	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), local+" has no aether remote yet") {
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), local+" has no remote for this server; add one named aether") {
 		t.Fatalf("repo.push = %d: %s; want the missing-remote refusal", rec.Code, rec.Body)
 	}
 	if refs := localGit(t, foreign, "for-each-ref"); refs != "" {

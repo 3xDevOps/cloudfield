@@ -571,19 +571,19 @@ func (g *Gateway) pickWorkspace(r *http.Request, wsID string) (protocol.Workspac
 	case 1:
 		return wl.Workspaces[0], nil
 	default:
-		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `" + cli.LinkCommand(g.local.snapshot()) + " --repo <path> --workspace <name-or-id>`"}
+		return protocol.Workspace{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: "multiple workspaces; link with `" + cli.LinkCommand("cloudfield", g.local.snapshot()) + " --repo <path> --workspace <name-or-id>`"}
 	}
 }
 
 func noLinkedRepo(cfg cli.Config) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `" + cli.LinkCommand(cfg) + " --repo <path> --workspace <name-or-id>`"}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: "no linked repo; re-run `" + cli.LinkCommand("cloudfield", cfg) + " --repo <path> --workspace <name-or-id>`"}
 }
 
 // noAetherRemote names the link command that adds the remote for ws to
 // cfg's repository.
 func noAetherRemote(cfg cli.Config, ws protocol.Workspace) *protocol.Error {
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no aether remote yet; add it first with the Add remote button or `" +
-		cli.LinkCommand(cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: cfg.Repo + " has no remote for this server; add one named aether with the Add remote button or `" +
+		cli.LinkCommand(cli.SelfCommand(), cfg) + " --repo " + shellquote.Quote(cfg.Repo) + " --workspace " + ws.ID + "`"}
 }
 
 // repoWorkspace resolves what every repo verb needs before it runs git:
