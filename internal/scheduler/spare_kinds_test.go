@@ -179,7 +179,7 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 		t.Fatalf("%s is %q in the spare, want 1", coordtransport.SubsessionEnv, vm.spec.Env[coordtransport.SubsessionEnv])
 	}
 	agent := e.agentOf(t, rt.all(), spare)
-	if opened := agent.count(acp.AgentMethodSessionNew); opened != 0 {
+	if opened := agent.conversations(); opened != 0 {
 		t.Fatalf("the waiting spare's agent was told of %d conversations, want none before a launch claims it", opened)
 	}
 	second, err := e.subsession(t, parent, "second", spare, movedBaseCommit)
@@ -194,7 +194,7 @@ func TestASubsessionClaimsTheSpareItWasReservedUnder(t *testing.T) {
 	// instructions name the lead.
 	instructions := e.sched.runInstructions(coordhooks.Guide{RunID: string(spare), Parent: string(parent.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI})
 	meta, _ := agent.sessionNew(t)
-	if system, _ := meta["systemPrompt"].(map[string]any); system["append"] != instructions || agent.count(acp.AgentMethodSessionNew) != 1 {
+	if system, _ := meta["systemPrompt"].(map[string]any); system["append"] != instructions || agent.conversations() != 1 {
 		t.Fatalf("the claimed spare's agent opened its conversation with %v, want once with instructions that name the lead %s", meta, parent.ID)
 	}
 	if prompts := agent.prompts(t); len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"review"}) {
@@ -215,11 +215,12 @@ func (e *testEnv) agentOf(t *testing.T, agents []*acpExec, run domain.RunID) *ac
 	return nil
 }
 
-// count returns how many requests of method the server wrote.
-func (w *acpWire) count(method string) int {
+// conversations returns how many conversations the server had the agent
+// open.
+func (w *acpWire) conversations() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return bytes.Count(w.data.Bytes(), []byte(`"method":"`+method+`"`))
+	return bytes.Count(w.data.Bytes(), []byte(`"method":"`+acp.AgentMethodSessionNew+`"`))
 }
 
 // A subsession whose spare differs by its launch is told so at once, while
