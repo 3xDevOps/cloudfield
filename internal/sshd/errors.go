@@ -85,7 +85,7 @@ func rpcError(err error) *protocol.Error {
 		case errors.Is(err, store.ErrNotFound):
 			code = protocol.CodeNotFound
 		case errors.Is(err, scheduler.ErrSignedOut), errors.Is(err, scheduler.ErrNoStartLogin), errors.Is(err, scheduler.ErrEnvironmentPays),
-			errors.Is(err, scheduler.ErrReplaceOnVMs):
+			errors.Is(err, scheduler.ErrNoAddedLogins), errors.Is(err, scheduler.ErrReplaceOnVMs):
 			code = protocol.CodeInvalidState
 		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrInUse),
 			errors.Is(err, scheduler.ErrRunShellTabLimit), errors.Is(err, scheduler.ErrAgentInstallRunning),

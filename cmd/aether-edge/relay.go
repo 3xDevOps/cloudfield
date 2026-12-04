@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/edwards25519"
 	"golang.org/x/crypto/acme"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -130,13 +129,7 @@ func parseRelayOptions(args []string, getenv func(string) string) (relayOptions,
 	}
 	for _, key := range listed {
 		raw, err := base64.StdEncoding.DecodeString(key)
-		var a *edwards25519.Point
-		if err == nil {
-			a, err = new(edwards25519.Point).SetBytes(raw)
-		}
-		// An edge's key is a multiple of the base point, never of small order;
-		// under a point of small order, passes forged without any key verify.
-		if err != nil || a.MultByCofactor(a).Equal(edwards25519.NewIdentityPoint()) == 1 {
+		if err != nil || !edgeproto.ValidEdgeKey(raw) {
 			return relayOptions{}, fmt.Errorf("--public-key %q is not an Ed25519 public key in base64; set it or AETHER_EDGE_PUBLIC_KEY "+
 				"to the key field that GET https://<edge relay host>/v1/edge answers", key)
 		}

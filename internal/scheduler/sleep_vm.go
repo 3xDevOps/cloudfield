@@ -303,6 +303,7 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	cid, workspace := entry.containerID, entry.workspaceID
 	s.mu.Unlock()
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
+	runtime.Part(ctx, "attach")
 	if err != nil {
 		return err
 	}
@@ -310,7 +311,9 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 		_ = att.Close()
 		return fmt.Errorf("restore the agent's conversation (if this keeps failing, launch a new session on this session's branch, which is kept with its checkout): %w", err)
 	}
-	if err = s.cfg.Git.StartDiffWatch(ctx, workspace, entry.runID); err != nil {
+	err = s.cfg.Git.StartDiffWatch(ctx, workspace, entry.runID)
+	runtime.Part(ctx, "diff_watch")
+	if err != nil {
 		return err
 	}
 	if restored {
@@ -344,6 +347,7 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 			// the guest comes back frozen, and resuming any other fails.
 			_ = s.cfg.Runtime.Resume(ctx, cid)
 		}
+		runtime.Part(ctx, "vm_resume")
 		s.superviseWoken(entry)
 		return woke{restored: true}, nil
 	}

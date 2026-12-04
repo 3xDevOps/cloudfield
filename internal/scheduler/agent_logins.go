@@ -103,13 +103,40 @@ func carriesAddedLogin(profile harness.Profile) error {
 	return nil
 }
 
+// AddedLoginsRefusal is why no added login of agent can start member's own
+// sessions on this server, in words a person reads; empty when one can.
+func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// LoginReplaceRefusal is why Sign in again cannot run on this server, in
+// words a person reads; empty when it can.
+func (s *Scheduler) LoginReplaceRefusal() string {
+	if s.sessionVMs() {
+		return ErrReplaceOnVMs.Error()
+	}
+	return ""
+}
+
+// refuseAddedLogins refuses a sign-in no added login of agent could start
+// member's own sessions after.
+func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberID, agent string) error {
+	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
+		return err
+	}
+	return nil
+}
+
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
 // member runs one sign-in at a time. The login is added on for shares when
 // shared is true, unless it is billed per use. added, when set, is called
 // with the login once the sign-in adds it.
 func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
-	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
 	if err := domain.ValidateLoginName(name); err != nil {
@@ -133,7 +160,7 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 // the login's, which keeps its id, name, place and switches. replaced, when
 // set, is called with the login once that happened.
 func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
-	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
 	if s.sessionVMs() {
