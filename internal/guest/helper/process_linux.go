@@ -71,6 +71,9 @@ type process struct {
 	// reported is set once a caller has been told the exit.
 	reported atomic.Bool
 	exit     uint64
+	// socket marks a connection to a Unix socket (connect): stdin is the
+	// connection, which its output also reads, and there is no PID.
+	socket bool
 }
 
 // settled reports that no caller has more to read of p: its exit was
@@ -651,7 +654,12 @@ func (p *process) closeInput() error {
 	if p.stdin == nil {
 		return nil
 	}
-	err := p.stdin.Close()
+	var err error
+	if p.socket {
+		err = shutdownWrite(p.stdin)
+	} else {
+		err = p.stdin.Close()
+	}
 	p.stdin = nil
 	return err
 }

@@ -14,7 +14,8 @@ export type AccountStatus = { agents?: AgentInfo[]; agentsError?: string; usage?
 /** The connector's bound on account reads in flight, so they leave the gateway's connections to the launch itself. */
 const statusReads = 4
 
-export function useAccountStatus(accounts: Member[], ownAccountID: string, client: Pick<Api, 'agentList' | 'accountUsage'> = api): Record<string, AccountStatus> {
+/** `reread` reads the member's own agent list again each time it changes. */
+export function useAccountStatus(accounts: Member[], ownAccountID: string, client: Pick<Api, 'agentList' | 'accountUsage'> = api, reread = 0): Record<string, AccountStatus> {
   const [status, setStatus] = useState<Record<string, AccountStatus>>({})
   const ids = accounts.length > 1 ? accounts.map((member) => member.id).join(' ') : ''
   useEffect(() => {
@@ -38,6 +39,15 @@ export function useAccountStatus(accounts: Member[], ownAccountID: string, clien
     for (let i = 0; i < statusReads; i++) void next()
     return () => { live = false }
   }, [ids, ownAccountID, client])
+  useEffect(() => {
+    if (!reread || !ids.split(' ').includes(ownAccountID)) return
+    let live = true
+    client.agentList().then(
+      (agents) => live && setStatus((current) => ({ ...current, [ownAccountID]: { ...current[ownAccountID], agents, agentsError: undefined } })),
+      (err: unknown) => live && setStatus((current) => ({ ...current, [ownAccountID]: { ...current[ownAccountID], agentsError: message(err) } })),
+    )
+    return () => { live = false }
+  }, [reread, ids, ownAccountID, client])
   return status
 }
 

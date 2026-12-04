@@ -60,6 +60,8 @@ func waitForExit(ctx context.Context, wait func(context.Context) (runtime.ExitSt
 // shutdown cannot orphan half-finalized runs.
 const finalizeTimeout = time.Minute
 
+const completedCommitPrefix = "cloudfield: "
+
 // superviseWait finalizes the run when its container exits. Cancelling the
 // supervision context ends supervision without touching the container or run.
 func (s *Scheduler) superviseWait(entry *supervised) {
@@ -154,7 +156,7 @@ func (s *Scheduler) recordExitObserved(entry *supervised, code int) {
 	}
 }
 
-// finalize commits "aether:" on a clean exit or reported success and "wip:"
+// finalize commits "cloudfield:" on a clean exit or reported success and "wip:"
 // otherwise. The caller has already released entry.lifecycleMu; the
 // finalizing flag keeps other destructive operations from racing this work.
 func (s *Scheduler) finalize(entry *supervised, code int) {
@@ -185,7 +187,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 
 	msg := "wip: "
 	if !killed && (reported == domain.RunCompleted || (reported == "" && code == 0)) {
-		msg = "aether: "
+		msg = completedCommitPrefix
 	}
 	// A spare no launch claimed goes as it is: nothing of it is committed
 	// or published.

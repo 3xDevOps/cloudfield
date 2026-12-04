@@ -30,7 +30,7 @@ const uid = process.getuid?.() ?? 0
 const evidenceRoot = `/tmp/cloudfield-verify-evidence-${uid}`
 const claimsDir = '/tmp/aether-e2e-ports'
 const defaultSocket = 'unix:///var/run/docker.sock'
-// Images of these repositories on the daemon mean another server uses it. The sweep itself untags only the default standard tags its own record lists, and no browser tag.
+// Images of these repositories on the daemon mean another server uses it. The sweep itself untags only the default standard and browser tags its own record lists.
 const serverRepos = ['ghcr.io/3xdevops/aether-standard', 'ghcr.io/3xdevops/aether-browser']
 const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.

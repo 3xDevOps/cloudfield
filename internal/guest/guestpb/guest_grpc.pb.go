@@ -40,6 +40,7 @@ const (
 	Guest_Sync_FullMethodName          = "/aether.guest.v1.Guest/Sync"
 	Guest_CacheUse_FullMethodName      = "/aether.guest.v1.Guest/CacheUse"
 	Guest_Browser_FullMethodName       = "/aether.guest.v1.Guest/Browser"
+	Guest_Connect_FullMethodName       = "/aether.guest.v1.Guest/Connect"
 )
 
 // GuestClient is the client API for Guest service.
@@ -81,6 +82,14 @@ type GuestClient interface {
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
 	Browser(ctx context.Context, in *BrowserRequest, opts ...grpc.CallOption) (*BrowserReply, error)
+	// Connect connects the helper to a Unix socket in the VM and keeps the
+	// connection under the caller's ID as it keeps a process with pipes, in
+	// place of a process started to dial the socket: Read returns what the
+	// socket sends as stdout, Write sends to it, closing the input closes the
+	// connection's write side, and Status reports exit code 0 once the
+	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
+	// listens on.
+	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error)
 }
 
 type guestClient struct {
@@ -261,6 +270,16 @@ func (c *guestClient) Browser(ctx context.Context, in *BrowserRequest, opts ...g
 	return out, nil
 }
 
+func (c *guestClient) Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectReply)
+	err := c.cc.Invoke(ctx, Guest_Connect_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GuestServer is the server API for Guest service.
 // All implementations must embed UnimplementedGuestServer
 // for forward compatibility.
@@ -300,6 +319,14 @@ type GuestServer interface {
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
 	Browser(context.Context, *BrowserRequest) (*BrowserReply, error)
+	// Connect connects the helper to a Unix socket in the VM and keeps the
+	// connection under the caller's ID as it keeps a process with pipes, in
+	// place of a process started to dial the socket: Read returns what the
+	// socket sends as stdout, Write sends to it, closing the input closes the
+	// connection's write side, and Status reports exit code 0 once the
+	// socket's peer closed the connection. NOT_FOUND reports a socket nobody
+	// listens on.
+	Connect(context.Context, *ConnectRequest) (*ConnectReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
 
@@ -360,6 +387,9 @@ func (UnimplementedGuestServer) CacheUse(context.Context, *CacheUseRequest) (*Ca
 }
 func (UnimplementedGuestServer) Browser(context.Context, *BrowserRequest) (*BrowserReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Browser not implemented")
+}
+func (UnimplementedGuestServer) Connect(context.Context, *ConnectRequest) (*ConnectReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method Connect not implemented")
 }
 func (UnimplementedGuestServer) mustEmbedUnimplementedGuestServer() {}
 func (UnimplementedGuestServer) testEmbeddedByValue()               {}
@@ -688,6 +718,24 @@ func _Guest_Browser_Handler(srv interface{}, ctx context.Context, dec func(inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_Connect_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConnectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).Connect(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_Connect_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).Connect(ctx, req.(*ConnectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Guest_ServiceDesc is the grpc.ServiceDesc for Guest service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -762,6 +810,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Browser",
 			Handler:    _Guest_Browser_Handler,
+		},
+		{
+			MethodName: "Connect",
+			Handler:    _Guest_Connect_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -76,19 +77,24 @@ func (e *engine) migrate(key string) (*record, error) {
 		if what := e.beyondLaunch(key, rec, l); what != "" {
 			return nil, refuse("it names " + what + ", which its last launch (" + launchFile + ") did not")
 		}
-		// A VM's pool of caches follows the cache mount's host path, kept from
-		// the record. A cold, powered-off VM lets go of its cache disk, which
-		// its unit could write where recordsDir did not yet keep it: its next
-		// cold boot makes a fresh disk over the pool and its stop promotes it.
-		// A saved or still-running VM keeps the disk: its snapshot names the
-		// file, and a wake reopens it.
-		if _, ok := cacheMount(rec.Mounts); ok && rec.Exited && !rec.Saved && rec.Cache.Path != "" {
-			rec.Cache, rec.CacheRan, rec.CacheSeed = vmimage.Disk{}, false, guest.CacheUse{}
+		// The cache mount is dropped from the migrated record so no cache
+		// operation names a pool until the scheduler re-supplies the mount from
+		// the session's own member; every cache operation skips a record with
+		// no cache mount. A cold, powered-off VM also lets go of its cache disk,
+		// which its unit could write where recordsDir did not yet keep it, so a
+		// boot after the mount is re-supplied makes a fresh disk over the
+		// member's pool. A saved or still-running VM keeps the disk its snapshot
+		// names, so a wake reopens it.
+		if _, ok := cacheMount(rec.Mounts); ok {
+			if rec.Exited && !rec.Saved && rec.Cache.Path != "" {
+				rec.Cache, rec.CacheRan, rec.CacheSeed = vmimage.Disk{}, false, guest.CacheUse{}
+				dropCache = true
+			}
+			rec.Mounts = slices.DeleteFunc(rec.Mounts, func(m runtime.Mount) bool { return m.Kind == runtime.MountCache })
 			data, err = json.Marshal(rec)
 			if err != nil {
 				return nil, fmt.Errorf("vm runtime: copy the record of VM %s: %w", key, err)
 			}
-			dropCache = true
 		}
 	}
 	if err = os.MkdirAll(filepath.Join(e.root, recordsDir), 0o700); err != nil {

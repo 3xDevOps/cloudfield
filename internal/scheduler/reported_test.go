@@ -199,8 +199,8 @@ func TestReportedSuccessOutranksTheExitCode(t *testing.T) {
 	if row.Reason != reportedSuccessReason || !row.OutcomeUnseen {
 		t.Fatalf("stored row = %q, unseen %v; want %q, unseen", row.Reason, row.OutcomeUnseen, reportedSuccessReason)
 	}
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: write docs" {
-		t.Fatalf("commits = %v, want one aether: commit", got)
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: write docs" {
+		t.Fatalf("commits = %v, want one cloudfield: commit", got)
 	}
 	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
 }

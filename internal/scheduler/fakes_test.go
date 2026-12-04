@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -76,6 +77,7 @@ type fakeRuntime struct {
 	// what an answer built from both streams looks like.
 	execStderr   string
 	execRunCalls []fakeExecCall
+	signals      []syscall.Signal
 	attaches     int
 	images       map[string]string
 	// untagged are the images no tag names, by ID, each with the creation
@@ -340,6 +342,31 @@ func (r *fakeRuntime) Destroy(_ context.Context, id runtime.ID) error {
 		c.endProcess(137)
 	}
 	return nil
+}
+
+// Signal ends a container as the run supervisor does: 0 on SIGUSR1, 1 on
+// SIGUSR2.
+func (r *fakeRuntime) Signal(_ context.Context, id runtime.ID, sig syscall.Signal) error {
+	c, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.signals = append(r.signals, sig)
+	r.mu.Unlock()
+	switch sig {
+	case syscall.SIGUSR1:
+		c.exitNow(0)
+	case syscall.SIGUSR2:
+		c.exitNow(1)
+	}
+	return nil
+}
+
+func (r *fakeRuntime) sent() []syscall.Signal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.signals)
 }
 
 func (r *fakeRuntime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {

@@ -10,10 +10,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
+
+// neutralCheckoutConfig goes before every git command the server runs with
+// a session checkout as its repository.
+var neutralCheckoutConfig = []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
 
 // Git config keys recorded in each run checkout at creation. They describe
 // the checkout to whoever works inside it; the server never reads run
@@ -360,16 +365,13 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	}
 	// The empty tree exists implicitly in every repository, whatever its
 	// object format, so it is resolved here rather than hardcoded.
-	emptyTree, err := e.git(ctx, checkout, "hash-object", "-t", "tree", os.DevNull)
+	emptyTree, err := e.gitIn(ctx, checkout, e.gitEnv(), slices.Concat(neutralCheckoutConfig, []string{"hash-object", "-t", "tree", os.DevNull})...)
 	if err != nil {
 		return "", err
 	}
 	env := append(e.gitEnv(), "GIT_ATTR_SOURCE="+emptyTree)
-	// core.fsmonitor in the checkout's config would be executed by commit;
-	// false disables it. Hooks likewise come from writable config.
-	neutral := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
 	git := func(args ...string) (string, error) {
-		return e.gitIn(ctx, checkout, env, append(neutral, args...)...)
+		return e.gitIn(ctx, checkout, env, slices.Concat(neutralCheckoutConfig, args)...)
 	}
 	// Only the index decides whether there is work: a worktree comparison
 	// here would run without the fork point's attributes.

@@ -441,6 +441,7 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 			}
 			return nil, rolledBack
 		}
+		defer s.endStartPriority(cid)
 		resumed = true
 	} else if paused {
 		if resumeErr := s.cfg.Runtime.Resume(ctx, cid); resumeErr != nil {

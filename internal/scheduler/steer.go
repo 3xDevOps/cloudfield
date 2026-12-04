@@ -1043,7 +1043,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		if paused {
 			msg := "wip: "
 			if outcome == domain.RunMerged || outcome == domain.RunCompleted {
-				msg = "aether: "
+				msg = completedCommitPrefix
 			}
 			committed, cerr := s.commitAll(ctx, run, msg+taskLine(entry.task))
 			if cerr != nil {

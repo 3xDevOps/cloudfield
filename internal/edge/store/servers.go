@@ -64,9 +64,22 @@ func (e Enrollment) columns() (origin, build sql.NullString, at sql.NullInt64) {
 
 // EnrollServer records the name and access policy a claimed server
 // announced when it enrolled, with its enrollment, and reports whether it
-// is claimed. An unclaimed server records nothing.
+// is claimed. An unclaimed server records nothing, and neither does a
+// zero e for a claimed server whose name and policy are stored already:
+// it reads on the read pool and does not wait for the writer. Any other
+// outcome of that read, an unknown server included, takes the writer, so
+// an enrollment during the server's first claim waits for that claim. A
+// non-zero e always takes the writer to record its time.
 func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed bool, err error) {
 	origin, build, at := e.columns()
+	if !origin.Valid {
+		var storedName string
+		var storedPolicy edgeproto.AccessPolicy
+		if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy FROM servers WHERE id = ?`, id).Scan(&storedName, &storedPolicy) == nil &&
+			storedName == name && storedPolicy == policy {
+			return true, nil
+		}
+	}
 	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -229,6 +242,37 @@ func (s *Store) DeleteServer(ctx context.Context, id string) error {
 		err = fmt.Errorf("edgestore: delete server: %w", err)
 	}
 	return err
+}
+
+// DeleteOwnedServer forgets server id with its directory when the account
+// owner owns it. It fails, forgetting nothing, with ErrNotFound for a
+// server that is not claimed and ErrNotOwner for one owner does not own.
+func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeproto.Account) error {
+	tx, end, err := s.begin(ctx)
+	if err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	defer end()
+	err = oneRow(tx.ExecContext(ctx, `DELETE FROM servers WHERE id = ?
+		AND owner_account_id = (SELECT id FROM accounts WHERE provider = ? AND subject = ?)`,
+		id, owner.Provider, owner.Subject))
+	if errors.Is(err, ErrNotFound) {
+		var exists bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers WHERE id = ?)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("edgestore: delete server: %w", err)
+		}
+		if exists {
+			return ErrNotOwner
+		}
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	return nil
 }
 
 // ReplaceDirectory replaces a claimed server's directory with entries in

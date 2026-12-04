@@ -51,6 +51,10 @@ func (r *spareRuntime) PublishCache(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
+func (r *spareRuntime) SetCacheMount(_ context.Context, _ runtime.ID, _ runtime.Mount) error {
+	return nil
+}
+
 func (r *spareRuntime) note(what string, id runtime.ID) {
 	r.cacheMu.Lock()
 	defer r.cacheMu.Unlock()
