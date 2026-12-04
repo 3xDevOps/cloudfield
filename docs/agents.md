@@ -467,8 +467,10 @@ Cancelled, failed or timed out, it leaves the login's files as they were. A
 login removed while it ran is not added back: `login work was removed while
 you signed in; nothing was added`. A session running on the login, yours or
 a teammate's, keeps the old sign-in's files and runs on until it ends. A
-session started, or a closed session's kept container reopened, afterwards
-gets the new sign-in.
+session started afterwards gets the new sign-in. A closed session reopened
+while it is still paused resumes with the old files; one restarted after it
+went to sleep mounts the new ones. Start a new session to be sure of the new
+sign-in.
 
 ### Manage logins
 
