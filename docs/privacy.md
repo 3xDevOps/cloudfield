@@ -644,7 +644,9 @@ would go to, is shown in double quotes, so no text can pass for another
 part of the line: a preference reads `"Use tabs" in "api"`, a note
 `would add to "backend"` then `convention: "Use bun" files
 "web/package.json" "web/bun.lock"`, with `(scope member)` after the kind
-when it is `member`. A note shows the text it would store, without leading
+when it is `member`. When `--workspace OLD=<id>` picked the workspace by
+id, the id follows its name, `would add to "dup" (<id>)` or `"Use tabs" in
+"dup" (<id>)`, since two workspaces may share a name. A note shows the text it would store, without leading
 or trailing whitespace; a preference shows its stored form. Inside the
 quotes no two texts look the same: a backslash is written `\\`, a quote
 `\"`, and every character other than a visible one or the ASCII

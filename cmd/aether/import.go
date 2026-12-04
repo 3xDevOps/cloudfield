@@ -102,7 +102,11 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	if err := c.Call(protocol.MethodMemberImport, p, &preview); err != nil {
 		return err
 	}
-	shown, adds := renderImport(preview, true)
+	byID := map[string]bool{}
+	for _, to := range p.Workspaces {
+		byID[to] = true
+	}
+	shown, adds := renderImport(preview, true, byID)
 	shown = fmt.Sprintf("from: exported %s, format %d, sha256 %s\n", preview.ExportedAt.Format(time.DateOnly), preview.Version, preview.SHA256) + shown
 	if adds == 0 || dryRun {
 		shown += "nothing was imported\n"
@@ -127,7 +131,7 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	if err := c.Call(protocol.MethodMemberImport, p, &res); err != nil {
 		return err
 	}
-	done, _ := renderImport(res, false)
+	done, _ := renderImport(res, false, byID)
 	_, err := io.WriteString(out, done)
 	return err
 }
@@ -138,8 +142,10 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 // for another field: a note line reads `convention: "Use bun" files
 // "web/package.json"`, a scoped preference `"Use tabs" in "api"`. A
 // reason is server text that Go-quotes each file value it names, so it
-// gets escapeInvisible alone, which doubles no backslash.
-func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
+// gets escapeInvisible alone, which doubles no backslash. An item whose
+// workspace id is in byID, the person's --workspace targets, was mapped by
+// id and also shows the id, since two workspaces may share a name.
+func renderImport(res protocol.MemberImportResult, preview bool, byID map[string]bool) (string, int) {
 	labels := map[string]string{protocol.ImportAdd: "added", protocol.ImportSkip: "skipped: ", protocol.ImportLeave: "left out: "}
 	if preview {
 		labels = map[string]string{protocol.ImportAdd: "would add", protocol.ImportSkip: "would skip: ", protocol.ImportLeave: "would leave out: "}
@@ -148,6 +154,10 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	adds, notes := 0, false
 	for _, it := range res.Items {
 		status, text := labels[it.Outcome]+escapeInvisible(it.Reason), ""
+		where := quoted(it.Workspace)
+		if it.WorkspaceID != "" && byID[it.WorkspaceID] {
+			where += " (" + it.WorkspaceID + ")"
+		}
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
 		case it.Text == "":
@@ -164,7 +174,7 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 				}
 			}
 		case it.Workspace != "":
-			text = quoted(it.Text) + " in " + quoted(it.Workspace)
+			text = quoted(it.Text) + " in " + where
 		default:
 			text = quoted(it.Text)
 		}
@@ -173,11 +183,11 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 			notes = notes || note
 			switch {
 			case note && it.PinnedForMe && preview:
-				status, text = status+" to "+quoted(it.Workspace), text+" (was pinned for you)"
+				status, text = status+" to "+where, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
-				status, text = status+" to "+quoted(it.Workspace), text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
+				status, text = status+" to "+where, text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
 			case note:
-				status += " to " + quoted(it.Workspace)
+				status += " to " + where
 			case !it.Enabled:
 				status += ", turned off"
 			}

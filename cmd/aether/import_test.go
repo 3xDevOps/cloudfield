@@ -197,7 +197,7 @@ func TestImportPreviewLinesAreOneToOne(t *testing.T) {
 		return protocol.MemberImportItem{Item: "note 1", Text: text, Kind: protocol.MemoryKindConvention, Workspace: workspace, Files: files, Outcome: add}
 	}
 	line := func(it protocol.MemberImportItem) string {
-		out, _ := renderImport(protocol.MemberImportResult{Items: []protocol.MemberImportItem{it}}, true)
+		out, _ := renderImport(protocol.MemberImportResult{Items: []protocol.MemberImportItem{it}}, true, nil)
 		return strings.SplitN(out, "\n", 2)[0]
 	}
 	for _, pair := range [][2]protocol.MemberImportItem{
@@ -238,7 +238,7 @@ func TestImportPreviewShowsReasonsVisibly(t *testing.T) {
 			{Item: "note 1", Text: "Use bun", Kind: protocol.MemoryKindConvention, Outcome: protocol.ImportLeave, Reason: c.reason},
 		}}
 		want := "note 1         would leave out: " + c.want + ` convention: "Use bun"` + "\n"
-		if got, _ := renderImport(res, true); got != want {
+		if got, _ := renderImport(res, true, nil); got != want {
 			t.Errorf("preview =\n%s\nwant\n%s", got, want)
 		}
 	}
@@ -252,7 +252,42 @@ func TestImportPreviewMarksAFlaggedSection(t *testing.T) {
 	res := protocol.MemberImportResult{LeftAlone: []string{sentence}, LeftAloneFlagged: 1}
 	want := "left alone     \"" + sentence + "\": this server does not read this section\n" +
 		"left alone     " + sentence + ": this server does not read this section\n"
-	if got, _ := renderImport(res, true); got != want {
+	if got, _ := renderImport(res, true, nil); got != want {
 		t.Errorf("preview =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Two workspaces may share a name, so an item whose workspace the person
+// picked by id with --workspace also shows that id, and the previews of
+// two such imports differ; a workspace matched by name prints as before.
+func TestImportPreviewShowsAMappedWorkspaceID(t *testing.T) {
+	add := protocol.ImportAdd
+	items := func(id string) []protocol.MemberImportItem {
+		return []protocol.MemberImportItem{
+			{Item: "preference 1", Text: "Use tabs", Workspace: "dup", WorkspaceID: id, Enabled: true, Outcome: add},
+			{Item: "note 1", Text: "Use bun", Kind: protocol.MemoryKindConvention, Workspace: "dup", WorkspaceID: id, Outcome: add},
+			{Item: "note 2", Text: "Use make", Kind: protocol.MemoryKindGotcha, Workspace: "web", WorkspaceID: "ws-web", Outcome: add},
+		}
+	}
+	preview := func(to string) string {
+		reply := &fakeReply{result: protocol.MemberImportResult{Version: 1, Items: items(to)}}
+		c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+		var out strings.Builder
+		p := protocol.MemberImportParams{Workspaces: map[string]string{"dup": to, "web": "web"}}
+		if err := importFile(c, p, true, false, false, nil, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	want := "from: exported 0001-01-01, format 1, sha256 \n" +
+		`preference 1   would add                          "Use tabs" in "dup" (ws-first)` + "\n" +
+		`note 1         would add to "dup" (ws-first)      convention: "Use bun"` + "\n" +
+		`note 2         would add to "web"                 gotcha: "Use make"` + "\n" +
+		"Imported notes are yours, unpinned, and readable by everyone in their workspace.\nnothing was imported\n"
+	if got := preview("ws-first"); got != want {
+		t.Errorf("preview =\n%s\nwant\n%s", got, want)
+	}
+	if first, second := preview("ws-first"), preview("ws-second"); first == second {
+		t.Errorf("imports into two workspaces named alike preview the same:\n%s", first)
 	}
 }
