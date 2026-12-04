@@ -31,7 +31,7 @@ import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { rememberChoice, rememberedChoice, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
-import { openSignIn, useSignInDialog } from '@/store/sign-in-dialog'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addScreen = '@add'
 const githubScreen = '@github'
@@ -147,7 +147,7 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
       void reloadLogins()
     }
   }, [dialogOpen, reload, reloadLogins])
-  const canSignIn = caps.hasWS('terminal')
+  const canSignIn = useCanSignIn()
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
   const addedRefusedID = useId()
   const firstSignIn = signIn ? undefined : agents?.find((agent) => agent.installed === true && agent.login_command && agent.login_found === false)?.name

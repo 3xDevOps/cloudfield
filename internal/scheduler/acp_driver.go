@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,8 +57,8 @@ var ErrACPNotRunning = errors.New("scheduler: the Enhanced agent is not running"
 // acpDriver hosts an enhanced run: the container's primary PTY is a login
 // shell, and the agent's ACP server runs beside it under a keeper, a managed
 // exec that owns the adapter's stdio and outlives this server process. The
-// acphost session speaks ACP through a bridge exec attached to the keeper; a
-// later server process attaches anew and adopts the session.
+// acphost session speaks ACP through an attachment to the keeper; a later
+// server process attaches anew and adopts the session.
 type acpDriver struct {
 	s *Scheduler
 
@@ -86,7 +87,8 @@ type waiter struct {
 
 type acpRun struct {
 	session *acphost.Session
-	// exec is the keeper's, bridge the exec keeper attaches through.
+	// exec is the keeper's, bridge the exec keeper attaches through, nil
+	// when the runtime carries the attachment itself.
 	exec     runtime.ManagedExec
 	keeper   *acpkeeper.Client
 	bridge   runtime.ManagedExec
@@ -528,11 +530,17 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	if profile.ACPEffortArgs {
 		adapter = append(slices.Clone(adapter), profile.EffortLaunchArgs(run.Effort)...)
 	}
-	var cli string
+	var cli, version string
 	if tui := argv[domain.LaunchTUI]; len(tui) > 0 {
 		cli = tui[0]
 	}
-	command := profile.ACPCommand(adapter, cli)
+	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
+		var readErr error
+		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
+			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", entry.runID, "error", readErr)
+		}
+	}
+	command := profile.ACPCommand(adapter, cli, version)
 	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
 		return fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
@@ -669,7 +677,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				d.s.mu.Unlock()
 				// The move stops this session, which waits for this
 				// callback to return.
-				d.s.goMove(func() { d.usageLimit(entry, oneShot, st, message) })
+				d.s.goMove(func() { d.usageLimit(entry, r, oneShot, st, message) })
 				return
 			}
 			if acphost.AuthRequired(st.Failed) {
@@ -703,7 +711,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				d.s.goMove(func() { d.reopenLost(entry, r, st.Failed) })
 				return
 			}
-			d.turnState(entry, oneShot, st)
+			d.turnState(entry, r, oneShot, st)
 		},
 		OnInputs: func(pending []domain.RunInputRequest) {
 			d.report(runID, agentstatus.Report{InputUpdates: []domain.RunInputUpdate{{Operation: "replace", Requests: pending}}})
@@ -795,18 +803,18 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		// how the failed turn ends.
 	case oneShot && modelErr != nil:
 		// Unattended, the task would otherwise run on the agent's default model.
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
 	case oneShot && effortErr != nil:
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
 	case how == openContinue && !fresh:
 	case oneShot && how == openSent && sess.State().TurnInFlight:
 		// The continuation's turn runs on; its end ends the run.
 	case oneShot && how == openSent:
-		d.endSent(ctx, entry, sess, run)
+		d.endSent(ctx, entry, r, sess, run)
 	case oneShot && adopt != nil && sess.State().TurnInFlight:
 		// The adopted turn runs on; its end ends the run.
 	case oneShot:
-		d.startOneShot(ctx, entry, sess, fresh, prompt)
+		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
 		receipt, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil)
 		if err != nil {
@@ -838,6 +846,12 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		}
 	}
 	return nil
+}
+
+func (d *acpDriver) current(run domain.RunID) *acpRun {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.runs[run]
 }
 
 func (d *acpDriver) stopping(r *acpRun) bool {
@@ -883,18 +897,20 @@ func (d *acpDriver) wakeLocked(run domain.RunID) {
 }
 
 // disconnected records err as why the run has no agent session.
-func (d *acpDriver) disconnected(entry *supervised, err error) {
+func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	slog.Warn("scheduler: enhanced session failed", "run", entry.runID, "error", err)
-	d.setRun(entry.runID, &acpRun{err: err})
+	r := &acpRun{err: err}
+	d.setRun(entry.runID, r)
 	d.notice(entry.runID, "error", "Enhanced agent failed", err.Error())
 	d.unsentBehind(entry.runID)
+	return r
 }
 
 func (d *acpDriver) fail(entry *supervised, err error) {
-	d.disconnected(entry, err)
+	r := d.disconnected(entry, err)
 	idle := agentstatus.Report{State: agentstatus.Idle, Reason: acpFailedReason + err.Error()}
 	if d.oneShot(entry) {
-		d.endOneShot(entry, false, idle)
+		d.endOneShot(entry, r, false, idle)
 		return
 	}
 	go d.report(entry.runID, idle)

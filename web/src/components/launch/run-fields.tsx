@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
-import { AgentPicker, customAgent, launchable } from '@/components/launch/agent-picker'
+import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
 import { ModeControl } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
@@ -140,6 +140,7 @@ export function RunFields({
   linked,
   account,
   owner,
+  picked,
 }: {
   choice: ReturnType<typeof useAgentChoice>
   task: string
@@ -152,6 +153,7 @@ export function RunFields({
   linked?: React.ReactNode
   account?: React.ReactNode
   owner?: string
+  picked?: PickedLogin
 }) {
   const { agents, lastAgents, harness, mode, noAgents } = choice
   const shown = agents ?? lastAgents
@@ -174,6 +176,7 @@ export function RunFields({
             onChange={(name) => { onChoice?.(); choice.choose(name) }}
             onSetUp={noAgents ? undefined : onSetUp}
             owner={owner}
+            picked={picked}
             disabled={disabled || agents === null}
           />
         </div>

@@ -223,7 +223,7 @@ func TestIntegrationEndToEnd(t *testing.T) {
 	if got := runGit(t, seedDir, gitEnv, "show", "FETCH_HEAD:result.txt"); got != "hello-from-agent\n" {
 		t.Fatalf("result.txt at branch tip = %q", got)
 	}
-	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%s", "FETCH_HEAD")); got != "aether: integration e2e" {
+	if got := strings.TrimSpace(runGit(t, seedDir, gitEnv, "log", "-1", "--format=%s", "FETCH_HEAD")); got != "cloudfield: integration e2e" {
 		t.Fatalf("branch tip subject = %q", got)
 	}
 
