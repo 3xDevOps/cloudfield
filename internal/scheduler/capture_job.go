@@ -13,11 +13,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// captureAnswerWait is how long a call waits for the capture boot, or the
-// wake of a sleeping VM, it needs before it answers that the boot or wake
-// is still under way. The connector gives a call 40 seconds and the
-// dashboard's gateway 60, and neither tells the server: a call cut off is
-// only seen as cancelled, when no answer reaches the caller any more.
+// captureAnswerWait is how long a call waits for the capture boot it needs
+// before it answers that the boot is still under way. The connector gives
+// a call 40 seconds and the dashboard's gateway 60, and neither tells the
+// server: a call cut off is only seen as cancelled, when no answer reaches
+// the caller any more.
 const captureAnswerWait = 20 * time.Second
 
 // captureJob is one boot of a stopped VM to commit its work. It runs on the
