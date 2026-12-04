@@ -6,13 +6,13 @@
 # The install commands are the vendors' own, deliberately unpinned and
 # deliberately duplicated from harness.Profile.InstallScript: this image
 # exists to fail when today's release of an agent stops accepting a flag,
-# so pinning a version would defeat it. OPENCODE_VERSION is today's release
-# resolved by the caller with an authenticated GitHub call: the installer's
-# own lookup is anonymous and is rate-limited on CI runners. Empty leaves
-# the installer to look it up itself.
+# so pinning a version would defeat it. OpenCode's installer installs only
+# OpenCode 1, the major a member gets, and refuses a 2.x version; with no
+# version it takes the newest 1.x from npm's opencode-ai, and asks GitHub's
+# rate-limited API only while that release's assets are not yet up. CI still passes OPENCODE_VERSION, GitHub's Latest
+# release, which is 2.x since 2026-12-03 (#1677); it is not used.
 ARG BASE=ghcr.io/3xdevops/aether-standard:latest
 FROM ${BASE}
-ARG OPENCODE_VERSION=
 
 # Root, like a real run on the standard image.
 USER root
@@ -37,7 +37,7 @@ RUN for try in 1 2 3; do \
     done; exit 1
 RUN for try in 1 2 3; do \
       curl -fsSL --retry 3 -o /tmp/opencode-install.sh https://opencode.ai/install && \
-      bash /tmp/opencode-install.sh ${OPENCODE_VERSION:+--version "$OPENCODE_VERSION"} && \
+      bash /tmp/opencode-install.sh && \
       opencode --version && exit 0; \
       [ "$try" = 3 ] || sleep 15; \
     done; exit 1

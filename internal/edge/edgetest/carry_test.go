@@ -2,6 +2,7 @@ package edgetest
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -189,6 +190,28 @@ func TestSSHThroughARegionalRelay(t *testing.T) {
 	})
 }
 
+// TestSSHThroughARegionalRelayWithTwoKeys lists a regional relay that
+// holds another key first and the edge's second, as while the edge
+// changes its key: the edge's probe finds it up, a server chooses it, and
+// a client's connection to the server goes through it.
+func TestSSHThroughARegionalRelayWithTwoKeys(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	other, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := h.listRegionals(1, other)[0]
+	s := h.serverAt(g.origin, edgeproto.PolicyApprovedDevices, 1)
+	al := h.login(alice)[0]
+	h.claimServer(al, s)
+	sc := h.dialThrough(al, s, g)
+	if info := call[protocol.ServerInfoResult](t, controlOver(t, sc), protocol.MethodServerInfo, struct{}{}); info.Member.ID == "" {
+		t.Fatalf("server.info through the relay: %+v", info)
+	}
+	h.carriedBy(g.origin, 1)
+}
+
 // TestOlderPeersGoThroughTheEdge connects, with a regional relay listed
 // and chosen, a client that does not ask for one, as builds before
 // regional relays do, and a current client to a server whose control
@@ -248,10 +271,12 @@ func TestOlderPeersGoThroughTheEdge(t *testing.T) {
 }
 
 // TestRegionalRelayThatRefusesConnections has a relay answer its info
-// and refuse connections. The client falls back through the edge and
-// connects; the server reports the failed attach and no relay, so the
-// edge forgets the connection, counts the failure and carries the next
-// connections itself.
+// and refuse connections. The server reports the failed attach and no
+// relay, so the edge forgets the connection, counts the failure and
+// carries the next connections itself. The first client connects through
+// the edge either way: it is handed off and falls back after the relay
+// refuses it, or the failed attach reaches the edge before the hand-off
+// and the edge carries the connection itself.
 func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 	t.Parallel()
 	h, g := carrying(t)
@@ -274,11 +299,15 @@ func TestRegionalRelayThatRefusesConnections(t *testing.T) {
 	}
 
 	// A client that has not met the failure asks for a relay and gets none.
+	handoffs := h.regional(g.origin).Handoffs
 	bo := h.login(bob)[0]
 	h.join(h.control(al, s), bo, s, "collaborator")
 	alive(t, "a later connection", h.mustDial(bo, s))
-	if r := h.regional(g.origin); r.Handoffs != 1 {
-		t.Fatalf("%d hand-offs to a relay the server left", r.Handoffs)
+	if r := h.regional(g.origin); r.Handoffs != handoffs {
+		t.Fatalf("%d hand-offs to a relay the server left", r.Handoffs-handoffs)
+	}
+	if n := h.relay().Metrics().Refusals["server did not attach at the regional relay"]; n != 1 {
+		t.Fatalf("%d failed attaches counted after the later connections", n)
 	}
 }
 

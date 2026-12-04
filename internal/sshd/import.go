@@ -89,7 +89,7 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		case 1:
 			return name, ids[0], ""
 		default:
-			return name, "", fmt.Sprintf("%d workspaces you reach are named %q; pick one by id with --workspace %s=<id> (cloudfield workspace list shows ids)",
+			return name, "", fmt.Sprintf("%d workspaces you reach are named %q; pick one by id with --workspace %q=<id> (cloudfield workspace list shows ids)",
 				len(ids), name, old)
 		}
 	}
@@ -98,7 +98,8 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		Items: []protocol.MemberImportItem{}, LeftAlone: []string{}}
 	for _, key := range leftAlone {
 		if portable.Secret(key) != "" {
-			key = "a section whose name the secret scanner flags"
+			out.LeftAloneFlagged++
+			continue
 		}
 		out.LeftAlone = append(out.LeftAlone, key)
 	}
@@ -280,7 +281,8 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 	planned := map[key]bool{}
 	items := make([]protocol.MemberImportItem, 0, len(list))
 	for i, n := range list {
-		it := protocol.MemberImportItem{Item: fmt.Sprintf("note %d", i+1), Text: n.Text, Kind: n.Kind, Scope: n.Scope, Files: n.Files, PinnedForMe: n.PinnedForMe}
+		text := strings.TrimSpace(n.Text)
+		it := protocol.MemberImportItem{Item: fmt.Sprintf("note %d", i+1), Text: text, Kind: n.Kind, Scope: n.Scope, Files: n.Files, PinnedForMe: n.PinnedForMe}
 		var id domain.WorkspaceID
 		var miss string
 		it.Workspace, id, miss = workspace(n.Workspace)
@@ -294,8 +296,8 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 			items = append(items, it)
 			continue
 		}
-		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: n.Text, Files: n.Files})
-		k := key{id, store.MemoryHash(n.Text)}
+		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: text, Files: n.Files})
+		k := key{id, store.MemoryHash(text)}
 		switch {
 		case err != nil:
 			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message

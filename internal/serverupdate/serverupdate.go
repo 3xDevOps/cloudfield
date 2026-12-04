@@ -32,6 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -96,6 +97,9 @@ type Config struct {
 	// Database is the store's file, snapshotted before a release that
 	// migrates it. Empty skips the snapshot.
 	Database string
+	// Ledger is the data filesystem's, in which the snapshot is booked
+	// before a binary is replaced. Nil books nothing.
+	Ledger *disk.Ledger
 	// Releases, when set, is a fixed signed release feed whose Latest is
 	// the newest release, in place of the channel pointers. Nil follows
 	// the release channel in Store through the signed pointers of the
@@ -154,6 +158,9 @@ type Service struct {
 	committed bool
 	// unlock frees the update lock taken with applying.
 	unlock func()
+	// unbook gives back the room booked for the database snapshot of the
+	// update being applied.
+	unbook func()
 	// reopen admits starts again after an update that closed them and
 	// did not restart the server.
 	reopen func()
@@ -169,13 +176,14 @@ type Service struct {
 	// pending request they belong to.
 	retries  int
 	retrying store.PendingServerUpdate
-	// startingUntil holds back the next attempt under the available rule
-	// after one that a starting session undid, and startingUndone counts
+	// pausedUntil holds back the next scheduled attempt after one taken
+	// back for a starting session or for booked room, and pauses counts
 	// those since this process started.
-	startingUntil  time.Time
-	startingUndone int
-	// startingFor is the release those belong to: the next one starts over.
-	startingFor string
+	pausedUntil time.Time
+	pauses      int
+	// pausedFor is the pending request those belong to: the next one
+	// starts over.
+	pausedFor store.PendingServerUpdate
 
 	// run is held by the one check that may write check; a channel
 	// server.update waits on it with its own context.
@@ -368,9 +376,9 @@ func (s *Service) Status(ctx context.Context, p protocol.ServerUpdateStatusParam
 			}
 		}
 		s.mu.Lock()
-		retry, mine := s.startingUntil, s.startingFor == state.Pending.Version
+		retry, mine := s.pausedUntil, sameRequest(s.pausedFor, *p)
 		s.mu.Unlock()
-		if rule == store.AutoUpdateAvailable && mine && s.cfg.Now().Before(retry) {
+		if mine && s.cfg.Now().Before(retry) {
 			if out.Waiting == nil {
 				out.Waiting = &protocol.ServerUpdateWaiting{}
 			}

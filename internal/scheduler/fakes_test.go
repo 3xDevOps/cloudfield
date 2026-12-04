@@ -986,6 +986,8 @@ type fakePTY struct {
 	// pasteOff makes every terminal refuse InjectPasted, as one whose agent
 	// has not turned bracketed paste mode on.
 	pasteOff bool
+	// onAnnotate runs on every Annotate, before it records the annotation.
+	onAnnotate func(run domain.RunID, message string)
 }
 
 type fakePTYSession struct {
@@ -1178,6 +1180,12 @@ func (p *fakePTY) LastLine(ctx context.Context, run domain.RunID, wait time.Dura
 
 func (p *fakePTY) Annotate(_ context.Context, key ptyhost.SessionKey, actorName, actorColor, message string) error {
 	run, _ := key.Run()
+	p.mu.Lock()
+	hook := p.onAnnotate
+	p.mu.Unlock()
+	if hook != nil {
+		hook(run, message)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.annotations = append(p.annotations, fakeInject{run: run, name: actorName, color: actorColor, message: message})

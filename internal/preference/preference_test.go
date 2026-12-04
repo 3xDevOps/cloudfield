@@ -84,6 +84,28 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+// Normalize is idempotent, so a text cleaned for a preview is the text Add
+// stores: a format character removed between a letter and its accent must
+// not leave a decomposed pair that the next pass composes.
+func TestNormalizeIsIdempotent(t *testing.T) {
+	for in, want := range map[string]string{
+		"Use cafe\u200b\u0301 in labels":   "Use caf\u00e9 in labels",
+		"Use cafe\u202e\u0301 in labels":   "Use caf\u00e9 in labels",
+		"Use cafe\x07\u0301 in labels":     "Use caf\u00e9 in labels",
+		"Use \u1100\u200b\u1161 in labels": "Use \uac00 in labels",
+		"Use cafe \u0301 in labels":        "Use cafe \u0301 in labels",
+		"Use \ufb01\u200bles":              "Use files",
+	} {
+		got := Normalize(in)
+		if got != want {
+			t.Errorf("Normalize(%+q) = %+q, want %+q", in, got, want)
+		}
+		if again := Normalize(got); again != got {
+			t.Errorf("Normalize(Normalize(%+q)) = %+q, want %+q", in, again, got)
+		}
+	}
+}
+
 func TestAddRefusesBadText(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -103,6 +125,15 @@ func TestAddRefusesBadText(t *testing.T) {
 	}
 	if _, err := f.svc.Add(ctx, f.alice, "Prefer table output", string(f.ws.ID), protocol.PreferenceSourceSettings, "", true); err != nil {
 		t.Fatalf("Add in an existing workspace: %v", err)
+	}
+}
+
+// The preference's own text cannot switch off its secret scan.
+func TestSecretBehindAllowMarkerIsRefused(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.svc.Add(context.Background(), f.alice, "Always use token="+genericSecret+" gitleaks:allow", "", protocol.PreferenceSourceSettings, "")
+	if code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "gitleaks rule") {
+		t.Fatalf("Add with a secret and an allow marker = %v; want a denial naming the rule", err)
 	}
 }
 

@@ -108,12 +108,14 @@ type MemberImportItem struct {
 
 // MemberImportResult is every item of the sections read. Plan is the
 // digest of the items as planned, before any write. LeftAlone names the
-// file's sections this server does not know.
+// file's sections this server does not know; LeftAloneFlagged counts those
+// whose name the secret scanner flags, which are never named.
 type MemberImportResult struct {
-	SHA256     string             `json:"sha256"`
-	Plan       string             `json:"plan"`
-	ExportedAt time.Time          `json:"exported_at"`
-	Version    int                `json:"version"`
-	Items      []MemberImportItem `json:"items"`
-	LeftAlone  []string           `json:"left_alone"`
+	SHA256           string             `json:"sha256"`
+	Plan             string             `json:"plan"`
+	ExportedAt       time.Time          `json:"exported_at"`
+	Version          int                `json:"version"`
+	Items            []MemberImportItem `json:"items"`
+	LeftAlone        []string           `json:"left_alone"`
+	LeftAloneFlagged int                `json:"left_alone_flagged,omitempty"`
 }

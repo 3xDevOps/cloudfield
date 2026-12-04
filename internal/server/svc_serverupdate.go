@@ -23,6 +23,7 @@ func init() {
 			Bus:         d.Bus,
 			StateDir:    UpdateStateDir(d.DataDir),
 			Database:    StorePath(d.DataDir),
+			Ledger:      d.Ledger,
 			Busy:        d.Runs.Busy,
 			CloseStarts: d.Runs.CloseStarts,
 			Releases:    d.Config.SelfUpdate.Releases,

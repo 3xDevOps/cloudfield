@@ -239,7 +239,10 @@ func TestALaunchClaimsTheSpareWithoutStartingItsAgentAgain(t *testing.T) {
 	if claimed.ID != spare {
 		t.Fatalf("the second launch made %s, want the spare %s", claimed.ID, spare)
 	}
-	if claimed.Task != "say pong again" || claimed.Status != domain.RunRunning || claimed.Spare || !slices.Equal(created, []domain.RunID{spare}) {
+	// The claim returns the row as it reads after the agent took the task,
+	// and the fake agent's turn can have ended by then.
+	turnOver := claimed.Status == domain.RunNeedsAttention && claimed.Reason == turnEndedReason
+	if claimed.Task != "say pong again" || claimed.Status != domain.RunRunning && !turnOver || claimed.Spare || !slices.Equal(created, []domain.RunID{spare}) {
 		t.Fatalf("claimed session = %+v, created %v", claimed, created)
 	}
 	if got := len(rt.all()); got != agents {

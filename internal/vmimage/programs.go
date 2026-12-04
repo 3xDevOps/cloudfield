@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
@@ -111,6 +112,13 @@ func (s *Store) buildProgram(ctx context.Context, home, executable, unit string)
 	if _, err = os.Stat(filepath.Join(pool, name)); err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	// ext4 rounds every file up to a block and needs an inode per entry.
+	bytes := (size*11/10 + int64(entries)*4096 + 16<<20) &^ (1<<20 - 1)
+	release, err := s.ledger.Book(disk.Optional, uint64(size+bytes), "an agent program's disk and the copy it is built from")
+	if err != nil {
+		return err
+	}
+	defer release()
 	work, err := os.MkdirTemp(s.tmpDir(), "program-")
 	if err != nil {
 		return err
@@ -132,13 +140,11 @@ func (s *Store) buildProgram(ctx context.Context, home, executable, unit string)
 	if err != nil || after != sum {
 		return errors.Join(errors.New("it changed while it was copied"), err)
 	}
-	// ext4 rounds every file up to a block and needs an inode per entry.
-	disk := filepath.Join(work, "disk.raw")
-	bytes := (size*11/10 + int64(entries)*4096 + 16<<20) &^ (1<<20 - 1)
-	if err = mkfs(ctx, disk, bytes, "aether-program", stage, "-O", "^has_journal", "-N", strconv.Itoa(entries+64)); err != nil {
+	built := filepath.Join(work, "disk.raw")
+	if err = mkfs(ctx, built, bytes, "aether-program", stage, "-O", "^has_journal", "-N", strconv.Itoa(entries+64)); err != nil {
 		return err
 	}
-	if err = os.Chmod(disk, 0o444); err != nil {
+	if err = os.Chmod(built, 0o444); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -146,7 +152,7 @@ func (s *Store) buildProgram(ctx context.Context, home, executable, unit string)
 	if err = os.MkdirAll(pool, 0o700); err != nil {
 		return err
 	}
-	if err = os.Rename(disk, filepath.Join(pool, name)); err != nil {
+	if err = os.Rename(built, filepath.Join(pool, name)); err != nil {
 		return err
 	}
 	return linkNewest(pool, name)

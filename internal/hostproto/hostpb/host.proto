@@ -74,6 +74,9 @@ message MachineReport {
   // "image:<config digest>", "program:sha256:<disk sum>" or
   // "pack:<base commit id>".
   repeated string staged = 17;
+  // Set while the freeze of the host's session VMs is not confirmed:
+  // "since <RFC3339>: <error>".
+  string fence_unconfirmed = 18;
 }
 
 message ReportReply {}

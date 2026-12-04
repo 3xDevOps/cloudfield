@@ -267,12 +267,50 @@ mounted. It is package `internal/guest/home`, API
   An agent that reads a login another session just refreshed reads the
   new login whole, unless another process in the VM still has the old one
   open. An `O_APPEND` write appends at the host's end of the file.
+- When a process in the VM replaces a file by rename while another opens
+  it, an open that found the old file gets `ESTALE` from the guest, and
+  Linux walks the path once more and opens the new file. Linux retries only
+  once, so a second replacement within that same open still reaches the
+  program as `ESTALE`.
 - The helper raises the mount's read-ahead
   (`/sys/class/bdi/<device>/read_ahead_kb`) from the kernel's 128 KiB to
   512 KiB, so a program started from the home, such as an agent's binary,
   loads in a quarter of the round trips. From 1 MiB on, a session that
   fills its memory can thrash for minutes, refaulting its own program,
   instead of being killed.
+- The helper repeats an operation whose connection dropped under it, with
+  the operation's id and attempt number. The service keeps the result of
+  every call that changes something (`Open`, `Write`, `Release`, `Fsync`,
+  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`) until the
+  helper reports the operation finished, and answers a repeat from it, so
+  an exclusive create, an append or a rename runs once. A repeat it holds
+  no result for is decided by one rule:
+  - Each run of the service has an id it sends with every reply, and the
+    helper sends with each attempt the id it last heard before the first.
+  - A repeat naming this run of the service, and not yet reported
+    finished, runs: its first attempt has run nowhere, as when a dropped
+    link loses a call just sent. A first attempt that arrives late is
+    answered from the repeat's run, or refused if that result is gone: the
+    service runs no call read from a connection older than the newest one
+    the guest has called on, since the guest dials again only after its
+    connection failed.
+  - Any other repeat may have run on an earlier run of the service, since
+    a restore starts a new monitor, so it runs only if a second run leaves
+    what one run leaves:
+
+  | Runs again | Fails with `EIO` |
+  | --- | --- |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs` (always) | |
+  | `Write` | `Write` on a handle opened with `O_APPEND` |
+  | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
+  | `Setattr` of the size or the times | `Setattr` of the mode |
+  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
+
+  A repeat that differs from the call kept under its id fails
+  with `EIO` too, as does a repeat numbered among the calls the service ran
+  past the 65,536 results it keeps. For each such failure the helper logs
+  `its result is lost, so it is not run again` on the console. A program
+  sees `EIO` from its `write`, `open`, `rename` or other call.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
@@ -447,9 +485,12 @@ the uid's passwd entry. `HOME`, Docker's default `PATH` and, on a terminal,
 `TERM=xterm` are added when the environment lacks them. A relative program
 is found from the working directory, which must exist; `Boot` creates the main
 process's, as Docker does. Every process starts as the helper binary in `/`
-with an empty environment, so its Go runtime ignores the program's
-`GOMEMLIMIT` or `GODEBUG`; it receives the program's environment on a
-memfd, enters the working directory and executes the program. Go's fork
+with only `GODEBUG=asyncpreemptoff=1` in its environment, so its Go runtime
+ignores the program's `GOMEMLIMIT` or `GODEBUG`; it receives the program's
+environment on a memfd, enters the working directory and executes the
+program. Go's runtime would otherwise interrupt an `execve` that waits on
+the file service for over 10 ms and every retry of it, so a program in a
+home served 40 ms away never started. Go's fork
 holds the helper until the child's exec, so a child that reached the
 [file service](#the-file-service) the helper serves would hang the VM; for
 the same reason the helper keeps no file on the file service open across

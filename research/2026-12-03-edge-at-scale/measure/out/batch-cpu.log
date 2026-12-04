@@ -1,0 +1,23 @@
+== idle -steps 1000,5000,10000,20000 -runs 3
+== idle -name idle-40k -steps 40000 -runs 1
+== splice -conns 1000 -runs 3
+== splice -name splice-4000 -conns 4000 -runs 1 -stream 5s
+== cpu -name cpu-plain-1core -procs 1 -cpus 0 -conns 1,8,64 -gib 8 -runs 3
+== cpu -name cpu-plain-1core-down -procs 1 -cpus 0 -conns 8 -gib 8 -runs 3 -dir down
+== cpu -name cpu-plain-1core-1k -procs 1 -cpus 0 -conns 8 -gib 1 -chunk 1024 -runs 3
+== cpu -name cpu-plain-multi -conns 1,8,64 -gib 8 -runs 3
+== cpu -name cpu-tls-1core -tls -procs 1 -cpus 0 -conns 1,8,64 -gib 4 -runs 3
+== cpu -name cpu-tls-multi -tls -conns 8 -gib 4 -runs 3
+== setup -name setup-tmpfs-1core -procs 1 -cpus 0 -n 3000 -conc 1,8,32 -runs 3
+== setup -name setup-tmpfs-multi -n 3000 -conc 8,32 -runs 3
+== setup -name setup-tmpfs-1core-bg2000 -procs 1 -cpus 0 -n 3000 -conc 8 -background 2000 -runs 3
+== setup -name setup-tls-tmpfs-1core -tls -procs 1 -cpus 0 -n 2000 -conc 8 -runs 3
+== enroll -name enroll-tmpfs-1core -procs 1 -cpus 0 -n 5000 -runs 3
+== enroll -name enroll-tls-tmpfs-1core -tls -procs 1 -cpus 0 -n 5000 -runs 3
+== relay -name regional-mem -conns 1000 -cpuconns  -runs 3
+== relay -name regional-plain-1core -procs 1 -cpus 0 -conns 0 -cpuconns 1,8,64 -gib 8 -runs 3
+== relay -name regional-tls-1core -tls -procs 1 -cpus 0 -conns 0 -cpuconns 8 -gib 4 -runs 3
+== storm -name storm-tmpfs-drain -n 10000 -mode drain -runs 3
+edgescale: first enrollment: not within 5m0s
+FAILED: storm -name storm-tmpfs-drain -n 10000 -mode drain -runs 3
+== storm -name storm-tmpfs-kill2 -n 10000 -mode kill -down 2s -runs 3

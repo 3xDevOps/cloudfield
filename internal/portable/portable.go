@@ -167,7 +167,7 @@ func (f *File) clean(item, reason string) bool {
 // It scans without a path, since gitleaks skips whole paths when given one,
 // and a gitleaks:allow marker in the text hides nothing.
 func Secret(text string) string {
-	hits := secretscan.ScanIgnoringAllow("", []byte(text))
+	hits := secretscan.Scan("", []byte(text))
 	if len(hits) == 0 {
 		return ""
 	}

@@ -43,20 +43,26 @@ func runImport(args []string) error {
 	overwrite := fs.Bool("overwrite", false, "replace an agent file that is already there and differs, if it still holds what the preview showed just before the write; a save after that check is lost")
 	dryRun := fs.Bool("dry-run", false, "print the preview and write nothing")
 	yes := fs.Bool("yes", false, "import without asking, after printing the preview")
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		args = append(slices.Clone(args[1:]), args[0])
+	// The file may stand anywhere among the flags, so that adding --yes
+	// to the end of any command this prints is the same command.
+	var files []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		files, args = append(files, fs.Arg(0)), fs.Args()[1:]
 	}
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
+	if len(files) != 1 {
 		return errors.New("usage: " + importUsage)
 	}
 	sections, err := onlySections(fs, *only)
 	if err != nil {
 		return err
 	}
-	content, err := readExportFile(fs.Arg(0))
+	content, err := readExportFile(files[0])
 	if err != nil {
 		return err
 	}
@@ -104,7 +110,11 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	if (p.AgentFiles || p.AgentMemory) && slices.Contains(preview.LeftAlone, portable.SectionFiles) {
 		return errors.New("the server does not read agent files; the server is older than this CLI, and an admin updates it with cloudfield server update; nothing was imported")
 	}
-	shown, adds := renderImport(preview, true)
+	byID := map[string]bool{}
+	for _, to := range p.Workspaces {
+		byID[to] = true
+	}
+	shown, adds := renderImport(preview, true, byID)
 	shown = fmt.Sprintf("from: exported %s, format %d, sha256 %s\n", preview.ExportedAt.Format(time.DateOnly), preview.Version, preview.SHA256) + shown
 	if adds == 0 || dryRun {
 		shown += "nothing was imported\n"
@@ -129,15 +139,22 @@ func importFile(c *protocol.Client, p protocol.MemberImportParams, dryRun, yes, 
 	if err := c.Call(protocol.MethodMemberImport, p, &res); err != nil {
 		return err
 	}
-	done, _ := renderImport(res, false)
+	done, _ := renderImport(res, false, byID)
 	_, err := io.WriteString(out, done)
 	return err
 }
 
 // renderImport is one line per item, as a preview or as done, and how many
-// would be or were added. Text from the file is shown with its controls
-// blanked and its format characters, such as bidi overrides, escaped.
-func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
+// would be or were added. Every text, cited file and workspace name is a
+// quoted field, so no text can pass for another field: a note line reads
+// `convention: "Use bun" files "web/package.json"`, a scoped preference
+// `"Use tabs" in "api"`; a valid kind and "(scope member)" come from
+// closed sets and print bare. A reason is server text that Go-quotes each
+// file value it names, so it gets escapeInvisible alone, which doubles no
+// backslash. An item whose workspace id is in byID, the person's
+// --workspace targets, was mapped by id and also shows the id, since two
+// workspaces may share a name.
+func renderImport(res protocol.MemberImportResult, preview bool, byID map[string]bool) (string, int) {
 	labels := map[string]string{protocol.ImportAdd: "added", protocol.ImportSkip: "skipped: ", protocol.ImportLeave: "left out: "}
 	if preview {
 		labels = map[string]string{protocol.ImportAdd: "would add", protocol.ImportSkip: "would skip: ", protocol.ImportLeave: "would leave out: "}
@@ -145,26 +162,37 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	var b strings.Builder
 	adds, notes, files, memory := 0, false, false, false
 	for _, it := range res.Items {
-		status, text := labels[it.Outcome]+it.Reason, it.Text
+		status, text := labels[it.Outcome]+escapeInvisible(it.Reason), ""
+		where := quoted(it.Workspace)
+		if it.WorkspaceID != "" && byID[it.WorkspaceID] {
+			where += " (" + it.WorkspaceID + ")"
+		}
 		note := strings.HasPrefix(it.Item, "note ")
 		switch {
 		case it.Path != "":
-			text = fmt.Sprintf("~/%s (%d bytes)", it.Path, it.Size)
+			text = fmt.Sprintf("~/%s (%d bytes)", visible(it.Path), it.Size)
 			if it.Memory {
 				text += ", agent memory"
 			}
 		case it.Text == "":
 		case note:
-			scope := ""
+			text = noteKind(it.Kind)
 			if it.Scope == protocol.MemoryScopeMember {
-				scope = " (scope member)"
+				text += " (scope member)"
 			}
-			text = it.Kind + scope + ": " + text
+			text += ": " + quoted(it.Text)
 			if len(it.Files) > 0 {
-				text += " [files: " + strings.Join(it.Files, ", ") + "]"
+				var files strings.Builder
+				files.WriteString(" files")
+				for _, f := range it.Files {
+					files.WriteString(" " + quoted(f))
+				}
+				text += files.String()
 			}
 		case it.Workspace != "":
-			text += " (in " + it.Workspace + ")"
+			text = quoted(it.Text) + " in " + where
+		default:
+			text = quoted(it.Text)
 		}
 		if it.Outcome == protocol.ImportAdd {
 			adds++
@@ -174,19 +202,26 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 				files, memory = true, memory || it.Memory
 				status = map[[2]bool]string{{true, false}: "would write", {true, true}: "would replace", {false, false}: "wrote", {false, true}: "replaced"}[[2]bool{preview, it.Replaces != ""}]
 			case note && it.PinnedForMe && preview:
-				status, text = status+" to "+it.Workspace, text+" (was pinned for you)"
+				status, text = status+" to "+where, text+" (was pinned for you)"
 			case note && it.PinnedForMe:
-				status, text = status+" to "+it.Workspace, text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
+				status, text = status+" to "+where, text+"; pin it again: cloudfield memory pin --workspace "+it.WorkspaceID+" --me "+it.ID
 			case note:
-				status += " to " + it.Workspace
+				status += " to " + where
 			case !it.Enabled:
 				status += ", turned off"
 			}
 		}
-		b.WriteString(strings.TrimRight(fmt.Sprintf("%-14s %-34s %s", it.Item, visible(status), visible(text)), " ") + "\n")
+		if text == "" {
+			_, _ = fmt.Fprintf(&b, "%-14s %s\n", it.Item, status)
+		} else {
+			_, _ = fmt.Fprintf(&b, "%-14s %-34s %s\n", it.Item, status, text)
+		}
 	}
 	for _, s := range res.LeftAlone {
-		_, _ = fmt.Fprintf(&b, "%-14s %s: this server does not read this section\n", "left alone", visible(s))
+		_, _ = fmt.Fprintf(&b, "%-14s %s: this server does not read this section\n", "left alone", quoted(s))
+	}
+	for range res.LeftAloneFlagged {
+		_, _ = fmt.Fprintf(&b, "%-14s a section whose name the secret scanner flags: this server does not read this section\n", "left alone")
 	}
 	if notes && preview {
 		b.WriteString("Imported notes are yours, unpinned, and readable by everyone in their workspace.\n")
@@ -200,15 +235,37 @@ func renderImport(res protocol.MemberImportResult, preview bool) (string, int) {
 	return b.String(), adds
 }
 
-// visible is printable with every code point a terminal draws as nothing
-// shown as an escape, so the text reads as it is stored. Cf, the variation
-// selectors and Other_Default_Ignorable together are Unicode's
-// default-ignorable set.
+// noteKind is a note's kind bare when it is one memory.add takes, and
+// quoted otherwise: the server checks it only for a note it would add.
+func noteKind(kind string) string {
+	switch kind {
+	case protocol.MemoryKindDecision, protocol.MemoryKindConvention, protocol.MemoryKindGotcha, protocol.MemoryKindPreference:
+		return kind
+	}
+	return quoted(kind)
+}
+
+// quoted is s as one field: visible, with each " escaped, between quotes.
+func quoted(s string) string {
+	return `"` + strings.ReplaceAll(visible(s), `"`, `\"`) + `"`
+}
+
+// visible renders s one-to-one, so no two texts preview the same: a
+// backslash is doubled, so every escape escapeInvisible adds is unambiguous.
 func visible(s string) string {
+	return escapeInvisible(strings.ReplaceAll(s, `\`, `\\`))
+}
+
+// escapeInvisible prints a rune as itself only when a terminal draws it
+// unmistakably, and everything else as an escape. Cf, the variation
+// selectors and Other_Default_Ignorable together are Unicode's
+// default-ignorable set. A server reason goes through it alone: each file
+// value in it is already Go-quoted, its backslashes doubled.
+func escapeInvisible(s string) string {
 	var b strings.Builder
-	for _, r := range printable(s) {
+	for _, r := range s {
 		switch {
-		case !unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
+		case r == ' ' || unicode.IsGraphic(r) && !unicode.In(r, unicode.Zs, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Zl, unicode.Zp) && r != '\u2800':
 			b.WriteRune(r)
 		case r > 0xffff:
 			_, _ = fmt.Fprintf(&b, "\\U%08x", r)

@@ -47,6 +47,7 @@ func TestReclaimDiskIgnoresAFloorLargerThanTheDisk(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) { cfg.RunContainerTTL = time.Hour })
 	run := closeRetained(t, e, "unreachable floor")
 	e.sched.cfg.MinFreeBytes = 200 << 30
+	useLedger(e.sched, 0)
 	var free atomic.Uint64
 	free.Store(50 << 30)
 	setFreeBytes(e, &free)
