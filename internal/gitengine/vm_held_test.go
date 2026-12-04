@@ -517,8 +517,8 @@ func TestThePruneKeepsATreeRecordedBeforeHeldPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("git", "-C", store, "ls-tree", "-r", tree)
-	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "src/feature.go") {
-		t.Fatalf("the recorded tree after the prune: %v\n%s", err, out)
+	if out, lsErr := cmd.CombinedOutput(); lsErr != nil || !strings.Contains(string(out), "src/feature.go") {
+		t.Fatalf("the recorded tree after the prune: %v\n%s", lsErr, out)
 	}
 	if _, err = exec.Command("git", "-C", store, "cat-file", "-p", tree+":src/feature.go").Output(); err != nil {
 		t.Fatalf("a file of the recorded tree after the prune: %v", err)
@@ -591,5 +591,51 @@ func TestPinRecordedTreesKeepsNoPinCache(t *testing.T) {
 	e.mu.Unlock()
 	if cached {
 		t.Fatalf("the pass kept the pin cache of a session that received nothing: %d objects", len(kept))
+	}
+}
+
+func TestAPassThatMissedAHistoryLeavesThePruneToPinIt(t *testing.T) {
+	e, repo, _ := recordedBeforeHeldPins(t, "ses2")
+	ctx := context.Background()
+	piped := func(input string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	blob := piped("package other\n", "hash-object", "-w", "--stdin")
+	other := piped("100644 blob "+blob+"\tother.go\n", "mktree")
+	base := gitOutput(t, repo, "rev-parse", "refs/heads/main^{tree}")
+	store := addRecordedStore(t, e, repo, "ses3", base, other)
+	alternates := filepath.Join(store, "objects", "info", "alternates")
+	saved, err := os.ReadFile(alternates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unreadable alternates file stands for a history discovery could
+	// not open, such as on EMFILE.
+	if err = os.Remove(alternates); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(alternates, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.PinRecordedTrees(ctx); err == nil {
+		t.Fatal("PinRecordedTrees with an unreadable history = nil, want its error")
+	}
+	if err = os.Remove(alternates); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(alternates, saved, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.pruneEvidence(ctx, "ws"); err != nil {
+		t.Fatal(err)
+	}
+	if out, catErr := exec.Command("git", "-C", store, "cat-file", "-p", other+":other.go").CombinedOutput(); catErr != nil {
+		t.Fatalf("the tree of the history discovery missed, after the prune: %v\n%s", catErr, out)
 	}
 }

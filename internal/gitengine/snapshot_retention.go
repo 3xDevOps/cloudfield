@@ -604,17 +604,17 @@ func (e *Engine) shareDetachedStore(ctx context.Context, key domain.RunID, works
 // evidence prune could delete them from under the history. It pins each
 // repository once per engine; a prune that reaches one first pins it itself.
 func (e *Engine) PinRecordedTrees(ctx context.Context) error {
-	borrowers, err := e.borrowers()
-	var errs []error
-	if err != nil {
-		errs = append(errs, err)
-	}
+	borrowers, discoverErr := e.borrowers()
+	errs := []error{discoverErr}
 	for _, repo := range slices.Sorted(maps.Keys(borrowers)) {
 		release, fenceErr := e.fenceRepo(ctx, repo)
 		if fenceErr != nil {
 			return fenceErr
 		}
-		err = e.pinRecordedTrees(ctx, repo, borrowers[repo])
+		err := e.pinRecordedTrees(ctx, repo, borrowers[repo])
+		if err == nil && discoverErr == nil {
+			e.markRecordedPinned(repo)
+		}
 		release()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -642,7 +642,17 @@ func (e *Engine) pinRecordedTreesOnce(ctx context.Context, repo string) error {
 	if err = e.pinRecordedTrees(ctx, repo, borrowers[filepath.Clean(repo)]); err != nil {
 		return fmt.Errorf("gitengine: pin recorded snapshot trees before the evidence prune: %w", err)
 	}
+	e.markRecordedPinned(repo)
 	return nil
+}
+
+// markRecordedPinned records that every history borrowing repo was found and
+// pinned, so later prunes of repo skip the pass. A pass whose discovery
+// failed for any history does not mark: that history may borrow repo.
+func (e *Engine) markRecordedPinned(repo string) {
+	e.mu.Lock()
+	e.recordedPinned[filepath.Base(filepath.Clean(repo))] = true
+	e.mu.Unlock()
 }
 
 // borrowers lists, by workspace repository, the sessions whose diff
@@ -733,8 +743,5 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 			return err
 		}
 	}
-	e.mu.Lock()
-	e.recordedPinned[filepath.Base(filepath.Clean(repo))] = true
-	e.mu.Unlock()
 	return nil
 }
