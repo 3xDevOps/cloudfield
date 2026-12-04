@@ -426,6 +426,8 @@ export interface Workspace {
   owner_member_id?: string
   /** The caller's role in this workspace; absent from a server older than workspace access. */
   role?: Member['role']
+  /** Whether its sessions may ask their owners questions; absent from a server without the setting. */
+  questions?: boolean
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */

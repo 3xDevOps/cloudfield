@@ -351,6 +351,16 @@ describe('needs you conditions', () => {
     expect(presentRun(asking, ctx)).toEqual({ state: 'waiting', reason: 'Waiting for Alice' })
   })
 
+  it('lets the server decide whom a needs-input report needs in a workspace with questions on', () => {
+    const asking = record({ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' })
+    const on = { workspaces: { [workspace.id]: { ...workspace, questions: true } } }
+    expect(needsYou(asking, stateContext(on))).toBeUndefined()
+    expect(needsYou(asking, stateContext({ ...on, inputItems: {} }))).toBeUndefined()
+    expect(needsYou(asking, stateContext({ ...on, inputItems: { [asking.id]: true } }))?.action(asking)).toEqual({ kind: 'reply', label: 'Reply' })
+    expect(needsYou(asking, stateContext())?.id).toBe('needs-input')
+    expect(needsYou({ ...asking, reason: 'turn interrupted' }, stateContext({ ...on, inputItems: {} }))?.id).toBe('needs-input')
+  })
+
   it("shows a paused run as Paused, not the agent's question", () => {
     const asking = record({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which database?' })
     expect(presentRun(asking, stateContext({ pausedRuns: { [asking.id]: true } }))).toEqual({ state: 'paused', reason: 'Paused' })
