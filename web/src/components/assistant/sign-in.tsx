@@ -1,5 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type CSSProperties, type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 import { TerminalPane } from '@/components/terminal-pane'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { ArrowLeft, Check, Copy, ExternalLink } from '@/components/icons'
@@ -17,6 +17,17 @@ import { cn } from '@/lib/utils'
 import { type Attachment, connectAttach } from '@/routes/terminal/attach'
 
 const vendor: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
+
+const grownRows = 12
+
+/** The box height that shows what `terminal` printed, at least `grownRows` rows, given the box's current chrome. */
+function grownHeight(terminal: Terminal, box: HTMLElement | null): number | undefined {
+  const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen')
+  if (!box || !screen?.offsetHeight || !terminal.rows) return undefined
+  const cell = screen.offsetHeight / terminal.rows
+  const used = terminal.buffer.active.baseY + terminal.buffer.active.cursorY + 1
+  return box.clientHeight - screen.offsetHeight + Math.max(grownRows, used + 1) * cell
+}
 
 /**
  * Runs the agent's sign-in in the assistant's own container, so the login it writes is the assistant's alone.
@@ -56,7 +67,7 @@ function CopyLink({ url, source }: { url: string; source: RefObject<HTMLElement 
  * The terminal shows from the start unless `terminal` is false, which only Claude's sign-in honours, since another agent's device code
  * is read from the terminal.
  */
-export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAttached, onExit, initialLine, input, ended: over = false, terminal: terminalFirst = true, paste = false, footer, className, terminalClassName, children }: {
+export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAttached, onExit, initialLine, input, ended: over = false, terminal: terminalFirst = true, paste = false, grow = false, footer, className, terminalClassName, children }: {
   agent: { name: string; display_name: string }
   socket: () => string
   onDone?: () => void
@@ -73,6 +84,8 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   ended?: boolean
   terminal?: boolean
   paste?: boolean
+  /** From tablet width the terminal starts at 12 rows and grows with what it printed. */
+  grow?: boolean
   /** Replaces Close and Done; `exited` is whether the terminal's process ended. */
   footer?: (exited: boolean) => ReactNode
   className?: string
@@ -97,6 +110,15 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   const [liveURL, setLiveURL] = useState<string>()
   const [screenURL, setScreenURL] = useState<string>()
   const replayed = useRef(false)
+  const box = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number>()
+  const growing = useRef(grow)
+  growing.current = grow
+  const drawn = useRef((_terminal: Terminal, _replay: boolean) => {})
+  drawn.current = (shown, replay) => {
+    if (replay) setScreenURL(readScreenURL(shown.buffer.active, shown.cols, agent.name))
+    if (growing.current) setHeight(grownHeight(shown, box.current))
+  }
   const [said, setSaid] = useState('')
   const [sent, setSent] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -140,7 +162,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
         setSaid(lastLine(text))
         const shown = live.current
         if (kind === 'replay-end') replayed.current = true
-        shown?.write(chunk, kind === 'replay-end' ? () => setScreenURL(readScreenURL(shown.buffer.active, shown.cols, agent.name)) : undefined)
+        shown?.write(chunk, () => drawn.current(shown, kind === 'replay-end'))
       },
       onAttached: () => {
         wasAttached = true
@@ -199,7 +221,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
   useEffect(() => {
     if (!terminal) return
     for (const chunk of output.current) terminal.write(chunk)
-    if (replayed.current) terminal.write('', () => setScreenURL(readScreenURL(terminal.buffer.active, terminal.cols, agent.name)))
+    terminal.write('', () => drawn.current(terminal, replayed.current))
     live.current = terminal
     return () => {
       live.current = null
@@ -229,7 +251,7 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
     setAttempt((n) => n + 1)
   }
   return (
-    <section aria-label={`Sign in to ${agent.display_name}`} className={cn('flex min-h-0 flex-col gap-3', className)}>
+    <section data-sign-in-terminal="" aria-label={`Sign in to ${agent.display_name}`} className={cn('flex min-h-0 flex-col gap-3', className)}>
       {back && (
         <div>
           <Button size="sm" variant="ghost" onClick={() => {
@@ -281,7 +303,11 @@ export function SignInTerminal({ agent, socket, onDone, back, reattaches, onAtta
       {sent && <p className="sr-only" aria-live="polite">{said}</p>}
       {(shown || settled || forced) && (
         // The fit addon sizes the terminal from this box, so its height must not follow the terminal's.
-        <div className={cn('h-[min(32rem,70dvh)] min-h-64', terminalClassName)}>
+        <div
+          ref={box}
+          style={grow && height ? { '--grown-height': `${height}px` } as CSSProperties : undefined}
+          className={cn('h-[min(32rem,70dvh)] min-h-64', grow && 'max-md:h-auto md:h-[var(--grown-height,16rem)] md:max-h-[min(32rem,60dvh)]', terminalClassName)}
+        >
           <TerminalPane controller={controller} />
         </div>
       )}

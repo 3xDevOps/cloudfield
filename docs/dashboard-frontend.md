@@ -7385,9 +7385,12 @@ share line and the Automatic line each sit under the switch they explain.
 signs a default login in, `add` adds a Claude Code login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
 `login`, an added one). The store holds only that, never anything typed, and
-is not persisted. Below 768px the dialog is a full-height sheet. A
+is not persisted. Below 768px the dialog is a full-height sheet whose
+actions stay at its bottom, above the keyboard, while the step's body
+scrolls; wider, it is 576px, and 768px on the Sign in step. A
 `StepIndicator` (`ui/step-indicator.tsx`) shows Name, Sign in and Done for
-`add`, Sign in and Done otherwise.
+`add`, Sign in and Done otherwise; a sign-in that added nothing crosses out
+the last step and names it "Not added".
 
 **Name** checks the name as it is typed against the server's rule
 (`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
@@ -7406,9 +7409,14 @@ the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
 clears itself; the code stays in that field's state alone. A device code is
 read in the terminal, never picked out of its words. The terminal opens only
 the links the button would; any other prints "Not opened, as it is not a
-<vendor> sign-in page:" and the link as text. The footer says closing leaves
-the sign-in running and, from `sign_in.ends_at`, that in about <n> minutes it
-is stopped and nothing is added. **Cancel sign-in** calls
+<vendor> sign-in page:" and the link as text. A link printed before the
+dialog attached arrives in the replayed screen, which drops terminal link
+targets: it is read from the drawn rows, joining the rows the terminal
+wrapped, and one ending at the right edge is left to the terminal, as the
+agent may have broken it across lines. From 768px the terminal starts at 12
+rows and grows with what it printed. The footer reads "Close keeps it
+running. Ends by itself in about <n> more minutes; nothing is added.", <n>
+from `sign_in.ends_at` and updated as it passes. **Cancel sign-in** calls
 `agent.login.cancel` and shows a refusal verbatim; **Close** leaves the
 sign-in running. The dialog waits on `agent.login.result`, waiting again on
 an answer the server did not give.
@@ -7418,11 +7426,15 @@ an answer the server did not give.
 for shares** switches, the same calls as on its row; a login billed per use
 says why it is off for shares. A sign-in that added nothing shows the
 server's words verbatim under "Nothing was added", with **Start again**.
+A guide the server names in its words (`docs/<file>.md#<anchor>`) is a link
+to that guide on GitHub (`ui/server-text.tsx`).
 
 A running sign-in comes from `sign_in` in `agent.login.list`, so a reload or
 another device finds it: the Claude Code row and every dialog entry show
-"Sign-in for <name> is still running", when it ends by itself, **Return to
-the sign-in** and **Cancel sign-in**. The page waits on its result and reads
+"Sign-in for <name> is still running", the same "Ends by itself" line,
+**Return to the sign-in** and **Cancel sign-in**. While the page shows a
+filled Sign in or Return to the sign-in, it holds the header primary, so the
+phone tab bar's **New** is drawn unfilled. The page waits on its result and reads
 the list again when it ends or the dialog closes. **Sign in again** of an
 added login sends `replace` with the login's id.
 

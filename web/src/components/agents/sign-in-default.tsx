@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { label } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
-import { LoginFacts, NothingAdded } from '@/components/agents/sign-in-parts'
+import { LoginFacts, NothingAdded, StepBody } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -107,14 +107,16 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
     return (
       <>
         {header}
-        <StepIndicator steps={steps} current={1} />
+        <StepIndicator steps={failure ? [steps[0]!, 'Not signed in'] : steps} current={1} failed={!!failure} />
         {failure ? (
           <NothingAdded title="Not signed in" text={failure} onClose={closeSignIn} onAgain={again} />
         ) : (
           <>
-            <Callout tone="done" title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
-              {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
-            </Callout>
+            <StepBody>
+              <Callout tone="done" title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
+                {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
+              </Callout>
+            </StepBody>
             <div className={dialogFooterClass}>
               <Button onClick={closeSignIn}>Done</Button>
             </div>
@@ -137,14 +139,15 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
           input={input}
           paste={claude}
           onExit={() => setExited(true)}
+          grow
           className="max-md:flex-1"
-          terminalClassName="h-80 max-md:h-auto max-md:min-h-64 max-md:flex-1"
+          terminalClassName="max-md:min-h-64 max-md:flex-1"
           footer={(over) => (
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <p className="min-w-0 flex-1 text-ui-sm text-muted">
+            <div className="flex flex-col gap-2">
+              <p className="text-ui-sm text-muted">
                 {over
-                  ? <>The connection to the sign-in dropped. It keeps running in the Environment terminal tab <span className="font-code">{tab}</span>.</>
-                  : <>Closing this leaves the sign-in running in the Environment terminal tab <span className="font-code">{tab}</span>.</>}
+                  ? <>The connection dropped. The sign-in keeps running in the Environment terminal tab <span className="font-code">{tab}</span>.</>
+                  : <>Close keeps it running in the Environment terminal tab <span className="font-code">{tab}</span>.</>}
               </p>
               <div className={dialogFooterClass}>
                 {!over && (

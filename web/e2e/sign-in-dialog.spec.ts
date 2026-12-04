@@ -15,7 +15,7 @@ test('adds a subscription login and shows what was added with its switches live'
   await openAgents(page, alice)
   await startAdd(page, 'team-max')
   const dialog = signInDialog(page)
-  await expect(dialog.getByText(/In about 1[45] minutes it is stopped and nothing is added\./)).toBeVisible()
+  await expect(dialog.getByText(/Ends by itself in about 1[45] more minutes; nothing is added\./)).toBeVisible()
   await pasteCode(dialog, 'sub-ada')
   await expect(dialog.getByRole('heading', { name: 'Added team-max' })).toBeVisible({ timeout: 60_000 })
   await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max · ada@example.com · Test Org')
@@ -44,6 +44,20 @@ test('cancels a sign-in midway and adds nothing', async ({ page, aether }) => {
   expect(sign_in).toBeUndefined()
 })
 
+test('a dialog opened after the sign-in printed its link still offers Open sign-in page and Copy link', async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice')
+  await openAgents(page, alice)
+  await startAdd(page, 'late')
+  const dialog = signInDialog(page)
+  await dialog.getByRole('button', { name: 'Close' }).last().click()
+  await expect(dialog).toBeHidden()
+  await claudeRow(page).getByRole('button', { name: 'Return to the sign-in' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Sign in to late' })).toBeVisible()
+  await expectLink(dialog)
+  await dialog.getByRole('button', { name: 'Cancel sign-in' }).click()
+  await expect(dialog).toBeHidden({ timeout: 60_000 })
+})
+
 test('a sign-in left running is offered again after a reload, and returns to it', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
@@ -54,7 +68,7 @@ test('a sign-in left running is offered again after a reload, and returns to it'
   await expect(claudeRow(page)).toContainText('Sign-in for later is still running')
   await page.reload()
   await expect(claudeRow(page)).toContainText('Sign-in for later is still running')
-  await expect(claudeRow(page)).toContainText(/It ends by itself in about \d+ minutes?, and then nothing is added\./)
+  await expect(claudeRow(page)).toContainText(/Ends by itself in about \d+ more minutes?; nothing is added\./)
 
   await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
   await expect(dialog.getByRole('status').filter({ hasText: 'Sign-in for later is still running' })).toBeVisible()
@@ -91,6 +105,9 @@ for (const [ending, text] of [
     await pasteCode(dialog, ending)
     const alert = dialog.getByRole('alert').filter({ hasText: 'Nothing was added' })
     await expect(alert).toContainText(text, { timeout: 60_000 })
+    if (ending.startsWith('apikey')) {
+      await expect(alert.getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' })).toHaveAttribute('href', 'https://github.com/3xDevOps/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
+    }
     await expect(dialog.getByRole('button', { name: 'Start again' })).toBeVisible()
     const { logins } = await alice.api.rpc<{ logins: { name: string }[] }>('agent.login.list', { agent: 'claude' })
     expect(logins.map((login) => login.name)).toEqual(['default'])

@@ -1,30 +1,56 @@
-// The sign-in dialog at phone width: a full-height sheet whose terminal text
-// a person can select and copy, as a device code must be. The sign-in runs
-// the stand-in `claude` in a container of its own; see sign-in.ts.
+// The sign-in dialog at phone width: a full-height sheet whose actions stay
+// at the bottom, above the keyboard, and whose terminal text a person can
+// select and copy, as a device code must be. The sign-in runs the stand-in
+// `claude` in a container of its own; see sign-in.ts.
 
-import { expect } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 import { dockerReachable } from './harness/server'
 import { test } from './mobile'
-import { memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd } from './sign-in'
+import { claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ colorScheme: 'dark' })
 
-test('adds a login from a full-height sheet whose terminal text can be selected and copied', async ({ page, context, aether }) => {
+const keyboard = 300
+
+/** With a keyboard covering the bottom (iOS shrinks only the visual viewport), `field` and `action` stay above it. */
+async function aboveKeyboard(page: Page, field: Locator, action: Locator) {
+  await field.focus()
+  const top = page.viewportSize()!.height - keyboard
+  // useKeyboardInset rewrites the property on each visualViewport change, so every attempt writes it again.
+  await expect.poll(async () => {
+    await page.evaluate((inset) => document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`), keyboard)
+    const boxes = [await field.boundingBox(), await action.boundingBox()]
+    return Math.max(...boxes.map((box) => (box ? box.y + box.height : Infinity)))
+  }).toBeLessThanOrEqual(top)
+  await page.evaluate(() => document.documentElement.style.setProperty('--keyboard-inset', '0px'))
+}
+
+test('adds a login from a full-height sheet whose terminal text can be selected and copied, and returns to it with its link', async ({ page, context, aether }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
-  await startAdd(page, 'phone')
+  await claudeRow(page).getByRole('button', { name: 'Add login' }).click()
   const dialog = signInDialog(page)
   const viewport = page.viewportSize()!
   const box = (await dialog.boundingBox())!
   expect(box.y).toBeLessThanOrEqual(1)
   expect(Math.round(box.y + box.height)).toBeGreaterThanOrEqual(viewport.height - 1)
 
+  const start = dialog.getByRole('button', { name: 'Start sign-in' })
+  const startBox = (await start.boundingBox())!
+  expect(startBox.y + startBox.height).toBeGreaterThan(viewport.height - 100)
+  const name = dialog.getByRole('textbox', { name: 'Name' })
+  await name.fill('phone')
+  await aboveKeyboard(page, name, start)
+  await start.click()
+  await expect(dialog.getByRole('heading', { name: 'Sign in to phone' })).toBeVisible()
+  await expectLink(dialog)
+  await aboveKeyboard(page, dialog.getByRole('textbox', { name: 'Paste code' }), dialog.getByRole('button', { name: 'Close' }).last())
+
   const rows = dialog.locator('.xterm-rows')
-  await expect(rows).toContainText('Paste code here if prompted')
   // The xterm screen above the text rows takes the pointer, so select by position.
   const word = (await rows.getByText(/Opening/).first().boundingBox())!
   await page.mouse.move(word.x + 1, word.y + word.height / 2)
@@ -35,6 +61,15 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await page.getByRole('menuitem', { name: 'Copy selection' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/Opening/)
 
+  // Returning reattaches to a sign-in that printed its link long before.
+  await dialog.getByRole('button', { name: 'Close' }).last().click()
+  await expect(dialog).toBeHidden()
+  await claudeRow(page).getByRole('button', { name: 'Return to the sign-in' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Sign in to phone' })).toBeVisible()
+  await expectLink(dialog)
+
   await pasteCode(dialog, 'sub-phone')
   await expect(dialog.getByRole('heading', { name: 'Added phone' })).toBeVisible({ timeout: 60_000 })
+  const done = (await dialog.getByRole('button', { name: 'Done' }).boundingBox())!
+  expect(done.y + done.height).toBeGreaterThan(viewport.height - 100)
 })

@@ -1,12 +1,13 @@
 import { useEffect, useId, useState } from 'react'
 import { AddedSwitches, loginAgent, names, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
-import { LeaveNote, LoginFacts, NothingAdded, RunningSignIn, type SignInOutcome, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
+import { LeaveNote, LoginFacts, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useCancelSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
 import { SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { ServerText } from '@/components/ui/server-text'
 import { Label } from '@/components/ui/label'
 import { StepIndicator } from '@/components/ui/step-indicator'
 import { api, type Api } from '@/lib/api'
@@ -48,10 +49,11 @@ function NameStep({ taken, shareNew, sharedWith, busy, error, onStart }: {
   const problem = loginNameProblem(name, taken)
   const shared = share ?? shareNew
   return (
-    <form className="flex flex-col gap-3" onSubmit={(event) => {
+    <form className="flex min-h-0 flex-col gap-3 max-md:flex-1" onSubmit={(event) => {
       event.preventDefault()
       if (name && !problem) onStart(name, shared)
     }}>
+      <StepBody>
       <div className="flex flex-col gap-1">
         <Label htmlFor={field}>Name</Label>
         <Input
@@ -79,9 +81,10 @@ function NameStep({ taken, shareNew, sharedWith, busy, error, onStart }: {
       </p>
       {error && (
         <Callout tone="failed" role="alert" title="Sign-in not started">
-          <span className="font-code">{error}</span>
+          <span className="font-code"><ServerText text={error} /></span>
         </Callout>
       )}
+      </StepBody>
       <div className={dialogFooterClass}>
         <Button type="button" variant="secondary" disabled={busy} onClick={closeSignIn}>Cancel</Button>
         <Button type="submit" disabled={busy || !name || problem !== null}>Start sign-in</Button>
@@ -139,13 +142,15 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         <DialogHeader>
           <DialogTitle>{added ? (replacing ? 'Signed in again:' : 'Added') : 'Not added:'} <span className="font-code">{phase.name}</span></DialogTitle>
         </DialogHeader>
-        <StepIndicator steps={steps} current={offset + 1} />
+        <StepIndicator steps={added ? steps : [...steps.slice(0, -1), 'Not added']} current={offset + 1} failed={!added} />
         {added ? (
           <>
-            <Callout tone="done" title={<span role="status"><LoginFacts login={added} /></span>}>
-              {place >= 0 && <p className="text-ui-sm text-text">{replacing ? `Kept as number ${place + 1} in your order.` : `Added as number ${place + 1} in your order.`}</p>}
-              <AddedSwitches login={added} sharedWith={sharedWith} client={client} onChanged={reload} />
-            </Callout>
+            <StepBody>
+              <Callout tone="done" title={<span role="status"><LoginFacts login={added} /></span>}>
+                {place >= 0 && <p className="text-ui-sm text-text">{replacing ? `Kept as number ${place + 1} in your order.` : `Added as number ${place + 1} in your order.`}</p>}
+                <AddedSwitches login={added} sharedWith={sharedWith} client={client} onChanged={reload} />
+              </Callout>
+            </StepBody>
             <div className={dialogFooterClass}>
               <Button onClick={closeSignIn}>Done</Button>
             </div>
@@ -170,22 +175,19 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
           socket={() => client.agentLoginSocket(running.id)}
           reattaches
           paste
+          grow
           onAttached={() => void reload()}
           className="max-md:flex-1"
-          terminalClassName="h-80 max-md:h-auto max-md:min-h-64 max-md:flex-1"
+          terminalClassName="max-md:min-h-64 max-md:flex-1"
           footer={() => (
-            <>
-              {cancelError && <Callout tone="failed" role="alert" title="Not cancelled"><span className="font-code">{cancelError}</span></Callout>}
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="min-w-0 flex-1">
-                  <LeaveNote endsAt={signIn?.login_id === running.id ? signIn.ends_at : undefined} where="return to it from Agents" />
-                </div>
-                <div className={dialogFooterClass}>
-                  <Button variant="secondary" disabled={cancelling} onClick={() => cancel(running.id)}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>
-                  <Button variant="secondary" onClick={closeSignIn}>Close</Button>
-                </div>
+            <div className="flex flex-col gap-2">
+              {cancelError && <Callout tone="failed" role="alert" title="Not cancelled"><span className="font-code"><ServerText text={cancelError} /></span></Callout>}
+              <LeaveNote endsAt={signIn?.login_id === running.id ? signIn.ends_at : undefined} />
+              <div className={dialogFooterClass}>
+                <Button variant="secondary" disabled={cancelling} onClick={() => cancel(running.id)}>{cancelling ? 'Cancelling…' : 'Cancel sign-in'}</Button>
+                <Button variant="secondary" onClick={closeSignIn}>Close</Button>
               </div>
-            </>
+            </div>
           )}
         />
       </>
@@ -205,10 +207,14 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       </DialogHeader>
       <StepIndicator steps={steps} current={0} />
       {signIn ? (
-        <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name })} onCancelled={() => void reload()} />
+        <StepBody>
+          <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name })} onCancelled={() => void reload()} />
+        </StepBody>
       ) : replacing ? (
         <>
-          {error && <Callout tone="failed" role="alert" title="Sign-in not started"><span className="font-code">{error}</span></Callout>}
+          <StepBody>
+            {error && <Callout tone="failed" role="alert" title="Sign-in not started"><span className="font-code"><ServerText text={error} /></span></Callout>}
+          </StepBody>
           <div className={dialogFooterClass}>
             <Button variant="secondary" disabled={busy} onClick={closeSignIn}>Cancel</Button>
             <Button disabled={busy} onClick={() => start(replacing.name, { replace: replacing.id })}>Start sign-in</Button>
@@ -241,7 +247,7 @@ export function SignInDialog({ client = api }: { client?: Api }) {
       <DialogContent
         aria-describedby={undefined}
         className={cn(
-          'flex flex-col sm:max-w-3xl',
+          'flex flex-col sm:max-w-xl sm:has-[[data-sign-in-terminal]]:max-w-3xl',
           'max-md:h-[calc(100dvh-var(--keyboard-inset,0px))] max-md:max-h-none max-md:rounded-none max-md:border-0 max-md:pt-[calc(1rem+var(--safe-top))]',
         )}
       >

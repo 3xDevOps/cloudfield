@@ -2,11 +2,13 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { ServerText } from '@/components/ui/server-text'
 import { dialogFooterClass } from '@/components/ui/dialog'
 import { ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
 import type { AgentLogin, AgentLoginSignIn } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { sameIdentity } from '@/store'
 import { unanswered } from '@/store/optimistic'
 
@@ -54,19 +56,24 @@ export function useMinutesLeft(endsAt: string | undefined): number | undefined {
   return Math.max(1, Math.ceil((Date.parse(endsAt) - Date.now()) / 60_000))
 }
 
-export function minutesWords(minutes: number): string {
-  return `${minutes} minute${minutes === 1 ? '' : 's'}`
+/** The time a running sign-in has left, as the dialog and the Agents page both say it. */
+export function endsWords(minutes: number): string {
+  return `Ends by itself in about ${minutes} more minute${minutes === 1 ? '' : 's'}; nothing is added.`
 }
 
-/** What leaving a running sign-in does, and what its end does. */
-export function LeaveNote({ endsAt, where }: { endsAt?: string; where: ReactNode }) {
+/** What leaving a running sign-in does, and the time it has left. */
+export function LeaveNote({ endsAt }: { endsAt?: string }) {
   const minutes = useMinutesLeft(endsAt)
   return (
     <p className="text-ui-sm text-muted">
-      Closing this leaves the sign-in running; {where}.
-      {minutes !== undefined && ` In about ${minutesWords(minutes)} it is stopped and nothing is added.`}
+      Close keeps it running.{minutes !== undefined && ` ${endsWords(minutes)}`}
     </p>
   )
+}
+
+/** A dialog step's body: on a phone sheet it scrolls, so the actions after it stay at the bottom. */
+export function StepBody({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:flex-1 max-md:overflow-y-auto', className)}>{children}</div>
 }
 
 /** Cancels a running sign-in on the server, showing its refusal verbatim. */
@@ -106,7 +113,7 @@ export function RunningSignIn({ signIn, client, agent, onReturn, onCancelled, cl
       tone="neutral"
       role="status"
       className={className}
-      title={<>Sign-in for <span className="font-code">{signIn.name}</span> is still running</>}
+      title={<span className="text-text">Sign-in for <span className="font-code">{signIn.name}</span> is still running</span>}
       actions={
         <>
           <Button size="sm" onClick={onReturn}>Return to the sign-in</Button>
@@ -114,8 +121,8 @@ export function RunningSignIn({ signIn, client, agent, onReturn, onCancelled, cl
         </>
       }
     >
-      {minutes !== undefined && <p>It ends by itself in about {minutesWords(minutes)}, and then nothing is added.</p>}
-      {error && <p role="alert" className="font-code text-ui-sm break-words text-state-failed">{error}</p>}
+      {minutes !== undefined && <p className="text-ui-sm text-muted">{endsWords(minutes)}</p>}
+      {error && <p role="alert" className="font-code text-ui-sm break-words text-state-failed"><ServerText text={error} /></p>}
     </Callout>
   )
 }
@@ -134,9 +141,11 @@ export function LoginFacts({ login }: { login: AgentLogin }) {
 export function NothingAdded({ title = 'Nothing was added', text, onAgain, onClose }: { title?: string; text: string; onAgain: () => void; onClose: () => void }) {
   return (
     <>
-      <Callout tone="failed" role="alert" title={title}>
-        <span className="font-code">{text}</span>
-      </Callout>
+      <StepBody>
+        <Callout tone="failed" role="alert" title={title}>
+          <span className="font-code"><ServerText text={text} /></span>
+        </Callout>
+      </StepBody>
       <div className={dialogFooterClass}>
         <Button variant="secondary" onClick={onClose}>Close</Button>
         <Button onClick={onAgain}>Start again</Button>

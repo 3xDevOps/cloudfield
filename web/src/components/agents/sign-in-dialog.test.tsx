@@ -143,7 +143,7 @@ describe('sign-in dialog: add', () => {
 
   it('shows a refusal in the dialog verbatim and says nothing was added', async () => {
     const user = userEvent.setup()
-    const refusal = 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login; nothing was added'
+    const refusal = 'the sign-in saved an Anthropic Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Keep the key as your default login or as a workspace secret (docs/harnesses.md#use-an-api-key); nothing was added'
     show({
       agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000004' })),
       agentLoginResult: vi.fn(async () => { throw new ApiError(200, refusal) }),
@@ -154,6 +154,10 @@ describe('sign-in dialog: add', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toBe(`Nothing was added${refusal}`)
+    expect(within(alert).getByRole('link', { name: 'docs/harnesses.md#use-an-api-key' }).getAttribute('href')).toBe('https://github.com/3xDevOps/cloudfield/blob/main/docs/harnesses.md#use-an-api-key')
+    const steps = within(dialog).getByRole('list', { name: 'Steps' })
+    expect(steps.textContent).not.toContain('Done')
+    expect(steps.querySelector('[aria-current="step"]')!.textContent).toBe('Not added, failed')
     await user.click(within(dialog).getByRole('button', { name: 'Start again' }))
     expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeDefined()
   })
@@ -177,8 +181,10 @@ describe('sign-in dialog: add', () => {
     await waitFor(() => expect(useSignInDialog.getState().target).toBeNull())
   })
 
-  it('says how long the sign-in runs from the server, and leaves it running on Close', async () => {
-    const user = userEvent.setup()
+  it('counts down the time the server gives the sign-in, and leaves it running on Close', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    onTestFinished(() => { vi.useRealTimers() })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const endsAt = new Date(Date.now() + 14 * 60_000 - 1000).toISOString()
     const client = show({
       agentLoginState: vi.fn(async () => state({ sign_in: { login_id: 'lgn-run00000001', name: 'spare', ends_at: endsAt } })),
@@ -186,7 +192,9 @@ describe('sign-in dialog: add', () => {
     })
     act(() => openSignIn({ agent: 'claude', mode: 'add', login: 'lgn-run00000001' }))
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('Closing this leaves the sign-in running; return to it from Agents. In about 14 minutes it is stopped and nothing is added.')).toBeDefined()
+    expect(await within(dialog).findByText('Close keeps it running. Ends by itself in about 14 more minutes; nothing is added.')).toBeDefined()
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(within(dialog).getByText('Close keeps it running. Ends by itself in about 13 more minutes; nothing is added.')).toBeDefined()
     await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(client.agentLoginCancel).not.toHaveBeenCalled()
     expect(useSignInDialog.getState().target).toBeNull()
@@ -225,7 +233,7 @@ describe('sign-in dialog: returning', () => {
     const dialog = await screen.findByRole('dialog')
     const running = await within(dialog).findByRole('status')
     expect(running.textContent).toContain('Sign-in for team-max is still running')
-    expect(running.textContent).toContain('It ends by itself in about 5 minutes, and then nothing is added.')
+    expect(running.textContent).toContain('Ends by itself in about 5 more minutes; nothing is added.')
     expect(within(dialog).queryByRole('textbox', { name: 'Name' })).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Cancel sign-in' })).toBeDefined()
     await user.click(within(dialog).getByRole('button', { name: 'Return to the sign-in' }))

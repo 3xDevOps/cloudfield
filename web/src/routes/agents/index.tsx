@@ -30,7 +30,7 @@ import { GitHubConnect } from '@/routes/onboarding/github-connect'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { rememberChoice, rememberedChoice, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useLoginsServer } from '@/store/hooks'
+import { useCapability, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
 import { openSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addScreen = '@add'
@@ -150,6 +150,8 @@ function AgentsRoute({ client = api }: RouteProps & { client?: Api }) {
   const canSignIn = caps.hasWS('terminal')
   const canAddLogin = canSignIn && loginsServer && logins.logins !== null
   const firstSignIn = signIn ? undefined : agents?.find((agent) => agent.installed === true && agent.login_command && agent.login_found === false)?.name
+  // The phone tab bar's New stays unfilled while this page shows its own filled button.
+  useHeaderPrimary(!screen && ((canSignIn && firstSignIn !== undefined) || (!!signIn && loginsServer && claudeInstalled)))
   const loading = useDelayed(agents === null && error === null)
   const canSetUp = caps.hasMethod('agent.install') || caps.hasWS('terminal')
   const settingUp = agents?.find((agent) => agent.name === screen)
