@@ -39,9 +39,11 @@ type HomeHandle struct {
 	// stale, and so is the handle while the service holds its id for another
 	// file or for one file through another share, which the guest sees as
 	// another file with its own locks: lock calls answer EBADFD, other calls
-	// ESTALE, and a repeat of the Open that bound the id ESTALE in place of
-	// its kept answer. A node of 0 and an unset share are compared with
-	// nothing.
+	// ESTALE, and a repeat of the Open that bound the id EIO in place of its
+	// kept answer, which Linux does not run again as it would after ESTALE.
+	// Once a handle names its node, a path that now holds a symlink, a
+	// directory or a special file is stale too. A node of 0 and an unset
+	// share are compared with nothing.
 	Node          uint64  `protobuf:"varint,3,opt,name=node,proto3" json:"node,omitempty"`
 	Share         *uint32 `protobuf:"varint,4,opt,name=share,proto3,oneof" json:"share,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -335,8 +337,8 @@ type HomeErrnoReply struct {
 	Errno int32                  `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"`
 	// lock_seq is set by Lock, LockRelease and Release: it counts up, from 1
 	// in each run of the service, in the order the service decided the calls'
-	// answers. An Open that replaces a handle id's file also ends that file's
-	// locks, and carries no number. The guest applies lock answers to its own
+	// answers. An Open that replaces a handle id's file also ends the locks
+	// it was the last link of, and carries no number. The guest applies lock answers to its own
 	// lock table in this order, not in operation order. A replayed answer
 	// carries its first number. The numbers skip: a Getlk and each try of a
 	// wait use one, so a missing number is no lost answer, and the guest

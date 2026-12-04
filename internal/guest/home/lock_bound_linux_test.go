@@ -21,16 +21,43 @@ func fullLockTable(c *bootCase) uint64 {
 	c.open(lockBoot, 1)
 	c.want(lockBoot, 2, 1, c.f.span(1, unix.F_WRLCK, 0, 0), 0)
 	c.want(lockBoot, 3, 1, c.f.flock(unix.F_RDLCK), 0)
+	return fillTable(c, &c.k.lockTable, 4)
+}
+
+// fillTable keeps results of the lock boot's calls in t, numbered from n with
+// done-below at 1, until t holds maxKept, and returns the next number.
+func fillTable(c *bootCase, t *table, n uint64) uint64 {
+	c.t.Helper()
 	info := &grpc.UnaryServerInfo{FullMethod: "/guestpb.Home/Fsync"}
 	handler := func(context.Context, any) (any, error) { return &guestpb.HomeErrnoReply{}, nil }
-	n := uint64(4)
-	for ; len(c.k.lockTable.results) < maxKept; n++ {
+	for ; len(t.results) < maxKept; n++ {
 		ctx := metadata.NewIncomingContext(c.t.Context(), metadata.Pairs(OpIDKey, lockBoot+"-"+strconv.FormatUint(n, 10), AttemptKey, "1", DoneBelowKey, "1"))
 		if _, err := c.k.intercept(ctx, &guestpb.HomeHandleRequest{}, info, handler); err != nil {
 			c.t.Fatal(err)
 		}
 	}
 	return n
+}
+
+// A Release that ran unkept before its boot claimed the locks, its answer
+// lost, does not run again after the claim: the claim keeps the span it
+// ran in, so its repeat is refused as lost, and a lock taken since through
+// a new open under the same handle id stays.
+func TestReleaseRunUnkeptBeforeTheClaimRunsOnce(t *testing.T) {
+	c := newBootCase(t)
+	c.heard = c.k.service
+	c.open(lockBoot, 1)
+	n := fillTable(c, &c.k.table, 2)
+	release := &guestpb.HomeHandleRequest{Handle: c.f.h}
+	c.want(lockBoot, n, 1, release, 0)
+	if errno := c.errno(lockBoot, n+1, n, 1, &guestpb.HomeLockRenewRequest{}); errno != 0 {
+		t.Fatal(errno)
+	}
+	c.open(lockBoot, n+2)
+	c.want(lockBoot, n+3, 1, c.f.span(1, unix.F_WRLCK, 0, 0), 0)
+	if _, err := c.do(lockBoot, n, n, 2, release); !lost(err) || !c.held() {
+		t.Errorf("the repeat of the Release after the claim = %v, byte 0 held %v; want its result lost and the lock held", err, c.held())
+	}
 }
 
 // heldByte5 reports whether another VM's write lock on byte 5 is refused.

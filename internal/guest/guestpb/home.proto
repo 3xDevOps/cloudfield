@@ -24,8 +24,9 @@ service Home {
   rpc Read(HomeReadRequest) returns (HomeReadReply);
   rpc Write(HomeWriteRequest) returns (HomeWriteReply);
   rpc Fsync(HomeHandleRequest) returns (HomeErrnoReply);
-  // Release closes the handle's open file and ends the locks taken
-  // through it. The lock boot's Release that the service has no room to
+  // Release closes the handle's open file, ends its flock, and unlinks it
+  // from each owner's byte-range record a lock was taken through it,
+  // ending the record when it was its last link. The lock boot's Release that the service has no room to
   // keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
   // closes nothing: the guest keeps the handle and sends a new operation
   // after a pause.
@@ -33,8 +34,10 @@ service Home {
   rpc Statfs(HomeNodeRequest) returns (HomeStatfsReply);
   rpc Lock(HomeLockRequest) returns (HomeErrnoReply);
   rpc Getlk(HomeLockRequest) returns (HomeLockReply);
-  // LockRelease drops every byte-range lock of owner on the handle's file,
-  // as a close does.
+  // LockRelease drops every byte-range lock of owner on the handle's file
+  // through its share, as a close does in Linux. A Release of a handle
+  // ends them only when no other handle a lock of theirs was taken through
+  // stays open, so after a lost LockRelease they outlive the first close.
   rpc LockRelease(HomeLockRequest) returns (HomeErrnoReply);
   // LockRenew tells the service the guest is alive. The service ends every
   // lock of a VM it has heard no lock call from for home.LockLease, 30
@@ -65,9 +68,11 @@ message HomeHandle {
   // stale, and so is the handle while the service holds its id for another
   // file or for one file through another share, which the guest sees as
   // another file with its own locks: lock calls answer EBADFD, other calls
-  // ESTALE, and a repeat of the Open that bound the id ESTALE in place of
-  // its kept answer. A node of 0 and an unset share are compared with
-  // nothing.
+  // ESTALE, and a repeat of the Open that bound the id EIO in place of its
+  // kept answer, which Linux does not run again as it would after ESTALE.
+  // Once a handle names its node, a path that now holds a symlink, a
+  // directory or a special file is stale too. A node of 0 and an unset
+  // share are compared with nothing.
   uint64 node = 3;
   optional uint32 share = 4;
 }
@@ -103,8 +108,8 @@ message HomeErrnoReply {
   int32 errno = 1;
   // lock_seq is set by Lock, LockRelease and Release: it counts up, from 1
   // in each run of the service, in the order the service decided the calls'
-  // answers. An Open that replaces a handle id's file also ends that file's
-  // locks, and carries no number. The guest applies lock answers to its own
+  // answers. An Open that replaces a handle id's file also ends the locks
+  // it was the last link of, and carries no number. The guest applies lock answers to its own
   // lock table in this order, not in operation order. A replayed answer
   // carries its first number. The numbers skip: a Getlk and each try of a
   // wait use one, so a missing number is no lost answer, and the guest

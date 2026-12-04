@@ -54,10 +54,9 @@ type recordKey struct {
 }
 
 // record is one owner's byte ranges on one file through one share. It
-// ends with its last range, at LockRelease, or when any handle a lock was
-// taken through is released: the owner closed a descriptor of the file,
-// which ends its locks even when the guest's flush did not reach the
-// service.
+// ends with its last range, at LockRelease, or when the last handle a lock
+// was taken through is released, which ends its locks even when the
+// guest's flush did not reach the service.
 type record struct {
 	fd       int
 	writable bool
@@ -543,12 +542,21 @@ func (l *locks) dropFlock(f *openFile) {
 	delete(l.flocks, f)
 }
 
-// released ends the locks of an open file the guest released, or whose
-// handle id Open gave another file. s.mu is held.
+// released ends the flock of an open file the guest released, or whose
+// handle id Open gave another file, and unlinks it from the records a
+// lock was taken through it, ending each it was the last link of. An OFD
+// owner is the guest's open file's address, which a new open can reuse
+// before the old one's release arrives; a take through the new one keeps
+// the record. s.mu is held.
 func (l *locks) released(f *openFile) {
 	l.dropFlock(f)
 	for key, r := range l.records {
-		if _, ok := r.handles[f]; ok {
+		if _, ok := r.handles[f]; !ok {
+			continue
+		}
+		delete(r.handles, f)
+		l.links--
+		if len(r.handles) == 0 {
 			l.end(key)
 		}
 	}

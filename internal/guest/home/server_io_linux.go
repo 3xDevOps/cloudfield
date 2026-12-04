@@ -53,10 +53,11 @@ func (s *server) Open(ctx context.Context, req *guestpb.HomeOpenRequest) (*guest
 	}
 	if r, ok := ctx.Value(resultKey{}).(*result); ok {
 		// The guest would write through the handle into the other file
-		// (#1748).
+		// (#1748). Not ESTALE: Linux would run the open again, and its
+		// O_TRUNC would cut what was written since the first run.
 		r.stale = func() any {
 			if _, gone := s.known(bound); gone != 0 {
-				return &guestpb.HomeEntryReply{Errno: int32(gone)}
+				return &guestpb.HomeEntryReply{Errno: int32(unix.EIO)}
 			}
 			return nil
 		}
@@ -181,7 +182,7 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errn
 	}
 	e, errno := s.resolve(p)
 	if errno != 0 {
-		return nil, stale(errno)
+		return nil, stale(h, errno)
 	}
 	defer e.close()
 	flags := openFlags(h.GetFlags()) &^ (unix.O_TRUNC | unix.O_EXCL)
@@ -192,7 +193,7 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errn
 	}
 	f, errno := s.open(e, flags, false, 0)
 	if errno != 0 {
-		return nil, stale(errno)
+		return nil, stale(h, errno)
 	}
 	var st unix.Statx_t
 	errno = withFD(f, func(fd int) syscall.Errno { st, errno = statFD(fd); return errno })
@@ -222,9 +223,17 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errn
 	return f, 0
 }
 
-func stale(errno syscall.Errno) syscall.Errno {
-	if errno == unix.ENOENT {
+// stale maps a failure to open h's path again: a file gone is stale, and
+// so, for a handle that names its node, is a path that now holds a
+// symlink, a directory, a special file, or a file where a directory was.
+func stale(h *guestpb.HomeHandle, errno syscall.Errno) syscall.Errno {
+	switch errno {
+	case unix.ENOENT:
 		return unix.ESTALE
+	case unix.ELOOP, unix.EISDIR, unix.ENXIO, unix.ENOTDIR:
+		if h.GetNode() != 0 {
+			return unix.ESTALE
+		}
 	}
 	return errno
 }

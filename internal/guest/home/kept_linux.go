@@ -106,8 +106,11 @@ type table struct {
 	conn    uint64
 	results map[uint64]*result
 	// unkeptLow and unkeptHigh span the operations of the boot that ran
-	// without their results kept, both 0 for none.
+	// without their results kept, both 0 for none. claimLow and claimHigh
+	// keep that span as it was when the boot claimed the locks: a Release
+	// in it may have run, so its repeat is refused even as the lock boot's.
 	unkeptLow, unkeptHigh uint64
+	claimLow, claimHigh   uint64
 }
 
 var lockCalls = map[string]bool{"Lock": true, "Getlk": true, "LockRelease": true, "LockRenew": true}
@@ -266,6 +269,7 @@ func (k *kept) claim(boot string) bool {
 		k.lockBoot, k.claimed = b, true
 		if k.boot == boot {
 			k.lockTable, k.table, k.boot = k.table, table{results: map[uint64]*result{}}, ""
+			k.lockTable.claimLow, k.lockTable.claimHigh = k.lockTable.unkeptLow, k.lockTable.unkeptHigh
 		}
 	}
 	return k.lockBoot == b
@@ -307,7 +311,7 @@ func (k *kept) admit(op operation, sum uint64, same bool, refusal unix.Errno) (*
 		return r, false
 	case op.conn < t.conn:
 		return nil, false
-	case op.attempt > 1 && (held || !again || !lock && t.unkeptHigh != 0 && op.n >= t.unkeptLow && op.n <= t.unkeptHigh):
+	case op.attempt > 1 && (held || !again || within(op.n, t.claimLow, t.claimHigh) || !lock && within(op.n, t.unkeptLow, t.unkeptHigh)):
 		return nil, false
 	}
 	// A first attempt replaces a result kept under its number: a VM
@@ -356,7 +360,15 @@ func (t *table) follow(op operation) {
 		if t.below > t.unkeptHigh {
 			t.unkeptLow, t.unkeptHigh = 0, 0
 		}
+		if t.below > t.claimHigh {
+			t.claimLow, t.claimHigh = 0, 0
+		}
 	}
+}
+
+// within reports whether n is in the span low to high, none when high is 0.
+func within(n, low, high uint64) bool {
+	return high != 0 && n >= low && n <= high
 }
 
 // sum tells a repeat from another call under the same number. A write's

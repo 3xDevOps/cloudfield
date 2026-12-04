@@ -138,8 +138,9 @@ func TestWaitsNextOperationTakesNothingOnAHandleGivenAnotherFile(t *testing.T) {
 }
 
 // A kept Open answer is not given to a repeat once another Open gave its
-// handle id another file (#1748): the repeat gets ESTALE, so the guest
-// opens again rather than write through the handle into the other file.
+// handle id another file (#1748): the repeat gets EIO, so the program's
+// open fails rather than the guest write through the handle into the other
+// file, and Linux does not run the open again as after ESTALE.
 func TestKeptOpenIsNotAnsweredOnceItsHandleNamesAnotherFile(t *testing.T) {
 	c := newBootCase(t)
 	c.heard = c.k.service
@@ -149,9 +150,72 @@ func TestKeptOpenIsNotAnsweredOnceItsHandleNamesAnotherFile(t *testing.T) {
 	runs := c.runs
 	c.want(lockBoot, 2, 2, open, 0)
 	c.want(otherBoot, 1, 1, &guestpb.HomeOpenRequest{Path: "0/dir/login.json", Handle: handle(5, unix.O_RDWR)}, 0)
-	c.want(lockBoot, 2, 3, open, unix.ESTALE)
+	c.want(lockBoot, 2, 3, open, unix.EIO)
 	if c.runs != runs+1 {
 		t.Errorf("%d runs of the repeats and the other Open, want only the other Open's", c.runs-runs)
+	}
+}
+
+// Calls with no handle answer as before and never stop the service: an
+// absent handle is compared with nothing. With id 0 held they reach its
+// open file, as on main, and Release with none releases it.
+func TestCallsWithoutAHandleAreAnswered(t *testing.T) {
+	dir, _ := lockDir(t)
+	s := lockVM(t, dir)
+	openToLock(t, s, 0, "0/a.txt", unix.O_RDWR)
+	ctx := t.Context()
+	read, _ := s.Read(ctx, &guestpb.HomeReadRequest{Path: "0/a.txt", Size: 64})
+	write, _ := s.Write(ctx, &guestpb.HomeWriteRequest{Path: "0/a.txt", Data: []byte("h")})
+	fsync, _ := s.Fsync(ctx, &guestpb.HomeHandleRequest{Path: "0/a.txt"})
+	attr, _ := s.Getattr(ctx, &guestpb.HomeNodeRequest{Path: "0/a.txt"})
+	set, _ := s.Setattr(ctx, &guestpb.HomeSetattrRequest{Path: "0/a.txt"})
+	closed, _ := s.Release(ctx, &guestpb.HomeHandleRequest{})
+	for name, errno := range map[string]int32{
+		"Read": read.GetErrno(), "Write": write.GetErrno(), "Fsync": fsync.GetErrno(), "Getattr": attr.GetErrno(), "Setattr": set.GetErrno(), "Release": closed.GetErrno(),
+	} {
+		if errno != 0 {
+			t.Errorf("%s with no handle = %v, want 0", name, syscall.Errno(errno))
+		}
+	}
+	taken, _ := s.Lock(ctx, &guestpb.HomeLockRequest{Type: unix.F_WRLCK})
+	probed, _ := s.Getlk(ctx, &guestpb.HomeLockRequest{Type: unix.F_WRLCK})
+	released, _ := s.LockRelease(ctx, &guestpb.HomeLockRequest{})
+	for name, errno := range map[string]int32{"Lock": taken.GetErrno(), "Getlk": probed.GetErrno(), "LockRelease": released.GetErrno()} {
+		if syscall.Errno(errno) != unix.EBADFD {
+			t.Errorf("%s with no handle = %v, want EBADFD", name, syscall.Errno(errno))
+		}
+	}
+}
+
+// The reopen that recovers a handle after a restart answers ESTALE, the
+// guest's sign to fence, whatever now stands at its path in place of the
+// file whose node it names.
+func TestRecoveryOfAHandleWhosePathHoldsAnotherKindOfFileIsStale(t *testing.T) {
+	for _, kind := range []string{"symlink", "directory", "FIFO"} {
+		t.Run(kind, func(t *testing.T) {
+			dir, p := lockDir(t)
+			f := openIn(t, lockVM(t, dir), 1, 0)
+			restarted := lockVM(t, dir)
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch kind {
+			case "symlink":
+				err = os.Symlink("dir/login.json", p)
+			case "directory":
+				err = os.Mkdir(p, 0o700)
+			default:
+				err = unix.Mkfifo(p, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, _ := restarted.Getattr(t.Context(), &guestpb.HomeNodeRequest{Path: "0/a.txt", Handle: f.h})
+			if syscall.Errno(r.GetErrno()) != unix.ESTALE {
+				t.Errorf("the reopen = %v, want ESTALE", syscall.Errno(r.GetErrno()))
+			}
+		})
 	}
 }
 
@@ -207,36 +271,5 @@ func TestOwnersLocksThroughTwoWritableSharesAreApart(t *testing.T) {
 	second, _ := other.Getlk(t.Context(), peer.span(9, unix.F_WRLCK, 5, 5))
 	if first.GetType() != unix.F_UNLCK || second.GetType() != unix.F_WRLCK {
 		t.Errorf("after the release through the first share: byte 0 %v, byte 5 %v; want F_UNLCK, F_WRLCK", first.GetType(), second.GetType())
-	}
-}
-
-// Calls with no handle answer as before and never stop the service: an
-// absent handle is compared with nothing. With id 0 held they reach its
-// open file, as on main, and Release with none releases it.
-func TestCallsWithoutAHandleAreAnswered(t *testing.T) {
-	dir, _ := lockDir(t)
-	s := lockVM(t, dir)
-	openToLock(t, s, 0, "0/a.txt", unix.O_RDWR)
-	ctx := t.Context()
-	read, _ := s.Read(ctx, &guestpb.HomeReadRequest{Path: "0/a.txt", Size: 64})
-	write, _ := s.Write(ctx, &guestpb.HomeWriteRequest{Path: "0/a.txt", Data: []byte("h")})
-	fsync, _ := s.Fsync(ctx, &guestpb.HomeHandleRequest{Path: "0/a.txt"})
-	attr, _ := s.Getattr(ctx, &guestpb.HomeNodeRequest{Path: "0/a.txt"})
-	set, _ := s.Setattr(ctx, &guestpb.HomeSetattrRequest{Path: "0/a.txt"})
-	closed, _ := s.Release(ctx, &guestpb.HomeHandleRequest{})
-	for name, errno := range map[string]int32{
-		"Read": read.GetErrno(), "Write": write.GetErrno(), "Fsync": fsync.GetErrno(), "Getattr": attr.GetErrno(), "Setattr": set.GetErrno(), "Release": closed.GetErrno(),
-	} {
-		if errno != 0 {
-			t.Errorf("%s with no handle = %v, want 0", name, syscall.Errno(errno))
-		}
-	}
-	taken, _ := s.Lock(ctx, &guestpb.HomeLockRequest{Type: unix.F_WRLCK})
-	probed, _ := s.Getlk(ctx, &guestpb.HomeLockRequest{Type: unix.F_WRLCK})
-	released, _ := s.LockRelease(ctx, &guestpb.HomeLockRequest{})
-	for name, errno := range map[string]int32{"Lock": taken.GetErrno(), "Getlk": probed.GetErrno(), "LockRelease": released.GetErrno()} {
-		if syscall.Errno(errno) != unix.EBADFD {
-			t.Errorf("%s with no handle = %v, want EBADFD", name, syscall.Errno(errno))
-		}
 	}
 }

@@ -294,14 +294,19 @@ mounted. It is package `internal/guest/home`, API
   keeps every inode, so a restored VM keeps its open files and working
   directories. The service keeps nothing a restore needs: a handle it does
   not know, as after a restore, is opened again by path, and is stale
-  (`ESTALE`) when the file is gone or another replaced it. A handle carries
+  (`ESTALE`) when the file is gone or another replaced it; for a handle
+  that carries its `node`, also when the path now holds a symlink, a
+  directory or a special file, or a component is no longer a directory
+  (`ELOOP`, `EISDIR`, `ENXIO`, `ENOTDIR`). A handle carries
   the `node` of the file it was opened on and the index of the `share` it
   was opened through. A call naming a handle whose id the service holds
   for another file, or for one host file through another share, as after
   another `Open` gave that id a new file, is stale too: `Read`, `Write`,
   `Fsync`, `Getattr` (with or without a path), `Setattr` and `Release`
   answer `ESTALE` and change nothing, and a repeat of the `Open` that
-  bound the id gets `ESTALE` in place of its kept answer. A `node` of 0
+  bound the id gets `EIO` in place of its kept answer: Linux runs an open
+  that got `ESTALE` once more, and its `O_TRUNC` would cut what was
+  written since the first run. A `node` of 0
   and an unset `share` are compared with nothing.
 - Every file shows as owned by the session user, and every file the guest
   creates on the host gets that owner, its mode without set-user-ID and
@@ -429,9 +434,18 @@ mounted. It is package `internal/guest/home`, API
   reaches the file through, as the guest's inodes are. Through two
   writable shares of one host file they conflict with each other, as two
   VMs' locks do, and a `LockRelease` or a closed handle through one share
-  leaves those taken through the other. Through two read-only shares they
-  conflict the same way, within the VM, on the file's one in-memory
-  stand-in.
+  leaves those taken through the other. Through two read-only shares,
+  whose locks live on the file's one in-memory stand-in, only read ranges
+  can be taken, and they never conflict; a write-lock `Getlk` through one
+  reports the other's read lock.
+- An owner's `LockRelease`, which the guest sends for a close, ends its
+  ranges on the file at once. A handle's `Release` ends only those it was
+  the last link of (below): an OFD lock's owner is the guest's open
+  file's address, which a new open can reuse before the old one's release
+  reaches the service, and the new open's lock must outlive that release.
+  So after a lost flush a classic `fcntl` owner's ranges outlive the
+  first close of the file until the last descriptor they were taken
+  through closes.
 - From its first lock call on, the results of the lock boot's mutating
   calls are kept in a table of their own, which no other boot's call
   resets, so another boot cannot make such a lost call, a lock call or an
@@ -444,8 +458,9 @@ mounted. It is package `internal/guest/home`, API
   before it claimed the service, and claims it if that boot sent no lock
   call. The old boot's locks last until the VM ends or their lease
   lapses, unless a call ends them first: an `Open` that gives a handle id
-  another file, or a `Release` of it, ends that file's locks at once, from
-  any boot, and another VM can then take them. A lapse does not free the
+  another file, or a `Release` of it, ends at once, from any boot, the
+  locks that handle was the last link of, and another VM can then take
+  them. A lapse does not free the
   claim: the new boot gets `ENOLCK` until the VM ends.
 - The server ends a VM whose guest restarted on its own, which ends the
   service and frees every lock it holds. It reads Cloud Hypervisor's event
@@ -609,7 +624,7 @@ mounted. It is package `internal/guest/home`, API
   higher number's effect wins on the overlap. An answer given before the
   service looked at the locks carries 0 and changed nothing; a new run of
   the service counts from 1 again. An `Open` that replaces a handle id's
-  file ends that file's locks without a number, which is why the guest's
+  file ends the locks it was the last link of without a number, which is why the guest's
   reopen after `EBADFD` is a `Getattr`, never an `Open`.
 - A waiting `flock` never converts a flock its open file holds. While the
   open file holds a flock of the other type, before the first try or
@@ -637,9 +652,11 @@ mounted. It is package `internal/guest/home`, API
   another file, by the same run of the service also ends with `EBADFD`
   (a release or rebind after the last try answers `EAGAIN`, and the
   guest's next operation, naming the handle's `node` and `share`, gets `EBADFD` for a
-  rebind to another file): the program
-  has closed or lost that descriptor, so the answer does not matter to
-  it, and the guest returns it as is. Every other errno reaches the program.
+  rebind to another file). A release by the guest means the program has
+  closed that descriptor, so the answer does not matter to it; a rebind
+  can only be another caller's, and the guest treats it as any `EBADFD`:
+  it reopens with `Getattr` and fences the file on `ESTALE`. Every other
+  errno reaches the program.
   For a range, the per-VM limits apply once a try gets past the conflict
   check: a new range blocked by another lock waits even when all 1,024
   lock descriptors are in use. A new flock at that limit answers `ENOLCK`

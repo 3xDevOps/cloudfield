@@ -65,8 +65,9 @@ type HomeClient interface {
 	Read(ctx context.Context, in *HomeReadRequest, opts ...grpc.CallOption) (*HomeReadReply, error)
 	Write(ctx context.Context, in *HomeWriteRequest, opts ...grpc.CallOption) (*HomeWriteReply, error)
 	Fsync(ctx context.Context, in *HomeHandleRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
-	// Release closes the handle's open file and ends the locks taken
-	// through it. The lock boot's Release that the service has no room to
+	// Release closes the handle's open file, ends its flock, and unlinks it
+	// from each owner's byte-range record a lock was taken through it,
+	// ending the record when it was its last link. The lock boot's Release that the service has no room to
 	// keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
 	// closes nothing: the guest keeps the handle and sends a new operation
 	// after a pause.
@@ -74,8 +75,10 @@ type HomeClient interface {
 	Statfs(ctx context.Context, in *HomeNodeRequest, opts ...grpc.CallOption) (*HomeStatfsReply, error)
 	Lock(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	Getlk(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeLockReply, error)
-	// LockRelease drops every byte-range lock of owner on the handle's file,
-	// as a close does.
+	// LockRelease drops every byte-range lock of owner on the handle's file
+	// through its share, as a close does in Linux. A Release of a handle
+	// ends them only when no other handle a lock of theirs was taken through
+	// stays open, so after a lost LockRelease they outlive the first close.
 	LockRelease(ctx context.Context, in *HomeLockRequest, opts ...grpc.CallOption) (*HomeErrnoReply, error)
 	// LockRenew tells the service the guest is alive. The service ends every
 	// lock of a VM it has heard no lock call from for home.LockLease, 30
@@ -317,8 +320,9 @@ type HomeServer interface {
 	Read(context.Context, *HomeReadRequest) (*HomeReadReply, error)
 	Write(context.Context, *HomeWriteRequest) (*HomeWriteReply, error)
 	Fsync(context.Context, *HomeHandleRequest) (*HomeErrnoReply, error)
-	// Release closes the handle's open file and ends the locks taken
-	// through it. The lock boot's Release that the service has no room to
+	// Release closes the handle's open file, ends its flock, and unlinks it
+	// from each owner's byte-range record a lock was taken through it,
+	// ending the record when it was its last link. The lock boot's Release that the service has no room to
 	// keep, past its 65,536 kept results, answers EBUSY with lock_seq 0 and
 	// closes nothing: the guest keeps the handle and sends a new operation
 	// after a pause.
@@ -326,8 +330,10 @@ type HomeServer interface {
 	Statfs(context.Context, *HomeNodeRequest) (*HomeStatfsReply, error)
 	Lock(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
 	Getlk(context.Context, *HomeLockRequest) (*HomeLockReply, error)
-	// LockRelease drops every byte-range lock of owner on the handle's file,
-	// as a close does.
+	// LockRelease drops every byte-range lock of owner on the handle's file
+	// through its share, as a close does in Linux. A Release of a handle
+	// ends them only when no other handle a lock of theirs was taken through
+	// stays open, so after a lost LockRelease they outlive the first close.
 	LockRelease(context.Context, *HomeLockRequest) (*HomeErrnoReply, error)
 	// LockRenew tells the service the guest is alive. The service ends every
 	// lock of a VM it has heard no lock call from for home.LockLease, 30
