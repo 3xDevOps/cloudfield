@@ -4305,7 +4305,8 @@ the description, the subagent type, the tool and nested counts, and the
 elapsed time. A running card shows its latest activity, a settled one the
 first line of its report, without Markdown marks. The state comes from the
 launch call: `completed` is done, `failed` failed, a call still open when its
-turn ended and silent since is stopped, and a call whose snapshot is not
+turn ended and silent since, or whose child session reported its turn
+cancelled (`tool_call.subagent.stopped`), is stopped, and a call whose snapshot is not
 loaded is unknown. Elapsed time counts from the call's opening snapshot, so a
 card whose replay starts after it shows none until history reaches it. A
 Workflow call, or an Agent call with `run_in_background`, completes as soon

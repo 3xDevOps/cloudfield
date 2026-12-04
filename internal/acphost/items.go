@@ -152,6 +152,9 @@ type ToolCall struct {
 type Subagent struct {
 	Description string `json:"description,omitempty"`
 	Type        string `json:"type,omitempty"`
+	// Stopped marks a child whose turn was cancelled while the call that
+	// launched it stays open for a later message.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // ToolTask is the Claude Code background task a tool call started.

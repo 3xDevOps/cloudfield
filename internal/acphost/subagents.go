@@ -23,6 +23,9 @@ type subagentChild struct {
 
 	Title, Type, Description, Prompt *string
 	Status                           string
+	// Ended is set for a state that ends the child's turn, Stopped for one
+	// that ends it cancelled.
+	Ended, Stopped bool
 }
 
 // parseSubagent reads a subagent update. It reports false for any other
@@ -66,6 +69,8 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 		var state string
 		if json.Unmarshal(u.State, &state) == nil {
 			c.Status = subagentStatus(state, "")
+			c.Ended = state == "completed" || state == "failed" || state == "cancelled"
+			c.Stopped = state == "cancelled"
 		}
 	case "subagent_update":
 		c.ID, c.Announces = u.SessionID, true
@@ -77,6 +82,8 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 		if json.Unmarshal(u.State, &state) == nil {
 			stop, _ := state.StopReason.(string)
 			c.Status = subagentStatus(state.State, stop)
+			c.Ended = state.State == "idle" || state.State == "completed" || state.State == "failed"
+			c.Stopped = state.State == "idle" && stop == "cancelled"
 		}
 	default:
 		return c, false
@@ -88,49 +95,42 @@ func parseSubagent(raw json.RawMessage) (subagentChild, bool) {
 	return c, c.ID != "" && len(c.Launch) <= maxLinkBytes
 }
 
-// replayedSubagent restores the labels of a subagent update session/load
-// replays. The item log already holds its launch call; a later state change
-// writes the call again. A message the child gets later is no longer its
-// task.
-func (s *Session) replayedSubagent(c subagentChild) {
+// restoredSubagent labels a child a restart finds announced: a subagent
+// update session/load replays, or one the keeper reported on adoption,
+// both from the session parent names. A launch call the item log holds
+// gives the child its prompt and closes its task attribution. A child the
+// log does not hold keeps attribution open on adoption, where the keeper
+// still sends its announcement and task, and closed on load, which replays
+// every message again.
+func (s *Session) restoredSubagent(parent string, c subagentChild, adopted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if l, ok := s.proj.label(c); ok {
-		l.tasked = true
-		s.proj.labels[c.Launch] = l
+	_, known := s.proj.labels[c.Launch]
+	l, ok := s.proj.label(c)
+	if !ok || known {
+		return
 	}
+	prompt, logged := s.loggedPromptLocked(c.Launch)
+	l.parent, l.prompt = parent, cmp.Or(l.prompt, prompt)
+	l.tasked = l.tasked || logged || !adopted
+	s.proj.labels[c.Launch] = l
 }
 
-// restoreSubagentPrompts takes the prompt of each launch call the labels
-// hold from the newest record of the call in the log, so that a later state
-// change writes the call with it.
-func (s *Session) restoreSubagentPrompts() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	want := map[string]bool{}
-	for launch, l := range s.proj.labels {
-		if l.prompt == "" {
-			want[launch] = true
-		}
-	}
-	for before := int64(math.MaxInt64); len(want) > 0; {
+// loggedPromptLocked reads the prompt of the newest record of a launch call
+// in the item log; logged is false when the log holds none.
+func (s *Session) loggedPromptLocked(launch string) (prompt string, logged bool) {
+	for before := int64(math.MaxInt64); ; {
 		items, err := s.log.ReadBefore(before, 512)
 		if err != nil || len(items) == 0 {
-			return
+			return "", false
 		}
 		for i := len(items) - 1; i >= 0; i-- {
-			tc := items[i].ToolCall
-			if items[i].Kind != KindToolCall || tc == nil || !want[tc.ID] {
-				continue
-			}
-			delete(want, tc.ID)
-			var in struct {
-				Prompt string `json:"prompt"`
-			}
-			if json.Unmarshal(tc.RawInput, &in) == nil && in.Prompt != "" {
-				l := s.proj.labels[tc.ID]
-				l.prompt = in.Prompt
-				s.proj.labels[tc.ID] = l
+			if tc := items[i].ToolCall; items[i].Kind == KindToolCall && tc != nil && tc.ID == launch {
+				var in struct {
+					Prompt string `json:"prompt"`
+				}
+				_ = json.Unmarshal(tc.RawInput, &in)
+				return in.Prompt, true
 			}
 		}
 		before = items[0].Seq
@@ -151,8 +151,8 @@ func patchedString(raw json.RawMessage) *string {
 }
 
 // subagentStatus maps a child's state to its launch call's status. A
-// cancelled or disconnected child leaves it in progress: a call still open
-// when its turn ended reads as stopped.
+// cancelled or disconnected child leaves it in progress: a later message
+// can wake the child, and a cancelled one is marked stopped.
 func subagentStatus(state, stop string) string {
 	switch state {
 	case "running", "requires_action", "unknown":

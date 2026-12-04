@@ -320,6 +320,31 @@ func TestAnAdoptedSubagentKeepsItsTask(t *testing.T) {
 	}
 }
 
+// The keeper reports a child spawned while no server was attached, whose
+// announcement and task are still among the frames it sends again.
+func TestASubagentSpawnedWhileTheServerWasAwayTakesItsTask(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	announcement := map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "capabilities": map[string]any{}, "title": "Explorer", "description": "explorer"}
+	announced, err := json.Marshal(map[string]any{"sessionId": m.sessionID(), "update": announcement})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, rec := startMock(t, m, Config{LogPath: adoptLog(t), Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 2, Subagents: []json.RawMessage{announced},
+	}})
+	rec.waitIdle(t)
+	m.update(announcement)
+	m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": "child", "state": map[string]any{"state": "running"}})
+	m.update(map[string]any{
+		"sessionUpdate": "session_message", "messageId": "spawn:to:child", "senderSessionId": m.sessionID(), "recipientSessionId": "child",
+		"content": []map[string]any{{"type": "text", "text": "Map the billing module"}},
+	})
+	waitFor(t, "the running child's prompt", func() bool {
+		tc := lastCalls(items(t, s))["subagent:child"]
+		return tc != nil && tc.Status == "in_progress" && string(tc.RawInput) == `{"description":"explorer","prompt":"Map the billing module"}`
+	})
+}
+
 func TestAdoptionKeepsTheTurnsStartTime(t *testing.T) {
 	m := newMockAgent(t, loadFixture(t, "claude"))
 	started := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)

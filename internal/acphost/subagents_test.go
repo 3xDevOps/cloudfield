@@ -126,6 +126,12 @@ func TestSubagentSessionsNest(t *testing.T) {
 			t.Fatalf("%s input %s, want %s", id, got, in)
 		}
 	}
+	stopped, done := slices.IndexFunc(its, func(it Item) bool {
+		return it.Kind == KindToolCall && it.ToolCall.ID == c3 && it.ToolCall.Subagent != nil && it.ToolCall.Subagent.Stopped
+	}), slices.IndexFunc(its, func(it Item) bool { return it.Kind == KindMessage && it.Message.Text == "The audit is done." })
+	if stopped < 0 || stopped > done || !last[c3].Subagent.Stopped {
+		t.Fatalf("the interrupted reviewer is not stopped before the parent goes on: %+v", its)
+	}
 	want := map[string]string{"": "Delegating the audit.The audit is done.", c1: "Reading the billing module.", c2: "Two callers found."}
 	if got := textByParent(its); !reflect.DeepEqual(got, want) {
 		t.Fatalf("messages by parent %q, want %q", got, want)
@@ -188,6 +194,14 @@ func TestACodexSubagentsTaskIsTheMessageItsSpawnSent(t *testing.T) {
 				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "send-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Check the tests")}},
 				{false, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "send-2", "status": "completed"}},
 				{true, map[string]any{"sessionUpdate": "session_message", "messageId": "received", "recipientSessionId": child, "content": text("Check the tests")}},
+			}
+		}},
+		// StandardSubagentEventRouter.ts reportActivityMessage sends an
+		// interacted activity, a follow-up, as it sends a started one.
+		{"a hidden message after the child's first turn", "", func(root, child string) []update {
+			return []update{
+				{false, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}}},
+				{false, map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Also check Windows")}},
 			}
 		}},
 		{"a message with no sender", "", func(_, child string) []update {
@@ -380,6 +394,69 @@ func TestLoadRelearnsSubagentSessions(t *testing.T) {
 	}
 	if got := textByParent(its)["subagent:old"]; got != "Later work." {
 		t.Fatalf("subagent text after load %q", got)
+	}
+}
+
+// codex-acp 2.13.0 replays a child's announcement and its messages on
+// session/load (StandardSubagentEventRouter.ts beginHistoryReplay), but no
+// prompt: the item log holds the task the launch call showed.
+func TestALoadedCodexSubagentKeepsItsTask(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	root := m.sessionID()
+	child := root + ":subagent:worker"
+	launch := "subagent:" + child
+	const task = `{"description":"worker","prompt":"Find the bug"}`
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{
+		ID: launch, Title: "Worker", ToolKind: "think", Status: "completed", RawInput: json.RawMessage(task), Subagent: &Subagent{Description: "Worker"},
+	}}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
+		if err := log.Append(&it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	text := func(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
+	m.resume = func() *acp.RequestError { return &acp.RequestError{Code: -32603, Message: "Internal error"} }
+	m.load = func() *acp.RequestError {
+		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{}, "title": "Worker", "description": "worker"})
+		m.update(map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")})
+		m.updateOn(child, map[string]any{"sessionUpdate": "session_message", "messageId": "task-1", "senderSessionId": root, "recipientSessionId": child, "senderMessageId": "spawn:to:worker", "content": text("Find the bug")})
+		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
+		return nil
+	}
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "running"}})
+		m.update(map[string]any{"sessionUpdate": "session_message", "messageId": "activity-2:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Also check Windows")})
+		m.update(map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{SessionID: root, LogPath: path})
+	rec.waitIdle(t)
+	if !m.called(acp.AgentMethodSessionLoad) {
+		t.Fatalf("methods %v", m.methods)
+	}
+	if n := len(ofKind(items(t, s), KindToolCall)); n != 1 {
+		t.Fatalf("the replay wrote %d tool calls, want the logged one", n)
+	}
+	if _, err := s.Prompt(context.Background(), textPrompt("again"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	var calls []string
+	for _, it := range ofKind(items(t, s), KindToolCall) {
+		calls = append(calls, it.ToolCall.Status+" "+string(it.ToolCall.RawInput))
+	}
+	if want := []string{"completed " + task, "in_progress " + task, "completed " + task}; !slices.Equal(calls, want) {
+		t.Fatalf("the loaded launch call was written as\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+	if unknown := ofKind(items(t, s), KindUnknown); len(unknown) != 0 {
+		t.Fatalf("updates kept as unknown: %+v", unknown)
 	}
 }
 

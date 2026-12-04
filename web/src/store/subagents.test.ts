@@ -75,6 +75,9 @@ describe('indexing subagents', () => {
     expect(run([launch(1, 'a'), launch(1, 'a', 'completed')])).toEqual(['done'])
     expect(run([launch(1, 'a', 'failed')])).toEqual(['failed'])
     expect(run([launch(1, 'a'), item('turn_end', 1)])).toEqual(['stopped'])
+    const stopped = { subagent: { description: 'Job a', stopped: true } }
+    expect(run([launch(1, 'a'), launch(1, 'a', 'in_progress', stopped)])).toEqual(['stopped'])
+    expect(run([launch(1, 'a', 'in_progress', stopped), launch(1, 'a')])).toEqual(['running'])
     expect(run([launch(1, 'w', 'completed', { tool_name: 'Workflow', subagent: undefined })])).toEqual(['launched'])
     expect(run([read(1, 'ghost', 'r1')])).toEqual(['unknown'])
   })

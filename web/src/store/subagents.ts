@@ -2,8 +2,8 @@ import type { BackgroundTask, SessionItem, SessionToolCall, WorkflowAgent } from
 import { isLaunch, toolLabel, toolStatus, type Rehome, type SessionRow, type Turn } from '@/store/session-rows'
 
 /** A background task's own status wins; otherwise done and failed come from
- * the launching call's status; stopped is a call still in progress when its
- * turn ended; launched is a Workflow or background Agent call that returned
+ * the launching call's status; stopped is a call still in progress whose
+ * subagent reports its turn cancelled, or when its turn ended; launched is a Workflow or background Agent call that returned
  * once its work started; unknown is a subagent whose launching call is not
  * loaded. */
 export type AgentState = 'running' | 'done' | 'failed' | 'stopped' | 'launched' | 'unknown'
@@ -320,6 +320,7 @@ export function agentState(agent: Subagent): AgentState {
     if (!agent.workflow && !agent.background) return 'done'
     return (agent.activeSeq ?? -1) > (agent.settledSeq ?? Infinity) ? 'running' : 'launched'
   }
+  if (agent.call.subagent?.stopped) return 'stopped'
   return agent.turnEndedSeq !== undefined && (agent.activeSeq ?? -1) < agent.turnEndedSeq ? 'stopped' : 'running'
 }
 
