@@ -296,11 +296,13 @@ than the adapter's copy. For a CLI in your `~/.local/bin`, the first directory
 on the session's `PATH`, the server reads the version from where the installer
 put it, without starting the CLI: the file name under
 `~/.local/share/claude/versions/` for Claude Code's native installer, or the
-`version` in the npm package's `package.json`. When it cannot, as for a CLI
-installed in the image or the account owner's that a session on a shared
-account borrows, the session runs the CLI's `--version` before the adapter
-starts, one more start of the CLI, and a CLI that prints no version Cloudfield
-can read within 10 seconds counts as older. Update a CLI in your home in
+`version` in the npm package's `package.json`. The session uses that answer
+only when its own `~/.local/bin` holds a CLI it can run. When it does not, or
+the server could read no version, as for a CLI installed in the image or the
+account owner's that a session on a shared account borrows, the session runs
+`--version` of the CLI it finds on `PATH` before the adapter starts, one more
+start of the CLI, and a CLI that prints no version Cloudfield can read within
+10 seconds counts as older. Update a CLI in your home in
 `cloudfield terminal`, with `claude update` or the `npm install` line under
 [Codex](#codex), and one installed in the image by rebuilding the image. A
 `CLAUDE_CODE_EXECUTABLE` or `CODEX_PATH` set as a workspace variable wins, so

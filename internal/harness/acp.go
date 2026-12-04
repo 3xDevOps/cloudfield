@@ -83,27 +83,30 @@ func (p Profile) HeadlessResumeCommand(session, prompt, model, effort string) []
 
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI
 // runs cli from PATH instead when it is at least the bundled version and the
-// environment names no CLI. version is that of cli in the session's
-// ~/.local/bin, the first directory on its PATH, as the server read it from
-// the home the session mounts. Without one the session asks the CLI it finds
-// with --version, which starts the CLI once more.
+// environment names no CLI. version is that of cli in ~/.local/bin, the first
+// directory on the session's PATH, as the server read it from the launcher's
+// home. The session takes it for that CLI only when its own ~/.local/bin
+// holds one it can run: a session that borrowed the account owner's Claude
+// Code keeps the owner's versions mounted over those a launcher's later
+// install links to. Otherwise it asks the CLI it finds with --version, which
+// starts the CLI once more.
 func (p Profile) ACPCommand(adapter []string, cli, version string) []string {
 	i := p.ACPInstall
 	if i == nil || i.CLIEnv == "" || cli == "" || adapter[0] != i.Binary {
 		return adapter
 	}
+	pick := `cli=$(command -v "$1") && timeout 10 "$cli" --version </dev/null 2>/dev/null | awk -v min="$2" '
+NR == 1 { for (f = 1; f < NF && $f !~ /^[0-9]+\./; f++); split($f, have, "."); split(min, want, "."); ok = 1
+	for (n = 1; n <= 3; n++) { if (have[n] + 0 > want[n] + 0) break; if (have[n] + 0 < want[n] + 0) { ok = 0; break } } }
+END { exit !ok }' 2>/dev/null`
 	if have, ok := versionNumbers(version); ok {
 		want, _ := versionNumbers(i.CLIVersion)
 		if slices.Compare(have, want) < 0 {
 			return adapter
 		}
-		script := `export ` + i.CLIEnv + `="${` + i.CLIEnv + `:-$HOME/.local/bin/$1}"; shift; exec "$@"`
-		return append([]string{"/bin/sh", "-c", script, "sh", cli}, adapter...)
+		pick = `{ cli="$HOME/.local/bin/$1"; [ -x "$cli" ] || { ` + pick + `; }; }`
 	}
-	script := `if [ -z "${` + i.CLIEnv + `:-}" ] && cli=$(command -v "$1") && timeout 10 "$cli" --version </dev/null 2>/dev/null | awk -v min="$2" '
-NR == 1 { for (f = 1; f < NF && $f !~ /^[0-9]+\./; f++); split($f, have, "."); split(min, want, "."); ok = 1
-	for (n = 1; n <= 3; n++) { if (have[n] + 0 > want[n] + 0) break; if (have[n] + 0 < want[n] + 0) { ok = 0; break } } }
-END { exit !ok }' 2>/dev/null; then export ` + i.CLIEnv + `="$cli"; fi; shift 2; exec "$@"`
+	script := `if [ -z "${` + i.CLIEnv + `:-}" ] && ` + pick + `; then export ` + i.CLIEnv + `="$cli"; fi; shift 2; exec "$@"`
 	return append([]string{"/bin/sh", "-c", script, "sh", cli, i.CLIVersion}, adapter...)
 }
 
