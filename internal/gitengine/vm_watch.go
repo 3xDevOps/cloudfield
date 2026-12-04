@@ -378,7 +378,7 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
 
 // publishVMHead publishes the run branch at head, a commit the VM reports
 // its checkout's HEAD moved to: the server copies the commit's objects from
-// the VM and imports them into the workspace repo, as publishRunBranch does
+// the VM and fetches the branch from them, as publishRunBranch fetches it
 // from a checkout on its own disk.
 func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) error {
 	if !validObjectID(head) {
@@ -403,52 +403,11 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
 	// idle timeout bounds a stalled VM.
-	if head == have {
-		e.forgetRefusal(run)
-		// A HEAD refused earlier may still be staged; once the VM stops, a
-		// publish of what it staged would undo this move back.
-		lock := e.snapshotLock(run)
-		lock.Lock()
-		_, err = e.git(ctx, store, "update-ref", staged, head)
-		lock.Unlock()
-		if err != nil {
-			return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
-		}
-		return nil
-	}
-	bound, err := e.publishBound(ctx, run, repo, head)
-	if err != nil {
-		return err
-	}
-	// The VM leaves out what it shares with any branch or tag of the
-	// workspace, such as a base branch or a tagged release it merged.
-	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/", "refs/tags/")
-	if err != nil {
-		return err
-	}
-	haves := append([]string{meta.Base, have}, strings.Fields(shared)...)
-	// The copy into the session's store is bounded by what one copy may
-	// bring, not by the workspace's bound, so a HEAD that bound refuses is
-	// staged in the store, which a stopped VM's later publish reads.
-	limit := max(maxVMHistoryBytes, bound)
-	if err = e.fetchVMObjects(ctx, run, store, []string{head}, haves, limit); err != nil {
-		if errors.Is(err, errPackTooLarge) {
-			return fmt.Errorf("gitengine: session %s: its new commits are over the %d bytes one copy from a VM may bring: %v", run, limit, err)
-		}
+	if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, maxVMHistoryBytes); err != nil {
 		return err
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
-	}
-	return e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
-}
-
-// importVMHead stages head, already in the session's store, and imports it
-// into the workspace repo as the run branch, which read have before.
-func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMeta, repo, store, head, have string, bound int64) error {
-	staged, ref, err := publishRefs(run, meta)
-	if err != nil {
-		return err
 	}
 	lock := e.snapshotLock(run)
 	lock.Lock()
@@ -464,24 +423,21 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	if _, err = e.git(ctx, store, "update-ref", staged, head); err != nil {
 		return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
-	// The import copies the commit's objects a second time, into the workspace
-	// repo, so it reserves its share of the free disk as the store receive
-	// does: a stopped VM's import follows no receive. The store may hold
-	// objects no receive bounded, such as a commit built on a snapshot tree,
-	// so the import is bounded too.
-	grant, err := e.reserveVMReceive(repo, bound)
-	if err != nil {
+	// The fetch copies the commit's objects a second time, into the workspace
+	// repo, so hold to the free-disk floor before it as the store receive did.
+	if err = e.checkVMReceiveSpace(repo); err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
-	defer e.releaseVMReceive(grant)
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, before, grant, true)
-	if grant < bound && errors.Is(err, errPackTooLarge) {
-		return fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes the server's free disk leaves: %v", run, ErrSnapshotStorageLimit, grant, err)
+	if err = e.gitReceive(ctx, repo, "fetch", "--quiet", store, "+"+staged+":"+ref); err != nil {
+		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
+	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
 	if err != nil {
-		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
+		return err
 	}
-	e.forgetRefusal(run)
+	if after != head {
+		return fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
+	}
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}

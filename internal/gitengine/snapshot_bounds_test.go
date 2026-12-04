@@ -133,6 +133,9 @@ func TestReserveVMReceiveSharesHeadroom(t *testing.T) {
 	if _, err := e.reserveVMReceive(dir, 1<<20); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("second reserve while the first holds the headroom = %v, want ErrSnapshotStorageLimit", err)
 	}
+	if err := e.checkVMReceiveSpace(dir); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("checkVMReceiveSpace while reserved = %v, want ErrSnapshotStorageLimit", err)
+	}
 	e.releaseVMReceive(grant)
 	if _, err := e.reserveVMReceive(dir, 1<<20); err != nil {
 		t.Fatalf("reserve after release: %v", err)

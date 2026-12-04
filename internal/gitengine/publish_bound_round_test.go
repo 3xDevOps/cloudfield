@@ -329,59 +329,6 @@ func TestAPushRefusalNoClientTakesDoesNotHoldTheTransfer(t *testing.T) {
 	}
 }
 
-// The import of a VM's staged HEAD into the workspace repository holds a
-// share of the server's free disk while it writes, as the copy from the VM
-// does, so imports and copies running together cannot each spend the same
-// free space.
-func TestAVMImportReservesTheDiskItWrites(t *testing.T) {
-	dir := t.TempDir()
-	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
-	wrapper := filepath.Join(dir, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done ;; esac\nexec git \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e, _, repo := boundEngineWith(t, wrapper)
-	ctx := t.Context()
-	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "import", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := commitRandom(t, checkout, "data.bin", 1000)
-	meta, err := e.readRunMeta("run1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	have := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
-	imported := make(chan error, 1)
-	go func() {
-		imported <- e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, defaultPublishBound)
-	}()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, statErr := os.Stat(started); statErr == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the import never reached its index-pack")
-		}
-	}
-	e.vmReceiveMu.Lock()
-	reserved := e.vmReceiveReserved
-	e.vmReceiveMu.Unlock()
-	if err = os.WriteFile(release, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err = <-imported; err != nil {
-		t.Fatalf("importVMHead: %v", err)
-	}
-	if reserved == 0 {
-		t.Fatal("the import wrote into the workspace repository holding no share of the free disk")
-	}
-	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
-		t.Fatalf("%s = %s, want %s", branch, tip, head)
-	}
-}
-
 // The evidence gc, which prunes every object no ref reaches, waits for a
 // publish that has written its objects but not yet moved the branch.
 func TestEvidenceGCWaitsForAPublishInFlight(t *testing.T) {

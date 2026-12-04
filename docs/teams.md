@@ -369,7 +369,10 @@ two bounds cap the compressed pack one write adds:
 | --- | --- |
 | A member's `git push` over SSH | 2 GiB |
 | A session publishing its branch, which happens each time its HEAD moves and when it ends | 512 MiB |
-| The server's final commit of a VM session's changes (`session-runtime vm`) | 512 MiB |
+
+A VM session (`session-runtime vm`) is not bound by the workspace: one copy
+of its new commits, for a publish or the server's final commit, takes at
+most 4 GiB and must leave 128 MiB of the server's disk free.
 
 Over its bound, a push prints git's refusal (a larger pack adds the bound,
 as in `(2.00 GiB)`), then the pack's size, the bound and the command that
@@ -386,12 +389,11 @@ cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the
   git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
 ```
 
-A refused publish or commit leaves the branch where it was and the commits
-in the session. The agent gets the refusal in its inbox, and the session's
-page shows it in Chat and under Details' **Agent messages**, once per
-published tip and bound, and once more after a server restart if the size
-changed. The size is counted as for a push, except that a
-pack a VM sends is counted for at most 2 minutes:
+A refused publish leaves the branch where it was and the commits in the
+session. The agent gets the refusal in its inbox, and the session's page
+shows it in Chat and under Details' **Agent messages**, once per published
+tip and bound, and once more after a server restart if the size changed.
+The size is counted as for a push:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:
@@ -403,8 +405,8 @@ inbox: the agent cannot be told, and while the session runs the refusal is
 only in the server log. While the session runs, its next check after the
 bound is raised publishes the branch.
 
-After a session ends, its refused commits stay with its checkout, in a VM
-or on the server's disk; nothing publishes them until the checkout is due
+After a session ends, its refused commits stay with its checkout on the
+server's disk; nothing publishes them until the checkout is due
 for cleanup, `--checkout-ttl` (72 hours) after the session ended. Cleanup
 then tries one publish of a HEAD the branch lacks. If that publish fails
 for any reason, the bound or another, cleanup keeps the checkout and tries
@@ -413,14 +415,7 @@ live again with **Relaunch** or `cloudfield reopen <session-id>`
 ([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
 while it runs, it publishes as above.
 A follow-up change retries an ended session's refused publish without
-waiting for cleanup. A VM session's commits
-are kept by copying them into the server's store for that session, which
-works while the VM is stopped. One copy brings at most 4 GiB, or the bound
-when that is higher, and it must leave 128 MiB of the data disk free. A
-larger copy fails with its own error in the server log, and cleanup does not
-wait for that HEAD. Publishing from that store into the workspace repository
-must leave 128 MiB free too; a publish the free disk cannot hold fails with
-its own error and the commits stay in the store. To set the bound for every write to one workspace, run that
+waiting for cleanup. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 

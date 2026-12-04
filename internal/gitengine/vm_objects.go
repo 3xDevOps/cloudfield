@@ -21,9 +21,8 @@ import (
 )
 
 // maxVMPackBytes bounds one pack of a snapshot, whose input is bounded by
-// MaxSnapshotInputBytes; maxVMHistoryBytes one copy of new commits into the
-// session's store, or the workspace's publish bound when that is larger. The
-// bound itself applies when they go on into the workspace repository.
+// MaxSnapshotInputBytes; maxVMHistoryBytes one pack of new commits, which a
+// checkout on the server's disk publishes whatever their size.
 const (
 	maxVMPackBytes    = MaxSnapshotInputBytes
 	maxVMHistoryBytes = 4 << 30
@@ -35,8 +34,8 @@ const (
 // delta whose claimed result is larger aborts that one command before the
 // host memory is touched. It is git's default core.bigFileThreshold, pinned
 // here and as that config so the two cannot drift. The cap does not depend on
-// the pack-size budget: an operator can raise the publish bound far past what
-// is safe for a few hostile pack bytes to command.
+// the pack-size budget: the history budget is 4 GiB, which is too much memory
+// for a few hostile pack bytes to command.
 const guestReceiveAllocLimit = 512 << 20
 
 // guestReceiveConfig is the -c run of every such command, and guestReceiveEnv
@@ -132,8 +131,7 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 
 // fetchVMObjects copies from the VM every object reachable from wants that
 // store lacks, in a pack of at most limit bytes and of no more than leaves
-// the server's disk 128 MiB free; a pack over limit itself fails with
-// errPackTooLarge. index-pack --strict checks every object it receives and
+// the server's disk 128 MiB free. index-pack --strict checks every object it receives and
 // that every object one names is in the pack or the store, so the store
 // only ever holds whole histories, whatever the VM sends.
 func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store string, wants, haves []string, limit int64) error {
@@ -157,15 +155,16 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store str
 		return fmt.Errorf("gitengine: %w for objects from session %s", err, run)
 	}
 	defer e.releaseVMReceive(grant)
-	bounded := grant == limit
 	limit = grant
 	g, err := e.vmGit(ctx, run)
 	if err != nil {
 		return err
 	}
-	present, err := e.presentObjects(ctx, store, haves)
-	if err != nil {
-		return err
+	var present []string
+	for _, id := range haves {
+		if validObjectID(id) && e.hasObject(ctx, store, id) {
+			present = append(present, id)
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -198,12 +197,6 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store str
 		cancel()
 	}
 	waitErr := cmd.Wait()
-	// Past the limit nothing reaches index-pack, so the idle window above
-	// also bounds how long the rest of the pack is counted.
-	var tooLarge *guest.PackTooLargeError
-	if bounded && errors.As(sendErr, &tooLarge) {
-		return &packOverBound{size: tooLarge.Size, whole: tooLarge.Whole, detail: fmt.Sprintf("session %s: %v", run, sendErr)}
-	}
 	if sendErr != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, sendErr)
 	}
@@ -244,30 +237,21 @@ func (e *Engine) releaseVMReceive(grant int64) {
 	e.vmReceiveMu.Unlock()
 }
 
-// presentObjects is the valid ids among ids that store holds, read with one
-// git however many there are.
-func (e *Engine) presentObjects(ctx context.Context, store string, ids []string) ([]string, error) {
-	var input strings.Builder
-	for _, id := range ids {
-		if validObjectID(id) {
-			input.WriteString(id + "\n")
-		}
-	}
-	if input.Len() == 0 {
-		return nil, nil
-	}
-	// A missing object prints "<id> missing", which is not an object id.
-	out, err := e.gitInput(ctx, store, e.gitEnv(), []byte(input.String()), "cat-file", "--batch-check=%(objectname)")
+// checkVMReceiveSpace refuses a receive into path that would leave the disk
+// below the floor once in-flight grants are counted. It is the lighter check
+// for a copy whose size is already bounded, such as the branch fetch into the
+// workspace repository after its objects passed the reserved store receive.
+func (e *Engine) checkVMReceiveSpace(path string) error {
+	e.vmReceiveMu.Lock()
+	defer e.vmReceiveMu.Unlock()
+	free, err := disk.Free(path)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("%w: cannot inspect free disk", ErrSnapshotStorageLimit)
 	}
-	var present []string
-	for _, line := range strings.Split(out, "\n") {
-		if validObjectID(line) {
-			present = append(present, line)
-		}
+	if int64(free)-e.vmReceiveReserved <= 2*maxVMPackBytes {
+		return fmt.Errorf("%w: the server has too little free disk", ErrSnapshotStorageLimit)
 	}
-	return present, nil
+	return nil
 }
 
 func (e *Engine) hasObject(ctx context.Context, store, id string) bool {
@@ -300,9 +284,11 @@ func (e *Engine) PackObjects(ctx context.Context, run domain.RunID, wants, haves
 			return fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	present, err := e.presentObjects(ctx, store, haves)
-	if err != nil {
-		return err
+	var present []string
+	for _, id := range haves {
+		if validObjectID(id) && e.hasObject(ctx, store, id) {
+			present = append(present, id)
+		}
 	}
 	return e.packObjects(ctx, store, wants, present, w)
 }

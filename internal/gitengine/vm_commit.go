@@ -36,16 +36,8 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", err
 	}
-	repo, err := e.existingRepoPath(meta.Workspace)
-	if err != nil {
+	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
 		return "", err
-	}
-	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
-	if err != nil {
-		return "", err
-	}
-	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, bound); err != nil {
-		return "", e.refuseCommit(ctx, run, meta, repo, head, bound, err)
 	}
 	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
 		return "", fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
