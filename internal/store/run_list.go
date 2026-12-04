@@ -215,9 +215,21 @@ func (f RunFilter) finished() (string, []any, error) {
 }
 
 // awaitsReview keeps the terminal runs whose owner has still to mark their
-// success complete (domain.Run.AwaitsReview).
-const awaitsReview = `r.status = ? AND r.review IN (?, ?) AND NOT EXISTS (
+// success complete (domain.Run.AwaitsReview). Its first two terms are
+// idx_runs_review's WHERE, word for word, so SQLite may read that index.
+const awaitsReview = `r.status = 'completed' AND r.review IN ('ready', 'later') AND NOT EXISTS (
 		SELECT 1 FROM run_children c WHERE c.run_id = r.id AND c.parent_run_id <> '' AND c.detached = 0)`
+
+// liveRun is idx_runs_live's WHERE, word for word.
+const liveRun = `r.status NOT IN (` + terminalStatuses + `)`
+
+// endedUnopened keeps the runs that ended failed or interrupted and that no
+// member has opened since; its first two terms are idx_runs_ended_unopened's
+// WHERE, word for word. A subsession attached to a parent still open is the
+// parent's to deal with: the parent was told when it ended.
+const endedUnopened = `r.finish_unopened = 1 AND r.status IN ('failed', 'interrupted') AND r.archived_at IS NULL AND NOT EXISTS (
+		SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id
+		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `))`
 
 // Whether the run under alias r, and the one under p, sits in the Archived
 // list: a finished run someone archived.
@@ -309,21 +321,29 @@ func subsessions(runs []domain.RunID, reach []domain.WorkspaceID) (with, where s
 
 // ListEndedUnopened returns the runs f keeps that ended failed or
 // interrupted at or after since and that no member has opened since,
-// oldest first.
+// oldest first, but for subsessions attached to a parent still open.
 func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error) {
-	where, args, err := f.where()
+	query, args, err := endedUnopenedQuery(f, since)
 	if err != nil {
 		return nil, fmt.Errorf("store: list ended sessions: %w", err)
+	}
+	return d.listRuns(ctx, "list ended sessions", query, args...)
+}
+
+// endedUnopenedQuery names its index because, without ANALYZE statistics,
+// SQLite reads a member's or workspace's every run off a wider one.
+func endedUnopenedQuery(f RunFilter, since time.Time) (string, []any, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return "", nil, err
 	}
 	from, err := encodeTime(since)
 	if err != nil {
-		return nil, fmt.Errorf("store: list ended sessions: %w", err)
+		return "", nil, err
 	}
-	where += ` AND r.status IN (?, ?) AND r.finish_unopened = 1 AND r.archived_at IS NULL AND r.finished_at >= ?`
-	args = append(args, domain.RunFailed, domain.RunInterrupted, from)
-	return d.listRuns(ctx, "list ended sessions",
-		runSnapshotQuery("visible_runs", `runs.id IN (SELECT r.id FROM visible_runs r WHERE `+where+`)`)+
-			` ORDER BY runs.created_at, runs.rowid`, args...)
+	return runSnapshotQuery("visible_runs", `runs.id IN (SELECT r.id FROM runs r INDEXED BY idx_runs_ended_unopened
+		WHERE r.spare = 0 AND `+endedUnopened+` AND r.finished_at >= ? AND `+where+`)`) +
+		` ORDER BY runs.created_at, runs.rowid`, append([]any{from}, args...), nil
 }
 
 // ListCurrentRuns returns the runs f keeps that a list shows whatever their
@@ -333,24 +353,33 @@ func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time
 // unanswered reviews and kept containers bound it, never the sessions a
 // server has run.
 func (d *DB) ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error) {
-	where, args, err := f.where()
+	query, args, err := currentRunsQuery(f, liveOnly, kept)
 	if err != nil {
 		return nil, fmt.Errorf("store: list current sessions: %w", err)
 	}
-	placeholders, statuses := liveStatusArgs()
-	where += ` AND (r.status IN (` + placeholders + `)`
-	args = append(args, statuses...)
-	if !liveOnly {
-		ids, jerr := json.Marshal(kept)
-		if jerr != nil {
-			return nil, fmt.Errorf("store: list current sessions: %w", jerr)
-		}
-		where += ` OR ` + awaitsReview + ` OR r.id IN (SELECT value FROM json_each(?))`
-		args = append(args, domain.RunCompleted, domain.ReviewReady, domain.ReviewLater, string(ids))
+	return d.listRuns(ctx, "list current sessions", query, args...)
+}
+
+// currentRunsQuery reads each kind of current run off its own partial
+// index, named for the reason endedUnopenedQuery names its own: an OR of
+// them would read every run of the workspace.
+func currentRunsQuery(f RunFilter, liveOnly bool, kept []domain.RunID) (string, []any, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return "", nil, err
 	}
-	return d.listRuns(ctx, "list current sessions",
-		runSnapshotQuery("visible_runs", `runs.id IN (SELECT r.id FROM visible_runs r WHERE `+where+`))`)+
-			` ORDER BY runs.created_at, runs.rowid`, args...)
+	ids := `SELECT r.id FROM runs r INDEXED BY idx_runs_live WHERE r.spare = 0 AND ` + liveRun + ` AND ` + where
+	all := args
+	if !liveOnly {
+		keptIDs, jerr := json.Marshal(kept)
+		if jerr != nil {
+			return "", nil, jerr
+		}
+		ids += ` UNION SELECT r.id FROM runs r INDEXED BY idx_runs_review WHERE r.spare = 0 AND ` + awaitsReview + ` AND ` + where +
+			` UNION SELECT r.id FROM json_each(?) k CROSS JOIN visible_runs r ON r.id = k.value WHERE ` + where
+		all = slices.Concat(args, args, []any{string(keptIDs)}, args)
+	}
+	return runSnapshotQuery("visible_runs", `runs.id IN (`+ids+`)`) + ` ORDER BY runs.created_at, runs.rowid`, all, nil
 }
 
 // ListFinishedRuns returns one page of the terminal runs f keeps, across

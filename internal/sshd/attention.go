@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -133,21 +132,10 @@ const endedShownFor = 7 * 24 * time.Hour
 
 // endedItem is the row of a session of the viewer's that the server ended
 // and no member has opened since: it failed with no report from its agent,
-// or a server restart interrupted it. Its owner believes it is working. A
-// subsession whose parent is still open is that parent's to deal with: the
-// parent was told when it ended.
+// or a server restart interrupted it. Its owner believes it is working.
 func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, bool, error) {
 	if run.Spare || run.Status == domain.RunFailed && run.OutcomeUnseen {
 		return protocol.AttentionItem{}, false, nil
-	}
-	if run.OutcomeHeld() {
-		parent, err := s.cfg.Store.GetRun(ctx, run.ParentRunID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return protocol.AttentionItem{}, false, err
-		}
-		if err == nil && !parent.Status.Terminal() {
-			return protocol.AttentionItem{}, false, nil
-		}
 	}
 	lead := "Ended by a server restart"
 	if run.Status == domain.RunFailed {
