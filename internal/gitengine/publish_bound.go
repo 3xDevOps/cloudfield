@@ -436,32 +436,36 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 	return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, casErr)
 }
 
-// keepUnpublished refuses to let a checkout go while its HEAD is not on its
-// published branch and publishing it is refused at the bound: removal drops
-// the only copy of those commits. Checkout cleanup tries again later, and
-// the first try after the bound is raised publishes them. A HEAD the branch
-// already contains, such as one a member fast-forwarded past, is not
-// published again, and a branch a member deleted is not brought back. A VM
-// may be stopped, so its HEAD is the one publishStaged finds.
+// keepUnpublished tries once to publish a checkout's HEAD that is not on
+// its published branch, and refuses to let the checkout go when that, or
+// telling whether there is such a HEAD, fails for any reason: removal drops
+// the only copy of those commits. Checkout cleanup tries again later. Only a
+// checkout with no identity record or no workspace repository, whose HEAD
+// no publish could ever carry, goes. A HEAD the branch already contains,
+// such as one a member fast-forwarded past, is not published again, and a
+// branch a member deleted is not brought back. A VM may be stopped, so its
+// HEAD is the one publishStaged finds.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
 	}
 	meta, err := e.readRunMeta(run)
-	if err != nil {
+	if errors.Is(err, ErrRunMetadataNotFound) {
 		return nil
 	}
-	if meta.VM {
-		_, err = e.publishStaged(ctx, run, meta)
-	} else {
-		var repo, tip, head string
-		if repo, tip, err = e.publishedTip(ctx, run, meta); err == nil && tip != "" {
-			if head, err = e.checkoutHead(ctx, run, checkout); err == nil && head != tip && !e.isAncestor(ctx, repo, head, tip) {
-				_, err = e.publishRunBranch(ctx, run)
+	if err == nil {
+		if meta.VM {
+			_, err = e.publishStaged(ctx, run, meta)
+		} else {
+			var repo, tip, head string
+			if repo, tip, err = e.publishedTip(ctx, run, meta); err == nil && tip != "" {
+				if head, err = e.checkoutHead(ctx, run, checkout); err == nil && head != tip && !e.isAncestor(ctx, repo, head, tip) {
+					_, err = e.publishRunBranch(ctx, run)
+				}
 			}
 		}
 	}
-	if errors.Is(err, errPackTooLarge) {
+	if err != nil && !errors.Is(err, ErrRepoNotFound) {
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
 	}
 	return nil

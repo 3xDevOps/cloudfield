@@ -201,6 +201,32 @@ func TestCleanupKeepsAnUnpublishedCheckout(t *testing.T) {
 	}
 }
 
+// Checkout cleanup keeps a checkout whose unpublished commits it could not
+// publish for any reason, not only the bound: here git cannot read the bound.
+func TestCleanupKeepsACheckoutItCouldNotPublish(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "small file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "small.bin", 100)
+	runCheckoutGit(t, repo, "config", boundKey, "a-lot")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err == nil || !strings.Contains(err.Error(), "read "+boundKey) {
+		t.Fatalf("RemoveRunCheckout = %v, want the checkout kept and the publish's error", err)
+	}
+	if _, err = os.Stat(checkout); err != nil {
+		t.Fatalf("checkout of unpublished commits removed: %v", err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout once the bound reads: %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s after cleanup, want %s", branch, tip, head)
+	}
+}
+
 // Checkout cleanup does not bring back a session branch a member deleted.
 func TestCleanupLeavesADeletedBranchDeleted(t *testing.T) {
 	e, _, repo := boundEngine(t)
