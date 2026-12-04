@@ -1667,3 +1667,60 @@ func TestSubsessionAtTheLiveSessionLimitWaits(t *testing.T) {
 		t.Fatalf("subsession once the limit allows it = %+v, %v; want it started", child, err)
 	}
 }
+
+// A subsession waiting on its owner's live session limit takes no retry
+// that another member's subsession, waiting for room, needs: it is not
+// tried while its owner is at the limit, and starts once they are under.
+func TestSubsessionAtTheLimitLeavesOthersTheirRetry(t *testing.T) {
+	h := newHarness(t)
+	cy := h.member("Cy", domain.RoleAdmin)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(cy.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.mail.db = h.db
+	adaParent := h.run(h.ada.ID, domain.LaunchACP, "ada parent")
+	adaOther := h.run(h.ada.ID, domain.LaunchACP, "ada other")
+	cyParent := h.run(cy.ID, domain.LaunchACP, "cy parent")
+	if err := h.db.SetMaxLiveSessionsPerMember(h.ctx, "", 2); err != nil {
+		t.Fatal(err)
+	}
+	adaChild := h.mustStart(adaParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "ada child"})
+	h.settle()
+	h.runs.mu.Lock()
+	h.runs.full = errNoRoom
+	h.runs.mu.Unlock()
+	cyChild := h.mustStart(cyParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "cy child"})
+	h.settle()
+	state := func(id string) *domain.ChildReservation {
+		t.Helper()
+		c, err := h.db.GetChild(h.ctx, domain.RunID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if a, c := state(adaChild.RunID), state(cyChild.RunID); a.State != domain.ChildQueued || c.State != domain.ChildQueued {
+		t.Fatalf("before room returns: ada %s (%q), cy %s (%q); want both queued", a.State, a.Error, c.State, c.Error)
+	}
+
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	h.settle()
+	if c := state(cyChild.RunID); c.State != domain.ChildStarted {
+		t.Fatalf("cy's subsession once there is room = %s (%q); want started while ada waits on her limit", c.State, c.Error)
+	}
+	if got := h.runs.tried(); got != 3 {
+		t.Fatalf("launch attempts = %d; want 3: ada's first, cy's first and cy's retry, none for ada at her limit", got)
+	}
+
+	if _, err := h.db.UpdateRunStatus(h.ctx, adaOther.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	if a := state(adaChild.RunID); a.State != domain.ChildStarted {
+		t.Fatalf("ada's subsession once she is under her limit = %s (%q); want started", a.State, a.Error)
+	}
+}
