@@ -305,6 +305,14 @@ and admins`. `cloudfield unprotect <session>` lifts a protection. A lock marks a
 protected session in the sidebar, on the board and in the lanes, and closing
 one lists the protection among its close warnings.
 
+A workspace admin decides whether sessions may ask their owner a question and
+keep working, with a default taken at a deadline
+([coordination.md](coordination.md#ask-the-owner-and-keep-working)):
+
+```sh
+cloudfield workspace settings --questions on   # off is the default
+```
+
 ## Workspaces
 
 A workspace is a repository plus its settings. Sessions, the activity feed,

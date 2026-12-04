@@ -88,11 +88,11 @@ func wrapGit(t *testing.T, e *Engine) string {
 d=%q
 for a in "$@"; do
 	case "$a" in
-	add) cp "$GIT_INDEX_FILE" "$d/seeded-$$" 2>/dev/null
+	add) PATH=/usr/bin:/bin cp "$GIT_INDEX_FILE" "$d/seeded-$$" 2>/dev/null
 		[ -e "$d/fail-add" ] && exit 1 ;;
-	diff) if mv "$d/hold" "$d/held" 2>/dev/null; then
-		touch "$d/started"
-		while [ ! -e "$d/release" ]; do sleep 0.05; done
+	diff) if PATH=/usr/bin:/bin mv "$d/hold" "$d/held" 2>/dev/null; then
+		PATH=/usr/bin:/bin touch "$d/started"
+		while [ ! -e "$d/release" ]; do PATH=/usr/bin:/bin sleep 0.05; done
 	fi ;;
 	esac
 done

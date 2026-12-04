@@ -569,14 +569,7 @@ const maxIdentityConfigBytes = 8 << 20
 // Code itself picks them. A configuration file it cannot read is an error,
 // returned with the subscription sign-in when the file oauth holds one.
 func claudeIdentity(root *os.Root, oauth string, configs []string, profile string) (identity LoginIdentity, err error) {
-	var config struct {
-		PrimaryAPIKey string `json:"primaryApiKey"`
-		OAuthAccount  *struct {
-			EmailAddress     string `json:"emailAddress"`
-			OrganizationUUID string `json:"organizationUuid"`
-			OrganizationName string `json:"organizationName"`
-		} `json:"oauthAccount"`
-	}
+	var config map[string]json.RawMessage
 	var configErr error
 	for _, rel := range configs {
 		data, readErr := readStateUpTo(root, rel, maxIdentityConfigBytes)
@@ -592,13 +585,13 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		if len(data) == 0 {
 			continue
 		}
-		if json.Unmarshal(data, &config) != nil {
+		if config = jsonObject(data); config == nil {
 			configErr = notJSON(rel)
 		}
 		break
 	}
-	if a := config.OAuthAccount; a != nil && configErr == nil {
-		identity.Email, identity.OrganizationID, identity.OrganizationName = a.EmailAddress, a.OrganizationUUID, a.OrganizationName
+	if a := jsonObject(config["oauthAccount"]); a != nil && configErr == nil {
+		identity.Email, identity.OrganizationID, identity.OrganizationName = jsonString(a, "emailAddress"), jsonString(a, "organizationUuid"), jsonString(a, "organizationName")
 	}
 	defer func() { identity = identity.clean() }()
 	data, err := readLoginFile(root, oauth)
@@ -606,25 +599,19 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		return LoginIdentity{}, err
 	}
 	if len(data) > 0 {
-		var file struct {
-			ClaudeAIOAuth *struct {
-				AccessToken      string `json:"accessToken"`
-				RefreshToken     string `json:"refreshToken"`
-				SubscriptionType string `json:"subscriptionType"`
-			} `json:"claudeAiOauth"`
-		}
-		if json.Unmarshal(data, &file) != nil {
+		file := jsonObject(data)
+		if file == nil {
 			return LoginIdentity{}, notJSON(oauth)
 		}
-		if o := file.ClaudeAIOAuth; o != nil && (strings.TrimSpace(o.AccessToken) != "" || strings.TrimSpace(o.RefreshToken) != "") {
-			identity.Kind, identity.Plan = LoginSubscription, o.SubscriptionType
+		if o := jsonObject(file["claudeAiOauth"]); o != nil && (strings.TrimSpace(jsonString(o, "accessToken")) != "" || strings.TrimSpace(jsonString(o, "refreshToken")) != "") {
+			identity.Kind, identity.Plan = LoginSubscription, jsonString(o, "subscriptionType")
 			return identity, configErr
 		}
 	}
 	if configErr != nil {
 		return LoginIdentity{}, configErr
 	}
-	if strings.TrimSpace(config.PrimaryAPIKey) != "" {
+	if strings.TrimSpace(jsonString(config, "primaryApiKey")) != "" {
 		identity.Kind = LoginAPIKey
 		return identity, nil
 	}
@@ -636,6 +623,25 @@ func claudeIdentity(root *os.Root, oauth string, configs []string, profile strin
 		identity.Kind = LoginConsole
 	}
 	return identity, nil
+}
+
+// jsonObject decodes data as a JSON object by its exact keys, where a
+// struct would also take a key that differs only in case, and the last
+// such key would win; nil when data is not an object.
+func jsonObject(data []byte) map[string]json.RawMessage {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(data, &obj) != nil {
+		return nil
+	}
+	return obj
+}
+
+// jsonString is the string under the exact key in obj; empty when it is
+// absent or not a string.
+func jsonString(obj map[string]json.RawMessage, key string) string {
+	var s string
+	_ = json.Unmarshal(obj[key], &s)
+	return s
 }
 
 // notJSON is the error for a login file that does not parse. The decoder's

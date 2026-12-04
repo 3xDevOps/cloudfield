@@ -441,6 +441,91 @@ rel=$(mktemp -d) &&
     INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
 ```
 
+## The systemd harness
+
+`TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,
+harness in `systemd_harness_integration_test.go`) runs a released
+`aether-server` under a real systemd: for systemd 249 (`ubuntu:22.04`),
+252 (`debian:12`) and 255 (`ubuntu:24.04`) it builds an image with systemd
+and Docker, and gives every case a privileged container of its own booted
+with systemd as its init. The release is laid out as `install.sh` and
+the release's own `install` command leave it, started with `systemctl enable --now`,
+and makes its own data directory and host key; cases that need a member
+link the release's client as the first, super-admin member and add a
+workspace. Each case is a step of the plan's server host move
+([docs/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
+trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
+and asserts what the release does there today:
+
+| Case | Proves |
+| --- | --- |
+| `statedirectory-through-link` | with `/var/lib/aether` a link, the released unit (`StateDirectory=aether`) exits `238/STATE_DIRECTORY` on 249 and 252 and starts on 255; a dangling link makes no directory; `StateDirectory=cloudfield` starts on all three with the same host key |
+| `dropin-under-alias` | the installed `cloudfield-server.service` alias reads only the real name's drop-in of the same file name, and `journalctl -u cloudfield-server` has no entries |
+| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
+| `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
+| `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
+| `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds the link, not the database; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
+| `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
+| `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
+| `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
+
+A bind mount of `/srv/disk` stands in for a data disk. The move's own
+cases, which need `migrate-names`, the start guards, the restore steps or
+a machine, are added by the rows that implement them.
+
+It needs Docker that can run privileged containers with a private cgroup
+namespace and its own network namespace, on cgroup v2, and network access
+for the image builds. It does not change the machine's kernel settings,
+clock, devices or consoles, and loads no kernel module itself (Docker inside
+the container may make the kernel load the netfilter modules it needs, as
+Docker on the machine does): the images mask the units that would
+(`systemdMaskedUnits` in the harness), `/proc/sys` is read-only in each
+container except its own `net` keys, and every case fails first if a
+masked unit runs or a `kernel.kptr_restrict` write is not refused. The
+test itself also reads a fixed list of the machine's kernel settings
+(`hostKernelSettings`) from `/proc/sys` before the first container and
+after the last, logs the first values, and fails on any difference.
+Download the release, its client and the release before, check them, and
+run it:
+
+```sh
+rel=$(mktemp -d) &&
+  gh release download v0.10.0 -R 3xDevOps/cloudfield -D "$rel/v0.10.0" \
+    -p aether-server-linux-amd64 -p aether-linux-amd64 -p checksums.txt &&
+  gh release download v0.9.0 -R 3xDevOps/cloudfield -D "$rel/v0.9.0" \
+    -p aether-server-linux-amd64 -p checksums.txt &&
+  (cd "$rel/v0.10.0" && grep -E ' aether(-server)?-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  (cd "$rel/v0.9.0" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel"/*/aether*-linux-amd64 &&
+  CLOUDFIELD_SYSTEMD_FROM="$rel/v0.10.0/aether-server-linux-amd64" \
+    CLOUDFIELD_SYSTEMD_CLIENT="$rel/v0.10.0/aether-linux-amd64" \
+    CLOUDFIELD_SYSTEMD_PREVIOUS="$rel/v0.9.0/aether-server-linux-amd64" \
+    go test -tags integration -timeout 90m -v \
+    -run '^TestIntegrationSystemdHostMove$' ./internal/server/
+```
+
+`CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
+versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` and
+`layout-h`'s `old-manual-rollback` skip;
+without the first two, the whole test skips, which is what CI's
+integration jobs do. With them set and no Docker daemon answering, it fails.
+
+Each case's container carries the label `cloudfield.test=systemd-harness`
+and is removed when the case ends. A run killed before its cleanups
+(Ctrl-C, the `-timeout` panic) leaves its privileged containers running;
+the next run removes those whose `-timeout` deadline has passed. With no
+run going, this removes them now:
+
+```sh
+docker ps -aq --filter label=cloudfield.test=systemd-harness | xargs -r docker rm -f
+```
+
+The three images, `cloudfield-systemd-harness:249`, `:252` and `:255`,
+stay after a run so the next one reuses them; they take about 640, 750
+and 660 MB. `docker rmi cloudfield-systemd-harness:249
+cloudfield-systemd-harness:252 cloudfield-systemd-harness:255` removes
+them.
+
 ## Real-agent smoke tests
 
 `internal/harness/smoke_integration_test.go` starts the vendors' real agent
@@ -591,6 +676,29 @@ insufficient host memory headroom`, the session stays asleep, and once
 memory is back the server wakes it once without being asked. Memory stays
 short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 4 and 8 seconds apart, so only the periodic retry can land the wake.
+`TestIntegrationRealCodexEnhancedUsageLimit`
+(`internal/server/realagents_usagelimit_integration_test.go`) answers an
+Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
+the mock's `limit` step. The real adapter returns it from `session/prompt` as
+a `usageLimitExceeded` error, and the run must end needing you with the reason
+`Usage limit reached on Ada's account; no other account is shared to fall back
+on`. The suite has no second Codex login, so it does not show the session
+moving to one.
+`TestIntegrationRealCodexEnhancedSession`
+(`internal/server/realagents_codex_integration_test.go`) reads what the real
+Enhanced Codex adapter offers without a model: its sign-in methods must be
+`api-key` and `chat-gpt-device-code` (the session's keeper sets
+`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must hold three
+exact ids of the catalog Codex bundles, since the mock answers no `/models`.
+It then switches the session to the `read-only` mode, after which the session
+must still hold the whole option list, and the mock's `escalated` step asks
+Codex to run a command outside its sandbox: the session must wait on an
+approval titled by the command while the run needs you, and allowing it once
+must run the command. In `TestIntegrationRealAgents` an Enhanced session's
+`subagent` turn must also leave the newest snapshot of the call that launched
+the subagent holding the whole prompt: Claude Code's launch call, and Codex's
+`spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
+sessions.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
@@ -1842,12 +1950,13 @@ To rerun only the failed jobs of a session: `gh run rerun <session-id> --failed`
 You can work on Cloudfield from inside a Cloudfield run (an agent's container on
 a Cloudfield server). Two things differ there.
 
-A session sets `AETHER_*` variables (`AETHER_RUN_ID`, `AETHER_HARNESS`,
-`AETHER_WORKSPACE_ID` and others) that some tests read. `internal/coordcli`
-fails with them set. Unset them for the test command:
+A session sets `CLOUDFIELD_*` and `AETHER_*` variables (`CLOUDFIELD_RUN_ID`,
+`CLOUDFIELD_HARNESS`, `CLOUDFIELD_WORKSPACE_ID` and others, each also under
+its `AETHER_` name) that some tests read. `internal/coordcli` fails with them
+set. Unset both names for the test command:
 
 ```sh
-env $(env | grep -o '^AETHER_[A-Z_]*' | sed 's/^/-u /') make test
+env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make test
 ```
 
 The Docker suites need a Docker daemon inside the session. On a server with

@@ -102,6 +102,12 @@ func (s *Server) admitWithoutLease(ctx context.Context, member domain.MemberID, 
 			return admitted()
 		})
 	}
+	return s.controlRefusal(ctx, err, method, run, theirs)
+}
+
+// controlRefusal is err of an act admitted under run's control admission
+// lock, with a controlHeldError naming the member in control.
+func (s *Server) controlRefusal(ctx context.Context, err error, method string, run domain.RunID, theirs string) *protocol.Error {
 	var heldErr *controlHeldError
 	if !errors.As(err, &heldErr) {
 		return acpError(err)

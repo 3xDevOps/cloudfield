@@ -101,12 +101,20 @@ type Need struct {
 // Clear whenever the run is read needing nothing. Either is called again
 // after retry while it fails and the run stays as it was. Notice is a
 // member's news of a workspace, after their devices, called again after
-// retry while it fails and the news still stands.
+// retry while it fails with other than Final and the news still stands.
 type Sink interface {
 	Need(ctx context.Context, run *domain.Run, n Need) error
 	Clear(ctx context.Context, run domain.RunID) error
 	Notice(ctx context.Context, member domain.MemberID, n Notice) error
 }
+
+// Final wraps a Sink error that trying again cannot cure, such as a Slack
+// link that no longer works: a retried notice gives up on it, and Inform
+// reports it.
+type Final struct{ Err error }
+
+func (f Final) Error() string { return f.Err.Error() }
+func (f Final) Unwrap() error { return f.Err }
 
 type noSink struct{}
 

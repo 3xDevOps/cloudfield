@@ -49,7 +49,7 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if strings.TrimSpace(headTree) == tree {
 		return "", e.recordFinalTree(run, tree)
 	}
-	commit, subject, err := e.commitTree(ctx, store, tree, head, message, author, signingKey)
+	commit, subject, err := e.commitTree(ctx, store, tree, []string{head}, message, author, "", signingKey)
 	if err != nil {
 		return "", err
 	}
@@ -80,9 +80,9 @@ func (e *Engine) recordFinalTree(run domain.RunID, tree string) error {
 }
 
 // commitTree builds the commit commitAll would: the message cleaned up as
-// git commit -m does, authored by author, committed by Aether, and signed
-// with signingKey when one is given.
-func (e *Engine) commitTree(ctx context.Context, store, tree, parent, message string, author domain.GitIdentity, signingKey []byte) (string, string, error) {
+// git commit -m does, authored by author (at authorDate when it is given),
+// committed by Aether, and signed with signingKey when one is given.
+func (e *Engine) commitTree(ctx context.Context, store, tree string, parents []string, message string, author domain.GitIdentity, authorDate string, signingKey []byte) (string, string, error) {
 	cleaned, err := e.gitInput(ctx, store, e.gitEnv(), []byte(message), "stripspace")
 	if err != nil {
 		return "", "", err
@@ -96,6 +96,9 @@ func (e *Engine) commitTree(ctx context.Context, store, tree, parent, message st
 		"GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email,
 		"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail,
 	)
+	if authorDate != "" {
+		env = append(env, "GIT_AUTHOR_DATE="+authorDate)
+	}
 	args := []string{"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen"}
 	if len(signingKey) > 0 {
 		keyPath, cleanup, keyErr := writeTempSigningKey(signingKey)
@@ -107,7 +110,11 @@ func (e *Engine) commitTree(ctx context.Context, store, tree, parent, message st
 	} else {
 		args = append(args, "commit-tree")
 	}
-	args = append(args, tree, "-p", parent, "-F", "-")
+	args = append(args, tree)
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
+	args = append(args, "-F", "-")
 	commit, err := e.gitInput(ctx, store, env, []byte(cleaned+"\n"), args...)
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: build the session commit: %w", err)

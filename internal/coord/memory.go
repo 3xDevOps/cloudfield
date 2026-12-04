@@ -20,6 +20,20 @@ func isMemoryMethod(method string) bool {
 	}
 }
 
+// isKnowledgeMethod is the run socket's knowledge allowlist: reading, and
+// writing a proposal. Activation, withdrawal and restoring are for members
+// only. No capability lists them until Release 1 of the knowledge layer is
+// on.
+func isKnowledgeMethod(method string) bool {
+	switch method {
+	case protocol.MethodKnowledgeList, protocol.MethodKnowledgeSearch, protocol.MethodKnowledgeShow,
+		protocol.MethodKnowledgeWrite, protocol.MethodKnowledgePropose:
+		return true
+	default:
+		return false
+	}
+}
+
 // memoryCapabilities adds the memory methods a live run may call now.
 func (s *Service) memoryCapabilities(ctx context.Context, run *domain.Run, capabilities []string) ([]string, *protocol.Error) {
 	if run.Status.Terminal() || s.cfg.Memory == nil {

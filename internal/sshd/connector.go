@@ -382,8 +382,8 @@ func (s *Server) CheckConnectorGrant(ctx context.Context, g ConnectorGrant) erro
 	}
 	account := edgeproto.Account{Provider: g.Provider, Subject: g.Subject}
 	if s.cfg.EdgeAccess != edgeproto.PolicyAccount {
-		return fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from aether mcp",
-			accountName(account), s.cfg.EdgeAccess)
+		return GrantRefused{Err: fmt.Errorf("it was authorized by signing in at the edge as %s, which edge-access %s does not admit; connect again with a code from aether mcp",
+			accountName(account), s.cfg.EdgeAccess)}
 	}
 	ids, err := s.identityStore()
 	if err != nil {
@@ -392,12 +392,23 @@ func (s *Server) CheckConnectorGrant(ctx context.Context, g ConnectorGrant) erro
 	m, err := ids.GetMemberByIdentity(ctx, g.Provider, g.Subject)
 	switch {
 	case errors.Is(err, store.ErrNotFound) || (err == nil && m.ID != g.Member):
-		return fmt.Errorf("%s, which authorized it, is no longer bound to member %s", accountName(account), g.Member)
+		return GrantRefused{Err: fmt.Errorf("%s, which authorized it, is no longer bound to member %s", accountName(account), g.Member)}
 	case err != nil:
 		return fmt.Errorf("sshd: connector account: %w", err)
 	}
-	return s.checkReviewer(account, m)
+	if err = s.checkReviewer(account, m); err != nil {
+		return GrantRefused{Err: err}
+	}
+	return nil
 }
+
+// GrantRefused is CheckConnectorGrant refusing the grant itself, for good:
+// its member, device or account no longer admits it. Any other error is the
+// server failing to check it, which trying again can cure.
+type GrantRefused struct{ Err error }
+
+func (g GrantRefused) Error() string { return g.Err.Error() }
+func (g GrantRefused) Unwrap() error { return g.Err }
 
 // checkReviewer refuses the edge's reviewer account unless edge-reviewer
 // is on and its member is no admin: a reviewer's password is shared

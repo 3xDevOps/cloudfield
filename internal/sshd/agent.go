@@ -213,6 +213,7 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 		if profile.ACPInstall != nil {
 			info.EnhancedInstallScript = profile.InstallCommand(true)
 		}
+		info.ConsoleLoginCommand = profile.ConsoleLoginCommand
 		if info.LoginCommand = profile.LoginCommand; info.LoginCommand != "" {
 			info.LoginKind = "interactive"
 			if profile.DeviceLogin {

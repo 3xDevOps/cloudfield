@@ -15,6 +15,9 @@ import (
 )
 
 func (r *Runtime) Freeze(id runtime.ID) (bool, error) {
+	if v, ok := r.onHost(id); ok {
+		return false, v.notHere("freeze")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return false, errors.New("vm runtime: only a VM can be frozen")
@@ -25,6 +28,9 @@ func (r *Runtime) Freeze(id runtime.ID) (bool, error) {
 func (r *Runtime) Frozen() []runtime.ID { return r.vms.frozenVMs() }
 
 func (r *Runtime) Thaw(id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("thaw")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return nil

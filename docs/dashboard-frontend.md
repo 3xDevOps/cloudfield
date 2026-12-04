@@ -7460,6 +7460,50 @@ scrolls; wider, it is 576px, and 768px on the Sign in step. A
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
 
+When `agent.list` gives the agent a `console_login_command` (Claude Code on a
+current server), every path but one asks **Sign in with** before anything
+runs; **Sign in again** of an added login of known kind runs that kind
+(below):
+`SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
+two options, "Claude subscription" ("Pro, Max, Ultra, Team or Enterprise,
+signed in at claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
+`add`, and, for a default login, on a step of its own before the terminal
+opens. While `agent.login.add` is pending the options are disabled. Each option is a bordered card with a radio dot; the checked one has
+the accent border and dot over a faint accent fill (`bg-accent-soft`). "Anthropic Console" adds a line on what Claude
+Code may ask next (`ConsoleDetail`), starting "If Claude Code asks how to
+sign in": "Sign in with your Console account" creates no API key, and a
+sign-in that saves one adds nothing for an added login, replaces nothing
+when it signs an added login in again, and for the default login keeps it in
+Claude Code's configuration, billed per use. The
+default login's dialog shows "Reading your logins…" with **Start sign-in**
+disabled until `agent.login.list` answers, then starts at "Anthropic Console"
+when the default login's `kind` is `console` or `api_key`, else at "Claude
+subscription". A failed read shows its error verbatim under "Your logins
+were not read" with **Retry**, and neither option checked: **Start
+sign-in** waits for a pick or a read. **Start sign-in** fixes the command,
+so a later read changes neither the choice nor what the terminal types.
+**Sign in again** of an added login of kind `subscription` or `console`
+asks nothing and says, in body text, "Signs in with Anthropic Console, as
+this login does; to sign in with a Claude subscription, add a new login."
+(the two kinds swapped for a subscription login), since the server refuses
+a sign-in again of another kind, with `ConsoleDetail` under it in the muted
+helper style for a Console login; one of an unknown kind keeps
+the choice. A Console login on a server whose `agent.list` gives no
+`console_login_command`, as an older server served by a newer `cloudfield
+gui` does, is not signed in again: the dialog says the server cannot run an
+Anthropic Console sign-in and must be updated, with **Close**. The
+choice sends `console: true` to `agent.login.add`, or makes the default login
+type `console_login_command`. **Start again** and **Return to the sign-in**
+keep the kind the sign-in ran as; a listed sign-in without `console` ran as
+a subscription. **Return to the sign-in** on the Agents row passes the
+listed sign-in's name, `replaces` and `console` into the dialog's target, so
+a sign-in that ends before the dialog reads the list still offers **Start
+again** as the same Sign in again or add, of the same kind. Until `agent.list` answers, the `add` and `again` dialog
+shows "Reading your agents…", and its failure verbatim under "Your agents
+were not read" with **Retry**: only an answer without a
+`console_login_command` asks nothing, sends nothing, and drops "or Anthropic
+Console account" from the Name step's description.
+
 Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
 are disabled; a failed read, a later one too, shows the error verbatim
 with **Retry** and **Cancel**. A refused **Start sign-in** shows the
@@ -7487,7 +7531,8 @@ does.
 
 **Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
 `SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
-shown. Above it, the link the terminal printed, when it is an https page on
+shown, under "Runs `<command>` in a sandbox of its own." naming the command
+the sign-in runs, from `sign_in.console` when it is returned to. Above it, the link the terminal printed, when it is an https page on
 the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
 **Paste code** field that types the code and Enter into the terminal and
 clears itself; the code stays in that field's state alone. Until the
@@ -7561,9 +7606,11 @@ title "Added logins cannot run on this server", the reason verbatim and
 that read still lists the login.
 
 A default login signs in as `cloudfield agent login` does: the agent's
-`login_command` runs in a fresh Environment terminal tab
-(`login-<agent>-<6 characters>`) as `<login_command>; exit`, so nothing typed
-after the agent exits reaches a shell. **Paste code** shows for Claude Code
+`login_command`, or `console_login_command` when "Anthropic Console" is
+chosen, runs in a fresh Environment terminal tab
+(`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
+after the agent exits reaches a shell. The description above names the
+command. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
 command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
 later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
@@ -8260,10 +8307,24 @@ while one of its entries is visible, so the nav and search never disagree.
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Export and import** (`memory-portable.tsx`), at the end of Memory, has
-two buttons. **Export…** opens a dialog that calls `member.export` with
-`dry_run` for each choice of sections and shows their counts, what was left
-out and why, what is never included and the secret scan; **Download** calls
-it again, checks the file's SHA-256 in the browser and saves
+two buttons. **Export…** opens a dialog with a box for each section,
+preferences, notes and the environment recipe, all ticked. Each choice
+calls `member.export` with `dry_run`, `only` naming exactly the ticked
+sections and `recipe: true` when the recipe is one of them. Rows show
+only the answer to the request the boxes make now: a count for preferences
+and notes, and for the recipe its size, **None** with `cloudfield env
+draft` to write one, or **Left out** with the reason from `left_out`, such
+as a control character or a viewer's missing launch right. An answer to an
+earlier choice is never shown, and **Download** stays off until the
+current one arrives. A server older than the recipe section refuses
+`only` with `unknown section "recipe"`; the dialog shows that error and a
+line saying this server does not carry the recipe and to untick it, and
+unticks nothing itself. The dialog also shows what was left
+out and why, what is never included and the secret scan; **Download** sends
+the request of the dry run shown, without `dry_run`. If its answer
+differs from the dry run shown in size, sections, counts, the recipe's size
+or `left_out`, it saves nothing, shows the new answer and says the export
+changed since it was shown, or that it now holds nothing to export; otherwise it checks the file's SHA-256 in the browser and saves
 `cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
 mismatch; closing the dialog first discards the download. With nothing to
 export it reads **Nothing to export yet**.
@@ -8297,6 +8358,21 @@ the server refuses if the first write landed. A 408 on the write leaves
 **Import** on for the same `plan`: the gateway answers 408 only while it
 reads the upload, before the server sees the call. A refused file, or one with nothing new, shows only
 **Close**.
+Every import call sends `recipe: true`. A file's recipe is its own group,
+**Environment recipe**: `~/.aether/environment.sh` and its size, and, while
+it would be written, a line that import does not run it and that it runs
+as you, with sudo, when you run it. **Import** sends the previewed recipe's
+SHA-256 as `recipe_sha256`, and the server writes no other recipe. A
+recipe left out shows the server's reason, such as a control character;
+one the secret scanner flags shows only `recipe, text not shown` and its
+reason, without path or size. The dialog has no replace choice: a
+different text recipe already there stays left out with a line naming
+`cloudfield import` with `--overwrite`, which shows only for that reason,
+not for a binary file already there, which import never replaces. While
+the plan writes a recipe, a line beside the sticky **Import** says
+`Writes ~/.aether/environment.sh without running it. When you run it, it
+runs as you, with sudo.` A file with no items reads `The file holds no
+preferences or notes.` when the server left its recipe alone.
 After the write the dialog lists what was added, with **Pin for me** on an
 added note the file had pinned for its exporter, and the preferences
 reload. The file stays in the dialog's own state: never in the store, local

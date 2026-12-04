@@ -193,7 +193,7 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 // objects when the checkout's .git fails the check, or when the store has
 // recorded no snapshot (no refs/aether/base), and reports whether it did.
 func (e *Engine) removeUnreadableStore(ctx context.Context, run domain.RunID, checkout, store string) (bool, error) {
-	_, _, err := e.checkoutGitFiles(checkout)
+	_, err := e.checkoutGitFiles(checkout)
 	if errors.Is(err, ErrInvalidPath) {
 		slog.Debug("gitengine: remove snapshot store with checkout", "run", string(run), "error", err)
 	} else if err != nil {

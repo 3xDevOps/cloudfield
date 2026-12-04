@@ -504,9 +504,10 @@ var errUnverified = errors.New("could not be checked")
 // device it was asked from is admitted. What admitted the request must
 // still admit it. An error is a refusal unless it is errUnverified.
 func (s *Server) launchIdentity(ctx context.Context, in *domain.LaunchIntent, now time.Time) (*Local, error) {
-	// A read that failed says nothing about access; a missing row does.
+	// A read that failed says nothing about access; a missing row, or a
+	// grant refused for good, does.
 	read := func(what string, err error) error {
-		if errors.Unwrap(err) != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrNoAccess) {
+		if !errors.As(err, new(GrantRefused)) && errors.Unwrap(err) != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, permissions.ErrNoAccess) {
 			return fmt.Errorf("%w: %s: %w", errUnverified, what, err)
 		}
 		return fmt.Errorf("%s is no longer admitted: %w", what, err)

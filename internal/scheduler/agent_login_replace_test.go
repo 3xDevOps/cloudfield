@@ -68,7 +68,7 @@ func (e *signInEnv) addWork(t *testing.T, anonymous bool) domain.AgentLogin {
 // replace signs login in again with a stand-in that runs save.
 func (e *signInEnv) replace(t *testing.T, login domain.LoginID, save func(runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
 	t.Helper()
-	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", login, nil)
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", login, e.console, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
 	}
 	defer func() { _ = held.Close() }()
 	var reported []domain.AgentLogin
-	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(l domain.AgentLogin) { reported = append(reported, l) })
+	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, func(l domain.AgentLogin) { reported = append(reported, l) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +247,33 @@ func TestSignInAgainRefusesAnotherKindOrAccount(t *testing.T) {
 	}
 }
 
+// Signing a login in again runs the sign-in of the kind it recorded: a
+// Console login runs the Console sign-in though the client, older than
+// console, asked for none, and a Console sign-in asked for a subscription
+// login is refused before anything runs.
+func TestSignInAgainRunsTheKindTheLoginRecorded(t *testing.T) {
+	e := newSignInEnv(t)
+	e.console = true
+	_, api, err := e.signIn(t, "api", e.saving(t, "ada@api.example.test", "org-api", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", api.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runSignIn(t, id, e.saving(t, "ada@api.example.test", "org-api", true)); err != nil {
+		t.Fatalf("signing the Console login in again without console: %v; want the Console sign-in run and kept", err)
+	}
+
+	e.console = false
+	work := e.addWork(t, false)
+	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, true, nil); !errors.Is(err, ErrNoConsoleSignIn) ||
+		err.Error() != `no Anthropic Console sign-in: your login "work" is a subscription login, so it signs in again with a subscription; add an Anthropic Console login as a new login` {
+		t.Fatalf("a Console sign-in again of a subscription login = %v; want it refused", err)
+	}
+}
+
 // A login that recorded no account is signed in again by a sign-in of its
 // kind, and turned off for shares, as agent.login.share off does.
 func TestSignInAgainOfALoginWithNoAccountTurnsSharesOff(t *testing.T) {
@@ -294,13 +321,13 @@ func TestSignInAgainThatDoesNotFinishLeavesTheLogin(t *testing.T) {
 		e.wantGone(t, id)
 	}
 
-	unopened, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
+	unopened, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
 	if err != nil {
 		t.Fatal(err)
 	}
 	cancelled(unopened)
 
-	running, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
+	running, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, func(domain.AgentLogin) { t.Error("a cancelled sign-in reported the login signed in again") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +350,7 @@ func TestSignInAgainOfALoginRemovedMeanwhileAddsNothing(t *testing.T) {
 	e := newSignInEnv(t)
 	ctx := t.Context()
 	work := e.addWork(t, false)
-	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, nil)
+	id, err := e.sched.BeginLoginReplace(ctx, e.member.ID, "claude", work.ID, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,10 +399,10 @@ func TestSignInAgainOfAnotherMembersLoginIsNotFound(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginReplace(t.Context(), other.ID, "claude", work.ID, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.sched.BeginLoginReplace(t.Context(), other.ID, "claude", work.ID, false, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another member signing work in again: %v; want not found", err)
 	}
-	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", domain.DefaultLogin, false, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("signing the default login in again here: %v; want not found", err)
 	}
 }

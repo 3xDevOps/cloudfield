@@ -38,6 +38,8 @@ var memberRefs = map[string]bool{
 	"runs.requested_account_member_id":         true,
 	"runs.children_set_by":                     true,
 	"run_children.owner_member_id":             true,
+	"questions.owner_member_id":                true,
+	"questions.answered_by":                    false,
 	"launch_intents.member_id":                 true,
 	"member_auto_allow.member_id":              false,
 	"run_auto_allow.set_by":                    false,
@@ -83,6 +85,8 @@ var memberRefs = map[string]bool{
 	"member_terminals.member_id":               false,
 	"knowledge_versions.author_member_id":      false,
 	"knowledge_versions.approved_by":           false,
+	"knowledge_items.state_by":                 false,
+	"knowledge_purges.removed_by":              false,
 	"memory.author_member_id":                  false,
 	"profile_heads.member_id":                  false,
 	"profile_snapshots.member_id":              false,
@@ -522,6 +526,76 @@ func TestMergeKeepsEitherSidesShareNewLoginsOff(t *testing.T) {
 		}
 		if on, err := db.ShareNewLogins(ctx, a.ID); err != nil || on {
 			t.Fatalf("off on the survivor %v: survivor's share_new_logins after the merge = %v, %v; want off", offOnSurvivor, on, err)
+		}
+	}
+}
+
+// A merge that would leave the survivor two equal active member rules of
+// equal reach is refused, naming both, and moves nothing. A survivor's rule
+// proposed from a session that also mounts lib reaches less than a rule
+// written in the workspace alone, so the merge goes ahead beside it.
+func TestMergeRefusesEqualMemberRules(t *testing.T) {
+	for _, fromTwoWorkspaces := range []bool{false, true} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleAdmin}
+		for _, m := range []*domain.Member{a, b} {
+			if err := db.CreateMember(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ws, lib := &domain.Workspace{Name: "api", BaseBranch: domain.DefaultBaseBranch}, &domain.Workspace{Name: "lib", BaseBranch: domain.DefaultBaseBranch}
+		for _, w := range []*domain.Workspace{ws, lib} {
+			if err := db.CreateWorkspace(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.db.ExecContext(ctx, `INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('r-both', ?1, ?2, ?2, 't', 'claude', 'acp', 'completed', 'b', 'w', 1);
+			INSERT INTO run_repos (run_id, position, workspace_id, name, mount_path, base_branch, base_commit) VALUES ('r-both', 1, ?3, 'lib', '/lib', 'main', 'c0')`,
+			ws.ID, a.ID, lib.ID); err != nil {
+			t.Fatal(err)
+		}
+		var rules []string
+		for _, m := range []*domain.Member{a, b} {
+			rule := &KnowledgeItem{WorkspaceID: ws.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeMember, ScopeRef: string(m.ID),
+				Current: KnowledgeVersion{Body: "Answer me in short lines", Source: MemoryFromMember, AuthorID: m.ID}}
+			if fromTwoWorkspaces && m == a {
+				rule.Current.Source, rule.Current.RunID = MemoryFromAgent, "r-both"
+			}
+			if err := db.CreateKnowledge(ctx, rule); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ActivateKnowledge(ctx, ws.ID, rule.ID, 1, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			rules = append(rules, rule.ID)
+		}
+		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now})
+		want := b.ID
+		if fromTwoWorkspaces {
+			want = a.ID
+			if err != nil {
+				t.Errorf("merging beside an equal rule of other reach = %v; want merged", err)
+			}
+		} else if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), rules[0]) || !strings.Contains(err.Error(), rules[1]) {
+			t.Fatalf("merging two members with equal active rules = %v; want a conflict naming %v", err, rules)
+		}
+		if got, _, err := db.GetKnowledge(ctx, ws.ID, rules[1], nil); err != nil || got.ScopeRef != string(want) {
+			t.Errorf("B's rule after the merge (from two workspaces %v) = %+v, %v; want it for %s", fromTwoWorkspaces, got, err, want)
 		}
 	}
 }

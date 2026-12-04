@@ -414,6 +414,13 @@ func serve(args []string) error {
 		lowerOOMScore()
 		linkSecondNames(host)
 	}
+	if envname.Getenv(selfupdate.OptOutEnv) == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := server.UseReleaseImageNames(ctx, selfupdate.DefaultChecker().BaseURL()); err != nil {
+			slog.Warn("serve: session images keep their aether-* names", "error", err)
+		}
+		cancel()
+	}
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	configPath := fs.String("config", serversetup.DefaultConfigPath,
 		"options file; values here lose to flags passed on the command line")

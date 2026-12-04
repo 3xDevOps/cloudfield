@@ -8,11 +8,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// A session cannot export or import its owner's preferences and notes:
-// the coordination socket does not serve the methods.
+// A session cannot export or import its owner's preferences and notes, or
+// export their sign-ins: the coordination socket does not serve the
+// methods.
 func TestRunsCannotExport(t *testing.T) {
 	h := newHarness(t, 1)
-	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport} {
+	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport, protocol.MethodMemberSignInsExport} {
 		resp := h.svc.handleParsed(context.Background(), h.run(0), protocol.Request{JSONRPC: "2.0", ID: json.RawMessage("1"),
 			Method: method, Params: json.RawMessage("{}")}, protocol.Response{})
 		if resp.Error == nil || resp.Error.Code != protocol.CodeMethodNotFound {
