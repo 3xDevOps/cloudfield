@@ -1,14 +1,16 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Label } from '@/components/ui/label'
 import { ServerText } from '@/components/ui/server-text'
 import { dialogFooterClass } from '@/components/ui/dialog'
 import { ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
-import type { AgentLogin, AgentLoginSignIn } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import type { AgentInfo, AgentLogin, AgentLoginSignIn } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
 import { sameIdentity } from '@/store'
 import { unanswered } from '@/store/optimistic'
 
@@ -154,5 +156,69 @@ export function NothingAdded({ text, onAgain, onClose, below }: { text: string; 
         {onAgain && <Button onClick={onAgain}>Start again</Button>}
       </div>
     </>
+  )
+}
+
+/** Which account a Claude Code sign-in signs in to. */
+export type SignInKind = 'subscription' | 'console'
+
+const signInKinds: { value: SignInKind; label: string; description: string }[] = [
+  { value: 'subscription', label: 'Claude subscription', description: 'Pro, Max, Team or Enterprise, signed in at claude.ai' },
+  { value: 'console', label: 'Anthropic Console', description: 'API usage billing' },
+]
+
+/** The sign-in command `agent` runs for `kind`. */
+export function signInCommand(agent: Pick<AgentInfo, 'login_command' | 'console_login_command'>, kind: SignInKind): string | undefined {
+  return kind === 'console' ? agent.console_login_command : agent.login_command
+}
+
+const optionName = (text: string) => <span className="font-medium text-text">{text}</span>
+
+/**
+ * Claude subscription or Anthropic Console, chosen before the sign-in starts. With the Console chosen, it says what Claude Code asks
+ * next and where each answer leads: `added` for an added login, which Cloudfield refuses as an API key, else the default login.
+ */
+export function SignInKindChoice({ value, onChange, added, disabled = false }: { value: SignInKind; onChange: (kind: SignInKind) => void; added: boolean; disabled?: boolean }) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-1">
+      <Label asChild>
+        <p id={`${id}-label`}>Sign in with</p>
+      </Label>
+      <RadioGroupPrimitive.Root
+        aria-labelledby={`${id}-label`}
+        aria-describedby={value === 'console' ? `${id}-detail` : undefined}
+        value={value}
+        onValueChange={(next) => onChange(next as SignInKind)}
+        disabled={disabled}
+        className="grid gap-0.5 rounded-control bg-chrome p-0.5 sm:grid-cols-2"
+      >
+        {signInKinds.map((kind) => (
+          <RadioGroupPrimitive.Item
+            key={kind.value}
+            value={kind.value}
+            aria-labelledby={`${id}-${kind.value}`}
+            aria-describedby={`${id}-${kind.value}-description`}
+            className={cn(
+              focusRingInset,
+              'flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-control px-2 py-1.5 text-left text-muted transition-colors duration-100 motion-reduce:transition-none coarse:min-h-11',
+              'hover:enabled:bg-hover-chrome hover:enabled:text-text data-[state=checked]:bg-raised data-[state=checked]:text-text data-[state=checked]:ring-1 data-[state=checked]:ring-seam',
+              'disabled:cursor-not-allowed disabled:opacity-50',
+            )}
+          >
+            <span id={`${id}-${kind.value}`} className="text-ui font-medium">{kind.label}</span>
+            <span id={`${id}-${kind.value}-description`} className="text-ui-sm text-muted">{kind.description}</span>
+          </RadioGroupPrimitive.Item>
+        ))}
+      </RadioGroupPrimitive.Root>
+      {value === 'console' && (
+        <p id={`${id}-detail`} className="text-ui-sm text-muted">
+          Claude Code then asks how to sign in: choose {optionName('Sign in with your Console account')}, which creates no API key.{' '}
+          {added
+            ? <>{optionName('Create an API key')} saves a Console API key, which Cloudfield does not keep as an added login: Claude Code copies it into backups in your home, where it would outlive the login. Nothing is added.</>
+            : <>{optionName('Create an API key')} saves a Console API key in <span className="font-code">~/.claude.json</span> as your default login. Either way the API bills each request, and sessions of teammates you share your account with cannot use this login.</>}
+        </p>
+      )}
+    </div>
   )
 }

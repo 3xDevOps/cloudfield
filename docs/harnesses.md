@@ -338,15 +338,22 @@ pass through, such as Claude Code's `ANTHROPIC_AUTH_TOKEN`, goes in a
 
 #### Claude Code
 
-Run `claude auth login`, or start `claude` and use `/login`. Either prints a URL
-to open in your own browser and takes a code back. `/status` shows which
-credential is active. Where the login lands depends on the account:
+Run `claude auth login` for a Claude subscription, `claude auth login
+--console` for an Anthropic Console account, or start `claude` and use
+`/login`. Each prints a URL to open in your own browser and takes a code back.
+After `--console`, Claude Code asks whether to **Sign in with your Console
+account**, which creates no API key, or **Create an API key**. The dashboard's
+sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
+the matching command; the CLI runs the second with `cloudfield agent login
+claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
+`/status` shows which credential is active. Where the login lands depends on
+the account:
 
-| Sign-in | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
-| --- | --- | --- | --- |
-| Claude subscription (claude.ai) | `~/.claude/.credentials.json` | Yes | Yes |
-| Anthropic Console, creating an API key | `primaryApiKey` in `~/.claude.json` | No: the API bills it | No |
-| Anthropic Console, without an API key | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
+| Sign-in | Command | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
+| --- | --- | --- | --- | --- |
+| Claude subscription (claude.ai) | `claude auth login` | `~/.claude/.credentials.json` | Yes | Yes |
+| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json` | No: the API bills it | No |
+| Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
 
 All three sign in your own Standard, Enhanced and Background sessions, which
 mount your whole home, and count as **Login found**. An
@@ -367,8 +374,9 @@ that is a symlink leaving your home. Cloudfield reads the profile directory at
 `~/.config/anthropic`; a workspace variable `ANTHROPIC_CONFIG_DIR` or
 `ANTHROPIC_PROFILE` that points Claude Code elsewhere is not followed.
 
-**Agents** > **Add login**, or `cloudfield agent login claude --as <name>`, adds a login beside this one
-([agents.md](agents.md#several-logins)). A session on an added login mounts,
+**Agents** > **Add login**, or `cloudfield agent login claude --as <name>
+[--console]`, adds a login beside this one
+([agents.md](agents.md#several-logins)); it refuses the API key row above. A session on an added login mounts,
 from the login's directory on the server, its `credentials.json` over
 `~/.claude/.credentials.json` and its `anthropic/` at `~/.config/anthropic`;
 the one the login does not use is read-only. `ANTHROPIC_CONFIG_DIR` points at

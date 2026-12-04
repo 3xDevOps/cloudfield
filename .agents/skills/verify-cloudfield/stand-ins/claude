@@ -1,9 +1,10 @@
 #!/bin/sh
-# Stand-in for `claude auth login` in a verify-cloudfield instance. Test values only.
+# Stand-in for `claude auth login [--console]` in a verify-cloudfield instance. Test values only.
+# It prints how it was started and appends that line to $HOME/.claude-stand-in-args.
 # The code pasted at the prompt picks the ending; what follows its prefix names the account:
-#   sub-<name>     a subscription login
-#   console-<name> a Console login with no API key
-#   apikey-<name>  a Console login that saved an API key
+#   sub-<name>     a subscription login; only without --console
+#   console-<name> a Console login with no API key; only with --console
+#   apikey-<name>  a Console login that saved an API key; only with --console
 #   none-<name>    nothing saved
 set -u
 
@@ -13,13 +14,18 @@ case "${1:-}" in
 	exit 0
 	;;
 auth)
-	[ "${2:-}" = login ] || { echo "stand-in claude: only 'auth login' and '--version' exist" >&2; exit 2; }
+	[ "${2:-}" = login ] && [ $# -le 3 ] && { [ $# -eq 2 ] || [ "$3" = --console ]; } ||
+		{ echo "stand-in claude: only 'auth login', 'auth login --console' and '--version' exist" >&2; exit 2; }
 	;;
 *)
-	echo "stand-in claude: only 'auth login' and '--version' exist" >&2
+	echo "stand-in claude: only 'auth login', 'auth login --console' and '--version' exist" >&2
 	exit 2
 	;;
 esac
+console=${3:-}
+started="stand-in claude: started as: claude $*"
+echo "$started"
+echo "$started" >>"$HOME/.claude-stand-in-args"
 
 config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 # An added login's sign-in container sets CLAUDE_CONFIG_DIR and mounts that login's .claude.json in it.
@@ -35,6 +41,18 @@ echo "Opening browser to sign in..."
 echo "If the browser does not open, visit: https://claude.ai/oauth/authorize?code=true&client_id=00000000-0000-0000-0000-000000000000&response_type=code&redirect_uri=https%3A%2F%2Fexample.com%2Fcallback&state=test-state"
 printf 'Paste code here if prompted > '
 read -r code || code=
+
+case "$console:$code" in
+:sub-* | --console:console-* | --console:apikey-* | *:none-*) ;;
+--console:*)
+	echo "Login failed: claude auth login --console takes a console-, apikey- or none- code; a sub- code needs claude auth login." >&2
+	exit 1
+	;;
+*)
+	echo "Login failed: claude auth login takes a sub- or none- code; a console- or apikey- code needs claude auth login --console." >&2
+	exit 1
+	;;
+esac
 
 name=$(printf '%s' "${code#*-}" | tr -c 'a-z0-9\n' '-')
 [ -n "$name" ] || name=test

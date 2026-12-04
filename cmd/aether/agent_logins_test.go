@@ -333,7 +333,7 @@ func TestAgentLoginTakesItsFlagsBeforeOrAfterTheAgent(t *testing.T) {
 			t.Errorf("agentLogin(%q) = %v; want it parsed and on its way to the server", args, err)
 		}
 	}
-	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), "usage: cloudfield agent login <name> [--as <login> | --attach <login-id>]") {
+	if err := agentLogin([]string{"--as", "work"}); err == nil || !strings.HasSuffix(err.Error(), "usage: cloudfield agent login <name> [--console] [--as <login> | --attach <login-id>]") {
 		t.Errorf("agentLogin without an agent = %v; want the usage", err)
 	}
 }
@@ -727,7 +727,7 @@ func TestPrintedSignInCommandsQuoteTheirValues(t *testing.T) {
 func TestAgentLoginRefusesADashBeforeConnecting(t *testing.T) {
 	unlinked(t)
 	for _, args := range [][]string{{"claude", "--"}, {"-"}, {"--", "claude"}} {
-		if err := agentLogin(args); err == nil || err.Error() != "usage: cloudfield agent login <name> [--as <login> | --attach <login-id>]" {
+		if err := agentLogin(args); err == nil || err.Error() != "usage: cloudfield agent login <name> [--console] [--as <login> | --attach <login-id>]" {
 			t.Errorf("agentLogin(%q) = %v; want the usage, as before --as", args, err)
 		}
 	}
@@ -913,6 +913,58 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "[y/N]") || remove.params() == nil {
 		t.Fatalf("removing the default login printed %q and called the server %v; want no question and the server asked", out.String(), remove.params() != nil)
+	}
+}
+
+// --console runs Claude Code's Anthropic Console sign-in, and every command
+// printed to run again keeps it. An agent whose listing has no Console
+// sign-in, another agent or an older server's Claude Code, is refused with
+// that reason, and --attach, which runs no new command, refuses it.
+func TestAgentLoginConsoleRunsTheConsoleSignIn(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin := os.Stdin
+	os.Stdin = null
+	t.Cleanup(func() { os.Stdin = stdin; _ = null.Close() })
+	if err := agentLogin([]string{"claude", "--console", "--attach", "lgn-x"}); err == nil || err.Error() != "--attach returns to a sign-in that already runs the command it started with; leave out --console" {
+		t.Errorf("--console with --attach = %v; want it refused", err)
+	}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodServerInfo: {result: protocol.ServerInfoResult{ServerVersion: "v0.10.0", Features: []string{protocol.FeatureLogins}}},
+		protocol.MethodAgentList: {result: protocol.AgentListResult{Agents: []protocol.AgentInfo{
+			{Name: "claude", LoginCommand: "claude auth login", ConsoleLoginCommand: "claude auth login --console", LoginKind: "interactive", Installed: true},
+			{Name: "codex", LoginCommand: "codex login --device-auth", LoginKind: "device", Installed: true},
+		}}},
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true}},
+	})
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"claude", "--console"}, "claude signs in with claude auth login --console, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --console\n"},
+		{[]string{"claude", "--as", "work", "--console"}, "claude signs in with claude auth login --console, which needs typed input, so it needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login claude --as work --console"},
+		{[]string{"codex", "--console"}, "--console: the server lists no Anthropic Console sign-in for codex (agent.list gives no console_login_command): only Claude Code has one, and a server older than this CLI lists none; an admin updates it with cloudfield server update"},
+	} {
+		if err := agentLogin(tc.args); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("cloudfield agent login %q = %v; want %q", tc.args, err, tc.want)
+		}
+	}
+	claude := protocol.AgentInfo{Name: "claude", LoginCommand: "claude auth login", ConsoleLoginCommand: "claude auth login --console"}
+	for _, tc := range []struct {
+		agent   protocol.AgentInfo
+		console bool
+		want    string
+	}{
+		{claude, false, "claude auth login signs in with a Claude subscription; add --console to sign in with an Anthropic Console account (API usage billing) instead\n"},
+		{claude, true, ""},
+		{protocol.AgentInfo{Name: "codex", LoginCommand: "codex login --device-auth"}, false, ""},
+	} {
+		var out bytes.Buffer
+		if err := subscriptionNote(&out, tc.agent, tc.console); err != nil || out.String() != tc.want {
+			t.Errorf("subscriptionNote(%s, console %v) = %q, %v; want %q", tc.agent.Name, tc.console, out.String(), err, tc.want)
+		}
 	}
 }
 

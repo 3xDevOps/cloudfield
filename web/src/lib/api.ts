@@ -1086,7 +1086,7 @@ export const api = {
    * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
-  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string } = {}) =>
+  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
     call<{ login_id: string }>('agent.login.add', { agent, name, ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),

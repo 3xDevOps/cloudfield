@@ -182,7 +182,11 @@ does the same:
 - Codex: `cloudfield agent login codex` prints a URL and a code. **Human:** open it
   and enter the code.
 - Claude Code and the others need typed input. **Human:** run
-  `cloudfield agent login <name>` in their own terminal.
+  `cloudfield agent login <name>` in their own terminal. For Claude Code this
+  runs `claude auth login`, a Claude subscription sign-in;
+  `cloudfield agent login claude --console` runs `claude auth login --console`,
+  an Anthropic Console sign-in billed per API use
+  ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
 - With an API key instead, **Human:** run
   `cloudfield workspace env set --secret ANTHROPIC_API_KEY` for Claude Code, which
   reads the key with input hidden. Other agents' keys are in
@@ -351,6 +355,9 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
   login, **Sign in again** for your default login. Anyone else gets no button;
   the text tells its owner where to sign in.
 
+For Claude Code, the dialog first asks which account to sign in to, before
+anything runs ([Claude subscription or Anthropic Console](#claude-subscription-or-anthropic-console)).
+
 The sign-in step shows the agent's terminal: the dialog types the agent's own
 sign-in command, such as `claude auth login`, into it. For a sign-in link on a
 vendor's own sign-in host (Claude Code's and Codex's), **Open sign-in page**
@@ -358,8 +365,8 @@ opens it and **Copy link** copies it, so you can sign in on another device;
 for any other agent, use the terminal. **Paste code** is only for Claude Code:
 enter the code the page gives you and choose **Send**. Codex shows a device
 code in the terminal, which you enter on the website. The default login runs its
-command in a new tab of your Environment terminal; an added login runs `claude
-auth login` in a container of its own, as the CLI does
+command in a new tab of your Environment terminal; an added login runs the
+chosen `claude auth login` command in a container of its own, as the CLI does
 ([Add a login](#add-a-login)). **Cancel sign-in** stops it. **Close** leaves it
 running. For an added login, **Agents** then shows **Return to the sign-in**,
 from this or any other device, and choosing **Add login** again while it runs
@@ -371,9 +378,48 @@ The CLI does the same:
 
 ```sh
 cloudfield agent login claude              # your default login
+cloudfield agent login claude --console    # your default login, through the Anthropic Console
 cloudfield agent login claude --as work    # add a login named work
 cloudfield agent login claude --attach lgn-…
 ```
+
+### Claude subscription or Anthropic Console
+
+Claude Code signs in to one of two kinds of account. The dialog's **Sign in
+with** offers both before the sign-in starts; the CLI takes `--console` for the
+second:
+
+| Choice | Runs | Bills |
+| --- | --- | --- |
+| **Claude subscription**: Pro, Max, Team or Enterprise, signed in at claude.ai | `claude auth login` | The subscription's usage windows |
+| **Anthropic Console** (`--console`) | `claude auth login --console` | Per API use, to the Console organisation |
+
+After `--console`, Claude Code asks how to sign in:
+
+- **Sign in with your Console account** creates no API key. As the default
+  login it is kept as an Anthropic profile under `~/.config/anthropic`; as an
+  added login, in the login's directory.
+- **Create an API key** saves a Console API key. As the default login it is
+  kept as `primaryApiKey` in `~/.claude.json`, kind `api_key`. As an added
+  login Cloudfield refuses it and adds nothing
+  ([Add a login](#add-a-login)).
+
+Either Console sign-in as the default login is billed per use and is not
+used by a session on your account that a teammate starts
+([harnesses.md](harnesses.md#claude-code)). **Sign in with** starts at
+**Anthropic Console** when the login it signs in is known to be of kind
+`console` or `api_key`, else at **Claude subscription**. The dialog offers it,
+and the CLI takes `--console`, only when `agent.list` gives the agent a
+`console_login_command`: an older server lists none, and would ignore a
+`console` it does not know and run `claude auth login`. `--console` without
+one, on such a server or with another agent, stops with `--console: the server lists no Anthropic Console sign-in for <name> (agent.list
+gives no console_login_command): only Claude Code has one, and a server older
+than this CLI lists none; an admin updates it with cloudfield server update`.
+`--attach` with `--console` is refused, because the sign-in it returns to
+already runs the command it started with. On a terminal, a Claude Code
+sign-in without `--console` first prints `claude auth login signs in with a
+Claude subscription; add --console to sign in with an Anthropic Console
+account (API usage billing) instead`.
 
 ## Several logins
 
@@ -414,7 +460,8 @@ member whose role may not launch sessions sees the server's refusal under
 **Sign-in not started** when they choose **Start sign-in**.
 
 In the dashboard, **Name** takes the login's name and shows the rule below as
-you type; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
+you type; **Sign in with** picks **Claude subscription** or **Anthropic
+Console**; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
 sign-in step is described in [Sign in from the
 dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
 organisation Cloudfield read, where the login sits in your order, and the
@@ -444,7 +491,8 @@ the setting it has, on unless you turned it off: `cloudfield agent logins`
 shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
 it off.
 
-From the CLI, `--as <name>` runs `claude auth login` in a sandbox of its own (a
+From the CLI, `--as <name>` runs `claude auth login`, or with `--console`
+`claude auth login --console`, in a sandbox of its own (a
 container, or a VM on a server that runs sessions as VMs), with your home
 mounted and the new login's directory mounted over the files that hold your
 default login, so Claude Code saves the sign-in into the new login. The
@@ -484,8 +532,10 @@ A name has 1 to 32 lowercase letters, digits and `-`, starts with a letter or
 digit, and is unique among your logins. `default` and names starting with
 `lgn-`, the form of a login's id, are refused.
 
-You can add a Claude subscription (claude.ai) sign-in, or an Anthropic Console
-sign-in that creates no API key. Nothing is added when the sign-in:
+You can add a Claude subscription (claude.ai) sign-in, or, with **Anthropic
+Console** or `--console`, an Anthropic Console sign-in that creates no API key.
+`agent.login.add` takes `console: true` for the second. Nothing is added when
+the sign-in:
 
 - saved a Console API key: `the sign-in saved an Anthropic Console API key,
   which Cloudfield does not keep as an added login: Claude Code copies it into
@@ -527,8 +577,10 @@ A launch on a signed-out added login is refused with the reason
 returns as the login's `problem`. **Sign in again**, on the login's row on the
 **Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
 dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
-without the **Name** step: **Start sign-in**, then the terminal. It runs
-`agent.login.add` with `replace` set to the login's id and, when it succeeds, keeps the
+without the **Name** step: **Sign in with**, starting at the login's kind,
+then **Start sign-in**, then the terminal. It runs
+`agent.login.add` with `replace` set to the login's id, and `console` for an
+Anthropic Console sign-in, and, when it succeeds, keeps the
 login's id, name, place in your order and both switches as they are when it
 ends, so a rename or switch you change meanwhile stays. The CLI has no such
 command: `cloudfield agent logins remove <name>`, then `cloudfield agent

@@ -60,11 +60,15 @@ type AgentLoginParams struct {
 // starts off either way. Replace, an added login's id, signs that login in
 // again instead: Name and Shared are ignored, and on success the sign-in's
 // files replace the login's, which keeps its id, name, place and switches.
+// Console runs the agent's Anthropic Console sign-in
+// (AgentInfo.ConsoleLoginCommand) instead of its subscription one, for a
+// new login and for Replace alike.
 type AgentLoginAddParams struct {
 	Agent   string `json:"agent"`
 	Name    string `json:"name"`
 	Shared  *bool  `json:"shared,omitempty"`
 	Replace string `json:"replace,omitempty"`
+	Console bool   `json:"console,omitempty"`
 }
 
 // AgentLoginAddResult is the id the sign-in terminal opens with.
@@ -112,11 +116,13 @@ type AgentLoginListResult struct {
 
 // AgentLoginSignIn is a running sign-in: the login id its terminal opens
 // with, the name the login gets, the added login it signs in again when it
-// does, and when the server ends it if it has not ended by then.
+// does, whether it runs the Anthropic Console sign-in, and when the server
+// ends it if it has not ended by then.
 type AgentLoginSignIn struct {
 	LoginID  string    `json:"login_id"`
 	Name     string    `json:"name"`
 	Replaces string    `json:"replaces,omitempty"`
+	Console  bool      `json:"console,omitempty"`
 	EndsAt   time.Time `json:"ends_at"`
 }
 

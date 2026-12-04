@@ -7452,6 +7452,24 @@ scrolls; wider, it is 576px, and 768px on the Sign in step. A
 `add`, Sign in and Done otherwise, each step checked once done; a sign-in
 that added nothing crosses out the last step and names it "Not added".
 
+When `agent.list` gives the agent a `console_login_command` (Claude Code on a
+current server), every path asks **Sign in with** before anything runs:
+`SignInKindChoice` (`components/agents/sign-in-parts.tsx`), a radio group of
+two options, "Claude subscription" ("Pro, Max, Team or Enterprise, signed in at
+claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
+`add`, on the step before **Start sign-in** of an added login's `again`, and,
+for a default login, on a step of its own before the terminal opens.
+"Anthropic Console" adds a line on what Claude Code asks next: "Sign in with
+your Console account" creates no API key, and "Create an API key" saves one,
+which for an added login Cloudfield does not keep (nothing is added), and for
+the default login is kept in `~/.claude.json`, billed per use and unusable by a
+share. Sign in again starts at "Anthropic Console" for a `console` login; the
+default login's dialog does when the default login's `kind` is `console` or
+`api_key`, else at "Claude subscription". The choice sends `console: true` to
+`agent.login.add`, or makes the default login type `console_login_command`.
+Without a `console_login_command` nothing is asked, nothing is sent, and the
+Name step's description drops "or Anthropic Console account".
+
 Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
 are disabled; a failed read, a later one too, shows the error verbatim
 with **Retry** and **Cancel**. A refused **Start sign-in** shows the
@@ -7479,7 +7497,8 @@ does.
 
 **Sign in** runs the sign-in on `/ws/terminal?agent_login=<id>` in
 `SignInTerminal` (`components/assistant/sign-in.tsx`), its terminal always
-shown. Above it, the link the terminal printed, when it is an https page on
+shown, under "Runs `<command>` in a sandbox of its own." naming the command
+the sign-in runs, from `sign_in.console` when it is returned to. Above it, the link the terminal printed, when it is an https page on
 the vendor's hosts, with **Open sign-in page** and **Copy link**, and a
 **Paste code** field that types the code and Enter into the terminal and
 clears itself; the code stays in that field's state alone. Until the
@@ -7562,9 +7581,11 @@ while there is an added login. **Add login** stays. The dialog opened for
 run on this server", the reason verbatim and **Close**.
 
 A default login signs in as `cloudfield agent login` does: the agent's
-`login_command` runs in a fresh Environment terminal tab
-(`login-<agent>-<6 characters>`) as `<login_command>; exit`, so nothing typed
-after the agent exits reaches a shell. **Paste code** shows for Claude Code
+`login_command`, or `console_login_command` when "Anthropic Console" is
+chosen, runs in a fresh Environment terminal tab
+(`login-<agent>-<6 characters>`) as `<command>; exit`, so nothing typed
+after the agent exits reaches a shell. The description above names the
+command. **Start again** after a failed sign-in returns to the choice. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
 command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
 later if the tab is still open. When the tab exits the dialog reads `agent.list` again and

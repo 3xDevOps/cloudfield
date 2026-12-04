@@ -29,25 +29,31 @@ const addedLoginsAgent = "claude"
 
 // addLogin reserves the login, runs its sign-in in the terminal the server
 // opens for it, and prints the login the server added or its refusal.
-func addLogin(out io.Writer, agent protocol.AgentInfo, name string) error {
+func addLogin(out io.Writer, agent protocol.AgentInfo, name string, console bool) error {
 	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
 		var added protocol.AgentLoginAddResult
-		if err := c.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: agent.Name, Name: name}, &added); err != nil {
+		if err := c.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: agent.Name, Name: name, Console: console}, &added); err != nil {
 			return addRefused(olderServer(err), agent.Name)
 		}
 		if _, err := fmt.Fprintf(out, "adding login %s as %s: %s runs in a sandbox of its own; follow its prompts\n"+
 			"if this terminal goes before the sign-in ends, return to it with: %s\n",
-			name, added.LoginID, agent.LoginCommand, attachCommand(agent.Name, added.LoginID)); err != nil {
+			name, added.LoginID, loginCommand(agent, console), attachCommand(agent.Name, added.LoginID)); err != nil {
 			return err
 		}
 		return signIn(out, cfg, conn, c, agent.Name, added.LoginID)
 	})
 }
 
-// attachLogin reopens the terminal of a sign-in addLogin started.
+// attachLogin reopens the terminal of a sign-in addLogin started, naming
+// the command the server says it runs.
 func attachLogin(out io.Writer, agent protocol.AgentInfo, id string) error {
 	return withSignIn(func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
-		if _, err := fmt.Fprintf(out, "returning to the sign-in of login %s: %s runs in a sandbox of its own; follow its prompts\n", id, agent.LoginCommand); err != nil {
+		var list protocol.AgentLoginListResult
+		if err := c.Call(protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: agent.Name}, &list); err != nil {
+			return err
+		}
+		console := list.SignIn != nil && list.SignIn.LoginID == id && list.SignIn.Console
+		if _, err := fmt.Fprintf(out, "returning to the sign-in of login %s: %s runs in a sandbox of its own; follow its prompts\n", id, loginCommand(agent, console)); err != nil {
 			return err
 		}
 		return signIn(out, cfg, conn, c, agent.Name, id)
