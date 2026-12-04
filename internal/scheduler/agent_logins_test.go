@@ -90,6 +90,15 @@ func (e *signInEnv) signInChoosing(t *testing.T, name string, shared bool, save 
 	if err != nil {
 		t.Fatal(err)
 	}
+	login, err := e.runSignIn(t, id, save)
+	return id, login, err
+}
+
+// runSignIn runs the reserved sign-in id as signIn does and returns its
+// result.
+func (e *signInEnv) runSignIn(t *testing.T, id domain.LoginID, save func(spec runtime.Spec)) (domain.AgentLogin, error) {
+	t.Helper()
+	ctx := t.Context()
 	att := newSignInAttachment()
 	e.rt.mu.Lock()
 	e.rt.execTTYHook = func(_ context.Context, cid runtime.ID, argv []string, _ string, _, _ uint) (runtime.Attachment, error) {
@@ -107,13 +116,12 @@ func (e *signInEnv) signInChoosing(t *testing.T, name string, shared bool, save 
 		return att, nil
 	}
 	e.rt.mu.Unlock()
-	if _, err = e.sched.StartLoginSignIn(ctx, e.member.ID, id, 80, 24); err != nil {
+	if _, err := e.sched.StartLoginSignIn(ctx, e.member.ID, id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	login, err := e.sched.LoginSignInResult(waitCtx, e.member.ID, "claude", id)
-	return id, login, err
+	return e.sched.LoginSignInResult(waitCtx, e.member.ID, "claude", id)
 }
 
 // hostPathAt is the host path mounted at the home-relative rel.

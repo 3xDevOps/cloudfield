@@ -414,9 +414,10 @@ func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedH
 }
 
 // readdSteps is how the owner of agent's added login name signs it in
-// again: a login is signed in once, when it is added.
+// again: Sign in again keeps the login, and the CLI removes it and adds it
+// again.
 func readdSteps(agent, name string) string {
-	return fmt.Sprintf("its owner removes it and adds it again, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s", name, agent, name)
+	return fmt.Sprintf("its owner uses Sign in again on the Agents page, or removes it and adds it again, with cloudfield agent logins remove %s, then cloudfield agent login %s --as %s", name, agent, name)
 }
 
 // turnWorked forgets a refusal on the run's account once a turn there ends
