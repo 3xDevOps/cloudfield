@@ -179,10 +179,11 @@ describe('import', () => {
     expect(within(dialog).getByText('Member note')).toBeDefined()
     const prefs = within(within(dialog).getByRole('list', { name: 'Preferences' })).getAllByRole('listitem')
     expect(prefs.map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/Left out$/),
       expect.stringMatching(/^"Prefer table output".*New$/),
       expect.stringMatching(/^"Always open drafts".*Already here$/),
+      expect.stringMatching(/Left out$/),
     ])
+    expect(within(dialog).getByRole('list', { name: 'Team-memory notes' }).previousElementSibling!.textContent).toBe('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
     expect(within(dialog).getByText('2 workspaces you reach have this name. Choose one.')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' })).toBeDefined()
 
@@ -252,9 +253,25 @@ describe('import', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('shows twenty rows a group and twenty names, left out first, with tallies over the whole file', async () => {
+  it('keeps rows in file order as a workspace is chosen', async () => {
+    const memberImport = vi.fn(async (p: { workspaces?: Record<string, string> }) => preview([
+      item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'main-repo', workspace_id: workspace.id }),
+      p.workspaces?.['old-api'] === twin.id
+        ? item({ item: 'note 2', text: 'Releases go out on Tuesdays.', kind: 'decision', workspace: 'api', workspace_id: twin.id })
+        : item({ item: 'note 2', text: 'Releases go out on Tuesdays.', kind: 'decision', workspace: 'old-api', outcome: 'leave', reason: 'no workspace named "old-api" that you reach' }),
+    ], p.workspaces?.['old-api'] ? 'plan-mapped' : 'plan-1'))
+    const { dialog } = await pick(memberImport)
+    const notes = await within(dialog).findByRole('list', { name: 'Team-memory notes' })
+    const texts = () => within(notes).getAllByRole('listitem').map((row) => row.textContent!.match(/^"[^"]*"/)?.[0])
+    expect(texts()).toEqual(['"Use bun"', '"Releases go out on Tuesdays."'])
+    await pickOption(within(dialog).getByRole('combobox', { name: /"old-api"/ }), /release/)
+    await within(dialog).findByRole('button', { name: 'Import 2 items' })
+    expect(texts()).toEqual(['"Use bun"', '"Releases go out on Tuesdays."'])
+  })
+
+  it('shows twenty rows a group and twenty names in file order, with tallies over the whole file', async () => {
     const left = Array.from({ length: 45 }, (_, n) => item({ item: `preference ${n + 1}`, text: `Scoped ${n + 1}`, workspace: `w${n + 1}`, outcome: 'leave', reason: `no workspace named "w${n + 1}" that you reach` }))
-    const memberImport = vi.fn(async () => preview([item({ item: 'preference 46', text: 'Brand new' }), ...left]))
+    const memberImport = vi.fn(async () => preview([...left, item({ item: 'preference 46', text: 'Brand new' })]))
     const { dialog } = await pick(memberImport)
     const list = await within(dialog).findByRole('list', { name: 'Preferences' })
     expect(within(dialog).getByText('45 need a workspace, 1 new')).toBeDefined()
@@ -506,9 +523,10 @@ describe('import shows every value exactly', () => {
   })
 
   it('tells apart notes mapped to two workspaces that share a name', async () => {
-    const { rows: shown } = await rows([note(1, { workspace: 'api', workspace_id: api.id }), note(2, { workspace: 'api', workspace_id: twin.id })])
+    const { dialog, rows: shown } = await rows([note(1, { workspace: 'api', workspace_id: api.id }), note(2, { workspace: 'api', workspace_id: twin.id })])
     allDifferent(shown)
     expect(shown[1]).toContain(twin.id)
+    expect(within(dialog).getByText(`(${twin.id})`).className).toBe('whitespace-nowrap')
   })
 
   it('tells apart one left-alone section from two', async () => {

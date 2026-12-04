@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -252,7 +252,6 @@ const outcomeWords = {
   preview: { add: 'New', skip: 'Already here', leave: 'Left out' },
   done: { add: 'Added', skip: 'Already here', leave: 'Left out' },
 }
-const order = { leave: 0, add: 1, skip: 2 }
 
 type Choice = 'chosen' | 'waiting' | undefined
 
@@ -262,7 +261,7 @@ function Outcome({ outcome, done, choice }: { outcome: MemberImportItem['outcome
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
-type Option = { id: string; name: string; suffix?: string; description?: string }
+type Option = { id: string; name: string; suffix?: ReactNode; description?: string }
 
 /** The reached workspaces as choices; one that shares its name is told apart the way Manage workspaces shows it. */
 function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> } {
@@ -280,7 +279,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
       return {
         id: w.id,
         name: w.name,
-        suffix: [` (${w.id})`, visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).join(' · '),
+        suffix: <> <span className="whitespace-nowrap">({w.id})</span>{[visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).map((part) => ` · ${part}`).join('')}</>,
         description: w.origin ? visible(w.origin) : undefined,
       }
     })
@@ -398,7 +397,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
       { title: 'Preferences', prefix: 'preference ' },
       { title: 'Team-memory notes', prefix: 'note ' },
     ].map(({ title, prefix }) => {
-      const list = shown.items.filter((it) => it.item.startsWith(prefix)).sort((a, b) => order[a.outcome] - order[b.outcome])
+      const list = shown.items.filter((it) => it.item.startsWith(prefix))
       return { title, list }
     }).filter((g) => g.list.length > 0)
   }, [shown])
@@ -450,7 +449,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
                   {(['waiting', 'leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
                 </span>
               </p>
-              {title === 'Team-memory notes' && list.some((it) => it.outcome === 'add') && (
+              {title === 'Team-memory notes' && list.some((it) => it.outcome === 'add' || (!done && it.outcome === 'leave' && it.workspace && !it.workspace_id)) && (
                 <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
               )}
               <InsetList aria-label={title}>
@@ -543,7 +542,7 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
                   {note && <>{memoryKinds.has(kind) ? kind : <Value text={kind} />} in </>}
                   {from !== undefined && from !== it.workspace && <><Value text={from} /> → </>}
                   <Value text={it.workspace} />
-                  {shared && ` (${it.workspace_id})`}
+                  {shared && <> <span className="whitespace-nowrap">({it.workspace_id})</span></>}
                 </span>
               </Badge>
             )}
