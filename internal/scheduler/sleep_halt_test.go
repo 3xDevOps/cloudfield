@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -181,4 +182,46 @@ func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {
 		t.Fatalf("the session is %s in a %s VM, want it open and started from its disk", got.Status, containerState(e.container(t, run)))
 	}
 	waitItems(t, e.sched, run, "the wake's notice", noticed("Woke from sleep", "started the session again from its disk"))
+}
+
+// brakedHaltRuntime is haltRuntime on a host whose memory brake froze VMs:
+// a frozen monitor answers nothing, so one asked whether its VM is halted
+// holds the caller until the call times out.
+type brakedHaltRuntime struct {
+	*haltRuntime
+	*frozenVMs
+	askedFrozen atomic.Bool
+}
+
+func (r *brakedHaltRuntime) Halted(ctx context.Context, id runtime.ID) bool {
+	if slices.Contains(r.Frozen(), id) {
+		r.askedFrozen.Store(true)
+		return false
+	}
+	return r.haltRuntime.Halted(ctx, id)
+}
+
+func TestARestartSavesAHaltedVMTheBrakeFrozeWithoutAskingItsMonitor(t *testing.T) {
+	t.Parallel()
+	var rt *brakedHaltRuntime
+	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		rt = &brakedHaltRuntime{haltRuntime: &haltRuntime{memoryRuntime: mr}, frozenVMs: &frozenVMs{}}
+		return rt
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+	})
+	cid := e.launchVM(t, rt.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	rt.frozenVMs.mu.Lock()
+	rt.frozen = []runtime.ID{cid}
+	rt.frozenVMs.mu.Unlock()
+
+	s2 := e.restartACP(t)
+	if rt.askedFrozen.Load() {
+		t.Fatal("recovery asked a frozen monitor whether its VM is halted, which holds recovery, and the memory guard behind it, for the call's 2 minutes")
+	}
+	if state := s2.Sleep(run); rt.savedFrom(cid) != "paused" || !state.Saved || state.InMemory {
+		t.Fatalf("the restart left the frozen VM saved from %q and the session %+v; want it saved as it stood", rt.savedFrom(cid), state)
+	}
 }

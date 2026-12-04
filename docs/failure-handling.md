@@ -1915,7 +1915,8 @@ agent and terminals as the wake of a saved VM does, without reading memory
 from disk, and says `Cloudfield had left this sleeping session's VM in
 memory, not saved to disk, and took it up again`. A
 VM recorded asleep that still runs when the server starts, as a stop during
-its save leaves one, is saved then only if its memory fits on the data disk
+its save leaves one, or one paused in memory that the memory brake had
+frozen, is saved then only if its memory fits on the data disk
 by the memory guard's rule
 ([Recover from memory pressure](#recover-from-memory-pressure)).
 One that does not fit stays as it is and logs `scheduler: save a sleeping

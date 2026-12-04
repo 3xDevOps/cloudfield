@@ -13,16 +13,24 @@ import (
 // reports false when its container is gone, which the caller handles as
 // for any run.
 func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar) bool {
-	info, err := s.cfg.Runtime.Inspect(ctx, runtime.ID(sc.ContainerID))
+	cid := runtime.ID(sc.ContainerID)
+	info, err := s.cfg.Runtime.Inspect(ctx, cid)
 	if errors.Is(err, runtime.ErrNotFound) {
 		return false
 	}
+	// An open session's VM the last server halted in memory stays there: a
+	// wake resumes it and reattaches, and the sleep sweep or the memory guard
+	// saves it. One the brake also froze is not asked: a frozen monitor
+	// answers nothing until the call times out.
+	running := err == nil && !info.Exited && sc.MemorySaved == 0
+	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
+	halted := running && halts && !sc.Retained && !s.vmFrozen(cid) && vms.Halted(ctx, cid)
 	// Installed without waiting on or attaching to the container.
 	var entry *supervised
 	s.mu.Lock()
 	if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
 		entry = s.entryFromSidecar(r, sc)
-		entry.paused = true
+		entry.paused, entry.asleepRunning = true, halted
 		s.runs[r.ID] = entry
 		s.syncRunUserReservationsLocked()
 	}
@@ -31,17 +39,9 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 	// restart interrupted: this process holds none of its streams. A VM the
 	// memory guard marked to wake, one it was saving or the brake left
 	// frozen, is the guard's to save frozen or wake: a save here would let
-	// it run first. An open session's VM the last server halted in memory
-	// stays there: a wake resumes it and reattaches, and the sleep sweep or
-	// the memory guard saves it.
-	if entry != nil && err == nil && !info.Exited && sc.MemorySaved == 0 {
-		if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && !sc.Retained && vms.Halted(ctx, runtime.ID(sc.ContainerID)) {
-			s.mu.Lock()
-			entry.asleepRunning = true
-			s.mu.Unlock()
-		} else {
-			s.stopRecoveredAsleep(ctx, entry)
-		}
+	// it run first.
+	if entry != nil && running && !halted {
+		s.stopRecoveredAsleep(ctx, entry)
 	}
 	return true
 }
