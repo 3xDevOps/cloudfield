@@ -5,48 +5,60 @@ import (
 	"errors"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const movedBaseCommit = "fedcba9876543210fedcba9876543210fedcba98"
 
-// The workspace's base moves on while a spare waits: the claim brings the
+// The workspace's base moves on while a spare waits: the claim switches the
 // spare's checkout to the launch's base before the task reaches the agent,
 // and the session records that base.
-func TestAClaimBringsTheSparesCheckoutToTheLaunchsBase(t *testing.T) {
+func TestAClaimSwitchesTheSparesCheckoutToTheLaunchsBase(t *testing.T) {
 	t.Parallel()
-	e, rt := newSpareEnv(t)
+	e, _ := newSpareEnv(t)
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	e.base.mu.Lock()
 	e.base.result.Commit = movedBaseCommit
 	e.base.mu.Unlock()
-	var merged atomic.Bool
-	rt.mu.Lock()
-	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
-		if slices.Contains(argv, "merge") && slices.Contains(argv, "--ff-only") && argv[len(argv)-1] == movedBaseCommit {
-			merged.Store(true)
-		}
-		return 0, "", nil
-	}
-	rt.mu.Unlock()
 	run := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
 	if run.ID != spare || run.BaseCommit != movedBaseCommit {
 		t.Fatalf("the launch made %s at %s, want the spare %s at the moved base", run.ID, run.BaseCommit, spare)
 	}
 	e.git.mu.Lock()
-	advanced := slices.Clone(e.git.advanced)
+	switched := slices.Clone(e.git.switched)
 	e.git.mu.Unlock()
-	if !slices.Equal(advanced, []string{string(spare) + " to " + movedBaseCommit}) || !merged.Load() {
-		t.Fatalf("advanced %v, checkout fast-forwarded = %v; want the spare brought to the moved base", advanced, merged.Load())
+	if !slices.Equal(switched, []string{string(spare) + " to " + movedBaseCommit + " on " + run.BaseBranch}) {
+		t.Fatalf("switched %v, want the spare moved to the launch's base", switched)
+	}
+}
+
+// A workspace's setup script runs in the checkout when a session starts. A
+// spare's ran at the spare's base, so a launch from another commit starts
+// cold, where it runs at the launch's.
+func TestALaunchFromAnotherCommitLeavesASpareWhoseSetupRan(t *testing.T) {
+	t.Parallel()
+	e, _ := newSpareEnv(t)
+	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{SetupPolicy: domain.SetupPolicy{Script: "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	e.base.mu.Lock()
+	e.base.result.Commit = movedBaseCommit
+	e.base.mu.Unlock()
+	run := e.launchClaude(t, "say pong again", domain.LaunchOptions{})
+	e.git.mu.Lock()
+	switched := slices.Clone(e.git.switched)
+	e.git.mu.Unlock()
+	if run.ID == spare || len(switched) != 0 {
+		t.Fatalf("the launch made %s (the spare was %s) and switched %v, want a cold start and no switch", run.ID, spare, switched)
 	}
 }
 

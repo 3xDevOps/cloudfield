@@ -209,13 +209,20 @@ by its member, among the largest storage owners.
   on the running agent and sends the task as the agent's first prompt. The
   agent is not started again.
 - **A base that moved.** The spare started at the base of the launch
-  before it. When your launch's base is a later commit of the same branch,
-  the claim brings the spare's checkout those commits and fast-forwards it
-  before the task reaches the agent. The session records your launch's
-  base, and its changes count from there. Its fork point stays the spare's
-  base, as for a session that pulled newer work, so a single file's diff in
-  **Files** also shows what the base branch changed in that file in
-  between. A launch whose base is not ahead of the spare's is a miss.
+  before it. When your launch's base is another commit, ahead of the
+  spare's, behind it or on a history that diverged, the claim switches the
+  spare's checkout to it before the task reaches the agent. The server
+  sends the VM the commit's objects from the workspace's repository, with
+  no fetch from a remote. The checkout then is the one a session started
+  from that commit has: its files, index, `HEAD`, `origin/<base branch>`
+  and `aether.base`. The session's fork point, its diff history and its
+  diff watch start at your launch's base, so its changes and every diff in
+  **Files** count from there. Two things make such a launch a miss, since
+  the spare cannot become that session: a file in its checkout that its
+  base does not have, tracked, untracked or ignored, as a `SessionStart`
+  hook can leave; and a workspace
+  [setup script](environments.md#setup-script), which ran in the spare at
+  the spare's base.
 - **Subsessions.** When a lead session starts a subsession and a spare for
   that lead's subsessions waits, the subsession gets the spare's session
   ID, and its launch claims that spare alone. The spare started as a
@@ -249,15 +256,19 @@ What follows from an agent that started before the launch:
 - The [team memory brief](memory.md#what-sessions-see-automatically) and the
   date in the agent's instructions are from the spare's start, up to 2
   hours before your launch.
-- The agent read the repository's instruction files and its git state at
-  the spare's base. After a claim that moved the base, the checkout is
-  newer than what the agent read when it started.
+- The agent opened its conversation in the checkout at the spare's base.
+  What an agent reads of the repository then, such as `AGENTS.md`, is that
+  commit's, and a claim that switched the checkout does not open the
+  conversation again.
+- After a claim that switched the checkout, its remote-tracking branches
+  other than `origin/<base branch>` are as old as the spare, and its reflog
+  also lists the commit the spare started at.
 - Your own Claude Code `SessionStart` hooks run when a spare starts, and
   your `SessionEnd` hooks when a spare nobody claimed is removed. Such a
   spare is removed as it is: the server commits nothing in its checkout and
   publishes nothing of it, so what its hooks or agent committed goes with
-  it. A spare whose hooks committed is a miss for a launch whose base
-  moved.
+  it. A spare whose hooks committed or wrote a file in its checkout is a
+  miss for a launch whose base moved.
 - What the agent reads from your home when it starts, such as
   `~/.claude/settings.json` (hooks), `~/.claude.json` (MCP servers) and
   `~/.claude/CLAUDE.md`, is as it was at the spare's start. The claim does
@@ -281,8 +292,11 @@ On a bare-metal test host with a scripted agent, a launch that claimed a
 spare returned in 36 to 88 ms, of which running the VM again took 2 to
 8 ms, after the spare had waited 0 s, 30 s and 3 minutes. The same launch
 with no spare returned in 592 to 612 ms, and its agent took the first
-message 0.17 to 0.19 s after that. Bringing a checkout one commit ahead
-took 77 to 99 ms.
+message 0.17 to 0.19 s after that. Switching a checkout of 50 files took
+145 ms to a commit one ahead and 155 to 275 ms to a commit on a diverged
+history that 16 files differ in. Switching one of 20,000 files to a commit
+that 10,005 differ in took 0.75 s, and 1.15 s when a `.gitattributes`
+differs too, which writes every file again.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).

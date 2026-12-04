@@ -1658,8 +1658,8 @@ A launch that takes over a [spare session](enhanced-sessions.md#spare-sessions)
 logs neither line. It logs one of these, a claim or a miss with what
 differed, after which the launch's own `launch steps` line follows. A
 claim's `took` runs from finding the spare to the agent having the task.
-Of it, `resume` is the start of the spare's vCPUs and `base` bringing its
-checkout to the launch's base, 0 when that had not moved. `waited` is how
+Of it, `resume` is the start of the spare's vCPUs and `base` switching its
+checkout to the launch's base, 0 when the spare started there. `waited` is how
 long the spare was ready before the launch:
 
 ```sh
@@ -1674,8 +1674,9 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 `reason` is one of `its session ended`, `its session is busy`, `another
 kind of launch`, `another member or account`, `another workspace`, `another
 agent or mode`, `another base branch`, `the member's profile changed`, `the
-member's caches are busy`, `the session's environment changed`, `resume its
-VM: ...`, `bring its checkout to the launch's base: ...`, `name its branch:
+member's caches are busy`, `the session's environment changed`, `its
+workspace's setup ran at another commit than the launch's base`, `resume its
+VM: ...`, `switch its checkout to the launch's base: ...`, `name its branch:
 ...` or `claim its session: ...` with the error of that step, or the error
 of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are

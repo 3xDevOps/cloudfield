@@ -368,6 +368,20 @@ func (g *Git) Install(ctx context.Context, key string, updates []RefUpdate, refl
 	return nil
 }
 
+// Switch moves the checkout c names, which nothing has written to since it
+// was set up at the commit from, to c.Base, a commit Install brought, and
+// starts its identity, snapshot store and diff watch again from there.
+func (g *Git) Switch(ctx context.Context, c Checkout, from string) error {
+	_, err := g.api.Switch(ctx, &guestpb.SwitchRequest{From: from, Checkout: &guestpb.Checkout{
+		Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
+		Uid: uint32(c.UID), Gid: uint32(c.GID),
+	}})
+	if err != nil {
+		return gitErr("switch", c.Key, err)
+	}
+	return nil
+}
+
 // TreeEntry is one child of a checkout directory.
 type TreeEntry struct {
 	Name string

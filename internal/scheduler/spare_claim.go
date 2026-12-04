@@ -104,18 +104,22 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		s.mu.Unlock()
 	}
 	resumed := time.Since(resuming)
-	// The spare started at an older commit of the launch's base branch.
-	// Its checkout takes the commits since as a pull does, so the
-	// session's changes count from the launch's base.
-	advancing := time.Now()
+	// The spare started at another commit than the launch's base. It becomes
+	// the session a launch from that base starts, which its workspace's
+	// setup would have run in.
+	switching := time.Now()
 	if run.BaseCommit != launch.BaseCommit {
-		if err = s.advanceSpare(ctx, cid, run.ID, launch.BaseCommit); err != nil {
-			miss("bring its checkout to the launch's base: " + err.Error())
+		if plan.SetupScript != "" {
+			miss("its workspace's setup ran at another commit than the launch's base")
+			return nil, nil
+		}
+		if err = s.cfg.Git.SwitchSpareBase(ctx, run.ID, launch.BaseCommit, launch.BaseBranch); err != nil {
+			miss("switch its checkout to the launch's base: " + err.Error())
 			return nil, nil
 		}
 		run.BaseCommit = launch.BaseCommit
 	}
-	advanced := time.Since(advancing)
+	switched := time.Since(switching)
 	// The choice is written while the row is still a spare's, as a cold
 	// launch writes it before the session has a name.
 	if err = s.recordLaunchChoice(ctx, run.ID, launch.MemberID, opts); err != nil {
@@ -196,20 +200,8 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	s.leaveIfRevoked(ctx, entry, run)
 	slog.Info("scheduler: launch claimed the spare session", "member", sp.member, "run", run.ID,
 		"took", time.Since(began).Round(time.Millisecond), "resume", resumed.Round(time.Millisecond),
-		"base", advanced.Round(time.Millisecond), "waited", waited.Round(time.Second))
+		"base", switched.Round(time.Millisecond), "waited", waited.Round(time.Second))
 	return s.freshen(ctx, run), nil
-}
-
-// advanceSpare fast-forwards the checkout in spare run's VM to commit.
-func (s *Scheduler) advanceSpare(ctx context.Context, cid runtime.ID, run domain.RunID, commit string) error {
-	if err := s.cfg.Git.AdvanceSpareBase(ctx, run, commit); err != nil {
-		return err
-	}
-	code, _, stderr, err := s.cfg.Runtime.Exec(ctx, cid, []string{"git", "-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--quiet", commit}, s.cfg.WorktreeMount)
-	if err == nil && code != 0 {
-		err = fmt.Errorf("git merge --ff-only exited %d: %s", code, strings.TrimSpace(stderr))
-	}
-	return err
 }
 
 // spareFor compares sp with the session a cold launch would make of launch
