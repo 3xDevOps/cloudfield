@@ -225,12 +225,15 @@ func (s *server) handle(p string, h *guestpb.HomeHandle) (*os.File, syscall.Errn
 
 // stale maps a failure to open h's path again: a file gone is stale, and
 // so, for a handle that names its node, is a path that now holds a
-// symlink, a directory, a special file, or a file where a directory was.
+// symlink, a directory, a special file, or a file where a directory was, a
+// pinned path that leads out of its share, or a program running on the
+// host that a write handle cannot open: whether or not that is the same
+// file, the handle cannot be opened again.
 func stale(h *guestpb.HomeHandle, errno syscall.Errno) syscall.Errno {
 	switch errno {
 	case unix.ENOENT:
 		return unix.ESTALE
-	case unix.ELOOP, unix.EISDIR, unix.ENXIO, unix.ENOTDIR:
+	case unix.ELOOP, unix.EISDIR, unix.ENXIO, unix.ENOTDIR, unix.EXDEV, unix.ETXTBSY:
 		if h.GetNode() != 0 {
 			return unix.ESTALE
 		}

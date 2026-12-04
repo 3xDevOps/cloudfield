@@ -297,7 +297,10 @@ mounted. It is package `internal/guest/home`, API
   (`ESTALE`) when the file is gone or another replaced it; for a handle
   that carries its `node`, also when the path now holds a symlink, a
   directory or a special file, or a component is no longer a directory
-  (`ELOOP`, `EISDIR`, `ENXIO`, `ENOTDIR`). A handle carries
+  (`ELOOP`, `EISDIR`, `ENXIO`, `ENOTDIR`), when a pinned file's path now
+  leads out of its share (`EXDEV`), and when a write handle's path holds a
+  program running on the host (`ETXTBSY`), which may be the same file but
+  cannot be opened again. A handle carries
   the `node` of the file it was opened on and the index of the `share` it
   was opened through. A call naming a handle whose id the service holds
   for another file, or for one host file through another share, as after

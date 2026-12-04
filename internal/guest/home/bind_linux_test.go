@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -189,9 +190,10 @@ func TestCallsWithoutAHandleAreAnswered(t *testing.T) {
 
 // The reopen that recovers a handle after a restart answers ESTALE, the
 // guest's sign to fence, whatever now stands at its path in place of the
-// file whose node it names.
+// file whose node it names, a running program included, which a write
+// handle cannot open again.
 func TestRecoveryOfAHandleWhosePathHoldsAnotherKindOfFileIsStale(t *testing.T) {
-	for _, kind := range []string{"symlink", "directory", "FIFO"} {
+	for _, kind := range []string{"symlink", "directory", "FIFO", "running program"} {
 		t.Run(kind, func(t *testing.T) {
 			dir, p := lockDir(t)
 			f := openIn(t, lockVM(t, dir), 1, 0)
@@ -205,8 +207,10 @@ func TestRecoveryOfAHandleWhosePathHoldsAnotherKindOfFileIsStale(t *testing.T) {
 				err = os.Symlink("dir/login.json", p)
 			case "directory":
 				err = os.Mkdir(p, 0o700)
-			default:
+			case "FIFO":
 				err = unix.Mkfifo(p, 0o600)
+			default:
+				err = runAt(t, p)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -216,6 +220,56 @@ func TestRecoveryOfAHandleWhosePathHoldsAnotherKindOfFileIsStale(t *testing.T) {
 				t.Errorf("the reopen = %v, want ESTALE", syscall.Errno(r.GetErrno()))
 			}
 		})
+	}
+}
+
+// runAt starts a copy of sleep at p, renamed there while it runs.
+func runAt(t *testing.T, p string) error {
+	t.Helper()
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(sleep)
+	if err != nil {
+		return err
+	}
+	prog := filepath.Join(filepath.Dir(p), "prog")
+	if err := os.WriteFile(prog, data, 0o700); err != nil {
+		return err
+	}
+	cmd := exec.Command(prog, "60")
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return os.Rename(prog, p)
+}
+
+// A pinned file's share whose path now leads out of it, through an
+// absolute symlink, does not hold the handle's file: its reopen is stale.
+func TestRecoveryOfAPinnedFileWhosePathLeadsOutIsStale(t *testing.T) {
+	dir, p := lockDir(t)
+	pinned := func() *server {
+		s := newServer(Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home"), Subpath: "a.txt"}}}, Reserve{MinFree: -1})
+		t.Cleanup(s.close)
+		return s
+	}
+	h := handle(1, unix.O_RDWR)
+	r, _ := pinned().Open(t.Context(), &guestpb.HomeOpenRequest{Path: "0", Handle: h})
+	if r.GetErrno() != 0 {
+		t.Fatalf("open the pinned file = %v", syscall.Errno(r.GetErrno()))
+	}
+	h.Node = r.GetAttr().GetNode()
+	restarted := pinned()
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "outside/secret"), p); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := restarted.Getattr(t.Context(), &guestpb.HomeNodeRequest{Path: "0", Handle: h}); syscall.Errno(a.GetErrno()) != unix.ESTALE {
+		t.Errorf("the reopen = %v, want ESTALE", syscall.Errno(a.GetErrno()))
 	}
 }
 
