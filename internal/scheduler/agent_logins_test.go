@@ -366,6 +366,42 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 	}
 }
 
+// A server that runs sessions as VMs says no added login can start one,
+// and refuses a sign-in, new or again, with those words before it reserves
+// one or makes a login's directory; Docker sessions say nothing.
+func TestSessionVMsRefuseASignInBeforeReservingIt(t *testing.T) {
+	e := newSignInEnv(t)
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != "" {
+		t.Fatalf("refusal on Docker sessions = %q; want none", refusal)
+	}
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "codex"); refusal != ErrNoAddedLogins.Error() {
+		t.Fatalf("refusal of an added Codex login = %q; want %q", refusal, ErrNoAddedLogins)
+	}
+	work := e.addWork(t, false)
+	dir, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sched.cfg.Runtime = vmFakeRuntime{e.rt}
+	want := "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on your default login"
+	if refusal := e.sched.AddedLoginsRefusal(t.Context(), e.member.ID, "claude"); refusal != want {
+		t.Fatalf("refusal on session VMs = %q; want %q", refusal, want)
+	}
+	if _, err = e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "team", true, nil); !errors.Is(err, ErrVMAddedLogins) || err.Error() != want {
+		t.Fatalf("a sign-in on session VMs: %v; want %q", err, want)
+	}
+	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", work.ID, nil); !errors.Is(err, ErrVMAddedLogins) {
+		t.Fatalf("a sign-in again on session VMs: %v; want %q", err, want)
+	}
+	if running := e.sched.RunningLoginSignIn(e.member.ID, "claude"); running != nil {
+		t.Fatalf("a refused sign-in is running: %+v", running)
+	}
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(dir) {
+		t.Fatalf("login directories after the refusals = %v, %v; want only %s", entries, err, work.ID)
+	}
+}
+
 // A member who adds no login gets no row and no file from a launch, and a
 // server restart's reconciliation creates none either.
 func TestAMemberWithoutAddedLoginsGetsNoRowOrFile(t *testing.T) {

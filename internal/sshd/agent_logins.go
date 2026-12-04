@@ -44,6 +44,9 @@ type LoginSignIns interface {
 	LoginSignInResult(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) (domain.AgentLogin, error)
 	CancelLoginSignIn(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error
 	RunningLoginSignIn(member domain.MemberID, agent string) *protocol.AgentLoginSignIn
+	// AddedLoginsRefusal is why no added login of agent can start member's
+	// own sessions here; empty when one can.
+	AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string
 	// EndLoginSignIns ends member's running sign-ins before the member is
 	// removed or merged into another.
 	EndLoginSignIns(ctx context.Context, member domain.MemberID) error
@@ -122,6 +125,9 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 		return nil, rpcError(err)
 	}
 	out.ShareNew = shareNew
+	if s.cfg.LoginSignIns != nil {
+		out.AddedRefused = s.cfg.LoginSignIns.AddedLoginsRefusal(ctx, member, p.Agent)
+	}
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		out.Logins = append(out.Logins, s.agentLoginWire(l))

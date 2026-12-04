@@ -273,6 +273,8 @@ type fakeLoginSignIns struct {
 	volumeErr  error
 	// reconcileErr is what ReconcileLogins fails with, when set.
 	reconcileErr error
+	// addedRefused is what AddedLoginsRefusal answers.
+	addedRefused string
 	// steps records the logins' lock taken and released, and each volume
 	// removed.
 	steps []string
@@ -299,6 +301,10 @@ func (f *fakeLoginSignIns) EndLoginSignIns(context.Context, domain.MemberID) err
 
 func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol.AgentLoginSignIn {
 	return nil
+}
+
+func (f *fakeLoginSignIns) AddedLoginsRefusal(context.Context, domain.MemberID, string) string {
+	return f.addedRefused
 }
 
 func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.MemberID) error {
