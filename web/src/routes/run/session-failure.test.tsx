@@ -98,6 +98,15 @@ describe('signed-out login', () => {
     expect(primaries()).toEqual(['Log in'])
   })
 
+  it("sends a refused session on a teammate's added login to its owner's Sign in again and a new session, not to the CLI", () => {
+    useStore.setState({ info: serverInfo, agentList: { identity: null, agents: [agentInfo({ display_name: 'Claude Code', login_problem: problem })] } })
+    renderCallout(signedOutSession(), { account_member_id: 'mem_bob', account_login: 'lgn-work0000001', account_login_name: 'work' })
+    expect(screen.getByText("Claude Code's sign-in to work was refused")).toBeDefined()
+    expect(screen.queryByRole('button', { name: /^Sign in/ })).toBeNull()
+    expect(screen.getByText(/^This session signs in with another member's login work\. Its owner signs it in again with Sign in again on its row on their Agents page; this session keeps its old sign-in until it ends, so start a new session after that\.$/)).toBeDefined()
+    expect(screen.queryByText(/cloudfield agent login/)).toBeNull()
+  })
+
   it('offers no Sign in again where the gateway serves no terminal', () => {
     useStore.setState({ info: serverInfo, agentList: null, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     renderCallout(signedOutSession())

@@ -240,6 +240,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
             <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
             {added && addedRefused && <p className="mt-1 font-code text-ui-sm break-words">{addedRefused}</p>}
           </>
+        ) : addedName ? (
+          <p>{label ? `${label}. ` : ''}This session signs in with another member's login {addedName}. Its owner signs it in again with Sign in again on its row on their Agents page; this session keeps its old sign-in until it ends, so start a new session after that.</p>
         ) : (
           <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">cloudfield agent login {run.harness}</code>; {then}.</p>
         )}

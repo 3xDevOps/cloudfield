@@ -4740,9 +4740,11 @@ its old sign-in until it ends, so the fix is that sign-in and then a new
 session on the login, or a login from a terminal in this session. Where
 `agent.login.list` returns `added_refused` (the card reads it once), there is
 no such button: the text says to log in from a terminal in this session, with
-that reason verbatim under it. On a run on another member's account it
+that reason verbatim under it. On a run on another member's default login it
 says that member signs in again on their Agents page or with
-`cloudfield agent login <agent>`.
+`cloudfield agent login <agent>`; on another member's added login it says
+the owner uses Sign in again on that login's row on their Agents page and
+then a new session is needed, since this one keeps the old sign-in.
 
 ### Dictation
 
