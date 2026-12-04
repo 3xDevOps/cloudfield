@@ -530,6 +530,55 @@ func TestMergeKeepsEitherSidesShareNewLoginsOff(t *testing.T) {
 	}
 }
 
+// A merge that would leave the survivor two equal active member rules is
+// refused, naming both, and moves nothing.
+func TestMergeRefusesEqualMemberRules(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+	b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleAdmin}
+	for _, m := range []*domain.Member{a, b} {
+		if err := db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws := &domain.Workspace{Name: "api", BaseBranch: domain.DefaultBaseBranch}
+	if err := db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, m := range []*domain.Member{a, b} {
+		rule := &KnowledgeItem{WorkspaceID: ws.ID, Type: KnowledgeRule, ScopeKind: KnowledgeScopeMember, ScopeRef: string(m.ID),
+			Current: KnowledgeVersion{Body: "Answer me in short lines", Source: MemoryFromMember, AuthorID: m.ID}}
+		if err := db.CreateKnowledge(ctx, rule); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ActivateKnowledge(ctx, ws.ID, rule.ID, 1, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		rules = append(rules, rule.ID)
+	}
+	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now})
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), rules[0]) || !strings.Contains(err.Error(), rules[1]) {
+		t.Fatalf("merging two members with equal active rules = %v; want a conflict naming %v", err, rules)
+	}
+	if got, _, err := db.GetKnowledge(ctx, ws.ID, rules[1], nil); err != nil || got.ScopeRef != string(b.ID) {
+		t.Errorf("B's rule after the refused merge = %+v, %v; want it still B's", got, err)
+	}
+}
+
 // When the merged member stays an admin, the open invitations the absorbed
 // admin created become the survivor's, so demoting the survivor revokes
 // them.

@@ -390,16 +390,26 @@ func refuseEqualRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, reach
 // refuseEqualActiveRule refuses to make stored rule item active, or give
 // it new active text, beside an equal active rule.
 func refuseEqualActiveRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem) error {
+	return refuseEqualStoredRule(ctx, tx, item, false)
+}
+
+// refuseEqualStoredRule runs refuseEqualRule for stored item at its
+// stored reach, leaving the item out, as written by the author and
+// session of its first version; ownProposals is refuseEqualRule's.
+func refuseEqualStoredRule(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, ownProposals bool) error {
 	var reach *string
-	if err := tx.QueryRowContext(ctx, `SELECT reach FROM knowledge_items WHERE id = ?`, item.ID).Scan(&reach); err != nil {
+	probe := *item
+	if err := tx.QueryRowContext(ctx, `SELECT i.reach, v.author_member_id, v.run_id FROM knowledge_items i
+		JOIN knowledge_versions v ON v.item_id = i.id AND v.version = 1 WHERE i.id = ?`, item.ID).Scan(&reach, &probe.Current.AuthorID, &probe.Current.RunID); err != nil {
 		return fmt.Errorf("store: read the reach of knowledge item %s: %w", item.ID, err)
 	}
-	return refuseEqualRule(ctx, tx, item, reach, item.ID, false)
+	return refuseEqualRule(ctx, tx, &probe, reach, item.ID, ownProposals)
 }
 
 // createKnowledge stores item; replacing names the item it replaces, which
-// an equal rule may duplicate. A run scope takes its session's reach, so
-// it is refused once that session is gone.
+// an equal rule may duplicate and whose reach item keeps as well as its
+// own. A run scope takes its session's reach, so it is refused once that
+// session is gone.
 func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, replacing string) error {
 	policy, err := checkKnowledge(item)
 	if err != nil {
@@ -433,6 +443,13 @@ func createKnowledge(ctx context.Context, tx *sql.Tx, item *KnowledgeItem, repla
 	}
 	if reach == nil {
 		return fmt.Errorf("%w: session %s", ErrNotFound, reachOf)
+	}
+	if replacing != "" {
+		if err = tx.QueryRowContext(ctx, `SELECT CASE WHEN o.reach IS NULL THEN NULL ELSE (SELECT json_group_array(value) FROM (
+				SELECT value FROM json_each(?1) UNION SELECT value FROM json_each(o.reach))) END
+			FROM knowledge_items o WHERE o.id = ?2`, *reach, replacing).Scan(&reach); err != nil {
+			return fmt.Errorf("store: read the reach of knowledge item %s: %w", replacing, err)
+		}
 	}
 	if err = refuseEqualRule(ctx, tx, item, reach, replacing, true); err != nil {
 		return err
@@ -523,10 +540,8 @@ func (d *DB) ReviseKnowledge(ctx context.Context, workspace domain.WorkspaceID, 
 	if item, err = readKnowledge(ctx, tx, workspace, id, nil); err != nil {
 		return nil, err
 	}
-	if item.State == KnowledgeActive {
-		if err = refuseEqualActiveRule(ctx, tx, item); err != nil {
-			return nil, err
-		}
+	if err = refuseEqualStoredRule(ctx, tx, item, item.State == KnowledgeProposed); err != nil {
+		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("store: revise knowledge item %s: commit: %w", id, err)

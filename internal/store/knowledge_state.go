@@ -130,7 +130,7 @@ func (d *DB) SupersedeKnowledge(ctx context.Context, workspace domain.WorkspaceI
 	})
 }
 
-// knowledgeExpiring is the WHERE of migration v132's partial expiry index,
+// knowledgeExpiring is the WHERE of migration v133's partial expiry index,
 // which SQLite uses only for a query that repeats it.
 const knowledgeExpiring = `expires_at IS NOT NULL AND state IN ('active', 'proposed')`
 

@@ -257,6 +257,27 @@ func TestKnowledgeEqualRuleRefused(t *testing.T) {
 	if err := db.CreateKnowledge(ctx, byPerson); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), fromR1.ID) {
 		t.Errorf("a person writing r1's active rule, which reaches only w1, = %v; want a conflict naming %s", err, fromR1.ID)
 	}
+	pending := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Run the linter first", Source: MemoryFromAgent, AuthorID: "m-ada", RunID: "r1"}})
+	if _, err := db.ReviseKnowledge(ctx, "w1", pending.ID, 1, KnowledgeVersion{Body: "Run bun test before pushing", Source: MemoryFromAgent, AuthorID: "m-ada", RunID: "r1"}, ""); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), fromR1.ID) {
+		t.Errorf("editing a proposal to an active rule's words = %v; want a conflict naming %s", err, fromR1.ID)
+	}
+	freeze := &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, Directive: true, ExpiresAt: &soon, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Freeze lib releases", Source: MemoryFromAgent, AuthorID: "m-ada", RunID: "r2"}}
+	mustCreateKnowledge(t, db, freeze)
+	if _, err := db.ActivateKnowledge(ctx, "w1", freeze.ID, 1, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	renewedFreeze := &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, Directive: true, ExpiresAt: &later, ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "Freeze lib releases", Source: MemoryFromMember, AuthorID: "m-root"}}
+	if _, err := db.SupersedeKnowledge(ctx, "w1", freeze.ID, renewedFreeze, "m-root"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{freeze.ID, renewedFreeze.ID} {
+		if _, _, err := db.GetKnowledge(ctx, "w1", id, []domain.WorkspaceID{"w1"}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a w1-only reader reading %s, the hold r2 shaped and its renewal, = %v; want not found", id, err)
+		}
+	}
 	scoped := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeRule, ScopeKind: KnowledgeScopeRun, ScopeRef: "r2",
 		Current: KnowledgeVersion{Body: "Leave lib alone", Source: MemoryFromMember, AuthorID: "m-root"}})
 	if _, _, err := db.GetKnowledge(ctx, "w1", scoped.ID, []domain.WorkspaceID{"w1"}); !errors.Is(err, ErrNotFound) {
