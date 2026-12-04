@@ -1,8 +1,10 @@
 package memberhome
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -120,5 +122,93 @@ func TestReadGitHubCredentialIsRootConfinedAndBounded(t *testing.T) {
 				t.Fatalf("%s credential accepted", attack)
 			}
 		})
+	}
+}
+
+// A login file is written into the file already there, so whatever
+// mounted it, as a container mounts a login file, reads the new content
+// through the same inode. An absent one is created mode 0600 with its
+// parents; a symlink or a hard link is refused and its target untouched.
+func TestWriteCredentialWritesInPlace(t *testing.T) {
+	manager, err := New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := manager.Path("member-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(home, claudeCredentialPath)
+	if err = os.WriteFile(file, []byte(`{"claudeAiOauth":{"refreshToken":"made-up-old-and-longer"}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	mounted, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mounted.Close() }()
+	before, err := mounted.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"claudeAiOauth":{"refreshToken":"made-up-new"}}`
+	if err = manager.WriteCredential("member-1", claudeCredentialPath, 1024, func(current []byte) ([]byte, error) {
+		if !strings.Contains(string(current), "made-up-old") {
+			t.Errorf("write was given %q, want the file's content", current)
+		}
+		return []byte(want), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, err := io.ReadAll(io.NewSectionReader(mounted, 0, 1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || string(seen) != want || after.Mode().Perm() != 0o640 {
+		t.Fatalf("after the write the file is the same inode %v, mode %v, and what mounted it reads %q; want the same inode, its mode and %q",
+			os.SameFile(before, after), after.Mode().Perm(), seen, want)
+	}
+
+	if err = manager.WriteCredential("member-1", codexCredentialPath, 1024, func(current []byte) ([]byte, error) {
+		if current != nil {
+			t.Errorf("write was given %q for an absent file", current)
+		}
+		return []byte(`{}`), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if info, statErr := os.Stat(filepath.Join(home, codexCredentialPath)); statErr != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("a new login file: %v, %v; want mode 0600", info, statErr)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err = os.WriteFile(outside, []byte("outside-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gh := filepath.Join(home, githubCredentialPath)
+	if err = os.MkdirAll(filepath.Dir(gh), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, plant := range map[string]func() error{
+		"symlink":   func() error { return os.Symlink(outside, gh) },
+		"hard link": func() error { return os.Link(outside, gh) },
+	} {
+		_ = os.Remove(gh)
+		if err = plant(); err != nil {
+			t.Fatal(err)
+		}
+		if err = manager.WriteCredential("member-1", githubCredentialPath, 1024, func([]byte) ([]byte, error) { return []byte("made-up"), nil }); err == nil {
+			t.Fatalf("a %s was written through", name)
+		}
+		if data, _ := os.ReadFile(outside); string(data) != "outside-secret" {
+			t.Fatalf("a %s let the write reach %q", name, data)
+		}
 	}
 }

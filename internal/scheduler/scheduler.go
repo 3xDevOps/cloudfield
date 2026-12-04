@@ -322,6 +322,9 @@ type Scheduler struct {
 	// loginSignIns are the sign-ins of new logins, from agent.login.add
 	// until their result is collected.
 	loginSignIns map[domain.LoginID]*loginSignIn
+	// loginImports are the added logins an import is creating, whose
+	// directories have no row yet.
+	loginImports map[domain.LoginID]bool
 	// retentionPublished tracks only nonempty runtime metadata under mu.
 	retentionPublished map[domain.RunID]events.RunRetentionPayload
 	// archiveMu serializes SetArchived against Relaunch restoring an archived run.

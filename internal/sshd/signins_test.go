@@ -511,7 +511,7 @@ func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
 		if !shown && strings.Contains(body, " at release") {
 			t.Errorf("version %q: notice %q names a release", version, body)
 		}
-		if err := e.srv.auditSignInsExport(ctx, "mem-test", "digest"); err != nil {
+		if err := e.srv.auditSignIns(ctx, "mem-test", protocol.MethodMemberSignInsExport, "digest"); err != nil {
 			t.Fatal(err)
 		}
 		entries, err := e.db.ListAudit(ctx, store.AuditQuery{Member: "mem-test", Limit: 1})

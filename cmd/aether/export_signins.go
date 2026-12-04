@@ -35,7 +35,7 @@ var readPassphrase = func(prompt string) (string, error) {
 		not = append(not, "stderr")
 	}
 	if len(not) > 0 {
-		return "", fmt.Errorf("--logins reads the passphrase on a terminal and shows a made one there, so stdin and stderr must be one; not a terminal: %s", strings.Join(not, ", "))
+		return "", fmt.Errorf("--logins reads the passphrase only on a terminal, and export shows a made one there, so stdin and stderr must be one; not a terminal: %s", strings.Join(not, ", "))
 	}
 	fd := int(os.Stdin.Fd())
 	if _, err := fmt.Fprint(os.Stderr, prompt); err != nil {

@@ -945,8 +945,8 @@ passphrase (scrypt at work factor 18), ASCII-armored, written by
 `age -d cloudfield-logins-<YYYY-MM-DD>.age` opens it without Cloudfield. It
 decrypts to JSON: `format` (1), `exported_at`, and `sign_ins`, each with
 `agent` (`claude`, `codex`, `github` or `linear`), `slot` (`default`, or
-an added login's name), `account` and `fields`. Cloudfield does not import
-it yet.
+an added login's name), `account` and `fields`. `cloudfield import --logins`
+writes it on another server ([Import sign-ins](#import-sign-ins)).
 
 Only you export your sign-ins, from the `cloudfield` CLI, and only with the
 right to launch sessions; viewers, teammates, admins, the assistant and
@@ -995,6 +995,91 @@ SHA-256 as its target, how it came (`cli` or `dashboard`) and, from the CLI,
 the release the client gives when that is a release tag of at most 40
 bytes, and none of its content; a dry run and a refused
 export are recorded with no target.
+
+#### Import sign-ins
+
+`cloudfield import --logins cloudfield-logins-<YYYY-MM-DD>.age` writes each
+sign-in of a file `cloudfield export --logins` made to your own login places
+on this server. It asks for the file's passphrase on the terminal, under the
+same rule as the export (stdin and stderr must both be terminals), and
+prints what it would do before it asks:
+
+```console
+$ cloudfield import --logins cloudfield-logins-2026-12-03.age
+Passphrase (input hidden): 
+from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
+claude   default    subscription; the file says max, ada@example.com  would write ~/.claude/.credentials.json; MOVES
+claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
+codex    default    API key  would skip: you are signed in here; --overwrite replaces it
+github   octo-test  gh token  would write the github.com entry of ~/.config/gh/hosts.yml
+linear   default    API key  would connect, after Linear accepts the key
+Import only a file you made: a sign-in from someone else runs your sessions on their account.
+Import 4 sign-ins? [y/N]: 
+```
+
+`--dry-run` stops after the preview, `--yes` skips the question, and
+`--overwrite` is below. A plan, email and organisation are what the file
+says; nothing proves whose account a subscription login is.
+
+The server reads a file of at most 1 MiB, encrypted at scrypt work factor
+18 and no other, and opens one file at a time, sharing that turn with
+exports. A wrong passphrase and a damaged file give the same error,
+`the passphrase is wrong or the file is damaged`. A file that names an
+agent, slot or field outside the table above, holds a field of another
+type, a sign-in with no key or token, or one sign-in twice, is refused whole
+before anything is written; the error names the field, never a value. Each
+login file is built from the named fields alone.
+
+Where each sign-in goes:
+
+- **Claude Code and Codex in your home, and gh.** The login is written into
+  the file already there, never by renaming a new file over it, so a
+  container that mounts it keeps the same file. A missing file is created
+  mode 0600, owned like your home, with missing folders. The file's fields
+  replace those of the list; the rest of the file here, such as Claude
+  Code's MCP tokens, stays. In `~/.config/gh/hosts.yml` only the
+  `github.com` entry is replaced; other hosts stay, and a `hosts.yml` that
+  is not the YAML gh writes is left alone, with the reason.
+- **An added Claude Code login** is only ever added, as a sign-in adds one:
+  its kind is read from its bytes and must be a subscription, it records
+  the account the file says, it is off for shares and last in the order,
+  and the audit history records `agent.login.added` with its id. A login
+  you have with its name, or of the email and organisation the file gives
+  it, keeps it out; `--overwrite` does not apply.
+- **Linear** goes through `linear.connect`: Linear must accept the key
+  before it is saved.
+
+A sign-in already here is kept: a non-empty login file, a `github.com` entry
+with a token, or a saved Linear key (`you are signed in here; --overwrite
+replaces it`). An empty file, such as the placeholder a teammate's shared
+account is mounted over, is no sign-in. `--overwrite` replaces one, except a
+home login while any of your sessions, your environment terminal or a
+teammate's session on your account is on your default login, since those
+mount it: `in use by your sessions <run-id> ...; end them to overwrite it`.
+
+The import does what its preview showed: the confirming call carries the
+preview's plan, and when what the server would do has changed meanwhile it
+writes nothing and says `what this server would do changed since the
+preview, so nothing was imported; run the import again to see the new
+preview`. Before writing anything the server tells you on your devices and
+in Slack, as it does of an export: "Your sign-ins were imported", the time,
+how the call came, and what to do if it was not you. When it cannot look
+up your devices, or cannot write the audit entry, nothing is imported. Then
+each sign-in succeeds or fails alone, and a failure undoes none before it;
+`cloudfield import --logins` prints each, the logins that move it wrote
+(`moved here: ...`, stop using them on the old server), and fails naming
+how many failed. For a commit signing key on this server, run
+`cloudfield github connect`; the old server's key stays on your GitHub
+account until you remove it there.
+
+Only you import your sign-ins, as only you export them, with the right to
+launch sessions; viewers, the assistant and connected apps cannot, and no
+session tool offers it. Whatever the server takes for you, as listed above,
+can also import a login of its own into your login places, which then runs
+your sessions on its account. Each import is in the audit history with the
+file's SHA-256 as its target and none of its content: the one that wrote
+as a security entry, written before anything else, and a preview or a
+refused import as a plain entry.
 
 ## Agent logins
 

@@ -8,11 +8,11 @@ import (
 )
 
 // The assistant cannot export or import its member's preferences and
-// notes, or export their sign-ins: the tool socket does not serve the
-// methods and never passes them on.
+// notes, or their sign-ins: the tool socket does not serve the methods and
+// never passes them on.
 func TestAssistantCannotExport(t *testing.T) {
 	sock, fc := start(t, nil)
-	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport, protocol.MethodMemberSignInsExport} {
+	for _, method := range []string{protocol.MethodMemberExport, protocol.MethodMemberImport, protocol.MethodMemberSignInsExport, protocol.MethodMemberSignInsImport} {
 		if tier, ok := tiers[method]; ok {
 			t.Fatalf("%s is served to the assistant as %s", method, tier)
 		}

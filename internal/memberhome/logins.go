@@ -464,6 +464,20 @@ func (l *Logins) ReadCredential(member domain.MemberID, agent string, id domain.
 	return data, nil
 }
 
+// WriteCredential writes data into the login's subscription sign-in file
+// in place, as Manager.WriteCredential does a home's.
+func (l *Logins) WriteCredential(member domain.MemberID, agent string, id domain.LoginID, data []byte) error {
+	dir, err := l.openLogin(member, agent, id)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if err = writeInPlace(dir, LoginCredentials, maxProfileBytes, func([]byte) ([]byte, error) { return data, nil }); err != nil {
+		return fmt.Errorf("memberhome: write login %s: %w", id, err)
+	}
+	return nil
+}
+
 // Inspect reads what a sign-in left in the login's directory: a
 // subscription sign-in, a keyless Console sign-in, or a Console API key in
 // the scratch configuration. An empty Kind means the login never signed in.

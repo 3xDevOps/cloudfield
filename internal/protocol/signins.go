@@ -1,6 +1,64 @@
 package protocol
 
-import "github.com/3xDevOps/cloudfield/internal/portable"
+import (
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/portable"
+)
+
+// MethodMemberSignInsImport writes the sign-ins of a file made by
+// member.signins.export to the caller's own login places. Only the member
+// in person may call it, as the export.
+const MethodMemberSignInsImport = "member.signins.import"
+
+// MemberSignInsImportParams carries the sign-ins file, at most 1 MiB, and
+// its passphrase, which the server never stores, logs or returns.
+// Overwrite replaces a sign-in already at its place when no container
+// mounts it. DryRun reports what would happen and writes nothing; a write
+// must carry the Plan its preview returned.
+type MemberSignInsImportParams struct {
+	Content    []byte `json:"content_base64"`
+	Passphrase string `json:"passphrase"`
+	Overwrite  bool   `json:"overwrite,omitempty"`
+	DryRun     bool   `json:"dry_run,omitempty"`
+	Plan       string `json:"plan,omitempty"`
+}
+
+// What a sign-ins import does with a sign-in: write it at its place in
+// the home, add it as a new Claude Code login, connect it to Linear,
+// skip it, or, after a write was tried, fail.
+const (
+	SignInWrite   = "write"
+	SignInAdd     = "add"
+	SignInConnect = "connect"
+	SignInSkip    = "skip"
+	SignInFailed  = "failed"
+)
+
+// MemberSignInImport is one sign-in of the file and what the import does
+// with it. Login is as in MemberSignIn; Account is what the file says of
+// its account, which nothing proves.
+type MemberSignInImport struct {
+	Agent   string `json:"agent"`
+	Login   string `json:"login"`
+	Kind    string `json:"kind"`
+	Account string `json:"account,omitempty"`
+	Moves   bool   `json:"moves,omitempty"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// MemberSignInsImportResult is every sign-in of the file. Plan is the
+// digest of what the preview would do. SlackError is why the Slack notice
+// of the import failed, which did not hold it back.
+type MemberSignInsImportResult struct {
+	SHA256     string               `json:"sha256"`
+	Plan       string               `json:"plan"`
+	ExportedAt time.Time            `json:"exported_at"`
+	Format     int                  `json:"format"`
+	SignIns    []MemberSignInImport `json:"sign_ins"`
+	SlackError string               `json:"slack_error,omitempty"`
+}
 
 // MethodMemberSignInsExport builds the caller's sign-ins file, encrypted
 // with a passphrase. Only the member in person may call it: no connector,
