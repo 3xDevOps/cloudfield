@@ -889,11 +889,20 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
      secret `AETHER_NIGHTLY_SIGNING_KEY`. Do not put
      `AETHER_RELEASE_SIGNING_KEY` there, and keep no repository-level secret
      of either name.
-   - For pruning, in each of the packages `aether-browser`, `aether-edge` and
-     `aether-standard`, under **Package settings → Manage Actions access**,
-     give this repository the **Admin** role. Without it a prune fails with
-     403 partway: images go first and the release is kept, so the next prune
-     retries.
+   - For pruning, in each of the packages `aether-browser`, `aether-edge`,
+     `aether-standard`, `cloudfield-browser` and `cloudfield-standard`, under
+     **Package settings → Manage Actions access**, give this repository the
+     **Admin** role. Without it a prune fails with 403 partway: images go
+     first and the release is kept, so the next prune retries. A package
+     exists once a release has pushed to it; until then the prune prints
+     `nightly-prune: <package> does not exist yet` and skips it.
+   - A release pushes each session image to both `aether-*` and
+     `cloudfield-*` with one index digest, and signs both names in
+     `aether-release.json`. GitHub creates a new package private, and the
+     release stops at its anonymous pull of `cloudfield-browser` or
+     `cloudfield-standard` until you set **Package settings → Change
+     visibility → Public** on it. Nothing is published before that step
+     passes, so set it and rerun the failed job.
 9. **Switch nightlies on** when `stable.json` and `beta.json` exist, with
    `gh variable set NIGHTLY_ENABLED` ([Nightlies](#nightlies)). The first
    nightly is `v0.9.0-nightly.1`, build 2. Run the prune dry run, then set
