@@ -73,8 +73,12 @@ fi
 for package in $packages; do
 	if ! gh api --paginate "orgs/$org/packages/container/$package/versions?per_page=100" \
 		--jq '.[] | "\(.id) \(.metadata.container.tags | join(","))"' >"$tmp/versions-$package" 2>"$tmp/versions.err"; then
-		# A package exists once its first image is pushed.
-		grep -q 'HTTP 404' "$tmp/versions.err" || fail "cannot list $package: $(cat "$tmp/versions.err")"
+		# A package exists once its first image is pushed; only the
+		# cloudfield-* ones may not have been yet.
+		case $package in
+		cloudfield-*) grep -q 'HTTP 404' "$tmp/versions.err" || fail "cannot list $package: $(cat "$tmp/versions.err")" ;;
+		*) fail "cannot list $package: $(cat "$tmp/versions.err")" ;;
+		esac
 		echo "nightly-prune: $package does not exist yet; nothing to prune in it" >&2
 		: >"$tmp/versions-$package"
 	fi

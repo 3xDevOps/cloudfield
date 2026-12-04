@@ -143,6 +143,11 @@ echo cloudfield-standard >"$STATE/broken"
 if prune; then fail "a failed package listing was ignored"; fi
 grep -q 'cannot list cloudfield-standard: gh: Bad credentials (HTTP 401)' "$tmp/err" || fail "listing error hidden: $(cat "$tmp/err")"
 if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after a failed listing"; fi
+reset
+echo aether-edge >"$STATE/missing"
+if prune; then fail "a 404 for aether-edge was ignored"; fi
+grep -q 'cannot list aether-edge: gh: Not Found (HTTP 404)' "$tmp/err" || fail "aether-edge 404 hidden: $(cat "$tmp/err")"
+if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after aether-edge answered 404"; fi
 
 # A refusal of the tool (stable.json missing) deletes nothing.
 reset

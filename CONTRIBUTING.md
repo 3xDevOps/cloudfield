@@ -893,12 +893,13 @@ tags or prunes until a step says so. Each of 1 to 5 is one-time.
      `aether-standard`, `cloudfield-browser` and `cloudfield-standard`, under
      **Package settings → Manage Actions access**, give this repository the
      **Admin** role. Without it a prune fails with 403 partway: images go
-     first and the release is kept, so the next prune retries. A package
-     exists once a release has pushed to it; until then the prune prints
-     `nightly-prune: <package> does not exist yet` and skips it.
-   - A release pushes each session image to both `aether-*` and
-     `cloudfield-*` with one index digest, and signs both names in
-     `aether-release.json`. GitHub creates a new package private, and the
+     first and the release is kept, so the next prune retries. A
+     `cloudfield-*` package exists once a release has pushed to it; until
+     then the prune prints `nightly-prune: <package> does not exist yet`
+     and skips it.
+   - Once `release-build.yml` publishes the `cloudfield-*` names, a release
+     pushes each session image to both `aether-*` and `cloudfield-*` with
+     one index digest, and signs both names in `aether-release.json`. GitHub creates a new package private, and the
      release stops at its anonymous pull of `cloudfield-browser` or
      `cloudfield-standard` until you set **Package settings → Change
      visibility → Public** on it. Nothing is published before that step
