@@ -1,0 +1,205 @@
+package gitengine
+
+import (
+	"crypto/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+)
+
+// refusedPublish makes run1 a session whose publish of a big commit the
+// workspace's bound refuses, and returns the refusal.
+func refusedPublish(t *testing.T, e *Engine, repo string) domain.PublishRefusal {
+	t.Helper()
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	_, err = e.PublishRunBranch(t.Context(), "run1")
+	found := PublishRefusals(err)
+	if len(found) != 1 || found[0].Key != "run1" || found[0].Outcome != domain.PublishRefused {
+		t.Fatalf("PublishRunBranch = %v, refusals %+v; want run1's refusal", err, found)
+	}
+	return found[0]
+}
+
+// The command an ended session's page gives to raise the bound runs as
+// written, without sudo, when the data directory's path holds an apostrophe
+// and a space.
+func TestARefusedPublishNoteNamesARunnableCommand(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "team's data")
+	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	repo, err := e.InitWorkspaceRepo(t.Context(), "ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := e.PublishRefusalNote(domain.PublishRefusal{
+		Workspace: "ws1", Branch: "cloudfield/run-x", Size: 600 << 20, Whole: true, Bound: defaultPublishBound, Outcome: domain.PublishRefused,
+	})
+	_, command, ok := strings.Cut(note, "an operator runs on the server: ")
+	if !ok || !strings.HasPrefix(command, "sudo git -C ") || !strings.HasSuffix(command, " config "+boundKey+" <bytes>") {
+		t.Fatalf("note %q gives no sudo git command", note)
+	}
+	command = strings.Replace(strings.TrimPrefix(command, "sudo "), "<bytes>", "1073741824", 1)
+	if out, runErr := exec.Command("sh", "-c", command).CombinedOutput(); runErr != nil {
+		t.Fatalf("%s: %v\n%s", command, runErr, out)
+	}
+	if got := runCheckoutGit(t, repo, "config", boundKey); got != "1073741824" {
+		t.Fatalf("%s set %s to %q", command, boundKey, got)
+	}
+}
+
+// A session that amended a commit it had published, and ended with the
+// replacement refused at the bound, has the replacement published once the
+// bound is raised: the branch is still at the tip the refusal was to move
+// it from.
+func TestARetryPublishesAnAmendAtTheRefusedTip(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "amend", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := commitRandom(t, checkout, "small.bin", 100)
+	got, err := e.PublishRunBranch(ctx, "run1")
+	if err != nil || got != published {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, err, published)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	data := make([]byte, 100_000)
+	_, _ = rand.Read(data)
+	if err = os.WriteFile(filepath.Join(checkout, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "add", "big.bin")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "--amend", "-m", "amended")...)
+	amended := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	_, err = e.PublishRunBranch(ctx, "run1")
+	found := PublishRefusals(err)
+	if len(found) != 1 || found[0].Tip != published || found[0].Head != amended {
+		t.Fatalf("PublishRunBranch of the amend = %v, refusals %+v; want one from %s to %s", err, found, published, amended)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = e.RetryRefusedPublish(ctx, found[0], "ws1"); err != nil {
+		t.Fatalf("RetryRefusedPublish of the amend = %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != amended {
+		t.Fatalf("%s = %s after the retry, want the amend %s", branch, tip, amended)
+	}
+}
+
+// A retry writes nothing over a branch a member moved off the refused tip
+// or deleted, and says which.
+func TestARetryLeavesAMovedOrDeletedBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		move func(t *testing.T, repo, branch string)
+		want domain.PublishOutcome
+	}{
+		{"deleted", func(t *testing.T, repo, branch string) {
+			runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/"+branch)
+		}, domain.PublishBranchDeleted},
+		{"moved", func(t *testing.T, repo, branch string) {
+			tree := runCheckoutGit(t, repo, "rev-parse", "refs/heads/main^{tree}")
+			other := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", tree, "-p", "refs/heads/main", "-m", "member")...)
+			runCheckoutGit(t, repo, "update-ref", "refs/heads/"+branch, other)
+		}, domain.PublishBranchMoved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, repo := boundEngine(t)
+			refusal := refusedPublish(t, e, repo)
+			tc.move(t, repo, refusal.Branch)
+			before, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+refusal.Branch).Output()
+			runCheckoutGit(t, repo, "config", boundKey, "10m")
+			err := e.RetryRefusedPublish(t.Context(), refusal, "ws1")
+			found := PublishRefusals(err)
+			if len(found) != 1 || found[0].Outcome != tc.want || found[0].Key != "run1" {
+				t.Fatalf("RetryRefusedPublish = %v, refusals %+v; want outcome %s", err, found, tc.want)
+			}
+			after, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+refusal.Branch).Output()
+			if string(after) != string(before) {
+				t.Fatalf("the retry moved %s from %q to %q", refusal.Branch, before, after)
+			}
+		})
+	}
+}
+
+// A checkout that cannot be read, for a reason other than being gone, is
+// an error: what it keeps may still need publishing.
+func TestARetryFailsWhenTheCheckoutCannotBeRead(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	refusal := refusedPublish(t, e, repo)
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.CheckoutsDir = filepath.Join(file, "checkouts")
+	if err := e.RetryRefusedPublish(t.Context(), refusal, "ws1"); err == nil {
+		t.Fatal("RetryRefusedPublish of a checkout that cannot be read = nil, want its error")
+	}
+}
+
+// After a restart, a retry of an extra repository's refused publish sends
+// the branch's event to the stream of the workspace the session runs in.
+func TestARetryOfAnExtraRepositoryTellsTheOwnerWorkspace(t *testing.T) {
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	first, _, _ := boundEngine(t)
+	if _, err = first.InitWorkspaceRepo(t.Context(), "ws2"); err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, first, "ws2")
+	extra, err := first.repoPath("ws2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := domain.RepoKey("run-1", 1)
+	checkout, _, err := first.CreateRunCheckout(t.Context(), "ws2", key, "main", "api", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, extra, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	_, err = first.publishRunBranch(t.Context(), key)
+	found := PublishRefusals(err)
+	if len(found) != 1 || found[0].Run != "run-1" {
+		t.Fatalf("publish = %v, refusals %+v; want the extra repository's", err, found)
+	}
+	restarted, err := New(Config{ReposDir: first.cfg.ReposDir, CheckoutsDir: first.cfg.CheckoutsDir, Bus: bus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	sub, err := bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeGitBranch}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	runCheckoutGit(t, extra, "config", boundKey, "10m")
+	if err = restarted.RetryRefusedPublish(t.Context(), found[0], "ws1"); err != nil {
+		t.Fatalf("RetryRefusedPublish = %v", err)
+	}
+	select {
+	case ev := <-sub.Events():
+		if ev.WorkspaceID != "ws1" || ev.RunID != "run-1" {
+			t.Fatalf("branch event in workspace %s for session %s, want ws1 and run-1", ev.WorkspaceID, ev.RunID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no branch event")
+	}
+}

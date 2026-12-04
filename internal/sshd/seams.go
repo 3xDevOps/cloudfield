@@ -30,6 +30,13 @@ type VMSync interface {
 	ServeVMSync(ctx context.Context, run domain.RunID, stream io.ReadWriteCloser) error
 }
 
+// PublishNoter says which branches of an ended session Cloudfield has not
+// published. A RunController that keeps no such record does not implement
+// it.
+type PublishNoter interface {
+	PublishNote(ctx context.Context, run *domain.Run) string
+}
+
 // PTYAttacher is the SSH server's view of the PTY host (*ptyhost.Host).
 type PTYAttacher interface {
 	Attach(ctx context.Context, key ptyhost.SessionKey, client ptyhost.AttachClient, conn io.ReadWriter, resize <-chan [2]uint) error
