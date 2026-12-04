@@ -1,0 +1,299 @@
+package home
+
+import (
+	"cmp"
+	"math"
+	"slices"
+	"sync"
+
+	"golang.org/x/sys/unix"
+)
+
+// lockID names one POSIX lock owner's locks on one file. node is the guest
+// inode (ino), not the host node: the service keeps a read-only share's
+// locks apart from the same host file's locks in a writable share.
+type lockID struct{ node, owner uint64 }
+
+// lockCall is a call out that can change records. Its answer's lock_seq is
+// above mark, the highest heard when it was sent, since the service decided
+// it after that answer.
+type lockCall struct {
+	run  string
+	mark uint64
+	ids  []lockID
+	h    uint64
+}
+
+// lockAnswer is what the service answered a lockCall, and the service run
+// (ServiceKey) that answered.
+type lockAnswer struct {
+	run      string
+	seq, gen uint64
+	errno    unix.Errno
+}
+
+type stepKind uint8
+
+const (
+	// stepSet sets the ranges to typ; a take links h.
+	stepSet stepKind = iota
+	// stepEnd is a LockRelease: the record ends.
+	stepEnd
+	// stepRelease ends the record if h is linked to it.
+	stepRelease
+)
+
+// lockStep is one change, at key 2*lock_seq.
+type lockStep struct {
+	key        uint64
+	kind       stepKind
+	start, end uint64
+	typ        int16
+	h          uint64
+}
+
+// lockState is what the guest believes the service holds for one record:
+// its ranges and the handles linked to it, any of whose Release ends it.
+type lockState struct {
+	ranges []lockRange
+	links  []uint64
+}
+
+func (s lockState) apply(st lockStep) lockState {
+	switch st.kind {
+	case stepSet:
+		s.ranges = set(s.ranges, st.start, st.end, st.typ)
+		if st.typ != unix.F_UNLCK && !slices.Contains(s.links, st.h) {
+			s.links = append(slices.Clone(s.links), st.h)
+		}
+		// The service ends a record at its last range.
+		if len(s.ranges) == 0 {
+			s = lockState{}
+		}
+	case stepEnd:
+		s = lockState{}
+	case stepRelease:
+		if slices.Contains(s.links, st.h) {
+			s = lockState{}
+		}
+	}
+	return s
+}
+
+// held is base, then the steps a call still out can come before, in key
+// order.
+type held struct {
+	base  lockState
+	steps []lockStep
+	out   map[*lockCall]struct{}
+}
+
+func (h *held) now() lockState {
+	s := h.base
+	for _, st := range h.steps {
+		s = s.apply(st)
+	}
+	return s
+}
+
+func (h *held) add(st lockStep) {
+	i, _ := slices.BinarySearchFunc(h.steps, st.key, func(a lockStep, k uint64) int { return cmp.Compare(a.key, k) })
+	h.steps = slices.Insert(h.steps, i, st)
+}
+
+// done takes c off the calls out and folds every step whose key is below
+// what any call still out can answer.
+func (h *held) done(c *lockCall) {
+	delete(h.out, c)
+	low := uint64(math.MaxUint64)
+	for o := range h.out {
+		low = min(low, 2*o.mark+2)
+	}
+	n := 0
+	for ; n < len(h.steps) && h.steps[n].key < low; n++ {
+		h.base = h.base.apply(h.steps[n])
+	}
+	h.steps = h.steps[n:]
+}
+
+type lockRecord struct {
+	held
+}
+
+// lockTable is what the VM's programs believe they hold through the mount,
+// kept so the guest can take it again when the service lost it.
+type lockTable struct {
+	mu   sync.Mutex
+	run  string
+	runs map[string]bool
+	gen  uint64
+	// seq is the highest lock_seq heard from run.
+	seq     uint64
+	records map[lockID]*lockRecord
+}
+
+func newLockTable() *lockTable {
+	return &lockTable{runs: map[string]bool{}, records: map[lockID]*lockRecord{}}
+}
+
+func (t *lockTable) call(ids []lockID, h uint64) *lockCall {
+	return &lockCall{run: t.run, mark: t.seq, ids: ids, h: h}
+}
+
+// begin counts a range call or LockRelease of id from the moment it is sent;
+// until it is answered, its owner may hold a lock, so its flush is forwarded.
+func (t *lockTable) begin(id lockID) *lockCall {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.call([]lockID{id}, 0)
+	r := t.records[id]
+	if r == nil {
+		r = &lockRecord{held: held{out: map[*lockCall]struct{}{}}}
+		t.records[id] = r
+	}
+	r.out[c] = struct{}{}
+	return c
+}
+
+// releasing counts a Release of h, sent after every call through h was
+// answered, on each record h may be linked to.
+func (t *lockTable) releasing(h uint64) *lockCall {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.call(nil, h)
+	for id, r := range t.records {
+		if slices.Contains(r.base.links, h) || slices.ContainsFunc(r.steps, func(st lockStep) bool { return st.h == h }) {
+			c.ids = append(c.ids, id)
+			r.out[c] = struct{}{}
+		}
+	}
+	return c
+}
+
+// heard notes the run and lock_gen of an answer and reports whether the
+// service lost locks the table holds, or that the answer comes from a run
+// before the newest one heard.
+func (t *lockTable) heard(run string, gen uint64) (lost, stale bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.observe(run, gen)
+}
+
+func (t *lockTable) observe(run string, gen uint64) (lost, stale bool) {
+	if run != t.run {
+		if t.runs[run] {
+			return false, true
+		}
+		lost = t.run != "" && t.holds()
+		t.newRun(run)
+	}
+	if gen > t.gen {
+		lost = lost || t.gen != 0
+		t.gen = gen
+	}
+	return lost, false
+}
+
+// newRun starts over for a run of the service that holds none of the VM's
+// locks and counts lock_seq and lock_gen from the start; calls sent to the
+// run before are answered stale.
+func (t *lockTable) newRun(run string) {
+	t.run, t.runs[run], t.gen, t.seq = run, true, 0, 0
+	for id, r := range t.records {
+		clear(r.out)
+		r.done(nil)
+		t.settle(id, r)
+	}
+}
+
+// answered notes a's run and generation; stale means a is not from the run
+// c was sent to, the newest, so c is to be sent again.
+func (t *lockTable) answered(c *lockCall, a lockAnswer) (lost, stale bool) {
+	lost, stale = t.observe(a.run, a.gen)
+	stale = stale || c.run != "" && c.run != a.run
+	if !stale {
+		t.seq = max(t.seq, a.seq)
+	}
+	return lost, stale
+}
+
+// ranged ends a range call of c's owner through h with its answer.
+func (t *lockTable) ranged(c *lockCall, a lockAnswer, h, start, end uint64, typ int16) (lost, stale bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lost, stale = t.answered(c, a)
+	id := c.ids[0]
+	r := t.records[id]
+	if r == nil {
+		return lost, stale
+	}
+	if !stale && a.seq != 0 && a.errno == 0 {
+		r.add(lockStep{key: 2 * a.seq, start: start, end: end, typ: typ, h: h})
+	}
+	r.done(c)
+	t.settle(id, r)
+	return lost, stale
+}
+
+// ownerReleased ends a LockRelease of c's owner: the owner closed a
+// descriptor of the file, which ends all its locks there.
+func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lost, stale = t.answered(c, a)
+	id := c.ids[0]
+	r := t.records[id]
+	if r == nil {
+		return lost, stale
+	}
+	if !stale && a.seq != 0 && a.errno == 0 {
+		r.add(lockStep{key: 2 * a.seq, kind: stepEnd})
+	}
+	r.done(c)
+	t.settle(id, r)
+	return lost, stale
+}
+
+// released ends c, the Release of c.h.
+func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lost, stale = t.answered(c, a)
+	for _, id := range c.ids {
+		r := t.records[id]
+		if r == nil {
+			continue
+		}
+		if !stale {
+			r.add(lockStep{key: 2 * a.seq, kind: stepRelease, h: c.h})
+		}
+		r.done(c)
+		t.settle(id, r)
+	}
+	return lost, stale
+}
+
+// settle forgets r once it holds nothing and nothing of it is out.
+func (t *lockTable) settle(id lockID, r *lockRecord) {
+	if len(r.out) == 0 && len(r.base.ranges) == 0 {
+		delete(t.records, id)
+	}
+}
+
+// holds reports whether the VM holds or waits for a lock. t.mu is held.
+func (t *lockTable) holds() bool {
+	return len(t.records) > 0
+}
+
+// holding reports whether the guest renews its lease and stamps its calls.
+func (t *lockTable) holding() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.holds()
+}
+
+func (t *lockTable) owned(id lockID) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.records[id] != nil
+}
