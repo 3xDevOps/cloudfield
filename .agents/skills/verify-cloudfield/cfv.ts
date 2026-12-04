@@ -994,6 +994,17 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
       if (res.status !== 0) left.push(`container ${id}: ${res.stderr.trim()}`)
     }
     if (state) left.push(...removeOwnImages([state.member.id]))
+    // A subpath mount leaves one named volume per base directory, bound to a path in this run's data dir. Only those go, and only
+    // once nothing else is left: a run kept on failure keeps its volumes.
+    if (left.length === 0) {
+      for (const volume of listNames(['volume', 'ls', '-q', '--filter', 'label=aether.managed=true'])) {
+        const device = docker(['volume', 'inspect', '--format', '{{index .Options "device"}}', volume]).trim()
+        if (!device.startsWith(`${run}/`)) continue
+        console.log(`removing volume ${volume}: it binds ${device}`)
+        const res = spawnSync('docker', ['volume', 'rm', volume], { encoding: 'utf8', env: dockerEnv() })
+        if (res.status !== 0) left.push(`volume ${volume}: ${res.stderr.trim()}`)
+      }
+    }
   } catch (err) {
     left.push(`Docker could not be asked (${((err as { stderr?: string }).stderr ?? String(err)).trim()}); containers and images of this run may remain`)
   }
