@@ -391,11 +391,11 @@ func (t *lockTable) gaveUp(c *lockCall, st lockStep) (lost bool) {
 	return lost
 }
 
-// failed ends c, a Lock call that will get no answer (lostUnlock) and
-// whose error the program got: what the program believes is what it held
-// before c, and so is the table. The service may have run c, so the table
-// reports a loss. A LockRelease or Release given up is ended by lostUnlock
-// or lostRelease.
+// failed ends c, a Lock call that will get no answer, as lostUnlock ends
+// one, but whose error the program got: what the program believes is what
+// it held before c, and so is the table. The service may have run c, so
+// the table reports a loss. A LockRelease or Release given up is ended by
+// lostUnlock or lostRelease.
 func (t *lockTable) failed(c *lockCall) (lost bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
