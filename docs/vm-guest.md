@@ -262,7 +262,7 @@ mounted. It is package `internal/guest/home`, API
   exist, and of a file's attributes for one second, so a new file or a
   change from another session shows in a listing or `stat` within it.
   Opening a file gets the host's current version, except as the next
-  point says: the guest keeps its cached pages and attributes only of a
+  point says. The guest keeps its cached pages and attributes only of a
   file the host has not changed since the guest last opened it, as NFS's
   close-to-open consistency does. An `O_APPEND` write appends at the
   host's end of the file.
@@ -277,13 +277,16 @@ mounted. It is package `internal/guest/home`, API
   `readFileSync` and Go's `os.ReadFile` can get the new file cut short.
   Shared pages can also give a reader the old file's bytes and a holder of
   the old file the new file's bytes, even when both are the same size. A
-  pinned login, one file bound over its own path in the VM, is rewritten
-  in place by sessions rather than replaced. A rename over it on the host
-  still causes this, and not only within the second, because the bind
-  keeps one inode. In an Isolated VM's overlaid home, a
-  file looked up before the host replaced it keeps answering `ESTALE`
-  once the second has passed (#1732). #1594 has the cause, the measured
-  rates and the designs tried.
+  pinned login (`~/.claude/.credentials.json` or
+  `~/.gemini/oauth_creds.json`, one file bound over its own path in the
+  VM) is rewritten in place by sessions rather than replaced. A rename over
+  it on the host still causes this, and not only while the guest trusts
+  the name, because the bind keeps one inode. In an Isolated VM's overlaid
+  home, a file looked up before another session or the host replaced it
+  keeps answering `ESTALE` once the guest no longer trusts the old name
+  ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
+  [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
+  cause, the measured rates and the designs tried.
 - When a process in the VM replaces a file by rename while another opens
   it, an open that found the old file gets `ESTALE` from the guest, and
   Linux walks the path once more and opens the new file. Linux retries only
