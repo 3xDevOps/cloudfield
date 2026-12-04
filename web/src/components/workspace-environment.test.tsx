@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { WorkspaceEnvironmentSection } from '@/components/workspace-environment'
 import { ApiError } from '@/lib/api'
 import type { WorkspaceEnvironment } from '@/lib/types'
@@ -216,6 +216,22 @@ describe('workspace environment', () => {
     expect(screen.getByText('Only an admin can change this.')).toBeDefined()
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('shows the server’s note beside a variable Cloudfield sets itself, to an admin and read-only', async () => {
+    const note = 'Cloudfield sets this name itself; it is not passed into sessions'
+    const noted: WorkspaceEnvironment = { ...saved, variables: [...saved.variables, { name: 'AETHER_ENHANCED', value: '0', note }] }
+    mount({ workspaceEnvironment: vi.fn(async () => noted) })
+    expect(within(await waitFor(() => rowOf('AETHER_ENHANCED'))).getByText(note)).toBeDefined()
+    expect(within(rowOf('NODE_ENV')).queryByText(note)).toBeNull()
+    fireEvent.change(within(rowOf('AETHER_ENHANCED')).getByRole('textbox', { name: 'Name' }), { target: { value: 'FLAG' } })
+    expect(screen.queryByText(note)).toBeNull()
+    cleanup()
+
+    mount({ workspaceEnvironment: vi.fn(async () => noted) }, false)
+    await screen.findByLabelText('Setup script')
+    const items = within(screen.getByRole('list', { name: 'Variables' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(items.at(-1)).toBe('AETHER_ENHANCED0' + note)
   })
 
   it('turns egress control on and edits the allowed hosts in the same save', async () => {

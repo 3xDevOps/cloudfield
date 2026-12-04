@@ -255,12 +255,12 @@ func (s *server) Release(_ context.Context, req *guestpb.HomeHandleRequest) (*gu
 		s.locks.released(f)
 	}
 	s.lockSeq++
-	seq := s.lockSeq
+	seq, gen := s.lockSeq, s.lockGen
 	s.mu.Unlock()
 	if f != nil {
 		_ = f.Close()
 	}
-	return &guestpb.HomeErrnoReply{LockSeq: seq}, nil
+	return &guestpb.HomeErrnoReply{LockSeq: seq, LockGen: gen}, nil
 }
 
 func (s *server) Statfs(_ context.Context, req *guestpb.HomeNodeRequest) (*guestpb.HomeStatfsReply, error) {

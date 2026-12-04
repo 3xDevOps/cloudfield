@@ -113,6 +113,7 @@ internal/protocol: reached only through coordtransport
 internal/store: reached only through coordtransport
 internal/domain: data types; the gitengine and guest helper unit tests cover how the guest uses them
 internal/edge/proto: reached only through coordtransport
+internal/hostproto: only TestLockLeaseIsTheHostGrace in internal/guest/home reads it, to compare two constants without a VM
 internal/secretscan: reached only through coordtransport
 internal/events: data types; the gitengine and guest helper unit tests cover how the guest uses them
 internal/overlay: the server side of live sync; only the unit tests of the guest helper use it, without a VM

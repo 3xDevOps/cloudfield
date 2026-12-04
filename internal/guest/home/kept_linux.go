@@ -41,7 +41,7 @@ var mutating = map[string]bool{
 //	runs again                      fails with EIO
 //	Lookup, Getattr, Readlink,
 //	Readdir, Read, Statfs,
-//	Getlk (always)
+//	Getlk, LockRenew (always)
 //	Write                           Write on an O_APPEND handle
 //	Open                            Open with O_EXCL or O_APPEND
 //	Setattr of the size or times    Setattr of the mode
@@ -110,7 +110,7 @@ type table struct {
 	unkeptLow, unkeptHigh uint64
 }
 
-var lockCalls = map[string]bool{"Lock": true, "Getlk": true, "LockRelease": true}
+var lockCalls = map[string]bool{"Lock": true, "Getlk": true, "LockRelease": true, "LockRenew": true}
 
 type result struct {
 	sum   uint64
