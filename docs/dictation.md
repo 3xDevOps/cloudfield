@@ -86,7 +86,8 @@ remove it.
 
 ## The engine container
 
-The first clip starts one container, `aether-dictation-<owner>`, labelled
+The first clip starts one container, `cloudfield-dictation-<owner>`
+(`aether-dictation-<owner>` when an earlier release started it), labelled
 `aether.managed=true` and `aether.dictation=<owner>`, where `<owner>` is a
 short hash of the dictation directory, so two servers on one Docker daemon
 never touch each other's engine. It is removed after 10 minutes without a

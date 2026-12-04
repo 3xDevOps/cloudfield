@@ -478,7 +478,7 @@ func (e *Engine) bareFileEntry(ctx context.Context, repo, ref, name string) (bar
 
 // fileEntryAt finds the regular file name in rev, a ref or a tree.
 func (e *Engine) fileEntryAt(ctx context.Context, repo, rev, name string) (bareFileEntry, error) {
-	output, err := e.gitBytes(ctx, repo, "ls-tree", "-z", "-l", rev, "--", name)
+	output, err := e.gitBytes(ctx, repo, "--literal-pathspecs", "ls-tree", "-z", "-l", rev, "--", name)
 	if err != nil {
 		return bareFileEntry{}, err
 	}

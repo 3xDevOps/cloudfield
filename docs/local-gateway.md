@@ -1599,8 +1599,8 @@ The dashboard also calls these methods through the same route:
 | `assistant.history` | `{"before_seq":0,"limit":1000}` | like `run.acp.history`. A `notice` item may carry an `action` record, below |
 | `assistant.item` | `{"seq":12}` | like `run.acp.item` |
 | `workspace.origin` | `WorkspaceOriginParams` (`{"workspace_id":"...","origin":"https://github.com/acme/app.git"}`; `origin` empty clears it) | `WorkspaceOriginResult` - the workspace with its new `origin`, the upstream every new session checkout's `origin` remote points at |
-| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value` |
-| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
+| `workspace.environment.get` | `WorkspaceEnvironmentGetParams` (`{"workspace_id":"..."}`) | Any member. `WorkspaceEnvironmentResult` (`{"workspace_id":"...","setup_script":"npm ci\n","variables":[{"name":"API_URL","value":"https://api.example.test"},{"name":"NPM_TOKEN","secret":true}]}`), variables sorted by name; a secret never carries `value`. A variable under either name of one Cloudfield sets inside sessions carries `note`: `"Cloudfield sets this name itself; it is not passed into sessions"` |
+| `workspace.environment.set` | `WorkspaceEnvironmentSetParams` (`{"workspace_id":"...","setup_script":"npm ci\n","set":[{"name":"NPM_TOKEN","value":"...","secret":true}],"unset":["OLD_NAME"]}`; every field but `workspace_id` optional). The workspace's owner or a super admin only. `set` adds or replaces, `unset` removes, a present `setup_script` replaces the script and `""` clears it; whatever is not named is kept. The script and each value are limited to 64 KiB. A `set` entry under such a name is refused with `-32602` and `<NAME>: ` before the note; `unset` removes one | `WorkspaceEnvironmentResult` after the change, with `warning` when the change is saved and its timeline note was not recorded. A `run.launch` or `template.launch` the setup script fails answers with error data `{"setup_output":"..."}`: the end of what the script printed, secret values masked |
 | `workspace.mirror.status` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | Read-only for admitted members. `WorkspaceMirrorResult` reports whether mirroring is enabled, source, branch, status, observed and accepted commits, check times, public key, and safe warning/error fields; no private key or server path |
 | `workspace.mirror.configure` | `WorkspaceMirrorConfigureParams` (`{"workspace_id":"...","source_url":"https://github.com/acme/app.git","branch":"main","auth":"public"\|"deploy-key"\|"github","known_hosts":"...","github_account_id":42}`; last two fields optional and mode-specific) | `WorkspaceMirrorResult`; deploy-key configuration includes only the public key and safe installation warning; GitHub mode binds the authenticated admin and verified numeric account |
 | `workspace.mirror.refresh` | `WorkspaceMirrorParams` (`{"workspace_id":"..."}`) | `WorkspaceMirrorResult` after fetching the configured source branch |
@@ -2645,6 +2645,18 @@ the server snapshot from loading.
   `repo.fast-forward` retain their normal local-only behavior, but a direct
   base write against a mirrored policy is rejected; refresh or explicitly
   adopt the mirror candidate instead.
+- The repository verbs, `pull` and the CLI's `pull`, `link --repo` and
+  `workspace import` use the clone's remote for the linked server: `aether`
+  when the clone has it, wherever it points, so the workspace check below
+  names it; else a `cloudfield` remote whose push URL is on the server's
+  address or edge host (either `edge.aether.invalid` or
+  `edge.cloudfield.invalid`). The user in the URL is not compared. A
+  `cloudfield` remote that points elsewhere, such as a contributor's
+  upstream, is never used. `link.repo` updates the remote it picks and adds
+  `aether` when there is none; `remote` in the `link.repo` and `repo.push`
+  answers names the picked one. `cloudfield edge` moves the picked remote
+  when it is on the old address. Below, `aether` stands for the picked
+  remote.
 - `repo.push` seeds the workspace. It first asks the `aether` remote for
   its copy of `<base>` with `git ls-remote --heads`, where `<base>` is that
   workspace's base branch. Only when the remote answers a tip does it fetch

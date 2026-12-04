@@ -23,12 +23,12 @@ func TestLinkRepoPointsEdgeLinkAtLogicalHostAndSetsSSHCommand(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")
 	cfg := cli.Config{User: "aether", EdgeURL: "https://edge.example", ServerID: testServerID}
-	_, url, _, err := LinkRepo(cfg, repo, "ws_1")
+	_, remote, _, err := LinkRepo(cfg, repo, "ws_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "ssh://aether@" + cli.EdgeHost(testServerID) + "/ws_1.git"; url != want {
-		t.Fatalf("url = %q, want %q", url, want)
+	if want := "ssh://aether@" + cli.EdgeHost(testServerID) + "/ws_1.git"; remote.URL != want {
+		t.Fatalf("url = %q, want %q", remote.URL, want)
 	}
 	want, err := cli.EdgeSSHCommand()
 	if err != nil {
@@ -46,7 +46,7 @@ func TestGitRemoteNeverOverwritesSSHCommand(t *testing.T) {
 	git(t, repo, "init")
 	git(t, repo, "config", "core.sshCommand", "ssh -i ~/.ssh/work")
 	var out bytes.Buffer
-	if err := GitRemote(repo, cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), &out, &out); err != nil {
+	if _, err := GitRemote(cli.Config{}, repo, cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(t, repo, "config", "--get", "core.sshCommand"); got != "ssh -i ~/.ssh/work" {
@@ -77,7 +77,7 @@ func TestGitRemoteReplacesAnEarlierAetherSSHCommand(t *testing.T) {
 		repo := t.TempDir()
 		git(t, repo, "init")
 		git(t, repo, "config", "core.sshCommand", earlier)
-		if err := GitRemote(repo, cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		if _, err := GitRemote(cli.Config{}, repo, cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := git(t, repo, "config", "--get", "core.sshCommand"); got != want {
@@ -96,7 +96,7 @@ func TestGitRemoteReplacesAnEarlierAetherSSHCommand(t *testing.T) {
 		repo := t.TempDir()
 		git(t, repo, "init")
 		git(t, repo, "config", "core.sshCommand", own)
-		if err := GitRemote(repo, cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		if _, err := GitRemote(cli.Config{}, repo, cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := git(t, repo, "config", "--get", "core.sshCommand"); got != own {
@@ -110,7 +110,7 @@ func TestGitRemoteLeavesSSHCommandAloneForDirectLinks(t *testing.T) {
 	testhome.Isolate(t)
 	repo := t.TempDir()
 	git(t, repo, "init")
-	if err := GitRemote(repo, cli.GitURL("aether", "host:2222", "ws_1"), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if _, err := GitRemote(cli.Config{}, repo, cli.GitURL("aether", "host:2222", "ws_1"), &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command("git", "-C", repo, "config", "--get", "core.sshCommand").Output(); err == nil {
@@ -119,14 +119,14 @@ func TestGitRemoteLeavesSSHCommandAloneForDirectLinks(t *testing.T) {
 }
 
 func TestFetchCommandRunsEdgeSSHOnlyForEdgeHosts(t *testing.T) {
-	edge, err := fetchCommand(t.TempDir(), cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), "aether/run-1")
+	edge, err := fetchCommand(t.TempDir(), "aether", cli.GitURL("aether", cli.EdgeHost(testServerID), "ws_1"), "aether/run-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(edge.Env, func(e string) bool { return strings.HasPrefix(e, "GIT_SSH_COMMAND=") }) {
 		t.Fatal("an edge fetch sessions without GIT_SSH_COMMAND")
 	}
-	direct, err := fetchCommand(t.TempDir(), cli.GitURL("aether", "host:2222", "ws_1"), "aether/run-1")
+	direct, err := fetchCommand(t.TempDir(), "aether", cli.GitURL("aether", "host:2222", "ws_1"), "aether/run-1")
 	if err != nil {
 		t.Fatal(err)
 	}

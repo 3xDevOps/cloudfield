@@ -289,10 +289,16 @@ func (d *acpDriver) askReport(entry *supervised, st acphost.TurnState, forward b
 	}
 	turn := &askedTurn{forward: forward, message: message}
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return false, nil
+	}
 	r.asked = turn
+	d.reminders.Add(1)
 	d.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), acpSteerTimeout)
+		defer d.reminders.Done()
+		ctx, cancel := context.WithTimeout(d.s.superCtx, acpSteerTimeout)
 		defer cancel()
 		err := c.svc.RemindReport(ctx, entry.runID, reminder)
 		started := acphost.LastItem(sess.Log(), acphost.KindTurnStart).Seq
@@ -318,7 +324,7 @@ func (d *acpDriver) askReport(entry *supervised, st acphost.TurnState, forward b
 		if owned {
 			r.asked = nil
 		}
-		current := owned && d.runs[entry.runID] == r && r.session == sess
+		current := owned && !d.closed && d.runs[entry.runID] == r && r.session == sess
 		d.mu.Unlock()
 		if !owned {
 			return

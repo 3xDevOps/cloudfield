@@ -46,7 +46,7 @@ func (r *loginsRuntime) ExecTTY(ctx context.Context, id runtime.ID, argv []strin
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(c.spec.Name, "aether-login-") {
+	if !strings.HasPrefix(c.spec.Name, "login-") {
 		return r.e2eRuntime.ExecTTY(ctx, id, argv, dir, cols, rows)
 	}
 	if strings.Join(argv, " ") != "claude auth login" {

@@ -332,7 +332,7 @@ func (d *acpDriver) stopAdapter(ctx context.Context, run domain.RunID) error {
 	entry := d.s.runs[run]
 	d.s.mu.Unlock()
 	if err == nil && entry != nil {
-		d.stopStaleExec(ctx, entry)
+		err = d.stopStaleExec(ctx, entry)
 	}
 	return err
 }
@@ -468,4 +468,5 @@ func (d *acpDriver) shutdown() {
 		})
 	}
 	wg.Wait()
+	d.reminders.Wait()
 }

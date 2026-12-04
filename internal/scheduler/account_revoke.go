@@ -95,11 +95,13 @@ func (m accountMove) continuation(from, to string) string {
 }
 
 // RevokeAccount moves grantee's live runs on owner's account, whose share the
-// caller has just removed, to another account they may use, or stops them.
-// It returns once the moves have started. The scheduler's sweep repeats the
+// caller has just removed, to another account they may use, or stops them,
+// and removes the spare sessions kept for grantee on that account. It
+// returns once the moves have started. The scheduler's sweep repeats the
 // check, so a run a restart or another move kept on the account still leaves
 // it.
 func (s *Scheduler) RevokeAccount(owner, grantee domain.MemberID) {
+	s.dropSpares(s.superCtx, false, func(sp *spare) bool { return sp.target.account == owner && sp.member == grantee })
 	s.goMove(func() {
 		// As for a usage move: recovery's reopen of a run must not land on
 		// the container a move replaced.
@@ -118,6 +120,7 @@ func (s *Scheduler) RevokeAccount(owner, grantee domain.MemberID) {
 // owner's that owner turned off for shares, or stops them; owner's own runs
 // stay.
 func (s *Scheduler) RevokeLogin(login domain.Account) {
+	s.dropSpares(s.superCtx, false, func(sp *spare) bool { return sp.target.account == login.Member && sp.member != login.Member })
 	s.goMove(func() {
 		select {
 		case <-s.recoveryReady:

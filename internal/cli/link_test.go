@@ -232,6 +232,42 @@ func TestClaimOfTheCurrentServerMovesItsGitRemote(t *testing.T) {
 	if moved, ok := got.MovedGitURL(got, want); ok {
 		t.Fatalf("a remote already on the edge host moved to %q", moved)
 	}
+	if moved, ok := got.MovedGitURL(prev, "ssh://cloudfield@srv:2222/ws_1.git"); !ok || moved != want {
+		t.Fatalf("MovedGitURL of a cloudfield@ remote = %q, %v; want %q", moved, ok, want)
+	}
+}
+
+// A remote is this link's whatever user it names, and an edge link's
+// remote may name either edge domain.
+func TestGitURLWorkspaceComparesHostAndWorkspace(t *testing.T) {
+	id := edgeproto.ServerID(mustSigner(t).PublicKey())
+	direct := Config{Addr: "srv:2222", User: "aether"}
+	edge := Config{ServerID: id, User: "aether"}
+	for _, tc := range []struct {
+		cfg  Config
+		url  string
+		want string
+	}{
+		{direct, "ssh://aether@srv:2222/ws_1.git", "ws_1"},
+		{direct, "ssh://cloudfield@srv:2222/ws_1.git", "ws_1"},
+		{direct, "ssh://alice@srv:2222/ws_1", "ws_1"},
+		{direct, "ssh://aether@srv:2223/ws_1.git", ""},
+		{direct, "ssh://aether@other:2222/ws_1.git", ""},
+		{direct, "git@github.com:acme/app.git", ""},
+		{direct, "ssh://aether@srv:2222/", ""},
+		{edge, "ssh://aether@" + id + ".edge.aether.invalid/ws_1.git", "ws_1"},
+		{edge, "ssh://cloudfield@" + id + ".edge.cloudfield.invalid/ws_1.git", "ws_1"},
+		{edge, "ssh://aether@" + id + ".edge.example.invalid/ws_1.git", ""},
+		{edge, "ssh://aether@srv:2222/ws_1.git", ""},
+	} {
+		got, ok := tc.cfg.GitURLWorkspace(tc.url)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("GitURLWorkspace(%s) = %q, %v; want %q", tc.url, got, ok, tc.want)
+		}
+	}
+	if got, ok := ServerIDFromEdgeHost(id + ".edge.cloudfield.invalid"); !ok || got != id {
+		t.Errorf("ServerIDFromEdgeHost of the cloudfield domain = %q, %v; want %q", got, ok, id)
+	}
 }
 
 // A server that completes the handshake and never answers server.info,

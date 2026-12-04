@@ -34,6 +34,7 @@ func validMessages(t *testing.T) []Message {
 		Ready{ServerID: ServerID(signer.PublicKey()), State: StateClaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey)},
 		Ready{ServerID: ServerID(signer.PublicKey()), State: StateClaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey),
 			RegionalRelays: []string{"https://relay.example", "https://relay2.example:8443"}},
+		Ready{ServerID: ServerID(signer.PublicKey()), State: StateUnclaimed, EdgeKey: edgeKey(1).Public().(ed25519.PublicKey), ConfirmsClaims: true},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindSSH, Grant: "payload.sig", ClientAddr: "192.0.2.1:5555"},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindClaim, Grant: "payload.sig"},
 		Open{ConnID: conn, Ticket: NewToken(), Kind: KindHTTP},
@@ -41,6 +42,10 @@ func validMessages(t *testing.T) []Message {
 		OpenResult{ConnID: conn},
 		OpenResult{ConnID: conn, Error: "device is pending approval: run aether device approve fake"},
 		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},
+		Claimed{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}, Confirm: true},
+		ClaimResult{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}},
+		ClaimResult{ConnID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"},
+			Error: "ownership report refused: server is already claimed"},
 		OwnerTransferred{ID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1002"}},
 		OwnerTransferResult{ID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1002"}},
 		OwnerTransferResult{ID: conn, Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1002"},
@@ -115,6 +120,13 @@ func TestControlEnvelope(t *testing.T) {
 	if data, err = EncodeControl(Drain{}); err != nil || string(data) != `{"type":"drain"}` {
 		t.Fatalf("EncodeControl(Drain) = %s, %v", data, err)
 	}
+	// A report that asks for no answer is the message servers sent before
+	// Confirm.
+	claimed := Claimed{ConnID: "84535b44d88d7b5ddcfbe645e6053415", Owner: Principal{Type: PrincipalAccount, Provider: ProviderGitHub, Subject: "1001"}}
+	want := `{"type":"claimed","conn_id":"84535b44d88d7b5ddcfbe645e6053415","owner":{"type":"account","provider":"github","subject":"1001"}}`
+	if data, err = EncodeControl(claimed); err != nil || string(data) != want {
+		t.Fatalf("EncodeControl(Claimed) = %s, %v", data, err)
+	}
 }
 
 func TestDecodeControlRefusals(t *testing.T) {
@@ -145,7 +157,7 @@ func TestDecodeControlRefusals(t *testing.T) {
 		{"web open, a kind no longer carried", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"web"}`, false},
 		{"result with escape in error", `{"type":"open_result","conn_id":"` + conn + `","error":"\u001b[2J"}`, false},
 		{"claim, which the edge no longer sends", `{"type":"claim","id":"` + conn + `","code":"wqc4lsjvabcdefghijklmnopqr-abcdefghijklmnop","grant":"a.b"}`, true},
-		{"claim result, which no server sends", `{"type":"claim_result","id":"` + conn + `"}`, true},
+		{"claim result in an early draft's shape", `{"type":"claim_result","id":"` + conn + `"}`, false},
 		{"claimed without owner", `{"type":"claimed","conn_id":"` + conn + `","owner":{}}`, false},
 		{"claimed without conn id", `{"type":"claimed","owner":{"type":"account","provider":"github","subject":"1"}}`, false},
 		{"claimed by a team", `{"type":"claimed","conn_id":"` + conn + `","owner":{"type":"team","provider":"github","subject":"1"}}`, false},
@@ -161,6 +173,9 @@ func TestDecodeControlRefusals(t *testing.T) {
 		{"deletion applied without subject", `{"type":"account_deletion_applied","provider":"github"}`, false},
 		{"transfer result for nobody", `{"type":"owner_transfer_result","id":"` + conn + `","owner":{"type":"account"}}`, false},
 		{"transfer result with escape in error", `{"type":"owner_transfer_result","id":"` + conn + `","owner":{"type":"account","provider":"github","subject":"1"},"error":"\u001b[2J"}`, false},
+		{"claim result without conn id", `{"type":"claim_result","owner":{"type":"account","provider":"github","subject":"1"}}`, false},
+		{"claim result for a team", `{"type":"claim_result","conn_id":"` + conn + `","owner":{"type":"team","provider":"github","subject":"1"}}`, false},
+		{"claim result with escape in error", `{"type":"claim_result","conn_id":"` + conn + `","owner":{"type":"account","provider":"github","subject":"1"},"error":"\u001b[2J"}`, false},
 		{"directory with bad entry", `{"type":"directory","entries":[{"kind":"member","provider":"github","role":"admin"}]}`, false},
 		{"device revoked without id", `{"type":"device_revoked"}`, false},
 		{"open naming a relay without a pass", `{"type":"open","conn_id":"` + conn + `","ticket":"` + NewToken() + `","kind":"ssh","grant":"a.b","regional_relay":"https://relay.example"}`, false},
@@ -263,6 +278,9 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 		"account_deletion_applied": AccountDeletionApplied{Provider: ProviderGitHub, Subject: "1001"},
 		"challenge":                Challenge{Version: 1, Nonce: bytes.Repeat([]byte{1}, 32), Origin: "https://edge.example"},
 		"claimed":                  Claimed{ConnID: conn, Owner: account("1001")},
+		"claimed_confirm":          Claimed{ConnID: conn, Owner: account("1001"), Confirm: true},
+		"claim_result":             ClaimResult{ConnID: conn, Owner: account("1001")},
+		"claim_result_error":       ClaimResult{ConnID: conn, Owner: account("1001"), Error: "ownership report refused: server is already claimed"},
 		"device_revoked":           DeviceRevoked{DeviceID: "dev-fake-1"},
 		"directory": Directory{Entries: []DirectoryEntry{
 			{Kind: "member", Provider: ProviderGitHub, Subject: "1001", Role: "admin"},
@@ -296,17 +314,19 @@ func TestDecodesVersion1Fixtures(t *testing.T) {
 		"pong":                  Pong{},
 		"ready":                 Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateUnclaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw=")},
 		"ready_notices": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
-			RelayOrigins: []string{"https://edge.example", "https://edge2.example"}, Notices: Notices{retiring, retired}, NoticesSignature: noticesSig},
+			RelayOrigins: []string{"https://edge.example", "https://edge2.example"}, Notices: Notices{Sent: []Notice{retiring, retired}}, NoticesSignature: noticesSig},
 		"ready_bad_notices": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
-			Notices: Notices{retiring}, NoticesSignature: noticesSig},
+			Notices: Notices{Err: errors.New("edgeproto: notice 1 is not an object")}, NoticesSignature: noticesSig},
 		"ready_bad_notices_signature": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
-			Notices: Notices{{State: NoticeRetiring, Origin: "https://edge.example", Replacement: "https://edge2.example"}}},
+			Notices: Notices{Sent: []Notice{{State: NoticeRetiring, Origin: "https://edge.example", Replacement: "https://edge2.example"}}}},
 		"ready_notices_signature_not_a_string": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
-			Notices: Notices{{State: NoticeRetiring, Origin: "https://edge.example", Replacement: "https://edge2.example"}}},
+			Notices: Notices{Sent: []Notice{{State: NoticeRetiring, Origin: "https://edge.example", Replacement: "https://edge2.example"}}}},
 		"ready_notices_not_a_list": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
-			NoticesSignature: []byte("sig")},
+			Notices: Notices{Err: errors.New("edgeproto: the notices are not a list")}, NoticesSignature: []byte("sig")},
 		"ready_regional_relays": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateClaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
 			RegionalRelays: []string{"https://relay.example", "https://relay2.example:8443"}},
+		"ready_confirms_claims": Ready{ServerID: "7ozstx3hvprfzhna3cakjwhdnw", State: StateUnclaimed, EdgeKey: unb64(t, "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw="),
+			ConfirmsClaims: true},
 		"unenroll": Unenroll{},
 	}
 	files, err := filepath.Glob("testdata/v1/*.json")

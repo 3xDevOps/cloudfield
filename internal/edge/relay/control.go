@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -69,6 +70,14 @@ type registration struct {
 	// and for a server below edgeproto.VersionRegionalRelay, which is
 	// handed no connection. It is guarded by Relay.mu.
 	home string
+	// confirming is set while a claim report with Confirm set runs, and
+	// nextConfirm is the latest report that arrived meanwhile. Both are
+	// guarded by Relay.mu.
+	confirming  bool
+	nextConfirm *edgeproto.Claimed
+	// claimsClosed is set when the server leaves or its owner removes it:
+	// it takes no more claim connections. Guarded by Relay.mu.
+	claimsClosed bool
 }
 
 // send writes m once Ready is sent, or fails when g ends first.
@@ -200,6 +209,11 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	if err != nil {
 		return nil, err
 	}
+	release, err := r.turn(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("relay: wait for the running enrollment, leave or removal of %s: %w", id, err)
+	}
+	defer release()
 	claimed, err := r.dir.Enroll(ctx, id, hello.Name, policy, origin, hello.AgentVersion)
 	var refusal edgeproto.Refusal
 	if errors.As(err, &refusal) {
@@ -242,6 +256,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 		}
 	}
 	r.mu.Unlock()
+	release()
 	if old != nil {
 		old.cancel(errReplaced)
 	}
@@ -257,7 +272,7 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	}
 	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
 	if err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: r.pub, RelayOrigins: r.announced,
-		Notices: notices, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays}); err != nil {
+		Notices: edgeproto.Notices{Sent: notices}, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays, ConfirmsClaims: true}); err != nil {
 		r.unregister(reg, err)
 		return nil, err
 	}
@@ -526,8 +541,13 @@ func reportRefused(format string, args ...any) error {
 // connection presented its claim code. Only a claim connection the relay
 // opened to this server within claimReportWindow counts, and only for the
 // account that connection was opened for: a server cannot name an owner
-// of its choosing, or report a claim of another server.
+// of its choosing, or report a claim of another server. A report with
+// Confirm set is answered by confirmSoon.
 func (r *Relay) claimReported(reg *registration, m edgeproto.Claimed) error {
+	if m.Confirm {
+		r.confirmSoon(reg, m)
+		return nil
+	}
 	r.mu.Lock()
 	g, ok := r.claims[m.ConnID]
 	if ok && g.serverID == reg.id {
@@ -590,6 +610,12 @@ func (r *Relay) recordOwner(reg *registration, record func(ctx context.Context) 
 		slog.Error("relay: ownership report not recorded", "server", reg.id, "error", err)
 		return reportRefused("internal error")
 	}
+	r.markClaimed(reg)
+	return nil
+}
+
+// markClaimed treats reg as claimed once its owner is recorded.
+func (r *Relay) markClaimed(reg *registration) {
 	r.mu.Lock()
 	if !reg.claimed {
 		reg.claimed = true
@@ -609,7 +635,6 @@ func (r *Relay) recordOwner(reg *registration, record func(ctx context.Context) 
 		// was told it is unclaimed.
 		cur.cancel(errClaimRecorded)
 	}
-	return nil
 }
 
 func (r *Relay) claimed(reg *registration) bool {
@@ -791,13 +816,78 @@ func (r *Relay) admitted(ctx context.Context, c *relayConn) (refusal, err error)
 	return nil, err
 }
 
+// serverTurn puts one server's enrollments, leaves and owner removals in
+// sequence: each decides the server's claim, from the claim it reads or
+// removes to the registration it installs or ends, while it holds the
+// turn. held has room for the one holder; users counts the holder and
+// those waiting, so the last one out forgets the turn.
+type serverTurn struct {
+	held  chan struct{}
+	users int
+}
+
+// turn waits until serverID's turn is free or ctx ends, takes the turn
+// and returns its release, which may be called more than once.
+func (r *Relay) turn(ctx context.Context, serverID string) (release func(), err error) {
+	r.turnsMu.Lock()
+	t := r.turns[serverID]
+	if t == nil {
+		t = &serverTurn{held: make(chan struct{}, 1)}
+		r.turns[serverID] = t
+	}
+	t.users++
+	r.turnsMu.Unlock()
+	select {
+	case t.held <- struct{}{}:
+	default:
+		if r.turnWait != nil {
+			r.turnWait(serverID)
+		}
+		select {
+		case t.held <- struct{}{}:
+		case <-ctx.Done():
+			r.leaveTurn(serverID, t)
+			return nil, context.Cause(ctx)
+		}
+	}
+	return sync.OnceFunc(func() {
+		<-t.held
+		r.leaveTurn(serverID, t)
+	}), nil
+}
+
+func (r *Relay) leaveTurn(serverID string, t *serverTurn) {
+	r.turnsMu.Lock()
+	if t.users--; t.users == 0 {
+		delete(r.turns, serverID)
+	}
+	r.turnsMu.Unlock()
+}
+
+// leave removes reg's server at the server's request. A registration that
+// another enrollment replaced removes nothing: that enrollment already
+// told the server its claim.
 func (r *Relay) leave(reg *registration) error {
+	ctx, cancel := context.WithTimeout(r.ctx, directoryTimeout)
+	defer cancel()
+	release, err := r.turn(ctx, reg.id)
+	if err != nil {
+		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
+	}
+	defer release()
+	r.mu.Lock()
+	current, claimed := r.servers[reg.id] == reg, reg.claimed
+	if current {
+		r.dropClaimsLocked(reg.id)
+	}
+	r.mu.Unlock()
+	if !current {
+		return errReplaced
+	}
 	r.CloseServer(reg.id)
-	if !r.claimed(reg) {
+	if !claimed {
 		return errUnenrolled
 	}
-	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
-	defer cancel()
 	if err := r.dir.Unenroll(ctx, reg.id); err != nil {
 		return fmt.Errorf("relay: forget server %s: %w", reg.id, err)
 	}

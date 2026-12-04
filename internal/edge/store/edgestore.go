@@ -34,11 +34,13 @@ var (
 	ErrAccountBlocked = errors.New("edgestore: account is blocked")
 )
 
-// ErrNoAccount reports an owner that has no account at this edge, and
-// ErrHasOwner a claim of a server that has an owner.
+// ErrNoAccount reports an owner that has no account at this edge,
+// ErrHasOwner a claim of a server that has an owner, and ErrNotOwner a
+// removal by an account that does not own the server.
 var (
 	ErrNoAccount = errors.New("edgestore: no account at this edge")
 	ErrHasOwner  = errors.New("edgestore: server has an owner")
+	ErrNotOwner  = errors.New("edgestore: server has another owner")
 )
 
 // ErrBusy reports a write that waited busyTimeout for the writer

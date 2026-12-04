@@ -6582,15 +6582,23 @@ in **Needs you**.
   `run.pr` and `workspace.presence`
   only when asked for by type),
   skipping a sequence already held. The cursor follows only while the window
-  is whole - no read in flight, failed or cut short. A view reads again when
-  the stream reconnects, and retries a failed or cut-short read on the next
-  event applied, so one bad response does not pin the error until the user
-  changes a filter. Either read goes on from the cursor only once a forward
+  is whole - no read in flight, and no forward read failed or cut short. A
+  view reads again when the stream reconnects, and retries a failed or
+  cut-short forward read on the next event applied, so one bad response does
+  not pin the error until the user changes a filter. Either read goes on from the cursor only once a forward
   page has landed after the current open's probe found the head, since only
   then do the rows on screen run up to it; otherwise it probes the head
   again. "Load older" stays disabled until then, so it never reads under a
   floor the current filters did not find. A read that reaches the log head
-  clears the cut-short notice. "Load older" reads the new stretch only, up to where the previous window began,
+  clears the forward failure and the cut-short notice; a "Load older" read
+  on a sparse filter can get there too, since its query has no upper bound.
+  Otherwise "Load older" leaves them standing, because the stretch from the
+  cursor to the head is still unread. Its own failure (`feedOlderError`)
+  is kept apart and shows as "Load older failed: <error>" in the same
+  callout. The callout's **Retry** is disabled while a read is in flight and
+  runs one read per click, the forward one first: the same read the next
+  event would run while the forward failure stands, then the failed "Load
+  older" read from its restored floor. "Load older" reads the new stretch only, up to where the previous window began,
   keeping what is already loaded: re-reading the whole widened window would
   spend the page budget on history the feed already has and lose the newest
   end of it. Pages merge into the feed in sequence order however they arrive,
@@ -8172,7 +8180,8 @@ has loaded.
   A value with line breaks, whether loaded, imported or pasted into the
   one-line field, is edited in a multi-line field that does not wrap. As a
   secret it shows the dots and **Replace** instead, since that field cannot
-  mask.
+  mask. A saved variable the server gives a `note` (a name Cloudfield sets
+  inside sessions) shows that note under its row until the name is changed.
 - **Import .env…** (`components/workspace-environment-import.tsx`) takes
   pasted `NAME=VALUE` lines or a chosen file, parsed by `lib/dotenv.ts`, the
   format `cloudfield workspace env import` reads. It lists each name as **New** or
@@ -8195,7 +8204,7 @@ has loaded.
   sends nothing. The server's refusal shows verbatim under **Not saved**, and
   the edits stay. A result's `warning` shows under **Saved**.
 - Any other member reads the script, each name and each plain value, with
-  **Secret** in place of a secret's value, whether egress is limited and to
+  **Secret** in place of a secret's value and a variable's `note` under it, whether egress is limited and to
   which hosts, and **Only an admin can change this.** A failed read shows the server's error with **Retry**.
 
 When the setup script fails a launch, the New session and template launch

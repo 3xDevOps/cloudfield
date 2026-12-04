@@ -16,6 +16,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -55,16 +56,23 @@ func createContainer(t *testing.T, d *Docker, spec Spec) ID {
 	return id
 }
 
-func createContainerWithoutInit(t *testing.T, d *Docker, spec Spec) ID {
+// ensureTestImage pulls image when missing, as Docker.Create does on
+// NotFound and a raw ContainerCreate does not.
+func ensureTestImage(t *testing.T, d *Docker, image string) {
 	t.Helper()
-	if _, err := d.cli.ImageInspect(t.Context(), spec.Image); err != nil {
+	if _, err := d.cli.ImageInspect(t.Context(), image); err != nil {
 		if !cerrdefs.IsNotFound(err) {
-			t.Fatalf("inspect image %s: %v", spec.Image, err)
+			t.Fatalf("inspect image %s: %v", image, err)
 		}
-		if err := d.pull(t.Context(), spec.Image); err != nil {
-			t.Fatalf("pull image %s: %v", spec.Image, err)
+		if err := d.pull(t.Context(), image); err != nil {
+			t.Fatalf("pull image %s: %v", image, err)
 		}
 	}
+}
+
+func createContainerWithoutInit(t *testing.T, d *Docker, spec Spec) ID {
+	t.Helper()
+	ensureTestImage(t, d, spec.Image)
 	cfg, hostCfg := d.containerConfig(spec, "")
 	initDisabled := false
 	hostCfg.Init = &initDisabled
@@ -1394,5 +1402,69 @@ func TestDockerStorageReportsPersistentLayersWithoutCleanup(t *testing.T) {
 	}
 	if info, err := os.Stat(payload); err != nil || info.Size() != 4<<20 {
 		t.Fatalf("report changed bind-backed member home: %v, %v", info, err)
+	}
+}
+
+// TestDockerFindsContainersByLabelUnderEitherName pins that a container an
+// earlier release named aether-run-* is still found, listed and removed by
+// its label and ID, and that a container Cloudfield did not label is not
+// found by any lookup or removed by RemoveDictation, whatever its name.
+func TestDockerFindsContainersByLabelUnderEitherName(t *testing.T) {
+	t.Parallel()
+	d := newTestDocker(t)
+	ensureTestImage(t, d, testImage)
+	n := time.Now().UnixNano()
+
+	key := fmt.Sprintf("it-legacy-ck-%d", n)
+	legacy, err := d.cli.ContainerCreate(t.Context(), client.ContainerCreateOptions{
+		Name: fmt.Sprintf("aether-run-it-legacy-%d", n),
+		Config: &container.Config{
+			Image:  testImage,
+			Cmd:    []string{"true"},
+			Labels: map[string]string{labelManaged: "true", labelCreationKey: key},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create the old-named container: %v", err)
+	}
+	owner := fmt.Sprintf("it%d", n)
+	foreign, err := d.cli.ContainerCreate(t.Context(), client.ContainerCreateOptions{
+		Name:   "cloudfield-dictation-" + owner,
+		Config: &container.Config{Image: testImage, Cmd: []string{"true"}},
+	})
+	if err != nil {
+		t.Fatalf("create the unlabelled container: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = d.cli.ContainerRemove(context.Background(), foreign.ID, client.ContainerRemoveOptions{Force: true})
+		_ = d.Destroy(context.Background(), ID(legacy.ID))
+	})
+
+	if found, err := d.FindByCreationKey(t.Context(), key); err != nil || found != ID(legacy.ID) {
+		t.Fatalf("FindByCreationKey() = %s, %v; want %s", found, err, legacy.ID)
+	}
+	keys, err := d.CreationKeys(t.Context())
+	if err != nil {
+		t.Fatalf("CreationKeys() error: %v", err)
+	}
+	if keys[key] != ID(legacy.ID) {
+		t.Errorf("CreationKeys()[%q] = %s, want %s", key, keys[key], legacy.ID)
+	}
+	for _, id := range keys {
+		if id == ID(foreign.ID) {
+			t.Error("CreationKeys() lists a container without the aether.managed label")
+		}
+	}
+	if err := d.RemoveDictation(t.Context(), owner); err != nil {
+		t.Fatalf("RemoveDictation() error: %v", err)
+	}
+	if _, err := d.cli.ContainerInspect(t.Context(), foreign.ID, client.ContainerInspectOptions{}); err != nil {
+		t.Errorf("RemoveDictation removed a container without Cloudfield's labels: %v", err)
+	}
+	if err := d.Destroy(t.Context(), ID(legacy.ID)); err != nil {
+		t.Fatalf("Destroy(old-named container) error: %v", err)
+	}
+	if _, err := d.FindByCreationKey(t.Context(), key); !errors.Is(err, ErrNotFound) {
+		t.Errorf("FindByCreationKey after Destroy = %v, want ErrNotFound", err)
 	}
 }
