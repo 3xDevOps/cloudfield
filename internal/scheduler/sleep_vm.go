@@ -350,15 +350,15 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	return s.reopenDevelopment(ctx, entry.runID)
 }
 
-// resupplyCacheMount gives a session VM the run-pool host path the scheduler
-// derives from the session's own member, in place of the one the record stored
-// at creation, so every path that resumes, captures, promotes or rebuilds its
-// cache takes the pool from the member. The path is the same one launch
-// resolves, derived here without touching the filesystem so a VM that carries
-// no cache mount gains nothing. It is best effort: the runtime leaves a record
-// with no cache mount unchanged, and a failure logs and leaves the operation on
-// the stored mount rather than failing it. It holds the member's cache lock
-// while setting the mount, as the launch path does.
+// resupplyCacheMount gives a resuming session VM the run-pool cache mount the
+// scheduler derives from the session's own member, so the VM takes its cache
+// pool from the member. The host path is the same one launch resolves, derived
+// here without touching the filesystem; the runtime adds the mount when the
+// record has none, as a migrated record does, and overwrites the host path of
+// one already present. It is best effort: when it cannot derive a pool the VM
+// is left mount-less and performs no cache operation, and a failure logs and
+// does not fail the wake. It holds the member's cache lock while setting the
+// mount, as the launch path does.
 func (s *Scheduler) resupplyCacheMount(ctx context.Context, member domain.MemberID, cid runtime.ID) {
 	cr, ok := s.cfg.Runtime.(runtime.CacheRuntime)
 	if !ok || s.cfg.Homes == nil || member == "" || cid == "" {

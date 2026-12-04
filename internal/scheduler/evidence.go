@@ -228,7 +228,6 @@ func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRun
 				slog.Warn("scheduler: stop the VM booted to commit its work", "run", r.ID, "error", stopErr)
 			}
 		}()
-		s.resupplyCacheMount(ctx, r.HomeMember(), cid)
 		if bootErr := booter.BootForCapture(ctx, cid); bootErr != nil {
 			return fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
 		}

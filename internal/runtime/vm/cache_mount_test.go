@@ -8,10 +8,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// setCachePath replaces only the host path of the record's cache mount,
-// keeping its overlay, kind and target, and leaves a record without a cache
-// mount untouched.
-func TestSetCachePathReplacesOnlyTheCacheMountHostPath(t *testing.T) {
+// setCachePath replaces the host path of the record's cache mount, keeping its
+// overlay, kind and target, and adds a run cache mount to a record that has
+// none, as a migrated record does.
+func TestSetCachePathSetsTheCacheMountHostPath(t *testing.T) {
 	h := newHarness(t)
 	home := runtime.Mount{HostPath: "/data/homes/m1", ContainerPath: "/root"}
 	cache := runtime.Mount{HostPath: "/data/cache/m1/runs", ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: "/overlay/run-x/cache"}
@@ -45,7 +45,8 @@ func TestSetCachePathReplacesOnlyTheCacheMountHostPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A record that carries no cache mount gains none.
+	// A record that carries no cache mount, as a migrated record, gains a run
+	// cache mount over the given pool.
 	plain := sessionSpec("run-y")
 	plain.Mounts = []runtime.Mount{home}
 	if _, err := h.engine.create(t.Context(), plain.CreationKey, plain, options{}); err != nil {
@@ -54,10 +55,16 @@ func TestSetCachePathReplacesOnlyTheCacheMountHostPath(t *testing.T) {
 	if err := h.engine.setCachePath("run-y", newPath); err != nil {
 		t.Fatal(err)
 	}
-	if rec, err := h.engine.load("run-y"); err != nil {
+	rec, err = h.engine.load("run-y")
+	if err != nil {
 		t.Fatal(err)
-	} else if _, ok := cacheMount(rec.Mounts); ok {
-		t.Errorf("a record with no cache mount gained one: %+v", rec.Mounts)
+	}
+	added, ok := cacheMount(rec.Mounts)
+	if !ok || added.HostPath != newPath || added.ContainerPath != "/aether-cache" || added.Kind != runtime.MountCache {
+		t.Errorf("a record with no cache mount gained %+v, want a run cache mount over %q", added, newPath)
+	}
+	if rec.Mounts[0] != home {
+		t.Errorf("adding a cache mount changed a non-cache mount: %+v", rec.Mounts[0])
 	}
 }
 

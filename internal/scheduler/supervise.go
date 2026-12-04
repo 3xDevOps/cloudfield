@@ -510,10 +510,6 @@ func (s *Scheduler) expireRetainedLocked(ctx context.Context, entry *supervised,
 	identity := entry.evidenceIdentity
 	s.mu.Unlock()
 
-	// Before the capture boot or the destroy below, either of which promotes or
-	// rebuilds the cache: the pool is taken from the session's own member.
-	s.resupplyCacheMount(ctx, entry.memberID, cid)
-
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err != nil {
 		s.recordCleanupError(entry, cleanupLookupError)

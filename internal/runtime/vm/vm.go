@@ -539,9 +539,10 @@ func (r *Runtime) SetCachePath(_ context.Context, id runtime.ID, hostPath string
 	return r.vms.setCachePath(key, hostPath)
 }
 
-// setCachePath replaces the host path of the record's cache mount, which names
-// the pool a cold boot builds a disk over and a stop promotes one to. A record
-// with no cache mount is left unchanged.
+// setCachePath sets the host path of the record's cache mount, which names the
+// pool a cold boot builds a disk over and a stop promotes one to. It adds a run
+// cache mount when the record has none, as a migrated record does, and
+// overwrites the host path of one already present.
 func (e *engine) setCachePath(key, hostPath string) error {
 	unlock := e.lock(key)
 	defer unlock()
@@ -558,7 +559,8 @@ func (e *engine) setCachePath(key, hostPath string) error {
 			return e.store(rec)
 		}
 	}
-	return nil
+	rec.Mounts = append(rec.Mounts, runtime.Mount{HostPath: hostPath, ContainerPath: "/aether-cache", Kind: runtime.MountCache})
+	return e.store(rec)
 }
 
 // SessionVMs tells the scheduler that sessions run in VMs, whose host files
