@@ -297,7 +297,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	}
 	if captureErr := s.captureFinishEvidence(ctx, id, domain.RunAbandoned, identity); captureErr != nil {
 		logEvidenceFailure(id, captureErr)
-		s.persistEvidencePending(id, identity)
+		s.persistEvidencePending(id, identity, cleanupEvidenceError)
 		return captureErr
 	}
 	if cid := s.developmentContainer(id); cid != "" {
@@ -909,7 +909,7 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			}
 			if captureErr := s.captureFinishEvidence(ctx, run, outcome, identity); captureErr != nil {
 				logEvidenceFailure(run, captureErr)
-				s.persistEvidencePending(run, identity)
+				s.persistEvidencePending(run, identity, cleanupEvidenceError)
 				return captureErr
 			}
 			return nil
@@ -948,7 +948,8 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 		status, workspace = fresh.Status, fresh.WorkspaceID
 	}
 	if live && entry.retained && spec.acknowledged != "" && spec.acknowledged == entry.cleanupError &&
-		strings.HasPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix) && (!entry.destroyPending || status == outcome) {
+		strings.HasPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix) {
+		destroyPending := entry.destroyPending
 		s.mu.Unlock()
 		if err := s.giveUpCapture(ctx, entry); err != nil {
 			return err
@@ -957,6 +958,15 @@ func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSp
 			return nil
 		}
 		s.mu.Lock()
+		if destroyPending {
+			if s.runs[run] != entry {
+				s.mu.Unlock()
+				return retainedTransitionError()
+			}
+			err := s.transitionOutcomeLocked(ctx, run, workspace, status, outcome, closeReason, actor, spec.cause())
+			s.mu.Unlock()
+			return err
+		}
 	}
 	if live && entry.destroyPending {
 		s.mu.Unlock()
@@ -1195,7 +1205,7 @@ func (s *Scheduler) closeLiveLocked(ctx context.Context, entry *supervised, stat
 		if entry != nil {
 			s.retainAfterEvidenceFailure(entry, captureErr)
 		} else {
-			s.persistEvidencePending(run, "none")
+			s.persistEvidencePending(run, "none", cleanupEvidenceError)
 		}
 		return captureErr
 	}

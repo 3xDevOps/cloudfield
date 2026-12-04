@@ -48,15 +48,7 @@ func closeAVMThatCannotBoot(t *testing.T) (*testEnv, *checkoutVMs, *schedulerEvi
 
 func (e *testEnv) cleanupError(t *testing.T, run domain.RunID) string {
 	t.Helper()
-	r, err := e.db.GetRun(t.Context(), run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := e.sched.Retention(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.CleanupError
+	return cleanupErrorOf(t, e.sched, run)
 }
 
 // Without the person's acknowledgement a close still waits for the boot,
@@ -221,13 +213,11 @@ func TestAnAcknowledgedCloseThatCannotBeRecordedFails(t *testing.T) {
 	}
 }
 
-// After a restart whose recovery made the sandbox's removal pending, as one
-// whose retention ran out, an acknowledged close still goes ahead and keeps
-// the VM.
-func TestAnAcknowledgedCloseAfterARestartKeepsTheVM(t *testing.T) {
-	t.Parallel()
-	e, _, capture, run, advance, _ := closeAVMThatCannotBoot(t)
-	bootErr := e.cleanupError(t, run)
+// restartWithRemovalPending restarts e's scheduler and makes the removal of
+// run's sandbox pending, as recovery does for one whose retention ran out
+// while the server was down.
+func restartWithRemovalPending(t *testing.T, e *testEnv, capture *schedulerEvidenceCapture, run domain.RunID) *Scheduler {
+	t.Helper()
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -241,11 +231,32 @@ func TestAnAcknowledgedCloseAfterARestartKeepsTheVM(t *testing.T) {
 	restarted.UseEvidence(capture)
 	startScheduler(t, restarted)
 	<-restarted.RecoveryReady()
-	// As recovery marks a sandbox whose retention ran out while the server
-	// was down.
 	restarted.mu.Lock()
 	restarted.markRetainedDestroyDueLocked(restarted.runs[run])
 	restarted.mu.Unlock()
+	return restarted
+}
+
+func cleanupErrorOf(t *testing.T, s *Scheduler, run domain.RunID) string {
+	t.Helper()
+	r, err := s.cfg.Store.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := s.Retention(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.CleanupError
+}
+
+// After a restart whose recovery made the sandbox's removal pending, an
+// acknowledged close still goes ahead and keeps the VM.
+func TestAnAcknowledgedCloseAfterARestartKeepsTheVM(t *testing.T) {
+	t.Parallel()
+	e, _, capture, run, advance, _ := closeAVMThatCannotBoot(t)
+	bootErr := e.cleanupError(t, run)
+	restarted := restartWithRemovalPending(t, e, capture, run)
 	if err := restarted.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, bootErr); err != nil {
 		t.Fatalf("acknowledged close after the restart: %v", err)
 	}
@@ -253,6 +264,45 @@ func TestAnAcknowledgedCloseAfterARestartKeepsTheVM(t *testing.T) {
 	restarted.sweepRetained(t.Context())
 	if e.rt.byName(string(run)) == nil {
 		t.Fatal("the VM went after the acknowledged close")
+	}
+}
+
+// There, an acknowledged close as the other outcome relabels the session.
+func TestAnAcknowledgedCloseAsTheOtherOutcomeAfterARestart(t *testing.T) {
+	t.Parallel()
+	e, _, capture, run, advance, _ := closeAVMThatCannotBoot(t)
+	bootErr := e.cleanupError(t, run)
+	restarted := restartWithRemovalPending(t, e, capture, run)
+	if err := restarted.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunMerged, bootErr); err != nil {
+		t.Fatalf("acknowledged close as merged after the restart: %v", err)
+	}
+	if got, err := e.db.GetRun(t.Context(), run); err != nil || got.Status != domain.RunMerged {
+		t.Fatalf("session %+v, %v; want it merged", got, err)
+	}
+	advance(cleanupRetryMax)
+	restarted.sweepRetained(t.Context())
+	if e.rt.byName(string(run)) == nil {
+		t.Fatal("the VM went after the acknowledged close")
+	}
+}
+
+// There, a retry of the removal whose boot fails keeps the boot's error, for
+// a person to acknowledge.
+func TestARemovalRetryKeepsTheBootError(t *testing.T) {
+	t.Parallel()
+	e, vr, capture, run, advance, _ := closeAVMThatCannotBoot(t)
+	restarted := restartWithRemovalPending(t, e, capture, run)
+	advance(cleanupRetryMax)
+	restarted.sweepRetained(t.Context())
+	if vr.boots.Load() != 2 {
+		t.Fatalf("%d capture boots, want the removal retry to boot once", vr.boots.Load())
+	}
+	bootErr := cleanupErrorOf(t, restarted, run)
+	if !strings.HasPrefix(bootErr, domain.WorkNotCapturedPrefix) || !strings.Contains(bootErr, bootFailure) {
+		t.Fatalf("cleanup error %q after the removal retry, want the boot's error", bootErr)
+	}
+	if err := restarted.CloseRunAnyway(t.Context(), run, e.member.ID, domain.RunAbandoned, bootErr); err != nil {
+		t.Fatalf("acknowledged close after the removal retry: %v", err)
 	}
 }
 

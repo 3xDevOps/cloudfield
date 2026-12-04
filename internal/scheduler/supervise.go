@@ -416,7 +416,7 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 		s.mu.Unlock()
 		return nil
 	}
-	cid := entry.containerID
+	cid, was := entry.containerID, entry.cleanupError
 	s.mu.Unlock()
 	cause := cleanupLookupError
 	defer func() {
@@ -432,8 +432,8 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 				if releaseErr := s.releaseGoneRunUser(entry); releaseErr != nil {
 					return releaseErr
 				}
-				cause = cleanupEvidenceError
 				if preserveErr := s.preserveRecoveryWork(ctx, entry.runID, entry.task); preserveErr != nil {
+					cause = captureCause(preserveErr, was)
 					return preserveErr
 				}
 				cause = cleanupStateError
@@ -453,8 +453,8 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 	}
 	// Required evidence must succeed before runtime deletion on retries too.
 	// The failed attempt may never have captured it.
-	cause = cleanupEvidenceError
 	if preserveErr := s.preserveRecoveryWork(ctx, entry.runID, entry.task); preserveErr != nil {
+		cause = captureCause(preserveErr, was)
 		return preserveErr
 	}
 	cause = cleanupRuntimeError
