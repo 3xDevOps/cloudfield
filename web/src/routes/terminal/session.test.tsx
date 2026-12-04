@@ -1241,4 +1241,243 @@ describe('asking for control again when the lease frees', () => {
     expect(writeAsks(mirror)).toEqual([])
     mounted.unmount()
   })
+
+  it('asks at once when the lease frees before the refusal arrives', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_bob' }))
+    const first = opened()
+    expect(first.frames()[0]).toMatchObject({ write: true })
+    setController(mounted, owner, '')
+    act(() => {
+      first.onmessage?.({ data: JSON.stringify({ ok: false, has_control: false, ...occupied }) })
+      first.onclose?.({ code: 1008 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true })
+    expect(next.frames()[0]).not.toHaveProperty('takeover')
+    expect(next.frames()[0]).not.toHaveProperty('control_generation')
+    mounted.unmount()
+  })
+
+  it('arms silently when an automatic ask on the open stream is refused', () => {
+    const viewing = { currentAutomaticWrite: false }
+    const mounted = mount({}, initialTerminal, viewing, run({ controller_member_id: 'mem_bob' }))
+    const socket = opened()
+    expect(socket.frames()[0]).not.toHaveProperty('write')
+    ack(socket, { has_control: false, control_generation: 5 })
+
+    mounted.rerender(owner)
+    expect(writeAsks(socket)).toEqual([{ type: 'control', request_id: 1, write: true }])
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'control', request_id: 1, ok: false, ...occupied, has_control: false }),
+      })
+    })
+    expect(mounted.result.current.state.message).toBeNull()
+
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(2)
+    mounted.unmount()
+  })
+
+  it('keeps a refused re-ask silent and waits for the next free lease', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'control', request_id: 1, ok: false, ...occupied, has_control: false }),
+      })
+    })
+    expect(mounted.result.current.state.message).toBeNull()
+    expect(writeAsks(socket)).toHaveLength(1)
+
+    setController(mounted, owner, 'mem_bob')
+    expect(writeAsks(socket)).toHaveLength(1)
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(2)
+    mounted.unmount()
+  })
+
+  it('does not ask after a takeover of a lease the person took by hand', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    act(() => mounted.result.current.takeControl())
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', request_id: 1, ok: true,
+          control_session_id, control_generation: 6, has_control: true,
+        }),
+      })
+    })
+    setController(mounted, owner, 'mem_alice')
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 6, has_control: false,
+          revocation_reason: 'takeover',
+        }),
+      })
+    })
+    setController(mounted, owner, 'mem_bob')
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).not.toHaveProperty('write')
+    ack(next, { has_control: false, control_generation: 7 })
+
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    expect(writeAsks(next)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('asks for write again on reconnect after a permission revocation', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 5, has_control: false,
+          revocation_reason: 'permission',
+        }),
+      })
+    })
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true })
+    mounted.unmount()
+  })
+
+  it('asks at once when an automatic ask is refused after the lease freed', () => {
+    const mounted = mount({}, initialTerminal, { currentAutomaticWrite: false }, run({ controller_member_id: 'mem_bob' }))
+    const socket = opened()
+    ack(socket, { has_control: false, control_generation: 5 })
+    mounted.rerender(owner)
+    setController(mounted, owner, '')
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'control', request_id: 1, ok: false, ...occupied, has_control: false }),
+      })
+    })
+    expect(writeAsks(socket)).toEqual([
+      { type: 'control', request_id: 1, write: true },
+      { type: 'control', request_id: 2, write: true },
+    ])
+    mounted.unmount()
+  })
+
+  it('does not repeat a re-ask refused on reconnect until the lease changes', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    setController(mounted, owner, '')
+    const asking = reconnect()
+    expect(asking.frames()[0]).toMatchObject({ write: true })
+    act(() => {
+      asking.onmessage?.({ data: JSON.stringify({ ok: false, has_control: false, ...occupied }) })
+      asking.onclose?.({ code: 1008 })
+    })
+    const mirror = reconnect()
+    expect(mirror.frames()[0]).not.toHaveProperty('write')
+    mounted.unmount()
+  })
+
+  it('asks for write when the person takes control after a takeover', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 5, has_control: false,
+          revocation_reason: 'takeover',
+        }),
+      })
+      socket.onclose?.({ code: 1006 })
+    })
+    act(() => mounted.result.current.takeControl())
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true })
+    mounted.unmount()
+  })
+
+  it('does not ask after the person asked and was refused on the open stream', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    act(() => mounted.result.current.takeControl())
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'control', request_id: 1, ok: false, ...occupied, has_control: false }),
+      })
+    })
+    expect(mounted.result.current.state.message).toBe(occupied.error)
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    mounted.unmount()
+  })
+
+  it('keeps a lease regained after a takeover across a reconnect', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 5, has_control: false,
+          revocation_reason: 'takeover',
+        }),
+      })
+    })
+    act(() => mounted.result.current.takeControl())
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', request_id: 1, ok: true,
+          control_session_id, control_generation: 7, has_control: true,
+        }),
+      })
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true, takeover: true, control_generation: 7 })
+    mounted.unmount()
+  })
+
+  it('does not ask automatically after a takeover when the terminal is shown again', () => {
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 5, has_control: false,
+          revocation_reason: 'takeover',
+        }),
+      })
+    })
+    mounted.rerender({ currentAutomaticWrite: false })
+    mounted.rerender(owner)
+    mounted.rerender({ ...owner, currentAuthorityKey: 'mem_alice:owner:mem_alice:false:' })
+    expect(writeAsks(socket)).toEqual([])
+    mounted.unmount()
+  })
 })
+
