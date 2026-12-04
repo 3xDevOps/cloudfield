@@ -160,12 +160,9 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
   }, [live, active, client])
 }
 
-/**
- * Until this read's opening probe finds the head, the cursor belongs to an
- * earlier read or to zero, and draining from it would page stale history.
- */
+/** A retry or reconnect drains only from a cursor this read established with a data page; otherwise it probes the head again. */
 function retry(store: RootStore, client: Api): Promise<void> {
-  return store.getState().feedOpened ? drain(store, client) : openFeed(store, client)
+  return store.getState().feedHasCursor ? drain(store, client) : openFeed(store, client)
 }
 
 /**
@@ -173,10 +170,10 @@ function retry(store: RootStore, client: Api): Promise<void> {
  * and the window starts `feedWindow` before it.
  */
 export async function openFeed(store: RootStore, client: Api = api): Promise<void> {
-  const { feedFilters, feedReadFor, beginFeed, resetFeed, setFeedOpened } = store.getState()
+  const { feedFilters, feedReadFor, beginFeed, resetFeed, setFeedHasCursor } = store.getState()
   if (!feedFilters.workspaceID) return
   beginFeed()
-  setFeedOpened(false)
+  setFeedHasCursor(false)
   // A re-read of the same filters keeps its rows on screen until the probe
   // answers; another filter's rows must not stand under this one.
   if (!dequal(feedFilters, feedReadFor)) resetFeed(0, false)
@@ -194,7 +191,6 @@ export async function openFeed(store: RootStore, client: Api = api): Promise<voi
     return
   }
   if (store.getState().feedRequest !== id) return
-  store.getState().setFeedOpened(true)
   const floor = Math.max(0, head - feedWindow)
   store.getState().resetFeed(floor, floor > 0)
   await read(store, client, floor, 0, id)
@@ -242,6 +238,7 @@ async function read(
       const got = await client.workspaceTimeline(query(filters, cursor, feedPage))
       if (store.getState().feedRequest !== id) return true
       store.getState().appendFeed(got.events, got.next_seq)
+      if (until === 0 && !store.getState().feedHasCursor) store.getState().setFeedHasCursor(true)
       cursor = got.next_seq
       if (!got.more || (until > 0 && cursor >= until)) {
         store.getState().setFeedLoading(false)

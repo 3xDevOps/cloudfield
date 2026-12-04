@@ -31,8 +31,12 @@ export interface TimelineSlice {
   feedCursor: number
   /** History remains before the floor. */
   feedOlder: boolean
-  /** The current opening read's probe found the log head. */
-  feedOpened: boolean
+  /**
+   * A page of the current opening read has landed, so `feedCursor` is a
+   * position this read reached; until then it is an earlier read's or the
+   * window's floor, and only a new probe finds where to read.
+   */
+  feedHasCursor: boolean
   /** Bumped per open; a read with a stale stamp writes nothing, so old-filter pages never land in the new feed. */
   feedRequest: number
   feedLoading: boolean
@@ -47,7 +51,7 @@ export interface TimelineSlice {
   setFeedFilters: (filters: Partial<FeedFilters>) => void
   beginFeed: () => void
   resetFeed: (floor: number, older: boolean) => void
-  setFeedOpened: (opened: boolean) => void
+  setFeedHasCursor: (has: boolean) => void
   extendFeed: (floor: number, older: boolean) => void
   appendFeed: (events: Event[], cursor: number) => void
   setFeedLoading: (loading: boolean, error?: string | null) => void
@@ -61,7 +65,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
   feedFloor: 0,
   feedCursor: 0,
   feedOlder: false,
-  feedOpened: false,
+  feedHasCursor: false,
   feedRequest: 0,
   feedLoading: false,
   feedError: null,
@@ -101,7 +105,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
     })),
   resetFeed: (floor, older) =>
     set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older })),
-  setFeedOpened: (feedOpened) => set({ feedOpened }),
+  setFeedHasCursor: (feedHasCursor) => set({ feedHasCursor }),
   extendFeed: (floor, older) => set({ feedFloor: floor, feedOlder: older }),
   appendFeed: (events, cursor) =>
     set((s) => {
