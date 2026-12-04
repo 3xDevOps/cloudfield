@@ -1,8 +1,10 @@
 package edgeproto
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -87,6 +89,35 @@ func validRootToken(signed string) bool {
 		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
 }
 
+// signedAs refuses a verified payload of signed other than the JSON
+// signPayload writes for v. Go's decoder matches keys without case and
+// keeps the last duplicate, so another reader of the same signed bytes
+// could see another key or root.
+func signedAs(signed string, v any) error {
+	payload, _, err := splitSigned(signed)
+	if err != nil {
+		return err
+	}
+	want, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrGrantMalformed, err)
+	}
+	if !bytes.Equal(payload, want) {
+		return fmt.Errorf("%w: the payload is not in its signer's encoding", ErrGrantMalformed)
+	}
+	return nil
+}
+
+func (c RootCert) canonical() RootCert {
+	c.IssuedAt = c.IssuedAt.UTC()
+	return c
+}
+
+func (i RootIntro) canonical() RootIntro {
+	i.IssuedAt = i.IssuedAt.UTC()
+	return i
+}
+
 func (c RootCert) validate() error {
 	if c.Seq == 0 {
 		return errors.New("certificate number is 0")
@@ -101,7 +132,7 @@ func (i RootIntro) validate() error {
 // SignRootCert signs c with the root key, which must be c.Root, in the
 // encoding of SignGrant under its own context.
 func SignRootCert(root ed25519.PrivateKey, c RootCert) (string, error) {
-	c.IssuedAt = c.IssuedAt.UTC()
+	c = c.canonical()
 	if err := c.validate(); err != nil {
 		return "", fmt.Errorf("edgeproto: sign root certificate: %w", err)
 	}
@@ -125,6 +156,9 @@ func VerifyRootCert(root ed25519.PublicKey, edge, signed string) (RootCert, erro
 	if err := openPayload(root, rootCertContext, signed, &c); err != nil {
 		return RootCert{}, fmt.Errorf("root certificate: %w", err)
 	}
+	if err := signedAs(signed, c.canonical()); err != nil {
+		return RootCert{}, fmt.Errorf("root certificate: %w", err)
+	}
 	if err := c.validate(); err != nil {
 		return RootCert{}, fmt.Errorf("%w: root certificate: %v", ErrGrantMalformed, err)
 	}
@@ -140,7 +174,7 @@ func VerifyRootCert(root ed25519.PublicKey, edge, signed string) (RootCert, erro
 // SignRootIntro signs i with the signing key, which must be i.Key, in the
 // encoding of SignGrant under its own context.
 func SignRootIntro(key ed25519.PrivateKey, i RootIntro) (string, error) {
-	i.IssuedAt = i.IssuedAt.UTC()
+	i = i.canonical()
 	if err := i.validate(); err != nil {
 		return "", fmt.Errorf("edgeproto: sign root introduction: %w", err)
 	}
@@ -161,6 +195,9 @@ func VerifyRootIntro(key ed25519.PublicKey, signed string) (RootIntro, error) {
 	}
 	var i RootIntro
 	if err := openPayload(key, rootIntroContext, signed, &i); err != nil {
+		return RootIntro{}, fmt.Errorf("root introduction: %w", err)
+	}
+	if err := signedAs(signed, i.canonical()); err != nil {
 		return RootIntro{}, fmt.Errorf("root introduction: %w", err)
 	}
 	if err := i.validate(); err != nil {

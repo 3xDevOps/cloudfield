@@ -269,6 +269,40 @@ func TestRootTokenOneSpelling(t *testing.T) {
 	}
 }
 
+// TestRootPayloadOneSpelling refuses a correctly signed certificate or
+// introduction whose JSON is not what its signer writes: Go's decoder
+// matches keys without case and keeps the last duplicate, so jq would
+// read another key, root or number from the same signed bytes.
+func TestRootPayloadOneSpelling(t *testing.T) {
+	must := mustSign(t)
+	b64 := func(k ed25519.PublicKey) string { return base64.StdEncoding.EncodeToString(k) }
+	root, key, other := b64(pubOf(edgeKey(11))), b64(pubOf(edgeKey(1))), b64(pubOf(edgeKey(2)))
+	head := `{"edge":"` + testEdgeName + `","root":"` + root + `","seq":1,"key":"` + key + `"`
+	for name, payload := range map[string]string{
+		"key and KEY":       head + `,"issued_at":"2026-12-04T12:00:00Z","KEY":"` + other + `"}`,
+		"duplicate seq":     head + `,"issued_at":"2026-12-04T12:00:00Z","seq":2}`,
+		"unknown field":     head + `,"issued_at":"2026-12-04T12:00:00Z","extra":1}`,
+		"non-UTC issued_at": head + `,"issued_at":"2026-12-04T13:00:00+01:00"}`,
+	} {
+		signed := must(signPayload(edgeKey(11), rootCertContext, "root certificate", json.RawMessage(payload)))
+		if c, err := VerifyRootCert(pubOf(edgeKey(11)), testEdgeName, signed); !errors.Is(err, ErrGrantMalformed) {
+			t.Errorf("%s: VerifyRootCert = %+v, %v, want %v", name, c, err, ErrGrantMalformed)
+		}
+	}
+	head = `{"edge":"` + testEdgeName + `","key":"` + key + `","root":"` + root + `"`
+	for name, payload := range map[string]string{
+		"root and ROOT":     head + `,"issued_at":"2026-12-04T12:00:00Z","ROOT":"` + other + `"}`,
+		"duplicate root":    head + `,"issued_at":"2026-12-04T12:00:00Z","root":"` + other + `"}`,
+		"unknown field":     head + `,"issued_at":"2026-12-04T12:00:00Z","extra":1}`,
+		"non-UTC issued_at": head + `,"issued_at":"2026-12-04T13:00:00+01:00"}`,
+	} {
+		signed := must(signPayload(edgeKey(1), rootIntroContext, "root introduction", json.RawMessage(payload)))
+		if i, err := VerifyRootIntro(pubOf(edgeKey(1)), signed); !errors.Is(err, ErrGrantMalformed) {
+			t.Errorf("%s: VerifyRootIntro = %+v, %v, want %v", name, i, err, ErrGrantMalformed)
+		}
+	}
+}
+
 // TestRootFixtures keeps the encodings of a certificate, an introduction
 // and a root-ready signature: an edge, a server and the offline machine
 // that certifies keys run different builds, so what a build signs never
