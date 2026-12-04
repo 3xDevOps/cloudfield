@@ -8682,7 +8682,8 @@ Categories:
   defines the counters.
 - **Live sessions per member**, a row in **Server › Admin**, for super admins
   when the server answers `server.live_session_limit`: a whole-number field,
-  empty for no limit, **Save**, and **Use <n>** that fills in the suggested
+  empty for no limit, which refuses a number the browser cannot read such as
+  `1e` instead of saving it as no limit, **Save**, and **Use <n>** that fills in the suggested
   value, the most live sessions any member owns now. The help line says the
   saved limit and the suggestion. A failed read shows the error and **Try
   again**; a failed save shows the server's error under the row.

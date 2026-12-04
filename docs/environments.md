@@ -447,9 +447,12 @@ thresholds and what to do.
 
 ### Live sessions per member
 
-`max_live_sessions_per_member` caps how many live sessions one member owns
-at once: queued, provisioning, running or needing attention, subsessions
-included, in every workspace, paused or asleep or not. A finished session,
+`max_live_sessions_per_member` is checked when a member starts or reopens a
+session: it refuses one that would give them more live sessions than the
+limit. Live means queued, provisioning, running or needing attention,
+subsessions included, in every workspace, paused or asleep or not. A
+handoff is not checked: it moves a session and adds no load, so it can take
+the member who receives it over the limit. A finished session,
 one that only keeps its sandbox, and a
 [spare session](enhanced-sessions.md#spare-sessions) do not count. It is
 `0`, no limit, on a new server and after an upgrade. Lowering it stops
