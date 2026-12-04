@@ -105,7 +105,16 @@ test('a binary this account cannot write gets sudo and no button', () => {
   useStore.setState({ update: updateStatus({ client_update_required: true, install_method: 'manual' }) })
   render(<UpdateGate client={fakeApi()} />)
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
+  expect(screen.getByText('sudo cloudfield update')).toBeTruthy()
+})
+
+test('names aether update where no cloudfield command runs this binary', () => {
+  useStore.setState({
+    update: updateStatus({ client_update_required: true, install_method: 'manual', update_command: 'aether update' }),
+  })
+  render(<UpdateGate client={fakeApi()} />)
   expect(screen.getByText('sudo aether update')).toBeTruthy()
+  expect(screen.queryByText(/cloudfield update/)).toBeNull()
 })
 
 test('names the release and its page, never aether update, where the CLI cannot update itself', () => {

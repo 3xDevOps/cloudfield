@@ -1,0 +1,41 @@
+package selfupdate
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+)
+
+// CommandName is the name a message gives for the command that runs the
+// binary at self, a path with its symlinks resolved: "cloudfield" when the
+// cloudfield that runs from a shell is the one Link made beside it, else
+// "aether". Another program named cloudfield, beside self or earlier on
+// PATH, is not ours, so a message never points a person at it.
+func CommandName(self string) string {
+	dir := filepath.Dir(self)
+	link := filepath.Join(dir, "cloudfield")
+	if runtime.GOOS == "windows" {
+		link = filepath.Join(dir, "cloudfield.cmd")
+		got, err := os.ReadFile(link)
+		if err != nil || !bytes.Equal(got, []byte("@\"%~dp0"+filepath.Base(self)+"\" %*\r\n")) {
+			return "aether"
+		}
+	} else if !linksTo(link, self) {
+		return "aether"
+	}
+	if found, err := exec.LookPath("cloudfield"); err == nil && !sameFile(found, link) {
+		return "aether"
+	}
+	return "cloudfield"
+}
+
+func sameFile(a, b string) bool {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Stat(b)
+	return err == nil && os.SameFile(ia, ib)
+}

@@ -1477,7 +1477,7 @@ with a root unit, `sudo cloudfield update` runs `sudo cloudfield-server update`.
 
 The dashboard's **Update now** runs the same update and relaunches the app.
 For a CLI in a directory you cannot write, macOS asks once for an administrator
-password (a dialog titled `osascript`); Linux shows `sudo aether update`.
+password (a dialog titled `osascript`); Linux shows `sudo cloudfield update`, or `sudo aether update` where no `cloudfield` runs this binary.
 
 A running sync daemon restarts onto the new binary within about a minute.
 One from `v0.7.0-alpha.12` or older needs one restart by hand:

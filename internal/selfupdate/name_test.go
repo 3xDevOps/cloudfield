@@ -1,0 +1,66 @@
+//go:build !windows
+
+package selfupdate
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func installDir(t *testing.T) (dir, self string) {
+	t.Helper()
+	dir = t.TempDir()
+	self = filepath.Join(dir, "aether")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir, self
+}
+
+func foreignCloudfield(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommandNameNeedsOurCloudfieldToRunFromTheShell(t *testing.T) {
+	t.Run("link beside the binary, on PATH", func(t *testing.T) {
+		dir, self := installDir(t)
+		t.Setenv("PATH", dir)
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+		if got := CommandName(self); got != "cloudfield" {
+			t.Fatalf("CommandName = %q, want cloudfield", got)
+		}
+	})
+	t.Run("no link", func(t *testing.T) {
+		dir, self := installDir(t)
+		t.Setenv("PATH", dir)
+		if got := CommandName(self); got != "aether" {
+			t.Fatalf("CommandName = %q, want aether", got)
+		}
+	})
+	t.Run("another program beside the binary", func(t *testing.T) {
+		dir, self := installDir(t)
+		t.Setenv("PATH", dir)
+		foreignCloudfield(t, dir)
+		if got := CommandName(self); got != "aether" {
+			t.Fatalf("CommandName = %q, want aether", got)
+		}
+	})
+	t.Run("another program earlier on PATH", func(t *testing.T) {
+		dir, self := installDir(t)
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+		other := t.TempDir()
+		foreignCloudfield(t, other)
+		t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
+		if got := CommandName(self); got != "aether" {
+			t.Fatalf("CommandName = %q, want aether: cloudfield runs the other program", got)
+		}
+	})
+}
