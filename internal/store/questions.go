@@ -1,0 +1,426 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// Where a question came from.
+const (
+	QuestionFromAsk        = "ask"
+	QuestionFromReport     = "report"
+	QuestionFromNeedsInput = "needs-input"
+)
+
+// ErrQuestionCap refuses a question past the open questions its session,
+// or its lead, may hold.
+var ErrQuestionCap = errors.New("store: too many open questions")
+
+// ErrQuestionKeyConflict refuses a question whose idempotency key the
+// session used for another question.
+var ErrQuestionKeyConflict = errors.New("store: question idempotency key was used for another question")
+
+// ErrQuestionClosed is a state change that lost: the question is no
+// longer in the state it changes from.
+var ErrQuestionClosed = errors.New("store: question already closed")
+
+// ErrUnknownOption is an answer that names no option of its question.
+var ErrUnknownOption = errors.New("store: not one of the question's options")
+
+// QuestionAnswer is a person's answer to a question: an option's id, or
+// words in Text.
+type QuestionAnswer struct {
+	ID       string
+	OptionID string
+	Text     string
+	By       domain.MemberID
+	ByName   string
+	// Through names the connector and client that answered, "" for the
+	// Cloudfield app and CLI.
+	Through string
+}
+
+// QuestionOption is one answer a question offers.
+type QuestionOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// Question is a question a session asked its owner. OwnerMemberID follows
+// the run through a handoff. State is a protocol.Question* value.
+type Question struct {
+	ID              string
+	RunID           domain.RunID
+	WorkspaceID     domain.WorkspaceID
+	OwnerMemberID   domain.MemberID
+	Source          string
+	IdempotencyKey  string
+	Text            string
+	Options         []QuestionOption
+	Pick            string
+	Reason          string
+	Default         string
+	Deadline        *time.Time
+	Urgency         string
+	InPerson        bool
+	State           string
+	Answer          string
+	AnsweredBy      domain.MemberID
+	AnsweredThrough string
+	CreatedAt       time.Time
+	ClosedAt        *time.Time
+}
+
+// Label is option id's label, or "" for an answer in words.
+func (q *Question) Label(id string) string {
+	for _, o := range q.Options {
+		if o.ID == id {
+			return o.Label
+		}
+	}
+	return ""
+}
+
+// QuestionStore keeps questions.
+type QuestionStore interface {
+	CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool, error)
+	QuestionByID(ctx context.Context, id string) (*Question, error)
+	CloseQuestion(ctx context.Context, c QuestionClose) (*Question, bool, error)
+	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error
+	DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error)
+	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
+	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error
+}
+
+var _ QuestionStore = (*DB)(nil)
+
+const questionCols = `id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, options, asker_pick, asker_reason,
+	default_option, deadline, urgency, in_person, state, answer, answered_by, answered_through, created_at, closed_at`
+
+const liveRunStatus = `status NOT IN (` + terminalStatuses + `)`
+
+func scanQuestion(row interface{ Scan(...any) error }) (*Question, error) {
+	var (
+		q                   Question
+		options             string
+		deadline, closedAt  *int64
+		createdAt, inPerson int64
+	)
+	if err := row.Scan(&q.ID, &q.RunID, &q.WorkspaceID, &q.OwnerMemberID, &q.Source, &q.IdempotencyKey, &q.Text, &options,
+		&q.Pick, &q.Reason, &q.Default, &deadline, &q.Urgency, &inPerson, &q.State, &q.Answer, &q.AnsweredBy,
+		&q.AnsweredThrough, &createdAt, &closedAt); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
+		return nil, fmt.Errorf("question %s options: %w", q.ID, err)
+	}
+	q.Deadline, q.ClosedAt = decodeTimePtr(deadline), decodeTimePtr(closedAt)
+	q.CreatedAt, q.InPerson = decodeTime(createdAt), inPerson != 0
+	return &q, nil
+}
+
+// CreateQuestion stores q as open for its run's current owner and reports
+// whether it is new. A retry under q's idempotency key, or a question
+// with the text of one the run holds open, returns that question instead.
+// With maxOpen above zero it fails ErrQuestionCap when the open questions
+// of the run's lead and the lead's live subsessions reach maxOpen; those
+// of runs that ended count against no one.
+func (d *DB) CreateQuestion(ctx context.Context, q *Question, maxOpen int) (bool, error) {
+	if q == nil || q.RunID == "" || q.IdempotencyKey == "" || q.Text == "" {
+		return false, errors.New("store: create question: run_id, idempotency_key and text are required")
+	}
+	if q.Urgency == "" {
+		q.Urgency = "soon"
+	}
+	id, ts, err := prepareCreate("q", q.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	createdAt, err := encodeTime(ts)
+	if err != nil {
+		return false, fmt.Errorf("store: create question: %w", err)
+	}
+	deadline, err := encodeTimePtr(q.Deadline)
+	if err != nil {
+		return false, fmt.Errorf("store: create question: %w", err)
+	}
+	if q.Options == nil {
+		q.Options = []QuestionOption{}
+	}
+	options, err := json.Marshal(q.Options)
+	if err != nil {
+		return false, fmt.Errorf("store: create question: %w", err)
+	}
+	created := false
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		prior, txErr := scanQuestion(tx.QueryRowContext(ctx,
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND idempotency_key = ?`, q.RunID, q.IdempotencyKey))
+		if txErr == nil {
+			if prior.Text != q.Text || prior.Source != q.Source {
+				return fmt.Errorf("%w: %q", ErrQuestionKeyConflict, q.IdempotencyKey)
+			}
+			*q = *prior
+			return nil
+		}
+		if !errors.Is(txErr, sql.ErrNoRows) {
+			return txErr
+		}
+		prior, txErr = scanQuestion(tx.QueryRowContext(ctx,
+			`SELECT `+questionCols+` FROM questions WHERE run_id = ? AND state = 'open' AND text = ? LIMIT 1`, q.RunID, q.Text))
+		if txErr == nil {
+			*q = *prior
+			return nil
+		}
+		if !errors.Is(txErr, sql.ErrNoRows) {
+			return txErr
+		}
+		if txErr = tx.QueryRowContext(ctx, `SELECT workspace_id, member_id FROM visible_runs WHERE id = ?`, q.RunID).
+			Scan(&q.WorkspaceID, &q.OwnerMemberID); txErr != nil {
+			return mapNoRows(txErr)
+		}
+		if maxOpen > 0 {
+			var open int
+			if txErr = tx.QueryRowContext(ctx, `
+				WITH lead(id) AS (SELECT COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ?1 AND detached = 0), ?1))
+				SELECT COUNT(*) FROM questions q JOIN visible_runs r ON r.id = q.run_id
+				WHERE q.state = 'open' AND r.`+liveRunStatus+`
+				  AND (q.run_id = (SELECT id FROM lead)
+				       OR q.run_id IN (SELECT run_id FROM run_children WHERE detached = 0 AND root_run_id = (SELECT id FROM lead)))`,
+				q.RunID).Scan(&open); txErr != nil {
+				return txErr
+			}
+			if open >= maxOpen {
+				return ErrQuestionCap
+			}
+		}
+		_, txErr = tx.ExecContext(ctx, `INSERT INTO questions (`+questionCols+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', '', '', ?, NULL)`,
+			id, q.RunID, q.WorkspaceID, q.OwnerMemberID, q.Source, q.IdempotencyKey, q.Text, string(options),
+			q.Pick, q.Reason, q.Default, deadline, q.Urgency, boolToInt(q.InPerson), createdAt)
+		if txErr != nil {
+			return mapConstraint(txErr, ErrNotFound)
+		}
+		q.ID, q.CreatedAt, q.State = id, ts, "open"
+		created = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("store: create question for %s: %w", q.RunID, err)
+	}
+	return created, nil
+}
+
+func mapNoRows(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// QuestionByID returns a question.
+func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
+	q, err := scanQuestion(d.db.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
+	if err != nil {
+		return nil, fmt.Errorf("store: question %s: %w", id, mapNoRows(err))
+	}
+	return q, nil
+}
+
+// QuestionClose is one state change of a question: to answered or
+// defaulted from open, or to answered_late from defaulted while its run is
+// live. Reply, when set, is the mail the change writes in its transaction.
+type QuestionClose struct {
+	ID              string
+	To              string
+	Answer          string
+	AnsweredBy      domain.MemberID
+	AnsweredThrough string
+	At              time.Time
+	Reply           *RunMessage
+}
+
+// CloseQuestion applies c and returns the question as it stands after it,
+// and whether Reply was written. Only one change from a state wins; a
+// losing one returns the question as the winner left it and
+// ErrQuestionClosed.
+func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, bool, error) {
+	from := "'open'"
+	switch c.To {
+	case "answered", "defaulted":
+	case "answered_late":
+		from = "'defaulted' AND EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND " + liveRunStatus + ")"
+	default:
+		return nil, false, fmt.Errorf("store: close question %s: cannot close to %q", c.ID, c.To)
+	}
+	at, err := encodeTime(c.At)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: close question %s: %w", c.ID, err)
+	}
+	var (
+		q     *Question
+		wrote bool
+		lost  bool
+	)
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = ?, answer = ?, answered_by = ?, answered_through = ?, closed_at = ?
+			WHERE id = ? AND state = `+from, c.To, c.Answer, c.AnsweredBy, c.AnsweredThrough, at, c.ID)
+		if txErr != nil {
+			return txErr
+		}
+		n, txErr := res.RowsAffected()
+		if txErr != nil {
+			return txErr
+		}
+		if q, txErr = scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ?`, c.ID)); txErr != nil {
+			return mapNoRows(txErr)
+		}
+		if n == 0 {
+			lost = true
+			return nil
+		}
+		if c.Reply != nil {
+			wrote, txErr = insertQuestionReply(ctx, tx, c.Reply)
+		}
+		return txErr
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("store: close question %s: %w", c.ID, err)
+	}
+	if lost {
+		return q, false, ErrQuestionClosed
+	}
+	return q, wrote, nil
+}
+
+// insertQuestionReply writes a question's reply mail. It skips the unread
+// cap: a question writes at most two replies, and the cap would refuse an
+// answer that already won.
+func insertQuestionReply(ctx context.Context, tx *sql.Tx, m *RunMessage) (bool, error) {
+	id, ts, err := prepareCreate("msg", m.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	createdAt, err := encodeTime(ts)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO run_messages (`+runMessageCols+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL)
+		ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
+		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, RunMessageKindReply, m.CorrelationID, m.IdempotencyKey, createdAt)
+	if err != nil {
+		return false, fmt.Errorf("reply mail: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if err := enqueueCoordAudit(ctx, tx, CoordAuditMessage, `m.id = ?`, id); err != nil {
+		return false, err
+	}
+	m.ID, m.CreatedAt, m.Kind = id, ts, RunMessageKindReply
+	return true, nil
+}
+
+// ReopenQuestion undoes by's answer whose delivery failed.
+func (d *DB) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) error {
+	if _, err := d.db.ExecContext(ctx, `UPDATE questions SET state = 'open', answer = '', answered_by = '', answered_through = '', closed_at = NULL
+		WHERE id = ? AND state = 'answered' AND answered_by = ?`, id, by); err != nil {
+		return fmt.Errorf("store: reopen question %s: %w", id, err)
+	}
+	return nil
+}
+
+// ErrQuestionRunLive refuses to dismiss a question whose run is live: the
+// run may still act on its answer.
+var ErrQuestionRunLive = errors.New("store: the question's session is live")
+
+// DismissQuestion closes by's open question of a run that ended as
+// dismissed. It fails ErrQuestionRunLive while the run is live and
+// ErrQuestionClosed once the question left open, returning it as it
+// stands.
+func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (*Question, error) {
+	ts, err := encodeTime(at)
+	if err != nil {
+		return nil, fmt.Errorf("store: dismiss question %s: %w", id, err)
+	}
+	var q *Question
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		res, txErr := tx.ExecContext(ctx, `UPDATE questions SET state = 'dismissed', answered_by = ?, closed_at = ?
+			WHERE id = ? AND state = 'open' AND run_id IN (SELECT id FROM visible_runs WHERE status IN (`+terminalStatuses+`))`, by, ts, id)
+		if txErr != nil {
+			return txErr
+		}
+		n, txErr := res.RowsAffected()
+		if txErr != nil {
+			return txErr
+		}
+		if q, txErr = scanQuestion(tx.QueryRowContext(ctx, `SELECT `+questionCols+` FROM questions WHERE id = ?`, id)); txErr != nil {
+			return mapNoRows(txErr)
+		}
+		switch {
+		case n > 0:
+			return nil
+		case q.State != "open":
+			return ErrQuestionClosed
+		}
+		return ErrQuestionRunLive
+	})
+	if err != nil {
+		return q, fmt.Errorf("store: dismiss question %s: %w", id, err)
+	}
+	return q, nil
+}
+
+// DueQuestions lists up to limit open questions of live runs, in
+// workspaces with questions on, whose deadline is at or before now,
+// earliest first.
+func (d *DB) DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error) {
+	at, err := encodeTime(now)
+	if err != nil {
+		return nil, fmt.Errorf("store: due questions: %w", err)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+questionCols+` FROM questions
+		WHERE state = 'open' AND deadline IS NOT NULL AND deadline <= ?
+		  AND run_id IN (SELECT id FROM visible_runs WHERE `+liveRunStatus+`)
+		  AND workspace_id IN (SELECT id FROM workspaces WHERE questions = 1)
+		ORDER BY deadline LIMIT ?`, at, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: due questions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []*Question
+	for rows.Next() {
+		q, err := scanQuestion(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: due questions: %w", err)
+		}
+		out = append(out, q)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: due questions: %w", err)
+	}
+	return out, nil
+}
+
+// SupersedeNeedsInputQuestions closes the run's open needs-input questions
+// but the one under idempotency key keep: the run reported again.
+func (d *DB) SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error {
+	at, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if _, err := d.db.ExecContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
+		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND idempotency_key <> ?`, at, run, keep); err != nil {
+		return fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
+	}
+	return nil
+}
+
+// dismissQuestions closes an archived run's open questions.
+const dismissQuestions = `UPDATE questions SET state = 'dismissed', closed_at = ? WHERE run_id = ? AND state = 'open'`

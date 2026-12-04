@@ -17,11 +17,21 @@ func workspaceSettings(args []string) error {
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
 	messageOthers := fs.String("message-others", "", "who may message, control and kill other members' sessions: everyone or admins-only")
 	maxLive := fs.Int("child-max-live", 0, "subsessions one tree may have busy at once; more wait in a queue")
+	questions := fs.String("questions", "", "whether sessions may ask their owners questions and keep working: on or off")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--child-max-live <n>]", err)
+		return fmt.Errorf("%w\nusage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]", err)
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--child-max-live <n>]")
+		return fmt.Errorf("usage: cloudfield workspace settings [--workspace <name-or-id>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]")
+	}
+	var questionsOn *bool
+	switch *questions {
+	case "":
+	case "on", "off":
+		on := *questions == "on"
+		questionsOn = &on
+	default:
+		return fmt.Errorf("invalid --questions %q: want on or off", *questions)
 	}
 	change := false
 	limits := protocol.WorkspaceChildLimitsParams{}
@@ -56,6 +66,18 @@ func workspaceSettings(args []string) error {
 				WorkspaceID: wsID,
 				SteerOthers: policy,
 			}, &res); err != nil {
+				return err
+			}
+			ws = res.Workspace
+		}
+		if questionsOn != nil {
+			// No steer_others key, so the messaging policy stays as it is.
+			params := struct {
+				WorkspaceID string `json:"workspace_id"`
+				Questions   *bool  `json:"questions"`
+			}{wsID, questionsOn}
+			var res protocol.WorkspaceSettingsResult
+			if err := c.Call(protocol.MethodWorkspaceSettings, params, &res); err != nil {
 				return err
 			}
 			ws = res.Workspace
@@ -107,4 +129,9 @@ func printWorkspaceSettings(ws protocol.Workspace) {
 	fmt.Printf("workspace %s %s\n", ws.ID, ws.Name)
 	fmt.Printf("base branch     %s\n", ws.BaseBranch)
 	fmt.Printf("message others  %s\n", describeMessageOthers(ws.SteerOthers))
+	questions := "off (sessions ask by reporting needs-input, which ends their turn)"
+	if ws.Questions {
+		questions = "on (sessions ask with a default and keep working)"
+	}
+	fmt.Printf("questions       %s\n", questions)
 }

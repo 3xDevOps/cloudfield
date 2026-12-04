@@ -35,6 +35,14 @@ func (s *Scheduler) mailWakesLocked(e *supervised) bool {
 		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer))
 }
 
+// MailWakes reports whether mail starts a turn in run's idle agent.
+func (s *Scheduler) MailWakes(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && s.mailWakesLocked(entry)
+}
+
 // turnShown reports the raw reason of a parked run whose turn is still in
 // progress: a quiet turn the stall check parked, or a Standard Codex turn
 // waiting for an answer in its terminal. An agent's waiting summary is never

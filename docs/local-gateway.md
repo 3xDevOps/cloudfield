@@ -1413,6 +1413,8 @@ These serve a client with no dashboard and no stream, such as the
 | --- | --- | --- |
 | `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
+| `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
+| `question.dismiss` | `{"question_id":"q-..."}`; Steer; only for a session that ended | `{"state":"dismissed"}` |
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
@@ -1468,6 +1470,13 @@ A sudo request is answered whoever holds control. `allow-once` needs the
 session's owner or an admin, `-32001` otherwise; `deny-once` needs only Steer.
 One already decided, withdrawn or timed out is `-32000`, so the gateway does
 not replay `run.input.respond`.
+
+`question.answer` admits like `run.input.respond`, including `control_held`,
+except for a `needs-input` question, whose answer is posted as `run.inject`
+posts a prompt.
+An answer that lost to another answer, the default, supersession or dismissal
+is `-32003`, so the gateway replays neither `question.answer` nor
+`question.dismiss`.
 
 `run.launch` and `template.launch` take an optional `idempotency_key`
 (at most 256 bytes). A retry by the same member with the same key and

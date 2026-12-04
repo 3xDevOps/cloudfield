@@ -3069,6 +3069,41 @@ CREATE TRIGGER knowledge_memory_delete AFTER DELETE ON memory BEGIN
 	DELETE FROM knowledge_items WHERE id = old.id;
 END;
 `,
+	// v132: questions a session asks its owner, kept only in workspaces
+	// with questions on. source is ask, report or needs-input; options is
+	// a JSON list of {id, label}; times are nanoseconds, deadline only with
+	// a default. The deadline sweep reads idx_questions_due, Needs you
+	// idx_questions_open.
+	`
+ALTER TABLE workspaces ADD COLUMN questions INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE questions (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL REFERENCES runs(id),
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	owner_member_id TEXT NOT NULL,
+	source TEXT NOT NULL CHECK (source IN ('ask', 'report', 'needs-input')),
+	idempotency_key TEXT NOT NULL,
+	text TEXT NOT NULL,
+	options TEXT NOT NULL DEFAULT '[]',
+	asker_pick TEXT NOT NULL DEFAULT '',
+	asker_reason TEXT NOT NULL DEFAULT '',
+	default_option TEXT NOT NULL DEFAULT '',
+	deadline INTEGER,
+	urgency TEXT NOT NULL CHECK (urgency IN ('blocking', 'soon', 'fyi')),
+	in_person INTEGER NOT NULL DEFAULT 0,
+	state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'defaulted', 'answered_late', 'withdrawn',
+		'answered_by_standing', 'overruled', 'superseded', 'dismissed')),
+	answer TEXT NOT NULL DEFAULT '',
+	answered_by TEXT NOT NULL DEFAULT '',
+	answered_through TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	closed_at INTEGER,
+	UNIQUE (run_id, idempotency_key)
+);
+CREATE INDEX idx_questions_open ON questions(workspace_id, owner_member_id) WHERE state = 'open';
+CREATE INDEX idx_questions_due ON questions(deadline) WHERE state = 'open' AND deadline IS NOT NULL;
+CREATE INDEX idx_questions_run ON questions(run_id, state);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

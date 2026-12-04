@@ -401,3 +401,44 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 		})
 	}
 }
+
+// aether_ask offers to owner, and aether_report its questions, only to a
+// run whose coord.status advertises asking the owner: a workspace with
+// questions off sees the tools as they were.
+func TestBridgeOffersAskOwnerOnlyWithQuestionsOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		capabilities := []string{protocol.MethodCoordStatus, protocol.MethodCoordAsk, protocol.MethodCoordReport}
+		if on {
+			capabilities = append(capabilities, protocol.CapabilityAskOwner)
+		}
+		status, err := json.Marshal(protocol.CoordStatusResult{WireVersion: protocol.CoordWireVersion, RunID: "run-1", Capabilities: capabilities})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := newFakeCoord(t, func(protocol.Request) protocol.Response { return protocol.Response{Result: status} })
+		tools, err := session(t, fake.path, nil).ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offered := map[string]bool{}
+		for _, tool := range tools.Tools {
+			schema, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch tool.Name {
+			case toolAsk:
+				offered["ask to"] = strings.Contains(string(schema), `"to":`)
+				offered["ask description"] = strings.Contains(tool.Description, "With to owner")
+			case toolReport:
+				offered["report questions"] = strings.Contains(string(schema), `"questions":`)
+				offered["report description"] = strings.Contains(tool.Description, "questions for your owner")
+			}
+		}
+		for _, what := range []string{"ask to", "ask description", "report questions", "report description"} {
+			if offered[what] != on {
+				t.Errorf("questions on = %t: %s offered = %t", on, what, offered[what])
+			}
+		}
+	}
+}

@@ -34,7 +34,8 @@ var (
 // connectorMethodScopes is the scopes a connector call of each method needs
 // one of. A connector may call no method missing here, whatever its
 // member's role. run.input.respond also needs the scope of the request it
-// answers (connectorAnswerRefusal), and run.review the scope of the run it
+// answers (connectorAnswerRefusal), question.answer that of the question
+// (connectorQuestionRefusal), and run.review the scope of the run it
 // would close (connectorReviewReportedOnly).
 var connectorMethodScopes = map[string][]string{
 	protocol.MethodServerInfo:          scopeRead,
@@ -79,6 +80,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodRunInject:           scopeWrite,
 	protocol.MethodRunRoomPost:         scopeWrite,
 	protocol.MethodRunInputRespond:     {ConnectorScopeWrite, ConnectorScopeControl},
+	protocol.MethodQuestionAnswer:      {ConnectorScopeWrite, ConnectorScopeControl},
 	protocol.MethodRunPause:            scopeWrite,
 	protocol.MethodRunWaitCancel:       scopeWrite,
 	protocol.MethodRunResume:           scopeWrite,

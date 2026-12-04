@@ -283,9 +283,13 @@ type CoordSendResult struct {
 
 // CoordAskParams are the params of coord.ask.
 type CoordAskParams struct {
-	ToRunID        string `json:"to_run_id" jsonschema:"a peer run_id listed by aether_status"`
-	Body           string `json:"body" jsonschema:"one specific question for that peer"`
+	ToRunID string `json:"to_run_id,omitempty" jsonschema:"a peer run_id listed by aether_status; leave it out with to owner"`
+	// To is CoordAskOwner for a question to the session's owner, which
+	// takes CoordQuestionChoice and requires a default.
+	To             string `json:"to,omitempty" jsonschema:"owner to ask the person who owns this session, with options and a default; you keep working and the answer arrives in aether_inbox"`
+	Body           string `json:"body" jsonschema:"one specific question"`
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original question_id"`
+	CoordQuestionChoice
 }
 
 // CoordAskResult is the result of coord.ask. RecipientStatus is the
@@ -362,6 +366,9 @@ type CoordReportParams struct {
 	Body       string   `json:"body,omitempty" jsonschema:"only with success, failure or blocked: the full result (findings, details), up to 12 KiB; a subsession's parent reads it with the report"`
 	WaitingFor string   `json:"waiting_for,omitempty" jsonschema:"only with waiting: agents (the default), ci or process"`
 	Until      []string `json:"until,omitempty" jsonschema:"only with waiting: up to 4 conditions that wake you when any resolves: pr:<owner>/<repo>#<n>:merged, pr:<owner>/<repo>#<n>:checks or run:<run-id>:finished"`
+	// Questions are filed for the session's owner once the report takes
+	// effect, with any outcome.
+	Questions []CoordQuestion `json:"questions,omitempty" jsonschema:"with any outcome: up to 3 questions for your owner, each listed until answered; a question written only in the summary reaches nobody"`
 }
 
 // CoordReportResult is the complete durable outcome receipt. EvidenceRef is
@@ -380,6 +387,11 @@ type CoordReportResult struct {
 	// BodyBytes is the size of the body the server stored with the report.
 	// A server older than the body leaves it zero.
 	BodyBytes int `json:"body_bytes,omitempty"`
+	// QuestionIDs are the report's questions, in order, a needs-input
+	// report's own question first.
+	QuestionIDs []string `json:"question_ids,omitempty"`
+	// Hint is advice for the session about the report it made.
+	Hint string `json:"hint,omitempty"`
 }
 
 // CoordReportPrintBytes bounds a report's summary and body as an inbox read
