@@ -183,7 +183,8 @@ change (Go, dashboard, scripts, desktop, Android, edge) to its suite.
 CI on a pull request runs only the fast jobs, and one that changes only
 `docs/` or root-level `*.md` files runs the public audit and nothing else.
 Marking a pull request ready runs the integration and dashboard end-to-end
-suites once. The merge queue runs the full suite on every change before it reaches `main`
+suites once. The merge queue runs those and the pull request jobs on every change before it reaches `main`,
+and the push to `main` runs the rest (arm64, the edge image, Windows, the release build)
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
 Cloudfield session, unset its `AETHER_*` variables before testing, or some
 tests fail
@@ -293,13 +294,14 @@ git switch --detach origin/main
 make build                          # or: DEPLOY_HOST=user@host make deploy
 ```
 
-CI also keeps the binaries of each merge queue run for seven days, as
-`binaries-go` (Linux and macOS) and `binaries-go-windows`; the run that
-tested the commit `main` points at has them. They are unsigned, come with no
+CI also keeps the binaries of each push to `main` for seven days, as
+`binaries-go` (Linux and macOS) and `binaries-go-windows`; the push run of
+the commit `main` points at has them once its `release-build` job ends,
+about ten minutes after the merge. They are unsigned, come with no
 checksums, and nothing installs them for you:
 
 ```sh
-gh run list --workflow ci.yml --event merge_group --commit "$(git rev-parse origin/main)" --status success --limit 1
+gh run list --workflow ci.yml --event push --branch main --commit "$(git rev-parse origin/main)" --limit 1
 gh run download <run-id> --name binaries-go --dir aether-main
 ```
 
@@ -500,7 +502,7 @@ GRADLE=$(mktemp -d) && docker run --rm -u "$(id -u):$(id -g)" \
 ## Edge image
 
 `images/edge/Dockerfile` builds the edge's container image. CI builds and
-smoke-tests it on amd64 and arm64 in the merge queue and on `main`. [docs/testing.md](docs/testing.md#the-edge-image)
+smoke-tests it on amd64 and arm64 on every push to `main`. [docs/testing.md](docs/testing.md#the-edge-image)
 has the local check and how to force the CI jobs on a branch.
 
 ## Commits and pull requests
@@ -558,7 +560,7 @@ Maintainers release by pushing a tag: `vMAJOR.MINOR.0`, or a version with
 ([Hotfixes](#hotfixes)). A `-nightly.N` tag is refused. A `main` tag's
 exact commit needs a successful `CI` run from a push to `main`; a pull
 request run, a merge queue run or another commit's session does not count on
-its own. That push session runs the full suite, except that it may run only `changes` and `CI gate`, linking
+its own. That push session runs the full suite, except that it runs only `audit` and the jobs the merge queue leaves to it, linking
 the queue session, when the newest merge queue session of the same commit
 succeeded ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)).
 If you re-run that queue session after the push, re-run the whole push

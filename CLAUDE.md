@@ -190,7 +190,8 @@ Many sessions share the same CI runners.
   only `changes`, `audit`, `lint`, `script-tests`, `build-and-test`,
   `unit-tests`, `store-tests` and `dashboard`; marking it ready runs the
   integration and dashboard end-to-end jobs once, and the merge queue runs
-  the full suite. Pull
+  both sets; the push to `main` runs the rest (arm64, the edge image,
+  Windows, the release build). Pull
   request CI runs the Go unit tests under the race detector too, as the
   merge queue does,
   and `lint` type-checks the client and its tests for Windows and macOS
@@ -232,7 +233,7 @@ Many sessions share the same CI runners.
     marking it ready.
 
   Then `gh pr merge <n> --squash` puts it in the merge queue, which runs
-  the full suite once per batch before `main` moves. Never pass `--admin`.
+  those jobs once per batch before `main` moves. Never pass `--admin`.
 - A UI change also gets a design review loop: a fresh-context Opus
   reviewer (a subagent is enough) reviews dark-mode screenshots at the
   affected widths as a senior product designer would. Apply or rebut each
