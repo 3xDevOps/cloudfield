@@ -64,7 +64,9 @@ type fakeDir struct {
 	claimAddrs   []netip.Addr
 	// recordErr, when set, is what recording an owner fails with.
 	recordErr error
-	pending   map[string][]edgeproto.AccountDeleted
+	// claimsRecorded counts the RecordClaim calls that recorded an owner.
+	claimsRecorded int
+	pending        map[string][]edgeproto.AccountDeleted
 	// enrollments are "<server id> <relay origin> <agent version>" for
 	// each Enroll and RecordClaim, and connectorUses "<server id>
 	// <relay origin>" for each ConnectorUsed.
@@ -193,13 +195,24 @@ func (d *fakeDir) RecordClaim(_ context.Context, serverID, _ string, policy edge
 	if d.recordErr != nil {
 		return d.recordErr
 	}
-	if _, ok := d.ownerOf[serverID]; ok {
+	if p, ok := d.ownerOf[serverID]; ok {
+		if p == edgeproto.AccountPrincipal(owner) {
+			return nil
+		}
 		return edgeproto.RefusalClaimed
 	}
 	d.owners[serverID] = true
 	d.ownerOf[serverID] = edgeproto.AccountPrincipal(owner)
 	d.policies[serverID] = policy
+	d.claimsRecorded++
 	return nil
+}
+
+func (d *fakeDir) ClaimedBy(_ context.Context, serverID string, owner edgeproto.Principal) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, ok := d.ownerOf[serverID]
+	return ok && p == owner, nil
 }
 
 func (d *fakeDir) TransferOwner(_ context.Context, serverID string, owner edgeproto.Principal) error {
@@ -505,6 +518,12 @@ func enrollAt(t *testing.T, e *env, signer ssh.Signer, version int) *agent {
 	hello := helloFor(t, signer, e.origin, c.Nonce)
 	hello.Version = version
 	send(t, ws, hello)
+	return readyAgent(t, e, ws, version)
+}
+
+// readyAgent waits for ready on ws, which sent its hello at version.
+func readyAgent(t *testing.T, e *env, ws *websocket.Conn, version int) *agent {
+	t.Helper()
 	m, err := recv(t.Context(), ws)
 	if err != nil {
 		t.Fatal(err)

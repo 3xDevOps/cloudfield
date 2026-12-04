@@ -186,7 +186,7 @@ func ownerRefusal(err error) error {
 // policy and agentVersion are from its hello, and origin the relay
 // origin it enrolled at. It records nothing, and fails with an
 // edgeproto.Refusal, when the server or the account is blocked, the
-// account no longer exists, or the server has an owner.
+// account no longer exists, or another account owns the server.
 func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
 	if !edgeproto.ValidServerID(serverID) {
 		return fmt.Errorf("edge: record claim: invalid server id %q", serverID)
