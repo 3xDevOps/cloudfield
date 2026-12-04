@@ -496,8 +496,15 @@ func raceGit(t *testing.T, e *Engine, stderr string) (clones func() int) {
 }
 
 func TestLaunchCloneRetriesAWalkLostToAConcurrentWrite(t *testing.T) {
-	const lost = "fatal: hardlink different from source at '/checkouts/run/.git/objects/pack/tmp_pack_X'"
-	for _, prepared := range []bool{false, true} {
+	for _, c := range []struct {
+		lost     string
+		prepared bool
+	}{
+		{"fatal: hardlink different from source at '/checkouts/run/.git/objects/pack/tmp_pack_X'", false},
+		{"fatal: hardlink different from source at '/checkouts/run/.git/objects/pack/tmp_pack_X'", true},
+		{"fatal: Invalid path '/repos/ws1.git/objects/tmp_objdir-incoming-X': No such file or directory", false},
+	} {
+		lost, prepared := c.lost, c.prepared
 		e := newUnitEngine(t)
 		seedEvidenceWorkspace(t, e, "ws1")
 		repo, err := e.repoPath("ws1")
@@ -518,7 +525,7 @@ func TestLaunchCloneRetriesAWalkLostToAConcurrentWrite(t *testing.T) {
 			t.Fatalf("prepared %v: a clone that lost its walk once failed the launch: %v", prepared, err)
 		}
 		if n := clones(); n != 2 {
-			t.Fatalf("prepared %v: %d clones, want 2", prepared, n)
+			t.Fatalf("prepared %v, %q: %d clones, want 2", prepared, lost, n)
 		}
 	}
 }

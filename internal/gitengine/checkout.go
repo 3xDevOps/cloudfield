@@ -428,8 +428,10 @@ const cloneAttempts = 3
 // it listed vanishes or changes before it links or copies the file, as a
 // receive-pack quarantine, a tmp_obj_* or a tmp_pack_* does while a push,
 // publish or fetch writes it (builtin/clone.c, copy_or_link_directory).
+// Ubuntu's git resolves each file it links with strbuf_realpath first,
+// which dies with "Invalid path" when the quarantine directory is gone.
 // gitEnv sets LC_ALL=C, so the messages are git's English ones.
-var lostCloneWalk = regexp.MustCompile(`fatal: (hardlink different from source at '[^\n]*'|failed to (create link|copy file to) '[^\n]*': No such file or directory)`)
+var lostCloneWalk = regexp.MustCompile(`fatal: (hardlink different from source at '[^\n]*'|failed to (create link|copy file to) '[^\n]*': No such file or directory|Invalid path '[^\n]*/objects/[^\n]*': No such file or directory)`)
 
 // cloneRepo runs git clone with args, the last of them dest, from the
 // repository of ws under the shared workspace lock, retrying a clone that
