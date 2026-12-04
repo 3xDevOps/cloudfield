@@ -880,7 +880,7 @@ func (s *Scheduler) reportedOnlyRefusalLocked(ctx context.Context, run domain.Ru
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	closeReason := spec.retained
-	ctx = s.answering(ctx)
+	ctx = context.WithValue(s.answering(ctx), closing{}, true)
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {

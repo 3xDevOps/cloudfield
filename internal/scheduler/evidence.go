@@ -174,12 +174,16 @@ func (f *captureBootFailure) firstLine() string {
 	return line
 }
 
+// closing marks the context of a close, whose boots of a VM whose capture
+// was given up back off as the periodic ones did.
+type closing struct{}
+
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
-// has no periodic boot to wait for: each try at it is a member's, and
-// boots. Caller holds s.mu.
-func (s *Scheduler) captureBootPendingLocked(r *domain.Run, cause error) error {
-	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
+// has no periodic boot to wait for: each try at it is a member's, and only
+// a close's waits for the backoff. Caller holds s.mu.
+func (s *Scheduler) captureBootPendingLocked(ctx context.Context, r *domain.Run, cause error) error {
+	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() && ctx.Value(closing{}) == nil {
 		return nil
 	}
 	if retry, ok := s.captureBoots[r.ID]; ok && !retry.due(finishedAt(r), s.cfg.Now()) {
@@ -253,7 +257,7 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		return fmt.Errorf("scheduler: capture evidence: %w", err)
 	}
 	s.mu.Lock()
-	err = s.captureBootPendingLocked(r, guest.ErrVMNotRunning)
+	err = s.captureBootPendingLocked(ctx, r, guest.ErrVMNotRunning)
 	s.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("scheduler: capture evidence: %w", err)

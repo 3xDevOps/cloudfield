@@ -72,7 +72,7 @@ func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRun
 		s.mu.Unlock()
 		return protocol.EvidencePacket{}, fmt.Errorf("%w; scheduler: boot session %s to commit its work without holding it", cause, r.ID)
 	}
-	if pending := s.captureBootPendingLocked(r, cause); pending != nil {
+	if pending := s.captureBootPendingLocked(ctx, r, cause); pending != nil {
 		s.mu.Unlock()
 		return protocol.EvidencePacket{}, pending
 	}
