@@ -106,16 +106,16 @@ func textByParent(its []Item) map[string]string {
 func TestSubagentSessionsNest(t *testing.T) {
 	its := streamItems(t, "codex_subagents.jsonl")
 	const (
-		c1 = "subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
-		c2 = "subagent:019a2c3e-7a44-7e02-8c5d-2b3c4d5e6f02"
-		c3 = "subagent:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"
+		c1 = "subagent:01a10f44-babd-7b33-acc2-f76b86997d09:subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
+		c2 = "subagent:01a10f44-babd-7b33-acc2-f76b86997d09:subagent:019a2c3e-7a44-7e02-8c5d-2b3c4d5e6f02"
+		c3 = "subagent:01a10f44-babd-7b33-acc2-f76b86997d09:subagent:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"
 	)
 	last := checkCalls(t, its, map[string]callWant{
 		c1: {"", "completed"}, c2: {c1, "completed"}, c3: {"", "in_progress"},
 		"call_c1_read": {c1, "completed"}, "call_c2_grep": {c2, "completed"},
 	})
 	if l := last[c1]; l.Title != "Explorer" || l.ToolKind != "think" || l.ToolName != "" ||
-		!reflect.DeepEqual(l.Subagent, &Subagent{Description: "Explorer"}) || string(l.RawInput) != `{"prompt":"Map the billing module"}` {
+		!reflect.DeepEqual(l.Subagent, &Subagent{Description: "Explorer"}) || string(l.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
 		t.Fatalf("launch %+v", l)
 	}
 	want := map[string]string{"": "Delegating the audit.The audit is done.", c1: "Reading the billing module.", c2: "Two callers found."}

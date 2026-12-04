@@ -223,9 +223,39 @@ func (p *projector) project(kind, parent string, raw json.RawMessage) bool {
 			return false
 		}
 		p.subagent(parent, c)
+	case "session_message":
+		return p.subagentTask(parent, raw)
 	default:
 		return false
 	}
+	return true
+}
+
+// subagentTask takes the first message a subagent received, which the
+// standard subagent contract sends in the child's own session, as the
+// prompt of its launch call. It reports false for any other message.
+func (p *projector) subagentTask(parent string, raw json.RawMessage) bool {
+	var u struct {
+		Recipient string `json:"recipientSessionId"`
+		Content   []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if parent == "" || json.Unmarshal(raw, &u) != nil || "subagent:"+u.Recipient != parent || p.labels[parent].prompt != "" {
+		return false
+	}
+	var text strings.Builder
+	for _, block := range u.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	if text.Len() == 0 {
+		return false
+	}
+	prompt := text.String()
+	p.subagent("", subagentChild{Launch: parent, Prompt: &prompt})
 	return true
 }
 
