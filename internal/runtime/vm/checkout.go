@@ -100,8 +100,12 @@ func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error)
 	if err != nil {
 		return nil, err
 	}
-	// A halted guest answers nothing until it resumes.
-	if !up || rec.Saved || r.vms.halted(ctx, key) {
+	// A halted guest answers nothing until it resumes, and one booting for
+	// capture until BootForCapture returns. Until EndCapture, only the
+	// capture's own calls reach it: a write after the capture staged the
+	// tree would be in no commit.
+	captured := r.vms.flag(r.vms.captured, key) && !runtime.IsForCapture(ctx)
+	if !up || rec.Saved || r.vms.flag(r.vms.capture, key) || captured || r.vms.halted(ctx, key) {
 		return nil, fmt.Errorf("vm runtime: VM %s: %w", key, guest.ErrVMNotRunning)
 	}
 	return r.vms.gitClient(key)

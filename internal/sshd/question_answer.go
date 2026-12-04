@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -27,6 +28,11 @@ type QuestionService interface {
 	AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error)
+	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*store.Question, error)
+	DefaultedQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID, since time.Time) ([]*store.Question, error)
+	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
+	QuestionSettled(ctx context.Context, q *store.Question)
+	SupersedeNeedsInput(ctx context.Context, run domain.RunID, posted time.Time) error
 }
 
 func (s *Server) questionService() (QuestionService, *protocol.Error) {
@@ -118,10 +124,12 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 		var undo bool
 		if perr, undo = s.deliverNeedsInputAnswer(ctx, member, answered, p.Text); perr != nil {
 			if !undo {
+				svc.QuestionSettled(ctx, answered)
 				return nil, perr
 			}
 			switch state, err := svc.ReopenQuestion(context.WithoutCancel(ctx), q.ID, member); {
 			case err != nil:
+				svc.QuestionSettled(ctx, answered)
 				perr.Message += fmt.Sprintf("; question %s stays answered: %v", q.ID, err)
 			case state == protocol.QuestionOpen:
 				perr.Message += fmt.Sprintf("; question %s is open again", q.ID)
@@ -130,6 +138,7 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 			}
 			return nil, perr
 		}
+		svc.QuestionSettled(ctx, answered)
 	}
 	return protocol.QuestionAnswerResult{State: answered.State}, nil
 }
@@ -142,18 +151,17 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 // first receipt, so a reopened question's next answer would otherwise get
 // the failed one back.
 func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.MemberID, q *store.Question, text string) (perr *protocol.Error, undo bool) {
-	inject, _ := json.Marshal(protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
-	out, perr := s.runInject(ctx, member, inject)
+	rooms, perr := s.rooms()
+	if perr != nil {
+		return perr, true
+	}
+	posted, _, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
 	if perr != nil {
 		if perr.Code == protocol.CodeInternal {
 			perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
 			return perr, false
 		}
 		return perr, true
-	}
-	posted, ok := out.(protocol.RunRoomPostResult)
-	if !ok {
-		return nil, false
 	}
 	why := ""
 	if f := posted.Message.Failure; f != nil {
@@ -221,6 +229,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	case errors.Is(err, store.ErrQuestionRunLive):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: session %s is live, so question %s may still be answered; answer it instead", method, q.RunID, q.ID)}
+	case errors.Is(err, store.ErrQuestionNoReader):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
 	case errors.Is(err, store.ErrQuestionClosed) && after != nil:
 		return s.questionClosed(ctx, after)
 	case errors.Is(err, permissions.ErrDenied), errors.Is(err, permissions.ErrNoAccess):
@@ -283,7 +294,7 @@ func (s *Server) questionClosed(ctx context.Context, q *store.Question) *protoco
 			msg += " and its session has ended, so the default stands"
 		}
 	case protocol.QuestionSuperseded:
-		msg += ": the session reported again"
+		msg += ": the session reported again, or a prompt sent to it took its place"
 	}
 	return &protocol.Error{Code: protocol.CodeConflict, Message: msg}
 }
@@ -316,4 +327,28 @@ func (s *Server) connectorQuestionRefusal(ctx context.Context, q *store.Question
 func connDevice(ctx context.Context) domain.DeviceID {
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	return id.device
+}
+
+// promptAnswersInput marks run's open needs-input questions filed by the
+// time the prompt was posted superseded once it reached the session, in a
+// workspace with the questions setting on: the prompt was the input they
+// waited on, so an answer from a page that still shows one is refused, and
+// it no longer counts toward the cap. A question filed during delivery is
+// the agent's reply to the prompt, and stays.
+func (s *Server) promptAnswersInput(ctx context.Context, run *domain.Run, posted time.Time) *protocol.Error {
+	svc := s.cfg.Services.Questions
+	if svc == nil {
+		return nil
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return rpcError(fmt.Errorf("the prompt reached session %s; read its workspace to settle its needs-input question: %w", run.ID, err))
+	}
+	if !ws.Questions {
+		return nil
+	}
+	if err = svc.SupersedeNeedsInput(ctx, run.ID, posted); err != nil {
+		return rpcError(fmt.Errorf("the prompt reached session %s; settle its needs-input question: %w", run.ID, err))
+	}
+	return nil
 }
