@@ -79,6 +79,13 @@ const rows: {
     reason: 'Question: answer in the terminal',
   },
   {
+    // The server's question stands in for the needs-input row it replaces.
+    id: 'ask',
+    run: record({ state: 'needs-you', reason: 'needs input: which database?' }),
+    ctx: { askItems: { run_1: 'Waits on your answer' } },
+    reason: 'Waits on your answer',
+  },
+  {
     id: 'queued-message',
     run: record({ member_id: bob.id }),
     ctx: {

@@ -54,6 +54,7 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
+	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	store.PushStore
 }
 
@@ -242,7 +243,7 @@ func (s *Service) Start(ctx context.Context) error {
 	sub, err := s.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
-		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards,
+		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -568,6 +569,9 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 	if !n.since.IsZero() && n.since.Before(now) {
 		route = max(route, RouteOf(prefs, kind, n.since))
 	}
+	if n.digest && route == RouteNow {
+		route = RouteDigest
+	}
 	if route != RouteNow {
 		if err = s.queueNeed(ctx, run, n, kind, route == RouteOvernight); err == nil {
 			return true
@@ -610,6 +614,17 @@ func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need
 		if needFactsOf(run) == before {
 			n = needOf(run, inputs, held)
 			break
+		}
+	}
+	// A question follows the agent's own requests and comes before the
+	// run's status.
+	if !held && (n == nil || !strings.HasPrefix(n.key, "input:")) {
+		asked, askErr := s.questionNeed(ctx, run)
+		if askErr != nil {
+			return nil, nil, false, askErr
+		}
+		if asked != nil {
+			n = asked
 		}
 	}
 	if n == nil {

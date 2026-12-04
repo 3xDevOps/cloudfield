@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	// MethodAttentionList lists what needs the caller: the dashboard's Needs
@@ -35,6 +38,10 @@ const (
 	// AttentionKindEnded is a session the server ended, failed with no
 	// report from its agent or interrupted, that no member has opened since.
 	AttentionKindEnded = "ended"
+	// AttentionKindAsk is a question a session asked its owner
+	// (question.answer), listed by question, beside the session's own row.
+	// Only workspaces with the questions setting on list it.
+	AttentionKindAsk = "ask"
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every
@@ -43,27 +50,58 @@ type AttentionListParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
+// AttentionListResult.Defaulted lists the ask items whose question took
+// its default in the last AttentionDefaultedFor while nobody answered,
+// for sessions still live; they ask nothing, so they are not in Items.
 type AttentionListResult struct {
-	Items []AttentionItem `json:"items"`
+	Items     []AttentionItem `json:"items"`
+	Defaulted []AttentionItem `json:"defaulted,omitempty"`
 }
+
+// AttentionDefaultedFor bounds how long a question that took its default
+// is listed in Defaulted.
+const AttentionDefaultedFor = 24 * time.Hour
 
 // AttentionItem is one run that needs the caller. Reason is worded as the
 // dashboard's Needs you row. Since is RFC 3339, empty when unknown. The
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
-// queued-message. Stalled names the fact behind a stalled session's item
+// queued-message, Question for ask. Stalled names the fact behind a stalled session's item
 // (domain.Stall).
 type AttentionItem struct {
-	Kind        string            `json:"kind"`
-	RunID       string            `json:"run_id"`
-	WorkspaceID string            `json:"workspace_id"`
-	Title       string            `json:"title"`
-	Harness     string            `json:"harness"`
-	Reason      string            `json:"reason"`
-	Since       string            `json:"since,omitempty"`
-	Stalled     string            `json:"stalled,omitempty"`
-	Request     *AttentionRequest `json:"request,omitempty"`
-	Message     *AttentionMessage `json:"message,omitempty"`
+	Kind        string             `json:"kind"`
+	RunID       string             `json:"run_id"`
+	WorkspaceID string             `json:"workspace_id"`
+	Title       string             `json:"title"`
+	Harness     string             `json:"harness"`
+	Reason      string             `json:"reason"`
+	Since       string             `json:"since,omitempty"`
+	Stalled     string             `json:"stalled,omitempty"`
+	Request     *AttentionRequest  `json:"request,omitempty"`
+	Message     *AttentionMessage  `json:"message,omitempty"`
+	Question    *AttentionQuestion `json:"question,omitempty"`
+}
+
+// AttentionQuestion is an ask item's question, answered with
+// question.answer by option id or, for a person, in words. State is open,
+// or defaulted for one that took its default while nobody answered: its
+// session is live, so a different answer still reaches it as a late
+// answer. Ended says the session ended; ToParent that an answer then
+// reaches its live parent session, as nothing else would read it.
+type AttentionQuestion struct {
+	ID       string            `json:"id"`
+	Text     string            `json:"text"`
+	Source   string            `json:"source"`
+	Options  []AttentionOption `json:"options,omitempty"`
+	Pick     string            `json:"pick,omitempty"`
+	Reason   string            `json:"reason,omitempty"`
+	Default  string            `json:"default,omitempty"`
+	Deadline string            `json:"deadline,omitempty"`
+	Urgency  string            `json:"urgency"`
+	InPerson bool              `json:"in_person,omitempty"`
+	State    string            `json:"state"`
+	Ended    bool              `json:"ended,omitempty"`
+	ToParent bool              `json:"to_parent,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with

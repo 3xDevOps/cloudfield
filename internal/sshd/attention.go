@@ -49,7 +49,8 @@ type attentionViewer struct {
 
 // attentionList is the server port of the dashboard's Needs you rows
 // (needsYouConditions in web/src/lib/needs-you.ts): each run listed once,
-// under the first row that holds for the caller, worded as that row is.
+// under the first row that holds for the caller, worded as that row is,
+// and beside it each question it asked the caller (workspaceAsks).
 func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AttentionListParams](raw)
 	if perr != nil {
@@ -77,12 +78,17 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		return nil, rpcError(err)
 	}
 	items := []protocol.AttentionItem{}
+	var defaulted []protocol.AttentionItem
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
 		// Only an open session, or a success its owner has still to
-		// review, can hold a row.
+		// review, can hold a row; a question also one that ended.
 		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		asks, err := s.workspaceAsks(ctx, ws, member, runs)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -97,8 +103,18 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if r == nil {
 				continue
 			}
-			if item, ok := attentionItem(r, viewer); ok {
+			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
 				items = append(items, item)
+			}
+			open, late := asks.of(run)
+			items, defaulted = append(items, open...), append(defaulted, late...)
+		}
+		if asks != nil {
+			for _, run := range asks.ended {
+				if run.ArchivedAt == nil && reachesRun(actor, run) {
+					open, _ := asks.of(run)
+					items = append(items, open...)
+				}
 			}
 		}
 		ended, listErr := s.cfg.Store.ListEndedUnopened(ctx, store.RunFilter{Workspace: ws.ID, Member: member}, time.Now().Add(-endedShownFor))
@@ -107,7 +123,9 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		}
 		for _, run := range ended {
 			// One a first read listed as live, and ended since, has its row.
-			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == string(run.ID) }) {
+			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool {
+				return it.RunID == string(run.ID) && it.Kind != protocol.AttentionKindAsk
+			}) {
 				continue
 			}
 			item, err := s.endedItem(ctx, run)
@@ -127,7 +145,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		}
 		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
-	return protocol.AttentionListResult{Items: items}, nil
+	return protocol.AttentionListResult{Items: items, Defaulted: defaulted}, nil
 }
 
 // endedShownFor bounds how long a session the server ended stays listed

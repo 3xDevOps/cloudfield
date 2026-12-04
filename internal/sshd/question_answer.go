@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -27,6 +28,8 @@ type QuestionService interface {
 	AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error)
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error)
+	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*store.Question, error)
+	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 }
 
 func (s *Server) questionService() (QuestionService, *protocol.Error) {

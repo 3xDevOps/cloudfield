@@ -412,7 +412,7 @@ The connector has these tools and no others:
 | `search`, `fetch` | Find sessions by text, in the shape ChatGPT deep research uses | `read` |
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
 | `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
-| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question | `write` |
+| `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never an `in_person` one: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)) | `write` |
 | `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Relaunch a closed session that kept its sandbox, protect or unprotect it, archive or restore it | `write` |
 | `aether_memory_add`, `aether_memory_pin` | Add a team memory note; pin or unpin one | `write` |

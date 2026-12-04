@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -13,6 +13,8 @@ import { byChange, type RunTree, type SidebarGroup } from '@/store/selectors'
 
 interface Attention {
   items: AttentionItem[] | null
+  /** Questions that went ahead on their default in live sessions (`defaulted` of attention.list). */
+  defaulted?: AttentionItem[]
   error?: string
   /** The gateway answered method-not-found: a gateway that advertises every method may still lack this one. */
   unsupported?: boolean
@@ -21,7 +23,7 @@ interface Attention {
 export const useAttention = create<Attention>(() => ({ items: null }))
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, error: undefined, unsupported: false })
+  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
@@ -29,6 +31,8 @@ useStore.subscribe((state, previous) => {
 useAttention.subscribe((state, previous) => {
   if (state.items === previous.items) return
   useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
+  // The server lists a session's questions oldest first: the first one's words stand for them.
+  useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, item.reason])))
 })
 
 const rank = (item: AttentionItem) => {
@@ -39,6 +43,33 @@ const rank = (item: AttentionItem) => {
 /** What asks something of the viewer, requests first and failures last; the server lists oldest first within a kind. */
 export function asking(items: AttentionItem[]): AttentionItem[] {
   return items.filter((item) => item.kind !== 'ready').sort((a, b) => rank(a) - rank(b))
+}
+
+/** Kept per member, so a shared browser holds no other member's time. */
+const lookedKey = (member: string) => `cloudfield.needs-you.looked.${member}`
+
+/** When the viewer last opened Needs you on this device, in ms, 0 for never; it records now and keeps the earlier time for this visit. */
+export function useLastLooked(member: string | undefined): number {
+  const [looked] = useState(() => {
+    try {
+      return member ? Number(localStorage.getItem(lookedKey(member))) || 0 : 0
+    } catch {
+      return 0
+    }
+  })
+  useEffect(() => {
+    try {
+      if (member) localStorage.setItem(lookedKey(member), String(Date.now()))
+    } catch {
+      // Without storage every visit lists the last day's.
+    }
+  }, [member])
+  return looked
+}
+
+/** Went ahead on their default: the questions that took their default after `looked`. */
+export function wentAhead(defaulted: AttentionItem[] | undefined, looked: number): AttentionItem[] {
+  return (defaulted ?? []).filter((item) => item.since !== undefined && Date.parse(item.since) > looked)
 }
 
 /** Finished: review the result. Passive, so it never counts toward the badge. */
@@ -128,12 +159,12 @@ async function read(): Promise<boolean> {
   const same = sameIdentity()
   const current = () => attempt === fetches && same()
   try {
-    const { items } = await Promise.race([
+    const { items, defaulted } = await Promise.race([
       api.attentionList(),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
     if (!current()) return false
-    useAttention.setState({ items, error: undefined })
+    useAttention.setState({ items, defaulted, error: undefined })
     return true
   } catch (err) {
     if (!current()) return false
@@ -171,7 +202,7 @@ export async function freshAttention(): Promise<boolean> {
 // the store does not hold changes only by its events, and a pull request changes an ended
 // session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
-  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}`
+  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}`
   for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]

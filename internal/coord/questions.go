@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -51,7 +52,7 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 		return protocol.CoordAskResult{}, invalidParams(method,
 			"to owner needs options and a default, the option taken at the deadline while you keep working; if nothing can proceed without an answer, report needs-input")
 	}
-	if err := protocol.ValidateQuestion(p.Body, p.CoordQuestionChoice); err != nil {
+	if err = protocol.ValidateQuestion(p.Body, p.CoordQuestionChoice); err != nil {
 		return protocol.CoordAskResult{}, invalidParams(method, err.Error())
 	}
 	if !s.mailWakes(self) {
@@ -59,8 +60,12 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 			"mail does not wake session %s, so an answer would wait unread; report needs-input, whose answer comes as your next prompt", from))
 	}
 	q := newQuestion(from, store.QuestionFromAsk, p.IdempotencyKey, p.Body, p.CoordQuestionChoice, s.now())
-	if _, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions); err != nil {
+	created, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
+	if err != nil {
 		return protocol.CoordAskResult{}, questionError(method, from, err)
+	}
+	if created {
+		s.questionChanged(ctx, q)
 	}
 	return protocol.CoordAskResult{QuestionID: q.ID}, nil
 }
@@ -83,6 +88,15 @@ func (s *Service) questionsOn(ctx context.Context, run *domain.Run) (bool, error
 		return false, fmt.Errorf("read workspace %s: %w", run.WorkspaceID, err)
 	}
 	return ws.Questions, nil
+}
+
+// questionChanged tells Needs you and pushes to read q's run again.
+func (s *Service) questionChanged(ctx context.Context, q *store.Question) {
+	_, err := s.cfg.Bus.Publish(context.WithoutCancel(ctx), events.Event{WorkspaceID: q.WorkspaceID, RunID: q.RunID,
+		Payload: events.RunQuestionPayload{QuestionID: q.ID, State: q.State}})
+	if err != nil {
+		slog.Warn("coord: publish run.question", "question", q.ID, "error", err)
+	}
 }
 
 func newQuestion(run domain.RunID, source, key, text string, c protocol.CoordQuestionChoice, now time.Time) *store.Question {
@@ -130,7 +144,7 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 		}
 		// Needs-input questions asked while it was on: superseded here so
 		// turning it on again brings no stale one back.
-		if err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, ""); err != nil {
+		if _, err = s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, ""); err != nil {
 			return internalError(method, err)
 		}
 		return nil
@@ -138,26 +152,33 @@ func (s *Service) reportQuestionsDone(ctx context.Context, run domain.RunID, p p
 	keep := ""
 	if p.Outcome == protocol.CoordOutcomeNeedsInput {
 		inPerson := slices.ContainsFunc(p.Questions, func(q protocol.CoordQuestion) bool { return q.InPerson })
-		q, err := s.askNeedsInput(ctx, run, "needs-input:"+p.IdempotencyKey, summary, inPerson)
-		if err != nil {
-			return internalError(method, err)
+		q, askErr := s.askNeedsInput(ctx, run, "needs-input:"+p.IdempotencyKey, summary, inPerson)
+		if askErr != nil {
+			return internalError(method, askErr)
 		}
 		keep = q.ID
 		result.QuestionIDs = append(result.QuestionIDs, q.ID)
 	}
-	if err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, keep); err != nil {
+	superseded, err := s.cfg.Questions.SupersedeNeedsInputQuestions(ctx, run, keep)
+	if err != nil {
 		return internalError(method, err)
+	}
+	for _, q := range superseded {
+		s.questionChanged(ctx, q)
 	}
 	var refused []string
 	for i, asked := range p.Questions {
 		q := newQuestion(run, store.QuestionFromReport, fmt.Sprintf("report:%s:%d", p.IdempotencyKey, i), asked.Text, asked.CoordQuestionChoice, s.now())
-		_, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
+		created, err := s.cfg.Questions.CreateQuestion(ctx, q, protocol.CoordMaxOpenQuestions)
 		if errors.Is(err, store.ErrQuestionCap) {
 			refused = append(refused, fmt.Sprint(i+1))
 			continue
 		}
 		if err != nil {
 			return questionError(method, run, err)
+		}
+		if created {
+			s.questionChanged(ctx, q)
 		}
 		result.QuestionIDs = append(result.QuestionIDs, q.ID)
 	}
@@ -191,7 +212,10 @@ func validateReportQuestions(questions []protocol.CoordQuestion) string {
 func (s *Service) askNeedsInput(ctx context.Context, run domain.RunID, key, summary string, inPerson bool) (*store.Question, error) {
 	q := &store.Question{RunID: run, Source: store.QuestionFromNeedsInput, IdempotencyKey: key, Text: summary,
 		Urgency: protocol.QuestionUrgencyBlocking, InPerson: inPerson}
-	_, err := s.cfg.Questions.CreateQuestion(ctx, q, 0)
+	created, err := s.cfg.Questions.CreateQuestion(ctx, q, 0)
+	if created {
+		s.questionChanged(ctx, q)
+	}
 	return q, err
 }
 
@@ -206,12 +230,34 @@ func (s *Service) Question(ctx context.Context, id string) (*store.Question, err
 // ReopenQuestion undoes by's answer to a needs-input question whose
 // delivery as the next prompt failed, and returns its state afterwards.
 func (s *Service) ReopenQuestion(ctx context.Context, id string, by domain.MemberID) (string, error) {
-	return s.cfg.Questions.ReopenQuestion(ctx, id, by, s.now())
+	state, err := s.cfg.Questions.ReopenQuestion(ctx, id, by, s.now())
+	if err == nil {
+		if q, getErr := s.cfg.Questions.QuestionByID(ctx, id); getErr == nil {
+			s.questionChanged(ctx, q)
+		}
+	}
+	return state, err
 }
 
 // DismissQuestion closes by's open question of a run that ended.
 func (s *Service) DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID) (*store.Question, error) {
-	return s.cfg.Questions.DismissQuestion(ctx, id, by, device, s.now())
+	q, err := s.cfg.Questions.DismissQuestion(ctx, id, by, device, s.now())
+	if err == nil {
+		s.questionChanged(ctx, q)
+	}
+	return q, err
+}
+
+// OpenQuestionsOwnedBy lists the open questions of member's sessions in
+// workspace ws.
+func (s *Service) OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*store.Question, error) {
+	return s.cfg.Questions.OpenQuestionsOwnedBy(ctx, ws, member)
+}
+
+// RunQuestions lists the open questions of runs and those that took their
+// default at or after defaultedSince.
+func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error) {
+	return s.cfg.Questions.RunQuestions(ctx, runs, defaultedSince)
 }
 
 // AnswerQuestion records a's answer: from open as answered, or after the
@@ -282,6 +328,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if err != nil {
 		return q, err
 	}
+	s.questionChanged(ctx, q)
 	if wrote != nil {
 		s.wakeInbox(wrote.ToRun)
 	}
@@ -330,14 +377,17 @@ func (s *Service) defaultDueQuestions(ctx context.Context) {
 				IdempotencyKey: "question:" + q.ID + ":" + protocol.QuestionDefaulted,
 				Body: cleanNoticeText(fmt.Sprintf("Nobody answered your question %s (%s) by its deadline, so your default stands: %s (%s).",
 					q.ID, quoteQuestion(q.Text), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)}
-			_, wrote, err := s.cfg.Questions.CloseQuestion(ctx, store.QuestionClose{ID: q.ID, To: protocol.QuestionDefaulted,
+			closed, wrote, err := s.cfg.Questions.CloseQuestion(ctx, store.QuestionClose{ID: q.ID, To: protocol.QuestionDefaulted,
 				Answer: q.Default, At: s.now(), Reply: reply})
 			switch {
 			case errors.Is(err, store.ErrQuestionClosed), errors.Is(err, store.ErrQuestionsOff):
+				continue
 			case err != nil:
 				slog.Warn("coord: take a question's default; the next sweep tries again", "question", q.ID, "error", err)
 				return
-			case wrote != nil:
+			}
+			s.questionChanged(ctx, closed)
+			if wrote != nil {
 				s.wakeInbox(wrote.ToRun)
 			}
 		}

@@ -1475,6 +1475,58 @@ answered or dismissed it and the device the call came from, when the
 connection names one; both methods are in the
 [audit history](connectors.md#audit-history) with the question id.
 
+#### Where a person sees a question
+
+With the setting on, `attention.list` lists each open question as an item of
+kind `ask` of its own, keyed by its question id under `question`, beside the
+session's own row: a permission request on the same session hides none of its
+questions. A needs-input question replaces the session's needs-input row, so
+it is listed once. The session's owner and the member in control of it list
+its questions; another teammate with Steer lists none and is refused by
+`question.answer`. A handoff moves open questions to the new owner, who lists
+and answers them; the old owner can do neither. The list reads them in two
+queries per workspace and none per item: the owner's open questions on
+`idx_questions_open`, then the open and defaulted questions of the live
+sessions the member owns or controls on `idx_questions_run`.
+
+**Needs you** shows each one with the question, the session's pick and its
+reason, the default and when it is taken, the urgency, one button per option
+(the pick first), **Answer in words** and **Open session**. An `in_person`
+question says `Only you can answer: no connector or assistant may.` While
+another member controls the session, the owner's card says the question is
+theirs and offers no answer. A question of a session that ended offers
+**Dismiss**, and its options only while an answer still reaches a live parent
+session. `attention.list` also returns `defaulted`: questions of live sessions
+that took their default in the last 24 hours. Needs you lists those that
+defaulted since this device last opened it under **Went ahead on their
+default**, with the default taken and **Send a different answer**, which
+sends a late answer. A `run.question` event, carrying the question id and
+state and never its text, tells dashboards to read the list again.
+
+`cloudfield sessions <session-id>` prints a question's pick, default and
+deadline and the commands that answer it:
+
+```sh
+cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 merge
+cloudfield answer run-d6ay38tj8j q-a1b2c3d4e5 "rebase onto main first"
+```
+
+An argument that is one of the question's option ids answers with that
+option; anything else, or `-` to read stdin, answers in words. Connectors
+answer with `aether_answer`: `answer_id` is the question id, with `option_id`
+or `answer`, and the scopes above apply. The Assistant's `aether_answer`
+refuses a session's question before calling the server.
+
+A `blocking` or `soon` question is pushed to the session's owner as a need
+is, `Asks you: <question>`, after the agent's own permission requests and
+questions and before the session's status; an `fyi` question goes to the
+[digest](networking.md#notifications). Once two of a session's questions took
+their default within an hour, its later questions go to the digest too, so a
+session that keeps asking while nobody answers cannot keep waking a phone. A
+needs-input question is pushed as the needs-input report always was. With the
+setting off, none of this is listed, pushed or answerable, and
+`attention.list`, the CLI and the connector tools are as before.
+
 ### Subsessions
 
 A **subsession** is a session another session started with a completely fresh context

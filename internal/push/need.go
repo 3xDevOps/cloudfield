@@ -1,10 +1,14 @@
 package push
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // These mirror the scheduler's reasons: acp*Reason in
@@ -46,6 +50,48 @@ type need struct {
 	since   time.Time
 	answer  string
 	member  domain.MemberID
+	// digest sends it in the member's digest even when their level pushes
+	// a need at once.
+	digest bool
+}
+
+// loopingDefaults is how many of a run's questions may take their default
+// in an hour before its next ones go to the digest, so a session that
+// keeps asking while nobody answers cannot keep waking a phone.
+const loopingDefaults = 2
+
+// questionNeed is the need of run's oldest open question for its owner,
+// while its workspace has the questions setting on. A needs-input
+// report's question is the run's status need already. An fyi question
+// goes to the digest, and so does any question of a run whose questions
+// took their default loopingDefaults times in the last hour.
+func (s *Service) questionNeed(ctx context.Context, run *domain.Run) (*need, error) {
+	ws, err := s.store.GetWorkspace(ctx, run.WorkspaceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil || !ws.Questions {
+		return nil, err
+	}
+	asked, err := s.store.RunQuestions(ctx, []domain.RunID{run.ID}, s.now().Add(-time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	defaulted := 0
+	var first *store.Question
+	for _, q := range asked {
+		switch {
+		case q.State == protocol.QuestionDefaulted:
+			defaulted++
+		case first == nil && q.Source != store.QuestionFromNeedsInput:
+			first = q
+		}
+	}
+	if first == nil {
+		return nil, nil
+	}
+	return &need{key: "question:" + first.ID, body: clip("Asks you: "+first.Text, maxBodyRunes), urgency: urgencyHigh, since: first.CreatedAt,
+		digest: first.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults}, nil
 }
 
 // needOf is the owner's rows of the dashboard's Needs you table

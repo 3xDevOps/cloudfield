@@ -332,3 +332,53 @@ func TestAnswerWithAlwaysAlreadyAnswered(t *testing.T) {
 		t.Fatalf("an --always answer already answered printed %q", out.String())
 	}
 }
+
+// cloudfield answer answers a session's question to its owner with an
+// option's id, or in words, and its needs say how; the server's refusal
+// is shown as it is.
+func TestAnswerAnswersASessionsQuestion(t *testing.T) {
+	item := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "r1", WorkspaceID: "ws1", Title: "Ship", Reason: "Asks you",
+		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
+			Options: []protocol.AttentionOption{{ID: "wait", Label: "Wait for the review"}, {ID: "merge", Label: "Merge now"}},
+			Default: "wait", Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
+	want := []string{
+		"r1 ask q-1: Merge #12 now?",
+		"  the session picks merge (Merge now): checks are green",
+		"  default wait (Wait for the review), taken at 2026-12-04T15:00:00Z if nobody answers",
+		"  cloudfield answer r1 q-1 wait    # Wait for the review",
+		"  cloudfield answer r1 q-1 merge    # Merge now",
+		`  cloudfield answer r1 q-1 "<answer>"`,
+	}
+	if got := needLines(item, true); !slices.Equal(got, want) {
+		t.Fatalf("need lines = %q, want %q", got, want)
+	}
+	respond := &fakeReply{result: protocol.QuestionAnswerResult{State: protocol.QuestionAnswered}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:         {result: protocol.RunResult{Run: protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running"}}},
+		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{item}}},
+		protocol.MethodQuestionAnswer: respond,
+	})
+	var out bytes.Buffer
+	if err := answer(c, &out, nil, "r1", "q-1", "merge", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(respond.params()), `{"question_id":"q-1","option_id":"merge"}`; got != want {
+		t.Fatalf("question.answer params = %s, want %s", got, want)
+	}
+	if err := answer(c, &out, strings.NewReader("use staging\n"), "r1", "q-1", "-", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(respond.params()), `{"question_id":"q-1","text":"use staging"}`; got != want {
+		t.Fatalf("question.answer params = %s, want %s", got, want)
+	}
+	if got, want := out.String(), "session r1 question q-1: answered merge (Merge now)\nsession r1 question q-1: answered in words\n"; got != want {
+		t.Fatalf("answer printed %q, want %q", got, want)
+	}
+	refusal := "question.answer: session r1 belongs to Ada and nobody controls it, so its questions are theirs to answer; ask them, or take control in the dashboard"
+	respond.mu.Lock()
+	respond.err = &protocol.Error{Code: protocol.CodeDenied, Message: refusal}
+	respond.mu.Unlock()
+	if err := answer(c, &out, nil, "r1", "q-1", "wait", nil, false); err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("refused answer = %v, want the server's words", err)
+	}
+}

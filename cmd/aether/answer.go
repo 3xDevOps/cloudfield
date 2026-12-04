@@ -60,6 +60,8 @@ func answerID(it protocol.AttentionItem) string {
 		return it.Request.ID
 	case it.Message != nil:
 		return it.Message.ID
+	case it.Question != nil:
+		return it.Question.ID
 	}
 	return ""
 }
@@ -93,6 +95,8 @@ func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 		text = cmp.Or(it.Request.Title, it.Reason)
 	case it.Message != nil:
 		text = it.Message.Body
+	case it.Question != nil:
+		text = it.Question.Text
 	}
 	head := run + " " + it.Kind
 	if id != "" {
@@ -143,6 +147,8 @@ func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 			break
 		}
 		add("cloudfield answer %s %s \"<answer>\"", run, quoted)
+	case protocol.AttentionKindAsk:
+		askLines(it, add)
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
@@ -163,6 +169,44 @@ func needLines(it protocol.AttentionItem, datedRequests bool) []string {
 	return lines
 }
 
+// askLines says how a session's question to its owner is answered: by an
+// option's id or in words, what the session picks and takes at its
+// deadline, and where the answer goes once the session ended.
+func askLines(it protocol.AttentionItem, add func(string, ...any)) {
+	q, run := it.Question, it.RunID
+	if q == nil {
+		add("open the session in the Cloudfield dashboard")
+		return
+	}
+	quoted := shellquote.Quote(q.ID)
+	label := func(id string) string {
+		for _, o := range q.Options {
+			if o.ID == id {
+				return printable(o.Label)
+			}
+		}
+		return printable(id)
+	}
+	if q.Pick != "" {
+		add("the session picks %s (%s): %s", printable(q.Pick), label(q.Pick), printable(q.Reason))
+	}
+	if q.Default != "" {
+		add("default %s (%s), taken at %s if nobody answers", printable(q.Default), label(q.Default), printable(q.Deadline))
+	}
+	if q.Ended {
+		if !q.ToParent {
+			add("the session ended and nothing reads an answer now; dismiss it in the Cloudfield dashboard")
+			return
+		}
+		add("the session ended; an answer goes to its parent session")
+	}
+	// The server takes only letters, digits, - and _ in an option's id.
+	for _, o := range q.Options {
+		add("cloudfield answer %s %s %s    # %s", run, quoted, o.ID, printable(o.Label))
+	}
+	add("cloudfield answer %s %s \"<answer>\"", run, quoted)
+}
+
 func printNeeds(w io.Writer, runID string, items []protocol.AttentionItem, datedRequests bool) error {
 	for _, it := range items {
 		if it.RunID != runID {
@@ -173,6 +217,32 @@ func printNeeds(w io.Writer, runID string, items []protocol.AttentionItem, dated
 		}
 	}
 	return nil
+}
+
+// answerAsk answers a session's question to its owner: reply is one of its
+// options' ids, else the answer in words, or - to read them from stdin.
+func answerAsk(c *protocol.Client, w io.Writer, stdin io.Reader, it protocol.AttentionItem, reply string) error {
+	q := it.Question
+	params := protocol.QuestionAnswerParams{QuestionID: q.ID}
+	shown := ""
+	for _, o := range q.Options {
+		if o.ID == reply {
+			params.OptionID, shown = o.ID, fmt.Sprintf("%s (%s)", o.ID, printable(o.Label))
+		}
+	}
+	if params.OptionID == "" {
+		text, err := stdinText(reply, "answer", stdin)
+		if err != nil {
+			return err
+		}
+		params.Text, shown = text, "in words"
+	}
+	var res protocol.QuestionAnswerResult
+	if err := c.Call(protocol.MethodQuestionAnswer, params, &res); err != nil {
+		return controlHeld(it.RunID, err)
+	}
+	_, err := fmt.Fprintf(w, "session %s question %s: %s %s\n", it.RunID, q.ID, strings.ReplaceAll(res.State, "_", " "), shown)
+	return err
 }
 
 func controlHeld(runID string, err error) error {
@@ -233,6 +303,8 @@ func answer(c *protocol.Client, w io.Writer, stdin io.Reader, runID, id, reply s
 	}
 	key := "cli-answer-" + id
 	switch it.Kind {
+	case protocol.AttentionKindAsk:
+		return answerAsk(c, w, stdin, *it, reply)
 	case protocol.AttentionKindRoomQuestion:
 		if it.Message == nil {
 			break

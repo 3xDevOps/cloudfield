@@ -89,6 +89,12 @@ type attentionText struct {
 	Options []protocol.AttentionOption `json:"options,omitempty"`
 	LinkURL string                     `json:"link_url,omitempty"`
 	Schema  json.RawMessage            `json:"schema,omitempty"`
+	// A session's question: the option it picks and why, and the one
+	// taken at the deadline.
+	Pick       string `json:"pick,omitempty"`
+	PickReason string `json:"pick_reason,omitempty"`
+	Default    string `json:"default,omitempty"`
+	Deadline   string `json:"deadline,omitempty"`
 }
 
 var attentionLabels = map[string]string{
@@ -102,6 +108,7 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindReady:         "Finished: review the result. Not blocking; nothing waits on the user",
 	protocol.AttentionKindFailed:        "The agent reported failure",
 	protocol.AttentionKindEnded:         "The server ended the session before it finished; nobody has opened it since",
+	protocol.AttentionKindAsk:           "The session asks its owner a question",
 }
 
 // stalledLabels replace the kind's label on a stalled session's row, by the
@@ -135,6 +142,11 @@ func attentionRowOf(it protocol.AttentionItem, l links) attentionRow {
 		if it.Message.Via == domain.ViaAgentMail {
 			row.Reason = domain.AgentMailReason
 		}
+	case it.Question != nil:
+		row.AnswerID = it.Question.ID
+		q := it.Question
+		text.Text, text.Options = clip(q.Text, maxText), q.Options
+		text.Pick, text.PickReason, text.Default, text.Deadline = q.Pick, q.Reason, q.Default, q.Deadline
 	}
 	row.AnswerWith = answerWith(it)
 	return row
@@ -161,6 +173,16 @@ func answerWith(it protocol.AttentionItem) string {
 			return "aether_answer"
 		}
 		return dashboard
+	case protocol.AttentionKindAsk:
+		switch q := it.Question; {
+		case q == nil:
+			return dashboard
+		case q.InPerson:
+			return "a person in the Cloudfield dashboard or cloudfield answer; a connector may not answer it"
+		case q.Ended && !q.ToParent:
+			return dashboard + " (dismiss it: the session ended)"
+		}
+		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
@@ -177,7 +199,8 @@ func answerWith(it protocol.AttentionItem) string {
 
 func rank(it protocol.AttentionItem) int {
 	switch it.Kind {
-	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion, protocol.AttentionKindQueuedMessage, protocol.AttentionKindRoomQuestion:
+	case protocol.AttentionKindPermission, protocol.AttentionKindQuestion, protocol.AttentionKindQueuedMessage, protocol.AttentionKindRoomQuestion,
+		protocol.AttentionKindAsk:
 		return 0
 	case protocol.AttentionKindReady:
 		return 2

@@ -106,8 +106,34 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'ask'
 
-/** One session that waits on the caller, under the first Needs you row that holds for it. */
+/**
+ * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
+ * `defaulted`: nobody answered by its deadline and the session went ahead on its default; a different answer still
+ * reaches it, as a late answer. `ended`: the session ended; `to_parent`: an answer then reaches its live parent session.
+ */
+export interface AttentionQuestion {
+  id: string
+  text: string
+  source: 'ask' | 'report' | 'needs-input'
+  options?: { id: string; label: string }[]
+  pick?: string
+  reason?: string
+  default?: string
+  deadline?: string
+  urgency: 'blocking' | 'soon' | 'fyi'
+  in_person?: boolean
+  state: 'open' | 'defaulted'
+  ended?: boolean
+  to_parent?: boolean
+}
+
+export interface QuestionAnswerResult {
+  state: string
+}
+
+/** One session that waits on the caller, under the first Needs you row that holds for it; an `ask` item is one question of it. */
 export interface AttentionItem {
   kind: AttentionKind
   run_id: string
@@ -120,6 +146,7 @@ export interface AttentionItem {
   stalled?: string
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
+  question?: AttentionQuestion
 }
 
 export interface RunInputRespondResult {

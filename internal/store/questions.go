@@ -107,7 +107,9 @@ type QuestionStore interface {
 	ReopenQuestion(ctx context.Context, id string, by domain.MemberID, at time.Time) (string, error)
 	DismissQuestion(ctx context.Context, id string, by domain.MemberID, device domain.DeviceID, at time.Time) (*Question, error)
 	DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Question, error)
-	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error
+	OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*Question, error)
+	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*Question, error)
+	SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error)
 }
 
 var _ QuestionStore = (*DB)(nil)
@@ -505,33 +507,88 @@ func (d *DB) DueQuestions(ctx context.Context, now time.Time, limit int) ([]*Que
 	if err != nil {
 		return nil, fmt.Errorf("store: due questions: %w", err)
 	}
-	defer rows.Close() //nolint:errcheck // read-only
-	var out []*Question
-	for rows.Next() {
-		q, err := scanQuestion(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: due questions: %w", err)
-		}
-		out = append(out, q)
-	}
-	if err := rows.Err(); err != nil {
+	out, err := scanQuestions(rows)
+	if err != nil {
 		return nil, fmt.Errorf("store: due questions: %w", err)
 	}
 	return out, nil
 }
 
+// OpenQuestionsOwnedBy lists the open questions of member's sessions in
+// workspace ws, oldest first, from idx_questions_open.
+func (d *DB) OpenQuestionsOwnedBy(ctx context.Context, ws domain.WorkspaceID, member domain.MemberID) ([]*Question, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+questionCols+` FROM questions
+		WHERE workspace_id = ? AND owner_member_id = ? AND state = 'open' ORDER BY created_at, id`, ws, member)
+	if err != nil {
+		return nil, fmt.Errorf("store: open questions of %s: %w", member, err)
+	}
+	out, err := scanQuestions(rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: open questions of %s: %w", member, err)
+	}
+	return out, nil
+}
+
+// RunQuestions lists the open questions of runs, and those that took
+// their default at or after defaultedSince, oldest first, from
+// idx_questions_run.
+func (d *DB) RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*Question, error) {
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	ids, err := json.Marshal(runs)
+	if err != nil {
+		return nil, fmt.Errorf("store: questions of sessions: %w", err)
+	}
+	since, err := encodeTime(defaultedSince)
+	if err != nil {
+		return nil, fmt.Errorf("store: questions of sessions: %w", err)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT `+questionCols+` FROM questions
+		WHERE run_id IN (SELECT value FROM json_each(?)) AND state IN ('open', 'defaulted')
+		  AND (state = 'open' OR closed_at >= ?)
+		ORDER BY created_at, id`, string(ids), since)
+	if err != nil {
+		return nil, fmt.Errorf("store: questions of sessions: %w", err)
+	}
+	out, err := scanQuestions(rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: questions of sessions: %w", err)
+	}
+	return out, nil
+}
+
+func scanQuestions(rows *sql.Rows) ([]*Question, error) {
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []*Question
+	for rows.Next() {
+		q, err := scanQuestion(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
 // SupersedeNeedsInputQuestions closes the run's open needs-input questions
-// but the one with id keep: the run reported again.
-func (d *DB) SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) error {
+// but the one with id keep, and returns those it closed: the run reported
+// again.
+func (d *DB) SupersedeNeedsInputQuestions(ctx context.Context, run domain.RunID, keep string) ([]*Question, error) {
 	at, err := encodeTime(time.Now().UTC())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := d.db.ExecContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
-		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND id <> ?`, at, run, keep); err != nil {
-		return fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
+	rows, err := d.db.QueryContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
+		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND id <> ? RETURNING `+questionCols, at, run, keep)
+	if err != nil {
+		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
 	}
-	return nil
+	closed, err := scanQuestions(rows)
+	if err != nil {
+		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
+	}
+	return closed, nil
 }
 
 // dismissQuestions closes an archived run's open questions.
