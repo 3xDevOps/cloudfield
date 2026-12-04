@@ -376,15 +376,16 @@ the setting it has, on unless you turned it off: `cloudfield agent logins`
 shows it under `SHARES`, and `cloudfield agent logins share <name> off` turns
 it off.
 
-`--as <name>` runs `claude auth login` in a container of its own, with your
-home mounted and the new login's directory mounted over the files that hold
-your default login, so Claude Code saves the sign-in into the new login. The
+`--as <name>` runs `claude auth login` in a sandbox of its own (a container,
+or a VM on a server that runs sessions as VMs), with your home mounted and
+the new login's directory mounted over the files that hold your default
+login, so Claude Code saves the sign-in into the new login. The
 `claude` it runs is the one in your home's `~/.local/bin`: code planted in your
 home runs during the sign-in and can capture the new login
 ([security.md](security.md#several-logins)). It prints:
 
 ```text
-adding login work as lgn-…: claude auth login runs in a container of its own; follow its prompts
+adding login work as lgn-…: claude auth login runs in a sandbox of its own; follow its prompts
 if this terminal goes before the sign-in ends, return to it with: cloudfield agent login claude --attach lgn-…
 ```
 
