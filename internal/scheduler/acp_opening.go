@@ -14,10 +14,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// opening is a launch's first open running after the launch returned, so the
-// run takes prompts while its agent starts.
+// opening is a launch's first open, or a claimed spare's task on its way to
+// the agent, running after the launch returned, so the run takes prompts
+// meanwhile.
 type opening struct {
-	// done is closed once the open ended and everything held for it ran.
+	// done is closed once that ended and everything held for it ran.
 	done chan struct{}
 	held []func()
 }
@@ -44,12 +45,28 @@ func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.At
 }
 
 // openBehindLaunch opens entry's first session without holding the launch,
-// and reports whether it did: Close waits for the open, and cancels superCtx
-// under s.mu, so none starts once it waits. It takes the run's op lock before
-// the launch returns, so a stop, a mode switch or a resume right after it
-// runs behind the open, and keeps the memory brake off the run's VM, as the
-// launch did until it returned.
+// and reports whether it did.
 func (d *acpDriver) openBehindLaunch(ctx context.Context, entry *supervised) bool {
+	d.s.mu.Lock()
+	cid := entry.containerID
+	d.s.mu.Unlock()
+	return d.behindLaunch(entry, func() {
+		timed := runtime.WithParts(ctx)
+		cpu := d.s.markCPU(timed, cid)
+		d.connectLocked(timed, entry, openNew)
+		runtime.Step(timed, "agent_start")
+		runtime.LogSteps(timed, "scheduler: agent start", append([]any{"run", entry.runID}, cpuAttrs(timed, cpu)...)...)
+	})
+}
+
+// behindLaunch runs start, which opens entry's first session or sends a
+// claimed spare's its task, without holding the launch, and reports whether
+// it did: Close waits for start, and cancels superCtx under s.mu, so none
+// begins once it waits. It takes the run's op lock before the launch
+// returns, so a stop, a mode switch or a resume right after it runs behind
+// start, and keeps the memory brake off the run's VM, as the launch did
+// until it returned.
+func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 	d.s.mu.Lock()
 	if d.s.superCtx.Err() != nil {
 		d.s.mu.Unlock()
@@ -63,17 +80,10 @@ func (d *acpDriver) openBehindLaunch(ctx context.Context, entry *supervised) boo
 	d.mu.Lock()
 	d.opening[entry.runID] = o
 	d.mu.Unlock()
-	d.s.mu.Lock()
-	cid := entry.containerID
-	d.s.mu.Unlock()
 	go func() {
 		defer d.s.wg.Done()
 		defer needed()
-		timed := runtime.WithParts(ctx)
-		cpu := d.s.markCPU(timed, cid)
-		d.connectLocked(timed, entry, openNew)
-		runtime.Step(timed, "agent_start")
-		runtime.LogSteps(timed, "scheduler: agent start", append([]any{"run", entry.runID}, cpuAttrs(timed, cpu)...)...)
+		start()
 		unlock()
 		for {
 			d.mu.Lock()
