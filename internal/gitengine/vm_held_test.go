@@ -580,3 +580,16 @@ func TestPinRecordedTreesPinsAHistoryWhoseDetachFailed(t *testing.T) {
 		t.Fatalf("held pin of a history whose detach failed: %q, %v; want the recorded tree %s", pin, err, tree)
 	}
 }
+
+func TestPinRecordedTreesKeepsNoPinCache(t *testing.T) {
+	e, _, _ := recordedBeforeHeldPins(t, "ses1")
+	if err := e.PinRecordedTrees(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	kept, cached := e.heldPins["ses1"]
+	e.mu.Unlock()
+	if cached {
+		t.Fatalf("the pass kept the pin cache of a session that received nothing: %d objects", len(kept))
+	}
+}

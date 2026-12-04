@@ -674,7 +674,8 @@ func (e *Engine) borrowers() (map[string][]domain.RunID, error) {
 // them since held pins. A history whose checkout was removed and that holds
 // a fork-point pin in repo has its own copy of everything else
 // (shareHistory) and is left as it is; a detach that failed leaves the pin
-// with the checkout while the store still borrows.
+// with the checkout while the store still borrows. A pin cache this pass
+// loads is dropped again, so only sessions that receive keep one.
 func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domain.RunID) error {
 	for _, key := range keys {
 		store, err := e.snapshotStorePath(key)
@@ -721,7 +722,14 @@ func (e *Engine) pinRecordedTrees(ctx context.Context, repo string, keys []domai
 				trees[fields[0]] = "tree"
 			}
 		}
-		if err = e.pinHeld(ctx, repo, key, trees); err != nil {
+		e.mu.Lock()
+		_, cached := e.heldPins[key]
+		e.mu.Unlock()
+		err = e.pinHeld(ctx, repo, key, trees)
+		if !cached {
+			e.forgetHeldPin(key)
+		}
+		if err != nil {
 			return err
 		}
 	}
