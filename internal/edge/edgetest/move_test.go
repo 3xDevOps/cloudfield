@@ -386,13 +386,13 @@ func TestEdgeMoveFromARetiredAddress(t *testing.T) {
 		t.Errorf("a 410 alone: %v\nwant: %s", err, refused)
 	}
 	backOnline(t, h, s)
-	// The edge has signed this server's enrollments, so a ready signed
-	// with another key is refused as unsigned.
+	// The edge has proved it holds its key on this server's connections,
+	// so notices signed with another key refuse the connection.
 	signWith(wrongKey, relayA)
-	unsigned := "the edge at " + relayA + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(h.edgeKey().Public().(ed25519.PublicKey)) +
-		" but did not sign this enrollment with it (edgeproto: the notices are not signed by the edge key for this server, address and nonce)"
-	if _, err = moveHeld(t, s, from, relayA); err == nil || !strings.Contains(err.Error(), unsigned) {
-		t.Errorf("a notice signed with another key: %v\nwant: %s", err, unsigned)
+	noProof := "the edge at " + relayA + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(h.edgeKey().Public().(ed25519.PublicKey)) +
+		" but did not prove on this connection that it holds it (edgeproto: the notices are not signed by the edge key for this server, address and nonce)"
+	if _, err = moveHeld(t, s, from, relayA); err == nil || !strings.Contains(err.Error(), noProof) {
+		t.Errorf("a notice signed with another key: %v\nwant: %s", err, noProof)
 	}
 	h.proxy.setTamper(t, nil)
 	backOnline(t, h, s)

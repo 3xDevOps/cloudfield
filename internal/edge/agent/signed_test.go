@@ -12,7 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const unsignedRefusal = "but did not sign this enrollment with it"
+const noProofRefusal = "but did not prove on this connection that it holds it"
 
 // serverWith is a server on dir with hostKey, so it keeps its server id
 // across restarts.
@@ -53,7 +53,7 @@ func noMessages(t *testing.T, ec *edgeControl) {
 	}
 }
 
-func TestFirstSignedEnrollmentIsRecorded(t *testing.T) {
+func TestFirstKeyProofIsRecorded(t *testing.T) {
 	edge := newFakeEdge(t)
 	signedNotices(edge, edge.priv, nil)
 	dir, hostKey := t.TempDir(), newHostKey(t)
@@ -62,7 +62,7 @@ func TestFirstSignedEnrollmentIsRecorded(t *testing.T) {
 	state := OpenState(dir)
 	first, err := state.SignedSince(edge.pub)
 	if err != nil || first.Before(before) {
-		t.Fatalf("signed since = %v, %v; want the first enrollment's time", first, err)
+		t.Fatalf("signed since = %v, %v; want the first proof's time", first, err)
 	}
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
 	if again, err := state.SignedSince(edge.pub); err != nil || !again.Equal(first) {
@@ -70,7 +70,7 @@ func TestFirstSignedEnrollmentIsRecorded(t *testing.T) {
 	}
 }
 
-func TestEdgeThatNeverSignedKeepsEnrolling(t *testing.T) {
+func TestEdgeThatNeverProvedItsKeyKeepsConnecting(t *testing.T) {
 	edge := newFakeEdge(t)
 	signedNotices(edge, nil, nil)
 	dir, hostKey := t.TempDir(), newHostKey(t)
@@ -82,11 +82,12 @@ func TestEdgeThatNeverSignedKeepsEnrolling(t *testing.T) {
 	}
 }
 
-// After an edge signed an enrollment, a ready from its key that is not
-// signed for this server, the origin it dialed and its nonce is refused
-// before the server applies any of it: the owner, the edge state and the
-// signed record stay, and nothing is sent to the edge.
-func TestUnsignedEnrollmentAfterASignedOneIsRefused(t *testing.T) {
+// After an edge proved it holds its key, a ready from that key whose
+// notices are not signed for this server, the origin it dialed and its
+// nonce is refused before the server applies any of it or of an Unenroll
+// sent right behind it: the owner, the edge state and the record stay,
+// and nothing is sent to the edge.
+func TestConnectionWithoutKeyProofAfterOneWithItIsRefused(t *testing.T) {
 	_, other, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -122,23 +123,22 @@ func TestUnsignedEnrollmentAfterASignedOneIsRefused(t *testing.T) {
 			enrollUntilDirectory(t, signed, dir, sshd, hostKey)
 			since, err := state.SignedSince(signed.pub)
 			if err != nil || since.IsZero() {
-				t.Fatalf("signed since = %v, %v; want the first enrollment recorded", since, err)
+				t.Fatalf("signed since = %v, %v; want the first proof recorded", since, err)
 			}
 
 			unsigned := newFakeEdgeWithKey(t, signed.priv)
 			unsigned.notices = func(id string, nonce []byte) (edgeproto.Notices, []byte) {
 				return nil, tc.sign(unsigned, id, nonce)
 			}
+			unsigned.afterReady = []edgeproto.Message{edgeproto.Unenroll{}}
 			a := serverWith(t, unsigned.srv.URL, dir, sshd, hostKey)
 			stop, _ := run(t, a)
-			st := waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, unsignedRefusal) })
-			want := "the edge at " + unsigned.origin + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(signed.pub) + " " + unsignedRefusal
-			if !strings.HasPrefix(st.Error, want) || !strings.Contains(st.Error, "edge trust") {
-				t.Fatalf("status error = %q, want it to start %q and name edge trust", st.Error, want)
+			st := waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, noProofRefusal) })
+			want := "the edge at " + unsigned.origin + " presented the pinned key " + edgeproto.EdgeKeyFingerprint(signed.pub) + " " + noProofRefusal
+			if !strings.HasPrefix(st.Error, want) || !strings.Contains(st.Error, "edge trust") || !strings.Contains(st.Error, "--config") {
+				t.Fatalf("status error = %q, want it to start %q and name edge trust with the service's --config", st.Error, want)
 			}
-			ec := unsigned.nextControl(t)
-			ec.send(edgeproto.Unenroll{})
-			noMessages(t, ec)
+			noMessages(t, unsigned.nextControl(t))
 			stop()
 			if got, err := state.Owner(); err != nil || got == nil || *got != owner {
 				t.Errorf("owner = %+v, %v; want %+v kept", got, err, owner)
@@ -153,9 +153,9 @@ func TestUnsignedEnrollmentAfterASignedOneIsRefused(t *testing.T) {
 	}
 }
 
-// Only edge trust, through ForgetSigned or Pin, makes the server accept an
-// unsigned enrollment from an edge that has signed one.
-func TestEdgeTrustAcceptsUnsignedEnrollmentsAgain(t *testing.T) {
+// Only edge trust, through ClearSigned or Pin, makes the server accept a
+// connection without the key proof from an edge that has proved it.
+func TestEdgeTrustAcceptsConnectionsWithoutKeyProofAgain(t *testing.T) {
 	edge := newFakeEdge(t)
 	signedNotices(edge, edge.priv, nil)
 	dir, hostKey := t.TempDir(), newHostKey(t)
@@ -164,13 +164,13 @@ func TestEdgeTrustAcceptsUnsignedEnrollmentsAgain(t *testing.T) {
 	signedNotices(edge, nil, nil)
 	a := serverWith(t, edge.srv.URL, dir, newFakeSSH(), hostKey)
 	stop, _ := run(t, a)
-	waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, unsignedRefusal) })
+	waitStatus(t, state, func(st Status) bool { return strings.Contains(st.Error, noProofRefusal) })
 	stop()
 	for len(edge.controls) > 0 {
 		<-edge.controls
 	}
 
-	if err := state.ForgetSigned(edge.pub); err != nil {
+	if err := state.ClearSigned(edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
@@ -178,7 +178,7 @@ func TestEdgeTrustAcceptsUnsignedEnrollmentsAgain(t *testing.T) {
 	signedNotices(edge, edge.priv, nil)
 	enrollUntilDirectory(t, edge, dir, newFakeSSH(), hostKey)
 	if since, err := state.SignedSince(edge.pub); err != nil || since.IsZero() {
-		t.Fatalf("signed since = %v, %v; want a signed enrollment recorded again", since, err)
+		t.Fatalf("signed since = %v, %v; want the proof recorded again", since, err)
 	}
 	if err := state.Pin(edge.pub); err != nil {
 		t.Fatal(err)
@@ -189,8 +189,8 @@ func TestEdgeTrustAcceptsUnsignedEnrollmentsAgain(t *testing.T) {
 }
 
 // edge move probes both addresses under the pinned key only, and refuses
-// the same way when either does not sign.
-func TestMoveRefusesAnUnsignedEnrollment(t *testing.T) {
+// the same way when either does not prove it holds it.
+func TestMoveRefusesAProbeWithoutKeyProof(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		fromSigns, toSigns bool
@@ -218,14 +218,14 @@ func TestMoveRefusesAnUnsignedEnrollment(t *testing.T) {
 				signedNotices(e.edge, key, nil)
 			}
 			_, err := moveHeld(t, a, to.origin)
-			if err == nil || !strings.Contains(err.Error(), unsignedRefusal) {
-				t.Fatalf("move = %v, want refused as unsigned", err)
+			if err == nil || !strings.Contains(err.Error(), noProofRefusal) {
+				t.Fatalf("move = %v, want refused without the key proof", err)
 			}
 		})
 	}
 }
 
-func TestLeaveRefusesAnUnsignedEnrollment(t *testing.T) {
+func TestLeaveRefusesAConnectionWithoutKeyProof(t *testing.T) {
 	edge := newFakeEdge(t)
 	signedNotices(edge, nil, nil)
 	dir := t.TempDir()
@@ -239,8 +239,8 @@ func TestLeaveRefusesAnUnsignedEnrollment(t *testing.T) {
 	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), unsignedRefusal) {
-		t.Fatalf("leave = %v, want refused as unsigned", err)
+	if err := a.Leave(context.Background()); err == nil || !strings.Contains(err.Error(), noProofRefusal) {
+		t.Fatalf("leave = %v, want refused without the key proof", err)
 	}
 	noMessages(t, edge.nextControl(t))
 	if got, err := state.Owner(); err != nil || got == nil || *got != owner {

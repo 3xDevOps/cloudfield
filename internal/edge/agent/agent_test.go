@@ -56,6 +56,8 @@ type fakeEdge struct {
 	// rawReady, when set, is sent instead of the ready.
 	readyKey ed25519.PublicKey
 	rawReady string
+	// afterReady is written right after the ready, on the same connection.
+	afterReady []edgeproto.Message
 
 	mu      sync.Mutex
 	tickets map[string]string
@@ -175,6 +177,9 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		ready.Notices, ready.NoticesSignature = notices(id, hello.NoticeNonce)
 	}
 	writeMsg(e.t, c, ready)
+	for _, m := range e.afterReady {
+		writeMsg(e.t, c, m)
+	}
 	ec := &edgeControl{t: e.t, c: c, serverID: id, msgs: make(chan edgeproto.Message, 64)}
 	select {
 	case e.controls <- ec:

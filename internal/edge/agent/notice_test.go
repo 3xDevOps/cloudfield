@@ -110,7 +110,7 @@ func TestNoticesAreVerifiedAndStored(t *testing.T) {
 		_, stop = start()
 		stop()
 		// As after edge trust: an edge that has signed is refused otherwise.
-		if err := OpenState(cfg.DataDir).ForgetSigned(edge.pub); err != nil {
+		if err := OpenState(cfg.DataDir).ClearSigned(edge.pub); err != nil {
 			t.Fatal(err)
 		}
 		setNotices(func(id string, nonce []byte) (edgeproto.Notices, []byte) {
