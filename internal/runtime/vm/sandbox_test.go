@@ -1,12 +1,16 @@
 package vm
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -54,7 +58,7 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 			"ProtectControlGroups=yes", "DevicePolicy=closed", "DeviceAllow=/dev/kvm rw",
 			"RestrictAddressFamilies=AF_UNIX AF_INET", "TemporaryFileSystem=" + dataDir + ":ro",
 			"SystemCallArchitectures=native", "SystemCallErrorNumber=EPERM",
-			"PrivateIPC=yes", "TemporaryFileSystem=/dev/shm", "TemporaryFileSystem=/run:ro",
+			"PrivateIPC=yes", "ProtectProc=invisible", "TemporaryFileSystem=/dev/shm", "TemporaryFileSystem=/run:ro",
 			"TemporaryFileSystem=/tmp:ro", "TemporaryFileSystem=/var/tmp:ro",
 		} {
 			if !slices.Contains(props, want) {
@@ -96,8 +100,8 @@ func TestVMUnitsWriteOnlyTheirOwnPathsAndKeepFewCapabilities(t *testing.T) {
 	caps := func(props []string) []string {
 		return strings.Fields(strings.Join(property(props, "CapabilityBoundingSet"), " "))
 	}
-	files := []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID"}
-	if got, want := caps(session), slices.Concat(files, []string{"CAP_SYS_ADMIN", "CAP_SETUID", "CAP_SETGID", "CAP_SETPCAP", "CAP_NET_ADMIN"}); !slices.Equal(got, want) {
+	files := []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID", "CAP_SETUID", "CAP_SETGID", "CAP_SETPCAP"}
+	if got, want := caps(session), slices.Concat(files, []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN"}); !slices.Equal(got, want) {
 		t.Errorf("a session with a share and a network keeps %v, want %v", got, want)
 	}
 	if got := caps(offline); !slices.Equal(got, files) {
@@ -390,4 +394,375 @@ func TestVMUnitRefusesToStartWhileItsLastUnitHasProcesses(t *testing.T) {
 	if err == nil || err.Error() != "vm runtime: the last unit of VM run-a still has processes after it stopped" {
 		t.Errorf("stopUnit with the unit's cgroup left = %v", err)
 	}
+}
+
+// TestVMUnitsRunAsIDsOfTheirOwn checks that each VM's unit is given a unit
+// id no other VM holds, that a VM keeps it across boots, and that a
+// destroyed VM's id is given again.
+func TestVMUnitsRunAsIDsOfTheirOwn(t *testing.T) {
+	h := newHarness(t)
+	ids := map[string]int{}
+	for _, key := range []string{"run-a", "run-b"} {
+		h.createStarted(key, sessionSpec(key))
+		ids[key] = h.units.last().launch.UnitID
+		if rec, err := h.engine.load(key); err != nil || rec.UnitID != ids[key] {
+			t.Fatalf("the record of %s holds unit id %v, its launch %d", key, rec, ids[key])
+		}
+	}
+	if ids["run-a"] != firstUnitID || ids["run-b"] != firstUnitID+1 {
+		t.Errorf("unit ids %v, want %d and %d", ids, firstUnitID, firstUnitID+1)
+	}
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.units.last().launch.UnitID; got != ids["run-a"] {
+		t.Errorf("run-a booted again with unit id %d, want %d", got, ids["run-a"])
+	}
+	if err := h.engine.destroy(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-c", sessionSpec("run-c"))
+	if got := h.units.last().launch.UnitID; got != ids["run-a"] {
+		t.Errorf("run-c got unit id %d, want the destroyed run-a's %d", got, ids["run-a"])
+	}
+}
+
+// withoutUnitID leaves key's record and launch file as a server that gave
+// no unit ids wrote them.
+func withoutUnitID(t *testing.T, e *engine, key string) {
+	t.Helper()
+	rec, err := e.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.UnitID = 0
+	l, err := readLaunch(e.dir(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.UnitID = 0
+	data, err := json.Marshal(l)
+	if err == nil {
+		err = os.WriteFile(e.path(key, launchFile), data, 0o600)
+	}
+	if err = errors.Join(err, e.store(rec)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestVMRecordedWithoutAUnitIDWakesWithOne checks that a VM saved by a
+// server that gave no unit ids wakes with one, stored in its record.
+func TestVMRecordedWithoutAUnitIDWakesWithOne(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	withoutUnitID(t, h.engine, "run-a")
+	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.units.last().launch.UnitID; got != firstUnitID || rec.UnitID != got {
+		t.Errorf("the woken VM's unit runs as %d, its record holds %d, want %d", got, rec.UnitID, firstUnitID)
+	}
+}
+
+// TestVMRecordedWithoutAUnitIDIsDrivenAsItRuns checks that a server finds
+// and drives a VM whose unit a server that gave no unit ids started,
+// without starting it again or giving it an id.
+func TestVMRecordedWithoutAUnitIDIsDrivenAsItRuns(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	withoutUnitID(t, h.engine, "run-a")
+	starts := len(h.units.started)
+	after := h.newEngine(filepath.Dir(h.engine.root))
+	if info, err := after.inspect(t.Context(), "run-a"); err != nil || info.Exited {
+		t.Fatalf("inspect after restart = %+v, %v", info, err)
+	}
+	h.guest("run-a").output = map[string]string{"echo": "hi\n"}
+	if code, out, _, err := after.exec(t.Context(), "run-a", []string{"echo", "hi"}, ""); err != nil || code != 0 || out != "hi\n" {
+		t.Errorf("exec after restart = %d %q %v", code, out, err)
+	}
+	if len(h.units.started) != starts {
+		t.Errorf("the running VM's unit was started again: %d starts, want %d", len(h.units.started), starts)
+	}
+	if rec, err := after.load("run-a"); err != nil || rec.UnitID != 0 {
+		t.Errorf("the running VM's record = %+v, %v, want no unit id", rec, err)
+	}
+}
+
+// TestVMLaunchTakesOnlyAUnitIDOfItsOwn checks that a launch whose record
+// holds a unit id outside the range, or another VM's, fails and starts no
+// unit, and that one in the range no other VM holds starts.
+func TestVMLaunchTakesOnlyAUnitIDOfItsOwn(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if err := h.engine.stop(t.Context(), "run-b", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int]string{
+		-1: "outside", 1000: "outside", lastUnitID + 1: "outside", firstUnitID: "run-a holds too",
+	} {
+		rec, err := h.engine.load("run-b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.UnitID = id
+		if err = h.engine.store(rec); err != nil {
+			t.Fatal(err)
+		}
+		starts := len(h.units.started)
+		if err = h.engine.start(t.Context(), "run-b"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a launch with unit id %d = %v, want an error naming %q", id, err, want)
+		}
+		if len(h.units.started) != starts {
+			t.Errorf("a launch with unit id %d started a unit", id)
+		}
+	}
+	rec, err := h.engine.load("run-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.UnitID = lastUnitID
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.start(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.units.last().launch.UnitID; got != lastUnitID {
+		t.Errorf("run-b launched with unit id %d, want its record's %d", got, lastUnitID)
+	}
+}
+
+// TestVMLaunchNeedsEveryRecordToGiveAUnitID checks that a VM is given no
+// unit id while another VM's record cannot be read.
+func TestVMLaunchNeedsEveryRecordToGiveAUnitID(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.engine.path("run-a", recordFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := h.engine.start(t.Context(), "run-b")
+	if err == nil || !strings.Contains(err.Error(), "run-a") {
+		t.Errorf("a launch beside an unreadable record = %v, want an error naming it", err)
+	}
+	if rec, loadErr := h.engine.load("run-b"); loadErr != nil || rec.UnitID != 0 {
+		t.Errorf("run-b's record = %+v, %v, want no unit id", rec, loadErr)
+	}
+}
+
+// TestVMUnitIDSkipsTheHostsUsersAndGroups checks that a VM is given no id
+// the host's user or group database names, that a failed lookup fails the
+// launch, and that a launch with every id taken names the range.
+func TestVMUnitIDSkipsTheHostsUsersAndGroups(t *testing.T) {
+	h := newHarness(t)
+	h.engine.hostHasID = func(_ context.Context, id int) (bool, error) { return id == firstUnitID, nil }
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if got := h.units.last().launch.UnitID; got != firstUnitID+1 {
+		t.Errorf("run-a got unit id %d, want %d past the host's %d", got, firstUnitID+1, firstUnitID)
+	}
+	lookup := errors.New("getent passwd: exit status 1")
+	h.engine.hostHasID = func(context.Context, int) (bool, error) { return false, lookup }
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.start(t.Context(), "run-b"); !errors.Is(err, lookup) {
+		t.Errorf("a launch whose lookup failed = %v, want %v", err, lookup)
+	}
+	last := lastUnitID
+	t.Cleanup(func() { lastUnitID = last })
+	lastUnitID = firstUnitID + 2
+	h.engine.hostHasID = func(context.Context, int) (bool, error) { return true, nil }
+	if err := h.engine.start(t.Context(), "run-b"); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("every unit id from %d to %d", firstUnitID, lastUnitID)) {
+		t.Errorf("a launch with every id taken = %v, want the range named", err)
+	}
+}
+
+// TestVMWakeMovesOffAUnitIDTheHostCameToName checks that a VM whose
+// stored id a user or group of the host has taken since wakes with a new
+// one, stored in its record.
+func TestVMWakeMovesOffAUnitIDTheHostCameToName(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.hostHasID = func(_ context.Context, id int) (bool, error) { return id == firstUnitID, nil }
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.units.last().launch.UnitID; got != firstUnitID+1 || rec.UnitID != got {
+		t.Errorf("run-a woke as %d, its record holds %d, want %d past the host's %d", got, rec.UnitID, firstUnitID+1, firstUnitID)
+	}
+}
+
+// TestVMUnitIDLookupHoldsUpOnlyItsOwnLaunch checks that a launch whose
+// host lookup has not returned does not keep another VM from its id.
+func TestVMUnitIDLookupHoldsUpOnlyItsOwnLaunch(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+		t.Fatal(err)
+	}
+	asked, release := make(chan struct{}), make(chan struct{})
+	h.engine.hostHasID = func(_ context.Context, id int) (bool, error) {
+		if id != firstUnitID {
+			close(asked)
+			<-release
+		}
+		return false, nil
+	}
+	recA, errA := h.engine.load("run-a")
+	recB, errB := h.engine.load("run-b")
+	if err := errors.Join(errA, errB); err != nil {
+		t.Fatal(err)
+	}
+	stalled := make(chan error, 1)
+	go func() { stalled <- h.engine.unitID(t.Context(), recB) }()
+	<-asked
+	done := make(chan error, 1)
+	go func() { done <- h.engine.unitID(t.Context(), recA) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("run-a's unit id waited on run-b's host lookup")
+	}
+	close(release)
+	if err := <-stalled; err != nil {
+		t.Error(err)
+	}
+}
+
+// TestVMUnitIDsCountAnIDTheRecordLost checks that a running VM whose record
+// a server without unit ids rewrote keeps its id from the next VM.
+func TestVMUnitIDsCountAnIDTheRecordLost(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.UnitID = 0
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	h.createStarted("run-b", sessionSpec("run-b"))
+	if got := h.units.last().launch.UnitID; got != firstUnitID+1 {
+		t.Errorf("run-b got unit id %d, want %d past run-a's running %d", got, firstUnitID+1, firstUnitID)
+	}
+}
+
+// TestVMUnitIDNeedsEveryRecordToBeListed checks that a VM is given no unit
+// id while another VM's record cannot be looked up, and that the other
+// listings of VMs still leave that VM out and go on.
+func TestVMUnitIDNeedsEveryRecordToBeListed(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.createStarted("run-c", sessionSpec("run-c"))
+	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
+		t.Fatal(err)
+	}
+	path := h.engine.path("run-a", recordFile)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(recordFile, path); err != nil {
+		t.Fatal(err)
+	}
+	cgroup := h.units.cgroup(unitName("run-c"))
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(cgroup, "memory.current"), []byte("1048576\n"), 0o644),
+		os.WriteFile(filepath.Join(cgroup, "memory.stat"), []byte("inactive_file 0\n"), 0o644),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if use, err := h.engine.memoryUse(); err != nil || len(use) != 1 || use["vm-run-c"] != 1<<20 {
+		t.Errorf("memory use beside a record that cannot be looked up = %v, %v, want run-c's alone", use, err)
+	}
+	err := h.engine.start(t.Context(), "run-b")
+	if err == nil || !strings.Contains(err.Error(), "run-a") {
+		t.Errorf("a launch beside a record that cannot be looked up = %v, want an error naming it", err)
+	}
+	if rec, loadErr := h.engine.load("run-b"); loadErr != nil || rec.UnitID != 0 {
+		t.Errorf("run-b's record = %+v, %v, want no unit id", rec, loadErr)
+	}
+}
+
+// TestHostHasIDAsksTheUserAndGroupDatabases checks hostHasID against root,
+// which every host names, and that it finds an id in the unit range that
+// neither database names.
+func TestHostHasIDAsksTheUserAndGroupDatabases(t *testing.T) {
+	if root, err := hostHasID(t.Context(), 0); err != nil || !root {
+		t.Errorf("hostHasID(0) = %v, %v, want root found", root, err)
+	}
+	for id := firstUnitID; id < firstUnitID+100; id++ {
+		named, err := hostHasID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !named {
+			return
+		}
+	}
+	t.Errorf("hostHasID named every id from %d to %d", firstUnitID, firstUnitID+99)
+}
+
+// TestVMUnitIDsSkipARecordDestroyedMeanwhile checks that a VM directory
+// whose record a destroy already removed holds no id, while a record that
+// cannot be decoded still fails.
+func TestVMUnitIDsSkipARecordDestroyedMeanwhile(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := os.Mkdir(h.engine.dir("run-gone"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	used, err := h.engine.heldUnitIDs("run-b")
+	if err != nil || len(used) != 1 || used[firstUnitID] != "run-a" {
+		t.Errorf("held unit ids = %v, %v, want run-a's alone", used, err)
+	}
+	if err = os.WriteFile(h.engine.path("run-a", recordFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.engine.heldUnitIDs("run-b"); err == nil {
+		t.Error("an undecodable record was skipped")
+	}
+}
+
+// TestVMDestroyKeepsTheRecordWhileItsUnitHasProcesses checks that a
+// destroy whose unit's cgroup outlives the stop fails and keeps the VM's
+// directory, and with it the unit id.
+func TestVMDestroyKeepsTheRecordWhileItsUnitHasProcesses(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	h.units.mu.Lock()
+	h.units.lingers = true
+	h.units.mu.Unlock()
+	if err := h.engine.destroy(t.Context(), "run-a"); err == nil || !strings.Contains(err.Error(), "still has processes") {
+		t.Errorf("destroy of a unit with processes left = %v", err)
+	}
+	if _, err := h.engine.load("run-a"); err != nil {
+		t.Errorf("the record went with processes left: %v", err)
+	}
+	h.units.mu.Lock()
+	h.units.lingers = false
+	h.units.mu.Unlock()
 }

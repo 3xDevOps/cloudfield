@@ -386,6 +386,11 @@ func printMemoryAdded(w io.Writer, p protocol.MemoryAddParams, res protocol.Memo
 	if _, err := fmt.Fprintln(w, line); err != nil {
 		return err
 	}
+	for _, warning := range res.Warnings {
+		if _, err := fmt.Fprintf(w, "warning: %s\n", warning); err != nil {
+			return err
+		}
+	}
 	if len(res.Similar) == 0 {
 		return nil
 	}

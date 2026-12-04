@@ -461,8 +461,14 @@ the install before an installed binary is replaced, so rerunning is safe.
 
 ## Windows install script
 
-In Windows PowerShell 5.1 or PowerShell 7, download the installer, review it,
-then run it:
+In PowerShell, run the installer:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
+```
+
+`irm` downloads the script and `iex` runs it, in a PowerShell process of its
+own. To read the script first or pass it parameters, save it and run the file:
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 -OutFile "$env:TEMP\cloudfield-install.ps1"
@@ -489,15 +495,17 @@ the same arguments, unless something already holds that name. `next:` keeps
 the `aether` names: PowerShell passes an argument without spaces to a `.cmd`
 unquoted, so `cmd.exe` would split an `aether://` link at its `&`.
 
-It takes `-Version <tag>`, `-BinDir <dir>` and `-Role client|none` (`none`
-installs only the CLI), or `CLOUDFIELD_VERSION`, `CLOUDFIELD_BIN_DIR`, `CLOUDFIELD_ROLE`,
-`CLOUDFIELD_REPO` and an `https` `CLOUDFIELD_BASE_URL`. The desktop app needs
+Run as a file, it takes `-Version <tag>`, `-BinDir <dir>` and `-Role client|none`
+(`none` installs only the CLI). Either way it reads `CLOUDFIELD_VERSION`,
+`CLOUDFIELD_BIN_DIR`, `CLOUDFIELD_ROLE`, `CLOUDFIELD_REPO` and an `https`
+`CLOUDFIELD_BASE_URL`, so `$env:CLOUDFIELD_ROLE = 'none'` before the one-line
+command installs only the CLI. The desktop app needs
 `v0.5.1-alpha.4` or newer, so an older `-Version` needs `-Role none`.
 PowerShell cannot check the manifest's signature, so the script checks SHA-256
 and size only.
 
 To reinstall or upgrade, close Cloudfield and rerun the script with the same
-`-BinDir`. If Cloudfield still runs, the script prints the `Stop-Process -Id
+`-BinDir` or `CLOUDFIELD_BIN_DIR`. If Cloudfield still runs, the script prints the `Stop-Process -Id
 <pids>` (and `schtasks /End /TN aether-daemon`) to run, and changes nothing.
 If only the desktop step fails, it prints the `gui build` command to rerun.
 

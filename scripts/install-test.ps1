@@ -69,14 +69,20 @@ function Get-AetherPowerShellExecutable {
 
 function Invoke-AetherPowerShellFile {
     param(
-        [Parameter(Mandatory = $true)][string] $ScriptPath,
+        [string] $ScriptPath,
         [string[]] $Arguments = @(),
-        [hashtable] $Environment = @{}
+        [hashtable] $Environment = @{},
+        [string] $PipedUrl
     )
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = Get-AetherPowerShellExecutable
     $start.WorkingDirectory = $root
-    $argumentText = @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+    $argumentText = if ($PipedUrl) {
+        @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', (Quote-AetherProcessArgument ('irm {0} | iex' -f $PipedUrl)))
+    }
+    else {
+        @('-NoProfile', '-NonInteractive', '-File', (Quote-AetherProcessArgument $ScriptPath))
+    }
     foreach ($argument in $Arguments) {
         $argumentText += (Quote-AetherProcessArgument ([string]$argument))
     }
@@ -699,6 +705,31 @@ func main() {
     $normalizedEntries = @($finalUserPath -split ';' | ForEach-Object { Get-AetherNormalizedPathEntry $_ })
     $normalizedBin = Get-AetherNormalizedPathEntry $freshBin
     Assert-AetherEqual 1 (@($normalizedEntries | Where-Object { $_ -eq $normalizedBin }).Count) 'reinstall duplicated the install directory in PATH'
+
+    # The documented one-line install pipes the script into Invoke-Expression:
+    # options come from the environment, and a failure must not exit the
+    # caller's session, so PowerShell's own error record follows the error line.
+    $pipedBin = Join-Path $root 'piped-bin'
+    $pipedCli = Join-Path $pipedBin 'aether.exe'
+    $servedScripts = Join-Path $releaseRoot 'scripts'
+    New-Item -ItemType Directory -Path $servedScripts -Force | Out-Null
+    Copy-Item -LiteralPath $installer -Destination $servedScripts
+    $pipedUrl = $baseUrl + '/scripts/install.ps1'
+    $pipedEnv = @{
+        AETHER_BASE_URL = $baseUrl
+        CLOUDFIELD_VERSION = $version
+        CLOUDFIELD_ROLE = 'none'
+        CLOUDFIELD_BIN_DIR = $pipedBin
+    }
+    Write-AetherRelease $releaseRoot $version $fixture $fixture -BadAmdChecksum $true
+    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-AetherEqual 1 $result.ExitCode ("piped install with a bad checksum did not fail: " + $result.Output)
+    Assert-AetherTest ($result.Stderr.Contains('aether install: error: checksum mismatch for aether-windows-amd64.exe')) ("piped install did not print the error: " + $result.Output)
+    Assert-AetherTest (-not (Test-Path -LiteralPath $pipedCli)) 'piped install with a bad checksum installed the CLI'
+    Write-AetherRelease $releaseRoot $version $fixture $fixture
+    $result = Invoke-AetherPowerShellFile -PipedUrl $pipedUrl -Environment $pipedEnv
+    Assert-AetherEqual 0 $result.ExitCode ("piped install failed: " + $result.Output)
+    Assert-AetherTest (Get-AetherTestBytesEqual $fixture $pipedCli) 'piped install did not install the release CLI'
 
     # -Role none permits historical releases without invoking the fixture/build.
     $noneBin = Join-Path $root 'none-bin'
