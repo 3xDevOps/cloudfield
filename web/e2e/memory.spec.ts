@@ -37,3 +37,38 @@ test('a note added and pinned on the Memory page enters the brief', async ({ pag
   expect(await brief.textContent()).toBe(text)
   expect(errors).toEqual([])
 })
+
+// The server stores the pin and the removal; the route stands in for an
+// event publish that failed after the write, which a stock server cannot be
+// made to do, by adding the warning the server answers with then.
+test('a pin and a removal that Activity misses say so beside the action', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server.addr, await aether.seedRepo('project'))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const title = 'The CI runner needs Docker.'
+  const { item } = await alice.api.rpc<{ item: { id: string } }>('memory.add', { workspace_id: workspaces[0].id, kind: 'gotcha', text: title })
+  for (const [method, done] of [['memory.pin', 'pinned'], ['memory.rm', 'removed']] as const) {
+    await page.route(`**/api/v1/${method}`, async (route) => {
+      const response = await route.fetch()
+      const json = { ...(await response.json()), warnings: [`Activity does not show that ${item.id} was ${done}: bus down`] }
+      await route.fulfill({ response, json })
+    })
+  }
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto(`${alice.url}${alice.url.includes('?') ? '&' : '?'}page=memory`)
+
+  await page.getByRole('list', { name: 'Notes' }).getByRole('button', { name: title }).click()
+  const dialog = page.getByRole('dialog', { name: title })
+  await dialog.getByRole('button', { name: 'Pin', exact: true }).click()
+  await expect(dialog.getByRole('status')).toHaveText(`PinnedActivity does not show that ${item.id} was pinned: bus down`)
+  await expect(dialog.getByRole('button', { name: 'Unpin' })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('pin-warning.png') })
+
+  await dialog.getByRole('button', { name: 'Remove' }).click()
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: `Activity does not show that ${item.id} was removed: bus down` })).toBeVisible({ timeout: 15_000 })
+  await page.screenshot({ path: test.info().outputPath('remove-warning.png') })
+  const { items } = await alice.api.rpc<{ items: unknown[] }>('memory.search', { workspace_id: workspaces[0].id })
+  expect(items).toEqual([])
+  expect(errors).toEqual([])
+})

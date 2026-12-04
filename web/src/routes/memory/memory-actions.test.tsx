@@ -252,6 +252,32 @@ describe('memory page writes', () => {
     await waitFor(() => expect(error).toHaveBeenCalledWith(refusal))
   })
 
+  it('shows what a stored row pin or unpin could not do as a warning toast', async () => {
+    seed()
+    const warning = vi.spyOn(toast, 'warning')
+    const memoryPin = vi.fn<Api['memoryPin']>(async () => ({ item: { ...agentNote, pinned_at: '2026-10-19T02:00:00Z' }, warnings: [`Activity does not show that ${agentNote.id} was pinned: bus down`] }))
+    const memoryUnpin = vi.fn<Api['memoryUnpin']>(async () => ({ item: workspacePin, warnings: [`Activity does not show that ${workspacePin.id} was unpinned: bus down`] }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [workspacePin, agentNote] })), memoryPin, memoryUnpin })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    fireEvent.click(within(rowOf(agentNote.title)).getByRole('button', { name: 'Pin for every new session' }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(`Activity does not show that ${agentNote.id} was pinned: bus down`))
+    fireEvent.click(within(rowOf(workspacePin.title)).getByRole('button', { name: /^Unpin/ }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(`Activity does not show that ${workspacePin.id} was unpinned: bus down`))
+  })
+
+  it('shows what a stored pin from the detail could not do beside its buttons', async () => {
+    seed()
+    const said = `Activity does not show that ${agentNote.id} was pinned: bus down`
+    const memoryPin = vi.fn<Api['memoryPin']>(async () => ({ item: { ...agentNote, pinned_at: '2026-10-19T02:00:00Z', pinned_by: alice.id, pinned_by_name: alice.display_name }, warnings: [said] }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })), memoryShow: vi.fn(async () => ({ item: agentNote })), memoryPin })} />)
+    fireEvent.click(await screen.findByRole('button', { name: agentNote.title }))
+    const dialog = await screen.findByRole('dialog', { name: agentNote.title })
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Pin' }))
+    const status = await within(dialog).findByRole('status')
+    expect(status.textContent).toBe(`Pinned${said}`)
+    expect(within(dialog).getByRole('button', { name: 'Unpin' })).toBeDefined()
+  })
+
   it('pins a member-scope note for the pinning member only, as aether memory pin does', async () => {
     seed()
     const mine = { ...myPin, pinned_by: undefined, pinned_by_name: undefined, pinned_at: undefined }
@@ -342,6 +368,22 @@ describe('memory page writes', () => {
     unmount()
     expect(memoryRm).toHaveBeenCalledTimes(2)
     expect(memoryRm).toHaveBeenLastCalledWith(workspace.id, outcome.id)
+  })
+
+  it('keeps a removed note gone and shows what its removal could not do as a warning toast', async () => {
+    seed()
+    const said = `Activity does not show that ${agentNote.id} was removed: bus down`
+    const warning = vi.spyOn(toast, 'warning')
+    const error = vi.spyOn(toast, 'error')
+    const memoryRm = vi.fn<Api['memoryRm']>(async () => ({ ids: [agentNote.id], warnings: [said] }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [workspacePin, agentNote, outcome] })), memoryRm })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    fireEvent.click(within(rowOf(agentNote.title)).getByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(rowOf(outcome.title)).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(warning).toHaveBeenCalledWith(said))
+    expect(error).not.toHaveBeenCalled()
+    expect(memoryRm).toHaveBeenCalledOnce()
+    expect(titles()).toEqual([workspacePin.title])
   })
 
   it('brings back a note whose removal the server refused, with its words', async () => {

@@ -744,8 +744,16 @@ export interface MemoryBriefResult {
   text: string
 }
 
+/** `warnings` name what failed after the change was stored, such as its Activity entry. */
+export interface MemoryPinResult {
+  item: MemoryItem
+  warnings?: string[]
+}
+
+/** `warnings` name what failed after the notes were deleted. */
 export interface MemoryRmResult {
   ids: string[]
+  warnings?: string[]
 }
 
 export interface ServerInfo {

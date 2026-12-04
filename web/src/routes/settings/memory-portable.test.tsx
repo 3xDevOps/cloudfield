@@ -7,7 +7,7 @@ import type { MemberExportResult, MemberImportItem, MemberImportResult, Preferen
 import { PortableSection, quoted, visible } from '@/routes/settings/memory-portable'
 import { PreferenceRow } from '@/routes/settings/memory-row'
 import { useStore } from '@/store'
-import { alice, bob, fakeApi, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, memoryItem, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 
 vi.mock('@/lib/download', () => ({ saveFile: vi.fn() }))
@@ -407,6 +407,19 @@ describe('import', () => {
     pinning.reject(new Error('memory.pin: the note is gone'))
     expect((await within(done).findByRole('alert')).textContent).toBe('the note is gone')
     expect(within(done).getByRole('button', { name: 'Pin for me' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('shows what a stored pin of an imported note could not do', async () => {
+    const said = 'Activity does not show that note-new was pinned: bus down'
+    const memberImport = vi.fn(async (p: { dry_run?: boolean }) => preview([item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, pinned_for_me: true, ...(p.dry_run ? {} : { id: 'note-new' }) })]))
+    const { client, dialog } = await pick(memberImport)
+    vi.mocked(client.memoryPin).mockResolvedValueOnce({ item: memoryItem({ id: 'note-new' }), warnings: [said] })
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
+    const done = await screen.findByRole('dialog', { name: 'Imported' })
+    await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
+    expect((await within(done).findByRole('status')).textContent).toBe(`Pinned${said}`)
+    expect(within(done).getByText('Pinned for you')).toBeDefined()
+    expect(within(done).queryByRole('alert')).toBeNull()
   })
 
   it('shows file text, a note’s kind and its files the way the CLI does', async () => {
