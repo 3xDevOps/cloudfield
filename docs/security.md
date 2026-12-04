@@ -719,12 +719,13 @@ What they do not stop:
   [audit history](connectors.md#audit-history) records
   `agent.login.replaced` with the login's id.
 - A member merge moves the absorbed member's logins to the surviving member,
-  at the merge or at the next start. The move never overwrites a login the
-  survivor already has: it names the moved sign-in only where the survivor
-  names none, and puts no directory where one is. Stopped at any step, it
-  leaves the login whole with one member or the other, and the next start
-  finishes it. Cleanup never removes the sign-in a login reads from, or one
-  signed in after it.
+  at the merge or at the next start, except a login signed in again on a
+  server that runs sessions as VMs: that one stays whole with the absorbed
+  member, the server logs the refused move at the merge and at every start,
+  and the survivor's launches on it fail with `login <id> has no directory
+  on this server; it was removed` until a move that keeps it whole at every
+  step lands ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)).
+  The survivor can remove that login and add it again.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a
   session with content one organisation must not see move onto another's

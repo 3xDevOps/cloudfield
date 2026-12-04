@@ -21,6 +21,8 @@ const (
 	loginCurrentSuffix = ".current"
 )
 
+var errMoveRenewed = errors.New("it was signed in again on a server that runs sessions as VMs, and a member merge does not move such a login yet (#1945); it stays whole with its old owner")
+
 // current is the directory, below root, that login base (its rel) reads
 // from now: base itself until Renew names another.
 func current(root *os.Root, base string) (string, error) {
@@ -78,23 +80,17 @@ func (l *Logins) Renew(member domain.MemberID, agent string, from, to domain.Log
 	if err := root.Rename(src, base+loginRenewedSep+string(from)); err != nil {
 		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
 	}
-	if err := writeCurrent(root, base, []byte(from)); err != nil {
+	pending := base + loginCurrentSuffix + ".new"
+	if err := root.RemoveAll(pending); err != nil {
+		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
+	}
+	if err := writeNew(root, pending, []byte(from), 0o600); err != nil {
+		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
+	}
+	if err := root.Rename(pending, base+loginCurrentSuffix); err != nil {
 		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
 	}
 	return nil
-}
-
-// writeCurrent makes login base's current file name sign, replacing it
-// whole.
-func writeCurrent(root *os.Root, base string, sign []byte) error {
-	pending := base + loginCurrentSuffix + ".new"
-	if err := root.RemoveAll(pending); err != nil {
-		return err
-	}
-	if err := writeNew(root, pending, sign, 0o600); err != nil {
-		return err
-	}
-	return root.Rename(pending, base+loginCurrentSuffix)
 }
 
 // superseded lists the rels of login base's directories that are not
@@ -166,8 +162,8 @@ func (l *Logins) RemoveSuperseded(member domain.MemberID, agent string, id domai
 
 // renewed lists the rels beside login base that belong to it by Renew: its
 // renewed directories, then its current file, a pending one included. List
-// finds the login by that file, so Move and Remove handle it last, and one
-// they stop part way through is listed for a retry.
+// finds the login by that file, so Remove handles it last, and one it
+// stops part way through is listed for a retry.
 func renewed(root *os.Root, base string) (dirs, pointers []string, err error) {
 	entries, err := fs.ReadDir(root.FS(), path.Dir(base))
 	if errors.Is(err, fs.ErrNotExist) {
