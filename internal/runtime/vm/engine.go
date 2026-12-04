@@ -61,7 +61,6 @@ const (
 	dataDiskBytes  = 32 << 30
 	stateDiskBytes = 1 << 30
 	minMemoryMiB   = 256
-	bootTimeout    = 90 * time.Second
 	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
 	// kills what is left.
 	unitStopTimeout = 30 * time.Second
@@ -89,6 +88,10 @@ const (
 	cmdlineBase = "root=/dev/vda ro rootfstype=ext4 init=/init console=ttyS0 quiet panic=-1 page_reporting.page_reporting_order=0"
 )
 
+// BootTimeout is how long a booting or restored guest's helper has to
+// answer.
+const BootTimeout = 90 * time.Second
+
 type engine struct {
 	cfg   Config
 	root  string
@@ -103,8 +106,10 @@ type engine struct {
 	reportPoll time.Duration
 	hostCPUs   int
 
-	mu      sync.Mutex
-	locks   map[string]*sync.Mutex
+	mu sync.Mutex
+	// locks holds each VM's lock, a channel of one so a wait can end with
+	// its context (lockCtx).
+	locks   map[string]chan struct{}
 	helpers map[string]helper
 	gits    map[string]*guest.Git
 	booting map[string]bool
@@ -130,7 +135,7 @@ type engine struct {
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
-		locks: map[string]*sync.Mutex{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
+		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
@@ -148,16 +153,27 @@ func runCommand(ctx context.Context, name string, args ...string) error {
 
 func (e *engine) lock(key string) func() {
 	l := e.keyLock(key)
-	l.Lock()
-	return l.Unlock
+	l <- struct{}{}
+	return func() { <-l }
 }
 
-func (e *engine) keyLock(key string) *sync.Mutex {
+// lockCtx is lock for a caller that gives up when ctx ends.
+func (e *engine) lockCtx(ctx context.Context, key string) (func(), error) {
+	l := e.keyLock(key)
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("vm runtime: wait for VM %s: %w", key, ctx.Err())
+	}
+}
+
+func (e *engine) keyLock(key string) chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	l := e.locks[key]
 	if l == nil {
-		l = &sync.Mutex{}
+		l = make(chan struct{}, 1)
 		e.locks[key] = l
 	}
 	return l
@@ -764,7 +780,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	if len(rec.CheckoutDisks) > 0 {
 		g, gitErr := e.gitClient(rec.Key)
 		if gitErr == nil {
-			setupCtx, cancel := context.WithTimeout(ctx, bootTimeout)
+			setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
 			gitErr = g.Setup(setupCtx, rec.checkoutIdentities())
 			cancel()
 		}
@@ -847,7 +863,7 @@ func (e *engine) startKept(ctx context.Context, key string) error {
 // first is not the one awaited, whatever answers after: a restored guest
 // that dies comes back from its disks, with none of its processes.
 func (e *engine) waitHelper(ctx context.Context, key string, h helper) error {
-	ctx, cancel := context.WithTimeout(ctx, bootTimeout)
+	ctx, cancel := context.WithTimeout(ctx, BootTimeout)
 	defer cancel()
 	answered := make(chan error, 1)
 	var info guest.Info

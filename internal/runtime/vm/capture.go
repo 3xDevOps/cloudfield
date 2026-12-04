@@ -49,7 +49,10 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		}
 		slog.Warn("vm runtime: restore a saved VM for capture; starting it from its disks", "vm", key, "error", err)
 	}
-	unlock := r.vms.lock(key)
+	unlock, err := r.vms.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if r.vms.halted(ctx, key) {
 		if err := r.vms.resumeGuest(ctx, rec); err != nil {

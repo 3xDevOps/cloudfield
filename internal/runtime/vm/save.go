@@ -403,7 +403,10 @@ func (e *engine) awaitStopped(ctx context.Context, key string) error {
 // guest that still runs is never killed for a later error or the caller's
 // ctx ending. A VM with a virtio-fs share is never saved.
 func (e *engine) restore(ctx context.Context, key string) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
@@ -466,7 +469,7 @@ func (e *engine) restore(ctx context.Context, key string) error {
 			return err
 		}
 	}
-	live, cancel := context.WithTimeout(after, bootTimeout)
+	live, cancel := context.WithTimeout(after, BootTimeout)
 	defer cancel()
 	state := func() string {
 		s, _ := api.state(live)

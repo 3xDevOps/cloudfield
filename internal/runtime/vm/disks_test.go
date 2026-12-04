@@ -2,6 +2,8 @@ package vm
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +139,27 @@ func TestBootForCaptureStartsTheVCPUsOfAHeldVM(t *testing.T) {
 	}
 	if h.engine.halted(t.Context(), "run-b") || !g.isSessionFrozen() || len(g.boots) != boots {
 		t.Errorf("after the capture boot: halted %v, frozen %v, boots %d, want %d", h.engine.halted(t.Context(), "run-b"), g.isSessionFrozen(), len(g.boots), boots)
+	}
+}
+
+// A capture boot waits for the lock of a VM no longer than its context, as
+// a call that holds the lock can run on past the capture's limit.
+func TestBootForCaptureGivesUpWaitingForAHeldLock(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	unlock := h.engine.lock("run-a")
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	booted := make(chan error, 1)
+	go func() { booted <- (&Runtime{vms: h.engine}).BootForCapture(ctx, runtime.ID(idPrefix+"run-a")) }()
+	select {
+	case err := <-booted:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("capture boot behind a held lock = %v, want its context's deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the capture boot still waits for the lock after its context ended")
 	}
 }
 

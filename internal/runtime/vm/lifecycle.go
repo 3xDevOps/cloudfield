@@ -559,7 +559,10 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 // paused session. Any other VM's vCPUs stop. The guest keeps its memory
 // either way.
 func (e *engine) pause(ctx context.Context, key string) error {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	rec, err := e.requireRunning(ctx, key, "pause")
 	if err != nil {

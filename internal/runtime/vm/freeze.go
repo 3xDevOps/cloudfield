@@ -52,10 +52,12 @@ func (e *engine) frozen(key string) bool {
 // one that does not run.
 func (e *engine) freeze(key string) (bool, error) {
 	l := e.keyLock(key)
-	if !l.TryLock() {
+	select {
+	case l <- struct{}{}:
+	default:
 		return false, fmt.Errorf("vm runtime: freeze VM %s: it is starting, stopping, saving or restoring", key)
 	}
-	defer l.Unlock()
+	defer func() { <-l }()
 	if e.frozen(key) {
 		return false, nil
 	}
