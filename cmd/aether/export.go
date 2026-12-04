@@ -44,20 +44,29 @@ func runExport(args []string) error {
 		return errors.New("usage: " + exportUsage)
 	}
 	path := cmp.Or(*out, "cloudfield-export-"+time.Now().Format(time.DateOnly)+".json")
+	sections, err := onlySections(fs, *only)
+	if err != nil {
+		return err
+	}
+	return withControl(func(c *protocol.Client) error {
+		return export(c, os.Stdout, path, sections, *dryRun)
+	})
+}
+
+// onlySections is the sections --only names, none when it was not given.
+func onlySections(fs *flag.FlagSet, only string) ([]string, error) {
 	var sections []string
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "only" {
-			for _, s := range strings.Split(*only, ",") {
+			for _, s := range strings.Split(only, ",") {
 				sections = append(sections, strings.TrimSpace(s))
 			}
 		}
 	})
 	if slices.Contains(sections, "") {
-		return errors.New("--only names no section; give " + strings.Join(portable.Sections, ", ") + ", or leave it out for all")
+		return nil, errors.New("--only names no section; give " + strings.Join(portable.Sections, ", ") + ", or leave it out for all")
 	}
-	return withControl(func(c *protocol.Client) error {
-		return export(c, os.Stdout, path, sections, *dryRun)
-	})
+	return sections, nil
 }
 
 // export asks the server for the caller's file and writes it to path,
