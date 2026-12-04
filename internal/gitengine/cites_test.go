@@ -41,11 +41,11 @@ func TestCitedBlobsLeavesMissingCitationsUnresolved(t *testing.T) {
 	}
 	commit, blob := revParse("HEAD"), revParse("HEAD:docs/a.md")
 
-	got, err := e.CitedBlobs(ctx, "ws1", commit, []string{"docs/a.md", "docs/gone.md", "docs", "../x", "./docs/a.md", "docs/", "docs/../docs/a.md", "."})
+	got, err := e.CitedBlobs(ctx, "ws1", commit, []string{"docs/a.md", "docs/gone.md", "docs", "../x", "./docs/a.md", "docs/", "docs/../docs/a.md", ".", "docs/a.md/", "docs/a.md/.", ":(glob)docs/*.md", "docs/*.md"})
 	if err != nil {
 		t.Fatalf("CitedBlobs: %v", err)
 	}
-	if want := []string{blob, "", "", "", blob, "", "", ""}; !slices.Equal(got, want) {
+	if want := []string{blob, "", "", "", blob, "", "", "", "", "", "", ""}; !slices.Equal(got, want) {
 		t.Errorf("CitedBlobs = %q; want the file's blob and the rest unresolved %q", got, want)
 	}
 	for name, c := range map[string]struct {
@@ -56,9 +56,16 @@ func TestCitedBlobsLeavesMissingCitationsUnresolved(t *testing.T) {
 		"short commit":   {"ws1", commit[:7]},
 		"missing repo":   {"ws2", commit},
 	} {
-		got, err := e.CitedBlobs(ctx, c.ws, c.commit, []string{"docs/a.md"})
-		if err != nil || !slices.Equal(got, []string{""}) {
-			t.Errorf("%s: CitedBlobs = %q, %v; want unresolved without an error", name, got, err)
+		blobs, citeErr := e.CitedBlobs(ctx, c.ws, c.commit, []string{"docs/a.md"})
+		if citeErr != nil || !slices.Equal(blobs, []string{""}) {
+			t.Errorf("%s: CitedBlobs = %q, %v; want unresolved without an error", name, blobs, citeErr)
 		}
+	}
+	loop := filepath.Join(e.cfg.ReposDir, "ws3.git")
+	if err = os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = e.CitedBlobs(ctx, "ws3", commit, []string{"docs/a.md"}); err == nil {
+		t.Errorf("unreadable repo: CitedBlobs = %q; want an error so the version stays pending", got)
 	}
 }
