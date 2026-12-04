@@ -419,7 +419,7 @@ describe('Claude Code logins', () => {
     const work = within(claudeRow()).getByRole('listitem', { name: 'Login work' })
     expect(work.textContent).toContain('it holds no sign-in right now')
     fireEvent.click(within(work).getByRole('button', { name: 'Sign in again to work' }))
-    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001' })
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
     expect(within(claudeRow()).getByRole('listitem', { name: 'Login default' }).textContent).toContain('Your default login, kept in your home.')
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Add login' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })

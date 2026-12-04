@@ -117,7 +117,10 @@ function NameStep({ taken, shareNew, ready, choice, perUseUnshared, sharedWith, 
 
 /** Adds a Claude Code login, or signs an added one in again, in a sign-in container of its own. */
 function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) {
-  const { logins, signIn, shareNew, error: readError, reload } = useAgentLogins(client, true)
+  const { logins, signIn: listedSignIn, shareNew, error: readError, reload } = useAgentLogins(client, true)
+  // A sign-in whose result arrived is over, though the list read before it still names it.
+  const [over, setOver] = useState<string | null>(null)
+  const signIn = listedSignIn?.login_id === over ? null : listedSignIn
   const [phase, setPhase] = useState<Phase>(() => target.mode === 'add' && target.login
     ? { step: 'sign-in', id: target.login, name: '' }
     : { step: 'name', replaces: target.mode === 'again' ? target.login : undefined })
@@ -137,6 +140,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const offered = phase.step === 'name' ? signIn?.login_id : undefined
   useSignInResult(client, loginAgent, running?.id ?? offered, (outcome) => {
     if (running) setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, outcome })
+    else if (offered) setOver(offered)
     void reload()
   })
 
@@ -226,6 +230,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
     )
   }
 
+  const startError = error && <Callout tone="failed" role="alert" title="Sign-in not started"><span className="font-code"><ServerText text={error} /></span></Callout>
   const title = replacing ? <>Sign in to <span className="font-code">{replacing.name}</span> again</> : named ? 'Add a Claude Code login' : 'Sign in again'
   return (
     <>
@@ -238,9 +243,10 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         </DialogDescription>
       </DialogHeader>
       <StepIndicator steps={steps} current={0} />
-      {!logins && readError ? (
+      {readError ? (
         <>
           <StepBody>
+            {startError}
             <Callout tone="failed" role="alert" title="Your logins were not read">
               <span className="font-code"><ServerText text={readError} /></span>
             </Callout>
@@ -252,12 +258,13 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
         </>
       ) : signIn ? (
         <StepBody>
+          {startError}
           <RunningSignIn signIn={signIn} client={client} agent={loginAgent} onReturn={() => setPhase({ step: 'sign-in', id: signIn.login_id, name: signIn.name, replaces: signIn.replaces ?? null })} onCancelled={() => void reload()} />
         </StepBody>
       ) : replacing ? (
         <>
           <StepBody>
-            {error && <Callout tone="failed" role="alert" title="Sign-in not started"><span className="font-code"><ServerText text={error} /></span></Callout>}
+            {startError}
           </StepBody>
           <div className={dialogFooterClass}>
             <Button variant="secondary" disabled={busy} onClick={closeSignIn}>Cancel</Button>
@@ -267,6 +274,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
       ) : replaces && logins ? (
         <>
           <StepBody>
+            {startError}
             <Callout tone="failed" role="alert">Login {(replaces === target.login && target.name) || replaces} is no longer in your logins.</Callout>
           </StepBody>
           <div className={dialogFooterClass}>

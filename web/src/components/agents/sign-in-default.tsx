@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { label } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
 import { LoginFacts, NothingAdded, StepBody } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { ServerText } from '@/components/ui/server-text'
 import { DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { StepIndicator } from '@/components/ui/step-indicator'
 import type { Api } from '@/lib/api'
@@ -35,9 +36,16 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const { agents } = useAgentList(client)
   const agent = agents?.find((item) => item.name === target.agent)
   const claude = target.agent === loginAgent
-  const logins = useAgentLogins(client, claude && useLoginsServer())
+  const loginsOn = claude && useLoginsServer()
+  const logins = useAgentLogins(client, loginsOn)
   const reloadLogins = useRef(logins.reload)
   reloadLogins.current = logins.reload
+  // Done shows the default login only from a list read after the exit, as an older one holds the account before the sign-in.
+  const [loginsRead, setLoginsRead] = useState<'reading' | 'read' | 'failed'>('reading')
+  const readLogins = useCallback(() => {
+    setLoginsRead('reading')
+    void reloadLogins.current().then((landed) => setLoginsRead(landed ? 'read' : 'failed'))
+  }, [])
   const [attempt, setAttempt] = useState(0)
   const [tab, setTab] = useState(() => loginTab(target.agent))
   const [exited, setExited] = useState(false)
@@ -61,9 +69,9 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
       },
       (err: unknown) => live && setEnded({ error: message(err) }),
     )
-    if (claude) void reloadLogins.current()
+    if (loginsOn) readLogins()
     return () => { live = false }
-  }, [client, exited, target.agent, claude])
+  }, [client, exited, target.agent, loginsOn, readLogins])
   useEffect(() => {
     if (!cancelling || exited) return
     const timer = setTimeout(() => input.current?.send('\x15exit\r'), exitAfterMs)
@@ -106,7 +114,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
     const failure = 'error' in ended ? ended.error
       : read!.login_problem ? `${name} is still signed out: ${read!.login_problem}`
         : read!.login_found === false ? `${agent?.login_command} ended, but no login was found in your home` : null
-    const login = claude ? logins.logins?.find((item) => item.id === 'default') : undefined
+    const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
     return (
       <>
         {header}
@@ -118,6 +126,13 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
             <StepBody>
               <Callout tone="done" title={<span role="status">{login ? <LoginFacts login={login} /> : 'Login found'}</span>}>
                 {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
+                {loginsOn && loginsRead === 'reading' && <p className="text-ui-sm text-muted">Reading your logins…</p>}
+                {loginsOn && loginsRead === 'failed' && (
+                  <div className="flex flex-col items-start gap-2">
+                    <p role="alert" className="font-code text-ui-sm break-words text-state-failed"><ServerText text={logins.error ?? ''} /></p>
+                    <Button size="sm" variant="secondary" onClick={readLogins}>Retry</Button>
+                  </div>
+                )}
               </Callout>
             </StepBody>
             <div className={dialogFooterClass}>

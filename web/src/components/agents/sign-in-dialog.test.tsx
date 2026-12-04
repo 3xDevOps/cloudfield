@@ -270,6 +270,17 @@ describe('sign-in dialog: reading the logins', () => {
     expect(within(dialog).getByRole('switch', { name: 'Use for shares' })).toHaveProperty('disabled', true)
   })
 
+  it('shows the refusal of a Start on a login removed elsewhere verbatim', async () => {
+    const user = userEvent.setup()
+    const client = show({ agentLoginAdd: vi.fn(async () => { throw new Error('agent.login.add: no login lgn-work0000001') }) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id, name: 'work' }))
+    const dialog = await screen.findByRole('dialog')
+    vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback] }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
+    await waitFor(() => expect(within(dialog).getByText(/no longer in your logins/)).toBeDefined())
+    expect(within(dialog).getByText('agent.login.add: no login lgn-work0000001')).toBeDefined()
+  })
+
   it('says a login removed elsewhere is gone, instead of reading forever', async () => {
     const user = userEvent.setup()
     show({ agentLoginState: vi.fn(async () => state({ logins: [fallback] })) })
@@ -310,6 +321,28 @@ describe('sign-in dialog: returning', () => {
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback, work, added] }))
     await act(async () => end(added))
     expect(await within(dialog).findByRole('heading', { name: 'Added work2' })).toBeDefined()
+  })
+
+  it('drops the offered sign-in on its result before the list is read again, and shows a failed reread with Retry', async () => {
+    const user = userEvent.setup()
+    let end = (_: AgentLogin) => {}
+    let fail = (_: Error) => {}
+    const signIn = { login_id: 'lgn-run00000006', name: 'elsewhere', ends_at: new Date(Date.now() + 5 * 60_000).toISOString() }
+    const client = show({
+      agentLoginState: vi.fn(async () => state({ sign_in: signIn })),
+      agentLoginResult: vi.fn(() => new Promise<AgentLogin>((resolve) => { end = resolve })),
+    })
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('button', { name: 'Return to the sign-in' })
+    vi.mocked(client.agentLoginState).mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+    await act(async () => end({ id: signIn.login_id, name: 'elsewhere', kind: 'subscription', automatic: true, shared: true, position: 2 }))
+    expect(within(dialog).queryByRole('button', { name: 'Return to the sign-in' })).toBeNull()
+    await act(async () => fail(new Error('agent.login.list: the server is restarting')))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('agent.login.list: the server is restarting')
+    vi.mocked(client.agentLoginState).mockResolvedValue(state())
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('textbox', { name: 'Name' })).toBeDefined()
   })
 
   it('drops the running sign-in it offers once another device ends it', async () => {
@@ -436,6 +469,28 @@ describe('sign-in dialog: default login', () => {
     await within(dialog).findByRole('button', { name: 'Done' })
     const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
     expect(document.getElementById(share.getAttribute('aria-describedby')!)!.textContent).toBe('A share cannot use this kind of login.')
+  })
+
+  it('shows Done for a default login only from the list read after the exit, with a failed read verbatim and Retry', async () => {
+    const user = userEvent.setup()
+    const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', login_found: false })
+    let fail = (_: Error) => {}
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'first' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(tabSockets()).toHaveLength(1))
+    accept(tabSockets()[0]!)
+    vi.mocked(client.agentList).mockResolvedValue([{ ...claude, login_found: true }])
+    vi.mocked(client.agentLoginState).mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+    act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
+    expect(await within(dialog).findByText('Reading your logins…')).toBeDefined()
+    expect(within(dialog).queryByRole('switch', { name: 'Use for shares' })).toBeNull()
+    await act(async () => fail(new Error('agent.login.list: the server is restarting')))
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('agent.login.list: the server is restarting')
+    expect(within(dialog).queryByRole('switch', { name: 'Use for shares' })).toBeNull()
+    vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [{ ...fallback, kind: 'console', per_use: true }] }))
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('switch', { name: 'Use for shares' })).toBeDefined()
   })
 
   it('reads the login back once the command exits, and says when the agent is still signed out', async () => {

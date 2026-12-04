@@ -7396,8 +7396,9 @@ scrolls; wider, it is 576px, and 768px on the Sign in step. A
 that added nothing crosses out the last step and names it "Not added".
 
 Until `agent.login.list` answers, **Start sign-in** and **Use for shares**
-are disabled; a failed read shows the error verbatim with **Retry** and
-**Cancel**.
+are disabled; a failed read, a later one too, shows the error verbatim
+with **Retry** and **Cancel**. A refused **Start sign-in** shows the
+server's words verbatim whatever else the step shows.
 
 **Name** checks the name as it is typed against the server's rule
 (`lib/login-name.ts`, matching `domain.ValidateLoginName`, and not a name the
@@ -7465,7 +7466,8 @@ another device finds it: the Claude Code row and every dialog entry show
 filled Sign in or Return to the sign-in, it holds the header primary, so the
 phone tab bar's **New** is drawn unfilled. The page and the dialog's card
 wait on its result and read the list again when it ends, so one finished
-or cancelled on another device disappears; the page reads it again when
+or cancelled on another device disappears; the dialog drops its card on
+the result itself, before that read; the page reads it again when
 the dialog closes. **Return to the sign-in** takes the listed sign-in as
 it is: an add ends as "Added", one with `sign_in.replaces` as "Signed in
 again", and **Start again** repeats that same kind. **Sign in again** of an
@@ -7484,7 +7486,10 @@ after the agent exits reaches a shell. **Paste code** shows for Claude Code
 only. **Cancel sign-in** is enabled once the terminal attached, as the
 command is typed at the attach; it sends Ctrl-C, then `exit` two seconds
 later if the tab is still open. When the tab exits the dialog reads `agent.list` again and
-shows the login it found, or why the agent is still signed out. A default
+shows the login it found, or why the agent is still signed out. For
+Claude Code, **Done** shows the default login's facts and switches only
+from the `agent.login.list` read after the exit: "Reading your logins…"
+until it lands, and a failed read verbatim with **Retry**. A default
 Console or API-key login's **Use for shares** says "A share cannot use this
 kind of login.", as on its row. A dropped
 connection leaves the tab running and says so.
