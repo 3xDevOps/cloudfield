@@ -58,9 +58,27 @@ func mustCall(t *testing.T, c *protocol.Client, method string, params, out any) 
 	}
 }
 
-// confirmed previews p, then writes it with the preview's plan, as the
-// CLI does once the member says yes.
+// confirmed previews p, then writes it with the preview's plan and the
+// recipe it showed, as the CLI does once the member says yes; like the
+// CLI it says it shows recipes.
 func confirmed(t *testing.T, c *protocol.Client, p protocol.MemberImportParams) protocol.MemberImportResult {
+	t.Helper()
+	var preview, done protocol.MemberImportResult
+	p.DryRun, p.Recipe = true, true
+	mustCall(t, c, protocol.MethodMemberImport, p, &preview)
+	p.DryRun, p.Plan = false, preview.Plan
+	for _, it := range preview.Items {
+		if it.Item == portable.SectionRecipe && it.Outcome == protocol.ImportAdd {
+			p.RecipeSHA256 = it.SHA256
+		}
+	}
+	mustCall(t, c, protocol.MethodMemberImport, p, &done)
+	return done
+}
+
+// dashboardConfirmed previews p and writes it with the preview's plan, as
+// a client that shows no recipe does: no recipe or recipe_sha256.
+func dashboardConfirmed(t *testing.T, c *protocol.Client, p protocol.MemberImportParams) protocol.MemberImportResult {
 	t.Helper()
 	var preview, done protocol.MemberImportResult
 	p.DryRun = true
@@ -257,7 +275,7 @@ func TestMemberImportAddsNothingOutsideYourReach(t *testing.T) {
 	var replies []byte
 	var preview protocol.MemberImportResult
 	mustCall(t, danaC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: []byte(file), DryRun: true}, &preview)
-	for _, res := range []protocol.MemberImportResult{preview, confirmed(t, danaC, protocol.MemberImportParams{Content: []byte(file)})} {
+	for _, res := range []protocol.MemberImportResult{preview, dashboardConfirmed(t, danaC, protocol.MemberImportParams{Content: []byte(file)})} {
 		if !slices.Equal(outcomes(res), wantItems) || !slices.Equal(res.LeftAlone, []string{"recipe"}) {
 			t.Fatalf("%q, left alone %q; want %q", outcomes(res), res.LeftAlone, wantItems)
 		}
@@ -266,6 +284,10 @@ func TestMemberImportAddsNothingOutsideYourReach(t *testing.T) {
 			t.Fatal(err)
 		}
 		replies = append(replies, raw...)
+	}
+	nullRecipe := []byte(`{"format":"cloudfield-export","version":1,"preferences":[{"text":"Prefer short commit messages","enabled":true,"workspace":""}],"recipe":null}`)
+	if res := dashboardConfirmed(t, danaC, protocol.MemberImportParams{Content: nullRecipe}); len(res.Items) != 1 || !slices.Equal(res.LeftAlone, []string{"recipe"}) {
+		t.Fatalf("a null recipe = %q, left alone %q", outcomes(res), res.LeftAlone)
 	}
 	if prefs, _ := stored(t, e, dana.ID); len(prefs) != store.MaxPreferences {
 		t.Fatalf("Dana has %d preferences, want %d", len(prefs), store.MaxPreferences)
