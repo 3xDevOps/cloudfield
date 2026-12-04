@@ -224,8 +224,9 @@ The edge cannot know a connector request's account: the server minted the
 token. The server can: its grant records the authorizing edge account or
 edge device (`internal/store/identity.go:217-220`).
 
-- **Server, protocol 9** (the version after step 4's 8; re-check
-  `edgeproto.Version` on `main` before merging): on each relayed MCP
+- **Server, protocol 10** (decided 2026-12-04: step 4's protocol-8 PR takes 8
+  and the edge's signed control messages, which merge before this PR, take 9;
+  re-check `edgeproto.Version` on `main` before merging): on each relayed MCP
   response whose request it authenticated with a connector grant tied to an
   edge account, the server sets the response header
   `Aether-Edge-Account: <provider>:<subject>`. The edge agent's `serveHTTP`
@@ -243,10 +244,10 @@ edge device (`internal/store/identity.go:217-220`).
 - Bytes of a request that spans a month boundary land in the month of its
   end, so one month's connector column can lead the server row by that
   request's bytes; it never changes `egress` or "not attributed".
-- A server below protocol 9 names no account: its connector bytes are
+- A server below protocol 10 names no account: its connector bytes are
   per server only, and `usage` says so for that server.
 
-**Who speaks protocol 9.** The edge protocol version is one integer each
+**Who speaks protocol 10.** The edge protocol version is one integer each
 build announces (`edgeproto.Version`, `edgeproto.go:29`) and checks against
 `MinVersion` 1 (`edgeproto.go:39-46`); `MinVersion` stays 1.
 
@@ -257,15 +258,12 @@ build announces (`edgeproto.Version`, `edgeproto.go:29`) and checks against
 | Client (`cloudfield`) | No | Clients never see the header and send no connector traffic through this path's change |
 | Regional relay | No | Relays carry no connector traffic (only `ssh` is carried, `connect.go:159`) and have no edge protocol version; their command capability is `control` in `RegionalInfo` (4.1) |
 
-**Riding on 8.** A version number promises that every build announcing it
-does everything up to it. PR 5 can share 8 with step 4 only if no build is
-published between step 4's protocol-8 PR and PR 5 (any published build,
-including a nightly). If one is, an edge on 8 could meet a server on 8 that
-never sends the header and wrongly read its silence as "no account"; then PR
-5 takes 9. The PR re-checks `edgeproto.Version` on `main` and the release
-tags just before merging and picks accordingly.
+**Number.** PR 5 takes protocol 10, whatever is published between step 4's
+protocol-8 PR and it: 9 belongs to the edge's signed control messages, which
+merge first (decided 2026-12-04). No sharing of 8. If those have not merged
+when PR 5 is ready, PR 5 waits for them rather than taking 9.
 
-**An edge on 9 with a server on the current release (7, or 8).**
+**An edge on 10 with a server on the current release (7, or 8).**
 
 - Counted where: every connector byte still counts in the meter and in that
   server's `server_bytes` row through the http connection's `used`
@@ -273,7 +271,7 @@ tags just before merging and picks accordingly.
 - Shown how: `usage --by server` prints `CONNECTOR per server only
   (protocol 7)` for that server; `usage --by account` cannot show those
   bytes under any account and its header line says `connector bytes of
-  servers below protocol 9 are counted per server only`.
+  servers below protocol 10 are counted per server only`.
 - Blocked account's connector there: **not refused**. The edge cannot tell
   whose request it is, and no response names the account, so neither the
   header check nor the token map (3.3) ever fires. The account block's
@@ -487,7 +485,7 @@ enforces the block itself:
   the server before the edge learns its account; its answer is refused.
   So a blocked person's connector can make one request per token per edge
   start, and never receives an answer.
-- Servers below protocol 9 name no account: the block does not reach their
+- Servers below protocol 10 name no account: the block does not reach their
   connector. The block's output names them (3.5), from the servers the
   account is a member of or reached, the lists `DeleteAccount` already builds
   (`store/admin.go:194-206`, `store/deletions.go:69-72`), with: "block
@@ -819,7 +817,7 @@ start are lost to both meter and counts, as the meter loses them today
   runs on the migrated database unmigrated (`edgestore.go:342-346`); the
   updater's rollback keeps the database (`scripts/edge-update.sh:379-392`).
   `packaging/edge/upgrade.json` moves to `store_schema` 5, floor 1, and with
-  PR 5 to protocol 9.
+  PR 5 to protocol 10.
 - After a rollback: the older binary meters but does not attribute (the
   `usage` rollback line grows); blocks close nothing live (today's
   behaviour); relays that were under control close their links 2 minutes
@@ -827,7 +825,7 @@ start are lost to both meter and counts, as the meter loses them today
   today; `DeleteAccount` still removes the account's byte rows through the
   cascade; no prune runs until the next upgrade's start. Upgrading again
   resumes; nothing to repair.
-- Servers below protocol 9 are unaffected; their connector bytes stay per
+- Servers below protocol 10 are unaffected; their connector bytes stay per
   server. Clients are unaffected.
 - Qualification (`docs/testing.md:1013-1062`, `TestEdgeUpgrade`), extended:
   - after the update, a connection of the test account is open, `usage`
@@ -860,7 +858,7 @@ Eight, each under about 400 lines. Step 3 touches `internal/edge/store` and
 | 2 | `feat(edge): add aether-edge usage to show who relays the most bytes` - the operator sees the month's top accounts and servers and the not-attributed split, and can alert on the largest share. | `cmd/aether-edge/{usage,main,metrics}.go`, `internal/edge/store/usage.go`, `cmd/aether-edge/admin_test.go`, `docs/edge.md` (Operator commands, Monitoring). About 300 | output and `--json` on a fixture database incl. rollback line and per-relay causes; read-only open beside a running edge; metrics carry no id | After 1. Parallel with everything else |
 | 3 | `feat(edge): end a blocked server's or account's open connections without a restart` - a block refuses the party at once and closes what is open within about a second. | `internal/edge/service/{block,access,service}.go`, `internal/edge/store/admin.go` (key sets read), `internal/edge/relay/{relay,connect,control}.go`, `cmd/aether-edge/admin.go`, `docs/edge.md` (Revoking access, Operator commands). About 380, no migration | spliced, claim, connector and carried closed with the right reason; claim attempt during a server block refused; server that stops reading its control socket gains no connection; token-check race; block by an older CLI applied; block committed before the first poll applied; end-to-end: an open `cloudfield` session ends and prints the reason | After step 3's index (same files). Parallel with 1, 2, step 4 |
 | 4 | `feat(edge): record who ran each block and confirm what the edge closed` - each block has an audit row of what the command knew, and the command says what the edge closed and did not reach. | `internal/edge/store/{edgestore,admin,operator}.go`, `internal/edge/service/block.go`, `cmd/aether-edge/{admin,audit}.go`, `packaging/edge/upgrade.json`, `docs/edge.md`, `docs/privacy.md`, `internal/edge/edgetest` upgrade check. About 350 | row in the block's transaction with uid, user, `SUDO_USER`, args; repeated block closes again and confirms; confirmation, timeout and no-edge outputs; journald line; older-CLI block listed without row; qualification: block after update, rollback unmigrated | After 3, and after 1 for the migration number |
-| 5 | `feat(edgeagent): name the edge account on each relayed connector response` - a server tells its edge whose connector grant each MCP request used. | `internal/edge/proto/{edgeproto,api}.go` (protocol 9, header name), `internal/edge/agent/http.go`, the connector handler in `internal/connector/`, `packaging/edge/upgrade.json`, `docs/connectors.md`, `docs/edge.md` (MCP connectors, version table). About 200 | header set for an account grant and a device grant, absent for a pairing-code grant and an unauthenticated request; absent below protocol 9 | After step 4's protocol-8 PR. Shares 8 only if no build is published between the two; otherwise 9 (1.4). Parallel with 1 to 4 |
+| 5 | `feat(edgeagent): name the edge account on each relayed connector response` - a server tells its edge whose connector grant each MCP request used. | `internal/edge/proto/{edgeproto,api}.go` (protocol 10, header name), `internal/edge/agent/http.go`, the connector handler in `internal/connector/`, `packaging/edge/upgrade.json`, `docs/connectors.md`, `docs/edge.md` (MCP connectors, version table). About 200 | header set for an account grant and a device grant, absent for a pairing-code grant and an unauthenticated request; absent below protocol 10 | After step 4's protocol-8 PR. Protocol 10 (9 is the signed control messages, merged first; 1.4). Parallel with 1 to 4 |
 | 6 | `feat(edge): count connector bytes per account and refuse a blocked account's connector` - connector bytes reach the account that made them, and an account block stops its connector. | `internal/edge/relay/{http,relay}.go`, `internal/edge/service/block.go`, `docs/edge.md` (Revoking access), `docs/privacy.md`. About 300 | bytes land in `connector`; header never forwarded; response naming a blocked account replaced by 403 before any byte; open streaming request cancelled on block; mapped token refused before forwarding; map bound and expiry; server below 9 listed as not reached | After 1, 3, 5 |
 | 7 | `feat(regional): count bytes per connection and take the edge's signed commands` - a relay counts each link, closes links on the edge's word, and closes links the edge no longer holds. | `internal/edge/proto/{regionalcommand,api}.go`, `internal/edge/regional/{regional,control}.go`, `docs/edge.md` (Regional relays). About 400 | context prefix-free incl. step 4's; scope, expiry, size; older `seq` refused; close with reason; closed id refused 90 s with valid passes; links held when a new instance's first command arrives are closed at its second unless listed; link unlisted at `k0+2` closed, at `k0+1` kept; answer echoes `edge_instance` and `seq`; silence 2 min closes all and returns to pass-only; ended kept until `ack`, 10 min, 8,192 cap into `forgotten`; `total` equals listed plus reported; unsigned caller learns nothing; current edge unaffected | After step 4's regional two-key PR (verifies under its key set), or parallel and rebased on it. Parallel with 1 to 6 |
 | 8 | `feat(edge): count and close connections at regional relays` - bytes at relays reach the same counts, every edge-side end and every block closes the link there, and an older relay is shown as such. | `internal/edge/relay/{regionals,connect,relay}.go`, `cmd/aether-edge/{metrics,usage}.go`, `docs/edge.md`, `docs/testing.md` (Edge upgrade qualification), `internal/edge/edgetest` relay checks. About 400 | attribution into `regional`; `unknown-conn`, `relay-forgot`, `no-counts` land once; egress unchanged by control; answer timeout re-reported, not lost; block closes a carried link whose server ignores `close_conn`; server away past `CarriedGrace` leaves no link; hand-off gated on a successful command; older relay keeps hand-offs and shows why; qualification: older relay beside new edge | After 1, 3, 7 |
@@ -922,7 +920,7 @@ No finding is rebutted.
 2. **Granularity.** Server and account per UTC month, no device. Pick: yes;
    no action works on a device, and device labels are more personal data.
 3. **Servers telling the edge whose connector made each request**
-   (protocol 9). New personal data flowing from servers to the edge: which
+   (protocol 10). New personal data flowing from servers to the edge: which
    account used a connector, held in memory as a token-hash map and stored
    only as monthly bytes. Pick: yes; without it an account block cannot
    reach the connector and connector bytes stay per server.
@@ -965,8 +963,8 @@ From two lead rulings, revised in place:
    3.5, PR 7's tests, the qualification in 5, the S1 row in 9, and decision
    4. Attribution is 4.5; hand-off, older relay, newer relay, "stays as
    today" are 4.6 to 4.9.
-2. **Protocol number.** 1.4 now states who speaks 9 (server and edge; not
-   clients or relays), when PR 5 may share 8, and what an edge on 9 does
+2. **Protocol number.** 1.4 now states who speaks 10 (server and edge; not
+   clients or relays), that PR 5 takes 10, and what an edge on 10 does
    with an older server: connector bytes in the server row only, shown as
    per server in `usage`, and a blocked account's connector there is not
    refused, only listed as not reached.
