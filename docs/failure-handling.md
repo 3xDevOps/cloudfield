@@ -2113,7 +2113,7 @@ asleep in memory stays paused in memory across it, and its
 `--vm-unload-after` runs on from its sleep. The stop does not wait for it:
 a paused guest answers nothing, so the server closes its connection to the
 agent without asking the guest, as a kill of the server does. On a
-bare-metal test host a stop over 1, 5 and 20 such VMs took 9, 17 and 54 ms
+bare-metal test host a stop over 1, 5 and 20 such VMs took 10, 24 and 47 ms
 (`TestKVMServerStopDoesNotWaitOnHaltedVMs`); asking each guest first took
 9 seconds whatever their number. The new server holds no
 connection into it, so its next wake runs it again and reattaches to its
