@@ -74,6 +74,9 @@ type Keeper struct {
 	sessionID  string
 	exit       *Exit
 	stderr     []byte
+	// stderrLine is the start of the adapter's stderr line still being
+	// written.
+	stderrLine []byte
 	ended      chan struct{}
 	endOnce    sync.Once
 	stopped    bool
@@ -142,6 +145,8 @@ type attacher struct {
 	// control frames before it is dropped.
 	preempted bool
 	gone      bool
+	// timed counts the timing lines it was sent.
+	timed int
 }
 
 func New(cfg Config) *Keeper {
@@ -205,19 +210,44 @@ func (k *Keeper) writeAgent() {
 // its exit or went away.
 func (k *Keeper) Ended() <-chan struct{} { return k.ended }
 
-// Stderr receives the adapter's stderr; the keeper keeps its tail.
+// Stderr receives the adapter's stderr; the keeper keeps its tail and sends
+// the attacher its timing lines.
 func (k *Keeper) Stderr() io.Writer { return stderrWriter{k} }
 
 type stderrWriter struct{ k *Keeper }
 
 func (w stderrWriter) Write(p []byte) (int, error) {
-	w.k.mu.Lock()
-	defer w.k.mu.Unlock()
-	w.k.stderr = append(w.k.stderr, p...)
-	if over := len(w.k.stderr) - stderrTail; over > 0 {
-		w.k.stderr = append(w.k.stderr[:0], w.k.stderr[over:]...)
+	k := w.k
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.stderr = append(k.stderr, p...)
+	if over := len(k.stderr) - stderrTail; over > 0 {
+		k.stderr = append(k.stderr[:0], k.stderr[over:]...)
 	}
+	k.stderrLine = append(k.stderrLine, p...)
+	for {
+		line, rest, ok := bytes.Cut(k.stderrLine, []byte{'\n'})
+		if !ok {
+			break
+		}
+		k.timingLocked(line[:min(len(line), stderrTail)])
+		k.stderrLine = rest
+	}
+	// Only its start decides whether a line is sent, and it is sent cut to
+	// the size of the tail.
+	k.stderrLine = k.stderrLine[:min(len(k.stderrLine), stderrTail)]
 	return len(p), nil
+}
+
+// timingLocked sends line to the attacher if it is a timing line.
+func (k *Keeper) timingLocked(line []byte) {
+	a := k.att
+	if a == nil || a.detaching || a.timed >= timingLines || !bytes.HasPrefix(line, []byte(timingPrefix)) {
+		return
+	}
+	a.timed++
+	a.ctrl = append(a.ctrl, frame{T: frameTiming, Data: bytes.Clone(line)})
+	k.cond.Broadcast()
 }
 
 // Pump relays the adapter's stdout until it ends.
