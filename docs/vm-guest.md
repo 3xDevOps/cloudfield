@@ -215,10 +215,11 @@ guests on each page size wrote 20000 files six times, filled and freed
 4 KiB pages and 1384 and 1392 MiB on 2 MiB pages, 558 and 574 MiB of that
 still in huge pages, and their saves wrote 1247 and 1254 MiB against 1241
 and 1252 MiB. An idle guest held 380 MiB against 411 MiB. With
-DAMON_RECLAIM on, how much such a guest swaps out varies from one guest to
-the next more than with the page size: after 8 to 9 idle minutes three
-guests on 4 KiB pages held 771, 869 and 1263 MiB and three on 2 MiB pages
-961, 1069 and 1267 MiB.
+DAMON_RECLAIM on, what such a guest keeps varies from one guest to the
+next: after 8 to 9 idle minutes five guests on 4 KiB pages held 771 to
+1263 MiB of the host, 986 MiB on average, and five on 2 MiB pages 961 to
+1267 MiB, 1106 MiB on average. In four of the five pairs run side by side
+the guest on 2 MiB pages kept more; why is not known.
 
 The server also sets the host's `khugepaged/max_ptes_none` to 0, so the
 kernel's khugepaged merges 4 KiB pages back into a huge page only where all
