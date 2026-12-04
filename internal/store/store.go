@@ -198,6 +198,12 @@ type Store interface {
 	SetRunRepos(ctx context.Context, id domain.RunID, repos []domain.RunRepo) error
 	// RunsWithExtraRepo lists the runs that mount a workspace as an extra repository.
 	RunsWithExtraRepo(ctx context.Context, workspace domain.WorkspaceID) ([]domain.RunID, error)
+	// The branches of ended sessions Cloudfield has not published
+	// (store/publish_refusals.go).
+	SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error
+	DeletePublishRefusal(ctx context.Context, run, key domain.RunID) error
+	DeletePublishRefusals(ctx context.Context, run domain.RunID) (int64, error)
+	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	// SetRunAgentSession records only the agent's own session id
 	// (Run.HarnessSessionID), leaving every other field untouched.
 	SetRunAgentSession(ctx context.Context, id domain.RunID, session string) error
