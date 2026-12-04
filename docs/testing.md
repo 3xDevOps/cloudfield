@@ -1477,8 +1477,10 @@ unit tests already run in `make test`, and the helper's reap every child of
 the test binary, the VM monitor's too. The `internal/runtime/vm` tests write
 the host's huge page settings as a server does
 ([install.md](install.md#hosts-for-vm-sessions)) and leave them so until a
-reboot: `shmem_enabled` at `advise` unless it read `deny`, and
-`khugepaged/max_ptes_none` at 0. Build the kernel first:
+reboot: `shmem_enabled` at `advise` and `khugepaged/max_ptes_none` at 0.
+Where `shmem_enabled` reads `deny` they write neither, and
+`TestKVMGuestMemoryUsesHugePages` and
+`TestKVMReturnedGuestMemoryStaysWithTheHost` skip. Build the kernel first:
 
 ```sh
 make kernel

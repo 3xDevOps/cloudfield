@@ -204,6 +204,13 @@ four boots each (`shmem_enabled` at `never` against `advise`):
 | First write of 600 MiB to `/dev/shm`, then the same write again | 589 to 625 ms, 74 to 79 ms | 86 to 88 ms, 63 to 77 ms |
 | Guest memory on the host after the boot | 359 to 360 MiB | 380 to 386 MiB |
 
+The write is `dd if=/dev/zero of=/dev/shm/fill bs=1M count=600 conv=notrunc`,
+timed from the host and run twice without removing the file.
+`TestKVMGuestMemoryUsesHugePages` boots a 1-vCPU VM of 8 GiB three times on
+each setting and logs the medians of the last three rows: there the unit
+used 525 ms of CPU against 233 ms, the write took 581 ms then 72 ms against
+83 ms then 62 ms, and the host held 353 MiB against 362 MiB.
+
 A page the guest frees still goes back alone: the host splits the huge page
 it is in and frees the page, and memory the guest touches again in a split
 range comes back in 4 KiB pages. The host holds what the guest holds, plus
