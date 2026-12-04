@@ -369,6 +369,9 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 }
 
 func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("signal")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.signal(ctx, key, sig)
 	}
@@ -483,6 +486,9 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 }
 
 func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
+	if v, ok := r.onHost(id); ok {
+		return nil, v.notHere("dial the socket of")
+	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.dialSocket(ctx, key, path)
 	}

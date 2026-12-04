@@ -52,6 +52,10 @@ type remoteVM struct {
 	generation int64
 	spec       *hostpb.HostSpec
 	state      *hostpb.VMState
+	// listSeen is set once a List sources the state. A call reply carries no
+	// user, so before the first List an empty User would read as root;
+	// inspect reports success only after listSeen.
+	listSeen bool
 }
 
 // remoteWaitPoll is how often Wait asks a host for its VMs.
@@ -93,6 +97,10 @@ func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
 // errNotHere is a call that does not reach a VM on another machine yet.
 var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
 
+// errRefused is a host's definitive refusal of a call (a clean StatusRefused,
+// not the never-received variant). A create it refuses made no VM.
+var errRefused = errors.New("the host refused the call")
+
 func (v *remoteVM) notHere(what string) error {
 	return fmt.Errorf("vm runtime: %s session %s on machine %s: %w", what, v.run, v.host, errNotHere)
 }
@@ -131,8 +139,16 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	m.vms[run] = v
 	m.mu.Unlock()
 	// Routed even when the create fails: the host may have made the VM
-	// before an answer that never came, and only a destroy there ends it.
-	return m.call(ctx, v, "create")
+	// before an answer that never came, and only a destroy there ends it. A
+	// definitive refusal made no VM, so forget the run and its spec (which
+	// carries the session's secret env) rather than route to it.
+	if err := m.call(ctx, v, "create"); err != nil {
+		if errors.Is(err, errRefused) {
+			m.forget(run)
+		}
+		return err
+	}
+	return nil
 }
 
 // call sends op for v and, when the host says it came back interrupted or
@@ -192,7 +208,11 @@ func (m *remote) send(ctx context.Context, v *remoteVM, op string) (*hostpb.Call
 // host's own words.
 func (m *remote) answer(v *remoteVM, op string, reply *hostpb.CallReply) error {
 	if reply.GetStatus() != hostcall.StatusDone {
-		return fmt.Errorf("vm runtime: %s VM %s on machine %s: %s: %s", op, v.run, v.host, reply.GetStatus(), reply.GetError())
+		err := fmt.Errorf("vm runtime: %s VM %s on machine %s: %s: %s", op, v.run, v.host, reply.GetStatus(), reply.GetError())
+		if reply.GetStatus() == hostcall.StatusRefused {
+			return fmt.Errorf("%w: %w", errRefused, err)
+		}
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -225,6 +245,9 @@ func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, erro
 	}
 	m.mu.Lock()
 	v.state = found
+	if found != nil {
+		v.listSeen = true
+	}
 	m.mu.Unlock()
 	return found, nil
 }
@@ -270,6 +293,14 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 		return runtime.ContainerInfo{}, listErr
 	}
 	if st == nil {
+		return runtime.ContainerInfo{}, v.gone()
+	}
+	if !v.listSeen {
+		// State only a call reply set has no user; reporting it as success
+		// would read the empty user as root. Hold it until a List sources it.
+		if listErr != nil {
+			return runtime.ContainerInfo{}, listErr
+		}
 		return runtime.ContainerInfo{}, v.gone()
 	}
 	return runtime.ContainerInfo{

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -24,6 +25,7 @@ type fakeHosts struct {
 	specs       []*hostpb.HostSpec
 	vms         map[string]*hostpb.VMState
 	interrupt   string
+	refuse      string
 	listFails   int
 	unreachable bool
 }
@@ -77,6 +79,9 @@ func (f *fakeHosts) Call(_ context.Context, host domain.HostID, req *hostpb.Call
 	}
 	run := req.GetRunId()
 	v := f.vms[run]
+	if req.GetOp() == f.refuse {
+		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "the host refused " + req.GetOp()}, nil
+	}
 	switch req.GetOp() {
 	case "admit":
 		return &hostpb.CallReply{Status: hostcall.StatusDone, Reservation: []byte("token")}, nil
@@ -320,5 +325,70 @@ func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
 	}
 	if _, err := r.Inspect(t.Context(), id); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("inspect = %v", err)
+	}
+}
+
+func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	id, err := r.Create(t.Context(), sessionSpec("run-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := []struct {
+		name string
+		call func() error
+	}{
+		{"signal", func() error { return r.Signal(t.Context(), id, syscall.SIGTERM) }},
+		{"commit", func() error { return r.Commit(t.Context(), id, "tag", nil) }},
+		{"boot for capture", func() error { return r.BootForCapture(t.Context(), id) }},
+		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
+		{"freeze", func() error { _, err := r.Freeze(id); return err }},
+		{"thaw", func() error { return r.Thaw(id) }},
+		{"dial socket", func() error { _, err := r.DialSocket(t.Context(), id, "/sock"); return err }},
+		{"set cache mount", func() error { return r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}) }},
+	}
+	for _, c := range refused {
+		if err := c.call(); !errors.Is(err, errNotHere) {
+			t.Errorf("%s = %v; want errNotHere", c.name, err)
+		}
+	}
+}
+
+func TestInspectHoldsBackAStateNoListHasSourced(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	id, err := r.Create(t.Context(), sessionSpec("run-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	// The link drops before any List sources the user. A call reply carries
+	// none, so inspect must not report success with an empty user that reads
+	// as root.
+	hosts.mu.Lock()
+	hosts.listFails = 1
+	hosts.mu.Unlock()
+	if info, err := r.Inspect(t.Context(), id); err == nil {
+		t.Errorf("inspect = %+v, nil; want an error for a state no List has sourced", info)
+	}
+}
+
+func TestARefusedAdmitForgetsTheRunAndItsSecrets(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	hosts.refuse = "admit"
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err == nil {
+		t.Fatal("a refused admit created a VM")
+	}
+	// Forgetting the run drops its spec (and secret env) and is the sole gate
+	// FindByCreationKey routes a run to its host on, so it then finds no VM.
+	if _, ok := r.remote.on("run-a"); ok {
+		t.Error("a refused admit left the run routed to its machine")
 	}
 }
