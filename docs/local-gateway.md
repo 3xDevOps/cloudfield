@@ -933,10 +933,13 @@ execution do not. Claude Code's reporter sends `replace` with `[]` when its
 main agent's turn ends with no background task it waits for: a dialog blocks
 the turn it opens in, so none is open then.
 The pending set is persisted independently from the last execution report and
-survives server restart for still-live sessions. Actual terminated or relaunched
-session lifetimes discard it, as does a move to another account, which starts
-a new agent; stale saved snapshots cannot restore a previous
-lifetime's requests. Persistence errors are returned to the reporter rather than
+survives server restart for still-live sessions. A terminated session's set is
+hidden and never saved. A **Relaunch** that thaws the same frozen Standard
+agent brings its requests back, sudo requests included, with the same ids. A
+Relaunch that starts the agent again from a closed VM's disks, a server
+restart while the session is closed, and a move to another account, which
+starts a new agent, all discard it; stale saved snapshots cannot restore a
+previous lifetime's requests. Persistence errors are returned to the reporter rather than
 announcing input state that was not saved.
 
 Each actual change publishes a durable `run.input` event with payload
