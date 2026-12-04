@@ -485,11 +485,10 @@ Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
 and in this order, until it is at most 80% full:
 
-- What nobody loses: unused standard images this server recorded in
-  Docker, unused standard and browser images in a VM runtime's own image
-  store, caches over their budget or unused for long, and leftover
-  scratch directories. Browser images in Docker stay until
-  `docker rmi <tag>`.
+- What nobody loses: unused standard and browser images this server
+  recorded in Docker, unused standard and browser images in a VM runtime's
+  own image store, caches over their budget or unused for long, and
+  leftover scratch directories.
 - The prepared checkout disks kept for the next launch
   ([Checkouts](vm-guest.md#checkouts)), which that launch rebuilds.
 - Containers and VM disks of closed sessions, the soonest to expire first. A
@@ -575,7 +574,7 @@ Launches and wakes refused meanwhile wait for a pass under way and share its
 result instead of each running their own.
 
 Image cleanup, at server start, hourly and in these passes, untags from Docker
-only the standard image tags listed in
+only the standard and browser image tags listed in
 `<data-dir>/scheduler/default-images`, one per line, once nothing of this
 server uses them, and drops them from the list. With `session-runtime vm`, it
 also untags from the server's own image store under `<data-dir>/vm/images`,
@@ -585,10 +584,14 @@ default; the list does not govern that store. A server lists its build's
 default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it. A server
 started with another `--standard-image` lists no tag of that default, so a
 test server started with `--standard-image busybox:1.36` leaves a real
-server's images alone. Browser companion images
-(`ghcr.io/3xdevops/aether-browser:<tag>`) are left in place in Docker, so the
-tags an upgrade replaced stay until you run `docker rmi <tag>`; reclaiming a
-server's own browser tags is a planned follow-up.
+server's standard images alone. A server lists its build's default
+`ghcr.io/3xdevops/aether-browser:<tag>` once Docker has created a session's
+browser companion from it, and only when the browser image is the release
+default. A companion in a session VM runs from the browser disk the VM booted
+with and lists nothing, and resuming a paused companion lists nothing either,
+since it keeps the image it was created from. A test server built at a
+release tag that opens a browser lists the browser tag too, unless it is
+started with another `--browser-image`.
 
 The list holds the tags this server used, not tags no other server uses.
 Docker keeps one set of tags per daemon: when two servers on one daemon both
@@ -597,7 +600,9 @@ waits for a pull. Give each Cloudfield server a Docker daemon of its own.
 
 The first start after an upgrade to a version with this list lists the default
 tags this server's members and environment terminals use. An older tag in
-Docker none of them uses stays until you run `docker rmi <tag>`. When the file
+Docker none of them uses stays until you run `docker rmi <tag>`, as does a
+browser tag Docker created a companion from before the upgrade to a version
+that lists browser tags. When the file
 cannot be read or a line is not a tagged image reference, no image is removed
 from Docker and the server logs `scheduler: the image record cannot be used;
 no Docker image is swept` with the error, which names the file, and the line
@@ -1053,7 +1058,11 @@ seconds. There are no CPU lines for a VM waiting on the model or on disk, for a
 frozen, paused, sleeping or stopped VM, in its first 30 seconds of readings, or for a
 session in a Docker container. The waiting line cannot tell other work from
 the VM's own threads queueing for fewer free CPUs than they number: two busy
-threads in one cgroup on a one-CPU host read as 100% waited.
+threads in one cgroup on a one-CPU host read as 100% waited. A session's VM
+that is starting or waking is ahead of the others for CPU until its agent
+has opened or its terminal has printed
+([environments.md](environments.md#sessions-in-virtual-machines)), so
+the others wait for it.
 
 `run.held` also says when the [memory brake](#recover-from-memory-pressure)
 froze the VM or the memory guard saved it to disk, also while the VM is
@@ -1522,8 +1531,8 @@ launch retried on an older image, is on the line twice.
 
 A wake that fails logs what its line would hold, and `error=`, on its
 failure line instead: at INFO for the first failure, and at DEBUG for each
-after it until a wake succeeds, as an owed wake is tried again every 30
-seconds. `attempt` counts the wakes this server process tried since the
+after it until a wake succeeds, as an owed wake is tried again
+([A wake that keeps failing](#a-wake-that-keeps-failing)). `attempt` counts the wakes this server process tried since the
 session fell asleep, failed ones included.
 
 ```
@@ -1793,6 +1802,39 @@ error under **Asleep since**. A container's wake never starts a new
 conversation: when the agent cannot restore its own, every wake fails with
 the agent's error; launch a new session on the session's branch, which is
 kept with its checkout.
+
+### A wake that keeps failing
+
+A wake that fails after the container or VM started puts the session back
+to sleep: a VM restored with its processes is saved again with them. The
+wakes Cloudfield makes on its own then wait: 30 seconds after the first
+failure, twice as long after each further one, up to 10 minutes. Those are
+the wake for unread mail or a met wait condition, which the server asks for
+every 30 seconds, the memory guard's wake of a VM it saved and the wake
+that closes a session idle for days. A wake you ask for is always tried at
+once: a message, **Wake**, `cloudfield resume`, `cloudfield ssh`, a terminal
+or a model change. The error under **Asleep since**, and `wake failed` in
+`cloudfield sessions <session-id>`, ends with `Failed wakes in a row: <n>. Cloudfield does
+not wake the session on its own again before <time>; a message, or a wake
+you ask for, tries at once.` Mail and wait notices stay unread in the
+session's inbox until a wake succeeds, and are delivered then, once. A wake
+refused for memory or disk does not count: nothing was started. The count
+starts again when the server restarts.
+
+A wake of a saved VM takes up the agent that was running in it. The guest of
+a VM that was just restored loads its memory as it is touched, and on a busy
+host waits for CPU, so its answer about the agent's keeper can take long:
+the server gives it 2 minutes, apart from the 1 minute a restarted agent has
+to open its conversation. When that runs out the wake fails with `reattach
+to the agent's keeper: <error>` and the agent keeps running in the VM, which
+is saved again. Only a keeper that answers that it or its agent is gone has
+the server start the agent again (**Agent restarted**).
+
+A VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) only runs again:
+its agent never left the server, so its wake reattaches to nothing and
+cannot fail this way. If the VM does not run again, the server wakes it as
+a saved one, under the same limits, and a failure then counts once and
+saves the VM to disk.
 
 A wake takes as long as starting the container and restoring the agent's
 conversation: in the real-agent test, a message to a sleeping Claude Code
@@ -2162,6 +2204,26 @@ that moved by more than the limit since the last push is refused until the
 branch is pushed with `git push aether <base>`. A capture that runs past the
 two-minute report budget is refused with `capture evidence: ran out of time
 (the limit is 2m0s); the work is not lost, report again`.
+
+In a session VM only the guest can read the checkout, so the guest counts:
+it sends the server the ids of the blobs it would add, the server answers
+which ones the workspace repository lacks, and the guest refuses with the
+text above before it sends any object. It then sends only the blobs the
+repository lacks. The server counts again what arrives, in a quarantine
+directory it deletes on a refusal, so a refused capture or snapshot leaves
+nothing on the server's disk. A session VM that booted before the server was
+updated, as one that slept through the update, runs an older guest that cannot
+ask. It works as before the update: it counts every file of the checkout,
+and only a report, live patch or Files diff past a limit is refused, with
+the old text followed by `this session's VM runs a guest older than the
+Cloudfield server, which counts every file of the checkout, not only the
+content the workspace repository lacks. The work is not lost: close the
+session and relaunch it, so its VM boots the current guest`. A guest newer
+than the server, as after the server was rolled back, also counts every
+file, and its refusals past a limit end with `the Cloudfield server is older
+than this session's guest and cannot say which content the workspace
+repository already holds, so every file counts. The work is not lost: update
+the Cloudfield server, then try again`.
 
 A checkout over the evidence storage limit cannot be captured, so the session
 gets no evidence packet. Cloudfield commits the checkout's files as a `wip:`

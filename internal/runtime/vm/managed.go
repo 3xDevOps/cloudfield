@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"strings"
 	"sync"
@@ -59,9 +60,8 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 			env = append(append([]string{}, env...), devexec.ControlGroupEnv+"="+gid)
 		}
 	}
-	execID := processID("managed")
 	argv := append([]string{coordtransport.CLIPath, devexec.Command, mode, spec.CreationKey, claim}, spec.Argv...)
-	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: execID, Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
+	execID, p, att, err := e.spawnManaged(ctx, key, "managed", guest.ProcessSpec{Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create managed execution: %w", err)
 	}
@@ -155,9 +155,73 @@ func (m *managedExec) Attachment() runtime.Attachment {
 	return m.attachment
 }
 
+// errControlProcess says only a control process can answer: the VM's helper
+// predates Connect, or the supervisor ended, and its final record is a file.
+var errControlProcess = errors.New("the supervisor's socket does not answer")
+
+// controlSocket asks the supervisor on its own socket, which the helper
+// reaches without a process. A question the guest did not answer within
+// engine.controlWait is asked again until ctx's deadline, as spawnManaged
+// starts a process again: the guest was short of CPU or still loading its
+// memory after a restore, which says nothing about the execution. A start is
+// asked once, since its supervisor gives up on its own, and so is a ctx with
+// no deadline: a close or a kill must not wait for a guest that may never
+// answer.
+func (m *managedExec) controlSocket(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
+	_, bounded := ctx.Deadline()
+	for {
+		h, _, err := m.engine.reach(ctx, m.key)
+		if err != nil {
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
+		}
+		attempt, cancel := context.WithTimeout(ctx, m.engine.controlWait)
+		state, err := m.askSocket(attempt, h, action, grace)
+		slow := attempt.Err() != nil
+		cancel()
+		if err == nil || errors.Is(err, errControlProcess) || !slow || action == "start" || !bounded || ctx.Err() != nil {
+			return state, err
+		}
+		slog.Info("vm runtime: the guest took too long to answer for a managed execution; asking again", "vm", m.key, "action", action, "error", err)
+	}
+}
+
+// askSocket is one question to the supervisor's socket. A supervisor that
+// was just spawned may not listen yet, so a start waits for it.
+func (m *managedExec) askSocket(ctx context.Context, h helper, action string, grace time.Duration) (devexec.State, error) {
+	request := devexec.Request{Action: action, ExecID: m.identity.ExecID, ClaimToken: m.identity.ClaimToken, GraceMillis: grace.Milliseconds()}
+	for {
+		conn, err := connect(ctx, h, devexec.ControlSocket(m.identity.CreationKey))
+		if err == nil {
+			state, exchangeErr := devexec.Exchange(ctx, conn, m.identity.CreationKey, request)
+			_ = conn.Close()
+			switch {
+			case exchangeErr == nil:
+				return runtime.ExecControlReply(action, state)
+			case action != "start" && ctx.Err() == nil:
+				return devexec.State{}, errControlProcess
+			}
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, exchangeErr)
+		}
+		switch {
+		case errors.Is(err, errors.ErrUnsupported), action != "start" && errors.Is(err, guest.ErrNoSocket):
+			return devexec.State{}, errControlProcess
+		case !errors.Is(err, guest.ErrNoSocket):
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
+		}
+		select {
+		case <-ctx.Done():
+			return devexec.State{}, fmt.Errorf("%w: helper %s: the supervisor never listened: %w", runtime.ErrExecUnavailable, action, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func (m *managedExec) control(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
-	p, att, err := m.engine.spawn(ctx, m.key, guest.ProcessSpec{
-		ID: processID("control"), Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
+	if state, err := m.controlSocket(ctx, action, grace); !errors.Is(err, errControlProcess) {
+		return state, err
+	}
+	_, p, att, err := m.engine.spawnManaged(ctx, m.key, "control", guest.ProcessSpec{
+		Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
 	})
 	if err != nil {
 		return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)

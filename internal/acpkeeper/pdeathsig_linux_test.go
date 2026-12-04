@@ -85,6 +85,65 @@ func TestEndedKeeperThreadsDoNotKillTheChild(t *testing.T) {
 	}
 }
 
+// shellCleanupWindow is how long a shell's exit work runs before a repeated
+// hang-up may cut it short.
+const shellCleanupWindow = 2 * time.Second
+
+func TestTermKeeperRepeatsTheHangUpUntilTheShellExits(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pidFile, times := filepath.Join(dir, "pid"), filepath.Join(dir, "times")
+	cmd := exec.Command(os.Args[0], filepath.Join(dir, "acp", "k", "sock"), "bash", "-c", `n=0; trap 'echo $EPOCHREALTIME >>"$1"; n=$((n+1)); if [ $n -ge 3 ]; then trap - HUP; kill -HUP $$; fi' HUP; trap '' TERM; echo $$ >"$0"; while :; do sleep 0.05; done`, pidFile, times)
+	cmd.Env = append(os.Environ(), "ACPKEEPER_TEST_ENTRY=term")
+	cmd.Stdin = strings.NewReader("token\n")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	if line, readErr := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("keeper printed %q, %v", line, readErr)
+	}
+	var pid int
+	for deadline := time.Now().Add(5 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
+		raw, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+		if pid == 0 && time.Now().After(deadline) {
+			t.Fatal("the shell never wrote its pid")
+		}
+	}
+	started := time.Now()
+	if err = cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	for watchdog := time.Now().Add(time.Minute); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(watchdog) {
+			t.Fatal("the shell still runs a minute after the hang-up")
+		}
+	}
+	raw, err := os.ReadFile(times)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(raw))
+	if len(lines) < 3 {
+		t.Fatalf("hang-ups recorded: %q, want at least 3", lines)
+	}
+	second, err := strconv.ParseFloat(lines[1], 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := time.UnixMicro(int64(second * 1e6)).Sub(started); got < shellCleanupWindow {
+		t.Fatalf("second hang-up %s after the hang-up, want no earlier than %s", got, shellCleanupWindow)
+	}
+}
+
 func TestKeeperReportsTheExitOfAnAdapterWhoseChildHoldsItsOutput(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

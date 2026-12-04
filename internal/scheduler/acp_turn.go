@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"syscall"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -41,7 +42,7 @@ func heldByTasks(report agentstatus.Report) bool {
 	return backgroundWork(report) && report.Reason != agentstatus.ReasonBackground
 }
 
-func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnState) {
+func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acphost.TurnState) {
 	// The first state after a sign-in restart shows the refusal, unless a
 	// turn started meanwhile.
 	d.s.mu.Lock()
@@ -81,7 +82,7 @@ func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnSt
 		// An interrupted session is ended by its connection's end or
 		// resumed by startOneShot.
 		if st.Reason != "" && st.Reason != "interrupted" {
-			d.endOneShot(entry, st.Reason == "end_turn", turnEndReport(st.Reason))
+			d.endOneShot(entry, r, st.Reason == "end_turn", turnEndReport(st.Reason))
 		}
 		return
 	}
@@ -114,7 +115,7 @@ func (d *acpDriver) turnState(entry *supervised, oneShot bool, st acphost.TurnSt
 
 // usageLimit handles a turn that failed on the account's usage limit: the
 // run continues on another account, or stops with the reason why not.
-func (d *acpDriver) usageLimit(entry *supervised, oneShot bool, st acphost.TurnState, message string) {
+func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st acphost.TurnState, message string) {
 	outcome, stopped := d.s.continueLiveRun(entry, false, message)
 	switch outcome {
 	case usageContinued, usageShutdown, usageSkipped:
@@ -123,7 +124,7 @@ func (d *acpDriver) usageLimit(entry *supervised, oneShot bool, st acphost.TurnS
 	d.s.clearUsageLimit(entry)
 	switch outcome {
 	case usageRefused:
-		d.turnState(entry, oneShot, st)
+		d.turnState(entry, r, oneShot, st)
 	case usageNoFallback:
 		report := agentstatus.Report{State: agentstatus.Idle, Reason: stopped}
 		if !oneShot {
@@ -133,12 +134,14 @@ func (d *acpDriver) usageLimit(entry *supervised, oneShot bool, st acphost.TurnS
 		d.s.mu.Lock()
 		entry.failReason = stopped
 		d.s.mu.Unlock()
-		d.endOneShot(entry, false, report)
+		// A move that replaced the container took r off the run; the agent
+		// it opened, or the failed open it recorded, is the one to end.
+		d.endOneShot(entry, d.current(entry.runID), false, report)
 	}
 }
 
 // startOneShot sends prompt, the task with the run instructions it needs.
-func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, sess *acphost.Session, fresh bool, prompt string) {
+func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpRun, sess *acphost.Session, fresh bool, prompt string) {
 	if !fresh {
 		last := acphost.LastItem(sess.Log(), acphost.KindTurnEnd)
 		reset := acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq
@@ -147,13 +150,13 @@ func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, sess *a
 			prompt = oneShotResume
 		case last.StopReason == "", last.StopReason == "interrupted" && reset:
 		default:
-			d.endOneShot(entry, last.StopReason == "end_turn", turnEndReport(last.StopReason))
+			d.endOneShot(entry, r, last.StopReason == "end_turn", turnEndReport(last.StopReason))
 			return
 		}
 	}
 	// The turn's own end reports a usage limit and a refused sign-in.
 	if _, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
-		d.endOneShot(entry, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
+		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
 	}
 }
 
@@ -179,10 +182,10 @@ func turnEndReport(stop string) agentstatus.Report {
 }
 
 // Only the first call for a session ends it, and its session takes no input
-// from then on.
-func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Report) {
+// from then on. r is the agent whose end this is: a turn-state callback can
+// outlast the stop grace and run once a move has published another.
+func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agentstatus.Report) {
 	d.mu.Lock()
-	r := d.runs[entry.runID]
 	skip := d.closed || r == nil || r.stopping || r.ended
 	live := r != nil && r.session != nil
 	if !skip {
@@ -192,37 +195,40 @@ func (d *acpDriver) endOneShot(entry *supervised, ok bool, idle agentstatus.Repo
 	if skip {
 		return
 	}
-	// A move that replaces the container meanwhile must not get this
-	// turn's end.
 	d.s.mu.Lock()
 	cid := entry.containerID
 	d.s.mu.Unlock()
 	go func() {
 		// The signal is sent once: a frozen guest would never get it.
 		defer d.s.needGuest(cid)()
-		unlock := d.lockOp(entry.runID)
+		defer d.lockOp(entry.runID)()
+		// A move, a stop or a sleep takes this agent off the run before it
+		// touches the container, and the agent opened next, if any, ends the
+		// run: a session VM's replacement has the same ID.
 		d.mu.Lock()
 		current := d.runs[entry.runID] == r
 		d.mu.Unlock()
-		if current && live {
+		if !current {
+			return
+		}
+		if live {
 			if err := d.stopAdapterLocked(context.Background(), entry.runID); err != nil {
 				slog.Warn("scheduler: stop the background run's ACP server", "run", entry.runID, "error", err)
 			}
 		}
-		unlock()
-		d.s.mu.Lock()
-		if !ok && entry.containerID == cid {
+		if !ok {
+			d.s.mu.Lock()
 			entry.exitDetail = idle.Reason
+			d.s.mu.Unlock()
 		}
-		d.s.mu.Unlock()
-		signal := "USR2"
+		signal := syscall.SIGUSR2
 		if ok {
-			signal = "USR1"
+			signal = syscall.SIGUSR1
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace+10*time.Second)
 		defer cancel()
-		if code, _, stderr, err := d.s.cfg.Runtime.Exec(ctx, cid, []string{"/bin/sh", "-c", "kill -" + signal + " 1"}, ""); err != nil || code != 0 {
-			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "code", code, "stderr", stderr, "error", err)
+		if err := d.s.cfg.Runtime.Signal(ctx, cid, signal); err != nil {
+			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "signal", signal, "error", err)
 		}
 	}()
 }
@@ -283,10 +289,16 @@ func (d *acpDriver) askReport(entry *supervised, st acphost.TurnState, forward b
 	}
 	turn := &askedTurn{forward: forward, message: message}
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return false, nil
+	}
 	r.asked = turn
+	d.reminders.Add(1)
 	d.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), acpSteerTimeout)
+		defer d.reminders.Done()
+		ctx, cancel := context.WithTimeout(d.s.superCtx, acpSteerTimeout)
 		defer cancel()
 		err := c.svc.RemindReport(ctx, entry.runID, reminder)
 		started := acphost.LastItem(sess.Log(), acphost.KindTurnStart).Seq
@@ -312,7 +324,7 @@ func (d *acpDriver) askReport(entry *supervised, st acphost.TurnState, forward b
 		if owned {
 			r.asked = nil
 		}
-		current := owned && d.runs[entry.runID] == r && r.session == sess
+		current := owned && !d.closed && d.runs[entry.runID] == r && r.session == sess
 		d.mu.Unlock()
 		if !owned {
 			return

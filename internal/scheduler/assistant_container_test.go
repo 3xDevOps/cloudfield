@@ -61,6 +61,9 @@ func TestAssistantContainerMountsNothingFromTheMemberHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := c.spec
+	if want := "assistant-" + string(e.member.ID); spec.Name != want {
+		t.Fatalf("assistant container name %q, want %q, which the runtime prefixes with cloudfield-run-", spec.Name, want)
+	}
 	if spec.Image != e.cfg.StandardImage || spec.TTY || spec.NestedDocker {
 		t.Fatalf("spec image %q tty %v nested docker %v, want the standard image without either", spec.Image, spec.TTY, spec.NestedDocker)
 	}
@@ -422,6 +425,9 @@ func TestAssistantInstallsOnlyWhenMissing(t *testing.T) {
 	}
 	if want := []runtime.Mount{{HostPath: AssistantInstallDir(assistantDir, e.member.ID, "claude"), ContainerPath: AssistantInstallPath + "/claude"}}; !slices.Equal(installer.Mounts, want) {
 		t.Fatalf("installer mounts %+v, want only the install writable", installer.Mounts)
+	}
+	if want := "assistant-install-" + string(e.member.ID); installer.Name != want {
+		t.Fatalf("install container name %q, want %q", installer.Name, want)
 	}
 	if _, err = e.rt.get(runs[0].id); err == nil {
 		t.Error("the install container still exists")

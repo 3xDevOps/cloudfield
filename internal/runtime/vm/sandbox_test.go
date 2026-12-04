@@ -551,7 +551,7 @@ func TestVMLaunchNeedsEveryRecordToGiveAUnitID(t *testing.T) {
 	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(h.engine.path("run-a", recordFile), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(h.engine.recordPath("run-a"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := h.engine.start(t.Context(), "run-b")
@@ -681,11 +681,11 @@ func TestVMUnitIDNeedsEveryRecordToBeListed(t *testing.T) {
 	if _, err := h.engine.create(t.Context(), "run-b", sessionSpec("run-b"), options{}); err != nil {
 		t.Fatal(err)
 	}
-	path := h.engine.path("run-a", recordFile)
+	path := h.engine.recordPath("run-a")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(recordFile, path); err != nil {
+	if err := os.Symlink(filepath.Base(path), path); err != nil {
 		t.Fatal(err)
 	}
 	cgroup := h.units.cgroup(unitName("run-c"))
@@ -739,7 +739,7 @@ func TestVMUnitIDsSkipARecordDestroyedMeanwhile(t *testing.T) {
 	if err != nil || len(used) != 1 || used[firstUnitID] != "run-a" {
 		t.Errorf("held unit ids = %v, %v, want run-a's alone", used, err)
 	}
-	if err = os.WriteFile(h.engine.path("run-a", recordFile), []byte("{"), 0o600); err != nil {
+	if err = os.WriteFile(h.engine.recordPath("run-a"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = h.engine.heldUnitIDs("run-b"); err == nil {

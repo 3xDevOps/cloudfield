@@ -35,7 +35,21 @@ import (
 // container runtime to stop the edge before it kills it.
 const shutdownTimeout = 20 * time.Second
 
-// commands are aether-edge's top-level commands.
+// commandName is what the process calls itself: cloudfield-edge when it was
+// started under that name, aether-edge under any other. serve and
+// release-check always say aether-edge: released updaters grep
+// release-check's output for that prefix, and the retire guides tell
+// operators to grep the edge's log for it.
+var commandName = nameOf(os.Args[0])
+
+func nameOf(argv0 string) string {
+	if filepath.Base(argv0) == "cloudfield-edge" {
+		return "cloudfield-edge"
+	}
+	return "aether-edge"
+}
+
+// commands are the edge's top-level commands.
 var commands = map[string]func(args []string) error{
 	"version":     func(args []string) error { return versionCmd(args, os.Stdout) },
 	"serve":       serve,
@@ -61,9 +75,13 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	switch os.Args[1] {
+	case "serve", "relay", "release-check":
+		commandName = "aether-edge"
+	}
 	cmd, ok := commands[os.Args[1]]
 	if !ok {
-		_, _ = fmt.Fprintf(os.Stderr, "aether-edge: unknown command %q\n", os.Args[1])
+		_, _ = fmt.Fprintf(os.Stderr, "%s: unknown command %q\n", commandName, os.Args[1])
 		usage()
 		os.Exit(2)
 	}
@@ -75,24 +93,24 @@ func exit(err error) {
 	switch {
 	case errors.As(err, &hold):
 		for _, reason := range hold.reasons {
-			_, _ = fmt.Fprintln(os.Stderr, "aether-edge: hold:", reason)
+			_, _ = fmt.Fprintln(os.Stderr, commandName+": hold:", reason)
 		}
 		os.Exit(3)
 	case err == nil, errors.Is(err, flag.ErrHelp):
 	case errors.Is(err, errUsage):
 		os.Exit(2)
 	default:
-		_, _ = fmt.Fprintln(os.Stderr, "aether-edge:", err)
+		_, _ = fmt.Fprintln(os.Stderr, commandName+":", err)
 		os.Exit(1)
 	}
 }
 
 func usage() {
-	_, _ = fmt.Fprint(os.Stderr, `usage: aether-edge <command>
+	_, _ = fmt.Fprintf(os.Stderr, `usage: %[1]s <command>
 
 commands:
-  serve          run the edge (aether-edge serve -h lists its options)
-  relay          run a regional relay (aether-edge relay -h lists its options)
+  serve          run the edge (%[1]s serve -h lists its options)
+  relay          run a regional relay (%[1]s relay -h lists its options)
   healthcheck    exit 0 when the edge on this machine answers (--ready: is ready), 1 with the reason
   relays         the regional relays of the edge on this machine, as it last probed them: relays list [--json]
   servers        list, remove, block and unblock servers
@@ -104,7 +122,7 @@ commands:
   reviewer       write a reviewer account file with a new password: reviewer --login <login> --server-id <id> <file>
   release-check  verify a release's signed edge image; exit 3 when its upgrade must hold
   version        print the version [--json]
-`)
+`, commandName)
 }
 
 func serve(args []string) (err error) {
@@ -187,7 +205,7 @@ func serve(args []string) (err error) {
 		if o.trustedProxies != nil {
 			proxies = fmt.Sprint(o.trustedProxies)
 		}
-		slog.Info("aether-edge: behind a reverse proxy: plain HTTP, client addresses from "+relay.HeaderForwardedFor,
+		slog.Info(commandName+": behind a reverse proxy: plain HTTP, client addresses from "+relay.HeaderForwardedFor,
 			"listen", ln.Addr(), "proxies", proxies)
 		edgeLn, serveEdge = ln, func() error { return listener.serve("edge", web, ln) }
 	default:
@@ -207,18 +225,18 @@ func serve(args []string) (err error) {
 	// The metrics listener serves /healthz, so it answers only once the
 	// edge's own listener is up.
 	go func() { errc <- serveHTTP("metrics", metrics, metricsLn) }()
-	slog.Info("aether-edge: serving", "signin", o.signinOrigin, "relay", o.relayOrigin, "metrics", metricsLn.Addr())
+	slog.Info(commandName+": serving", "signin", o.signinOrigin, "relay", o.relayOrigin, "metrics", metricsLn.Addr())
 	for _, p := range o.morePairs {
-		slog.Info("aether-edge: serving", "signin", p.SigninOrigin, "relay", p.RelayOrigin)
+		slog.Info(commandName+": serving", "signin", p.SigninOrigin, "relay", p.RelayOrigin)
 	}
 	for _, r := range o.retiring {
-		slog.Info("aether-edge: retiring", "relay", r.RelayOrigin, "replacement", r.Replacement, "date", r.Date)
+		slog.Info(commandName+": retiring", "relay", r.RelayOrigin, "replacement", r.Replacement, "date", r.Date)
 	}
 	for _, r := range o.retired {
-		slog.Info("aether-edge: retired", "signin", r.SigninOrigin, "relay", r.RelayOrigin, "replacement", r.Replacement)
+		slog.Info(commandName+": retired", "signin", r.SigninOrigin, "relay", r.RelayOrigin, "replacement", r.Replacement)
 	}
 	if o.reviewer != nil {
-		slog.Warn("aether-edge: reviewer account on", "login", o.reviewer.Login, "server", o.reviewer.ServerID,
+		slog.Warn(commandName+": reviewer account on", "login", o.reviewer.Login, "server", o.reviewer.ServerID,
 			"signin", o.signinOrigin+edge.PathReviewerSignin)
 	}
 
@@ -256,7 +274,7 @@ func listenDev(addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("development listener: %w", err)
 	}
-	slog.Warn("aether-edge: development mode: plain HTTP, no certificates", "listen", ln.Addr())
+	slog.Warn(commandName+": development mode: plain HTTP, no certificates", "listen", ln.Addr())
 	return ln, nil
 }
 

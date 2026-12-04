@@ -21,7 +21,7 @@ Android app all connect to that server.
 | `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
 | Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cloudfield gui build`](#desktop-app) |
-| Android app | Android | The dashboard on a phone. | [`aether-android.apk`](#android-app) |
+| Android app | Android | The dashboard on a phone. | [`cloudfield-android.apk`](#android-app) |
 
 Clients reach the server over SSH, port 2222 by default. Without a direct or
 Tailscale route they go through the edge, a relay at `https://edge.cloudfield.ai`
@@ -44,7 +44,7 @@ flowchart LR
 | `aether-server` | `cloudfield-server` | The server, linked the same way. |
 | `aether.exe` | `cloudfield.cmd` | Windows. `cloudfield.cmd` runs `aether.exe` with the same arguments. PowerShell passes an argument without spaces to a `.cmd` unquoted, so `cmd.exe` splits `'aether://…&…'` at the `&` and expands `%NAME%`: type `aether` for links and arguments with `&`, `%` or `^`. |
 | `aether-server.service` | `cloudfield-server.service` | A symlink to the unit in `/etc/systemd/system`. `systemctl restart` and `status` take either name once systemd has reloaded. `systemctl enable` refuses an alias and `journalctl -u` reads the real unit, so those take `aether-server`. |
-| `aether-internal` | `cloudfield-internal` | Inside a session. Containers created before the rename have only `/usr/local/bin/aether-internal`, and micro VM sessions are told the old name. |
+| `aether-internal` | `cloudfield-internal` | Inside a session. Containers and micro VMs created before the rename have only `/usr/local/bin/aether-internal`, and are told the old name. |
 | `AETHER_<NAME>` | `CLOUDFIELD_<NAME>` | A variable you set in a shell or a client. A program reads `CLOUDFIELD_<NAME>` when it is not empty, else `AETHER_<NAME>`. The server reads `CLOUDFIELD_BROWSER_IMAGE`, `CLOUDFIELD_AGENT_DEFINITIONS` and `CLOUDFIELD_NO_UPDATE_CHECK` from `/etc/aether/aether-server.env` the same way. Other variables in that file and the edge's env files, and those Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, keep the old names. |
 
 The old names keep working, with no end date.
@@ -573,7 +573,8 @@ Every [release](https://github.com/3xDevOps/cloudfield/releases) publishes
 CLI as `aether-linux-<arch>`, `aether-darwin-<arch>` and
 `aether-windows-<arch>.exe`; `aether-server-linux-<arch>`;
 `aether-edge-linux-<arch>`; `aether-desktop-windows-<arch>.zip`; and
-`aether-android.apk` and `.aab`. `aether-edge` also ships as the image
+`aether-android.apk`, `cloudfield-android.apk` (from `v0.11.0-nightly.15` on)
+and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
 On Linux or macOS, download the binary and `checksums.txt`, check it, and put
@@ -665,11 +666,18 @@ To diagnose startup failures, run `cloudfield gui` in a terminal.
 ## Android app
 
 The Android app shows the dashboard full screen on a phone. It is not on
-Google Play yet; every release carries `aether-android.apk`. What it stores and
-sends is in [privacy.md](privacy.md), its licences in [notices.md](notices.md).
+Google Play yet. Releases from `v0.11.0-nightly.15` on carry
+`cloudfield-android.apk`, the app with package `ai.cloudfield.android`, and
+`aether-android.apk`, the older app with package `io.aether.android`
+([Move from the old app](#move-from-the-old-app)); `v0.10.0` and older carry
+only `aether-android.apk`. What it stores and sends is in
+[privacy.md](privacy.md), its licences in [notices.md](notices.md).
 
-1. On the phone, download `aether-android.apk` from the
-   [latest release](https://github.com/3xDevOps/cloudfield/releases/latest).
+1. On the phone, open the
+   [latest release](https://github.com/3xDevOps/cloudfield/releases/latest)
+   and download `cloudfield-android.apk`. If that release lists only
+   `aether-android.apk`, download that one and move to the new app once a
+   release carries it.
 2. When Android asks, allow your browser to install apps, then open the file.
 3. Choose how the app reaches your server: **Cloudfield Edge** or **Tailscale**.
 
@@ -690,6 +698,38 @@ dashboard opens a new session with it as the prompt, cut to 8000 characters;
 nothing starts until you send it. Back walks the dashboard's history, returns
 to its home from a page a share or notification opened, and leaves the app
 only from home.
+
+### Move from the old app
+
+The app is moving from package `io.aether.android` to `ai.cloudfield.android`.
+Android treats them as two apps, so the old one cannot update into the new one.
+Both can be installed at once; each keeps its own storage and device key. The
+old app, built from the same source, shows a **Cloudfield moved to a new
+app** banner at the bottom, hidden while the keyboard is open, with
+**Download the new app**, which opens
+`cloudfield-android.apk` from the release the old app is running. Install it
+and set it up again: in **Cloudfield Edge** mode it signs in as a new device,
+which may need approval; in **Tailscale** mode type the server's MagicDNS name
+again. Once it is installed the banner
+offers **Remove this app**, which opens the old app's App info. The old app
+keeps checking for updates against its own `aether-android.apk`; the new app
+checks against `cloudfield-android.apk`. An old app without the banner, such
+as one from `v0.10.0`, moves the same way by hand: download
+`cloudfield-android.apk` from a release that lists it.
+
+Turn on **Notify this device** in the new app, then remove the old one. In
+**Cloudfield Edge** mode the old app stays a device on the server. Before you
+sign in with the new app, run `cloudfield device list` and note the old
+phone's ID: both phones can carry the same label. Once the new app works,
+revoke only that ID. Revoking takes effect at once, with no confirmation, and
+the entry stays in the list as `revoked`:
+
+```sh
+cloudfield device list
+cloudfield device revoke <device-id>
+```
+
+### Notifications, updates and signing
 
 To get notifications on the phone, install a UnifiedPush distributor such as
 ntfy, then turn on **Notify this device when a session needs me** in the
@@ -889,6 +929,9 @@ sudo docker ps --filter label=aether.managed=true --format '{{.Names}}'
 sudo docker inspect --format '{{.HostConfig.CgroupParent}} {{.HostConfig.Runtime}}' <container>
 cat /proc/"$(sudo docker inspect --format '{{.State.Pid}}' <container>)"/cgroup
 ```
+
+Session containers are named `cloudfield-run-<name>`; ones an earlier release
+started keep `aether-run-<name>`. Filter by the label, as above, to list both.
 
 `systemctl status` shows the slice inactive until its first container starts.
 `cpu.weight` prints `50`; `daemon-reload` applies the file to a slice that is
@@ -1329,7 +1372,15 @@ channel › Automatic updates**
 carries it as `auto_update`, and `cloudfield server update --status` prints
 `automatic updates  off`.
 
-The server's check runs every 6 hours on every setting.
+With automatic updates Off the server checks for a release every 6
+hours. With `idle` or `available` it also reads its channel's signed
+pointer (`<channel>.json` and its `.sig` on the `channels` release) every
+5 minutes, plus or minus 10%, starting right after the server starts, and runs the full check as soon as the pointer
+names a build above the one the last check accepted. A release is then
+found within about 5½ minutes of its pointer being published. Each look is
+two small downloads from the release host, about 576 a day per server.
+A failed check is retried after 5 minutes, doubling up to 6 hours, on
+every setting; looks pause until a check succeeds again.
 
 **Off.** The check's result is a prompt: *Server update to <tag> is
 available (automatic updates are off)* in every workspace's timeline,
@@ -1399,11 +1450,10 @@ time the new server takes to reconnect its sessions. During it:
   migration to finish starting; the rollback's error gives the copy's time and how long ago
   that was.
 
-On the nightly channel a scheduled release is published at most about every hour,
-but the server checks only every 6 hours, so this setting restarts it
-up to about 4 times a day by itself, and once more for each check someone runs
-by hand (**Check now**, or **Check for Updates…** in the desktop app) that
-finds a newer nightly.
+On the nightly channel a scheduled release is published at most about
+every hour, and the server finds each within about 5 minutes, so this
+setting restarts it up to about once an hour, and more when a nightly is
+built by hand or a release is rolled back.
 
 `server.update_status` marks a pending update the server scheduled
 `by_server` with the `rule` it applies under, `idle` or `available`; `last`
@@ -1491,6 +1541,13 @@ instead. `--allow-downgrade` never crosses a database schema: a release whose
 schema is below the database's fails with `this database is at schema <n> and
 <tag> only knows schema <m>; it could not open it`.
 
+A release from before the VM records moved out of each VM's directory
+([security](security.md#the-agent-container)) reads `vm.json`
+there, which this release keeps current. After updating forward again, a VM
+that existed before the downgrade keeps the record this release last wrote,
+so what the earlier release changed is lost: a VM it put to sleep starts
+from its disks, and a VM it booted is seen as it was before the downgrade.
+
 ### Update a client
 
 ```sh
@@ -1535,9 +1592,11 @@ pointer mark is in `update.json` beside `config.json`.
 ### What an update does not change
 
 - `/etc/aether/`, and a browser image pinned with `browser-image`. Without a
-  pin, a server with `session-runtime vm` removes from its own image store the
-  `aether-browser` tags of earlier releases that it no longer uses; tags in
-  Docker stay until you run `docker rmi <tag>`.
+  pin, a server removes the `aether-browser` tags of earlier releases that it
+  no longer uses: from Docker those it created a browser companion from
+  since its upgrade to a version that lists browser tags, and
+  with `session-runtime vm` also those in its own image store
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
   `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.

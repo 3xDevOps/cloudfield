@@ -32,6 +32,9 @@ var (
 func TestMain(m *testing.M) {
 	// A process spawned with NoNewPrivileges starts as this binary.
 	if len(os.Args) > 2 && os.Args[1] == "guest" {
+		if len(os.Args) > 4 && os.Args[2] == startArg {
+			holdSlowStart(os.Args[4])
+		}
 		os.Exit(Main(os.Args[2:]))
 	}
 	// Orphans of the tests' commands come to this process, as they come to
@@ -217,6 +220,63 @@ func TestReattachAfterClientRestart(t *testing.T) {
 	}
 	if _, err := second.Process("never spawned").Status(ctx); !errors.Is(err, guest.ErrNotFound) {
 		t.Fatalf("an unknown process: %v", err)
+	}
+}
+
+// TestConnectReachesASocketWithoutAProcess connects to a listener as a
+// keeper's attacher does: the bytes pass both ways, a new client reads on
+// under the same ID, closing the input ends only the write side, and the
+// connection exits once the listener closed it.
+func TestConnectReachesASocketWithoutAProcess(t *testing.T) {
+	socket, first := startHelper(t)
+	ctx := testContext(t)
+	path := filepath.Join(t.TempDir(), "keeper.sock")
+	if _, err := first.Connect(ctx, "early", path); !errors.Is(err, guest.ErrNoSocket) {
+		t.Fatalf("a socket nobody listens on: %v", err)
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		_, _ = io.WriteString(conn, "welcome\n")
+		said, _ := io.ReadAll(conn)
+		_, _ = fmt.Fprintf(conn, "heard %s", said)
+		_ = conn.Close()
+	}()
+	p, err := first.Connect(ctx, "attach", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = first.Connect(ctx, "attach", path); err == nil {
+		t.Fatal("a second connection took a used ID")
+	}
+	a := p.Attach(true)
+	waitFor(t, a.Stdout(), "welcome")
+	_ = a.Close()
+	_ = first.Close()
+
+	second := dial(t, socket)
+	again := second.Process("attach")
+	b := again.Attach(true)
+	defer func() { _ = b.Close() }()
+	waitFor(t, b.Stdout(), "welcome")
+	if _, err = b.Stdin().Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err = again.CloseStdin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rest, _ := io.ReadAll(b.Stdout()); string(rest) != "heard hello" {
+		t.Fatalf("after the input closed the listener sent %q", rest)
+	}
+	if code, err := again.Wait(ctx); err != nil || code != 0 {
+		t.Fatalf("wait: %d, %v", code, err)
 	}
 }
 
