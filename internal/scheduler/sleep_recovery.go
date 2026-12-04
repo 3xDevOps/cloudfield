@@ -31,9 +31,17 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 	// restart interrupted: this process holds none of its streams. A VM the
 	// memory guard marked to wake, one it was saving or the brake left
 	// frozen, is the guard's to save frozen or wake: a save here would let
-	// it run first.
+	// it run first. An open session's VM the last server halted in memory
+	// stays there: a wake resumes it and reattaches, and the sleep sweep or
+	// the memory guard saves it.
 	if entry != nil && err == nil && !info.Exited && sc.MemorySaved == 0 {
-		s.stopRecoveredAsleep(ctx, entry)
+		if vms, ok := s.cfg.Runtime.(runtime.HaltRuntime); ok && !sc.Retained && vms.Halted(ctx, runtime.ID(sc.ContainerID)) {
+			s.mu.Lock()
+			entry.asleepRunning = true
+			s.mu.Unlock()
+		} else {
+			s.stopRecoveredAsleep(ctx, entry)
+		}
 	}
 	return true
 }

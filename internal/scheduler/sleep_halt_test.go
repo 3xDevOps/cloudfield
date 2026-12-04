@@ -1,0 +1,184 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// haltRuntime halts a VM as the VM runtime does: it keeps its memory and
+// its execs, reads paused, and a save writes it as it stands.
+type haltRuntime struct {
+	*memoryRuntime
+	unhalts atomic.Int32
+}
+
+func (r *haltRuntime) Halt(ctx context.Context, id runtime.ID) error { return r.Pause(ctx, id) }
+
+func (r *haltRuntime) Unhalt(ctx context.Context, id runtime.ID) error {
+	r.unhalts.Add(1)
+	if !r.Halted(ctx, id) {
+		if c, err := r.get(id); err != nil || containerState(c) != "running" {
+			return errors.New("unhalt: the VM does not run")
+		}
+		return nil
+	}
+	return r.Resume(ctx, id)
+}
+
+func (r *haltRuntime) Halted(_ context.Context, id runtime.ID) bool {
+	c, err := r.get(id)
+	return err == nil && containerState(c) == "paused"
+}
+
+// newHaltEnv's session VMs fall asleep at once and stay halted in memory
+// for unloadAfter.
+func newHaltEnv(t *testing.T, unloadAfter time.Duration) (*testEnv, *haltRuntime) {
+	t.Helper()
+	var hr *haltRuntime
+	e, _ := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		hr = &haltRuntime{memoryRuntime: mr}
+		return hr
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, unloadAfter
+	})
+	return e, hr
+}
+
+func (e *testEnv) prompt(t *testing.T, s *Scheduler, run domain.RunID, text string) {
+	t.Helper()
+	if _, err := s.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: text}, false, nil); err != nil {
+		t.Fatalf("the prompt %q: %v", text, err)
+	}
+}
+
+func TestAnIdleVMIsHaltedInMemoryAndAPromptRunsItAgainWithoutReattaching(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	agent := e.sched.acp.session(run)
+
+	e.sleepRun(t, run)
+	if state := e.sched.Sleep(run); !state.InMemory || !state.Saved || !hr.Halted(t.Context(), cid) || hr.isSaved(cid) {
+		t.Fatalf("an idle VM is %+v, halted %v, saved %v; want it asleep and halted in memory", state, hr.Halted(t.Context(), cid), hr.isSaved(cid))
+	}
+	if e.sched.acp.session(run) != agent {
+		t.Fatal("the halt let go of the agent's session")
+	}
+	if c := e.sched.VMs(); c.Paused != 1 || c.Awake != 0 {
+		t.Fatalf("the VMs count %+v, want the halted one paused", c)
+	}
+
+	e.prompt(t, e.sched, run, "after the halt")
+	if state := e.sched.Sleep(run); state.AsleepSince != nil || hr.unhalts.Load() != 1 || hr.restores != 0 || hr.Halted(t.Context(), cid) {
+		t.Fatalf("the prompt left the session %+v after %d unhalts and %d restores", state, hr.unhalts.Load(), hr.restores)
+	}
+	if e.sched.acp.session(run) != agent || !adopted(hr.acpRuntime) {
+		t.Fatal("the wake of a halted VM reattached to the agent or started another")
+	}
+	waitItems(t, e.sched, run, "a turn after the halt", turnEnded("end_turn", 2))
+	page, err := e.sched.ACPHistory(run, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noticed("Woke from sleep", "")(page.Items) {
+		t.Fatal("the wake of a halted VM, which lost nothing, was noted in the conversation")
+	}
+}
+
+func TestAHaltedVMIsSavedToDiskAfterItsUnloadDelayAndStillWakes(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, 200*time.Millisecond)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if !hr.Halted(t.Context(), cid) || hr.isSaved(cid) {
+		t.Fatal("the idle VM was not halted first")
+	}
+	waitFor(t, "the halted VM saved", func() bool {
+		e.sched.sleepIdle(t.Context())
+		state := e.sched.Sleep(run)
+		return hr.isSaved(cid) && state.Saved && !state.InMemory
+	})
+	if from := hr.savedFrom(cid); from != "running" {
+		t.Fatalf("the unload saved the VM %s; want it run again first, so its save syncs and trims the guest", from)
+	}
+	e.prompt(t, e.sched, run, "after the unload")
+	if hr.restores != 1 || !adopted(hr.acpRuntime) {
+		t.Fatalf("the wake did not restore the saved VM with its agent: %d restores", hr.restores)
+	}
+	waitItems(t, e.sched, run, "a turn after the unload", turnEnded("end_turn", 2))
+}
+
+// A launch the host has no memory for saves the VM halted longest, as it
+// stands, and leaves the other in memory.
+func TestALaunchShortOfMemorySavesTheVMHaltedLongest(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	older := e.launchVM(t, hr.memoryRuntime, "say pong", 5<<30)
+	e.sleepRun(t, e.runOf(t, older))
+	newer := e.launchVM(t, hr.memoryRuntime, "say pong", 5<<30)
+	e.sleepRun(t, e.runOf(t, newer))
+
+	hr.setAvailable(3 << 30)
+	release, err := e.sched.reserveLaunch(t.Context(), "", false, nil)
+	if err != nil {
+		t.Fatalf("a launch with 10 GiB held by halted VMs was refused: %v", err)
+	}
+	release()
+	if hr.savedFrom(older) != "paused" || hr.isSaved(newer) || !hr.Halted(t.Context(), newer) {
+		t.Fatalf("the launch saved the older VM from %q and the newer %v; want only the older, as it stood", hr.savedFrom(older), hr.isSaved(newer))
+	}
+	if state := e.sched.Sleep(e.runOf(t, older)); !state.Saved || state.InMemory {
+		t.Fatalf("the saved VM reads %+v", state)
+	}
+	// Room for the saved VM's memory, so its wake saves no other.
+	hr.setAvailable(16 << 30)
+	e.prompt(t, e.sched, e.runOf(t, older), "after the save")
+	if hr.restores != 1 {
+		t.Fatalf("the saved VM woke by %d restores", hr.restores)
+	}
+	waitItems(t, e.sched, e.runOf(t, older), "a turn after the save", turnEnded("end_turn", 2))
+	e.prompt(t, e.sched, e.runOf(t, newer), "after the halt")
+	if hr.restores != 1 {
+		t.Fatal("the VM left in memory woke by a restore")
+	}
+	waitItems(t, e.sched, e.runOf(t, newer), "a turn after the halt", turnEnded("end_turn", 2))
+}
+
+func TestAHaltedVMStaysInMemoryAcrossARestartAndItsWakeReattaches(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	s2 := e.restartACP(t)
+	if state := s2.Sleep(run); !state.InMemory || hr.isSaved(cid) || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("the restart left the halted VM %+v, saved %v", state, hr.isSaved(cid))
+	}
+	e.prompt(t, s2, run, "after the restart")
+	if hr.restores != 1 || hr.Halted(t.Context(), cid) || !adopted(hr.acpRuntime) {
+		t.Fatalf("the wake after a restart did not take up the halted VM's agent: %d restore calls, halted %v", hr.restores, hr.Halted(t.Context(), cid))
+	}
+	waitItems(t, s2, run, "a turn after the restart", turnEnded("end_turn", 2))
+}
+
+func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {
+	t.Parallel()
+	e, hr := newHaltEnv(t, time.Hour)
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	e.container(t, run).endProcess(137)
+	e.prompt(t, e.sched, run, "after the VM died")
+	if got, _ := e.db.GetRun(t.Context(), run); got.Status.Terminal() || containerState(e.container(t, run)) != "running" {
+		t.Fatalf("the session is %s in a %s VM, want it open and started from its disk", got.Status, containerState(e.container(t, run)))
+	}
+	waitItems(t, e.sched, run, "the wake's notice", noticed("Woke from sleep", "started the session again from its disk"))
+}
