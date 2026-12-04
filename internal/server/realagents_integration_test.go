@@ -319,7 +319,7 @@ func TestIntegrationRealAgents(t *testing.T) {
 							}
 							a.check(ctx, t, turn, seq, want)
 							if want.subagent != "" && mode == domain.LaunchACP {
-								a.subagentPrompt(ctx, t, subagentTagged(want.subagent))
+								a.subagentPrompt(ctx, t, subagentTagged(want.subagent), subagentTagged(want.subagent)+" run the subagent's step."+stepMark(turn, 0))
 							}
 						}) {
 							return
@@ -567,24 +567,36 @@ func (a *realAgentRun) turnBodies(turn string) []string {
 	return out
 }
 
-// subagentPrompt waits for a subagent's launch call in the session's items
-// to hold the prompt that started it, as the subagent page shows it.
-func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, prompt string) {
+// subagentPrompt waits for the newest snapshot of the subagent launch call
+// whose input carries tag, the one the subagent page shows, to hold the whole
+// prompt that started it.
+func (a *realAgentRun) subagentPrompt(ctx context.Context, t *testing.T, tag, prompt string) {
 	t.Helper()
+	var got []string
 	a.waitFor(ctx, t, "the subagent's Prompt on its launch call", func() bool {
 		page, err := a.srv.srv.sched.ACPHistory(domain.RunID(a.run.ID), 0, 0)
 		if err != nil {
 			t.Fatalf("ACP history: %v", err)
 		}
+		last := map[string]string{}
+		tagged := map[string]bool{}
 		for _, it := range page.Items {
 			var in struct {
 				Prompt string `json:"prompt"`
 			}
-			if tc := it.ToolCall; tc != nil && tc.Subagent != nil && json.Unmarshal(tc.RawInput, &in) == nil && strings.Contains(in.Prompt, prompt) {
-				return true
+			if tc := it.ToolCall; tc != nil && tc.Subagent != nil {
+				_ = json.Unmarshal(tc.RawInput, &in)
+				last[tc.ID] = in.Prompt
+				tagged[tc.ID] = tagged[tc.ID] || strings.Contains(string(tc.RawInput), tag)
 			}
 		}
-		return false
+		got = got[:0]
+		for id := range tagged {
+			if tagged[id] {
+				got = append(got, last[id])
+			}
+		}
+		return len(got) == 1 && got[0] == prompt
 	})
 }
 

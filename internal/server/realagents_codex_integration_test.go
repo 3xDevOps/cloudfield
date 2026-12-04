@@ -67,7 +67,7 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 		// codex-rs/models-manager/models.json at rust-v0.172.0, the default
 		// provider's catalog when the mock answers no /models.
 		for _, want := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"} {
-			if !slices.ContainsFunc(values, func(v string) bool { return strings.HasPrefix(v, want) }) {
+			if !slices.Contains(values, want) {
 				t.Errorf("model option values %q lack %s", values, want)
 			}
 		}
@@ -77,6 +77,21 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 		if err := sched.ACPSetOption(ctx, run, "mode", "read-only"); err != nil {
 			t.Fatalf("set the read-only mode: %v", err)
 		}
+		// codex-acp 2.13.0 answers a change with the whole option list
+		// (b7ac0bf), which replaces the session's.
+		a.waitFor(ctx, t, "the whole option list after the mode change", func() bool {
+			var options []struct {
+				ID           string `json:"id"`
+				CurrentValue any    `json:"currentValue"`
+			}
+			_ = json.Unmarshal(state().ConfigOptions, &options)
+			mode, model := false, false
+			for _, o := range options {
+				mode = mode || o.ID == "mode" && o.CurrentValue == "read-only"
+				model = model || o.ID == "model"
+			}
+			return mode && model
+		})
 		const command = "echo aether-approved"
 		turn := a.marker + "/approval"
 		r.model.script(turn, step{command: command, escalated: true}, step{command: reportCommand("answered", turn)})
@@ -86,11 +101,12 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 			t.Fatalf("run.inject: %v", err)
 		}
 		var asked acphost.Request
-		a.waitFor(ctx, t, "the approval request", func() bool {
+		// The run's Needs you follows the request on its own callback.
+		a.waitFor(ctx, t, "the approval request with the run needing you", func() bool {
 			for _, req := range state().Pending {
 				if req.Kind == acphost.RequestPermission {
 					asked = req
-					return true
+					return needsYou(a.get(t))
 				}
 			}
 			return false
@@ -99,9 +115,6 @@ func TestIntegrationRealCodexEnhancedSession(t *testing.T) {
 		// titled by the command; 2.1.1 titled it "Run command".
 		if !strings.HasPrefix(asked.Title, command) || asked.Auto != nil {
 			t.Errorf("approval %+v, want one titled %q a person answers", asked, command)
-		}
-		if run := a.get(t); !needsYou(run) {
-			t.Errorf("run %s/%s (%s) does not need you while the approval waits", run.Status, run.Activity, run.Reason)
 		}
 		allow := ""
 		for _, o := range asked.Options {
