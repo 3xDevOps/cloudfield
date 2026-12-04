@@ -161,9 +161,10 @@ wait; it is not an unbounded poll.
 
 `aether_ask` with `to: "owner"` asks the session's owner and returns at once;
 [Ask the owner and keep working](coordination.md#ask-the-owner-and-keep-working)
-covers defaults, deadlines and answers. The bridge offers `to` and its fields,
-and `aether_report`'s `questions`, only when the workspace has questions on
-at the session's launch. With `to_run_id`, `aether_ask` returns a
+covers defaults, deadlines and answers. At the session's launch the bridge
+offers `aether_report`'s `questions` when `coord.status` lists
+`coord.report.questions` (the workspace has questions on), and `to` with its
+fields when it lists `coord.ask.owner` (also mail wakes the session). With `to_run_id`, `aether_ask` returns a
 durable `question_id`. `aether_reply` takes that ID
 instead of a target session ID and routes only to the original question sender.
 The question establishes the reply relationship; it cannot authorize an

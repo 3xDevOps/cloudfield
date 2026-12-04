@@ -432,15 +432,22 @@ func assertMainAskSchema(t *testing.T, schema []byte) {
 	}
 }
 
-// aether_ask offers to owner, and aether_report its questions, only to a
-// run whose coord.status advertises asking the owner: a workspace with
-// questions off sees the tools as they were.
+// aether_report offers questions to a run whose coord.status advertises
+// report questions, and aether_ask offers to owner only where it also
+// advertises asking the owner: a Standard session mail does not wake, in
+// a workspace with questions on, files report questions but cannot ask;
+// with questions off the tools are as they were.
 func TestBridgeOffersAskOwnerOnlyWithQuestionsOn(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		capabilities := []string{protocol.MethodCoordStatus, protocol.MethodCoordAsk, protocol.MethodCoordReport}
-		if on {
-			capabilities = append(capabilities, protocol.CapabilityAskOwner)
-		}
+	for _, tc := range []struct {
+		name           string
+		ask, questions bool
+		extra          []string
+	}{
+		{name: "off"},
+		{name: "on, mail does not wake", questions: true, extra: []string{protocol.CapabilityReportQuestions}},
+		{name: "on", ask: true, questions: true, extra: []string{protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner}},
+	} {
+		capabilities := append([]string{protocol.MethodCoordStatus, protocol.MethodCoordAsk, protocol.MethodCoordReport}, tc.extra...)
 		status, err := json.Marshal(protocol.CoordStatusResult{WireVersion: protocol.CoordWireVersion, RunID: "run-1", Capabilities: capabilities})
 		if err != nil {
 			t.Fatal(err)
@@ -458,7 +465,7 @@ func TestBridgeOffersAskOwnerOnlyWithQuestionsOn(t *testing.T) {
 			}
 			switch tool.Name {
 			case toolAsk:
-				if !on {
+				if !tc.ask {
 					assertMainAskSchema(t, schema)
 				}
 				offered["ask to"] = strings.Contains(string(schema), `"to":`)
@@ -468,9 +475,10 @@ func TestBridgeOffersAskOwnerOnlyWithQuestionsOn(t *testing.T) {
 				offered["report description"] = strings.Contains(tool.Description, "questions for your owner")
 			}
 		}
-		for _, what := range []string{"ask to", "ask description", "report questions", "report description"} {
-			if offered[what] != on {
-				t.Errorf("questions on = %t: %s offered = %t", on, what, offered[what])
+		for what, want := range map[string]bool{"ask to": tc.ask, "ask description": tc.ask,
+			"report questions": tc.questions, "report description": tc.questions} {
+			if offered[what] != want {
+				t.Errorf("%s: %s offered = %t, want %t", tc.name, what, offered[what], want)
 			}
 		}
 	}

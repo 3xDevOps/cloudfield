@@ -88,18 +88,23 @@ func askDescription(owner bool) string {
 		"An explicit stable idempotency_key is required; retries with the same key return the original question_id."
 }
 
-// ownerOffered reports whether this session's workspace has questions on.
-func ownerOffered(ctx context.Context, socket string) bool {
+// questionsOffered reports whether this session may ask its owner with
+// aether_ask, and whether aether_report takes questions: the workspace has
+// questions on, and for asking, mail wakes the session.
+func questionsOffered(ctx context.Context, socket string) (owner, questions bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var status protocol.CoordStatusResult
-	return coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status) == nil &&
-		slices.Contains(status.Capabilities, protocol.CapabilityAskOwner)
+	if coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status) != nil {
+		return false, false
+	}
+	return slices.Contains(status.Capabilities, protocol.CapabilityAskOwner),
+		slices.Contains(status.Capabilities, protocol.CapabilityReportQuestions)
 }
 
 // reportSchema is aether_report's input schema with its outcome
-// enumerated; questions only with owner.
-func reportSchema(owner bool) (*jsonschema.Schema, error) {
+// enumerated; questions only where the workspace has them on.
+func reportSchema(questions bool) (*jsonschema.Schema, error) {
 	schema, err := jsonschema.For[protocol.CoordReportParams](nil)
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: aether_report schema: %w", err)
@@ -116,7 +121,7 @@ func reportSchema(owner bool) (*jsonschema.Schema, error) {
 	schema.Properties["waiting_for"].Enum = []any{protocol.CoordWaitingForAgents, protocol.CoordWaitingForCI, protocol.CoordWaitingForProcess}
 	maxUntil := protocol.CoordMaxUntil
 	schema.Properties["until"].MaxItems = &maxUntil
-	if owner {
+	if questions {
 		maxQuestions := protocol.CoordMaxReportQuestions
 		schema.Properties["questions"].MaxItems = &maxQuestions
 	} else {
@@ -126,8 +131,8 @@ func reportSchema(owner bool) (*jsonschema.Schema, error) {
 }
 
 func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate, cli string) error {
-	owner := ownerOffered(ctx, socket)
-	report, err := reportSchema(owner)
+	owner, questions := questionsOffered(ctx, socket)
+	report, err := reportSchema(questions)
 	if err != nil {
 		return err
 	}
@@ -136,9 +141,11 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 		return err
 	}
 	reportQuestions := ""
+	if questions {
+		reportQuestions = "Any outcome may carry questions for your owner, listed until answered; a question written only in the summary reaches nobody. "
+	}
 	needsInput := "needs-input is only for a question a human must answer: "
 	if owner {
-		reportQuestions = "Any outcome may carry questions for your owner, listed until answered; a question written only in the summary reaches nobody. "
 		needsInput = "needs-input is only for a question a human must answer before anything can proceed: "
 	}
 	mcp.AddTool(srv, &mcp.Tool{

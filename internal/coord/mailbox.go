@@ -132,12 +132,15 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	for _, capability := range coordinationCapabilities {
 		capabilities = appendCapability(capabilities, capability)
 	}
-	owner, err := s.asksOwner(ctx, self)
+	on, err := s.questionsOn(ctx, self)
 	if err != nil {
 		return protocol.CoordStatusResult{}, internalError(method, err)
 	}
-	if owner {
-		capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
+	if on {
+		capabilities = appendCapability(capabilities, protocol.CapabilityReportQuestions)
+		if s.mailWakes(self) {
+			capabilities = appendCapability(capabilities, protocol.CapabilityAskOwner)
+		}
 	}
 	return protocol.CoordStatusResult{
 		WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),

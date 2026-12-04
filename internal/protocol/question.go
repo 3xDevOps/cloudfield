@@ -23,9 +23,13 @@ type QuestionDismissParams struct {
 }
 
 // CapabilityAskOwner is in coord.status's capabilities while the
-// session's workspace has questions on: coord.ask to owner, report
-// questions and the guide text about them.
+// session's workspace has questions on and mail wakes the session:
+// coord.ask to owner and the guide text about it.
 const CapabilityAskOwner = "coord.ask.owner"
+
+// CapabilityReportQuestions is in coord.status's capabilities while the
+// session's workspace has questions on: coord.report takes questions.
+const CapabilityReportQuestions = "coord.report.questions"
 
 // CoordAskOwner is coord.ask's to for a question to the session's owner.
 const CoordAskOwner = "owner"

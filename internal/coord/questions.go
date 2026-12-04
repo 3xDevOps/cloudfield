@@ -53,7 +53,7 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 	if err := protocol.ValidateQuestion(p.Body, p.CoordQuestionChoice); err != nil {
 		return protocol.CoordAskResult{}, invalidParams(method, err.Error())
 	}
-	if self.Protected || (s.cfg.MailWakes != nil && !s.cfg.MailWakes(from)) {
+	if !s.mailWakes(self) {
 		return protocol.CoordAskResult{}, invalidParams(method, fmt.Sprintf(
 			"mail does not wake session %s, so an answer would wait unread; report needs-input, whose answer comes as your next prompt", from))
 	}
@@ -64,13 +64,10 @@ func (s *Service) askOwner(ctx context.Context, from domain.RunID, p protocol.Co
 	return protocol.CoordAskResult{QuestionID: q.ID}, nil
 }
 
-// asksOwner reports whether run may use coord.ask to owner: its workspace
-// has questions on and mail wakes it.
-func (s *Service) asksOwner(ctx context.Context, run *domain.Run) (bool, error) {
-	if run.Protected || (s.cfg.MailWakes != nil && !s.cfg.MailWakes(run.ID)) {
-		return false, nil
-	}
-	return s.questionsOn(ctx, run)
+// mailWakes reports whether mail starts a turn in run, which coord.ask to
+// owner needs.
+func (s *Service) mailWakes(run *domain.Run) bool {
+	return !run.Protected && (s.cfg.MailWakes == nil || s.cfg.MailWakes(run.ID))
 }
 
 // questionsOn reports whether run's workspace has questions on. With it

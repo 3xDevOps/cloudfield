@@ -123,8 +123,8 @@ func TestAskOwnerRefusals(t *testing.T) {
 	if _, err := h.svc.Ask(ctx, run, askOwnerParams("k", "Which database?")); err == nil || !strings.Contains(err.Message, "mail does not wake session") {
 		t.Fatalf("ask where mail does not wake = %v", err)
 	}
-	if status, err := h.svc.Status(ctx, run); err != nil || slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) {
-		t.Fatalf("status where mail does not wake = %+v, %v; want no %s", status, err, protocol.CapabilityAskOwner)
+	if status, err := h.svc.Status(ctx, run); err != nil || slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) || !slices.Contains(status.Capabilities, protocol.CapabilityReportQuestions) {
+		t.Fatalf("status where mail does not wake = %+v, %v; want %s and no %s", status, err, protocol.CapabilityReportQuestions, protocol.CapabilityAskOwner)
 	}
 	wakes = true
 	if status, err := h.svc.Status(ctx, run); err != nil || !slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) {
@@ -292,7 +292,7 @@ func TestQuestionsOffKeepsTodaysBehaviour(t *testing.T) {
 	h.start()
 
 	status, perr := h.svc.Status(ctx, lead)
-	if perr != nil || slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) {
+	if perr != nil || slices.Contains(status.Capabilities, protocol.CapabilityAskOwner) || slices.Contains(status.Capabilities, protocol.CapabilityReportQuestions) {
 		t.Fatalf("status = %+v, %v; want no %s", status, perr, protocol.CapabilityAskOwner)
 	}
 	if _, aerr := h.svc.Ask(ctx, lead, askOwnerParams("k", "Which database?")); aerr == nil ||
