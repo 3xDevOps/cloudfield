@@ -49,7 +49,7 @@ var systemdCases = []systemdCase{
 	{name: "omp-killed-after-usermod", waits: "SH-3: migrate-names' rename of aether-omp, killed between usermod and groupmod"},
 	{name: "dropin-provenance", waits: "SH-3: migrate-names' drop-in move and --undo"},
 	{name: "rerun-no-database", waits: "SH-3 and SH-1: migrate-names rerun on the empty root-disk directory"},
-	{name: "restore-steps", waits: "SH-3 and SH-5: both restore blocks through migrate-names, for pre- and post-move archives, whole and of only the documented list, on a plain directory and a mount point: the backup's database, same host key, edge enrolment and push key, stored paths under /var/lib/cloudfield"},
+	{name: "restore-steps", waits: "SH-3 and SH-5: both restore blocks as the docs print them, run from a sudoer's non-root shell, through migrate-names, for pre- and post-move archives, whole and of only the documented list, on a plain directory and a mount point: the backup's database, same host key, edge enrolment and push key, stored paths under /var/lib/cloudfield"},
 	{name: "restore-steps-against-live-dir", waits: "SH-3 and SH-5: a server restored by the steps compared with one restored over the live directory on v0.10.0 (invites/, assistant/, evidence/, connector/)"},
 	{name: "restore-without-copy-back", waits: "SH-1 and SH-3: the steps without the copy-back line; guard (e) refuses while the set-aside directory holds a host key"},
 	{name: "restore-plain-tar-refused", waits: "SH-1: guard (d) refuses a start after a pre-move archive restored with plain tar x, naming the fix"},
@@ -369,7 +369,8 @@ if [ ! -L /var/lib/aether ]; then ln -s cloudfield /var/lib/aether; fi
 cp -a /root/live-copy /var/lib/cloudfield`)
 	}
 	// serves starts the server and requires the original key and, through
-	// the pinned client, exactly the workspaces want of demo and after-move.
+	// the pinned client, exactly the workspaces want of demo, after-move and
+	// after-backup.
 	serves := func(h *systemdHost, want ...string) {
 		h.t.Helper()
 		if _, err := h.sh(startAfterReset); err != nil {
@@ -383,12 +384,15 @@ cp -a /root/live-copy /var/lib/cloudfield`)
 		if err != nil {
 			h.t.Fatalf("the pinned client: %v\n%s", err, out)
 		}
-		for _, name := range []string{"demo", "after-move"} {
+		for _, name := range []string{"demo", "after-move", "after-backup"} {
 			if strings.Contains(out, name) != slices.Contains(want, name) {
 				h.t.Fatalf("the server serves %q, want the workspaces %v", out, want)
 			}
 		}
 	}
+	const blockWholeDir = `mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
+tar xzf %s -C /
+for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done`
 	const blockMount = `mkdir /var/lib/cloudfield/.before-restore
 find /var/lib/cloudfield -mindepth 1 -maxdepth 1 ! -name .before-restore ! -name lost+found -exec mv -t /var/lib/cloudfield/.before-restore {} +
 tar xzf %s -C /var/lib/cloudfield --strip-components=3
@@ -465,15 +469,33 @@ tar czf /root/post-new-whole.tgz var/lib/cloudfield`)
 		if out, err := h.run("trial", "cloudfield workspace add after-backup </dev/null"); err != nil {
 			t.Fatalf("add a workspace after the backup: %v\n%s", err, out)
 		}
-		h.must(`systemctl stop aether-server
-mv /var/lib/cloudfield /var/lib/cloudfield.before-restore
-tar xzf /root/post-new-whole.tgz -C /
-for d in ssh edge push slack; do if [ -d /var/lib/cloudfield.before-restore/$d ] && [ ! -e /var/lib/aether/$d ]; then cp -a /var/lib/cloudfield.before-restore/$d /var/lib/aether/; fi; done`)
+		h.must("systemctl stop aether-server\n" + fmt.Sprintf(blockWholeDir, "/root/post-new-whole.tgz"))
 		h.requireLink("/var/lib/aether", "cloudfield")
 		h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
 		serves(h, "demo", "after-move")
-		if out, _ := h.clientWorkspaces(); strings.Contains(out, "after-backup") {
-			t.Fatalf("the restored server serves the workspace added after the backup: %q", out)
+	})
+
+	// Trial F2: the release reads data-dir /var/lib/cloudfield, which the
+	// steps left absent; migrate-names would move the restored tree there.
+	t.Run("pre-move-whole-by-whole-directory-steps", func(t *testing.T) {
+		h := h.in(t)
+		reset(h)
+		h.must(fmt.Sprintf(blockWholeDir, "/root/pre-whole.tgz"))
+		if h.must("stat -c %F /var/lib/aether") != "directory" {
+			t.Fatal("the steps kept the /var/lib/aether link")
+		}
+		h.fails("test -e /var/lib/cloudfield")
+		if got := h.hostKey("/var/lib/aether"); got != key {
+			t.Fatalf("host key in the restored /var/lib/aether is %s, want %s", got, key)
+		}
+		h.must(startAfterReset)
+		h.waitServing("aether-server")
+		if got := h.hostKey("/var/lib/cloudfield"); got == key {
+			t.Fatal("a start before migrate-names kept the original key; the case needs the new one")
+		}
+		out, err := h.clientWorkspaces()
+		if err == nil || !strings.Contains(out, "key mismatch") {
+			t.Fatalf("the pinned client on the new key: %v %q", err, out)
 		}
 	})
 

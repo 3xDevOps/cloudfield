@@ -464,7 +464,7 @@ and asserts what the release does there today:
 | `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): calls by the old name work and `enable` by it is refused; the journal and `ps` name `cloudfield-serv`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
 | `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
 | `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
-| `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds only links; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
+| `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds only links; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
 | `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
 | `guard-foreground-serve` | a plain-directory host with `StateDirectory=cloudfield`, under systemd and in the foreground, keeps its real `/var/lib/aether`, key and rows |
 | `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
@@ -498,7 +498,8 @@ rel=$(mktemp -d) &&
 ```
 
 `CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
-versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` skips;
+versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` and
+`layout-h`'s `old-manual-rollback` skip;
 without the first two, the whole test skips, which is what CI's
 integration jobs do. With them set and no Docker daemon answering, it fails.
 
