@@ -1,0 +1,14 @@
+# layout 1: cloudfield link beside the binary, its directory on PATH
+$ ls /tmp/nuh/wf-1771/cli/link; PATH=/tmp/nuh/wf-1771/cli/link:/usr/bin:/bin /tmp/nuh/wf-1771/cli/link/aether -test.run TestScratchHint
+aether
+cloudfield
+update available: v0.8.0 (running v0.7.0 (unknown)); run: cloudfield update
+# layout 2: no cloudfield beside the binary
+$ ls /tmp/nuh/wf-1771/cli/nolink; PATH=/tmp/nuh/wf-1771/cli/nolink:/usr/bin:/bin /tmp/nuh/wf-1771/cli/nolink/aether -test.run TestScratchHint
+aether
+update available: v0.8.0 (running v0.7.0 (unknown)); run: aether update
+# layout 3: link beside the binary, but its directory is not on PATH
+$ ls /tmp/nuh/wf-1771/cli/offpath; PATH=/usr/bin:/bin /tmp/nuh/wf-1771/cli/offpath/aether -test.run TestScratchHint
+aether
+cloudfield
+update available: v0.8.0 (running v0.7.0 (unknown)); run: aether update
