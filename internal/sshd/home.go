@@ -182,9 +182,9 @@ func lockRange(l hostproc.Lock) protocol.HomeLockRange {
 // before or during the lookup. It is nil, and the failure logged, when the
 // store cannot say. It is nil too for a session unrelated to the caller:
 // neither the caller's own, nor mounting the caller's home, nor running on
-// the caller's account: such a session can be attributed a lock on the
-// caller's file through a file identity that is not unique, such as the
-// same inode number on another Btrfs subvolume.
+// the caller's account: such a session could be attributed a lock on the
+// caller's file only through a file identity that is not unique, which
+// HomeLockTarget refuses on Btrfs and overlayfs.
 func (s *Server) lockHolder(ctx context.Context, member domain.MemberID, id domain.RunID) *protocol.HomeLock {
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

@@ -372,7 +372,9 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 // HomeLockTarget opens the regular file at raw for a lookup of the locks on
 // it; the caller closes it. A credential file is opened too: the lookup
 // never reads it. A file on another mount than the home's, such as one an
-// operator bound under it, is refused: its locks are not the home's.
+// operator bound under it, is refused: its locks are not the home's. So is
+// a file on Btrfs or overlayfs, where its device and inode number can name
+// another member's file too.
 func (m *Manager) HomeLockTarget(member domain.MemberID, raw string) (*os.File, error) {
 	var out *os.File
 	err := m.inHome(member, raw, false, func(home *os.Root, rel string) error {
@@ -394,6 +396,14 @@ func (m *Manager) HomeLockTarget(member domain.MemberID, raw string) (*os.File, 
 				return fmt.Errorf("read the mount of %s: %v", rel, err)
 			}
 			return refuse(ErrConfigDenied, "%s is on another mount than the home", rel)
+		}
+		kind, err := repeatsInodes(f)
+		if err != nil || kind != "" {
+			_ = f.Close()
+			if err != nil {
+				return fmt.Errorf("read the file system of %s: %v", rel, err)
+			}
+			return refuse(ErrConfigDenied, "%s is on %s: locks cannot be told apart on this file system", rel, kind)
 		}
 		out = f
 		return nil
