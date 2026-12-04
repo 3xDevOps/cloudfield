@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -151,6 +152,35 @@ func TestCloseWaitsForTheReportReminder(t *testing.T) {
 	if !finished.Load() {
 		t.Fatal("Close returned while the report reminder was still running")
 	}
+}
+
+// shutdown returns only once every report reminder it started has finished.
+func TestShutdownWaitsForTheReportReminder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := &acpDriver{}
+		d.mu.Lock()
+		d.reminders.Add(1)
+		d.mu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			d.shutdown()
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("shutdown returned while a report reminder was running")
+		default:
+		}
+		d.reminders.Done()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("shutdown did not return once the report reminder finished")
+		}
+	})
 }
 
 // A run that takes no reports is never asked for one.
