@@ -179,9 +179,10 @@ calls it neither allowed nor forbidden.
   launch instead of running on the default login under another name. The
   check today covers a login mounted as a subpath of a volume; every
   mount an added login adds is made that way or checked likewise. A
-  runtime that cannot make or verify these mounts (the plan's builder
-  checks the microVM guest) refuses a launch on an added login with the
-  reason.
+  runtime that cannot make or verify these mounts refuses a launch on an
+  added login with the reason. A session VM's guest checks each of its
+  file-service mounts by mount point and inode before the session runs
+  (docs/vm-guest.md, Sessions and processes).
 - **Which store Claude Code prefers when it finds more than one is not
   known from its documentation.** Before pull request 2 merges, a test
   runs the real, unmodified Claude Code against a local stand-in for
@@ -664,7 +665,8 @@ the plan above:
   sign Claude Code in.
 - The mask over the legacy `~/.claude/.config.json` is a plain bind and is
   not inode-checked; the inode check of the other mounts runs once, when the
-  container starts. Session VMs refuse every added login.
+  container starts. A session VM checks every file-service mount, the mask
+  included, once per boot.
 - An Enhanced session's owed continuation prompt is dropped, with a notice
   in the item log, when a person's prompt reaches the conversation first.
   Only a session the server cannot reach, a prompt the agent host reports
