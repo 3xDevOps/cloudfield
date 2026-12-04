@@ -35,7 +35,7 @@ func init() {
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
 // own; the scheduler implements it beside RunController.
 type LoginSignIns interface {
-	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared bool, added func(domain.AgentLogin)) (domain.LoginID, error)
 	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error)
 	// LockLogins orders removing one of member's logins with a sign-in
 	// replacing it and with building a session's mounts of it.
@@ -117,6 +117,11 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true}}
 	}
+	shareNew, err := s.cfg.Store.ShareNewLogins(ctx, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	out.ShareNew = shareNew
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		out.Logins = append(out.Logins, s.agentLoginWire(l))
@@ -212,7 +217,16 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if replaced.ID != "" {
 		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, audit(MethodAgentLoginReplaced))
 	} else {
-		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, audit(MethodAgentLoginAdded))
+		var shared bool
+		if p.Shared != nil {
+			shared, err = *p.Shared, s.cfg.Store.SetShareNewLogins(ctx, member, *p.Shared)
+		} else {
+			shared, err = s.cfg.Store.ShareNewLogins(ctx, member)
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, audit(MethodAgentLoginAdded))
 	}
 	if err != nil {
 		return nil, rpcError(err)

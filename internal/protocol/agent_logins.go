@@ -54,13 +54,16 @@ type AgentLoginParams struct {
 	LoginID string `json:"login_id,omitempty"`
 }
 
-// AgentLoginAddParams names the agent and the new login. Replace, an added
-// login's id, signs that login in again instead: Name is ignored, and on
-// success the sign-in's files replace the login's, which keeps its id,
-// name, place and switches.
+// AgentLoginAddParams names the agent and the new login. Shared is whether
+// the login starts on for shares; the server remembers it as the caller's
+// ShareNew. Absent, the login follows ShareNew. A login billed per use
+// starts off either way. Replace, an added login's id, signs that login in
+// again instead: Name and Shared are ignored, and on success the sign-in's
+// files replace the login's, which keeps its id, name, place and switches.
 type AgentLoginAddParams struct {
 	Agent   string `json:"agent"`
 	Name    string `json:"name"`
+	Shared  *bool  `json:"shared,omitempty"`
 	Replace string `json:"replace,omitempty"`
 }
 
@@ -91,11 +94,14 @@ type AgentLoginAutomaticParams struct {
 }
 
 // AgentLoginListResult lists the logins in the order Cloudfield tries them,
-// and the caller's running sign-in, if any.
+// and the caller's running sign-in, if any. ShareNew is the shared choice
+// of the caller's last agent.login.add that carried one, true when none
+// did.
 type AgentLoginListResult struct {
-	Agent  string            `json:"agent"`
-	Logins []AgentLogin      `json:"logins"`
-	SignIn *AgentLoginSignIn `json:"sign_in,omitempty"`
+	Agent    string            `json:"agent"`
+	Logins   []AgentLogin      `json:"logins"`
+	SignIn   *AgentLoginSignIn `json:"sign_in,omitempty"`
+	ShareNew bool              `json:"share_new"`
 }
 
 // AgentLoginSignIn is a running sign-in: the login id its terminal opens

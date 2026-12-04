@@ -39,6 +39,11 @@ type AgentLoginStore interface {
 	// AgentLoginOwner returns the member who holds the added login id of
 	// agent; ErrNotFound when none does.
 	AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error)
+	// ShareNewLogins is whether member's next added login starts on for
+	// shares when its add does not say: what their last add that said
+	// chose, true until one did. ErrNotFound for no such member.
+	ShareNewLogins(ctx context.Context, member domain.MemberID) (bool, error)
+	SetShareNewLogins(ctx context.Context, member domain.MemberID, on bool) error
 }
 
 // NewLoginID returns a new added login's id.
@@ -259,6 +264,26 @@ func (d *DB) AgentLoginOwner(ctx context.Context, agent string, id domain.LoginI
 		return "", fmt.Errorf("store: login owner: %w", err)
 	}
 	return member, nil
+}
+
+func (d *DB) ShareNewLogins(ctx context.Context, member domain.MemberID) (bool, error) {
+	var on bool
+	err := d.db.QueryRowContext(ctx, `SELECT share_new_logins FROM members WHERE id = ?`, member).Scan(&on)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("store: share new logins: %w", ErrNotFound)
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: share new logins: %w", err)
+	}
+	return on, nil
+}
+
+func (d *DB) SetShareNewLogins(ctx context.Context, member domain.MemberID, on bool) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE members SET share_new_logins = ? WHERE id = ?`, boolToInt(on), member)
+	if err != nil {
+		return fmt.Errorf("store: set share new logins: %w", err)
+	}
+	return requireRow(res, "set share new logins")
 }
 
 // mergeLogins lists member's logins of every agent, for a merge plan.
