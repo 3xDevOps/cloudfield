@@ -3108,7 +3108,8 @@ added login is picked in **Login** the row speaks of that login instead:
 "Ready", or "Signed out" with its `problem` as the tooltip, and then a
 needs-you callout "Your login <name> is signed out" with the problem verbatim
 and **Sign in to <name> again** (where the gateway serves the terminal
-socket).
+socket; where `agent.login.list` returns `added_refused`, that reason
+verbatim instead).
 For the chosen agent a needs-you callout under the refusal notes says
 "Claude Code is signed out" or "Claude Code's sign-in was refused" (on a
 shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
@@ -3211,7 +3212,8 @@ verbatim under "Launch failed" while the dialog stays open, until another
 agent or mode is chosen. A refusal naming one of the caller's added logins
 as signed out (`scheduler: login is signed out: login <name>: …`) gets
 **Sign in to <name> again** beside it, which opens the sign-in dialog on that
-login. Once a sign-in opened from the dialog closes, the dialog reads the
+login, or, where `agent.login.list` returns `added_refused`, that reason
+verbatim. Once a sign-in opened from the dialog closes, the dialog reads the
 agents, the logins and the caller's own account row again. On a server whose `server.info` lists `launch-wait` the
 dialog sends `wait` and an `idempotency_key`, so a launch the server has no
 memory or disk for is not a failure: the server keeps it (unless it is over
@@ -3390,7 +3392,8 @@ the caller's own account, where `server.info` lists the `logins` feature,
 however many logins `agent.login.list` returns. Where the gateway serves the
 terminal socket, its last entry, under a separator, is **Add a login…**,
 which opens the sign-in dialog to add one over the launch dialog and, once
-one is added, picks it. Its value is short:
+one is added, picks it. Where `agent.login.list` returns `added_refused`, the
+entry is disabled with that reason verbatim under it. Its value is short:
 **Automatic**, which sends no `login`, or the picked login's name; it sends
 that login's id as `run.launch` `login` (`default` for the default login). A line under it says what happens: Automatic
 "Starts on the first automatic login in your order with usage left, and
@@ -4734,7 +4737,10 @@ shows verbatim, while a refusal is already the failure quoted below. On an
 added login the title is "Claude Code's sign-in to <name> was refused", the
 button reads **Sign in to <name> again**, and the text says the session keeps
 its old sign-in until it ends, so the fix is that sign-in and then a new
-session on the login, or a login from a terminal in this session. On a run on another member's account it
+session on the login, or a login from a terminal in this session. Where
+`agent.login.list` returns `added_refused` (the card reads it once), there is
+no such button: the text says to log in from a terminal in this session, with
+that reason verbatim under it. On a run on another member's account it
 says that member signs in again on their Agents page or with
 `cloudfield agent login <agent>`.
 

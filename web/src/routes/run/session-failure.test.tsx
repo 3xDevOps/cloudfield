@@ -86,6 +86,18 @@ describe('signed-out login', () => {
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
   })
 
+  it('offers no Sign in to <name> again where this server refuses added logins, and says why', async () => {
+    const refused = "session VMs cannot verify an added login's mounts yet"
+    const state = vi.spyOn(api, 'agentLoginState').mockResolvedValue({ agent: 'claude', logins: [], added_refused: refused })
+    useStore.setState({ info: serverInfo, agentList: null })
+    renderCallout(signedOutSession(), { account_login: 'lgn-work0000001', account_login_name: 'work' })
+    expect(await screen.findByText(refused)).toBeDefined()
+    expect(state).toHaveBeenCalledWith('claude')
+    expect(screen.queryByRole('button', { name: 'Sign in to work again' })).toBeNull()
+    expect(screen.getByText(/^Log the agent in from a terminal in this session, then send your message again\.$/)).toBeDefined()
+    expect(primaries()).toEqual(['Log in'])
+  })
+
   it('offers no Sign in again where the gateway serves no terminal', () => {
     useStore.setState({ info: serverInfo, agentList: null, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     renderCallout(signedOutSession())

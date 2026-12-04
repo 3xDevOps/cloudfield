@@ -155,6 +155,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [loginAttempt, setLoginAttempt] = useState(0)
   const ownRead = useOwnLogins(api, loginsOffered, loginAttempt)
   const ownLogins = ownRead?.logins ?? null
+  const addedRefused = ownRead?.addedRefused ?? undefined
   const severalLogins = !!ownLogins && ownLogins.length > 1
   // A failed read matters only with a login picked or several known from the last read.
   const [knewSeveral, setKnewSeveral] = useState(false)
@@ -456,7 +457,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
           tone="needs-you"
           role="status"
           title={`Your login ${pickedAdded.name} is signed out`}
-          actions={canSignIn && <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
+          actions={addedRefused
+            ? <span className="font-code text-ui-sm break-words">{addedRefused}</span>
+            : canSignIn && <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
         >
           <p className="font-code text-ui-sm">{pickedAdded.problem}</p>
         </Callout>
@@ -486,7 +489,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const loginChoice = loginsOffered && (ownLogins
     ? (
       <div className="flex flex-col gap-1">
-        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
+        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </div>
     )
@@ -532,9 +535,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       tone="failed"
       role="alert"
       title="Launch failed"
-      actions={signedOut ? (
+      actions={signedOut ? (addedRefused ? <span className="font-code text-ui-sm break-words">{addedRefused}</span> : (
         <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
-      ) : unadopted && (isAdmin
+      )) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
         : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}
     >

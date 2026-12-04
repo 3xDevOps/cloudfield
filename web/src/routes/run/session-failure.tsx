@@ -1,6 +1,6 @@
 import { signedOutTitle } from '@/components/agents/agent-copy'
 import { agentLabel } from '@/components/launch/modes'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -160,6 +160,18 @@ function LoginActions({ run, command, methods, shells, nav, secondary }: { run: 
   )
 }
 
+/** agent.login.list's added_refused for agent, read once while `enabled`; null until read. A failed read leaves Sign in offered: the sign-in dialog reads the list itself and shows the refusal. */
+function useAddedRefused(agent: string, enabled: boolean): string | null {
+  const [refused, setRefused] = useState<string | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    api.agentLoginState(agent).then((state) => live && setRefused(state.added_refused || null), () => {})
+    return () => { live = false }
+  }, [agent, enabled])
+  return enabled ? refused : null
+}
+
 export function SessionFailureCallout({ run, session, switchable, shells, nav }: {
   run: RunRecord
   session: AcpSession | undefined
@@ -174,6 +186,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   // The added login the session runs on; the default login otherwise.
   const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
   const addedName = added && (run.account_login_name || added)
+  const addedRefused = useAddedRefused(run.harness, own && !!added && canSignIn)
+  const signIn = own && canSignIn && !(added && addedRefused)
   // agent.list diagnoses only the default login.
   const signedOut = own && !added && agent?.login_problem ? agent : undefined
   const failure = sessionFailure(session)
@@ -207,8 +221,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
         title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
         actions={
           <>
-            {own && canSignIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
-            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={own && canSignIn} />
+            {signIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
+            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
             {stopped && retryButton('secondary')}
             <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
           </>
@@ -219,10 +233,13 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
             <p>Sign in again, or log in from a terminal in this session, {then}.</p>
             {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
           </>
-        ) : own && added && canSignIn ? (
+        ) : own && added && signIn ? (
           <p>{label ? `${label}. ` : ''}This session keeps its old sign-in until it ends. Sign in to {addedName} again, then start a new session on {addedName}, or log in from a terminal in this session and {stopped ? 'choose Retry Enhanced' : 'send your message again'}.</p>
         ) : own ? (
-          <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
+          <>
+            <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
+            {added && addedRefused && <p className="mt-1 font-code text-ui-sm break-words">{addedRefused}</p>}
+          </>
         ) : (
           <p>{label ? `${label}. ` : ''}This session signs in with another member's account. They sign in again on their Agents page or with <code className="font-code">cloudfield agent login {run.harness}</code>; {then}.</p>
         )}
