@@ -271,3 +271,20 @@ func TestACloseAfterAWakeRefusedForCapacityWakesAgain(t *testing.T) {
 		t.Fatal("the close discarded the saved session without waking it again")
 	}
 }
+
+// A close of a session whose finish waits for the member's cache lock,
+// which another start can hold through a VM boot, answers: the finish lets
+// go of the session once its work is captured.
+func TestACloseAnswersWhileTheFinishWaitsForTheCacheLock(t *testing.T) {
+	t.Parallel()
+	e, _, _, _ := newVMEnv(t, nil)
+	run, c := e.launchFake(t, "exit")
+	waitFor(t, "the VM running", func() bool { return containerState(c) == "running" })
+	unlock := sync.OnceFunc(e.cfg.Homes.LockCaches(e.member.ID))
+	t.Cleanup(unlock)
+	c.exitNow(0)
+	waitFor(t, "the VM destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
+	if err := e.closeAnswered(t, run.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}

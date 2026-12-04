@@ -268,14 +268,17 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 	entry.lifecycleMu.Unlock()
 	// Before anything below can keep the run from its driver's Stop.
 	s.acp.ended(entry.runID)
-	ctx, release, holdErr := s.holdRun(ctx, entry.runID)
+	held, release, holdErr := s.holdRun(ctx, entry.runID)
 	if holdErr != nil {
 		logEvidenceFailure(entry.runID, holdErr)
 		s.retainAfterEvidenceFailure(entry, holdErr)
 		return
 	}
-	defer release()
-	if captureErr := s.captureFinishEvidence(ctx, entry.runID, to, identity); captureErr != nil {
+	// Let go once captured: the destroy and cache lock below can wait on
+	// another start's VM boot, and a close or relabel waits for the hold.
+	captureErr := s.captureFinishEvidence(held, entry.runID, to, identity)
+	release()
+	if captureErr != nil {
 		logEvidenceFailure(entry.runID, captureErr)
 		s.retainAfterEvidenceFailure(entry, captureErr)
 		return
