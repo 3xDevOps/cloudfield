@@ -1129,10 +1129,12 @@ Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cloudfield close` and the connector's close tools show the
 warnings and ask first ([failure-handling.md](failure-handling.md#before-a-close)).
 `run.close` takes `{"run_id":"...","outcome":"merged"}` (or `abandoned`) and
-an optional `"acknowledged":true`: a person saw the warnings and closes
-anyway. The dashboard sends it for a close chosen over warnings and
-`cloudfield close` for `--force` or a `y` answer; the connector's close tools
-never send it. It changes one case: a session whose stopped VM failed to
+an optional `"acknowledged":true`: a person saw the session's own
+`cleanup_pending` warning and closes anyway. The dashboard and
+`cloudfield close` (`--force` or a `y` answer) send it only for a close made
+while that warning shows, never after a check that failed; the connector's
+close tools never send it, and the Assistant's calls are refused with it.
+It changes one case: a session whose stopped VM failed to
 boot to commit its work tries that boot again at once, and when it fails
 again the close goes ahead without the work
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).

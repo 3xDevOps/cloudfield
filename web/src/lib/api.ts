@@ -776,7 +776,7 @@ export const api = {
     call<{ item: SessionItem }>('run.acp.item', { run_id: runID, seq }).then((r) => r.item),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
-  /** acknowledged: the person saw run.close_check's warnings and closes anyway. */
+  /** acknowledged: the person saw run.close_check's cleanup warning and closes anyway. */
   runClose: (runID: string, outcome: 'merged' | 'abandoned', acknowledged = false) =>
     call<{ run: Run }>('run.close', { run_id: runID, outcome, ...(acknowledged && { acknowledged }) }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>

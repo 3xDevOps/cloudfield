@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { closeChangedText, closeState, closeWarned } from '@/lib/close-check'
+import { closeAcknowledges, closeChangedText, closeState, closeWarned } from '@/lib/close-check'
 import { closeCommand, useCommandRunner } from '@/lib/commands'
 import { errorSentence } from '@/lib/format'
 import { runLabel } from '@/lib/status'
@@ -42,7 +42,7 @@ export function CloseDialog() {
 
   const finish = async (outcome: Outcome) => {
     if (!runID) return
-    const acknowledged = closeWarned(check, outcome)
+    const acknowledged = closeAcknowledges(check)
     // Over another verb's pending prediction it waits for the server instead.
     if (!useStore.getState().predicting[runID]) {
       close()

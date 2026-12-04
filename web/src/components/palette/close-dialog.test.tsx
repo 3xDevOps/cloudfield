@@ -92,7 +92,21 @@ describe('close dialog', () => {
     expect(screen.getByRole('link', { name: 'Open the pull request' }).getAttribute('href')).toBe('https://github.com/acme/api/pull/7')
     expect(list.textContent).toContain('Waiting for it to finish: Coordinator. Closing wakes them with its outcome.')
     fireEvent.click(merged)
-    expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', true)
+    expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', false)
+  })
+
+  it('acknowledges only the boot error it showed, never a check that failed', async () => {
+    const boot = { kind: 'cleanup_pending' as const, detail: 'Cleanup failed: work in the VM was not captured: vsock connect to port 1024: EOF' }
+    vi.mocked(api.runCloseCheck).mockResolvedValueOnce([{ run_id: 'run_1', warnings: [boot] }])
+    const { unmount } = render(<CloseDialog />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close as abandoned' }))
+    expect(api.runClose).toHaveBeenLastCalledWith('run_1', 'abandoned', true)
+    unmount()
+    useStore.setState({ paletteDialog: 'close', paletteRunID: 'run_1', runs: { run_1: toRecord(run({ id: 'run_1', status: 'completed' })) }, predicting: {} })
+    vi.mocked(api.runCloseCheck).mockRejectedValueOnce(new Error('timed out'))
+    render(<CloseDialog />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Close as abandoned' }))
+    expect(api.runClose).toHaveBeenLastCalledWith('run_1', 'abandoned', false)
   })
 
   it('makes abandoning the danger with any warning, merging never', async () => {

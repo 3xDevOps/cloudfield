@@ -2719,7 +2719,8 @@ check reports `merged_pull_request` and no pull request of the session is
 still open; the session's own `unmerged_work` is then no warning, a
 subsession's still is. Otherwise it is the `complete` command
 (`run.review {action: "complete"}`). **Close anyway** is whichever of the two
-applies, with warnings listed; a merged one sends `acknowledged: true`. A lead button with nothing to warn of carries
+applies, with warnings listed; a merged one made while the session's own
+`cleanup_pending` warning shows sends `acknowledged: true`. A lead button with nothing to warn of carries
 the suggested-button accent ([styles.md](styles.md#primitives)). On a
 `completed` session the button is always **Mark complete** and the line reads
 "The session has already ended; Mark complete records that its result is
@@ -3023,8 +3024,9 @@ there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each, cleanup,
 protection). The buttons read **Close as abandoned** and **Close as
 merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary. A choice made over a warning for that
-outcome sends `run.close` with `acknowledged: true`, which lets a session
+without one merging is the primary. A choice made while the session's own
+`cleanup_pending` warning shows (`closeAcknowledges`), never after a check
+that failed, sends `run.close` with `acknowledged: true`, which lets a session
 whose VM cannot boot close
 ([failure-handling.md](failure-handling.md#close-a-session-whose-vm-cannot-boot)).
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`); closing as merged ignores

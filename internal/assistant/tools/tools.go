@@ -1010,6 +1010,11 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
 		}
 	}
+	// Only a person who saw a close's warnings in the dashboard or the CLI
+	// acknowledges them; a confirmation card need not show them.
+	if _, ok := fields["acknowledged"]; ok && method == protocol.MethodRunClose {
+		return nil, errors.New("acknowledged is not accepted: only the person, in the dashboard or with cloudfield close, can acknowledge a close's warnings")
+	}
 	if method != protocol.MethodRunList {
 		return params, nil
 	}

@@ -5,7 +5,7 @@ import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { api } from '@/lib/api'
-import { closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
+import { closeAcknowledges, closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
 import { canReopenRun, closeCommand, completable, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { awaitsCompletion, memberName, outcomeHeld } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
@@ -152,7 +152,7 @@ function Review({ run, owner, complete, merged, relaunches, notYet, later, stale
   const asMerged = mergedClose !== undefined
   const shown = check && { ...check, warnings: check.warnings.filter((w) => !(asMerged && w.kind === 'unmerged_work' && !w.subsession)) }
   const warned = Boolean(shown && (shown.error || shown.warnings.length > 0))
-  const command = mergedClose ? { ...closeCommand(run.id, 'merged', warned), disabled: mergedClose.disabled } : complete
+  const command = mergedClose ? { ...closeCommand(run.id, 'merged', closeAcknowledges(shown)), disabled: mergedClose.disabled } : complete
 
   const press = useCallback(async () => {
     if (!check) return

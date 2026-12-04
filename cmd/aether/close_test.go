@@ -13,16 +13,16 @@ func TestCloseSessionWarns(t *testing.T) {
 	warned := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{
 		{Kind: protocol.CloseWarningPullRequest, Detail: "Pull request acme/api#7 was open, not merged", URL: "https://github.com/acme/api/pull/7"}}}}}
 	for _, tc := range []struct {
-		name                 string
-		force, interactive   bool
-		answer               string
-		closed, acknowledged bool
-		wantErr              string
+		name               string
+		force, interactive bool
+		answer             string
+		closed             bool
+		wantErr            string
 	}{
 		{name: "no terminal", closed: true},
-		{name: "force", force: true, interactive: true, closed: true, acknowledged: true},
+		{name: "force", force: true, interactive: true, closed: true},
 		{name: "declined", interactive: true, answer: "n\n", wantErr: "cloudfield close: run-1 was not closed"},
-		{name: "confirmed", interactive: true, answer: "y\n", closed: true, acknowledged: true},
+		{name: "confirmed", interactive: true, answer: "y\n", closed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check := &fakeReply{result: warned}
@@ -41,9 +41,6 @@ func TestCloseSessionWarns(t *testing.T) {
 			}
 			if closed := closeReply.params() != nil; closed != tc.closed {
 				t.Errorf("run.close called = %v, want %v", closed, tc.closed)
-			}
-			if acknowledged := strings.Contains(string(closeReply.params()), `"acknowledged":true`); acknowledged != tc.acknowledged {
-				t.Errorf("run.close params = %s, want acknowledged %v", closeReply.params(), tc.acknowledged)
 			}
 			if tc.closed && out.String() != "session run-1 merged\n" {
 				t.Errorf("stdout = %q, want only the result", out.String())
@@ -92,5 +89,43 @@ func TestCloseSessionSaysWhatWasNotCaptured(t *testing.T) {
 	}
 	if want := domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF\n"; !strings.HasSuffix(errOut.String(), want) {
 		t.Fatalf("stderr %q, want it to end with %q", errOut.String(), want)
+	}
+}
+
+// Only a close made over the warning that names the boot's error
+// acknowledges it: not other warnings, and not a check that failed.
+func TestCloseSessionAcknowledgesOnlyTheShownBootError(t *testing.T) {
+	boot := protocol.CloseWarning{Kind: protocol.CloseWarningCleanupPending, Detail: "Cleanup failed: " + domain.WorkNotCapturedPrefix + "vsock connect to port 1024: EOF"}
+	pr := protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, Detail: "Pull request acme/api#7 was open, not merged"}
+	failed := &protocol.Error{Code: protocol.CodeInternal, Message: "store: database is locked"}
+	for _, tc := range []struct {
+		name         string
+		warning      *protocol.CloseWarning
+		checkErr     *protocol.Error
+		force        bool
+		acknowledged bool
+	}{
+		{name: "boot error, force", warning: &boot, force: true, acknowledged: true},
+		{name: "boot error, yes", warning: &boot, acknowledged: true},
+		{name: "other warning, force", warning: &pr, force: true},
+		{name: "other warning, yes", warning: &pr},
+		{name: "failed check, force", checkErr: failed, force: true},
+		{name: "failed check, yes", checkErr: failed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := &fakeReply{err: tc.checkErr}
+			if tc.warning != nil {
+				check.result = protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1", Warnings: []protocol.CloseWarning{*tc.warning}}}}
+			}
+			closeReply := &fakeReply{result: protocol.RunResult{Run: protocol.Run{ID: "run-1", Status: "abandoned"}}}
+			c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunCloseCheck: check, protocol.MethodRunClose: closeReply})
+			var out, errOut bytes.Buffer
+			if err := closeSession(c, "run-1", "abandoned", tc.force, true, strings.NewReader("y\n"), &out, &errOut); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(closeReply.params()), `"acknowledged":true`); got != tc.acknowledged {
+				t.Errorf("run.close params = %s, want acknowledged %v", closeReply.params(), tc.acknowledged)
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -67,13 +68,18 @@ func closeSession(c *protocol.Client, runID, outcome string, force, interactive 
 			}
 		}
 	}
-	acknowledged := force
+	// Only a close over the session's own cleanup warning, which names
+	// the error of a VM that did not boot, acknowledges it.
+	shown := slices.ContainsFunc(warnings, func(w protocol.CloseWarning) bool {
+		return w.Kind == protocol.CloseWarningCleanupPending && w.Subsession == ""
+	})
+	acknowledged := shown && force
 	if ask && interactive && !force {
 		_, _ = fmt.Fprint(errOut, "Close anyway? [y/N]: ")
 		if !yesAnswer(bufio.NewReader(in)) {
 			return fmt.Errorf("cloudfield close: %s was not closed", runID)
 		}
-		acknowledged = true
+		acknowledged = shown
 	}
 	var res protocol.RunResult
 	if err = c.Call(protocol.MethodRunClose, protocol.RunCloseParams{RunID: runID, Outcome: outcome, Acknowledged: acknowledged}, &res); err != nil {

@@ -375,6 +375,8 @@ func TestPrepareAccountFields(t *testing.T) {
 		{protocol.MethodRunList, `{"account_member_id":"m2"}`, false},
 		{protocol.MethodTemplateLaunch, `{"account_member_id":"m2"}`, false},
 		{protocol.MethodRunLaunch, `{"to_member_id":"m2"}`, false},
+		{protocol.MethodRunClose, `{"run_id":"r1","outcome":"abandoned"}`, true},
+		{protocol.MethodRunClose, `{"run_id":"r1","outcome":"abandoned","acknowledged":true}`, false},
 	} {
 		_, err := Prepare("m1", c.method, json.RawMessage(c.params))
 		if (err == nil) != c.ok {

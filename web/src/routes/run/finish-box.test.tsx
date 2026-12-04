@@ -98,7 +98,7 @@ describe('FinishBox', () => {
     render(<Box />)
     fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }))
     expect(box()?.textContent).toContain('Write the backoff testCommits on cloudfield/run_1 may not be merged')
-    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', true))
+    await waitFor(() => expect(api.runClose).toHaveBeenCalledWith('run_1', 'merged', false))
   })
 
   it('does not record a merged close while another pull request of the session is open', async () => {

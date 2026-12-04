@@ -355,8 +355,9 @@ still lets you close. Closing as merged skips the unmerged-commits warning:
 you are saying the work is merged.
 
 `cloudfield close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
-a terminal; `--force` skips the question. A `y` or `--force` also acknowledges
-the warnings, which lets a session whose VM cannot boot close
+a terminal; `--force` skips the question. When the warnings include the
+session's own `cleanup_pending`, a `y` or `--force` also acknowledges it,
+which lets a session whose VM cannot boot close
 ([Close a session whose VM cannot boot](#close-a-session-whose-vm-cannot-boot)).
 Without a terminal it prints them
 and closes, so scripts keep working. A failed check prints its error. On a
