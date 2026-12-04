@@ -341,6 +341,38 @@ func TestEnhancedLaunchThatFailsDropsTheKeeperItStartedAhead(t *testing.T) {
 	}
 }
 
+// A keeper start that ran out of time says nothing about whether the
+// session has a keeper: the open fails, where it would read the failure as
+// a session staged before keepers and start the agent without one.
+func TestEnhancedLaunchWhoseKeeperStartRanOutOfTimeStartsNoAgentWithoutAKeeper(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.slowKeeper = make(chan struct{})
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		// The start's time ends while the launch attaches.
+		<-rt.slowKeeper
+		e.sched.acp.mu.Lock()
+		for _, k := range e.sched.acp.ahead {
+			k.cancel()
+		}
+		e.sched.acp.mu.Unlock()
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
+	run := e.launchACP(t, "say pong")
+	items := waitItems(t, e.sched, run.ID, "the failure", hasNotice("Enhanced agent failed"))
+	if execs := rt.all(); len(execs) != 0 {
+		t.Fatalf("%d agents run without a keeper after a keeper start that ran out of time", len(execs))
+	}
+	if !slices.ContainsFunc(items, func(it acphost.Item) bool {
+		return it.Kind == acphost.KindNotice && strings.Contains(it.Notice.Description, "did not start in time")
+	}) {
+		t.Fatalf("the failure does not say the keeper's start ran out of time: %+v", items)
+	}
+}
+
 func TestEnhancedRunWithoutAKeeperRunsItsAdapterDirectly(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)

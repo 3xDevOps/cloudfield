@@ -816,7 +816,10 @@ container; a new session, or an account switch at a usage limit, gets a new
 container with a keeper. When a new keeper fails to start and Cloudfield cannot
 stop it, the session fails with **Enhanced agent failed** and `the keeper that
 failed to start could not be stopped`, instead of running the adapter without
-a keeper beside one the keeper may have started. Rolling the server back to a build without keepers
+a keeper beside one the keeper may have started. A keeper whose start ran out
+of its 1 minute, as in a sandbox short of CPU, is not a container without
+keepers either: the session fails with **Enhanced agent failed** and the
+start's error, and **Retry Enhanced** starts the agent under a keeper. Rolling the server back to a build without keepers
 stops each keeper with its agent and restores the conversation as above.
 
 Restoration depends on the agent's own saved conversation and login. Check the

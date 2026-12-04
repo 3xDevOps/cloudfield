@@ -603,6 +603,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	default:
 		if ahead != nil {
 			<-ahead.done
+			late := ahead.ctx.Err() != nil
 			ahead.cancel()
 			runtime.Part(ctx, "keeper_wait")
 			runtime.JoinParts(ctx, ahead.ctx)
@@ -611,6 +612,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 			exec, keeper, bridge, err = ahead.exec, ahead.keeper, ahead.bridge, ahead.startErr
 			ahead = nil
+			// A start that ran out of its own time, which this open still
+			// has some of, proves nothing about the container's binary:
+			// the guest was slow, and the agent is not run without a keeper.
+			if err != nil && late {
+				return err
+			}
 		} else {
 			if err = d.restoreHome(ctx, entry); err != nil {
 				return err
