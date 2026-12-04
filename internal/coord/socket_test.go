@@ -133,6 +133,10 @@ func TestCoordinationSocketRoundTrip(t *testing.T) {
 			t.Fatalf("%s over the coordination socket = %v, want method not found", method, err)
 		}
 	}
+	err = clientA.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Replace: "lgn-work000000"}, nil)
+	if !errors.As(err, &rpcErr) || rpcErr.Code != protocol.CodeMethodNotFound {
+		t.Fatalf("sign-in again over the coordination socket = %v, want method not found", err)
+	}
 
 	select {
 	case e := <-timeline.Events():

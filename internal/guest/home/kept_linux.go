@@ -31,6 +31,7 @@ const maxKept = 65536
 var mutating = map[string]bool{
 	"Setattr": true, "Mknod": true, "Symlink": true, "Link": true, "Remove": true,
 	"Rename": true, "Open": true, "Write": true, "Release": true, "Fsync": true,
+	"Lock": true, "LockRelease": true,
 }
 
 // sameTwice reports whether a second run of a mutating call leaves what one
@@ -38,11 +39,13 @@ var mutating = map[string]bool{
 //
 //	runs again                      fails with EIO
 //	Lookup, Getattr, Readlink,
-//	Readdir, Read, Statfs (always)
+//	Readdir, Read, Statfs,
+//	Getlk (always)
 //	Write                           Write on an O_APPEND handle
 //	Open                            Open with O_EXCL or O_APPEND
 //	Setattr of the size or times    Setattr of the mode
-//	Fsync, Release                  Mknod, Symlink, Link, Remove, Rename
+//	Fsync, Release                  Mknod, Symlink, Link, Remove, Rename,
+//	                                Lock, LockRelease
 func sameTwice(req any) bool {
 	switch r := req.(type) {
 	case *guestpb.HomeWriteRequest:

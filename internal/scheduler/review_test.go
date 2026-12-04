@@ -312,8 +312,7 @@ func TestFailedRelaunchKeepsTheReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumeErr := errors.New("runtime resume unavailable")
-	s2 := e.newScheduler(t, e.rt, newFakePTY())
-	s2.cfg.Runtime = &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}
+	s2 := e.newScheduler(t, &resumeFailureRuntime{Runtime: e.rt, resumeErr: resumeErr}, newFakePTY())
 	t.Cleanup(func() { _ = s2.Close() })
 	if err = s2.recoverRuns(ctx); err != nil {
 		t.Fatal(err)
