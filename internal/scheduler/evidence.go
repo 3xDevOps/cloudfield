@@ -142,14 +142,20 @@ func (s *Scheduler) captureStoppedVM(ctx context.Context, r *domain.Run, cause e
 	return protocol.EvidencePacket{}, nil
 }
 
-// captureBootWait is the error of a capture that only waits for the backoff
-// of the boot that commits a stopped VM's work, which ends at at.
+// captureBootWait is the error of a capture that only waits for the boot
+// that commits a stopped VM's work: for its backoff, which ends at at, or
+// for the boot under way that running describes, which gives up at at
+// unless at is zero.
 type captureBootWait struct {
-	cause error
-	at    time.Time
+	cause   error
+	at      time.Time
+	running string
 }
 
 func (w *captureBootWait) Error() string {
+	if w.running != "" {
+		return fmt.Sprintf("%v; %s", w.cause, w.running)
+	}
 	return fmt.Sprintf("%v; Cloudfield boots the VM to commit it again at %s", w.cause, w.at.Format(time.RFC3339))
 }
 
@@ -171,8 +177,12 @@ func (f *captureBootFailure) firstLine() string {
 // captureBootPendingLocked is the error a capture of run gives while a boot
 // to commit its work backs off, nil otherwise. A capture that was given up
 // has no periodic boot to wait for: each try at it is a member's, and
-// boots. Caller holds s.mu.
+// boots. A capture boot that runs, or failed with no caller waiting, is the
+// next capture's to take. Caller holds s.mu.
 func (s *Scheduler) captureBootPendingLocked(r *domain.Run, cause error) error {
+	if s.captureJobs[r.ID] != nil {
+		return nil
+	}
 	if entry := s.runs[r.ID]; entry != nil && entry.captureRetry.spent() {
 		return nil
 	}
@@ -187,89 +197,6 @@ func finishedAt(r *domain.Run) time.Time {
 		return time.Time{}
 	}
 	return *r.FinishedAt
-}
-
-// bootToCapture boots run's stopped VM without its main command, makes the
-// session's final commit and publishes its branch as a close does, captures
-// it, and stops the VM. One capture boot runs at a time on the server, and
-// one that waited for another captures first, in case that boot made the
-// commit. A host short of memory, as reserveBoot measures it, defers the
-// boot to the next try. A boot that fails otherwise backs off; one a
-// shutdown cut short does not.
-func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID, cause error, capture func(context.Context) (protocol.EvidencePacket, error)) (protocol.EvidencePacket, error) {
-	waited := false
-	select {
-	case s.captureBootGate <- struct{}{}:
-	default:
-		waited = true
-		select {
-		case s.captureBootGate <- struct{}{}:
-		case <-ctx.Done():
-			return protocol.EvidencePacket{}, fmt.Errorf("%w; waiting for another capture boot: %w", cause, ctx.Err())
-		}
-	}
-	defer func() { <-s.captureBootGate }()
-	s.mu.Lock()
-	pending := s.captureBootPendingLocked(r, cause)
-	s.mu.Unlock()
-	if pending != nil {
-		return protocol.EvidencePacket{}, pending
-	}
-	if waited {
-		if packet, err := capture(ctx); !errors.Is(err, guest.ErrVMNotRunning) {
-			return packet, err
-		}
-	}
-	release, err := s.reserveBoot(ctx, r.ID, cid)
-	if err != nil {
-		return protocol.EvidencePacket{}, fmt.Errorf("%w; Cloudfield boots the VM to commit it once the host has memory: %w", cause, err)
-	}
-	defer release()
-	msg := "wip: "
-	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
-		msg = "aether: "
-	}
-	var packet protocol.EvidencePacket
-	var captureErr error
-	err = func() error {
-		// The VM is removed with the session; one left running only waits
-		// for that.
-		defer func() {
-			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
-			defer cancel()
-			if stopErr := s.cfg.Runtime.Stop(stopCtx, cid, s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
-				slog.Warn("scheduler: stop the VM booted to commit its work", "run", r.ID, "error", stopErr)
-			}
-		}()
-		if bootErr := booter.BootForCapture(ctx, cid); bootErr != nil {
-			bootErr = fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
-			if ctx.Err() != nil {
-				return bootErr
-			}
-			return &captureBootFailure{bootErr}
-		}
-		if _, commitErr := s.commitAll(ctx, r.ID, msg+taskLine(r.Task)); commitErr != nil {
-			return fmt.Errorf("scheduler: commit the stopped VM's work: %w", commitErr)
-		}
-		if _, publishErr := s.cfg.Git.PublishRunBranch(ctx, r.ID); publishErr != nil {
-			return fmt.Errorf("scheduler: publish the stopped VM's work: %w", publishErr)
-		}
-		packet, captureErr = capture(ctx)
-		return nil
-	}()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch {
-	case err == nil:
-		delete(s.captureBoots, r.ID)
-		return packet, captureErr
-	case ctx.Err() == nil:
-		if s.captureBoots == nil {
-			s.captureBoots = make(map[domain.RunID]cleanupRetry)
-		}
-		s.captureBoots[r.ID] = s.captureBoots[r.ID].failed(finishedAt(r), s.cfg.Now())
-	}
-	return protocol.EvidencePacket{}, err
 }
 
 // onlyCheckoutNotFound reports whether err is gitengine.ErrCheckoutNotFound
@@ -909,6 +836,8 @@ func (s *Scheduler) giveUpCapture(ctx context.Context, entry *supervised) error 
 		return err
 	}
 	bootErr := strings.TrimPrefix(entry.cleanupError, domain.WorkNotCapturedPrefix)
+	// The failed boot the person was shown is not the delete's try.
+	s.dropFailedCaptureLocked(entry.runID)
 	s.publishRetentionLocked(entry.runID)
 	s.mu.Unlock()
 	if !before.spent() {

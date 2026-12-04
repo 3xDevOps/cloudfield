@@ -2129,7 +2129,18 @@ without the agent's command and setup script, commits the checkout as the
 session's final commit, publishes the session branch, captures evidence and
 stops the VM. A saved VM is restored instead, since its saved memory may
 hold writes its disks do not, and a VM the disk guard holds only has its
-vCPUs started. One such boot runs at a time on the server. It passes the
+vCPUs started. The boot runs on the server, not in the call that needs it:
+one per session at a time, and one on the server at a time. A close, kill,
+release or delete that needs it waits for it for 20 seconds from its start;
+past that, the call fails with `Cloudfield is booting the VM to commit its
+work, and gives up by <time>` (or that it is committing the work, or waits
+for another session's boot that gives up by `<time>`) and the boot goes on.
+A later call while it runs waits for the same boot, and once it ended takes
+its outcome. A delete or a removal of the sandbox is refused while it
+runs. The boot gives up once the guest's helper has not answered in 90
+seconds, the VM runtime's wait for a booting guest, including any wait
+for the VM's lock; that timeout is a failed boot like any other. A server
+shutdown that ends it records nothing. The boot passes the
 memory check of a wake, and counts against later ones while it runs, but
 saves no idle VM and skips the disk check: disk reclaim runs these boots
 to free checkouts. While it does not fit, it waits for the next try. A
@@ -2212,7 +2223,11 @@ commit it ([What stays after a session ends](#what-stays-after-a-session-ends)).
 When that boot fails, the close fails with its error, such as
 `scheduler: capture evidence: scheduler: boot the stopped VM to commit its
 work: vm runtime: helper of VM <id> did not answer: ...`, and so does every
-close after it while the boot fails. The session, and the `cleanup_pending`
+close after it while the boot fails. A guest whose helper never answers
+fails the boot after 90 seconds with `... did not answer: ... context
+deadline exceeded`; a close that waited 20 seconds for it fails first with
+`Cloudfield is booting the VM to commit its work, and gives up by <time>`,
+and the boot's error is stored when it fails. The session, and the `cleanup_pending`
 warning of the next close, show `work in the VM was not captured: <the
 first line of the boot's error>`; the server log keeps the whole error,
 with the VM's monitor and console log tails.

@@ -30,7 +30,7 @@ type checkoutVMs struct {
 	down    map[runtime.ID]bool
 	bootErr error
 	// bootHook, when set, is the boot's outcome.
-	bootHook func() error
+	bootHook func(context.Context) error
 }
 
 func (r *checkoutVMs) setDown(id runtime.ID, down bool) {
@@ -68,7 +68,7 @@ func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	err, hook := r.bootErr, r.bootHook
 	r.mu.Unlock()
 	if hook != nil {
-		err = hook()
+		err = hook(ctx)
 	}
 	if err != nil {
 		return err
