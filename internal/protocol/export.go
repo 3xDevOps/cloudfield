@@ -16,11 +16,22 @@ const (
 )
 
 // MemberExportParams names the sections to include, among
-// portable.Sections, all of them when Only is empty. DryRun returns
-// everything but the file and its SHA-256.
+// portable.Sections, all of them when Only is empty. AgentFiles and
+// AgentMemory add the caller's files on the portable.Slots that are not
+// and are Memory. DryRun returns everything but the file and its SHA-256.
 type MemberExportParams struct {
-	Only   []string `json:"only,omitempty"`
-	DryRun bool     `json:"dry_run,omitempty"`
+	Only        []string `json:"only,omitempty"`
+	AgentFiles  bool     `json:"agent_files,omitempty"`
+	AgentMemory bool     `json:"agent_memory,omitempty"`
+	DryRun      bool     `json:"dry_run,omitempty"`
+}
+
+// MemberExportFile is a file of the files section: its label, as
+// portable.Label gives it, its size and whether it is agent memory.
+type MemberExportFile struct {
+	Label  string `json:"label"`
+	Size   int    `json:"size"`
+	Memory bool   `json:"memory,omitempty"`
 }
 
 // MemberExportResult is the file, its SHA-256 and what it holds. Notes
@@ -33,6 +44,7 @@ type MemberExportResult struct {
 	Preferences    int                `json:"preferences"`
 	Notes          int                `json:"notes"`
 	NoteWorkspaces int                `json:"note_workspaces"`
+	Files          []MemberExportFile `json:"files,omitempty"`
 	Scan           portable.Scan      `json:"scan"`
 	LeftOut        []portable.LeftOut `json:"left_out"`
 	NeverIncluded  []string           `json:"never_included"`
@@ -40,17 +52,22 @@ type MemberExportResult struct {
 
 // MemberImportParams carries an export file. Only narrows it to some of
 // portable.Sections; Workspaces maps a workspace name in the file to one
-// on this server, by name or id. DryRun reports the items and writes
-// nothing; a write must carry the Plan its preview returned.
+// on this server, by name or id. AgentFiles and AgentMemory write the
+// file's agent files and agent memory, left out without them; Overwrite
+// replaces a different file already there. DryRun reports the items and
+// writes nothing; a write must carry the Plan its preview returned.
 type MemberImportParams struct {
 	Content    []byte            `json:"content_base64"`
 	Only       []string          `json:"only,omitempty"`
 	Workspaces map[string]string `json:"workspaces,omitempty"`
 	// LeaveOut names workspaces, as the file names them, whose items are
 	// left out whatever they would match.
-	LeaveOut []string `json:"leave_out,omitempty"`
-	DryRun   bool     `json:"dry_run,omitempty"`
-	Plan     string   `json:"plan,omitempty"`
+	LeaveOut    []string `json:"leave_out,omitempty"`
+	AgentFiles  bool     `json:"agent_files,omitempty"`
+	AgentMemory bool     `json:"agent_memory,omitempty"`
+	Overwrite   bool     `json:"overwrite,omitempty"`
+	DryRun      bool     `json:"dry_run,omitempty"`
+	Plan        string   `json:"plan,omitempty"`
 }
 
 // What import does with an item.
@@ -65,7 +82,10 @@ const (
 // anything of it, Item, Outcome and Reason are all it holds. Text is a
 // preference as it would be saved. Workspace and WorkspaceID are the
 // workspace on this server, after any mapping. ID is the preference or
-// note added, or the one it duplicates.
+// note added, or the one it duplicates. For an agent file, Path is where
+// in the home it is written, Size and SHA256 are its content's, Memory
+// marks agent memory and Replaces is the SHA-256 of a different file it
+// replaces, which must still be there when it is written.
 type MemberImportItem struct {
 	Item        string   `json:"item"`
 	Text        string   `json:"text,omitempty"`
@@ -76,6 +96,11 @@ type MemberImportItem struct {
 	Files       []string `json:"files,omitempty"`
 	Enabled     bool     `json:"enabled,omitempty"`
 	PinnedForMe bool     `json:"pinned_for_me,omitempty"`
+	Path        string   `json:"path,omitempty"`
+	Size        int      `json:"size,omitempty"`
+	SHA256      string   `json:"sha256,omitempty"`
+	Memory      bool     `json:"memory,omitempty"`
+	Replaces    string   `json:"replaces_sha256,omitempty"`
 	Outcome     string   `json:"outcome"`
 	Reason      string   `json:"reason,omitempty"`
 	ID          string   `json:"id,omitempty"`

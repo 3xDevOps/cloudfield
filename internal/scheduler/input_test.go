@@ -497,8 +497,10 @@ func TestInputRequestsCannotSurviveEndedLifetime(t *testing.T) {
 				if _, err := e.sched.Relaunch(t.Context(), run.ID, e.member.ID); err != nil {
 					t.Fatal(err)
 				}
-				// Simulate a crash after row promotion but before the sidecar
-				// cleared old input. The run's StartedAt generation must win.
+				// The thawed agent still asks: TestARelaunchKeepsTheRequestsOfTheSameFrozenAgent.
+				assertPendingInputs(t, e.sched, run.ID, []domain.RunInputRequest{request})
+				// Simulate a crash with the first lifetime's set in the
+				// sidecar. The run's StartedAt generation must win.
 				current, err := e.sched.readSidecar(run.ID)
 				if err != nil {
 					t.Fatal(err)
@@ -508,7 +510,9 @@ func TestInputRequestsCannotSurviveEndedLifetime(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			assertPendingInputs(t, e.sched, run.ID, nil)
+			if end != "relaunched" {
+				assertPendingInputs(t, e.sched, run.ID, nil)
+			}
 			if err := e.sched.Close(); err != nil {
 				t.Fatal(err)
 			}

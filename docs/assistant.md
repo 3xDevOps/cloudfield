@@ -103,20 +103,18 @@ Otherwise select **Sign in** on a row.
 
 The sign-in runs in the assistant's container: `claude-agent-acp --cli auth
 login` for Claude Code, or `codex login --device-auth` for Codex. It installs
-the adapter first if needed. The panel reads the sign-in's output and shows:
-
-- Claude Code: **Open Claude sign-in**, the URL the sign-in printed, and a
-  **Paste the code** field that types the code the page shows into the
-  sign-in, followed by Enter.
-- Codex: **Open Codex sign-in** and the one-time code to enter there, with a
-  copy button.
+the adapter first if needed. The panel shows the URL the sign-in printed with
+**Open sign-in page** and **Copy link**. For Claude Code it adds a **Paste
+code** field that types the code the page shows into the sign-in, followed by
+Enter. Codex's one-time code is read and copied from the sign-in's terminal,
+which shows from the start.
 
 The button opens only a URL on the vendor's own hosts (`claude.com`,
 `claude.ai`, `anthropic.com`; `openai.com`, `chatgpt.com`), the newest one the
 sign-in printed. After you send a code the terminal opens, since the sign-in
 reports only there whether the code worked.
 
-**Show terminal** shows the sign-in's own terminal; when the sign-in exits or
+**Show terminal** shows Claude Code's sign-in terminal; when the sign-in exits or
 cannot start, the panel shows the terminal and the real error. In **Settings >
 Assistant > Sign-in** the terminal shows from the start.
 

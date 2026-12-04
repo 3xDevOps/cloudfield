@@ -330,8 +330,10 @@ export interface Run {
   paused?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
-  /** The sleeping session's VM was saved with every process, which a wake restores. */
+  /** The sleeping session's VM keeps every process, which a wake brings back. */
   asleep_saved?: boolean
+  /** It keeps them paused in memory, not yet saved to disk, and wakes at once. */
+  asleep_in_memory?: boolean
   /** A wake is starting the sleeping container. */
   waking?: boolean
   /** The last wake's failure while the session stays asleep. */
@@ -465,6 +467,27 @@ export interface AgentLogin {
   position: number
   /** An added login's signed-out reason, the words a launch on it is refused with. */
   problem?: string
+}
+
+/** The caller's running sign-in of a login, from agent.login.list. */
+export interface AgentLoginSignIn {
+  /** The id its terminal opens with; the login keeps it once added. */
+  login_id: string
+  name: string
+  /** The added login a Sign in again replaces once this sign-in ends; absent for a new login. */
+  replaces?: string
+  /** When the server stops the sign-in, adding nothing, if it has not ended by then. */
+  ends_at: string
+}
+
+export interface AgentLoginListResult {
+  agent: string
+  logins: AgentLogin[]
+  sign_in?: AgentLoginSignIn
+  /** Whether a new login starts on for shares: the member's last choice, true until they make one. */
+  share_new?: boolean
+  /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
+  added_refused?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -1103,6 +1126,7 @@ export interface RunEffortPayload {
 export interface RunSleepPayload {
   asleep_since?: string
   asleep_saved?: boolean
+  asleep_in_memory?: boolean
   waking?: boolean
   wake_error?: string
   wake_error_since?: string
@@ -1478,6 +1502,8 @@ export interface AgentInfo {
   install_script?: string
   /** install_script followed by the pinned enhanced-mode adapter's install. */
   enhanced_install_script?: string
+  /** The vendor's sign-in command for the default login; absent for a member's own agent. */
+  login_command?: string
   /** The levels a launch may send as `effort`, lowest first; absent when the agent has no effort setting. */
   effort_levels?: string[]
 }

@@ -48,6 +48,10 @@ func (r *e2eRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	return out
 }
 
+func (r *e2eRuns) InputState(run domain.RunID) ([]domain.RunInputRequest, bool) {
+	return r.PendingInputs(run), r.Paused(run)
+}
+
 func (r *e2eRuns) ACPAnswer(run domain.RunID, request, option string, _ map[string]any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
