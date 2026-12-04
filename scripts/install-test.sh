@@ -1434,6 +1434,23 @@ printed "verified aether-release.json.sig for v0.11.0-nightly.5 against nightly 
 installed_from v0.11.0-nightly.5 linux-amd64 aether
 installed_from v0.11.0-nightly.5 linux-amd64 aether-server
 
+host "CLOUDFIELD_VERSION naming a nightly installs it"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+(
+	unset AETHER_VERSION
+	CLOUDFIELD_VERSION=v0.11.0-nightly.5 sh "$script" --role none
+) >"$out" 2>&1 || fail "installer exited non-zero"
+printed "verified aether-release.json.sig for v0.11.0-nightly.5 against nightly key $nightly_pub"
+installed_from v0.11.0-nightly.5 linux-amd64
+
+host "without a named tag, a nightly-key Latest is refused"
+channel_release v0.11.0-nightly.5 nightly "$tmp/nightly-key.pem"
+set_latest v0.11.0-nightly.5
+if latest_install; then fail "installed a nightly nobody named"; fi
+printed "aether-release.json for v0.11.0-nightly.5 is not signed by a trusted release key; not installing it"
+not_requested "/v0.11.0-nightly.5/aether-linux-amd64"
+untouched
+
 host "a nightly signed with the release key installs"
 channel_release v0.11.0-nightly.5 nightly "$tmp/test-key.pem"
 pinned v0.11.0-nightly.5 || fail "installer exited non-zero"

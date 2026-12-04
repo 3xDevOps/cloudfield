@@ -310,8 +310,9 @@ fi
 # fails when they differ.
 RELEASE_KEYS="J+AIq6GUVbRtEQ1ORqKJe3uh9JhvZkEQJQtYpxKbxD8="
 # The keys nightly manifests are signed with. A nightly key verifies only a
-# manifest that signs channel nightly for a -nightly.N tag. Keep this list
-# identical to nightlyKeys in internal/selfupdate/keys.go.
+# manifest that signs channel nightly for the -nightly.N tag the person
+# named with --version or CLOUDFIELD_VERSION, never on the default path.
+# Keep this list identical to nightlyKeys in internal/selfupdate/keys.go.
 NIGHTLY_KEYS="Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc="
 
 # Every release from this tag on is signed. Two missing manifest files say
@@ -518,9 +519,9 @@ nightly_refusal() {
 }
 
 # verify_signature DIR TAG checks DIR/aether-release.json.sig against
-# RELEASE_KEYS, then NIGHTLY_KEYS. It returns 1, having said why, when this
-# machine has no OpenSSL 3 to check it with; a signature that does not
-# verify is fatal.
+# RELEASE_KEYS, then, only when TAG is the tag the person named, against
+# NIGHTLY_KEYS. It returns 1, having said why, when this machine has no
+# OpenSSL 3 to check it with; a signature that does not verify is fatal.
 verify_signature() {
 	major="$(openssl_major)" || major=""
 	if [ -z "$major" ] || [ "$major" -lt 3 ]; then
@@ -539,7 +540,9 @@ verify_signature() {
 			return 0
 		fi
 	done
-	for key in $NIGHTLY_KEYS; do
+	nightly=""
+	[ "$2" != "$named" ] || nightly="$NIGHTLY_KEYS"
+	for key in $nightly; do
 		signed_with "$key" "$1" "$2" || continue
 		why="$(nightly_refusal "$1/aether-release.json" "$2")" ||
 			die "aether-release.json for $2 is signed by a nightly key, but ${why:-it cannot be read}; not installing it"
@@ -781,6 +784,7 @@ list_releases() {
 	die "GET ${API_URL}: HTTP ${api_status}${message:+: $message}"
 }
 
+named="$VERSION"
 if [ -n "$VERSION" ]; then
 	valid_tag "$VERSION" || die "invalid release tag ${VERSION}"
 	say "installing ${VERSION} for ${os}/${arch}"
