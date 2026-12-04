@@ -17,7 +17,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -330,9 +329,21 @@ func (s *Scheduler) writeImageRecord(tags []string, data string, missing bool) {
 	if !missing && record == data {
 		return
 	}
-	if err := selfupdate.WriteFileAtomic(filepath.Join(s.cfg.StateDir, imageRecordFile), []byte(record)); err != nil {
+	if err := s.writeImageRecordFile([]byte(record)); err != nil {
 		slog.Warn("scheduler: write the image record", "error", err)
 	}
+}
+
+func (s *Scheduler) writeImageRecordFile(data []byte) error {
+	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(s.cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // read-only handle on a directory
+	return writeFileAtomic(root, imageRecordFile, data)
 }
 
 // sweepUnusedImages untags the default standard and browser image tags
