@@ -103,7 +103,19 @@ You do this once per agent, per person.
    The environment has no `cloudfield` command, so run
    `cloudfield` commands on your computer, never in this shell.
 
-2. Sign in:
+2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
+   the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
+   the agent's own sign-in command (the **Sign in** column above, such as
+   `claude auth login`) in a new tab of your environment terminal. The dialog
+   does not forward ports. Its **Copy link** and **Open sign-in page** buttons
+   appear only for Claude Code's and Codex's own sign-in hosts. When the
+   sign-in link redirects to a `localhost` callback (a loopback OAuth link,
+   as opencode, pi and omp print), the dialog shows it only in its terminal:
+   run `cloudfield forward terminal <callback-port>` on your computer, then
+   copy the link the sign-in printed and open it on that computer. Or sign in
+   in a terminal tab of the Environment page on a gateway that can forward,
+   where clicking the link starts the forward. The alternative, from your own
+   computer:
 
    ```sh
    cloudfield agent login <name>
@@ -112,8 +124,8 @@ You do this once per agent, per person.
    On a terminal, this opens the environment's terminal with the agent's
    sign-in command typed (the **Sign in** column above); finish it there. The
    environment has no browser: open the URL the CLI prints in your own browser.
-   In the dashboard, clicking an OAuth URL with a loopback redirect starts the
-   callback forward for you. From the CLI, start it yourself in a second
+   In a dashboard terminal tab (not the sign-in dialog), clicking an OAuth URL
+   with a loopback redirect starts the callback forward for you. From the CLI, start it yourself in a second
    terminal on your computer before you finish the browser flow:
 
    ```sh
@@ -141,6 +153,8 @@ You do this once per agent, per person.
      cloudfield agent login claude
    An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
    ```
+
+   The dashboard's **Agents** > **Sign in** needs no terminal of your own.
 
 3. Check the agent:
 
@@ -241,7 +255,8 @@ While the server knows a login is signed out:
 | Where | What you see |
 | --- | --- |
 | Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
-| **Agents** page, **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem, and **Log in** |
+| **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
+| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band offers **Sign in again** there only when the server has the terminal socket |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cloudfield agent login claude` |
@@ -271,7 +286,7 @@ the server cannot see, such as an `apiKeyHelper` or `env` in
 `~/.claude/settings.json`, does not lift the refusal: remove the dead OAuth
 login with the agent's own sign-out, or sign in again.
 
-The account's owner signs in again on the **Agents** page (**Log in**) or with
+The account's owner signs in again on the **Agents** page (**Sign in again**) or with
 `cloudfield agent login <name>`. Nothing needs dismissing: every surface reads the
 login again and clears by itself.
 
@@ -313,8 +328,8 @@ where `<home>` is what `echo "$HOME"` prints in `cloudfield terminal`: `/root`, 
 
 ### Per-agent setup
 
-Run each login in your environment's shell, which `cloudfield terminal` opens from
-your computer. API keys set in the server's environment
+Run each login from the dashboard's **Agents** page, or in your environment's
+shell, which `cloudfield terminal` opens from your computer. API keys set in the server's environment
 (`/etc/aether/aether-server.env` with the shipped systemd unit) replace the
 login. To send an agent through a model gateway such as LiteLLM or OpenRouter,
 also set the base-URL variable its section names. A variable Cloudfield does not
@@ -352,7 +367,7 @@ that is a symlink leaving your home. Cloudfield reads the profile directory at
 `~/.config/anthropic`; a workspace variable `ANTHROPIC_CONFIG_DIR` or
 `ANTHROPIC_PROFILE` that points Claude Code elsewhere is not followed.
 
-`cloudfield agent login claude --as <name>` adds a login beside this one
+**Agents** > **Add login**, or `cloudfield agent login claude --as <name>`, adds a login beside this one
 ([agents.md](agents.md#several-logins)). A session on an added login mounts,
 from the login's directory on the server, its `credentials.json` over
 `~/.claude/.credentials.json` and its `anthropic/` at `~/.config/anthropic`;

@@ -140,6 +140,105 @@ func TestManagedExecRecoveryKeepsTheExitRecordAndTransientErrors(t *testing.T) {
 	}
 }
 
+// A guest that was just restored, or is short of CPU, can take longer than
+// the helper allows to start a program. That says nothing about the
+// execution the server asks about: reporting it unavailable had the server
+// stop a live agent and start another.
+func TestManagedExecOutlastsStartsTheGuestGaveUpOn(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	slow := func(n int) {
+		g.mu.Lock()
+		g.slowStarts = n
+		g.mu.Unlock()
+	}
+	timed, cancelTimed := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelTimed()
+	slow(2)
+	m, err := h.engine.startManagedExec(timed, "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatalf("an execution whose first starts were too slow: %v", err)
+	}
+	slow(2)
+	recovered, err := h.engine.recoverExec(timed, "run-a", m.Identity())
+	if err != nil {
+		t.Fatalf("recovery while the guest was too slow to start the question: %v", err)
+	}
+	if st, stErr := recovered.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the recovered execution = %+v, %v, want it running", st, stErr)
+	}
+	slow(1 << 20)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = h.engine.recoverExec(ctx, "run-a", m.Identity())
+	if ctx.Err() == nil || !errors.Is(err, runtime.ErrExecUnavailable) || errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("recovery in a guest that stays too slow = %v, want unavailable, not gone, once its time is up", err)
+	}
+	// A close or a kill asks without a deadline, and must get an answer.
+	slow(1 << 20)
+	if _, err = h.engine.recoverExec(context.WithoutCancel(t.Context()), "run-a", m.Identity()); !errors.Is(err, runtime.ErrExecUnavailable) {
+		t.Fatalf("recovery without a deadline in a guest that stays too slow = %v, want unavailable after the one start", err)
+	}
+	slow(0)
+	if st, stErr := m.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the execution after the slow guest = %+v, %v, want it still running", st, stErr)
+	}
+}
+
+// The helper of a guest that was just restored, or is short of CPU, can take
+// longer to carry a question to a supervisor's socket than one question is
+// given. Like a start the guest gave up on, that says nothing about the
+// execution: the question is asked again until the caller's deadline.
+func TestManagedExecOutlastsQuestionsTheGuestWasTooSlowToAnswer(t *testing.T) {
+	h := newHarness(t)
+	h.engine.controlWait = 20 * time.Millisecond
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.sockets = true
+	slow := func(n int) {
+		g.mu.Lock()
+		g.slowConnects, g.connects = n, 0
+		g.mu.Unlock()
+	}
+	timed, cancelTimed := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelTimed()
+	m, err := h.engine.startManagedExec(timed, "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow(2)
+	recovered, err := h.engine.recoverExec(timed, "run-a", m.Identity())
+	if err != nil {
+		t.Fatalf("recovery while the guest was too slow to answer: %v", err)
+	}
+	if st, stErr := recovered.Status(t.Context()); stErr != nil || !st.Running {
+		t.Fatalf("the recovered execution = %+v, %v, want it running", st, stErr)
+	}
+	slow(1 << 20)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = h.engine.recoverExec(ctx, "run-a", m.Identity())
+	if ctx.Err() == nil || !errors.Is(err, runtime.ErrExecUnavailable) || errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("recovery in a guest that stays too slow = %v, want unavailable, not gone, once its time is up", err)
+	}
+	// A close or a kill asks without a deadline, and must get an answer.
+	slow(1 << 20)
+	if _, err = h.engine.recoverExec(context.WithoutCancel(t.Context()), "run-a", m.Identity()); !errors.Is(err, runtime.ErrExecUnavailable) {
+		t.Fatalf("recovery without a deadline in a guest that stays too slow = %v, want unavailable", err)
+	}
+	g.mu.Lock()
+	asked := g.connects
+	g.mu.Unlock()
+	if asked != 1 {
+		t.Fatalf("recovery without a deadline asked %d times, want once", asked)
+	}
+	slow(2)
+	if st, stopErr := m.Stop(t.Context(), time.Second); stopErr != nil || st.Code != 143 {
+		t.Fatalf("stop while the guest was too slow to answer = %+v, %v", st, stopErr)
+	}
+}
+
 // TestManagedExecAsksItsSupervisorWithoutAControlProcess starts, recovers and
 // stops an execution in a VM whose helper connects to sockets: only the
 // final record, a file the ended supervisor left, takes a control process.

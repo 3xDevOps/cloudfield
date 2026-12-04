@@ -14,7 +14,7 @@ workspace.
 ## Where it runs
 
 Each member's assistant runs in a sandbox of its own, created from the
-server's standard image: the container `aether-assistant-<member>`, or with
+server's standard image: the container `cloudfield-run-assistant-<member>`, or with
 `session-runtime vm` the VM unit `aether-vm-assistant-<member id>.service`.
 Your sessions and your [environment](environments.md) (the persistent sandbox
 `cloudfield terminal` opens) cannot see it:
@@ -66,7 +66,7 @@ refresh token, so the next start asks you to sign in again.
 
 On the first start, and after a server upgrade that pins a newer adapter, the
 panel shows **Installing** while a short-lived container,
-`aether-assistant-install-<member>`, runs `npm install` of the pinned adapter
+`cloudfield-run-assistant-install-<member>`, runs `npm install` of the pinned adapter
 into that directory. It needs network access to the npm registry. The adapter
 carries the agent itself: the Claude Code binary of its Agent SDK, or the Codex
 version Cloudfield pins with the adapter. Neither updates on its own; both move

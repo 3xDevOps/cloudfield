@@ -90,7 +90,7 @@ type Ready struct {
 	State            string            `json:"state"`
 	EdgeKey          ed25519.PublicKey `json:"edge_key"`
 	RelayOrigins     []string          `json:"relay_origins,omitempty"`
-	Notices          Notices           `json:"notices,omitempty"`
+	Notices          Notices           `json:"notices,omitzero"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
 }
@@ -308,13 +308,6 @@ func (m Ready) validate() error {
 		return fmt.Errorf("unknown server state %q", m.State)
 	case len(m.EdgeKey) != ed25519.PublicKeySize:
 		return fmt.Errorf("edge key is %d bytes, want %d", len(m.EdgeKey), ed25519.PublicKeySize)
-	case len(m.Notices) > MaxRelayOrigins:
-		return fmt.Errorf("%d notices, limit %d", len(m.Notices), MaxRelayOrigins)
-	}
-	for _, n := range m.Notices {
-		if err := n.validate(); err != nil {
-			return err
-		}
 	}
 	return nil
 }

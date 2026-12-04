@@ -868,7 +868,7 @@ func (w *diffWatch) snapshot() {
 		// when no further filesystem event arrives.
 		w.dirty = true
 		w.lastEvent = time.Now()
-		if !attempted {
+		if !attempted || errors.Is(treeErr, ErrSnapshotStorageLimit) {
 			payload := events.RunDiffPayload{
 				Files: files, Truncated: truncated, Base: base, Head: head, HeadSubject: headSubject, HistoryGap: true,
 				SnapshotError: "Snapshot history unavailable; current change statistics remain live.",

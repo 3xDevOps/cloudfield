@@ -40,7 +40,7 @@ func TestRetiringPair(t *testing.T) {
 
 	from := h.proxy.mark()
 	a := h.newServer(edgeproto.PolicyAccount)
-	if got := h.readyTo(t, a, from).Notices; !slices.Equal(got, edgeproto.Notices{want}) {
+	if got := h.readyTo(t, a, from).Notices.Sent; !slices.Equal(got, []edgeproto.Notice{want}) {
 		t.Fatalf("ready to the server at A carries notices %+v, want %+v", got, want)
 	}
 	if got, err := a.agent.Notices(); err != nil || !slices.Equal(got.Notices, []edgeproto.Notice{want}) || !got.FirstUse {
@@ -65,7 +65,7 @@ func TestRetiringPair(t *testing.T) {
 	h.signinURL, h.relayURL = signinB, relayB
 	from = h.proxy.mark()
 	b := h.newServer(edgeproto.PolicyAccount)
-	if got := h.readyTo(t, b, from).Notices; !slices.Equal(got, edgeproto.Notices{want}) {
+	if got := h.readyTo(t, b, from).Notices.Sent; !slices.Equal(got, []edgeproto.Notice{want}) {
 		t.Fatalf("ready to the server at B carries notices %+v, want the one for A", got)
 	}
 	if got, nerr := b.agent.Notices(); nerr != nil || !slices.Equal(got.Notices, []edgeproto.Notice{want}) {
@@ -118,7 +118,7 @@ func TestRetiringPair(t *testing.T) {
 			t.Errorf("ready at %s with nothing retiring:\n%s\nwant\n%s", origin, raw, old)
 		}
 		nonce := bytes.Repeat([]byte{9}, edgeproto.NonceSize)
-		if _, ready = rawReady(t, origin, nonce); ready.Notices != nil ||
+		if _, ready = rawReady(t, origin, nonce); ready.Notices.Sent != nil || ready.Notices.Err != nil ||
 			edgeproto.VerifyNotices(ready.EdgeKey, ready.ServerID, origin, nonce, nil, ready.NoticesSignature) != nil {
 			t.Errorf("ready at %s to a server that sent a notice nonce: notices %+v, signature %x; want a signed empty list", origin, ready.Notices, ready.NoticesSignature)
 		}

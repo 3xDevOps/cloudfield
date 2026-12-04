@@ -553,6 +553,38 @@ func (e *engine) publishCache(key string) error {
 	return e.store(rec)
 }
 
+func (r *Runtime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
+	key, ok := vmKey(id)
+	if !ok {
+		return errors.New("vm runtime: only a session VM has a cache mount; Docker containers cannot")
+	}
+	return r.vms.setCacheMount(key, m)
+}
+
+// setCacheMount sets the record's cache mount, which names the pool a cold boot
+// builds a disk over and a stop promotes one to, and whose overlay keeps an
+// isolated session's cache out of the pool. It adds the mount when the record
+// has none, as a migrated record does, and overwrites one already present.
+func (e *engine) setCacheMount(key string, m runtime.Mount) error {
+	unlock := e.lock(key)
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	for i := range rec.Mounts {
+		if rec.Mounts[i].Kind == runtime.MountCache {
+			if rec.Mounts[i] == m {
+				return nil
+			}
+			rec.Mounts[i] = m
+			return e.store(rec)
+		}
+	}
+	rec.Mounts = append(rec.Mounts, m)
+	return e.store(rec)
+}
+
 // SessionVMs tells the scheduler that sessions run in VMs, whose host files
 // need no ownership pass.
 func (r *Runtime) SessionVMs() {}

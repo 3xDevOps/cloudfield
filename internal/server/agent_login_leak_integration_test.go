@@ -41,7 +41,7 @@ func (r *echoSignInRuntime) ExecTTY(ctx context.Context, id runtime.ID, argv []s
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(c.spec.Name, "aether-login-") {
+	if !strings.HasPrefix(c.spec.Name, "login-") {
 		return r.e2eRuntime.ExecTTY(ctx, id, argv, dir, cols, rows)
 	}
 	mounted := map[string]string{}
