@@ -1584,9 +1584,8 @@ sha256sum aether-linux-amd64
 ```
 
 For a nightly, write the nightly key, `Yh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=`,
-into `aether-release.pub` instead, run the same `openssl` and digest
-commands, and check that the signed manifest is the nightly you chose
-(`jq -e` exits non-zero if it is not):
+into `aether-release.pub` instead, and check that the signed manifest is the
+nightly you chose (`jq -e` exits non-zero if it is not):
 
 ```sh
 cat > aether-release.pub <<'EOF'
@@ -1594,10 +1593,13 @@ cat > aether-release.pub <<'EOF'
 MCowBQYDK2VwAyEAYh3xrJmdB5diD+Xx5TkFWbd3Uwk5fWBCZXSYBrlewYc=
 -----END PUBLIC KEY-----
 EOF
+base64 -d aether-release.json.sig > aether-release.sig.bin
 openssl pkeyutl -verify -pubin -inkey aether-release.pub -rawin \
   -in aether-release.json -sigfile aether-release.sig.bin
 jq -e --arg tag v0.11.0-nightly.5 \
   '.channel == "nightly" and .version == $tag' aether-release.json
+jq -r '.assets["aether-linux-amd64"].sha256' aether-release.json
+sha256sum aether-linux-amd64
 ```
 
 `openssl` must print `Signature Verified Successfully`, and the two digests

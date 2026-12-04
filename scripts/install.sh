@@ -409,10 +409,9 @@ openssl_major() {
 # nightly_refusal FILE TAG prints why the manifest FILE, signed by a nightly
 # key, is not a nightly release of TAG, and fails; it succeeds silently when
 # it is. It applies VerifyManifest's rule for a nightly-key signature to the
-# signed bytes and reads them at least as strictly as encoding/json does:
-# a repeated top-level key, a top-level key that is not plain lowercase
-# ASCII (so no escape or case variant can alias channel or version),
-# malformed JSON and control bytes are all refused.
+# signed bytes: a repeated top-level key, a top-level key that is not plain
+# lowercase ASCII (so no escape or case variant can alias channel or
+# version), malformed JSON and control bytes outside strings are refused.
 nightly_refusal() {
 	if [ "$(tr -d '\000-\010\013\014\016-\037' <"$1" | wc -c)" -ne "$(wc -c <"$1")" ]; then
 		echo "it contains control characters"
