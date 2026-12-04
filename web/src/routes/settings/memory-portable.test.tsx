@@ -192,7 +192,8 @@ describe('import', () => {
     await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: { api: twin.id }, dry_run: true })
-    expect(dialog.textContent).toContain('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
+    expect(within(dialog).getByRole('list', { name: 'Team-memory notes' }).previousElementSibling!.textContent).toBe('Imported notes are yours, unpinned, and readable by everyone in their workspace.')
+    expect(dialog.textContent).toContain(`convention in "api" (${twin.id})`)
     expect(memberImport.mock.calls.every(([p]) => p.dry_run)).toBe(true)
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
@@ -203,6 +204,33 @@ describe('import', () => {
     await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
     await within(done).findByText('Pinned for you')
     expect(client.memoryPin).toHaveBeenCalledWith(twin.id, 'note-new', 'member')
+  })
+
+  it('counts the items that need a workspace beside Import', async () => {
+    const memberImport = vi.fn(async (p: { leave_out?: string[] }) => preview([
+      item({}),
+      ...[1, 2].map((n) => p.leave_out
+        ? item({ item: `note ${n}`, text: `Use bun ${n}`, kind: 'convention', workspace: 'docs', outcome: 'leave', reason: 'you chose to leave out workspace "docs"' })
+        : item({ item: `note ${n}`, text: `Use bun ${n}`, kind: 'convention', workspace: 'docs', outcome: 'leave', reason: 'no workspace named "docs" that you reach' })),
+    ], p.leave_out ? 'plan-left' : 'plan-1'))
+    const { dialog } = await pick(memberImport)
+    const button = await within(dialog).findByRole('button', { name: 'Import 1 item' })
+    expect(button.parentElement!.textContent).toContain('2 items need a workspace')
+    await pickOption(within(dialog).getByRole('combobox', { name: /"docs"/ }), 'Leave its items out')
+    await waitFor(() => expect(within(dialog).queryByText(/need a workspace$/)).toBeNull())
+  })
+
+  it('shows the file’s workspace name beside the one it is mapped to', async () => {
+    const memberImport = vi.fn(async (p: { workspaces?: Record<string, string> }) => preview([
+      p.workspaces?.['old-api'] === twin.id
+        ? item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'api', workspace_id: twin.id })
+        : item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'old-api', outcome: 'leave', reason: 'no workspace named "old-api" that you reach' }),
+    ], p.workspaces?.['old-api'] ? 'plan-mapped' : 'plan-1'))
+    const { dialog } = await pick(memberImport)
+    await pickOption(await within(dialog).findByRole('combobox', { name: /"old-api"/ }), /release/)
+    await within(dialog).findByRole('button', { name: 'Import 1 item' })
+    const notes = within(dialog).getByRole('list', { name: 'Team-memory notes' })
+    expect(within(notes).getByRole('listitem').textContent).toContain(`convention in "old-api" → "api" (${twin.id})`)
   })
 
   it('writes nothing on Cancel', async () => {

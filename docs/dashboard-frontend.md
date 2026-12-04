@@ -8134,8 +8134,11 @@ as the server reports it, gets a select (20, then **Show N more**) that
 maps it, by id, to one of them (`workspaces`) or leaves its items out
 (`leave_out`); a name several workspaces share is told apart by base
 branch, owner, origin and id. Rows of a name the latest dry run could not
-resolve, and no choice covers, read **Needs a workspace**; left out, they
-read **Left out**, muted, with the server's reason. Each choice runs the dry
+resolve, and no choice covers, read **Needs a workspace**, and a line beside
+**Import** counts them, such as `7 items need a workspace`; left out, they
+read **Left out**, muted, with the server's reason. A row mapped to a
+workspace of another name shows both, such as `"old-project" → "project"`.
+Each choice runs the dry
 run again, and **Import** waits for it and sends the same `workspaces` and
 `leave_out`; the plan digest covers every planned item, with its workspace,
 and the `leave_out` names. Text from the file

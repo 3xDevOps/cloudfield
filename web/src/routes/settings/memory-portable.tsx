@@ -291,7 +291,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
 export function ImportDialog({ client, file, onClose, onImported }: { client: Api; file: File; onClose: () => void; onImported: () => void }) {
   const { options, named } = useWorkspaceOptions()
   const [content, setContent] = useState<string | null>(null)
-  const [unmatched, setUnmatched] = useState<string[] | null>(null)
+  const [fileNames, setFileNames] = useState<ReadonlyMap<string, string>>(new Map())
   const [mapping, setMapping] = useState<ReadonlyMap<string, string>>(new Map())
   const [attempt, setAttempt] = useState(0)
   const [preview, setPreview] = useState<{ asked: object; attempt: number; result: MemberImportResult } | null>(null)
@@ -330,8 +330,8 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         setPreview({ asked: choices, attempt, result })
         // A select maps the name the server reads, which an unresolved item reports, except an id mapped earlier and no longer reached.
         const ids = new Set(Object.values(choices.workspaces))
-        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace)).map((it) => it.workspace!)
-        setUnmatched((current) => [...new Set([...(current ?? []), ...missed])])
+        const missed = result.items.filter((it) => it.workspace && !it.workspace_id && !ids.has(it.workspace))
+        setFileNames((current) => new Map([...current, ...missed.map((it): [string, string] => [it.item, it.workspace!])]))
       },
       // A busy server, a timed-out upload or a lost connection may answer a second try; a refused file will not.
       (err: unknown) => live && setError({ text: errorSentence(err), again: !(err instanceof ApiError) || err.status >= 500 || err.status === 408 }),
@@ -383,11 +383,13 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return [...new Set(items.filter((it) => it.outcome === 'leave' && it.workspace && !it.workspace_id && !ids.has(it.workspace) && !mapping.has(it.workspace)).map((it) => it.workspace!))]
   }, [items, choices, mapping])
   const waiting = useMemo(() => new Set(unchosen), [unchosen])
+  const unmatched = useMemo(() => [...new Set(fileNames.values())], [fileNames])
   const choice = (it: MemberImportItem): Choice => {
     if (it.outcome !== 'leave' || !it.workspace || it.workspace_id) return undefined
     if (mapping.get(it.workspace) === leaveOut) return 'chosen'
     return !done && waiting.has(it.workspace) ? 'waiting' : undefined
   }
+  const needing = items.filter((it) => choice(it) === 'waiting').length
   const refused = error !== null && !preview && !done
   const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
   const groups = useMemo(() => {
@@ -411,7 +413,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           </DialogDescription>
         </DialogHeader>
         {!shown && !error && <Skeleton className="h-24" />}
-        {!done && unmatched && unmatched.length > 0 && (
+        {!done && unmatched.length > 0 && (
           <div className="flex min-w-0 flex-col gap-2">
             <p className="text-ui font-medium text-text">Workspaces in the file</p>
             <InsetList aria-label="Workspaces in the file">
@@ -448,6 +450,9 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
                   {(['waiting', 'leave', 'add', 'skip'] as const).filter((o) => tally[o] > 0).map((o) => `${tally[o]} ${words[o].toLowerCase()}`).join(', ')}
                 </span>
               </p>
+              {title === 'Team-memory notes' && list.some((it) => it.outcome === 'add') && (
+                <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
+              )}
               <InsetList aria-label={title}>
                 {list.slice(0, limit).map((it) => (
                   <ImportRow
@@ -455,6 +460,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
                     it={it}
                     done={done !== null}
                     choice={choice(it)}
+                    from={it.workspace_id ? fileNames.get(it.item) : undefined}
                     shared={!!it.workspace_id && (named.get(it.workspace ?? '') ?? 0) > 1}
                     pinned={pinned.get(it.item)}
                     onPin={() => void pin(it)}
@@ -469,9 +475,6 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             </div>
           )
         })}
-        {shown && shown.items.some((it) => it.item.startsWith('note ') && it.outcome === 'add') && (
-          <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
-        )}
         {shown && shown.left_alone.length > 0 && <p className="text-ui-sm text-muted">Left alone, since this server does not read them:{shown.left_alone.map((name, n) => <span key={n}> <Value text={name} /></span>)}.</p>}
         {shown && (shown.left_alone_flagged ?? 0) > 0 && (
           <p className="text-ui-sm text-muted">Left alone and not named: {shown.left_alone_flagged === 1 ? 'a section whose name' : `${shown.left_alone_flagged} sections whose names`} the secret scanner flags.</p>
@@ -499,6 +502,9 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             <Button variant={done ? 'primary' : 'secondary'} onClick={onClose}>Close</Button>
           ) : (
             <>
+              {needing > 0 && (
+                <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you max-sm:order-last sm:mr-auto sm:self-center"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>
+              )}
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
               <Button disabled={busy || adds === 0 || content === null || !fresh} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Import' : `Import ${counted(adds, 'item')}`}</Button>
             </>
@@ -509,10 +515,11 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   )
 }
 
-function ImportRow({ it, done, choice, shared, pinned, onPin }: {
+function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
   it: MemberImportItem
   done: boolean
   choice: Choice
+  from: string | undefined
   shared: boolean
   pinned: 'pending' | 'done' | undefined
   onPin: () => void
@@ -534,6 +541,7 @@ function ImportRow({ it, done, choice, shared, pinned, onPin }: {
               <Badge className="h-auto min-h-5 whitespace-normal">
                 <span className="min-w-0 break-words">
                   {note && <>{memoryKinds.has(kind) ? kind : <Value text={kind} />} in </>}
+                  {from !== undefined && from !== it.workspace && <><Value text={from} /> → </>}
                   <Value text={it.workspace} />
                   {shared && ` (${it.workspace_id})`}
                 </span>
@@ -576,7 +584,7 @@ function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
         <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : count === 1 ? 'A workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
       <Select value={value ?? ''} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} className="w-64 max-w-full [&_bdo]:whitespace-pre">
+        <SelectTrigger id={id} className="h-auto min-h-7 w-full py-1 coarse:h-auto coarse:min-h-11 md:w-64 [&>span]:whitespace-normal">
           <SelectValue placeholder="Choose a workspace" />
         </SelectTrigger>
         <SelectContent>
