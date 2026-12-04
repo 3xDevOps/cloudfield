@@ -460,7 +460,10 @@ type Workspace struct {
 	Origin string
 	// OwnerID is the admin or super admin who owns the workspace and
 	// administers it.
-	OwnerID   MemberID
+	OwnerID MemberID
+	// Questions lets its sessions ask their owners questions that wait
+	// in a list instead of stopping them; off by default.
+	Questions bool
 	CreatedAt time.Time
 }
 

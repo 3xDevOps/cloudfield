@@ -804,35 +804,42 @@ func (d *DB) SetRunProtected(ctx context.Context, id domain.RunID, protected boo
 // reported bool is whether this call changed the column; false with a
 // nil error also covers a run that does not exist.
 func (d *DB) SetRunArchived(ctx context.Context, id domain.RunID, at *time.Time) (bool, error) {
-	var (
-		result sql.Result
-		err    error
-	)
-	if at != nil {
-		ts, encErr := encodeTime(*at)
-		if encErr != nil {
-			return false, fmt.Errorf("store: set session archived: %w", encErr)
-		}
-		var placeholders []string
-		args := []any{ts, id}
-		for _, s := range domain.AllRunStatuses {
-			if s.Archivable() {
-				placeholders = append(placeholders, "?")
-				args = append(args, s)
+	var affected int64
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		var (
+			result sql.Result
+			err    error
+			ts     int64
+		)
+		if at != nil {
+			if ts, err = encodeTime(*at); err != nil {
+				return err
 			}
+			var placeholders []string
+			args := []any{ts, id}
+			for _, s := range domain.AllRunStatuses {
+				if s.Archivable() {
+					placeholders = append(placeholders, "?")
+					args = append(args, s)
+				}
+			}
+			// A member who archives a run has dealt with it.
+			query := `UPDATE runs SET archived_at = ?, finish_unopened = 0 WHERE id = ? AND archived_at IS NULL AND status IN (` +
+				strings.Join(placeholders, ", ") + `)`
+			result, err = tx.ExecContext(ctx, query, args...)
+		} else {
+			result, err = tx.ExecContext(ctx,
+				`UPDATE runs SET archived_at = NULL, finish_unopened = 0 WHERE id = ? AND archived_at IS NOT NULL`, id)
 		}
-		// A member who archives a run has dealt with it.
-		query := `UPDATE runs SET archived_at = ?, finish_unopened = 0 WHERE id = ? AND archived_at IS NULL AND status IN (` +
-			strings.Join(placeholders, ", ") + `)`
-		result, err = d.db.ExecContext(ctx, query, args...)
-	} else {
-		result, err = d.db.ExecContext(ctx,
-			`UPDATE runs SET archived_at = NULL, finish_unopened = 0 WHERE id = ? AND archived_at IS NOT NULL`, id)
-	}
-	if err != nil {
-		return false, fmt.Errorf("store: set session archived: %w", err)
-	}
-	affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected, err = result.RowsAffected(); err != nil || affected == 0 || at == nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, dismissQuestions, ts, id)
+		return err
+	})
 	if err != nil {
 		return false, fmt.Errorf("store: set session archived: %w", err)
 	}

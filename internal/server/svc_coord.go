@@ -27,6 +27,10 @@ func init() {
 		if !ok {
 			return nil, errors.New("coordination needs a store with the session mailbox")
 		}
+		questions, ok := d.Store.(store.QuestionStore)
+		if !ok {
+			return nil, errors.New("coordination needs a store that keeps questions")
+		}
 		childSvc, _ := d.SSH.Services.Children.(*children.Service)
 		var childAuthority coord.ChildService
 		if childSvc != nil {
@@ -68,11 +72,14 @@ func init() {
 			ReminderAdmission: newCoordReminderAdmission(d),
 			HoldWake:          rooms.HoldWake,
 			WakeSweep:         d.Config.WakeSweep,
+			Questions:         questions,
+			MailWakes:         d.Runs.MailWakes,
 		})
 		if err != nil {
 			return nil, err
 		}
 		rooms.SetWaker(svc.TypeHeldWake)
+		d.SSH.Services.Questions = svc
 		if childSvc != nil {
 			childSvc.SetMailer(svc)
 		}
