@@ -798,7 +798,21 @@ func TestIntegrationAssistantKeyKept(t *testing.T) {
 	env := startAssistantServer(t, ctx, nil)
 	defer env.stop()
 	callerCtx, leave := context.WithCancel(ctx)
-	time.AfterFunc(300*time.Millisecond, leave)
+	changes, stop := env.srv.assistant.Changes(env.member.ID)
+	defer stop()
+	go func() {
+		for {
+			select {
+			case <-changes:
+			case <-ctx.Done():
+				return
+			}
+			if rows, err := env.srv.Store().AssistantQueue(ctx, env.member.ID); err != nil || len(rows) > 0 {
+				leave()
+				return
+			}
+		}
+	}()
 	if err := promptErr(env.srv.assistant.Prompt(callerCtx, env.member.ID, acpmock.PromptWait, "gone", nil, assistant.Door(""))); err != nil {
 		t.Fatalf("prompt of a caller that left = %v, want its entry", err)
 	}
