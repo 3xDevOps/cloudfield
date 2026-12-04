@@ -735,7 +735,7 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     })
     act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id }))
     const dialog = await screen.findByRole('dialog', { name: 'Sign in to work again' })
-    expect(await within(dialog).findByText('Signs in with Anthropic Console, as this login does; to use the other kind, add a new login.')).toBeDefined()
+    expect(await within(dialog).findByText('Signs in with Anthropic Console, as this login does; to sign in with a Claude subscription, add a new login.')).toBeDefined()
     expect(within(dialog).getByText(/replaces nothing/).textContent).toBe('If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, replaces nothing: this login stays as it was.')
     expect(within(dialog).queryByRole('radiogroup', { name: 'Sign in with' })).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))

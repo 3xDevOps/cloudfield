@@ -362,7 +362,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
             {offersConsole && (replacing.kind === 'console' || replacing.kind === 'subscription'
               ? (
                 <div className="flex flex-col gap-1">
-                  <p className="text-ui-sm text-text">Signs in with {replaceKind === 'console' ? 'Anthropic Console' : 'a Claude subscription'}, as this login does; to use the other kind, add a new login.</p>
+                  <p className="text-ui text-text">Signs in with {replaceKind === 'console' ? 'Anthropic Console' : 'a Claude subscription'}, as this login does; to sign in with {replaceKind === 'console' ? 'a Claude subscription' : 'Anthropic Console'}, add a new login.</p>
                   {replaceKind === 'console' && <ConsoleDetail id={`${replacing.id}-console`} use="again" />}
                 </div>
               )

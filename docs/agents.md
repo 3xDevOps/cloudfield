@@ -421,7 +421,7 @@ in with** starts at **Anthropic Console** when that login is of kind
 an added login of kind `subscription` or `console` offers no choice: the
 server runs the sign-in of the kind the login recorded, whatever the client
 sends, and refuses `console` for a subscription login, so the dialog says
-which kind it runs; to use the other kind, add a new login. One of unknown
+which kind it runs; to sign in with the other kind, add a new login. One of unknown
 kind offers **Sign in with**, and the server runs what it sends. The dialog offers it,
 and the CLI takes `--console`, only when `agent.list` gives the agent a
 `console_login_command`: an older server lists none, and would ignore a
@@ -594,7 +594,7 @@ returns as the login's `problem`. **Sign in again**, on the login's row on the
 **Agents** page, **Sign in to `<name>` again** beside that refusal in the launch
 dialog, or in the Chat of an Enhanced session that has not ended, on a login of yours the agent refused, opens the same dialog as **Add login**
 without the **Name** step: it says which kind the login signs in with, as
-this login does (to use the other kind, add a new login), and for an
+this login does, and that the other kind needs a new login, and for an
 Anthropic Console login what an API key leads to (nothing is replaced); then
 **Start sign-in**, then the terminal. A login whose kind Cloudfield does not
 know offers **Sign in with** instead. On a server whose `agent.list` gives no

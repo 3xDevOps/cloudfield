@@ -220,7 +220,7 @@ export function SignInKindChoice({ value, onChange, use, disabled = false }: { v
             className={cn(
               focusRingInset,
               'group flex min-w-0 cursor-pointer items-start gap-2 rounded-control border border-seam px-3 py-2 text-left transition-colors duration-100 motion-reduce:transition-none',
-              'hover:enabled:bg-hover data-[state=checked]:border-accent data-[state=checked]:bg-hover',
+              'hover:enabled:bg-hover data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft',
               'disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >

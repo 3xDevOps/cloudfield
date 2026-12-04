@@ -7469,7 +7469,7 @@ two options, "Claude subscription" ("Pro, Max, Ultra, Team or Enterprise,
 signed in at claude.ai") and "Anthropic Console" ("API usage billing"), on the Name step of
 `add`, and, for a default login, on a step of its own before the terminal
 opens. While `agent.login.add` is pending the options are disabled. Each option is a bordered card with a radio dot; the checked one has
-the accent border and dot. "Anthropic Console" adds a line on what Claude
+the accent border and dot over a faint accent fill (`bg-accent-soft`). "Anthropic Console" adds a line on what Claude
 Code may ask next (`ConsoleDetail`), starting "If Claude Code asks how to
 sign in": "Sign in with your Console account" creates no API key, and a
 sign-in that saves one adds nothing for an added login, replaces nothing
@@ -7483,10 +7483,11 @@ were not read" with **Retry**, and neither option checked: **Start
 sign-in** waits for a pick or a read. **Start sign-in** fixes the command,
 so a later read changes neither the choice nor what the terminal types.
 **Sign in again** of an added login of kind `subscription` or `console`
-asks nothing and says "Signs in with Anthropic Console, as this login does;
-to use the other kind, add a new login." (or "a Claude subscription"),
-since the server refuses a sign-in again of another kind, with
-`ConsoleDetail` under it for a Console login; one of an unknown kind keeps
+asks nothing and says, in body text, "Signs in with Anthropic Console, as
+this login does; to sign in with a Claude subscription, add a new login."
+(the two kinds swapped for a subscription login), since the server refuses
+a sign-in again of another kind, with `ConsoleDetail` under it in the muted
+helper style for a Console login; one of an unknown kind keeps
 the choice. A Console login on a server whose `agent.list` gives no
 `console_login_command`, as an older server served by a newer `cloudfield
 gui` does, is not signed in again: the dialog says the server cannot run an
