@@ -1658,6 +1658,7 @@ export interface EdgeRefusal {
     | 'claim-failed'
     | 'join-wrong'
     | 'invitation-needs-link'
+    | 'admit-failed'
     | 'not-signed-in'
     | 'token-revoked'
     | 'server-not-connected'

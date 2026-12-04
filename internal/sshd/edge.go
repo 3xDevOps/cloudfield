@@ -156,7 +156,11 @@ func (s *Server) edgeConfig(ctx context.Context, grant edgeproto.Grant) *ssh.Ser
 			invitation, secret, _, _ := edgeproto.ParseJoinUser(conn.User())
 			authCtx, cancel := context.WithTimeout(ctx, authTimeout)
 			defer cancel()
-			return s.admitEdge(authCtx, grant, key, invitation, secret)
+			perms, err := s.admitEdge(authCtx, grant, key, invitation, secret)
+			if err != nil {
+				return nil, admitRefusal(err, grant.Account)
+			}
+			return perms, nil
 		},
 	}
 	cfg.AddHostKey(s.hostKey)
@@ -223,6 +227,18 @@ func claimRefusal(err error) error {
 		return refusal(fmt.Errorf("sshd: claim refused: %w", err), edgeproto.RefusedBy(refused))
 	}
 	return refusal(fmt.Errorf("sshd: claim: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedClaimFailed, Detail: err.Error()})
+}
+
+// admitRefusal shows the client an error admitEdge reached no refusal
+// for, such as a store error after an invitation was accepted, as
+// RefusedAdmitFailed. The banner carries no part of err; the log does.
+func admitRefusal(err error, account edgeproto.Account) error {
+	var banner *ssh.BannerError
+	if errors.As(err, &banner) {
+		return err
+	}
+	slog.Warn("sshd: edge admission failed", "provider", account.Provider, "subject", account.Subject, "error", err)
+	return refusal(fmt.Errorf("sshd: edge admission: %w", err), &edgeproto.Refused{Kind: edgeproto.RefusedAdmitFailed, Refusal: edgeproto.RefusalAdmitFailed})
 }
 
 func edgeConnIdentity(_ context.Context, sconn *ssh.ServerConn) (connIdentity, error) {

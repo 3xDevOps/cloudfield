@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -303,5 +305,53 @@ func TestGoogleIdentityFromAnEarlierVersion(t *testing.T) {
 	}
 	if left, _ := ids.ListInvitations(ctx); len(left) != 0 {
 		t.Fatalf("invitations left: %+v", left)
+	}
+}
+
+// registerFailsOnce fails the first RegisterDevice, as a busy store or the
+// connection's spent deadline does right after an invitation was accepted.
+type registerFailsOnce struct {
+	storetest.Unscoped
+	failed *atomic.Bool
+}
+
+func (r registerFailsOnce) RegisterDevice(ctx context.Context, dev *domain.Device) error {
+	if r.failed.CompareAndSwap(false, true) {
+		return errors.New("database is locked (5) (SQLITE_BUSY)")
+	}
+	return r.Unscoped.RegisterDevice(ctx, dev)
+}
+
+// A store error after the join accepted the invitation refuses the device
+// with a banner that says admission failed and carries nothing of the
+// error, and connecting again admits the member the join created.
+func TestStoreErrorAfterAJoinIsAnAdmissionRefusal(t *testing.T) {
+	t.Parallel()
+	failed := new(atomic.Bool)
+	e := newTestEnv(t, func(c *Config) {
+		c.EdgeAccess = edgeproto.PolicyAccount
+		c.Store = registerFailsOnce{c.Store.(storetest.Unscoped), failed}
+	})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	signer := newSigner(t)
+	user := e.edgeUser(t, octo)
+
+	_, banner, err := e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, user)
+	if want := (&edgeproto.Refused{Kind: edgeproto.RefusedAdmitFailed, Refusal: edgeproto.RefusalAdmitFailed}).Banner(); err == nil || banner != want {
+		t.Fatalf("join whose device registration failed = %v, banner %q; want banner %q", err, banner, want)
+	}
+	if !failed.Load() {
+		t.Fatal("RegisterDevice was not reached")
+	}
+	if _, err = identities(t, e).GetMemberByIdentity(context.Background(), octo.Provider, octo.Subject); err != nil {
+		t.Fatalf("member after the accepted join: %v", err)
+	}
+
+	c, banner, err := e.dialEdge(t, grantFor(octo, signer, "laptop"), signer, user)
+	if err != nil {
+		t.Fatalf("connecting again = %v (banner %q), want the joined member admitted", err, banner)
+	}
+	if got := serverInfoMember(t, controlClientOn(t, c)); got.Role != string(domain.RoleCollaborator) || got.Pending {
+		t.Fatalf("member after connecting again = %+v, want an approved collaborator", got)
 	}
 }
