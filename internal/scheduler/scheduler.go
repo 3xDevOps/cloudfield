@@ -1308,8 +1308,8 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 	env := make(map[string]string, len(plan.Env)+8)
 	maps.Copy(env, plan.Env)
 	env[coordtransport.RunIDEnv] = string(run.ID)
-	env["AETHER_WORKSPACE_ID"] = string(run.WorkspaceID)
-	env["AETHER_ACCOUNT_MEMBER_ID"] = string(run.AccountMember())
+	env[coordtransport.WorkspaceIDEnv] = string(run.WorkspaceID)
+	env[coordtransport.AccountMemberEnv] = string(run.AccountMember())
 	env[coordtransport.HarnessEnv] = run.Harness
 	identity := member.GitIdentity()
 	env["GIT_AUTHOR_NAME"] = identity.Name

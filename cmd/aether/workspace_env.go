@@ -301,6 +301,9 @@ func printWorkspaceVariables(w io.Writer, ws protocol.Workspace, res protocol.Wo
 		if v.Secret {
 			line = v.Name + " (secret)"
 		}
+		if v.Note != "" {
+			line += "\n  " + v.Note
+		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}

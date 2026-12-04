@@ -415,6 +415,8 @@ export interface WorkspaceVariable {
   name: string
   value?: string
   secret?: boolean
+  /** What to show beside the variable, from the server. */
+  note?: string
 }
 
 export interface WorkspaceEnvironment {
