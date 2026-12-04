@@ -94,7 +94,7 @@ func TestIntegrationHappyPathDocker(t *testing.T) {
 		t.Fatalf("agent-written file missing from checkout: %v", err)
 	}
 
-	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "aether: integration smoke" {
+	if got := e.git.commitsFor(run.ID); len(got) != 1 || got[0] != "cloudfield: integration smoke" {
 		t.Fatalf("commits = %v", got)
 	}
 	if e.git.publishedCount(run.ID) == 0 {

@@ -214,7 +214,7 @@ func (s *Scheduler) bootToCapture(ctx context.Context, booter runtime.CaptureRun
 	defer release()
 	msg := "wip: "
 	if r.Status == domain.RunCompleted || r.Status == domain.RunMerged {
-		msg = "aether: "
+		msg = completedCommitPrefix
 	}
 	var packet protocol.EvidencePacket
 	var captureErr error

@@ -27,7 +27,7 @@ Preconditions:
 - **Close from the dashboard.** In `page.locator('header').filter({ hasText: task })`, click button `More` (exact), then menuitem `Close session…`, then in dialog `Close this session?` button `Close as merged` (exact; it reads `Checking…` until the close check returns). `Cancel` closes the dialog and leaves the session as it was. The header shows `Merged`, complementary `Session details` (desktop) contains `Last reasonClosed`, and region `Changes` is gone from Chat.
 - **Close from the CLI.** On another session, run `$H cli <run> -- cloudfield close <run-id> --outcome merged`. It prints `session <run-id> merged` and exits 0.
 - **Second view.** `$H cli <run> -- cloudfield sessions <run-id>` prints `status     Merged`, `reason     closed; retained container`, `state      merged`; `rpc('run.get', { run_id })` answers `status: 'merged'`.
-- **Pull.** `$H cli <run> -- cloudfield pull <run-id>` fetches `cloudfield/run-<slug>-<id>`; it prints `Branch cloudfield/run-<slug>-<id> is ready. Switch with: git -C <run>/repos/project switch ...`. `sudo git -C <run>/repos/project log --stat <branch>` (the clone is root's when the run used root) shows a commit `aether: <task>` adding `src/billing.js`.
+- **Pull.** `$H cli <run> -- cloudfield pull <run-id>` fetches `cloudfield/run-<slug>-<id>`; it prints `Branch cloudfield/run-<slug>-<id> is ready. Switch with: git -C <run>/repos/project switch ...`. `sudo git -C <run>/repos/project log --stat <branch>` (the clone is root's when the run used root) shows a commit `cloudfield: <task>` adding `src/billing.js`.
 - **Proof.** `shot` the diff, the close dialog and the closed header; the CLI calls are in `cli-transcript.txt`.
 
 ## Gotchas
