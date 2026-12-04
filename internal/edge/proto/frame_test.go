@@ -149,8 +149,8 @@ func TestSignedFrameOneSpelling(t *testing.T) {
 	frame := base64.StdEncoding.EncodeToString(testFrame)
 	sigStart := strings.Index(env, `"sig":"`) + len(`"sig":"`)
 	sig := env[sigStart : len(env)-2]
-	if !strings.HasSuffix(sig, "=") || !strings.ContainsAny(frame+sig, "+/") {
-		t.Fatalf("the fixture frame %s and signature %s need padding and a + or / to test respellings", frame, sig)
+	if !strings.HasSuffix(sig, "=") || !strings.Contains(frame+sig, "+") || !strings.Contains(frame+sig, "/") {
+		t.Fatalf("the fixture frame %s and signature %s need padding, a + and a / to test respellings", frame, sig)
 	}
 	urlSig := strings.NewReplacer("+", "-", "/", "_").Replace(sig)
 	urlFrame := strings.NewReplacer("+", "-", "/", "_").Replace(frame)
@@ -159,7 +159,8 @@ func TestSignedFrameOneSpelling(t *testing.T) {
 		"URL alphabet":             strings.Replace(strings.Replace(env, sig, urlSig, 1), frame, urlFrame, 1),
 		"newline in the frame":     strings.Replace(env, frame, frame[:8]+`\n`+frame[8:], 1),
 		"CR LF in the signature":   strings.Replace(env, sig, sig[:8]+`\r\n`+sig[8:], 1),
-		"escaped slash or plus":    strings.NewReplacer("/", `\/`, "+", `\u002b`).Replace(env),
+		"escaped slash":            strings.ReplaceAll(env, "/", `\/`),
+		"escaped plus":             strings.ReplaceAll(env, "+", `\u002b`),
 		"space after a colon":      strings.Replace(env, `"seq":`, `"seq": `, 1),
 		"trailing newline":         env + "\n",
 		"unknown field":            strings.Replace(env, `"seq":`, `"extra":1,"seq":`, 1),
