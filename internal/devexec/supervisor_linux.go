@@ -40,6 +40,10 @@ func (c controlCall) reply(state State) {
 	<-c.delivered
 }
 
+// Tests set reapTimeout to zero to stand in for a supervisor that gets no CPU
+// between the SIGKILL and its next kill tick.
+var reapTimeout = ReapTimeout
+
 // Run owns exactly one child process group. With tty, the child inherits
 // Docker's real terminal and becomes its foreground process group, so
 // terminal-generated signals, job control and ioctl geometry all reach the
@@ -126,7 +130,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 			return err
 		}
 		killing = true
-		killDeadline = time.Now().Add(ReapTimeout)
+		killDeadline = time.Now().Add(reapTimeout)
 		return nil
 	}
 	// Any infrastructure error after Start still cleans up our descendants.
@@ -136,7 +140,7 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 				_ = beginKill()
 			}
 			if killDeadline.IsZero() {
-				killDeadline = time.Now().Add(ReapTimeout)
+				killDeadline = time.Now().Add(reapTimeout)
 			}
 			for time.Now().Before(killDeadline) {
 				_ = signalChildren(unix.SIGKILL)
@@ -297,9 +301,6 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 			if err := signalChildren(unix.SIGKILL); err != nil {
 				return 125, err
 			}
-			if !time.Now().Before(killDeadline) {
-				return 125, errors.New("owned descendants did not exit after SIGKILL")
-			}
 			for {
 				var status unix.WaitStatus
 				pid, err := unix.Wait4(-1, &status, unix.WNOHANG, nil)
@@ -325,6 +326,9 @@ func Run(key, claim string, tty bool, argv []string) (int, error) {
 						rootCode = 128 + int(status.Signal())
 					}
 				}
+			}
+			if !time.Now().Before(killDeadline) {
+				return 125, errors.New("owned descendants did not exit after SIGKILL")
 			}
 		}
 	}
