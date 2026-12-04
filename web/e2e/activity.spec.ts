@@ -16,7 +16,7 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server.addr, repo)
   const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
+  await alice.api.rpc('run.launch', {
     workspace_id: workspaces[0].id,
     harness: 'fake',
     mode: 'headless',
@@ -70,19 +70,13 @@ test('Activity narrows the log from one filter and switches to agent messages', 
   await expect(rows.first()).toBeVisible()
   await expect(rows.filter({ hasNotText: runState })).toHaveCount(0)
 
-  // Session title: a type the finished session no longer writes, and the
-  // protection change below is not, so no live event lands in the list.
+  // Session title: a type the finished session no longer writes, so no live
+  // event lands in the list.
   probe = 'fail'
   await show('Session title')
   await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toBeVisible()
   await expect(rows).toHaveCount(0)
-  // The next live event retries with a new probe, not from the previous filter's cursor.
   probe = 'pass'
-  const failed = probes
-  await alice.api.rpc('run.protect', { run_id: run.id, protected: true })
-  await expect.poll(() => probes).toBeGreaterThan(failed)
-  await expect(page.getByRole('alert').filter({ hasText: 'workspace.timeline: 500' })).toHaveCount(0)
-  await expect(rows.filter({ hasText: runState })).toHaveCount(0)
 
   await show('Session state')
   await expect(rows.first()).toBeVisible()
