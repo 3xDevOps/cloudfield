@@ -452,6 +452,15 @@ func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) e
 			return err
 		}
 		if !typed && !s.attachedAppServer(run) {
+			// A member can pause a Codex session once its wake has let go of
+			// the lifecycle lock. Its mail is not delivered and stays owed.
+			s.mu.Lock()
+			entry := s.runs[run]
+			paused := entry != nil && entry.appServer && entry.paused
+			s.mu.Unlock()
+			if paused {
+				return fmt.Errorf("%w: the session was paused as it woke", ErrInvalidTransition)
+			}
 			return nil
 		}
 	}

@@ -166,6 +166,72 @@ func TestMailDuringAStandardCodexWakeWaitsForTheNotice(t *testing.T) {
 	}
 }
 
+// wakeEntered is closed once Scheduler.wake reads autoWake from it, which
+// it does before it waits on a wake under way.
+type wakeEntered struct {
+	context.Context
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (c *wakeEntered) Value(key any) any {
+	if _, ok := key.(autoWake); ok {
+		c.once.Do(func() { close(c.entered) })
+	}
+	return c.Context.Value(key)
+}
+
+// A member can pause the session while its wake writes the notice. Mail
+// that came then is not delivered, and Wake must say so: coordination marks
+// a batch woken when Wake returns nil or domain.ErrPromptRefused, and never
+// offers it again. After the resume the same batch gets one prompt.
+func TestMailToAStandardCodexSessionPausedAsItWokeStaysOwed(t *testing.T) {
+	t.Parallel()
+	e, run, srv := asleepCodexVM(t)
+	const prompt = "Cloudfield has 1 unacknowledged inbox item(s)."
+
+	var paused []error
+	before := -1
+	mail := make(chan error, 1)
+	onWakeNotice(t, e, run, func(bool) {
+		before = codexPrompts(srv)
+		ctx := &wakeEntered{Context: context.Background(), entered: make(chan struct{})}
+		go func() { mail <- e.sched.Wake(ctx, run, prompt) }()
+		select {
+		case <-ctx.entered:
+		case <-time.After(30 * time.Second):
+			t.Error("the mail did not wait on the wake")
+			return
+		}
+		paused = append(paused, e.sched.Pause(context.Background(), run, e.member.ID))
+	})
+
+	if err := e.sched.WakeRun(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("the wake: %v", err)
+	}
+	if len(paused) != 1 || paused[0] != nil {
+		t.Fatalf("the pause during the wake's notice returned %v, want once nil", paused)
+	}
+	err := <-mail
+	if err == nil || errors.Is(err, domain.ErrPromptRefused) {
+		t.Fatalf("the mail to the paused session returned %v, which marks its batch woken", err)
+	}
+	if got := codexPrompts(srv); got != before {
+		t.Fatalf("the paused session's app-server took %d prompts", got-before)
+	}
+
+	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	waitFor(t, "the bridge after the resume", func() bool { return e.sched.Wakeable(run) })
+	if err := e.sched.Wake(t.Context(), run, prompt); err != nil {
+		t.Fatalf("the mail after the resume: %v", err)
+	}
+	if got := codexPrompts(srv); got != before+1 {
+		t.Fatalf("the Codex app-server took %d prompts for the batch, want one", got-before)
+	}
+}
+
 // An interrupt runs inside control admission, so it must not wait for a
 // wake under way, which mail now does.
 func TestAnInterruptDuringAStandardCodexWakeDoesNotWaitForIt(t *testing.T) {
