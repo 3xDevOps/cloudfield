@@ -316,9 +316,23 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	if err := ensureDir(root, path.Dir(dst)); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
-	for _, from := range append(append([]string{src, src + loginKeptSuffix}, dirs...), pointers...) {
+	sign, readErr := readRegularFile(root, src+loginCurrentSuffix, 64)
+	if readErr != nil {
+		return fmt.Errorf("memberhome: move login %s: %w", id, readErr)
+	}
+	if sign != nil {
+		if err := writeCurrent(root, dst, sign); err != nil {
+			return fmt.Errorf("memberhome: move login %s: %w", id, err)
+		}
+	}
+	for _, from := range append([]string{src, src + loginKeptSuffix}, dirs...) {
 		to := path.Join(path.Dir(dst), path.Base(dst)+strings.TrimPrefix(path.Base(from), path.Base(src)))
 		if err := root.Rename(from, to); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("memberhome: move login %s: %w", id, err)
+		}
+	}
+	for _, p := range pointers {
+		if err := root.RemoveAll(p); err != nil {
 			return fmt.Errorf("memberhome: move login %s: %w", id, err)
 		}
 	}

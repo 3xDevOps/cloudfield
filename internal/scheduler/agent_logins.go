@@ -720,32 +720,36 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 		if running {
 			continue
 		}
-		owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
-				errs = append(errs, fmt.Errorf("login %s: %w", l.ID, removeErr))
-			}
-		case err != nil:
-			errs = append(errs, fmt.Errorf("login %s: %w", l.ID, err))
-		case owner != l.Member:
-			// Moved, the directory no longer names the volume of its old
-			// path, so it stays until that volume goes.
-			if volumeErr := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); volumeErr != nil {
-				errs = append(errs, volumeErr)
-				continue
-			}
-			errs = append(errs, s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID))
-		default:
-			// Under the lock a sign-in again holds while Renew moves a
-			// directory in and then names it, so that one is never taken
-			// for an old one.
-			unlock := s.LockLogins(l.Member)
-			errs = append(errs, s.dropKept(ctx, l.Member, l.Agent, l.ID))
-			unlock()
-		}
+		errs = append(errs, s.reconcileLogin(ctx, l))
 	}
 	return errors.Join(errs...)
+}
+
+// reconcileLogin makes login l's directories match its row, under the
+// lock a sign-in again holds from reading the rows until Renew has moved a
+// directory in and named it, so a reconcile neither takes that directory
+// for an old one nor moves the login half renewed.
+func (s *Scheduler) reconcileLogin(ctx context.Context, l memberhome.StoredLogin) error {
+	defer s.LockLogins(l.Member)()
+	owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
+			return fmt.Errorf("login %s: %w", l.ID, removeErr)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("login %s: %w", l.ID, err)
+	case owner != l.Member:
+		// Moved, the directory no longer names the volume of its old
+		// path, so it stays until that volume goes.
+		if err := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); err != nil {
+			return err
+		}
+		return s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID)
+	default:
+		return s.dropKept(ctx, l.Member, l.Agent, l.ID)
+	}
 }
 
 // removeSignInLeftovers removes what a sign-in of login id that added no

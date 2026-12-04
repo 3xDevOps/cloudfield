@@ -93,24 +93,25 @@ func TestRenewGivesALoginANewDirectory(t *testing.T) {
 }
 
 // A Move that stops part way through leaves the renewed login listed where
-// it was, so the next reconcile finds it and moves the rest.
-func TestAMoveThatStopsLeavesARenewedLoginListed(t *testing.T) {
+// it was, so the next reconcile finds it and moves the rest, and the new
+// owner already reads the current sign-in, which no reconcile of theirs
+// takes for an old one.
+func TestAMoveThatStopsKeepsARenewedLoginCurrent(t *testing.T) {
 	l := newTestLogins(t)
-	const work, sign domain.LoginID = "lgn-work000000", "lgn-sign000000"
-	for _, id := range []domain.LoginID{work, sign} {
+	const work, newest, older domain.LoginID = "lgn-work000000", "lgn-aaaa000000", "lgn-zzzz000000"
+	for _, id := range []domain.LoginID{work, newest, older} {
 		dir, err := l.Add("mem-ada", "claude", id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		writeLoginFile(t, dir, LoginCredentials, `{}`)
+		writeLoginFile(t, dir, LoginCredentials, `{"login":"`+string(id)+`"}`)
 	}
-	if err := l.Renew("mem-ada", "claude", sign, work); err != nil {
-		t.Fatal(err)
+	for _, sign := range []domain.LoginID{older, newest} {
+		if err := l.Renew("mem-ada", "claude", sign, work); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := l.RemoveSuperseded("mem-ada", "claude", work); err != nil {
-		t.Fatal(err)
-	}
-	blocker := filepath.Join(l.Root(), "mem-bo", "claude", string(work)+loginRenewedSep+string(sign))
+	blocker := filepath.Join(l.Root(), "mem-bo", "claude", string(work)+loginRenewedSep+string(older))
 	writeLoginFile(t, blocker, "taken", "x")
 
 	if err := l.Move("mem-ada", "mem-bo", "claude", work); err == nil {
@@ -118,5 +119,15 @@ func TestAMoveThatStopsLeavesARenewedLoginListed(t *testing.T) {
 	}
 	if got, err := l.List("mem-ada"); err != nil || len(got) != 1 || got[0].ID != work {
 		t.Fatalf("List of the old owner after a Move that stopped = %+v, %v; want work", got, err)
+	}
+	want := `{"login":"lgn-aaaa000000"}`
+	if cred, err := l.ReadCredential("mem-bo", "claude", work, 1024); err != nil || string(cred) != want {
+		t.Fatalf("the new owner reads %s, %v after a Move that stopped; want the current sign-in", cred, err)
+	}
+	if err := l.RemoveSuperseded("mem-bo", "claude", work); err != nil {
+		t.Fatal(err)
+	}
+	if cred, err := l.ReadCredential("mem-bo", "claude", work, 1024); err != nil || string(cred) != want {
+		t.Fatalf("the new owner reads %s, %v after RemoveSuperseded; want the current sign-in kept", cred, err)
 	}
 }

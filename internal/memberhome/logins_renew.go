@@ -78,17 +78,23 @@ func (l *Logins) Renew(member domain.MemberID, agent string, from, to domain.Log
 	if err := root.Rename(src, base+loginRenewedSep+string(from)); err != nil {
 		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
 	}
-	pending := base + loginCurrentSuffix + ".new"
-	if err := root.RemoveAll(pending); err != nil {
-		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
-	}
-	if err := writeNew(root, pending, []byte(from), 0o600); err != nil {
-		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
-	}
-	if err := root.Rename(pending, base+loginCurrentSuffix); err != nil {
+	if err := writeCurrent(root, base, []byte(from)); err != nil {
 		return fmt.Errorf("memberhome: renew login %s: %w", to, err)
 	}
 	return nil
+}
+
+// writeCurrent makes login base's current file name sign, replacing it
+// whole.
+func writeCurrent(root *os.Root, base string, sign []byte) error {
+	pending := base + loginCurrentSuffix + ".new"
+	if err := root.RemoveAll(pending); err != nil {
+		return err
+	}
+	if err := writeNew(root, pending, sign, 0o600); err != nil {
+		return err
+	}
+	return root.Rename(pending, base+loginCurrentSuffix)
 }
 
 // superseded lists the rels of login base's directories that are not
