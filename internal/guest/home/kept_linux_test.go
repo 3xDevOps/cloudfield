@@ -59,6 +59,10 @@ func (c *keptCall) doIn(ctx context.Context, conn uint64, boot string, n, below 
 		method, handler = "Open", func(ctx context.Context, _ any) (any, error) { return c.s.Open(ctx, r) }
 	case *guestpb.HomeWriteRequest:
 		method, handler = "Write", func(ctx context.Context, _ any) (any, error) { return c.s.Write(ctx, r) }
+	case *guestpb.HomeReadRequest:
+		method, handler = "Read", func(ctx context.Context, _ any) (any, error) { return c.s.Read(ctx, r) }
+	case *guestpb.HomeLockRenewRequest:
+		method, handler = "LockRenew", func(ctx context.Context, _ any) (any, error) { return c.s.LockRenew(ctx, r) }
 	case *guestpb.HomeRenameRequest:
 		method, handler = "Rename", func(ctx context.Context, _ any) (any, error) { return c.s.Rename(ctx, r) }
 	case *guestpb.HomeHandleRequest:

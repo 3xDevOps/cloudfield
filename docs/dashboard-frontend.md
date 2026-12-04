@@ -8180,7 +8180,8 @@ has loaded.
   A value with line breaks, whether loaded, imported or pasted into the
   one-line field, is edited in a multi-line field that does not wrap. As a
   secret it shows the dots and **Replace** instead, since that field cannot
-  mask.
+  mask. A saved variable the server gives a `note` (a name Cloudfield sets
+  inside sessions) shows that note under its row until the name is changed.
 - **Import .env…** (`components/workspace-environment-import.tsx`) takes
   pasted `NAME=VALUE` lines or a chosen file, parsed by `lib/dotenv.ts`, the
   format `cloudfield workspace env import` reads. It lists each name as **New** or
@@ -8203,7 +8204,7 @@ has loaded.
   sends nothing. The server's refusal shows verbatim under **Not saved**, and
   the edits stay. A result's `warning` shows under **Saved**.
 - Any other member reads the script, each name and each plain value, with
-  **Secret** in place of a secret's value, whether egress is limited and to
+  **Secret** in place of a secret's value and a variable's `note` under it, whether egress is limited and to
   which hosts, and **Only an admin can change this.** A failed read shows the server's error with **Retry**.
 
 When the setup script fails a launch, the New session and template launch

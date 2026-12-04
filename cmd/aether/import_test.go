@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,7 +45,7 @@ func TestImportPreviewsThenImports(t *testing.T) {
 		if !p.DryRun && p.Plan != "plan-1" {
 			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "the write did not carry the preview's plan"}
 		}
-		if string(p.Content) != `{"format":"cloudfield-export","version":1}` || p.Workspaces["api"] != "backend" || len(p.Only) != 2 || !slices.Equal(p.LeaveOut, []string{"web", "ops"}) {
+		if string(p.Content) != `{"format":"cloudfield-export","version":1}` || p.Workspaces["api"] != "backend" || len(p.Only) != 2 || !slices.Equal(p.LeaveOut, []string{"web", "ops"}) || !p.Recipe {
 			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "unexpected params " + string(raw)}
 		}
 		return result(p.DryRun)
@@ -87,7 +88,7 @@ func TestImportPreviewsThenImports(t *testing.T) {
 	}
 	_ = closed.Close()
 	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
-	p := protocol.MemberImportParams{Content: []byte(`{"format":"cloudfield-export","version":1}`), Only: []string{"preferences", "notes"}, Workspaces: map[string]string{"api": "backend"}, LeaveOut: []string{"web", "ops"}}
+	p := protocol.MemberImportParams{Content: []byte(`{"format":"cloudfield-export","version":1}`), Only: []string{"preferences", "notes"}, Workspaces: map[string]string{"api": "backend"}, LeaveOut: []string{"web", "ops"}, Recipe: true}
 	if err := importFile(c, p, false, true, false, nil, closed); err == nil || !strings.Contains(err.Error(), "print the preview") || len(calls) != 5 || !calls[4] {
 		t.Fatalf("import with an unwritable output = %v, calls %v; want a refusal before the write", err, calls)
 	}
@@ -147,6 +148,44 @@ func TestImportPreviewShowsAgentFiles(t *testing.T) {
 	}
 	if out, _ = renderImport(res, false, nil); !strings.HasPrefix(out, "file 1         replaced ") || strings.Contains(out, "Agent memory is") {
 		t.Fatalf("result =\n%s", out)
+	}
+}
+
+// The write acknowledges the recipe the preview showed by its SHA-256,
+// which the server needs before it writes one.
+func TestImportAcknowledgesTheRecipeItShowed(t *testing.T) {
+	var sent []string
+	reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+		var p protocol.MemberImportParams
+		_ = json.Unmarshal(raw, &p)
+		sent = append(sent, p.RecipeSHA256)
+		return protocol.MemberImportResult{Plan: "plan-1", Version: 1,
+			Items: []protocol.MemberImportItem{{Item: "recipe", Path: ".aether/environment.sh", Size: 12, SHA256: "ab12", Outcome: protocol.ImportAdd}}}
+	}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodMemberImport: reply})
+	if err := importFile(c, protocol.MemberImportParams{Content: []byte("{}")}, false, true, false, nil, io.Discard); err != nil || !slices.Equal(sent, []string{"", "ab12"}) {
+		t.Fatalf("import = %v, recipe_sha256 sent %q; want none on the preview and ab12 on the write", err, sent)
+	}
+}
+
+// The recipe's line says it is written and not run, and once written says
+// how to run it; it adds no agent-file warning.
+func TestImportPreviewShowsTheRecipe(t *testing.T) {
+	res := protocol.MemberImportResult{Items: []protocol.MemberImportItem{{Item: "recipe", Path: ".aether/environment.sh", Size: 1204, Outcome: protocol.ImportAdd}}}
+	out, adds := renderImport(res, true, nil)
+	if want := "recipe         would write                        ~/.aether/environment.sh (1204 bytes); not run\n"; out != want || adds != 1 {
+		t.Fatalf("preview =\n%s\nwant\n%s", out, want)
+	}
+	if out, _ = renderImport(res, false, nil); out != "recipe         wrote                              ~/.aether/environment.sh; read it, then run it in cloudfield terminal and cloudfield env save\n" {
+		t.Fatalf("result =\n%s", out)
+	}
+	res.Items[0].Replaces = "ab12"
+	if out, _ = renderImport(res, true, nil); !strings.HasPrefix(out, "recipe         would replace ") {
+		t.Fatalf("preview of a replace =\n%s", out)
+	}
+	res.Items[0] = protocol.MemberImportItem{Item: "recipe", Path: ".aether/environment.sh", Size: 1204, Outcome: protocol.ImportLeave, Reason: "a different file is already there; --overwrite replaces it"}
+	if out, _ = renderImport(res, true, nil); out != "recipe         would leave out: a different file is already there; --overwrite replaces it ~/.aether/environment.sh (1204 bytes)\n" {
+		t.Fatalf("preview of a refusal =\n%s", out)
 	}
 }
 

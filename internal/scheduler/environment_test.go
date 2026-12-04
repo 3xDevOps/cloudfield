@@ -443,12 +443,64 @@ func TestSessionVariablesCannotBeSetThroughTheirCloudfieldNames(t *testing.T) {
 	}
 	for _, name := range coordtransport.SessionEnv {
 		twin := envname.New(name)
-		if v, ok := created.Env[twin]; !ok || v != "" {
+		v, ok := created.Env[twin]
+		switch {
+		case slices.Contains(coordtransport.NewNameReadEnv[:], name) && (!ok || v != ""):
 			t.Errorf("created container %s = %q (set %v), want it set empty so neither the workspace nor an image's ENV supplies it", twin, v, ok)
+		case !slices.Contains(coordtransport.NewNameReadEnv[:], name) && ok:
+			t.Errorf("created container %s = %q, want it unset: no reader takes it", twin, v)
 		}
-		if plan.Env[twin] != "workspace" {
-			t.Errorf("plan %s = %q; the workspace's value must stay in the plan, which a terminal's fingerprint hashes", twin, plan.Env[twin])
+	}
+}
+
+// Neither name of a variable the server sets in a session comes from a
+// workspace's variables or secrets, also where the server leaves it unset,
+// such as AETHER_ENHANCED in a Standard session.
+func TestServerOnlyEnvironmentComesFromTheServer(t *testing.T) {
+	t.Parallel()
+	secrets := secretstore.New(t.TempDir())
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.StandardImage = "standard:latest"
+		cfg.Secrets = secrets
+	})
+	variables, saved := map[string]string{"NODE_ENV": "test"}, map[string]string{"API_TOKEN": "kept"}
+	for i, old := range coordtransport.SessionEnv {
+		names := envname.Names(old)
+		variables[names[i%2]], saved[names[(i+1)%2]] = "workspace", "secret"
+	}
+	e.ws.Environment.Variables = variables
+	if err := e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Put(e.ws.ID, saved); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), nil, e.ws, e.member, harness.Profile{}, EnvironmentPurposeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Env["NODE_ENV"] != "test" || plan.Env["API_TOKEN"] != "kept" || !slices.Equal(plan.SecretEnv, []string{"API_TOKEN"}) {
+		t.Errorf("plan NODE_ENV %q, API_TOKEN %q, secrets %v; want the workspace's other variable and secret", plan.Env["NODE_ENV"], plan.Env["API_TOKEN"], plan.SecretEnv)
+	}
+	run := &domain.Run{ID: "run-standard", WorkspaceID: e.ws.ID, Mode: domain.LaunchTUI}
+	spec := e.sched.containerSpec(run, e.member, []string{"agent"}, plan, domain.RunLimits{})
+	id, err := e.sched.createContainer(t.Context(), runtime.Spec{Name: "n", Image: spec.Image, Command: spec.Command, Env: spec.Env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := e.rt.containers[id].spec.Env
+	for _, old := range coordtransport.SessionEnv {
+		for _, name := range envname.Names(old) {
+			if v := created[name]; v == "workspace" || v == "secret" {
+				t.Errorf("a Standard session's %s = %q, from the workspace", name, v)
+			}
 		}
+	}
+	if v, ok := created[coordtransport.EnhancedEnv]; ok {
+		t.Errorf("a Standard session's %s = %q, want it unset", coordtransport.EnhancedEnv, v)
+	}
+	if created[coordtransport.RunIDEnv] != string(run.ID) {
+		t.Errorf("%s = %q, want %s", coordtransport.RunIDEnv, created[coordtransport.RunIDEnv], run.ID)
 	}
 }
 

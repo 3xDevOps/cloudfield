@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 func init() {
@@ -33,11 +34,11 @@ func (s *Server) workspaceSecrets(id domain.WorkspaceID) (map[string]string, err
 func environmentResult(ws *domain.Workspace, secrets map[string]string) protocol.WorkspaceEnvironmentResult {
 	variables := make([]protocol.WorkspaceVariable, 0, len(ws.Environment.Variables)+len(secrets))
 	for name := range secrets {
-		variables = append(variables, protocol.WorkspaceVariable{Name: name, Secret: true})
+		variables = append(variables, protocol.WorkspaceVariable{Name: name, Secret: true, Note: variableNote(name)})
 	}
 	for name, value := range ws.Environment.Variables {
 		if _, secret := secrets[name]; !secret {
-			variables = append(variables, protocol.WorkspaceVariable{Name: name, Value: value})
+			variables = append(variables, protocol.WorkspaceVariable{Name: name, Value: value, Note: variableNote(name)})
 		}
 	}
 	slices.SortFunc(variables, func(a, b protocol.WorkspaceVariable) int { return strings.Compare(a.Name, b.Name) })
@@ -48,6 +49,13 @@ func environmentResult(ws *domain.Workspace, secrets map[string]string) protocol
 		Egress:      ws.Environment.Egress.On,
 		EgressHosts: append([]string{}, slices.Sorted(slices.Values(egress.Hosts(ws.Environment.Egress)))...),
 	}
+}
+
+func variableNote(name string) string {
+	if scheduler.ServerSets(name) {
+		return "Cloudfield sets this name itself; it is not passed into sessions"
+	}
+	return ""
 }
 
 func normalizeHosts(entries []string) ([]string, *protocol.Error) {
@@ -95,6 +103,9 @@ func (s *Server) workspaceEnvironmentSet(ctx context.Context, member domain.Memb
 		// in the error.
 		if v.Name == "" || strings.ContainsAny(v.Name, "=\x00") {
 			return nil, invalidParams(`a variable name must not be empty or contain "=" or NUL`)
+		}
+		if note := variableNote(v.Name); note != "" {
+			return nil, invalidParams(v.Name + ": " + note)
 		}
 		if len(v.Value) > protocol.MaxWorkspaceVariableValueBytes {
 			return nil, invalidParams(fmt.Sprintf("the value of %s is larger than %d bytes", v.Name, protocol.MaxWorkspaceVariableValueBytes))

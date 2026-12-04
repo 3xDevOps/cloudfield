@@ -82,7 +82,8 @@ func (h Hello) PublicKey() (ssh.PublicKey, error) {
 // signed with; the server pins it. RelayOrigins, sent only by an edge that
 // serves more than one relay origin, lists every one of them, the origin
 // the server enrolled at among them. A server that does not know the
-// member ignores it. Notices holds a Notice for each retiring or retired
+// member ignores it. ConfirmsClaims states that the edge answers a Claimed
+// with Confirm set. Notices holds a Notice for each retiring or retired
 // relay origin, and NoticesSignature is SignNotices' over them, sent only
 // to a server whose hello had a NoticeNonce; a server that does not know
 // the members ignores them. RegionalRelays lists the regional relays of
@@ -97,6 +98,7 @@ type Ready struct {
 	Notices          Notices           `json:"notices,omitzero"`
 	NoticesSignature OptionalBytes     `json:"notices_signature,omitempty"`
 	RegionalRelays   []string          `json:"regional_relays,omitempty"`
+	ConfirmsClaims   bool              `json:"confirms_claims,omitempty"`
 }
 
 // MaxRelayOrigins bounds the relay origins an edge serves, and the
@@ -135,10 +137,23 @@ type OpenResult struct {
 // Claimed (server to edge) states that the claim connection ConnID
 // presented the server's claim code, and that Owner, the account of that
 // connection's grant, is now the server's owner. The edge records Owner
-// only when it opened ConnID as a claim for that account.
+// only when it opened ConnID as a claim for that account. Confirm, sent
+// only to an edge whose Ready had ConfirmsClaims, asks the edge to answer
+// with a ClaimResult; the server keeps its claim code until then.
 type Claimed struct {
+	ConnID  string    `json:"conn_id"`
+	Owner   Principal `json:"owner"`
+	Confirm bool      `json:"confirm,omitempty"`
+}
+
+// ClaimResult (edge to server) answers a Claimed with Confirm set and the
+// same ConnID and Owner. An empty Error means the edge holds Owner as the
+// server's owner; otherwise the edge refused the report for good, and
+// Error says why.
+type ClaimResult struct {
 	ConnID string    `json:"conn_id"`
 	Owner  Principal `json:"owner"`
+	Error  string    `json:"error,omitempty"`
 }
 
 // OwnerTransferred (server to edge) states that an admin transferred the
@@ -260,6 +275,7 @@ func (Ready) controlType() string                  { return "ready" }
 func (Open) controlType() string                   { return "open" }
 func (OpenResult) controlType() string             { return "open_result" }
 func (Claimed) controlType() string                { return "claimed" }
+func (ClaimResult) controlType() string            { return "claim_result" }
 func (OwnerTransferred) controlType() string       { return "owner_transferred" }
 func (OwnerTransferResult) controlType() string    { return "owner_transfer_result" }
 func (Ownerless) controlType() string              { return "ownerless" }
@@ -394,6 +410,13 @@ func (m Claimed) validate() error {
 		return fmt.Errorf("a claim makes an account the owner, not a %q", m.Owner.Type)
 	}
 	return m.Owner.Validate()
+}
+
+func (m ClaimResult) validate() error {
+	if err := validateReply(m.ConnID, m.Error); err != nil {
+		return err
+	}
+	return Claimed{ConnID: m.ConnID, Owner: m.Owner}.validate()
 }
 
 func (m OwnerTransferred) validate() error {
@@ -536,6 +559,8 @@ func DecodeControl(data []byte) (Message, error) {
 		return decodeAs[OpenResult](data)
 	case "claimed":
 		return decodeAs[Claimed](data)
+	case "claim_result":
+		return decodeAs[ClaimResult](data)
 	case "owner_transferred":
 		return decodeAs[OwnerTransferred](data)
 	case "owner_transfer_result":
