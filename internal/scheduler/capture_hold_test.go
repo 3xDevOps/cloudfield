@@ -245,3 +245,29 @@ func TestADeleteAfterAnOwnerlessBootFailedForgetsTheBoot(t *testing.T) {
 		t.Fatal("the deleted session's capture boot backoff stays")
 	}
 }
+
+// A close of a sleeping session whose last wake was refused for want of
+// host capacity wakes it again, instead of discarding its saved memory.
+func TestACloseAfterAWakeRefusedForCapacityWakesAgain(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, nil)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	vr.refuse.Store(true)
+	if err := e.sched.WakeRun(t.Context(), run.ID, e.member.ID); !IsCapacityRefusal(err) {
+		t.Fatalf("wake refused by admission = %v, want a capacity refusal", err)
+	}
+	vr.refuse.Store(false)
+	vr.saveMu.Lock()
+	restores := vr.restores
+	vr.saveMu.Unlock()
+	if err := e.closeAnswered(t, run.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	vr.saveMu.Lock()
+	defer vr.saveMu.Unlock()
+	if vr.restores == restores {
+		t.Fatal("the close discarded the saved session without waking it again")
+	}
+}
