@@ -354,3 +354,24 @@ func TestTheMemoryGuardLeavesAVMDuringItsCaptureBoot(t *testing.T) {
 		}
 	}
 }
+
+// A close while the VM stops after its capture boot failed answers with
+// that failure, not with a boot about to start.
+func TestACloseWhileAFailedCaptureBootStopsTheVMSaysTheBootFailed(t *testing.T) {
+	t.Parallel()
+	e, vr, _, run := sleepingVMThatCannotWake(t, time.Minute)
+	vr.mu.Lock()
+	vr.bootErr = errors.New(bootFailure)
+	vr.mu.Unlock()
+	stopping := make(chan struct{})
+	t.Cleanup(func() { close(stopping) })
+	e.rt.stopHook = func() {
+		if vr.boots.Load() > 0 {
+			<-stopping
+		}
+	}
+	err := e.closeAnswered(t, run)
+	if err == nil || !strings.Contains(err.Error(), "the boot failed: ") || !strings.Contains(err.Error(), bootFailure) || strings.Contains(err.Error(), "about to boot") {
+		t.Fatalf("close while the VM stops after a failed capture boot = %v, want the boot's failure", err)
+	}
+}

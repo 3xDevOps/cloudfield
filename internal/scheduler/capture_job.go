@@ -32,10 +32,11 @@ type captureJob struct {
 	bootBy   time.Time
 	// Guarded by Scheduler.mu: deadline is when the boot, or the commit
 	// after it, gives up, zero while the boot has no limit; booted is set
-	// once it booted, and left once the path that started it stopped
-	// waiting for it.
+	// once it booted, bootErr once its boot failed, and left once the path
+	// that started it stopped waiting for it.
 	booting  bool
 	booted   bool
+	bootErr  error
 	left     bool
 	deadline time.Time
 	// Set before done closes: memory is set when it did not boot for want
@@ -195,15 +196,17 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 	s.mu.Unlock()
 	bootErr := booter.BootForCapture(bootCtx, cid)
 	cancel()
+	if bootErr != nil {
+		bootErr = fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
+	}
 	// A guest can stop answering after its boot; the commit and publication
 	// get what a finishing session's do.
 	commitCtx, cancel := context.WithTimeout(runtime.ForCapture(ctx), finalizeTimeout)
 	defer cancel()
 	s.mu.Lock()
-	job.booting, job.booted, job.deadline = false, bootErr == nil, s.cfg.Now().Add(finalizeTimeout)
+	job.booting, job.booted, job.bootErr, job.deadline = false, bootErr == nil, bootErr, s.cfg.Now().Add(finalizeTimeout)
 	s.mu.Unlock()
 	if bootErr != nil {
-		bootErr = fmt.Errorf("scheduler: boot the stopped VM to commit its work: %w", bootErr)
 		if ctx.Err() != nil {
 			return bootErr
 		}
@@ -307,6 +310,9 @@ func (s *Scheduler) captureJobWaitLocked(job *captureJob, cause error) error {
 	}
 	wait := &captureBootWait{cause: cause, at: job.deadline}
 	switch {
+	case job.bootErr != nil:
+		failed, _, _ := strings.Cut(job.bootErr.Error(), "\n")
+		wait.running = "the boot failed: " + failed + "; Cloudfield is stopping the VM"
 	case job.booted:
 		wait.running = "Cloudfield booted the VM and is committing its work, and gives up by " + job.deadline.Format(time.RFC3339)
 	case job.booting && !job.deadline.IsZero():
