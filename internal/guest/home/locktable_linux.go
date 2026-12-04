@@ -9,10 +9,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lockID names one POSIX lock owner's locks on one file. node is the guest
-// inode (ino), not the host node: the service keeps a read-only share's
-// locks apart from the same host file's locks in a writable share.
-type lockID struct{ node, owner uint64 }
+// lockID names one POSIX lock owner's locks on one host file through one
+// share, as the service keys its records: node and share are those of the
+// handle's Open, not the FUSE inode, which can stand for a file replaced
+// between lookup and open.
+type lockID struct {
+	share       uint32
+	node, owner uint64
+}
 
 // lockCall is a call out that can change records. Its answer's lock_seq is
 // above mark, the highest heard when it was sent, since the service decided
@@ -73,6 +77,8 @@ func (s lockState) apply(st lockStep) lockState {
 	case stepEnd:
 		s = lockState{}
 	case stepRelease:
+		// The service's link rule (locks.released): a Release of any linked
+		// handle ends the record.
 		if slices.Contains(s.links, st.h) {
 			s = lockState{}
 		}
@@ -113,7 +119,10 @@ func (h *held) done(c *lockCall) {
 	for ; n < len(h.steps) && h.steps[n].key < low; n++ {
 		h.base = h.base.apply(h.steps[n])
 	}
-	h.steps = h.steps[n:]
+	if n > 0 {
+		// A copy, so the folded steps' array is not kept alive.
+		h.steps = slices.Clone(h.steps[n:])
+	}
 }
 
 type lockRecord struct {
@@ -123,17 +132,16 @@ type lockRecord struct {
 // lockTable is what the VM's programs believe they hold through the mount,
 // kept so the guest can take it again when the service lost it.
 type lockTable struct {
-	mu   sync.Mutex
-	run  string
-	runs map[string]bool
-	gen  uint64
+	mu  sync.Mutex
+	run string
+	gen uint64
 	// seq is the highest lock_seq heard from run.
 	seq     uint64
 	records map[lockID]*lockRecord
 }
 
 func newLockTable() *lockTable {
-	return &lockTable{runs: map[string]bool{}, records: map[lockID]*lockRecord{}}
+	return &lockTable{records: map[lockID]*lockRecord{}}
 }
 
 func (t *lockTable) call(ids []lockID, h uint64) *lockCall {
@@ -170,47 +178,52 @@ func (t *lockTable) releasing(h uint64) *lockCall {
 	return c
 }
 
-// heard notes the run and lock_gen of an answer and reports whether the
-// service lost locks the table holds, or that the answer comes from a run
-// before the newest one heard.
+// heard notes the lock_gen of an answer that changes no lock, such as
+// Getlk's or LockRenew's, and reports whether the service lost locks since,
+// or that the answer is not from the current run.
 func (t *lockTable) heard(run string, gen uint64) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.observe(run, gen)
 }
 
+// observe: lock_gen counts from 1 in each run, so any generation above 1 is
+// a lapse unless one before it was heard.
 func (t *lockTable) observe(run string, gen uint64) (lost, stale bool) {
-	if run != t.run {
-		if t.runs[run] {
-			return false, true
-		}
-		lost = t.run != "" && t.holds()
-		t.newRun(run)
+	if run == "" || run != t.run {
+		return false, true
 	}
-	if gen > t.gen {
-		lost = lost || t.gen != 0
-		t.gen = gen
-	}
+	lost = gen > max(t.gen, 1)
+	t.gen = max(t.gen, gen)
 	return lost, false
 }
 
-// newRun starts over for a run of the service that holds none of the VM's
-// locks and counts lock_seq and lock_gen from the start; calls sent to the
-// run before are answered stale.
-func (t *lockTable) newRun(run string) {
-	t.run, t.runs[run], t.gen, t.seq = run, true, 0, 0
+// newRun makes run the current run of the service, which the caller learns
+// in the order it connected to the runs: the table cannot order run ids. A
+// new run holds none of the VM's locks and counts lock_seq and lock_gen from
+// the start, and answers from any other run are stale. It reports whether
+// the table held anything, which the new run lost.
+func (t *lockTable) newRun(run string) (lost bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if run == t.run {
+		return false
+	}
+	lost = t.run != "" && t.holds()
+	t.run, t.gen, t.seq = run, 0, 0
 	for id, r := range t.records {
 		clear(r.out)
 		r.done(nil)
 		t.settle(id, r)
 	}
+	return lost
 }
 
-// answered notes a's run and generation; stale means a is not from the run
-// c was sent to, the newest, so c is to be sent again.
+// answered notes a's run and generation; stale means a is not from the
+// current run or c was sent to another, so c is to be sent again.
 func (t *lockTable) answered(c *lockCall, a lockAnswer) (lost, stale bool) {
 	lost, stale = t.observe(a.run, a.gen)
-	stale = stale || c.run != "" && c.run != a.run
+	stale = stale || c.run != a.run
 	if !stale {
 		t.seq = max(t.seq, a.seq)
 	}
@@ -254,23 +267,52 @@ func (t *lockTable) ownerReleased(c *lockCall, a lockAnswer) (lost, stale bool) 
 	return lost, stale
 }
 
-// released ends c, the Release of c.h.
+// released ends c, the Release of c.h. Only an answer of 0 with a number
+// releases; EBUSY, a refusal at the kept bound, changes nothing and the
+// caller sends the Release again. ESTALE means the service holds the id for
+// another file: the Open that rebound it ended this file's locks at a point
+// no number gives, so the close is placed after the call's mark and the
+// table reports the locks lost, to be taken again as believed.
 func (t *lockTable) released(c *lockCall, a lockAnswer) (lost, stale bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	lost, stale = t.answered(c, a)
+	key := uint64(0)
+	switch {
+	case stale:
+	case a.errno == unix.ESTALE:
+		key, lost = 2*c.mark+1, true
+	case a.errno == 0 && a.seq != 0:
+		key = 2 * a.seq
+	}
 	for _, id := range c.ids {
 		r := t.records[id]
 		if r == nil {
 			continue
 		}
-		if !stale {
-			r.add(lockStep{key: 2 * a.seq, kind: stepRelease, h: c.h})
+		if key != 0 {
+			r.add(lockStep{key: key, kind: stepRelease, h: c.h})
 		}
 		r.done(c)
 		t.settle(id, r)
 	}
 	return lost, stale
+}
+
+// failed ends c, which got no answer (EIO: the call's time limit, or a
+// repeat refused as lost): it changes nothing. The caller does not know
+// what c did: within the same run it repeats the same operation under c
+// rather than calling this; it calls this when it gives up, or when the run
+// changed, whose new run holds nothing.
+func (t *lockTable) failed(c *lockCall) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, id := range c.ids {
+		if r := t.records[id]; r != nil {
+			r.done(c)
+			t.settle(id, r)
+		}
+	}
 }
 
 // settle forgets r once it holds nothing and nothing of it is out.

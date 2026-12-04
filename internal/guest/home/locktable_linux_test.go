@@ -14,8 +14,8 @@ func answer(seq, gen uint64) lockAnswer { return lockAnswer{run: lockRun, seq: s
 func lockTableFor(t *testing.T) *lockTable {
 	t.Helper()
 	tab := newLockTable()
-	if lost, stale := tab.heard(lockRun, 1); lost || stale {
-		t.Fatalf("the first run heard: lost %v, stale %v", lost, stale)
+	if tab.newRun(lockRun) {
+		t.Fatal("the first run lost locks")
 	}
 	return tab
 }
@@ -173,8 +173,8 @@ func TestAnswerFromAnEarlierRunIsStale(t *testing.T) {
 	take(tab, id, 1, 90, 20, 29, unix.F_WRLCK)
 	release := tab.releasing(1)
 	tab.heard(lockRun, 3)
-	if lost, stale := tab.heard("run-b", 1); !lost || stale {
-		t.Fatalf("a new run while holding: lost %v, stale %v", lost, stale)
+	if !tab.newRun("run-b") {
+		t.Fatal("a new run while holding lost nothing")
 	}
 	if lost, _ := tab.heard("run-b", 2); !lost {
 		t.Error("lock_gen 2 of the new run did not report a lapse")
@@ -203,6 +203,91 @@ func TestAnswerFromAnEarlierRunIsStale(t *testing.T) {
 	}
 }
 
+// Runs are ordered by the caller: an answer from a run it has not made
+// current is stale, even one never seen before, as after a second restore.
+func TestOnlyTheCurrentRunIsHeard(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	inB := tab.begin(id)
+	tab.newRun("run-c")
+	if _, stale := tab.ranged(inB, lockAnswer{run: "run-b", seq: 1, gen: 1}, 1, 0, 9, unix.F_WRLCK); !stale {
+		t.Error("an answer from a run never made current was not stale")
+	}
+	if lost, stale := tab.heard("run-b", 1); lost || !stale {
+		t.Errorf("run-b heard: lost %v, stale %v", lost, stale)
+	}
+	if _, stale := tab.ranged(tab.begin(id), lockAnswer{run: "run-c", seq: 1, gen: 1}, 1, 0, 9, unix.F_WRLCK); stale {
+		t.Error("an answer from the current run was stale")
+	}
+	if got := heldOf(tab, id); len(got) != 1 {
+		t.Errorf("held %v, want the current run's take", got)
+	}
+}
+
+// lock_gen counts from 1 in each run, so a first generation above 1 is a
+// lapse, whichever answer brings it first.
+func TestFirstHeardGenerationAboveOneIsALapse(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	for _, waitFirst := range []bool{true, false} {
+		tab := lockTableFor(t)
+		takeCall, wait := tab.begin(id), tab.begin(id)
+		refused := answer(3, 2)
+		refused.errno = unix.EAGAIN
+		var lostTake, lostWait bool
+		if waitFirst {
+			lostWait, _ = tab.ranged(wait, refused, 1, 20, 29, unix.F_WRLCK)
+		}
+		lostTake, _ = tab.ranged(takeCall, answer(1, 1), 1, 0, 9, unix.F_WRLCK)
+		if !waitFirst {
+			lostWait, _ = tab.ranged(wait, refused, 1, 20, 29, unix.F_WRLCK)
+		}
+		if lostTake || !lostWait {
+			t.Errorf("wait answered first %v: the take under lock_gen 1 lost %v, the wait under lock_gen 2 lost %v; want false, true", waitFirst, lostTake, lostWait)
+		}
+	}
+}
+
+// A call that got no answer ends with no effect, and an answer without a run
+// is no run.
+func TestCallWithoutAnAnswerChangesNothing(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := newLockTable()
+	if _, stale := tab.ranged(tab.begin(id), lockAnswer{errno: unix.EIO}, 1, 0, 9, unix.F_WRLCK); !stale || tab.owned(id) {
+		t.Errorf("an answer without a run, before any run: stale %v, owned %v", stale, tab.owned(id))
+	}
+	tab.newRun(lockRun)
+	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	other := lockID{node: 8, owner: 1}
+	tab.failed(tab.begin(other))
+	if tab.owned(other) {
+		t.Error("a call that failed left its record")
+	}
+	if _, stale := tab.ranged(tab.begin(id), lockAnswer{errno: unix.EIO}, 1, 0, 9, unix.F_UNLCK); !stale {
+		t.Error("an answer without a run was not stale")
+	}
+	if _, stale := tab.ranged(tab.begin(id), answer(2, 1), 1, 20, 29, unix.F_WRLCK); stale || len(heldOf(tab, id)) != 2 {
+		t.Errorf("after the answer without a run: stale %v, held %v", stale, heldOf(tab, id))
+	}
+}
+
+// A Release refused at the kept bound changes nothing; one answered ESTALE
+// ends the linked records as the program believes and reports a loss.
+func TestRefusedAndReboundReleases(t *testing.T) {
+	id := lockID{node: 7, owner: 1}
+	tab := lockTableFor(t)
+	take(tab, id, 1, 1, 0, 9, unix.F_WRLCK)
+	busy := answer(0, 0)
+	busy.errno = unix.EBUSY
+	if lost, stale := tab.released(tab.releasing(1), busy); lost || stale || len(heldOf(tab, id)) != 1 {
+		t.Errorf("a Release refused with EBUSY: lost %v, stale %v, held %v", lost, stale, heldOf(tab, id))
+	}
+	rebound := answer(0, 0)
+	rebound.errno = unix.ESTALE
+	if lost, _ := tab.released(tab.releasing(1), rebound); !lost || tab.owned(id) {
+		t.Errorf("a Release answered ESTALE: lost %v, owned %v; want the loss and the record ended", lost, tab.owned(id))
+	}
+}
+
 func TestStepsFoldWhileCallsOverlap(t *testing.T) {
 	id := lockID{node: 7, owner: 1}
 	tab := lockTableFor(t)
@@ -214,6 +299,15 @@ func TestStepsFoldWhileCallsOverlap(t *testing.T) {
 	}
 	if n := len(tab.records[id].steps); n > 2 {
 		t.Errorf("%d steps kept with one call out at a time", n)
+	}
+	tab.ranged(out, answer(1001, 1), 1, 0, 0, unix.F_WRLCK)
+	out = tab.begin(id)
+	for seq := uint64(1002); seq <= 2000; seq++ {
+		take(tab, id, 1, seq, seq%2, seq%2, unix.F_WRLCK)
+	}
+	tab.ranged(out, answer(2001, 1), 1, 0, 0, unix.F_WRLCK)
+	if n := cap(tab.records[id].steps); n != 0 {
+		t.Errorf("the folded steps keep an array of %d", n)
 	}
 }
 
@@ -229,5 +323,17 @@ func TestOwnerReleaseEndsTheOwnersLocksOnTheFile(t *testing.T) {
 	tab.ownerReleased(tab.begin(id), answer(3, 1))
 	if tab.owned(id) {
 		t.Errorf("after the LockRelease: held %v", heldOf(tab, id))
+	}
+}
+
+// Records are keyed as the service keys them, by share as well as node.
+func TestRecordsAreKeptPerShare(t *testing.T) {
+	home, pin := lockID{share: 0, node: 7, owner: 1}, lockID{share: 2, node: 7, owner: 1}
+	tab := lockTableFor(t)
+	take(tab, home, 1, 1, 0, 9, unix.F_WRLCK)
+	take(tab, pin, 2, 2, 0, 9, unix.F_WRLCK)
+	tab.ownerReleased(tab.begin(home), answer(3, 1))
+	if tab.owned(home) || !tab.owned(pin) {
+		t.Errorf("after a LockRelease through share 0: owned %v through share 0, %v through share 2", tab.owned(home), tab.owned(pin))
 	}
 }
