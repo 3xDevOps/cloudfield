@@ -28,7 +28,8 @@ func seedKnowledgeV130(t *testing.T, notes string) *DB {
 			('w2', 'lib', 1, '{}', 'main', '', '');
 		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at) VALUES
 			('r1', 'w1', 'm-ada', 'm-ada', 'a', 'claude', 'acp', 'completed', 'b1', 'w', 1),
-			('r2', 'w1', 'm-ada', 'm-ada', 'b', 'claude', 'acp', 'completed', 'b2', 'w', 1);
+			('r2', 'w1', 'm-ada', 'm-ada', 'b', 'claude', 'acp', 'completed', 'b2', 'w', 1),
+			('r3', 'w1', 'm-ada', 'm-ada', 'c', 'claude', 'acp', 'completed', 'b3', 'w', 1);
 		INSERT INTO run_repos (run_id, position, workspace_id, name, mount_path, base_branch, base_commit) VALUES
 			('r2', 1, 'w2', 'lib', '/lib', 'main', 'c0');
 		` + notes
@@ -79,7 +80,7 @@ func mustCreateKnowledge(t *testing.T, db *DB, item *KnowledgeItem) *KnowledgeIt
 // Requirement R3: deleting a session purges, from both stores and the
 // full-text indexes, its unpinned notes (one pinned at migration and
 // unpinned since included) and its unpinned agent knowledge, and keeps its
-// pinned note, a rule it proposed that an admin activated and its proposal
+// pinned notes, a pinned outcome note at its current report only, a rule it proposed that an admin activated and its proposal
 // nobody activated, each with its provenance and stored reach.
 func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	t.Parallel()
@@ -90,10 +91,14 @@ func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 			('note-unpinned', 'w1', 'gotcha', 'workspace', 'agent', '', 'Was pinned quokkabeam', 'Was pinned quokkabeam', 'm-ada', 'r1', 'h2', 'm-root', 2, 2, 2),
 			('note-kept', 'w1', 'gotcha', 'workspace', 'agent', '', 'Still pinned yakshaver', 'Still pinned yakshaver', 'm-ada', 'r1', 'h3', 'm-root', 3, 3, 3),
 			('note-outcome', 'w1', 'outcome', 'workspace', 'report', 'rep-1', 'success: narwhalfin', 'narwhalfin', 'm-ada', 'r1', 'h4', '', NULL, 4, 4),
-			('note-other', 'w1', 'gotcha', 'workspace', 'agent', '', 'Other session ocelotwing', 'Other session ocelotwing', 'm-ada', 'r2', 'h5', '', NULL, 5, 5);`)
+			('note-other', 'w1', 'gotcha', 'workspace', 'agent', '', 'Other session ocelotwing', 'Other session ocelotwing', 'm-ada', 'r2', 'h5', '', NULL, 5, 5),
+			('note-report', 'w1', 'outcome', 'workspace', 'report', 'rep-2', 'failure: walrusgrief', 'walrusgrief', 'm-ada', 'r3', 'h6', 'm-root', 6, 6, 6);`)
 	ctx := context.Background()
 	if _, err := db.UnpinMemory(ctx, "w1", "note-unpinned", nil); err != nil {
 		t.Fatalf("UnpinMemory: %v", err)
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE memory SET source_ref = 'rep-3', title = 'success: puffinledger', body = 'puffinledger', updated_at = 7 WHERE id = 'note-report'`); err != nil {
+		t.Fatal(err)
 	}
 	fromRun := func(body string) KnowledgeVersion {
 		return KnowledgeVersion{Body: body, Source: MemoryFromAgent, AuthorID: "m-ada", RunID: "r1"}
@@ -108,16 +113,18 @@ func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	fact := mustCreateKnowledge(t, db, &KnowledgeItem{WorkspaceID: "w1", Type: KnowledgeFact, ScopeKind: KnowledgeScopeWorkspace,
 		Current: fromRun("Agent fact wombatquill")})
 
-	if err := db.DeleteRun(ctx, "r1"); err != nil {
-		t.Fatalf("DeleteRun: %v", err)
+	for _, run := range []domain.RunID{"r1", "r3"} {
+		if err := db.DeleteRun(ctx, run); err != nil {
+			t.Fatalf("DeleteRun(%s): %v", run, err)
+		}
 	}
 
-	kept := []string{"note-kept", "note-other", proposal.ID, rule.ID}
+	kept := []string{"note-kept", "note-other", "note-report", proposal.ID, rule.ID}
 	slices.Sort(kept)
 	purged := []string{"note-loose", "note-outcome", "note-unpinned", fact.ID}
 	slices.Sort(purged)
-	if got := columnIDs(t, db, `SELECT id FROM memory`); !slices.Equal(got, []string{"note-kept", "note-other"}) {
-		t.Errorf("memory after DeleteRun = %v; want the pinned note and the other session's", got)
+	if got := columnIDs(t, db, `SELECT id FROM memory`); !slices.Equal(got, []string{"note-kept", "note-other", "note-report"}) {
+		t.Errorf("memory after DeleteRun = %v; want the pinned notes and the other session's", got)
 	}
 	if got := columnIDs(t, db, `SELECT id FROM knowledge_items`); !slices.Equal(got, kept) {
 		t.Errorf("knowledge items after DeleteRun = %v; want %v", got, kept)
@@ -128,7 +135,10 @@ func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	if got := columnIDs(t, db, `SELECT item_id FROM knowledge_purges WHERE reason = 'session deleted' AND run_id = 'r1'`); !slices.Equal(got, purged) {
 		t.Errorf("purge tombstones = %v; want %v", got, purged)
 	}
-	for _, word := range []string{"zebracorn", "quokkabeam", "narwhalfin", "wombatquill"} {
+	if got := columnIDs(t, db, `SELECT version FROM knowledge_versions WHERE item_id = 'note-report'`); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("versions of the pinned outcome note = %v; want only the current report, v2", got)
+	}
+	for _, word := range []string{"zebracorn", "quokkabeam", "narwhalfin", "wombatquill", "walrusgrief"} {
 		for _, index := range []string{"knowledge_fts", "memory_fts"} {
 			if got := columnIDs(t, db, `SELECT rowid FROM `+index+` WHERE `+index+` MATCH ?`, word); len(got) != 0 {
 				t.Errorf("%s still matches purged %q: %v", index, word, got)
@@ -142,6 +152,12 @@ func TestDeleteRunPurgesWhatTodayDeletes(t *testing.T) {
 	}
 	if _, _, err := db.GetKnowledge(ctx, "w1", "note-loose", nil); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "purged: session deleted") {
 		t.Errorf("GetKnowledge of a purged note = %v; want not found, purged: session deleted", err)
+	}
+	if _, _, err := db.GetKnowledge(ctx, "w1", "note-loose", []domain.WorkspaceID{"w1"}); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "purged") {
+		t.Errorf("GetKnowledge of a purged note by a reader inside its reach = %v; want not found, purged", err)
+	}
+	if _, _, err := db.GetKnowledge(ctx, "w1", "note-loose", []domain.WorkspaceID{"w2"}); !errors.Is(err, ErrNotFound) || strings.Contains(err.Error(), "purged") {
+		t.Errorf("GetKnowledge of a purged note by a reader outside its reach = %v; want an ordinary not found", err)
 	}
 	got, versions, err := db.GetKnowledge(ctx, "w1", rule.ID, []domain.WorkspaceID{"w1"})
 	if err != nil {
@@ -188,8 +204,8 @@ func TestKnowledgeMigrationFromV130(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]row{
-		"note-old":  {"knowledge", "workspace", "", "superseded", "confirmed", "note-new", "m-root", "", "convention", "[]"},
-		"note-new":  {"decision", "workspace", "", "active", "confirmed", "", "m-root", "m-root", "decision", "[]"},
+		"note-old":  {"knowledge", "workspace", "", "superseded", "agent", "note-new", "m-root", "", "convention", "[]"},
+		"note-new":  {"decision", "workspace", "", "active", "agent", "", "m-root", "m-root", "decision", "[]"},
 		"note-mine": {"knowledge", "member", "m-root", "active", "agent", "", "m-root", "", "preference", `["w1","w2"]`},
 		"note-gone": {"knowledge", "workspace", "", "active", "agent", "", "m-root", "", "outcome", "NULL"},
 	}
@@ -275,8 +291,8 @@ func TestKnowledgeMirrorsMemory(t *testing.T) {
 	if got := item(old.ID); got.State != KnowledgeSuperseded || got.SupersededBy != replacement.ID || got.PinnedAt != nil {
 		t.Errorf("replaced note's item = %s by %q pinned %v; want superseded by %s, unpinned", got.State, got.SupersededBy, got.PinnedAt, replacement.ID)
 	}
-	if got := item(replacement.ID); got.PinnedBy != ada.ID || got.Trust != KnowledgeTrustConfirmed {
-		t.Errorf("replacement's item pinned by %q trust %s; want Ada's pin and confirmed", got.PinnedBy, got.Trust)
+	if got := item(replacement.ID); got.PinnedBy != ada.ID || got.Trust != KnowledgeTrustAgent {
+		t.Errorf("replacement's item pinned by %q trust %s; want Ada's pin and agent: a member source may be a connector", got.PinnedBy, got.Trust)
 	}
 	mine := mustAddNote(t, db, &Memory{WorkspaceID: w.ID, Scope: MemoryScopeMember, Source: MemoryFromMember, AuthorID: ada.ID, Body: "Prefer tables."})
 	if _, err := db.PinMemory(ctx, w.ID, mine.ID, ada.ID, "", nil); err != nil {

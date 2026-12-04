@@ -209,7 +209,11 @@ func readKnowledge(ctx context.Context, q memoryQuerier, workspace domain.Worksp
 		return nil, fmt.Errorf("store: read knowledge item %s: %w", id, err)
 	}
 	var reason string
-	err = q.QueryRowContext(ctx, `SELECT reason FROM knowledge_purges WHERE workspace_id = ? AND item_id = ?`, workspace, id).Scan(&reason)
+	where = `i.workspace_id = ? AND i.item_id = ?`
+	if workspaces != nil {
+		where += ` AND ` + knowledgeReached
+	}
+	err = q.QueryRowContext(ctx, `SELECT reason FROM knowledge_purges i WHERE `+where, args...).Scan(&reason)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, fmt.Errorf("%w: knowledge item %s", ErrNotFound, id)
@@ -484,7 +488,7 @@ func (d *DB) ActivateKnowledge(ctx context.Context, workspace domain.WorkspaceID
 // oldest first, read together. A non-nil workspaces leaves out an item
 // whose stored reach lies outside it, and the replacement it names when
 // that lies outside. A purged item reads as missing, with the purge's
-// reason.
+// reason only for a reader inside the item's reach.
 func (d *DB) GetKnowledge(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*KnowledgeItem, []*KnowledgeVersion, error) {
 	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -635,15 +639,17 @@ func (d *DB) SearchKnowledge(ctx context.Context, q KnowledgeQuery) ([]*Knowledg
 // purgeRunKnowledge erases what deleting session run erases, requirement
 // R3 of the knowledge layer plan: its unpinned notes, from memory too, and
 // its unpinned knowledge and lessons still at trust agent. A pinned item,
-// one with authority and one a person activated stay. The pin is read
-// from the knowledge store. Each purged item leaves a tombstone.
+// one with authority and one a person activated stay; a kept outcome note
+// loses every earlier version of its report, as overwriting it in memory
+// erased that text. The pin is read from the knowledge store. Each purged
+// item leaves a tombstone carrying its reach.
 func purgeRunKnowledge(ctx context.Context, tx *sql.Tx, run domain.RunID) error {
 	now, err := encodeTime(time.Now().UTC())
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reason, run_id, purged_at)
-		SELECT i.id, i.workspace_id, 'session deleted', ?1, ?2 FROM knowledge_items i
+	rows, err := tx.QueryContext(ctx, `INSERT INTO knowledge_purges (item_id, workspace_id, reach, reason, run_id, purged_at)
+		SELECT i.id, i.workspace_id, i.reach, 'session deleted', ?1, ?2 FROM knowledge_items i
 		WHERE i.id IN (SELECT item_id FROM knowledge_versions WHERE run_id = ?1 AND version = 1)
 			AND i.pinned_at IS NULL AND i.trust <> 'authority'
 			AND (i.note_kind <> '' OR (i.type IN ('knowledge', 'lesson') AND i.trust = 'agent'))
@@ -668,6 +674,12 @@ func purgeRunKnowledge(ctx context.Context, tx *sql.Tx, run domain.RunID) error 
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM knowledge_items WHERE id IN (SELECT value FROM json_each(?))`, string(ids)); err != nil {
 		return fmt.Errorf("purge the knowledge of session %s: %w", run, err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM knowledge_versions AS v WHERE v.item_id IN (
+			SELECT i.id FROM knowledge_items i JOIN knowledge_versions f ON f.item_id = i.id AND f.version = 1
+			WHERE f.run_id = ? AND i.note_kind = 'outcome')
+		AND v.version < (SELECT i.version FROM knowledge_items i WHERE i.id = v.item_id)`, run); err != nil {
+		return fmt.Errorf("erase the earlier reports of session %s: %w", run, err)
 	}
 	return nil
 }

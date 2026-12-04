@@ -519,7 +519,8 @@ it and when. Notes reach the store two ways:
   outcome note for that session: the report's summary and next action, with the
   files and HEAD commit of the session's latest snapshot. A later report
   rewrites it and clears its pin; the copy in `knowledge_versions` keeps
-  each earlier report's text until the note is removed. Nothing is written while the session's
+  each earlier report's text until the note is removed or its session is
+  deleted. Nothing is written while the session's
   owner is a viewer.
 
 Every member who reaches the workspace, viewers included, can read its
@@ -527,7 +528,12 @@ notes, and every session in the workspace can search them
 ([workspace access](teams.md#workspace-access)). A note of a session with an
 extra repository in a workspace the member does not reach is left out, and
 the notes of a deleted session reach only super admins
-([team memory](memory.md)). The first line of each pinned
+([team memory](memory.md)). No command or page reads the knowledge copies
+yet. The store answers for a copy only to a reader who reaches every
+workspace the note's session reached when it was written, so the copy of
+a deleted session's pinned note stays readable to those members; the copy of a
+note whose session was already gone when the copy was made reaches only
+super admins. The first line of each pinned
 note also goes into the brief each new session in the workspace receives at
 launch; a note a member pinned for themselves goes only into their own sessions'
 briefs. That limits whose briefs carry the note, not who reads it: team
@@ -546,9 +552,12 @@ report with a secret is still recorded, with its text replaced by
 secrets it has rules for, so keep credentials out of reports.
 
 Notes do not expire. A collaborator or admin deletes one with
-`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes and their copies, and keeps
-each deleted note's id, without its text, in `knowledge_purges`; pinned notes stay until
-removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
+`cloudfield memory rm <id>`, or every note attributed to a session with `cloudfield memory rm --run <session>`. Deleting a session deletes its unpinned notes and their copies, and the
+earlier reports of its outcome note when that note is pinned. For each
+deleted note, `knowledge_purges` keeps the note's id, the deleted session's
+id, the workspace, the workspaces the note reached, the reason and the
+time, never its text, until the workspace is deleted. Pinned notes stay
+until removed. Deleting the workspace deletes all of its notes. A replaced note stays, hidden from
 search unless asked for with `--all`, until it is removed. Removing a member
 keeps the notes attributed to them.
 

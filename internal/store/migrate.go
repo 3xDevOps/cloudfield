@@ -2932,8 +2932,11 @@ ALTER TABLE members ADD COLUMN share_new_logins INTEGER NOT NULL DEFAULT 1;
 	// authoring session reached at write time: [] when no session wrote it,
 	// NULL when that session was already gone. Every memory note is copied
 	// with its id, and the memory triggers keep each copy in step while
-	// memory is the store sessions and members write. knowledge_purges keeps
-	// the id and reason of each item a purge erased, never its text.
+	// memory is the store sessions and members write. A copy is at trust
+	// agent whatever its source: a connector's memory.add is stored as
+	// source member, so the source cannot prove a person wrote it.
+	// knowledge_purges keeps each erased item's id, workspace, reach,
+	// session, reason and time, never its text.
 	// cite_blobs is the JSON array of the blob each cited file had at the
 	// version's commit, "" for a citation not resolved, NULL until the
 	// server has looked them up.
@@ -2986,6 +2989,7 @@ CREATE TABLE knowledge_purges (
 	item_id      TEXT PRIMARY KEY,
 	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
 	reason       TEXT NOT NULL,
+	reach        TEXT,
 	run_id       TEXT NOT NULL DEFAULT '',
 	purged_at    INTEGER NOT NULL
 );
@@ -3000,7 +3004,7 @@ SELECT m.id, CASE m.kind WHEN 'decision' THEN 'decision' ELSE 'knowledge' END, m
 	CASE m.scope WHEN 'member' THEN 'member' ELSE 'workspace' END,
 	CASE m.scope WHEN 'member' THEN COALESCE(NULLIF(m.pinned_by, ''), NULLIF(author.merged_into, ''), m.author_member_id) ELSE '' END,
 	CASE WHEN m.invalid_at IS NULL AND m.superseded_by = '' THEN 'active' ELSE 'superseded' END,
-	CASE WHEN m.source IN ('member', 'answer') THEN 'confirmed' ELSE 'agent' END,
+	'agent',
 	m.superseded_by, COALESCE(NULLIF(author.merged_into, ''), m.author_member_id), m.pinned_by, m.pinned_at, m.kind,
 	CASE WHEN m.run_id = '' THEN '[]'
 		WHEN EXISTS (SELECT 1 FROM visible_runs WHERE id = m.run_id) THEN (SELECT json_group_array(w) FROM (
@@ -3027,7 +3031,7 @@ CREATE TRIGGER knowledge_memory_insert AFTER INSERT ON memory BEGIN
 		CASE new.scope WHEN 'member' THEN COALESCE(NULLIF(new.pinned_by, ''),
 			(SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id) ELSE '' END,
 		CASE WHEN new.invalid_at IS NULL AND new.superseded_by = '' THEN 'active' ELSE 'superseded' END,
-		CASE WHEN new.source IN ('member', 'answer') THEN 'confirmed' ELSE 'agent' END,
+		'agent',
 		new.superseded_by, COALESCE((SELECT NULLIF(merged_into, '') FROM members WHERE id = new.author_member_id), new.author_member_id),
 		new.pinned_by, new.pinned_at, new.kind,
 		CASE WHEN new.run_id = '' THEN '[]'
