@@ -355,11 +355,20 @@ func TestCaptureRefusesAPathWithParentSegments(t *testing.T) {
 }
 
 func TestCaptureSkipsAPathUnderALinkedDirectory(t *testing.T) {
-	for _, tc := range []struct {
-		link       string
+	type linkedCase struct {
+		path, link string
 		fileExists bool
-	}{{"../outside", false}, {"../outside", true}, {"absolute", false}, {"absolute", true}} {
-		t.Run(fmt.Sprintf("link %s, file exists %v", tc.link, tc.fileExists), func(t *testing.T) {
+	}
+	var cases []linkedCase
+	for _, path := range []string{"dir/f", "dir/f/x"} {
+		for _, link := range []string{"../outside", "absolute"} {
+			for _, fileExists := range []bool{false, true} {
+				cases = append(cases, linkedCase{path, link, fileExists})
+			}
+		}
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%s, link %s, f exists %v", tc.path, tc.link, tc.fileExists), func(t *testing.T) {
 			e := newUnitEngine(t)
 			seedEvidenceWorkspace(t, e, "ws-linked-dir")
 			checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-linked-dir", "run-linked-dir", "main", "capture", "")
@@ -380,7 +389,7 @@ func TestCaptureSkipsAPathUnderALinkedDirectory(t *testing.T) {
 			if err = os.Symlink(target, filepath.Join(checkout, "dir")); err != nil {
 				t.Fatal(err)
 			}
-			writeIndexV2(t, checkout, "dir/f")
+			writeIndexV2(t, checkout, tc.path)
 			for mode, err := range captureBoundsModes(t, e, "run-linked-dir", checkout) {
 				if err != nil {
 					t.Errorf("%s: capture bounds = %v, want the path skipped", mode, err)
