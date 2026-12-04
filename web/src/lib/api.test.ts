@@ -190,6 +190,7 @@ describe('Claude Code login methods', () => {
     await api.agentLoginList('claude')
     await api.agentLoginAdd('claude', 'work')
     await api.agentLoginResult('claude', 'lgn-new00000001')
+    await api.agentLoginCancel('claude', 'lgn-new00000001')
     await api.agentLoginRename('claude', 'lgn-new00000001', 'office')
     await api.agentLoginRemove('claude', 'lgn-new00000001')
     await api.agentLoginOrder('claude', ['lgn-new00000001', 'default'])
@@ -200,6 +201,7 @@ describe('Claude Code login methods', () => {
       ['/api/v1/agent.login.list', { agent: 'claude' }],
       ['/api/v1/agent.login.add', { agent: 'claude', name: 'work' }],
       ['/api/v1/agent.login.result', { agent: 'claude', login_id: 'lgn-new00000001' }],
+      ['/api/v1/agent.login.cancel', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.rename', { agent: 'claude', login_id: 'lgn-new00000001', name: 'office' }],
       ['/api/v1/agent.login.remove', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.order', { agent: 'claude', login_ids: ['lgn-new00000001', 'default'] }],
