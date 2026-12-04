@@ -118,7 +118,7 @@ func TestQuestionAnswerMailsTheSession(t *testing.T) {
 		t.Fatal(perr)
 	}
 	if len(inbox.Messages) != 1 || inbox.Messages[0].CorrelationID != id ||
-		!strings.Contains(inbox.Messages[0].Body, "answered by "+e.member.DisplayName+": Merge now (merge)") {
+		!strings.Contains(inbox.Messages[0].Body, "was answered: "+e.member.DisplayName+" chose option merge: \"Merge now\"") {
 		t.Fatalf("inbox = %+v, want one reply naming the owner", inbox)
 	}
 }

@@ -1387,12 +1387,17 @@ and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
 
 The answer arrives as inbox mail of kind `reply` whose `correlation_id` is the
 question id, and wakes the session as other mail does:
-`Your question q-… ("…") was answered by <member>: <answer>`, with
-`through <connector>` when a connector answered. At the deadline the mail says
+`Your question q-… ("…") was answered by <member>: <text>` for an answer in
+words, and `Your question q-… ("…") was answered: <member> chose option
+<id>: "<label>"` for an option, its label on one line with control
+characters removed, so a label the session wrote cannot pass for the
+person's words. `<member>` ends with `through <connector>` when a connector
+answered. At the deadline the mail says
 `… by its deadline, so your default stands: <label> (<id>)`. A person may
 still answer after that while the session is live; the mail then says
 `<member> answered your question q-… ("…") after your default was taken:
-<answer>`. Exactly one of answer, deadline, dismissal or supersession changes
+<text>`, or for an option `Your question q-… ("…") was answered after your
+default was taken: <member> chose option <id>: "<label>"`. Exactly one of answer, deadline, dismissal or supersession changes
 an open question, and only that change writes mail. The server takes due
 defaults when it starts and every minute after, so a restart misses none. A
 question whose session ended is never defaulted; the default is taken only

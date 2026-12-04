@@ -234,27 +234,36 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 		}
 		return ' '
 	}, a.Text)
+	who := a.ByName
+	if a.Through != "" {
+		who += " through " + a.Through
+	}
 	if a.OptionID != "" {
 		label := q.Label(a.OptionID)
 		if label == "" {
 			return q, fmt.Errorf("option %q: %w", a.OptionID, store.ErrUnknownOption)
 		}
-		answer, shown = a.OptionID, fmt.Sprintf("%s (%s)", label, a.OptionID)
+		// The session wrote the label: quoted on one line, it cannot pass for
+		// more of the person's answer or for another mail.
+		answer = a.OptionID
+		shown = fmt.Sprintf("%s chose option %s: %q", cleanCoordText(who, protocol.CoordMaxBodyBytes), a.OptionID, cleanCoordText(label, protocol.CoordMaxBodyBytes))
 	}
 	to := protocol.QuestionAnswered
 	if q.State == protocol.QuestionDefaulted {
 		to = protocol.QuestionAnsweredLate
 	}
-	who := a.ByName
-	if a.Through != "" {
-		who += " through " + a.Through
-	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now()}
 	if q.Source != store.QuestionFromNeedsInput {
 		quoted := quoteQuestion(q.Text)
-		if to == protocol.QuestionAnsweredLate {
+		switch {
+		case a.OptionID != "" && to == protocol.QuestionAnsweredLate:
+			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered after your default was taken:", q.ID, quoted), shown)
+		case a.OptionID != "":
+			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered:", q.ID, quoted), shown)
+			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. Its answer:", q.RunID, q.ID, quoted), shown)
+		case to == protocol.QuestionAnsweredLate:
 			c.Reply = questionMail(q, to, fmt.Sprintf("%s answered your question %s (%s) after your default was taken:", who, q.ID, quoted), shown)
-		} else {
+		default:
 			c.Reply = questionMail(q, to, fmt.Sprintf("Your question %s (%s) was answered by %s:", q.ID, quoted, who), shown)
 			c.ParentReply = questionMail(q, to, fmt.Sprintf("Your subsession %s ended before its question %s (%s) was answered. %s answered:", q.RunID, q.ID, quoted, who), shown)
 		}
