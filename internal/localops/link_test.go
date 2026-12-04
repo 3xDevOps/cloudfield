@@ -359,39 +359,40 @@ func TestMoveRemoteMovesACloudfieldRemote(t *testing.T) {
 	}
 }
 
-// A clone with both cloudfield and aether on the server's host keeps them
-// together when linked to another workspace and when the link moves to an
-// edge, so a released client reading aether follows.
-func TestLinkAndMoveKeepBothRemotesOnTheHost(t *testing.T) {
+// A clone with both cloudfield and aether on the server's host is linked and
+// moved through aether, as before; the cloudfield remote is left as it was.
+func TestLinkAndMoveUseAetherWhenBothAreOnTheHost(t *testing.T) {
 	requireGit(t)
 	testhome.Isolate(t)
-	prev := cli.Config{Addr: "old.example:2222", User: "aether"}
-	repo := t.TempDir()
-	git(t, repo, "init")
-	git(t, repo, "remote", "add", "cloudfield", cli.GitURL("aether", prev.GitHost(), "ws_1"))
-	git(t, repo, "remote", "add", "aether", cli.GitURL("aether", prev.GitHost(), "ws_1"))
-	prev.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_2", Path: repo}}
+	for _, other := range []string{"ws_1", "ws_9"} {
+		prev := cli.Config{Addr: "old.example:2222", User: "aether"}
+		repo := t.TempDir()
+		git(t, repo, "init")
+		cloudfield := cli.GitURL("aether", prev.GitHost(), other)
+		git(t, repo, "remote", "add", "aether", cli.GitURL("aether", prev.GitHost(), "ws_1"))
+		git(t, repo, "remote", "add", "cloudfield", cloudfield)
+		prev.Repos = []cli.LinkedRepo{{WorkspaceID: "ws_2", Path: repo}}
 
-	url := cli.GitURL("aether", prev.GitHost(), "ws_2")
-	if name, err := GitRemote(prev, repo, url, io.Discard, io.Discard); err != nil || name != "cloudfield" {
-		t.Fatalf("GitRemote = %q, %v; want cloudfield", name, err)
-	}
-	for _, name := range []string{"cloudfield", "aether"} {
-		if got := git(t, repo, "remote", "get-url", name); got != url {
-			t.Fatalf("after link %s = %q, want %q", name, got, url)
+		url := cli.GitURL("aether", prev.GitHost(), "ws_2")
+		if name, err := GitRemote(prev, repo, url, io.Discard, io.Discard); err != nil || name != "aether" {
+			t.Fatalf("cloudfield at %s: GitRemote = %q, %v; want aether", other, name, err)
 		}
-	}
+		if got := git(t, repo, "remote", "get-url", "aether"); got != url {
+			t.Fatalf("cloudfield at %s: after link aether = %q, want %q", other, got, url)
+		}
 
-	cfg := prev
-	cfg.Addr, cfg.ServerID = "", testServerID
-	moved, err := MoveRemote(prev, cfg, io.Discard, io.Discard)
-	want := Remote{"cloudfield", cli.GitURL("aether", cfg.GitHost(), "ws_2")}
-	if err != nil || moved != want {
-		t.Fatalf("MoveRemote = %+v, %v; want %+v", moved, err, want)
-	}
-	for _, name := range []string{"cloudfield", "aether"} {
-		if got := git(t, repo, "remote", "get-url", name); got != want.URL {
-			t.Fatalf("after move %s = %q, want %q", name, got, want.URL)
+		cfg := prev
+		cfg.Addr, cfg.ServerID = "", testServerID
+		moved, err := MoveRemote(prev, cfg, io.Discard, io.Discard)
+		want := Remote{"aether", cli.GitURL("aether", cfg.GitHost(), "ws_2")}
+		if err != nil || moved != want {
+			t.Fatalf("cloudfield at %s: MoveRemote = %+v, %v; want %+v", other, moved, err, want)
+		}
+		if got := git(t, repo, "remote", "get-url", "aether"); got != want.URL {
+			t.Fatalf("cloudfield at %s: after move aether = %q, want %q", other, got, want.URL)
+		}
+		if got := git(t, repo, "remote", "get-url", "cloudfield"); got != cloudfield {
+			t.Fatalf("cloudfield at %s: cloudfield moved to %q", other, got)
 		}
 	}
 }

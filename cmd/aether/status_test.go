@@ -1,12 +1,14 @@
 package main
 
 import (
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 	"github.com/3xDevOps/cloudfield/internal/testhome"
 )
 
@@ -88,6 +90,42 @@ func TestStatusNextStepSeedsAnUnpushedBase(t *testing.T) {
 		got := nextStep(tc.member, ws, ready, nil, map[string]seedClone{"ws-1": {path: tc.clone, remote: "aether"}})
 		if got != tc.want {
 			t.Errorf("%s: next = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The seeding step names aether whenever the clone has it, as before; a
+// cloudfield remote only when it is the clone's one remote on the server.
+func TestStatusNextStepNamesTheClonesRemote(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ws := []protocol.Workspace{{ID: "ws_1", Name: "app", BaseBranch: "main", Role: "admin"}}
+	ready := []protocol.AgentInfo{{Name: "mine", Installed: true}}
+	for _, tc := range []struct {
+		name    string
+		remotes [][2]string
+		want    string
+	}{
+		{"both, two workspaces", [][2]string{{"aether", "ssh://aether@host:2222/ws_1.git"}, {"cloudfield", "ssh://aether@host:2222/ws_2.git"}}, "aether"},
+		{"both, one URL", [][2]string{{"aether", "ssh://aether@host:2222/ws_1.git"}, {"cloudfield", "ssh://aether@host:2222/ws_1.git"}}, "aether"},
+		{"only cloudfield, on the host", [][2]string{{"cloudfield", "ssh://aether@host:2222/ws_1.git"}}, "cloudfield"},
+		{"only cloudfield, elsewhere", [][2]string{{"cloudfield", "git@github.com:acme/app.git"}}, "aether"},
+	} {
+		repo := t.TempDir()
+		args := [][]string{{"init", "-q"}}
+		for _, r := range tc.remotes {
+			args = append(args, []string{"remote", "add", r[0], r[1]})
+		}
+		for _, a := range args {
+			if out, err := exec.Command("git", append([]string{"-C", repo}, a...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", a, err, out)
+			}
+		}
+		cfg := cli.Config{Addr: "host:2222", Repos: []cli.LinkedRepo{{WorkspaceID: "ws_1", Path: repo}}}
+		got := nextStep(protocol.Member{Role: "admin"}, ws, ready, nil, map[string]seedClone{"ws_1": unseededClone(cfg, "ws_1")})
+		if want := "git -C " + shellquote.Quote(repo) + " push " + tc.want + " main"; got != want {
+			t.Errorf("%s: next = %q, want %q", tc.name, got, want)
 		}
 	}
 }

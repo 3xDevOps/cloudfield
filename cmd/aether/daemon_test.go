@@ -26,6 +26,8 @@ func TestDaemonRemoteResolvesAtStart(t *testing.T) {
 	}{
 		{"no flag, aether", "", [][2]string{{"aether", onHost}}, "aether", false},
 		{"no flag, cloudfield", "", [][2]string{{"cloudfield", onHost}}, "cloudfield", false},
+		{"no flag, both, one URL", "", [][2]string{{"aether", onHost}, {"cloudfield", onHost}}, "aether", false},
+		{"no flag, both, two workspaces", "", [][2]string{{"aether", onHost}, {"cloudfield", "ssh://aether@host:2222/ws_2.git"}}, "aether", false},
 		{"no flag, foreign cloudfield", "", [][2]string{{"aether", onHost}, {"cloudfield", upstream}}, "aether", false},
 		{"no flag, only a foreign cloudfield", "", [][2]string{{"cloudfield", upstream}}, "aether", false},
 		{"no flag, no remote", "", nil, "aether", false},

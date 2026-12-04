@@ -167,29 +167,18 @@ func OriginURL(repo string) (string, error) {
 }
 
 // GitRemote points repo's remote for cfg's server at url: the one
-// CheckoutRemote picks, or a new `aether` remote when there is none. The
-// other of cloudfield and aether moves too when it is on cfg's git host, so
-// a released client, which reads only aether, never keeps the old
-// workspace. It returns the picked remote's name. Git's own output goes to
-// stdout/stderr so the CLI can stream it and the gateway can capture it.
+// CheckoutRemote picks, or a new `aether` remote when there is none. It
+// returns that remote's name. Git's own output goes to stdout/stderr so the
+// CLI can stream it and the gateway can capture it.
 func GitRemote(cfg cli.Config, repo, url string, stdout, stderr io.Writer) (string, error) {
-	aliases, err := serverRemotes(repo)
+	remote, err := CheckoutRemote(cfg, repo)
 	if err != nil {
 		return "", err
 	}
-	picked := pickRemote(cfg, aliases)
-	if picked.Name == "" {
+	if remote.Name == "" {
 		return "aether", setRemote(repo, "add", "aether", url, stdout, stderr)
 	}
-	for _, r := range aliases {
-		if _, onHost := cfg.GitURLWorkspace(r.URL); r != picked && !onHost {
-			continue
-		}
-		if err := setRemote(repo, "set-url", r.Name, url, stdout, stderr); err != nil {
-			return "", err
-		}
-	}
-	return picked.Name, nil
+	return remote.Name, setRemote(repo, "set-url", remote.Name, url, stdout, stderr)
 }
 
 // setRemote runs `git remote <verb> <name> <url>`. For a url on an edge
@@ -209,36 +198,28 @@ func setRemote(repo, verb, name, url string, stdout, stderr io.Writer) error {
 	return gitSSHCommand(repo, stdout)
 }
 
-// MoveRemote moves only remotes that still name prev's git host, so a clone
-// linked to another server stays: of cloudfield and aether, each on prev's
-// host moves. It returns the last clone's remote CheckoutRemote picks, the
-// zero Remote when none moved.
+// MoveRemote moves each linked clone's remote for prev's server, as
+// CheckoutRemote picks it, when it still names prev's git host, so a clone
+// linked to another server stays. It returns the last remote moved, the zero
+// Remote when none moved.
 func MoveRemote(prev, cfg cli.Config, stdout, stderr io.Writer) (Remote, error) {
 	repos, err := LinkedRepos(prev)
 	var last Remote
 	for _, r := range repos {
-		aliases, rerr := serverRemotes(r.Path)
+		remote, rerr := CheckoutRemote(prev, r.Path)
 		if rerr != nil {
 			err = errors.Join(err, fmt.Errorf("localops: read the git remotes of %s: %w", r.Path, rerr))
 			continue
 		}
-		var first Remote
-		for _, remote := range aliases {
-			moved, ok := cfg.MovedGitURL(prev, remote.URL)
-			if !ok {
-				continue
-			}
-			if rerr = setRemote(r.Path, "set-url", remote.Name, moved, stdout, stderr); rerr != nil {
-				err = errors.Join(err, fmt.Errorf("localops: move the %s remote of %s: %w", remote.Name, r.Path, rerr))
-				continue
-			}
-			if first.Name == "" {
-				first = Remote{Name: remote.Name, URL: moved}
-			}
+		moved, ok := cfg.MovedGitURL(prev, remote.URL)
+		if remote.Name == "" || !ok {
+			continue
 		}
-		if first.Name != "" {
-			last = first
+		if rerr = setRemote(r.Path, "set-url", remote.Name, moved, stdout, stderr); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("localops: move the %s remote of %s: %w", remote.Name, r.Path, rerr))
+			continue
 		}
+		last = Remote{Name: remote.Name, URL: moved}
 	}
 	return last, err
 }

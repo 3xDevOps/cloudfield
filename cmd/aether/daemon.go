@@ -57,7 +57,7 @@ func daemonFlags(fs *flag.FlagSet) *syncd.Config {
 	fs.StringVar(&cfg.KnownHostsPath, "known-hosts", "", "known_hosts file for host key verification (default ~/.ssh/known_hosts)")
 	fs.StringVar(&cfg.User, "user", "", "SSH username (default aether)")
 	fs.StringVar(&cfg.RepoPath, "repo", ".", "local git repository to sync")
-	fs.StringVar(&cfg.Remote, "remote", "", "git remote name for the server (default: the clone's cloudfield or aether remote on the server's host)")
+	fs.StringVar(&cfg.Remote, "remote", "", "git remote name for the server (default: aether, else the clone's cloudfield remote on the server's host)")
 	fs.StringVar(&cfg.BaseBranch, "base", "main", "local base branch pushed to the server")
 	fs.StringVar(&cfg.WorkspaceID, "workspace", "", "only react to branch events of this workspace (default all)")
 	return cfg

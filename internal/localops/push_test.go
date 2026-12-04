@@ -228,8 +228,8 @@ func TestCheckoutRemoteReportsThePushURL(t *testing.T) {
 
 // A clone renamed by hand, or by a later release, has a cloudfield remote;
 // a contributor's clone may have a cloudfield remote that is their own
-// upstream. Only a remote on the link's git host is the server's, and
-// cloudfield wins when both are.
+// upstream. An aether remote is used wherever it points, as before; with
+// none, only a cloudfield remote on the link's git host is the server's.
 func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
 	requireGit(t)
 	direct := cli.Config{Addr: "host:2222"}
@@ -246,14 +246,16 @@ func TestCheckoutRemotePicksTheRemoteOnTheLinksHost(t *testing.T) {
 	}{
 		{"aether only", direct, [][2]string{{"aether", onHost}}, Remote{"aether", onHost}},
 		{"cloudfield only", direct, [][2]string{{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}}, Remote{"cloudfield", "ssh://cloudfield@host:2222/ws_1.git"}},
-		{"both, one URL", direct, [][2]string{{"aether", onHost}, {"cloudfield", onHost}}, Remote{"cloudfield", onHost}},
-		{"both, two workspaces", direct, [][2]string{{"aether", onHost}, {"cloudfield", "ssh://aether@host:2222/ws_2.git"}}, Remote{"cloudfield", "ssh://aether@host:2222/ws_2.git"}},
+		{"both, one URL", direct, [][2]string{{"aether", onHost}, {"cloudfield", onHost}}, Remote{"aether", onHost}},
+		{"both, two workspaces", direct, [][2]string{{"aether", onHost}, {"cloudfield", "ssh://aether@host:2222/ws_2.git"}}, Remote{"aether", onHost}},
+		{"aether elsewhere, cloudfield on the host", direct, [][2]string{{"aether", "ssh://aether@other:2222/ws_1.git"}, {"cloudfield", onHost}}, Remote{"aether", "ssh://aether@other:2222/ws_1.git"}},
 		{"cloudfield elsewhere", direct, [][2]string{{"aether", onHost}, {"cloudfield", upstream}}, Remote{"aether", onHost}},
 		{"only a cloudfield elsewhere", direct, [][2]string{{"cloudfield", upstream}}, Remote{}},
 		{"cloudfield on another port", direct, [][2]string{{"cloudfield", "ssh://aether@host:2223/ws_1.git"}}, Remote{}},
 		{"aether elsewhere, as before", direct, [][2]string{{"aether", "ssh://aether@other:2222/ws_1.git"}, {"cloudfield", upstream}}, Remote{"aether", "ssh://aether@other:2222/ws_1.git"}},
 		{"edge link, old domain", edge, [][2]string{{"cloudfield", upstream}, {"aether", onEdge}}, Remote{"aether", onEdge}},
-		{"edge link, new domain", edge, [][2]string{{"aether", onEdge}, {"cloudfield", onNewEdge}}, Remote{"cloudfield", onNewEdge}},
+		{"edge link, both domains", edge, [][2]string{{"aether", onEdge}, {"cloudfield", onNewEdge}}, Remote{"aether", onEdge}},
+		{"edge link, new domain", edge, [][2]string{{"cloudfield", onNewEdge}}, Remote{"cloudfield", onNewEdge}},
 		{"edge link, the direct address", edge, [][2]string{{"cloudfield", onHost}}, Remote{}},
 	} {
 		repo := t.TempDir()

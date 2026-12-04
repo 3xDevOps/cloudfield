@@ -146,52 +146,29 @@ type Remote struct {
 	URL  string
 }
 
-// CheckoutRemote picks repo's remote for the server cfg links: of the
-// remotes cloudfield and aether, the one whose push URL is on cfg's git
-// host, cloudfield when both are. A cloudfield remote elsewhere is the
-// person's own and is never picked; an aether remote elsewhere still is, as
-// before, so a caller's workspace check names it. The zero Remote is a
-// repository with neither.
+// CheckoutRemote picks repo's remote for the server cfg links: the aether
+// remote wherever it points, as before, so a caller's workspace check names
+// it; with no aether remote, a cloudfield remote whose push URL is on cfg's
+// git host. A cloudfield remote elsewhere is the person's own and is never
+// picked. The zero Remote is a repository with neither.
 func CheckoutRemote(cfg cli.Config, repo string) (Remote, error) {
-	aliases, err := serverRemotes(repo)
+	names, err := remotes(repo)
 	if err != nil {
 		return Remote{}, err
 	}
-	return pickRemote(cfg, aliases), nil
-}
-
-func pickRemote(cfg cli.Config, aliases []Remote) Remote {
-	var aether Remote
-	for _, r := range aliases {
-		if _, ok := cfg.GitURLWorkspace(r.URL); ok {
-			return r
-		}
-		if r.Name == "aether" {
-			aether = r
-		}
-	}
-	return aether
-}
-
-// serverRemotes lists repo's cloudfield and aether remotes, in that order,
-// with their push URLs.
-func serverRemotes(repo string) ([]Remote, error) {
-	names, err := remotes(repo)
-	if err != nil {
-		return nil, err
-	}
-	var found []Remote
-	for _, name := range []string{"cloudfield", "aether"} {
+	for _, name := range []string{"aether", "cloudfield"} {
 		if !slices.Contains(names, name) {
 			continue
 		}
 		url, err := pushURL(repo, name)
 		if err != nil {
-			return nil, err
+			return Remote{}, err
 		}
-		found = append(found, Remote{Name: name, URL: url})
+		if _, onHost := cfg.GitURLWorkspace(url); name == "aether" || onHost {
+			return Remote{Name: name, URL: url}, nil
+		}
 	}
-	return found, nil
+	return Remote{}, nil
 }
 
 // pushURL is where a push to repo's remote name lands. `--push` is what

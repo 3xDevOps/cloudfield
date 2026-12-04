@@ -209,13 +209,7 @@ func gatherStatus() (statusReport, error) {
 		switch {
 		case err == nil:
 		case strings.Contains(err.Error(), "workspace has no repository yet"):
-			seed := seedClone{remote: "aether"}
-			if seed.path, _ = localops.RepoFor(cfg, ws.ID); seed.path != "" {
-				if remote, _ := localops.CheckoutRemote(cfg, seed.path); remote.Name != "" {
-					seed.remote = remote.Name
-				}
-			}
-			unseeded[ws.ID] = seed
+			unseeded[ws.ID] = unseededClone(cfg, ws.ID)
 		default:
 			return r, fmt.Errorf("%s for workspace %s: %w", protocol.MethodFilesTree, ws.ID, err)
 		}
@@ -262,6 +256,16 @@ func signInStep(agent protocol.AgentInfo) string {
 // seedClone is the linked clone of a workspace with no base yet, and the
 // remote that pushes it there.
 type seedClone struct{ path, remote string }
+
+func unseededClone(cfg cli.Config, workspaceID string) seedClone {
+	seed := seedClone{remote: "aether"}
+	if seed.path, _ = localops.RepoFor(cfg, workspaceID); seed.path != "" {
+		if remote, _ := localops.CheckoutRemote(cfg, seed.path); remote.Name != "" {
+			seed.remote = remote.Name
+		}
+	}
+	return seed
+}
 
 // A mirrored workspace cannot launch a run until a human adopts a fetched
 // commit as its accepted base. A local one cannot until its base branch

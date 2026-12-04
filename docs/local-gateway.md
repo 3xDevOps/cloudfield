@@ -2646,17 +2646,16 @@ the server snapshot from loading.
   base write against a mirrored policy is rejected; refresh or explicitly
   adopt the mirror candidate instead.
 - The repository verbs, `pull` and the CLI's `pull`, `link --repo` and
-  `workspace import` use the clone's remote for the linked server: of
-  `cloudfield` and `aether`, the one whose push URL is on the server's
+  `workspace import` use the clone's remote for the linked server: `aether`
+  when the clone has it, wherever it points, so the workspace check below
+  names it; else a `cloudfield` remote whose push URL is on the server's
   address or edge host (either `edge.aether.invalid` or
-  `edge.cloudfield.invalid`), `cloudfield` when both are; else `aether`
-  wherever it points, so the workspace check below names it. The user in the
-  URL is not compared. A `cloudfield` remote that points elsewhere, such as a
-  contributor's upstream, is never used. `link.repo` updates the remote it
-  picks, and the other of the two when it is on the server's host too, and
-  adds `aether` when there is none; `remote` in the `link.repo` and
-  `repo.push` answers names the picked one. `cloudfield edge` moves each of
-  the two that is on the old address. Below, `aether` stands for the picked
+  `edge.cloudfield.invalid`). The user in the URL is not compared. A
+  `cloudfield` remote that points elsewhere, such as a contributor's
+  upstream, is never used. `link.repo` updates the remote it picks and adds
+  `aether` when there is none; `remote` in the `link.repo` and `repo.push`
+  answers names the picked one. `cloudfield edge` moves the picked remote
+  when it is on the old address. Below, `aether` stands for the picked
   remote.
 - `repo.push` seeds the workspace. It first asks the `aether` remote for
   its copy of `<base>` with `git ls-remote --heads`, where `<base>` is that
