@@ -550,7 +550,7 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 	// A wake this starts outlasts the delivery's deadline; mail the deadline
 	// cut off is delivered on the coordination service's retry to the woken
 	// session.
-	awake, err := s.holdAwake(ctx, run)
+	awake, err := s.holdAwake(context.WithValue(ctx, unattendedWake{}, true), run)
 	if err != nil {
 		return err
 	}

@@ -174,9 +174,11 @@ type Config struct {
 	HarnessUpdateDisabled bool
 	// Test-only overrides: turnTail of defaultTurnTail,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
-	// hostMemory of the memory guard's /proc/meminfo read, and wakeWaited,
-	// called when Wake's wait for a wake under way ends.
+	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
+	// called when Wake's wait for a wake under way ends, and
+	// reattachTimeout of acpReattachTimeout.
 	sleepAnyAgent        bool
+	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
@@ -702,7 +704,9 @@ type supervised struct {
 	// in flight settles, wakeErr is the last wake's failure and
 	// wakeErrSince when the wakes that failed without a break began.
 	// wakeTries counts the wakes this server process began since the
-	// sleep or the last wake that succeeded.
+	// sleep or the last wake that succeeded, wakeFailures those of them
+	// that failed once the container had started, and wakeRetryAt is
+	// when the next wake no member asked for may run.
 	asleepSince  time.Time
 	sleeping     bool
 	sleepDone    chan struct{}
@@ -711,6 +715,8 @@ type supervised struct {
 	wakeErr      error
 	wakeErrSince time.Time
 	wakeTries    int
+	wakeFailures int
+	wakeRetryAt  time.Time
 	// abortSleep, set while the sleep sweep saves a VM that still
 	// answers, makes it give up if its guest has yet to be paused.
 	// wakeWaits is set once a wake waits for the sleep, which a sleep that
@@ -1302,8 +1308,8 @@ func (s *Scheduler) containerSpec(run *domain.Run, member *domain.Member, argv [
 	env := make(map[string]string, len(plan.Env)+8)
 	maps.Copy(env, plan.Env)
 	env[coordtransport.RunIDEnv] = string(run.ID)
-	env["AETHER_WORKSPACE_ID"] = string(run.WorkspaceID)
-	env["AETHER_ACCOUNT_MEMBER_ID"] = string(run.AccountMember())
+	env[coordtransport.WorkspaceIDEnv] = string(run.WorkspaceID)
+	env[coordtransport.AccountMemberEnv] = string(run.AccountMember())
 	env[coordtransport.HarnessEnv] = run.Harness
 	identity := member.GitIdentity()
 	env["GIT_AUTHOR_NAME"] = identity.Name

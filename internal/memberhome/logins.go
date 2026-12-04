@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -130,10 +131,10 @@ func (l *Logins) rel(member domain.MemberID, agent string, id domain.LoginID) (s
 	return path.Join(string(member), agent, string(id)), nil
 }
 
-// Path is the directory of member's added login id of agent; it does not
-// check that the directory exists.
+// Path is the directory member's added login id of agent reads from now;
+// it does not check that the directory exists.
 func (l *Logins) Path(member domain.MemberID, agent string, id domain.LoginID) (string, error) {
-	rel, err := l.rel(member, agent, id)
+	rel, err := l.currentRel(member, agent, id)
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +176,7 @@ func (l *Logins) Add(member domain.MemberID, agent string, id domain.LoginID) (s
 
 // openLogin opens an existing login's directory.
 func (l *Logins) openLogin(member domain.MemberID, agent string, id domain.LoginID) (*os.Root, error) {
-	rel, err := l.rel(member, agent, id)
+	base, err := l.rel(member, agent, id)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +185,10 @@ func (l *Logins) openLogin(member domain.MemberID, agent string, id domain.Login
 		return nil, fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	rel, err := current(root, base)
+	if err != nil {
+		return nil, err
+	}
 	dir, err := rootfs.OpenRoot(root, rel)
 	if err != nil {
 		return nil, fmt.Errorf("memberhome: open login %s: %w", id, err)
@@ -206,26 +211,43 @@ func (l *Logins) Stamp(member domain.MemberID, agent string, id domain.LoginID) 
 	return stamp, nil
 }
 
-// Remove deletes a login's directory and what Replace kept of it; an absent
-// one is a no-op.
+// Remove deletes a login's directories and what Replace kept of it; an
+// absent one is a no-op.
 func (l *Logins) Remove(member domain.MemberID, agent string, id domain.LoginID) error {
 	rel, err := l.rel(member, agent, id)
 	if err != nil {
 		return err
 	}
-	if err := l.removeRel(rel + loginKeptSuffix); err != nil {
+	if err = l.removeRel(rel + loginKeptSuffix); err != nil {
 		return err
 	}
-	return l.removeRel(rel)
+	root, err := openManagedRoot(l.root, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("memberhome: open logins root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	dirs, pointers, err := renewed(root, rel)
+	if err != nil {
+		return err
+	}
+	for _, r := range append(append(dirs, rel), pointers...) {
+		if err := l.removeRel(r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Kept reports whether Replace keeps anything of the login's.
 func (l *Logins) Kept(member domain.MemberID, agent string, id domain.LoginID) (bool, error) {
-	dir, err := l.Path(member, agent, id)
+	rel, err := l.rel(member, agent, id)
 	if err != nil {
 		return false, err
 	}
-	_, err = os.Lstat(dir + loginKeptSuffix)
+	_, err = os.Lstat(filepath.Join(l.root, filepath.FromSlash(rel)) + loginKeptSuffix)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -266,7 +288,9 @@ func (l *Logins) removeRel(rel string) error {
 }
 
 // Move gives login id of agent from one member to another; it is a no-op
-// when from has no such directory.
+// when from has no such directory. It refuses a login signed in again by
+// Renew, which stays with from, whole, until a move that keeps it whole at
+// every step is built (#1945).
 func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID) error {
 	src, err := l.rel(from, agent, id)
 	if err != nil {
@@ -284,6 +308,13 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 		return fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	dirs, pointers, err := renewed(root, src)
+	if err != nil {
+		return err
+	}
+	if len(dirs)+len(pointers) > 0 {
+		return fmt.Errorf("memberhome: move login %s: %w", id, errMoveRenewed)
+	}
 	if _, err := root.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -311,7 +342,7 @@ func (l *Logins) Replace(member domain.MemberID, agent string, from, to domain.L
 	if err != nil {
 		return err
 	}
-	dst, err := l.rel(member, agent, to)
+	base, err := l.rel(member, agent, to)
 	if err != nil {
 		return err
 	}
@@ -320,10 +351,14 @@ func (l *Logins) Replace(member domain.MemberID, agent string, from, to domain.L
 		return fmt.Errorf("memberhome: open logins root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	if err := ensureDir(root, dst+loginKeptSuffix); err != nil {
+	dst, err := current(root, base)
+	if err != nil {
+		return err
+	}
+	if err := ensureDir(root, base+loginKeptSuffix); err != nil {
 		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
 	}
-	old, aside := path.Join(dst, LoginAnthropic), path.Join(dst+loginKeptSuffix, string(from))
+	old, aside := path.Join(dst, LoginAnthropic), path.Join(base+loginKeptSuffix, string(from))
 	if err := root.Rename(old, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
 	}
@@ -372,8 +407,19 @@ func (l *Logins) List(member domain.MemberID) ([]StoredLogin, error) {
 			if err != nil {
 				return nil, err
 			}
+			entries, err := fs.ReadDir(root.FS(), path.Join(m, agent))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("memberhome: list %s: %w", path.Join(m, agent), err)
+			}
+			for _, e := range entries {
+				id, ok := strings.CutSuffix(e.Name(), loginCurrentSuffix)
+				if !ok || slices.Contains(ids, id) {
+					continue
+				}
+				ids = append(ids, id)
+			}
 			for _, id := range ids {
-				if strings.HasSuffix(id, loginKeptSuffix) {
+				if strings.Contains(id, ".") {
 					continue
 				}
 				out = append(out, StoredLogin{Member: domain.MemberID(m), Agent: agent, ID: domain.LoginID(id)})

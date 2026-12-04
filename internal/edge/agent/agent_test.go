@@ -56,6 +56,13 @@ type fakeEdge struct {
 	// rawReady, when set, is sent instead of the ready.
 	readyKey ed25519.PublicKey
 	rawReady string
+	// unchecked writes the ready without the encoder's checks, as a later
+	// edge's ready with notices this build does not know; noticesJSON,
+	// when set, is the raw text of its notices members instead.
+	unchecked   bool
+	noticesJSON string
+	// afterReady is written right after the ready, on the same connection.
+	afterReady []edgeproto.Message
 
 	mu      sync.Mutex
 	tickets map[string]string
@@ -63,7 +70,7 @@ type fakeEdge struct {
 	version int
 	// notices, when set, gives each ready its Notices and their
 	// signature, from the hello's notice nonce.
-	notices func(serverID string, nonce []byte) (edgeproto.Notices, []byte)
+	notices func(serverID string, nonce []byte) ([]edgeproto.Notice, []byte)
 }
 
 type edgeControl struct {
@@ -172,9 +179,34 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if notices != nil {
-		ready.Notices, ready.NoticesSignature = notices(id, hello.NoticeNonce)
+		ready.Notices.Sent, ready.NoticesSignature = notices(id, hello.NoticeNonce)
 	}
-	writeMsg(e.t, c, ready)
+	if e.unchecked {
+		sent := ready.Notices.Sent
+		ready.Notices = edgeproto.Notices{}
+		body, err := json.Marshal(ready)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		members, err := json.Marshal(sent)
+		if err != nil {
+			e.t.Error(err)
+			return
+		}
+		head := `{"type":"ready",`
+		if e.noticesJSON != "" {
+			head += e.noticesJSON + ","
+		} else if len(sent) > 0 {
+			head += `"notices":` + string(members) + ","
+		}
+		_ = c.Write(ctx, websocket.MessageText, append([]byte(head), body[1:]...))
+	} else {
+		writeMsg(e.t, c, ready)
+	}
+	for _, m := range e.afterReady {
+		writeMsg(e.t, c, m)
+	}
 	ec := &edgeControl{t: e.t, c: c, serverID: id, msgs: make(chan edgeproto.Message, 64)}
 	select {
 	case e.controls <- ec:
@@ -439,7 +471,7 @@ func TestChangedEdgeKeyIsRefused(t *testing.T) {
 	edge := newFakeEdge(t)
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := OpenState(dir).Pin(old); err != nil {
+	if err := trustKey(OpenState(dir), old); err != nil {
 		t.Fatal(err)
 	}
 	a := newAgent(t, edge.srv.URL, dir, newFakeSSH())
@@ -467,7 +499,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 	dir := t.TempDir()
 	old, _, _ := ed25519.GenerateKey(rand.Reader)
 	earlier := filepath.Join(StateDir(dir), "https_edge.example.test")
-	if err := (&State{dir: earlier}).Pin(old); err != nil {
+	if err := trustKey(&State{dir: earlier}, old); err != nil {
 		t.Fatal(err)
 	}
 	a := newAgent(t, edge.srv.URL, dir, newFakeSSH())
@@ -490,7 +522,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 		<-edge.controls
 	}
 
-	if err := a.state.Pin(edge.pub); err != nil {
+	if err := trustKey(a.state, edge.pub); err != nil {
 		t.Fatal(err)
 	}
 	a = newAgent(t, edge.srv.URL, dir, newFakeSSH())
@@ -501,7 +533,7 @@ func TestEarlierLayoutPinIsNotSilentlyReplaced(t *testing.T) {
 // setOwner records owner at the edge holding key, as a claim there did.
 func setOwner(t *testing.T, s *State, key ed25519.PublicKey, owner edgeproto.Account) {
 	t.Helper()
-	if err := s.Pin(key); err != nil {
+	if err := trustKey(s, key); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.writeOwner(owner); err != nil {
@@ -568,7 +600,7 @@ func TestPinAndOwnerFollowTheEdgeKey(t *testing.T) {
 	if pinned, _ := state.PinnedKey(); !pinned.Equal(first.pub) {
 		t.Fatal("an edge with another key replaced the pin")
 	}
-	if err := state.Pin(other.pub); err != nil {
+	if err := trustKey(state, other.pub); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := state.Owner(); got != nil || err != nil {
@@ -578,7 +610,7 @@ func TestPinAndOwnerFollowTheEdgeKey(t *testing.T) {
 		t.Fatal("the server did not tell an edge recording an owner it lacks that it is ownerless")
 	}
 
-	if err := state.Pin(first.pub); err != nil {
+	if err := trustKey(state, first.pub); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := state.Owner(); err != nil || got == nil || *got != owner {

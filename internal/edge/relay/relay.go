@@ -59,11 +59,16 @@ type Directory interface {
 	// Unenroll forgets serverID after its operator ran
 	// `aether-server edge leave`.
 	Unenroll(ctx context.Context, serverID string) error
+	// Remove forgets serverID, as owner asked. It forgets nothing, and
+	// fails, when serverID is not claimed or owner does not own it.
+	Remove(ctx context.Context, serverID string, owner edgeproto.Account) error
 	// RecordClaim records owner as the owner of serverID, which has none,
 	// after serverID reported that a claim connection the relay opened
 	// for owner presented its claim code. name, policy and agentVersion
 	// are from its hello, and origin the relay origin it enrolled at.
 	RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error
+	// ClaimedBy reports whether owner owns serverID.
+	ClaimedBy(ctx context.Context, serverID string, owner edgeproto.Principal) (bool, error)
 	// TransferOwner records owner as the owner of the claimed server
 	// serverID, which reported the transfer.
 	TransferOwner(ctx context.Context, serverID string, owner edgeproto.Principal) error
@@ -74,7 +79,18 @@ type Directory interface {
 	// and DeletionApplied forgets one once serverID applied it.
 	PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error)
 	DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error
+	// ReplaceRetriedDirectory is ReplaceDirectory for a directory
+	// serverID pushed at pushed whose store failed before. It stores
+	// nothing and returns ErrDeletionOwed when an account deletion owed
+	// to serverID was recorded at or after pushed; the check and the
+	// store are one transaction.
+	ReplaceRetriedDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry, pushed time.Time) error
 }
+
+// ErrDeletionOwed reports a retried directory that an account deletion
+// owed to its server overtook: storing it would bring back the deleted
+// account's memberships.
+var ErrDeletionOwed = errors.New("relay: an account deletion owed to the server came after this push")
 
 // ConnectorRecorder records that the claimed server serverID got a
 // connector request through the relay origin origin.
@@ -185,6 +201,9 @@ type Relay struct {
 	directoryInterval time.Duration
 	throttleRate      int64
 	maxUnclaimed      int
+	// directoryAfter is time.After; tests drive the directory store's
+	// waits through it.
+	directoryAfter func(time.Duration) <-chan time.Time
 
 	mu      sync.Mutex
 	closing bool
@@ -214,6 +233,14 @@ type Relay struct {
 	// revoking holds the servers with a pass over their connections
 	// running; true when another was asked for meanwhile.
 	revoking map[string]bool
+	// turnsMu guards turns, which holds, per server id, the serverTurn
+	// its enrollments, leaves and removals share while any of them runs
+	// or waits.
+	turnsMu sync.Mutex
+	turns   map[string]*serverTurn
+	// turnWait, when set, runs when one of them starts waiting for its
+	// turn. Tests set it.
+	turnWait func(serverID string)
 	// connectors records connector requests, and connectorUsed holds,
 	// for each server and relay origin, when one was last recorded, is
 	// being recorded, or may next be tried after a failure, less
@@ -337,6 +364,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		pingInterval:      edgeproto.PingInterval,
 		idleTimeout:       edgeproto.ControlIdleTimeout,
 		directoryInterval: directoryInterval,
+		directoryAfter:    time.After,
 		throttleRate:      throttledRate,
 		maxUnclaimed:      maxUnclaimed,
 		servers:           map[string]*registration{},
@@ -349,6 +377,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		claims:            map[string]claimGrant{},
 		directories:       map[string]*directoryWrite{},
 		revoking:          map[string]bool{},
+		turns:             map[string]*serverTurn{},
 		connectors:        cfg.Connectors,
 		connectorUsed:     map[connectorUse]time.Time{},
 		connectorPruneAt:  connectorPruneMin,
@@ -392,7 +421,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 // server serverID, which dialed origin and sent nonce in its hello;
 // nothing when the nonce is not NonceSize bytes, as from a server that
 // does not know notices.
-func (r *Relay) signNotices(serverID, origin string, nonce []byte) (edgeproto.Notices, []byte) {
+func (r *Relay) signNotices(serverID, origin string, nonce []byte) ([]edgeproto.Notice, []byte) {
 	if len(nonce) != edgeproto.NonceSize {
 		return nil, nil
 	}
@@ -587,10 +616,36 @@ func (r *Relay) CloseServer(serverID string) {
 	r.closeConns(r.byServer.conns(serverID), edgeproto.RefusalNotConnected)
 }
 
-// Unenroll tells serverID that its owner removed it at the edge, closes
-// its control channel and closes its connections. The server closes those
-// a regional relay carries when it reads the message.
-func (r *Relay) Unenroll(serverID string) {
+// Remove forgets serverID at the edge, as owner asked, then tells the
+// server, closes its control channel and closes its connections. When
+// owner no longer owns serverID it forgets and tells nothing. It runs in
+// serverID's turn, so an enrollment of the server either installs its
+// registration before the removal, which then ends it, or reads the
+// server unclaimed after it, and an owner change committed while it waits
+// is seen.
+func (r *Relay) Remove(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	ctx, cancel := context.WithTimeout(ctx, directoryTimeout)
+	defer cancel()
+	release, err := r.turn(ctx, serverID)
+	if err != nil {
+		return fmt.Errorf("relay: remove server %s: %w", serverID, err)
+	}
+	defer release()
+	if err := r.dir.Remove(ctx, serverID, owner); err != nil {
+		return fmt.Errorf("relay: remove server %s: %w", serverID, err)
+	}
+	r.mu.Lock()
+	r.dropClaimsLocked(serverID)
+	r.mu.Unlock()
+	r.unenroll(ctx, serverID)
+	return nil
+}
+
+// unenroll tells serverID that its owner removed it at the edge, within
+// ctx, closes its control channel and closes its connections, told or
+// not. The server closes those a regional relay carries when it reads the
+// message.
+func (r *Relay) unenroll(ctx context.Context, serverID string) {
 	r.mu.Lock()
 	reg := r.servers[serverID]
 	if reg != nil {
@@ -602,7 +657,7 @@ func (r *Relay) Unenroll(serverID string) {
 	}
 	r.mu.Unlock()
 	if reg != nil {
-		if err := reg.send(edgeproto.Unenroll{}); err != nil {
+		if err := reg.sendWithin(ctx, edgeproto.Unenroll{}); err != nil {
 			slog.Warn("relay: unenroll not delivered", "server", serverID, "error", err)
 		}
 		reg.cancel(errUnenrolled)

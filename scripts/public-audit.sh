@@ -183,6 +183,7 @@ stays 'docs/install\.md' '`aether (login` and|link --claim <code>` on your compu
 stays 'docs/quickstart\.md' ' {7}aether (login|link --claim <server id>-<secret>|mcp|link my-server\.tail1234\.ts\.net)$' # people comparing setup's steps in cmd/aether-server/install.go
 stays 'web/src/routes/members/invitations\.tsx' 'joins a computer with aether link' # the invitee, on another computer
 # A server known only over the wire, which may predate cloudfield-server (v0.8.7):
+stays 'internal/cli/update\.go' 'sudo aether-server update' # a person at a client whose server host may lack the cloudfield-server link
 stays '(cmd/aether/(link|servers)|internal/cli/edgepath)\.go' 'aether-server edge status' # an admin at that server's host
 stays '(cmd/aether/slack\.go|web/src/routes/settings/notifications\.tsx)' 'sudo aether-server slack setup' # an admin at that server's host
 stays 'web/src/(components/(connection-error|shell/connection)|routes/(devices/index|settings/connectors|onboarding/edge-link))\.tsx' 'aether-server (edge (status|claim-code)|device approve)' # an admin at that server's host
@@ -230,7 +231,6 @@ stays 'internal/serverupdate/serverupdate\.go' 'aether-server \%s is not older t
 stays 'internal/serverupdate/trial\.go' 'aether-server \%s started instead of' # an admin: the build that started
 stays '(internal/edge/relay/http\.go|docs/(connectors|edge)\.md)' 'runs aether-server (\%s|<version>), which (has no MCP endpoint|does not serve the connector)' # a person reading the edge's refusal: the version that server runs
 stays 'docs/edge-retire\.md' '`aether-server <version> \(<commit>\)`\. The last command' # an admin comparing status's version line
-stays '\.agents/skills/verify-cloudfield/SKILL\.md' 'prints `aether <version> \(<commit>\)`' # agents comparing the version line
 
 # The name Aether stands alone when no letter, digit or underscore touches
 # it, when underscores that touch it lead to the line's edge or another

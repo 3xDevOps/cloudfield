@@ -136,7 +136,9 @@ func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgep
 
 // ServerConnected records the name and access policy an enrolled server
 // announced, the relay origin it enrolled at and the build it reported,
-// and returns its state for edgeproto.Ready, or
+// and queues its enrollment time for the next flushEnrolled when nothing
+// else changed and the stored time is stale. It returns the server's
+// state for edgeproto.Ready, or
 // edgeproto.RefusalServerBlocked for a server id the operator blocked.
 func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (string, error) {
 	blocked, err := s.store.ServerBlocked(ctx, serverID)
@@ -146,9 +148,13 @@ func (s *Service) ServerConnected(ctx context.Context, serverID, name string, po
 	if blocked {
 		return "", edgeproto.RefusalServerBlocked
 	}
-	claimed, err := s.store.EnrollServer(ctx, serverID, name, policy, s.enrollment(origin, agentVersion))
+	e := s.enrollment(origin, agentVersion)
+	claimed, stale, err := s.store.EnrollServer(ctx, serverID, name, policy, e)
 	if err != nil {
 		return "", err
+	}
+	if stale {
+		s.queueEnrolled(edgestore.Seen{ID: serverID, RelayOrigin: e.RelayOrigin, At: e.At})
 	}
 	if !claimed {
 		return edgeproto.StateUnclaimed, nil
@@ -186,7 +192,7 @@ func ownerRefusal(err error) error {
 // policy and agentVersion are from its hello, and origin the relay
 // origin it enrolled at. It records nothing, and fails with an
 // edgeproto.Refusal, when the server or the account is blocked, the
-// account no longer exists, or the server has an owner.
+// account no longer exists, or another account owns the server.
 func (s *Service) RecordClaim(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, owner edgeproto.Account, origin, agentVersion string) error {
 	if !edgeproto.ValidServerID(serverID) {
 		return fmt.Errorf("edge: record claim: invalid server id %q", serverID)
@@ -226,19 +232,39 @@ func (s *Service) RemoveServer(ctx context.Context, serverID string) error {
 	return nil
 }
 
+// RemoveOwnedServer forgets serverID and its directory, as owner asked
+// from the Servers page. It forgets nothing, and fails with the error the
+// page shows, when serverID is not claimed or owner does not own it.
+func (s *Service) RemoveOwnedServer(ctx context.Context, serverID string, owner edgeproto.Account) error {
+	err := s.store.DeleteOwnedServer(ctx, serverID, owner)
+	switch {
+	case errors.Is(err, edgestore.ErrNotFound):
+		return edgeproto.RefusalUnknownServer
+	case errors.Is(err, edgestore.ErrNotOwner):
+		return pageErr(http.StatusForbidden, "only the owner of %s can remove it", serverID)
+	}
+	return err
+}
+
 // ReplaceDirectory replaces the directory of the claimed server serverID.
+// A directory it will never store is an edgeproto.Refusal; any other
+// error may pass on a retry.
 func (s *Service) ReplaceDirectory(ctx context.Context, serverID string, d edgeproto.Directory) error {
 	if len(d.Entries) > edgeproto.MaxDirectoryEntries {
-		return fmt.Errorf("edge: directory has %d entries, limit %d", len(d.Entries), edgeproto.MaxDirectoryEntries)
+		return edgeproto.Refusal(fmt.Sprintf("edge: directory has %d entries, limit %d", len(d.Entries), edgeproto.MaxDirectoryEntries))
 	}
 	for i, e := range d.Entries {
 		if err := e.Validate(); err != nil {
-			return fmt.Errorf("edge: directory entry %d: %w", i, err)
+			return edgeproto.Refusal(fmt.Sprintf("edge: directory entry %d: %v", i, err))
 		}
 	}
-	err := s.store.ReplaceDirectory(ctx, serverID, d.Entries)
+	return directoryStored(serverID, s.store.ReplaceDirectory(ctx, serverID, d.Entries))
+}
+
+// directoryStored refuses a directory for a server that is not claimed.
+func directoryStored(serverID string, err error) error {
 	if errors.Is(err, edgestore.ErrNotFound) {
-		return fmt.Errorf("edge: server %s is not claimed; its directory is ignored", serverID)
+		return edgeproto.Refusal(fmt.Sprintf("edge: server %s is not claimed; its directory is ignored", serverID))
 	}
 	return err
 }

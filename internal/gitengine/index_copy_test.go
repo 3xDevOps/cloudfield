@@ -1,0 +1,337 @@
+package gitengine
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+)
+
+// movedCheckout seeds a run checkout and copies it to new inodes, as a VM
+// disk build or a restore does, so every entry of its index is stale.
+func movedCheckout(t *testing.T, ws domain.WorkspaceID, run domain.RunID) (e *Engine, checkout, store, base string) {
+	t.Helper()
+	e, checkout = gitFilesCheckout(t, ws, run)
+	if out, err := exec.Command("cp", "-a", checkout, checkout+".moved").CombinedOutput(); err != nil {
+		t.Fatalf("cp -a: %v: %s", err, out)
+	}
+	if err := os.RemoveAll(checkout); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(checkout+".moved", checkout); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err = e.snapshotStorePath(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, checkout, store, meta.Base
+}
+
+// gitIndex runs git in checkout against the index file index.
+func gitIndex(t *testing.T, checkout, index string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", checkout}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_INDEX_FILE="+index)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return string(out)
+}
+
+// indexCopies lists the store's index copy directories.
+func indexCopies(t *testing.T, store string) []string {
+	t.Helper()
+	copies, err := filepath.Glob(filepath.Join(store, checkoutIndexPrefix+"*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return copies
+}
+
+// freshInode reports whether index's entry for file.txt holds file.txt's
+// current inode, so git takes it as unchanged without reading it.
+func freshInode(t *testing.T, checkout, index string) bool {
+	t.Helper()
+	info, err := os.Stat(filepath.Join(checkout, "file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Contains(gitIndex(t, checkout, index, "ls-files", "--debug", "file.txt"),
+		fmt.Sprintf("ino: %d\n", info.Sys().(*syscall.Stat_t).Ino))
+}
+
+// wrapGit puts a git in front of the engine's. It keeps the index every
+// `add` starts from as dir/seeded-<pid>, and fails it while dir/fail-add
+// exists. While dir/hold exists the next `diff` takes it, creates
+// dir/started and waits for dir/release.
+func wrapGit(t *testing.T, e *Engine) string {
+	t.Helper()
+	real, err := exec.LookPath(e.cfg.GitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+d=%q
+for a in "$@"; do
+	case "$a" in
+	add) cp "$GIT_INDEX_FILE" "$d/seeded-$$" 2>/dev/null
+		[ -e "$d/fail-add" ] && exit 1 ;;
+	diff) if mv "$d/hold" "$d/held" 2>/dev/null; then
+		touch "$d/started"
+		while [ ! -e "$d/release" ]; do sleep 0.05; done
+	fi ;;
+	esac
+done
+exec %q "$@"
+`, dir, real)
+	wrapper := filepath.Join(dir, "git")
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = wrapper
+	return dir
+}
+
+func TestDiffsKeepTheIndexRefreshInTheStore(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-refresh", "run-refresh")
+	own := filepath.Join(checkout, ".git", "index")
+	ownBefore, err := os.Stat(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := func() os.FileInfo {
+		t.Helper()
+		if _, _, diffErr := e.diffStats(t.Context(), "run-refresh", checkout, base); diffErr != nil {
+			t.Fatal(diffErr)
+		}
+		copies := indexCopies(t, store)
+		if len(copies) != 1 {
+			t.Fatalf("index copies in the store = %v, want one", copies)
+		}
+		info, statErr := os.Stat(filepath.Join(copies[0], "index"))
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		return info
+	}
+	first := diff()
+	if !freshInode(t, checkout, filepath.Join(indexCopies(t, store)[0], "index")) {
+		t.Fatal("the store's copy after the first diff does not hold file.txt's new inode")
+	}
+	second := diff()
+	if !os.SameFile(first, second) || !second.ModTime().Equal(first.ModTime()) {
+		t.Fatal("the second diff wrote the store's copy again; want it reused as the first diff left it")
+	}
+	if ownAfter, statErr := os.Stat(own); statErr != nil || !os.SameFile(ownBefore, ownAfter) || !ownAfter.ModTime().Equal(ownBefore.ModTime()) {
+		t.Fatalf("a diff wrote the checkout's own .git/index: %v", statErr)
+	}
+	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
+	gitIndex(t, checkout, own, "add", "added.txt")
+	diff()
+	if copied := filepath.Join(indexCopies(t, store)[0], "index"); !strings.Contains(gitIndex(t, checkout, copied, "ls-files"), "added.txt") {
+		t.Fatal("after the checkout's index changed the store's copy does not hold added.txt")
+	}
+}
+
+func TestPatchesAndFileDiffsStartFromTheRefreshedCopy(t *testing.T) {
+	e, checkout, _, base := movedCheckout(t, "ws-seeded", "run-seeded")
+	if _, _, err := e.diffStats(t.Context(), "run-seeded", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	dir := wrapGit(t, e)
+	writeGitFile(t, filepath.Join(checkout, "file.txt"), "changed\n")
+	if _, err := e.livePatch(t.Context(), "run-seeded", checkout, base, "", MaxPatchBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.FileDiff(t.Context(), "run-seeded", "file.txt"); err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := filepath.Glob(filepath.Join(dir, "seeded-*"))
+	if err != nil || len(seeded) != 2 {
+		t.Fatalf("indexes staged from = %v, %v; want the live patch's and the file diff's", seeded, err)
+	}
+	for _, index := range seeded {
+		if !freshInode(t, checkout, index) {
+			t.Errorf("%s started from an index without file.txt's new inode", filepath.Base(index))
+		}
+	}
+}
+
+// twoSharedIndexes gives the checkout's index two split forms with
+// different shared indexes and returns both.
+func twoSharedIndexes(t *testing.T, checkout string) (first, second []byte) {
+	t.Helper()
+	own := filepath.Join(checkout, ".git", "index")
+	gitIndex(t, checkout, own, "update-index", "--split-index")
+	first, err := os.ReadFile(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
+	gitIndex(t, checkout, own, "-c", "splitIndex.maxPercentChange=0", "add", "added.txt")
+	second, err = os.ReadFile(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shared, _ := filepath.Glob(filepath.Join(checkout, ".git", "sharedindex.*")); len(shared) != 2 {
+		t.Fatalf("shared indexes = %v, want two", shared)
+	}
+	return first, second
+}
+
+func TestAlternatingSharedIndexesKeepOneCopy(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-shared", "run-shared")
+	own := filepath.Join(checkout, ".git", "index")
+	first, second := twoSharedIndexes(t, checkout)
+	for range 3 {
+		for _, data := range [][]byte{first, second} {
+			if err := os.WriteFile(own, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := e.diffStats(t.Context(), "run-shared", checkout, base); err != nil {
+				t.Fatal(err)
+			}
+			if copies := indexCopies(t, store); len(copies) != 1 {
+				t.Fatalf("index copies in the store = %v, want one", copies)
+			}
+			if root, _ := filepath.Glob(filepath.Join(store, "sharedindex.*")); len(root) != 0 {
+				t.Fatalf("shared indexes in the store's root = %v, want none", root)
+			}
+		}
+	}
+}
+
+func TestFailedStagingLeavesNoSharedIndexInTheStore(t *testing.T) {
+	e, checkout, store, _ := movedCheckout(t, "ws-failing", "run-failing")
+	own := filepath.Join(checkout, ".git", "index")
+	first, second := twoSharedIndexes(t, checkout)
+	dir := wrapGit(t, e)
+	writeGitFile(t, filepath.Join(dir, "fail-add"), "")
+	for range 3 {
+		for _, data := range [][]byte{first, second} {
+			if err := os.WriteFile(own, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.writeSnapshotTreeLocked(t.Context(), "run-failing", checkout); err == nil {
+				t.Fatal("staging succeeded; want the wrapper's add to fail it")
+			}
+			if root, _ := filepath.Glob(filepath.Join(store, "sharedindex.*")); len(root) != 0 {
+				t.Fatalf("shared indexes in the store's root = %v, want none", root)
+			}
+		}
+	}
+}
+
+func TestAnOlderCopyStaysWhileAGitReadsIt(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-reader", "run-reader")
+	if _, err := e.FilesTree(t.Context(), "ws-reader", "run-reader", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir := wrapGit(t, e)
+	writeGitFile(t, filepath.Join(dir, "hold"), "")
+	type result struct {
+		files []events.FileDiffStat
+		err   error
+	}
+	held := make(chan result, 1)
+	go func() {
+		files, _, err := e.diffStats(t.Context(), "run-reader", checkout, base)
+		held <- result{files, err}
+	}()
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+			break
+		}
+		if time.Since(start) > 30*time.Second {
+			t.Fatal("the held diff never started")
+		}
+	}
+	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
+	gitIndex(t, checkout, filepath.Join(checkout, ".git", "index"), "add", "added.txt")
+	if _, err := e.FilesTree(t.Context(), "ws-reader", "run-reader", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	copies := indexCopies(t, store)
+	writeGitFile(t, filepath.Join(dir, "release"), "")
+	got := <-held
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	for _, file := range got.files {
+		if file.Path == "file.txt" {
+			t.Errorf("the held diff reported file.txt as %q; its index copy went while it ran", file.Status)
+		}
+	}
+	if len(copies) != 2 {
+		t.Errorf("index copies while the held diff ran = %v, want the older and the new", copies)
+	}
+	if _, err := e.FilesTree(t.Context(), "ws-reader", "run-reader", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if copies = indexCopies(t, store); len(copies) != 1 {
+		t.Errorf("index copies after the held diff = %v, want one", copies)
+	}
+}
+
+func TestAStaleLockInTheCopyIsCleared(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-lock", "run-lock")
+	if _, _, err := e.diffStats(t.Context(), "run-lock", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	copies := indexCopies(t, store)
+	if len(copies) != 1 {
+		t.Fatalf("index copies = %v, want one", copies)
+	}
+	lock := filepath.Join(copies[0], "index.lock")
+	writeGitFile(t, lock, "")
+	old := time.Now().Add(-2 * snapshotTimeout)
+	if err := os.Chtimes(lock, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.diffStats(t.Context(), "run-lock", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatalf("a lock older than the snapshot limit is still there: %v", err)
+	}
+}
+
+func TestADetachedStoreKeepsNoCopy(t *testing.T) {
+	e, checkout, store, base := movedCheckout(t, "ws-detached", "run-detached")
+	snapshotRange(t, e, "run-detached", checkout)
+	if _, _, err := e.diffStats(t.Context(), "run-detached", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 1 {
+		t.Fatalf("index copies before detaching = %v, want one", copies)
+	}
+	if err := e.detachSnapshotStore(t.Context(), "run-detached", checkout); err != nil {
+		t.Fatal(err)
+	}
+	if repo, err := e.borrowedRepo(store); err != nil || repo == "" {
+		t.Fatalf("store after detaching borrows %q, %v; want the workspace repository", repo, err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 0 {
+		t.Fatalf("index copies after detaching = %v, want none", copies)
+	}
+	if _, _, err := e.diffStats(t.Context(), "run-detached", checkout, base); err != nil {
+		t.Fatal(err)
+	}
+	if copies := indexCopies(t, store); len(copies) != 0 {
+		t.Fatalf("index copies after a diff of the detached store = %v, want none", copies)
+	}
+}

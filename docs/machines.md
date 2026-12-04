@@ -196,6 +196,20 @@ binary's names, and `host freeze-group` and
 
 ## A host's session VMs
 
+`host serve` runs session VMs only as `aether-host.service` on a machine
+with `/dev/kvm`; without it, it logs `this machine runs no session VMs`
+and serves the link alone. The VMs live under `<data-dir>/vm` and cannot
+reach the primary's addresses, as `host serve` resolved them when it
+started; a session with egress control reaches only the hosts on the list
+the primary pushed for it. Once the link has been down for 10 seconds, no
+VM opens a new connection until the link is back. As on a server with
+session VMs, the data filesystem keeps a band the size of the machine's
+RAM free for saving the VMs' memory, and the host's reports leave it out
+of the free disk. Each numbered call on a VM (admit, create, boot, stop, save,
+restore, pause, resume, end, destroy, hold, release) is written to
+`<data-dir>/host/journal.jsonl` before the host acts on it; the primary's
+group, egress-list and list calls are not.
+
 The primary names each session VM it asks a host for by the session's
 generation, which grows each time the session gets a new VM. A host takes
 `end` and `destroy` at any generation, so a primary that has moved a

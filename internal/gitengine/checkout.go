@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -15,10 +16,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
-
-// neutralCheckoutConfig goes before every git command the server runs with
-// a session checkout as its repository.
-var neutralCheckoutConfig = []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}
 
 // Git config keys recorded in each run checkout at creation. They describe
 // the checkout to whoever works inside it; the server never reads run
@@ -320,28 +317,19 @@ func (e *Engine) refExists(ctx context.Context, repo, ref string) (bool, error) 
 }
 
 // commitAll stages and commits everything in the run's checkout, authored
-// as author and committed as Aether. Returns "", nil when the tree is
-// clean; a zero author leaves Aether as both. A non-empty signingKey is
+// as author and committed as Cloudfield. Returns "", nil when the tree is
+// clean; a zero author leaves Cloudfield as both. A non-empty signingKey is
 // the OpenSSH private key the commit is signed with.
 //
-// The checkout - .git included - is agent-writable, so anything in it
-// that names a command to run is hostile input that must never execute
-// as the server. Staging therefore runs under the server-owned scratch
-// repository, exactly as a diff snapshot does: the fork point's attributes
-// convert line endings back, linked worktrees stay out, and the checkout's
-// config is not read at all. The commit itself needs the checkout's own
-// refs, so for it hooks are pointed at an empty path, fsmonitor is
-// disabled, attribute lookups read from the empty tree instead of the
-// worktree so a planted .gitattributes cannot select a clean filter, and
-// .git/info/attributes (which GIT_ATTR_SOURCE does not override) is
-// removed outright - it is plumbing no agent legitimately writes.
-//
-// Signing is decided here for the same reason, key or no key: a planted
-// commit.gpgsign=true with gpg.ssh.program pointing into the worktree
-// would have git run that program as the server. Every one of the three
-// settings is therefore passed on the command line, which outranks the
-// checkout's config, and the key itself is copied to a private temp file
-// - never named at a path inside the checkout or the member home.
+// The checkout - .git included - is agent-writable, so git never runs with
+// it as its repository and never writes to it: no config, hook or attribute
+// of its own applies. Staging, the tree and the commit are made in a
+// server-owned scratch repository that borrows only the workspace
+// repository, under the fork point's attributes as a diff snapshot is. The
+// checkout's own objects it needs come in through upload-pack from a
+// private scratch repository that reads the checkout's objects. A pack of the new objects, the
+// branch and the index are then written into the checkout's .git through
+// handles opened without following a link, with git's lock files.
 func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error) {
 	checkout, err := e.existingCheckoutPath(run)
 	if err != nil {
@@ -350,62 +338,312 @@ func (e *Engine) commitAll(ctx context.Context, run domain.RunID, message string
 	if e.IsVMCheckout(run) {
 		return e.vmCommit(ctx, run, message, author, signingKey)
 	}
-	if rmErr := os.Remove(filepath.Join(checkout, ".git", "info", "attributes")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-		return "", fmt.Errorf("gitengine: drop checkout attributes override: %w", rmErr)
+	// A checkout without its identity record still commits; everything it
+	// reaches then comes from the checkout.
+	var repo string
+	if meta, metaErr := e.readRunMeta(run); metaErr == nil {
+		if repo, err = e.existingRepoPath(meta.Workspace); err != nil {
+			return "", err
+		}
+	} else if !errors.Is(metaErr, ErrRunMetadataNotFound) {
+		return "", metaErr
 	}
-	store, err := e.snapshotStorePath(run)
+	gitDir, objects, err := e.openCheckoutDirs(checkout)
 	if err != nil {
 		return "", err
 	}
-	// The commit is read from the checkout's own object database, so the
-	// blobs staging hashes are written there, not to the scratch store.
-	if _, _, addErr := e.gitWorktreeObjects(ctx, checkout, store, filepath.Join(checkout, ".git", "index"),
-		filepath.Join(checkout, ".git", "objects"), 0, "add", "-A"); addErr != nil {
-		return "", addErr
-	}
-	// The empty tree exists implicitly in every repository, whatever its
-	// object format, so it is resolved here rather than hardcoded.
-	emptyTree, err := e.gitIn(ctx, checkout, e.gitEnv(), slices.Concat(neutralCheckoutConfig, []string{"hash-object", "-t", "tree", os.DevNull})...)
+	defer func() { _ = gitDir.Close(); _ = objects.Close() }()
+	lock, err := lockCheckoutFile(gitDir, "index")
 	if err != nil {
 		return "", err
 	}
-	env := append(e.gitEnv(), "GIT_ATTR_SOURCE="+emptyTree)
-	git := func(args ...string) (string, error) {
-		return e.gitIn(ctx, checkout, env, slices.Concat(neutralCheckoutConfig, args)...)
+	defer lock.release()
+	if err = refuseUnfinishedOperation(gitDir); err != nil {
+		return "", err
 	}
+	scratch, err := e.scratchBeside(run, "commit")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
+	// reader reads the checkout's objects and serves them through
+	// upload-pack; source receives them and borrows the workspace
+	// repository; work stages and commits on top of source.
+	reader, source, work := filepath.Join(scratch, "reader"), filepath.Join(scratch, "source"), filepath.Join(scratch, "work")
+	borrows := map[string]string{reader: filepath.Join(checkout, ".git", "objects"), source: "", work: filepath.Join(source, "objects")}
+	if repo != "" {
+		borrows[source] = filepath.Join(repo, "objects")
+	}
+	shallow, err := checkoutShallow(gitDir)
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range []string{reader, source, work} {
+		if err = e.ensureScratchGitDir(ctx, dir, checkout); err != nil {
+			return "", err
+		}
+		if borrows[dir] != "" {
+			if _, err = borrowObjects(dir, borrows[dir], run); err != nil {
+				return "", err
+			}
+		}
+		// A shallow checkout's history ends where its .git/shallow says;
+		// each repository needs the same boundary to walk it.
+		if shallow != nil {
+			if err = os.WriteFile(filepath.Join(dir, "shallow"), shallow, 0o600); err != nil {
+				return "", fmt.Errorf("gitengine: copy checkout shallow: %w", err)
+			}
+		}
+	}
+	index := filepath.Join(work, "index")
+	if _, err = e.seedCheckoutIndex(ctx, run, checkout, index); err != nil {
+		return "", err
+	}
+	ref, head, err := e.checkoutHEADRef(checkout)
+	if err != nil {
+		return "", err
+	}
+	merges, err := checkoutMergeHeads(gitDir)
+	if err != nil {
+		return "", err
+	}
+	pick, err := checkoutPick(gitDir)
+	if err != nil {
+		return "", err
+	}
+	wanted := append([]string{head}, merges...)
+	if pick != "" {
+		wanted = append(wanted, pick)
+	}
+	commits, err := e.fetchCheckoutCommits(ctx, reader, source, wanted)
+	if err != nil {
+		return "", err
+	}
+	merges = commits[1 : 1+len(merges)]
+	// Staging reads the blobs the index names (line-ending conversion
+	// compares with them), so they are in place before it runs.
+	blobs, err := e.missingIndexBlobs(ctx, checkout, work, index)
+	if err != nil {
+		return "", err
+	}
+	if len(blobs) > 0 {
+		if err = e.fetchFromReader(ctx, reader, source, strings.Join(blobs, "\n")); err != nil {
+			return "", err
+		}
+	}
+	if _, _, err = e.gitWorktree(ctx, checkout, work, index, 0, "add", "-A"); err != nil {
+		return "", err
+	}
+	env := append(e.gitEnv(), "GIT_INDEX_FILE="+index)
 	// Only the index decides whether there is work: a worktree comparison
 	// here would run without the fork point's attributes.
 	var unchanged *exec.ExitError
-	if _, diffErr := git("diff-index", "--cached", "--quiet", "HEAD", "--"); diffErr == nil {
-		return "", nil
+	if _, diffErr := e.gitIn(ctx, work, env, "diff-index", "--cached", "--quiet", head, "--"); diffErr == nil {
+		if err = writeIndex(lock, index); err != nil {
+			return "", err
+		}
+		return "", lock.commit()
 	} else if !errors.As(diffErr, &unchanged) || unchanged.ExitCode() != 1 {
 		return "", diffErr
 	}
-	// The committer is Cloudfield - this commit is the server's act - while the
-	// author is the member the run belongs to, so the branch credits a
-	// person. A run whose owner cannot be resolved keeps Cloudfield as both.
-	args := []string{
-		"-c", "user.name=" + committerName, "-c", "user.email=" + committerEmail,
-		"-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
-	}
-	if len(signingKey) > 0 {
-		keyPath, cleanup, keyErr := writeTempSigningKey(signingKey)
-		if keyErr != nil {
-			return "", keyErr
-		}
-		defer cleanup()
-		args = append(args, "-c", "user.signingkey="+keyPath, "-c", "commit.gpgsign=true")
-	} else {
-		args = append(args, "-c", "commit.gpgsign=false")
-	}
-	args = append(args, "commit", "-m", message)
-	if author.Name != "" && author.Email != "" {
-		args = append(args, "--author="+author.String())
-	}
-	if _, err := git(args...); err != nil {
+	parents, err := e.commitParents(ctx, gitDir, work, commits[0], merges)
+	if err != nil {
 		return "", err
 	}
-	return git("rev-parse", "HEAD")
+	// A resolved cherry-pick keeps the picked commit's author and date, or
+	// its date alone when the author is given.
+	var authorDate string
+	if pick != "" {
+		ident, identErr := e.git(ctx, work, "show", "-s", "--date=raw", "--format=%an%x00%ae%x00%ad", commits[len(commits)-1])
+		if identErr != nil {
+			return "", identErr
+		}
+		name, rest, _ := strings.Cut(ident, "\x00")
+		email, date, _ := strings.Cut(rest, "\x00")
+		if author.Name == "" || author.Email == "" {
+			author = domain.GitIdentity{Name: name, Email: email}
+		}
+		authorDate = "@" + date
+	}
+	tree, err := e.gitIn(ctx, work, env, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	commit, _, err = e.commitTree(ctx, work, tree, parents, message, author, authorDate, signingKey)
+	if err != nil {
+		return "", err
+	}
+	if err = e.installPack(ctx, objects, filepath.Join(scratch, "pack"), work, []string{commit}, parents); err != nil {
+		return "", err
+	}
+	if err = writeIndex(lock, index); err != nil {
+		return "", err
+	}
+	if err = e.writeCheckoutRef(checkout, ref, commit, head); err != nil {
+		return "", err
+	}
+	for _, name := range commitStateFiles {
+		if rmErr := gitDir.Remove(name); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return "", fmt.Errorf("gitengine: remove checkout %s: %w", name, rmErr)
+		}
+	}
+	return commit, lock.commit()
+}
+
+// commitStateFiles are the files git commit removes once it has recorded a
+// pending merge, squash, cherry-pick or revert.
+var commitStateFiles = []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "SQUASH_MSG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "AUTO_MERGE"}
+
+// refuseUnfinishedOperation refuses a checkout in the middle of an operation
+// whose finish git commit would carry on and this commit cannot: a
+// cherry-pick or revert of several commits, or a merge that stashed local
+// changes to put back.
+func refuseUnfinishedOperation(gitDir *os.Root) error {
+	exists := func(name string) (bool, error) {
+		_, err := gitDir.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("gitengine: inspect checkout %s: %w", name, err)
+		}
+		return true, nil
+	}
+	refuse := func(operation, name string) error {
+		return fmt.Errorf("gitengine: the checkout has %s in progress (.git/%s); finish or abort it, then commit", operation, name)
+	}
+	if found, err := exists("MERGE_AUTOSTASH"); found || err != nil {
+		return errors.Join(err, refuse("a merge with stashed changes", "MERGE_AUTOSTASH"))
+	}
+	sequencer, err := exists("sequencer")
+	if !sequencer || err != nil {
+		return err
+	}
+	for _, name := range []string{"CHERRY_PICK_HEAD", "REVERT_HEAD"} {
+		if found, foundErr := exists(name); found || foundErr != nil {
+			return errors.Join(foundErr, refuse("a cherry-pick or revert of several commits", "sequencer"))
+		}
+	}
+	return nil
+}
+
+// checkoutShallow reads the checkout's .git/shallow, nil when there is none.
+func checkoutShallow(gitDir *os.Root) ([]byte, error) {
+	data, err := readGitFile(gitDir, "shallow", maxCheckoutShallowBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for id := range strings.Lines(string(data)) {
+		if !validObjectID(strings.TrimSuffix(id, "\n")) {
+			return nil, fmt.Errorf("gitengine: checkout shallow holds %q, not a commit id", id)
+		}
+	}
+	return data, nil
+}
+
+// checkoutPick reads the commit a resolved cherry-pick took, if any.
+func checkoutPick(gitDir *os.Root) (string, error) {
+	data, err := readGitFile(gitDir, "CHERRY_PICK_HEAD", maxCheckoutRefBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if !validObjectID(id) {
+		return "", fmt.Errorf("gitengine: checkout CHERRY_PICK_HEAD holds %q, not a commit id", id)
+	}
+	return id, nil
+}
+
+// checkoutMergeHeads reads the commits of a pending merge, if any.
+func checkoutMergeHeads(gitDir *os.Root) ([]string, error) {
+	merge, err := readGitFile(gitDir, "MERGE_HEAD", maxCheckoutMergeHeadBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var heads []string
+	for _, id := range strings.Split(strings.TrimSuffix(string(merge), "\n"), "\n") {
+		if !validObjectID(id) {
+			return nil, fmt.Errorf("gitengine: checkout MERGE_HEAD holds %q, not a commit id", id)
+		}
+		heads = append(heads, id)
+	}
+	return heads, nil
+}
+
+// commitParents is head followed by the commits of a pending merge, as git
+// commit records them: reduced to the independent ones unless the merge was
+// made with --no-ff.
+func (e *Engine) commitParents(ctx context.Context, gitDir *os.Root, work, head string, merges []string) ([]string, error) {
+	parents := append([]string{head}, merges...)
+	if len(merges) == 0 {
+		return parents, nil
+	}
+	mode, err := readGitFile(gitDir, "MERGE_MODE", maxCheckoutHeadBytes)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if string(mode) == "no-ff" {
+		return parents, nil
+	}
+	independent, err := e.git(ctx, work, append([]string{"merge-base", "--independent"}, parents...)...)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: checkout MERGE_HEAD: %w", err)
+	}
+	return strings.Fields(independent), nil
+}
+
+// missingIndexBlobs lists the blobs the staged index names that work cannot
+// read: those the checkout holds and no commit of the workspace reaches.
+func (e *Engine) missingIndexBlobs(ctx context.Context, checkout, work, index string) ([]string, error) {
+	staged, _, err := e.gitWorktree(ctx, checkout, work, index, -1, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var ids strings.Builder
+	for entry := range strings.SplitSeq(staged, "\x00") {
+		fields := strings.Fields(entry)
+		if len(fields) >= 2 && fields[0] != "160000" {
+			ids.WriteString(fields[1] + "\n")
+		}
+	}
+	if ids.Len() == 0 {
+		return nil, nil
+	}
+	out, err := e.gitInput(ctx, work, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check")
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if id, ok := strings.CutSuffix(line, " missing"); ok {
+			missing = append(missing, id)
+		}
+	}
+	slices.Sort(missing)
+	return slices.Compact(missing), nil
+}
+
+// writeIndex fills the index lock with the staged index and gives it the
+// staged index's modification time, which git compares its entries with.
+func writeIndex(lock *checkoutLock, index string) error {
+	data, err := os.ReadFile(index)
+	if err != nil {
+		return fmt.Errorf("gitengine: read staged index: %w", err)
+	}
+	info, err := os.Stat(index)
+	if err != nil {
+		return fmt.Errorf("gitengine: read staged index: %w", err)
+	}
+	return lock.write(data, info.ModTime())
 }
 
 // writeTempSigningKey copies key into a private file of the server's own

@@ -252,7 +252,7 @@ first build is 42; counting releases PR 2 on its own, it is 43 (R1 36).
 | other session paths and labels (`/run/aether-signing`, `/var/log/aether-dockerd.log`, `/tmp/aether-codex/...`, `aether-gate` ...) | `echo $SSH_AUTH_SOCK`, `ps` | rename | low | 2 | R1 | `/run/aether` | |
 | `AETHER_*` variables set in sessions (`AETHER_RUN_ID` ...) | `env`, setup scripts per `docs/environments.md` | alias and stop: `CLOUDFIELD_*` set too, `AETHER_*` forever | low | 1 | R1 | `/aether-cache` | yes |
 | `/aether-cache` and the tool cache variables | `df -h`, `go env GOCACHE` | rename; `/aether-cache` a link | low | 1 | R1 | - | |
-| containers `aether-run-*`, volume `aether-home-*` | `docker ps`, `docker volume ls` | rename (new containers) | low | 1 | R1 | - | yes |
+| containers `aether-run-*`, volume `aether-home-*` | `docker ps`, `docker volume ls` | rename new containers; the volume `aether-home-*` and `aether-image-check-*` keep their names | low | 1 | R1 | - | yes |
 | Docker labels `aether.*` | `--filter label=aether.managed=true` in `docs/install.md` | leave: saved images carry `aether.creation-key` and pass it on | none | 0 | - | - | |
 | networks `aether-agents`, `aether-egress` | `docker network ls`, one error | rename | medium | 2 | R1 | switch gate | |
 | local images `aether/member-*` | `docker images` | rename; old tags age out | medium | 1 | R1 | switch gate | |
@@ -535,14 +535,30 @@ a design stub that has not run.
   Not run, still open: D1 with `sysbox-runc` on 252 (Sysbox refused to
   install on Debian 12); the V cases on 249 and 252; V4's Relaunch of a
   session from before the move (dashboard only); M5 at the lines where the
-  mount point does not change, and M5 on 252; F2's mount-point block
-  (`--strip-components=3`) and F2 on 252; a drop-in under the alias name
-  with a file name of its own, and through a link at the old directory
-  name (S3 used one file name in both directories); the original client
-  reconnecting after an undo that stops a server already running on a new
-  key; the named cases the reviews found (The server host, below its pull
+  mount point does not change, and M5 on 252; the named cases the reviews found (The server host, below its pull
   request table); and every case that needs new code (`migrate-names`, its
   faults and `--undo`, PR 1's guards), which PR 3 runs on PR 4's harness.
+
+  Run since by PR 4's harness (`TestIntegrationSystemdHostMove`, systemd
+  249, 252 and 255 in containers, `v0.10.0`): on layout H a drop-in under
+  the alias's directory `aether-server.service.d/` whose file name the real
+  name's directory lacks is read (`DropInPaths` lists it), and so is one
+  reached through a link at the old directory name, on all three (case
+  `layout-h/dropin-own-name`); an `Environment=` line from such a drop-in
+  reaches the running server (case `layout-h/dropin-setting-takes-effect`);
+  with the same file name in both
+  directories only the real name's is read (case `dropin-under-alias`, as
+  S3). Other settings, a setting through the directory link,
+  and a drop-in with a name of its own under `cloudfield-server.service.d/`
+  while that is the alias (the installed layout): not tested. F2's
+  backups and both restore blocks up to the copy-back line, the
+  mount-point block (`--strip-components=3`) on a plain directory and on a
+  bind mount, ran on all three (case `restore-archive`). The
+  original pinned client reconnecting after an undo with a stop first, on
+  the original key, ran with a bind mount standing in for the data disk
+  and no fstab line, after each of the block's lines 2 to 5 (case
+  `undo-original-client`); with an fstab line or a `.mount` unit: not
+  tested.
 - **(ii) A scripted check on a test server, in two parts**, with a real
   Enhanced Claude Code session and a ChatGPT and a Claude connector,
   designed for MCP PR 2: Part A on today's names, on `v0.11.0-nightly.5`
@@ -856,9 +872,11 @@ Each could change a decision above; each says how it is found out.
   `journalctl -u` under an alias, the slice link, `usermod -l` and
   `groupmod -n` on a busy user, a VM saved before the move and woken after
   PR 3's rewrite (255 only), and `systemctl --user enable` of a unit whose
-  `Alias=` names an existing file. Still not run: `journalctl --user -u`
-  through a user unit's alias, drop-ins with file names of their own or
-  through a directory link, the VM cases on 249 and 252, and whether the
+  `Alias=` names an existing file. Since run by PR 4's harness on all three,
+  on layout H: a drop-in under the alias's directory with a file name of its own, and
+  one through a link at the old directory name, are both read (case
+  `layout-h/dropin-own-name`). Still not run: `journalctl --user -u`
+  through a user unit's alias, the VM cases on 249 and 252, and whether the
   guest of a VM running at the move or moved by the link only is kept (V1
   and V3 woke; the boot id they compared does not show it). Decisions 2, 4,
   12.
@@ -985,7 +1003,9 @@ on `v0.10.0`:
 - `dropin-own-name`: a drop-in under `aether-server.service.d/` with a file
   name the real name's directory lacks, and one through a link at the old
   directory name: whether each is loaded (round 1, omp 3; S3 used one file
-  name in both).
+  name in both). Ran on 249, 252 and 255: both are loaded (`DropInPaths`
+  lists `aether-server.service.d/own.conf`, and the linked directory's
+  file).
 - `vm-guest-restored`: V1 and V3 with the guest's boot id or uptime saved
   outside the guest before it sleeps; a `same-boot` against a file the
   agent rewrites at each launch does not count (round 1, omp 10; round 2,
@@ -1020,6 +1040,10 @@ PR 3, on PR 4's harness (with PR 1's guards):
 - `dropin-provenance`: `a.conf` only under the old directory and `b.conf`
   only under the new; a kill mid-move, then `--undo`: each file back in its
   own directory (round 2, omp 5).
+- `dropin-same-name-refused`: one file name under both
+  `aether-server.service.d/` and `cloudfield-server.service.d/`:
+  `migrate-names` refuses before the unit exchange and names both paths
+  (PR 4 review round 3, omp 1).
 - `rerun-no-database`: `migrate-names` rerun after the by-hand block's
   `umount`, on the empty root-disk directory: refuses, creates no database
   (round 2, Opus, noted outside that round's findings).
@@ -1291,7 +1315,11 @@ extractions were run with GNU tar 1.35 on a scratch tree (`/tmp`, not
 kept); `migrate-names` itself is not built. These lines fail for an archive
 of only the documented list: it has no member for `var/lib/aether` itself,
 so `tar` will not create the directory over the dangling link, exits 2 with
-`var/lib/aether: Cannot mkdir: File exists`, restores nothing, and every
+`var/lib/aether: Cannot mkdir: File exists` (GNU tar 1.35; GNU tar 1.34, in
+Ubuntu 22.04 and Debian 12, prints instead `Cannot open: No such file or
+directory` for each file member and `Cannot mkdir: No such file or
+directory` for each directory member; PR 4 case `restore-archive/list-by-whole-directory-steps`),
+restores nothing, and every
 copy-back `cp` fails (scratch run, trial case F2). Such an archive goes
 through the next block, which restored it on a plain directory in the same
 scratch run; F2 confirms both on a real server.
@@ -1523,8 +1551,23 @@ goes, so a boot finds one. Rerun or `--undo`. **By hand.** Nothing.
 `SYSLOG_IDENTIFIER=aether-server` stop receiving lines, silently;
 `journalctl -u aether-server` shows the time before the move. `systemctl enable
 aether-server` is refused as an alias, loudly. Unit monitors see the old unit
-gone. Drop-ins under the alias: not known; if systemd ignores them, the command
-moves `aether-server.service.d/` and leaves a link.
+gone. Drop-ins under the alias: systemd 249, 252 and 255 read a drop-in
+left in `aether-server.service.d/` after the exchange when its file name
+differs from every file in `cloudfield-server.service.d/`, and read one
+through a link at the old directory name (PR 4 case
+`layout-h/dropin-own-name`, layout H); a file of the same name in both
+directories is read only from the real name's (trial S3, both layouts; PR 4
+case `dropin-under-alias`, the installed layout). So the command need not
+move `aether-server.service.d/`, but before the exchange it refuses a file
+name both directories hold and names both paths: until the exchange the
+old directory's file is the one read, after it the new one's would be,
+silently (named case `dropin-same-name-refused`, to be added with SH-3). A file the operator
+writes into `cloudfield-server.service.d/` after the move under a name the
+old directory also holds hides the old one. That an operator's drop-ins under the old name keep
+applying rests on systemd listing their paths (`DropInPaths`), and, for an
+`Environment=` line in a file of its own name, on the running server
+getting it (PR 4 case `layout-h/dropin-setting-takes-effect`, 249, 252,
+255); whether other settings reach the running process: not tested.
 
 **Tests.** PR 4: restart by both names, a drop-in under each, `journalctl -u
 cloudfield-server` after the move, an old `install` after it.
@@ -1765,8 +1808,11 @@ SSH banner and subsystems (edge); `aether.mirror.*`, `refs/aether/*` (git);
 ### Not known
 
 - systemd 249, 252, 255 with `StateDirectory=aether` when `/var/lib/aether` is a
-  link; drop-ins under an alias; `journalctl -u` through an alias: PR 4 harness
-  on Ubuntu 22.04, Debian 12, Ubuntu 24.04.
+  link; drop-ins under an alias; `journalctl -u` through an alias: answered
+  by trial 01 and PR 4's harness on Ubuntu 22.04, Debian 12, Ubuntu 24.04
+  (on layout H, drop-ins under the alias's directory are read unless the
+  real name's directory holds a file of the same name; in the installed
+  layout only the same-name case ran).
 - Whether a VM saved before the move resumes after it. The move rewrites
   `vm.json` and `launch.json`, so no unit binds a path named through the
   link and systemd's ordering of such binds is not relied on; Cloud
@@ -2425,12 +2471,12 @@ Members: `AETHER_RUN_ID`, `AETHER_ENHANCED`, `AETHER_MANAGED_HOOKS`, `AETHER_BAC
 **Moves with.** `AETHER_CACHE_DIR`.
 **Release note.** The package cache is at `/cloudfield-cache`; `/aether-cache` is a link to it.
 
-### Containers `aether-run-*`, volume `aether-home-*` -> `cloudfield-run-*`, `cloudfield-home-*`
+### Containers `aether-run-*` -> `cloudfield-run-*` (volume `aether-home-*` keeps its name)
 
 **Readers.** People in `docker ps` and `docker volume ls`; their monitoring and `docker logs aether-run-...` aliases. Code finds containers by label (`docker.go:1013-1047`), not name, except the leftover image-check container (`internal/runtime/docker_image.go:123`) and the volume removal (`RemoveSubpathVolume`, `docker.go:441-448`). The volume is a bind handle (`type=none,o=bind`, `docker.go:413-436`): renaming it copies no data.
-**Steps.** 1. R1: prefix `cloudfield-run-` with the inner `aether-` dropped (`cloudfield-run-terminal-<member>`), `cloudfield-dictation-<owner>`, `cloudfield-image-check-<repo>`, `cloudfield-home-<hash>`; cleanup removes either name. Names are not in the fingerprint (`terminal.go:337`).
+**Steps.** 1. R1: prefix `cloudfield-run-` with the inner `aether-` dropped (`cloudfield-run-terminal-<member>`), `cloudfield-dictation-<owner>`; cleanup removes either name. Names are not in the fingerprint (`terminal.go:337`). The home volume handle `aether-home-*` and `aether-image-check-*` keep their old names on purpose and are not to be renamed later. A name only programs read keeps the old name, and v0.10.0 removes both by name, so a downgrade would leak them under a new name.
 **On a live server.** Running containers keep their names; `docker ps` shows both prefixes until the old ones end.
-**Downgrade and trial rollback.** The old binary finds every container by label. A `cloudfield-image-check-*` left by a crash waits for the new binary; a `cloudfield-home-*` handle can leak, holding no data.
+**Downgrade and trial rollback.** The old binary finds every container by label. Nothing leaks, because the two names v0.10.0 removes by name are unchanged.
 **Half-finished.** None.
 **By hand.** Nothing.
 **What breaks.** Scripts matching `aether-run-*` by name miss new containers; Docker has no name alias. `--filter label=aether.managed=true` still finds all.

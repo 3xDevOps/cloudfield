@@ -47,7 +47,7 @@ func InstallDaemonUnit(cfg syncd.Config) (path, activate string, err error) {
 	if cfg.User != "aether" && cfg.User != "" {
 		runArgs = append(runArgs, "--user", cfg.User)
 	}
-	if cfg.Remote != "aether" && cfg.Remote != "" {
+	if cfg.Remote != "" {
 		runArgs = append(runArgs, "--remote", cfg.Remote)
 	}
 	if cfg.BaseBranch != "main" && cfg.BaseBranch != "" {
@@ -84,7 +84,7 @@ func InstallDaemon(link syncd.Config) (unitPath, note string, err error) {
 	if link.RepoPath == "" {
 		link.RepoPath = "."
 	}
-	link.User, link.Remote, link.BaseBranch = "aether", "aether", "main"
+	link.User, link.Remote, link.BaseBranch = "aether", "", "main"
 	path, activate, err := InstallDaemonUnit(link)
 	if err != nil {
 		return "", "", err

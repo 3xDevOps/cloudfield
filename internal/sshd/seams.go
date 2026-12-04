@@ -202,6 +202,8 @@ type RunController interface {
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode
 	CloseRun(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus) error
+	// CloseRunAnyway is CloseRun for a person shown bootError.
+	CloseRunAnyway(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, bootError string) error
 	Relaunch(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)
 	SetArchived(ctx context.Context, run domain.RunID, actor domain.MemberID, archived bool) (*domain.Run, error)
 	// Seen clears the run's finish_unopened flag, and its outcome_unseen
@@ -234,10 +236,14 @@ type RunController interface {
 	ForgetOMPAccount(ctx context.Context, member domain.MemberID)
 	TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error)
 	ExecTerminal(ctx context.Context, member domain.MemberID, command string) (int, string, string, error)
-	// DropSpares removes the spare session kept ready for member's next
-	// launch, which no member can see or stop; with wait it returns once
-	// the spare's sandbox is gone.
+	// DropSpares removes the spare sessions kept ready for member's next
+	// launches and for their teammates' on member's account, which no
+	// member can see or stop; with wait it returns once their sandboxes
+	// are gone.
 	DropSpares(ctx context.Context, member domain.MemberID, wait bool)
+	// SpareAhead counts member as about to launch in workspace, so the
+	// spare sessions of their launches there are made or kept.
+	SpareAhead(member domain.MemberID, workspace domain.WorkspaceID)
 	SaveEnvironment(ctx context.Context, member domain.MemberID) (string, error)
 	ResetEnvironment(ctx context.Context, member domain.MemberID) error
 	// DraftEnvironment returns a recipe drafted from what member's

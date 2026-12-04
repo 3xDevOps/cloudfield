@@ -132,7 +132,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		// every remover of the checkout or its store also takes.
 		lock := e.snapshotLock(run)
 		lock.Lock()
-		tree, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		tree, _, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 		lock.Unlock()
 		if err != nil {
 			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
@@ -171,7 +171,13 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	}
 	// The staging repo reads base from the workspace repository directly, so
 	// it survives a concurrent checkout removal detaching the run's store.
-	if alternatesErr := writeEvidenceAlternates(staging, store, checkout, repo); alternatesErr != nil {
+	var checkoutObjects string
+	if checkout != "" {
+		if checkoutObjects, err = e.checkoutGitFiles(checkout); err != nil {
+			return EvidenceRevision{}, err
+		}
+	}
+	if alternatesErr := writeEvidenceAlternates(staging, store, checkoutObjects, repo); alternatesErr != nil {
 		return EvidenceRevision{}, alternatesErr
 	}
 	commit, err := e.commitEvidence(ctx, staging, tree, base, run, packetID)
@@ -408,6 +414,11 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if err != nil {
 		return err
 	}
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer
@@ -556,14 +567,14 @@ func parseDiffCount(value string) (int, error) {
 // writeEvidenceAlternates points the staging repository at the objects it
 // needs: the run's store (the snapshot tree and its blobs), the workspace
 // repository (the base commit), and the checkout when one is on disk.
-func writeEvidenceAlternates(staging, store, checkout, workspaceRepo string) error {
+func writeEvidenceAlternates(staging, store, checkoutObjects, workspaceRepo string) error {
 	objects := filepath.Join(staging, "objects")
 	if err := os.MkdirAll(filepath.Join(objects, "info"), 0o700); err != nil {
 		return fmt.Errorf("gitengine: stage evidence alternates: %w", err)
 	}
 	sources := []string{filepath.Join(store, "objects"), filepath.Join(workspaceRepo, "objects")}
-	if checkout != "" {
-		sources = append(sources, filepath.Join(checkout, ".git", "objects"))
+	if checkoutObjects != "" {
+		sources = append(sources, checkoutObjects)
 	}
 	alternates := []byte(strings.Join(sources, "\n") + "\n")
 	if err := os.WriteFile(filepath.Join(objects, "info", "alternates"), alternates, 0o600); err != nil {

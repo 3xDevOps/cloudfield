@@ -75,7 +75,7 @@ func init() {
 		usage:   "cloudfield version",
 		example: "cloudfield version",
 		run: func([]string) error {
-			_, err := fmt.Println("aether", version.String())
+			_, err := fmt.Println("cloudfield", version.String())
 			return err
 		},
 	})

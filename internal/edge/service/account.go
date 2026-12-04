@@ -91,7 +91,7 @@ func (s *Service) deleteAccount(r *http.Request, v visitor, confirm string) erro
 	if !confirms(a, confirm) {
 		return pageErr(http.StatusBadRequest, "the confirmation does not name this account: type %s", confirmText(a))
 	}
-	d, err := s.store.DeleteAccount(ctx, a.Provider, a.Subject, s.now())
+	d, err := s.store.DeleteAccount(ctx, a.Provider, a.Subject, s.now)
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return pageErr(http.StatusNotFound, "account %s no longer exists at this edge", a.ID)
 	}

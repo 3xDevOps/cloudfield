@@ -82,6 +82,9 @@ var auditedMethods = map[string]bool{
 
 	protocol.MethodAgentLoginRename: true,
 	protocol.MethodAgentLoginRemove: true,
+
+	protocol.MethodQuestionAnswer:  true,
+	protocol.MethodQuestionDismiss: true,
 }
 
 // assistantReads are the read-only methods the assistant calls that no
@@ -164,6 +167,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		State       string `json:"state"`
 		HostID      string `json:"host_id"`
 		LoginID     string `json:"login_id"`
+		QuestionID  string `json:"question_id"`
 	}
 	_ = json.Unmarshal(params, &ids)
 	type made struct {
@@ -224,6 +228,8 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		}
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
+	case protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss:
+		target = ids.QuestionID
 	}
 	// A device approval acts on no run; a run_id beside it would show the
 	// entry to that run's workspace admins.

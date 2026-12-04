@@ -317,6 +317,9 @@ cloudfield env save
 ```
 
 On another server, put the file in your home there and do the same.
+`cloudfield export` carries the recipe, and `cloudfield import` writes it
+into your home there and never runs it
+([privacy.md](privacy.md#portable-export)).
 
 A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
 logins, outside [egress control](#egress-control). Anyone who can write your
@@ -589,7 +592,9 @@ What changes:
 - The agent's program loads from a read-only disk the server builds for
   each version the home holds ([vm-guest.md](vm-guest.md#agent-programs)).
   omp (296 MB), Claude Code (377 MB) and its ACP adapter (299 MB) take
-  about 1 GB per member. A version's disk is deleted once a newer one
+  about 1 GB per member who has them installed; a session that runs
+  another member's installation on a shared account attaches that member's
+  disks. A version's disk is deleted once a newer one
   exists and no VM uses it, and the newest once no VM has used it for 7
   days.
 - No ownership pass runs over the home: every file in it shows as the
@@ -768,8 +773,9 @@ session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec
 `/workspace` as the session's user, which is never root. A session with
 extra repos (`cloudfield session --repo`) runs it in the primary one; the others are at
 `/repos/<workspace name>`. It sees the
-workspace variables, your `$HOME` and tool caches, `AETHER_RUN_ID` and
-`AETHER_WORKSPACE_ID`.
+workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
+`CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
+the same value.
 
 Install system packages with `sudo`, for example `sudo apt-get install -y
 libpq-dev`. In a Default session that `sudo` runs without asking anyone, since no
@@ -801,12 +807,25 @@ cloudfield workspace env set NODE_ENV=test API_URL=https://api.example.test
 cloudfield workspace env unset NODE_ENV
 ```
 
-A name cannot be empty or contain `=`. The server sets some variables after the
-workspace's, including `HOME`, `TERM`, `SSH_AUTH_SOCK` (the commit signing
-agent, [security.md](security.md#github-credentials-and-signing-keys)), the
-`AETHER_*` identifiers and the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity,
-so a workspace variable with one of those names has no effect. A `PATH`
-variable is kept, with `~/.local/bin` put in front.
+A name cannot be empty or contain `=`, and cannot be either name of a variable
+Cloudfield sets inside sessions, such as `AETHER_RUN_ID`, `CLOUDFIELD_RUN_ID`
+or `AETHER_ENHANCED`. Setting one, as a variable or a secret, is refused:
+
+```
+cloudfield: rpc error -32602: AETHER_ENHANCED: Cloudfield sets this name itself; it is not passed into sessions
+```
+
+A variable or secret of such a name saved before this check, or sent in the
+`environment` of `workspace.add` or `workspace.import`, is kept but not passed
+into sessions. `cloudfield workspace env list` and the dashboard show that
+note under it; unset it to remove it.
+
+The server also sets some variables after the workspace's, including `HOME`,
+`TERM`, `SSH_AUTH_SOCK` (the commit signing agent,
+[security.md](security.md#github-credentials-and-signing-keys)) and the
+`GIT_AUTHOR_*` and `GIT_COMMITTER_*` identity, so a workspace variable with one
+of those names has no effect. A `PATH` variable is kept, with `~/.local/bin`
+put in front.
 
 ### Secrets
 

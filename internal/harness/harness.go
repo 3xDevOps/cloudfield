@@ -256,6 +256,7 @@ func (d Definition) Profile() Profile {
 		p.Env = maps.Clone(registered.Env)
 		p.PermissionEnv = maps.Clone(registered.PermissionEnv)
 		p.VMState = slices.Clone(registered.VMState)
+		p.VMCacheEnv = maps.Clone(registered.VMCacheEnv)
 		p.LoginBroker = registered.LoginBroker
 		if p.ACPMode == "" {
 			p.ACPMode = registered.ACPMode
@@ -335,6 +336,11 @@ type Profile struct {
 	// sessions share. Sessions in separate VMs cannot share one, so in a
 	// session VM each directory is the session's own.
 	VMState []VMState
+	// VMCacheEnv names variables that point the CLI, in a session VM, at a
+	// directory of the member's tool caches for files it makes again when
+	// they are missing, such as a native module it unpacks at its start.
+	// Its own place for them is new in every session there.
+	VMCacheEnv map[string]string
 	// LoginBroker marks omp, whose logins the server's auth broker serves to
 	// session VMs instead of a shared account's login directory.
 	LoginBroker bool
@@ -513,7 +519,7 @@ var profiles = map[string]Profile{
 	"codex": {
 		Name:         "codex",
 		DisplayName:  "Codex",
-		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true},
+		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, HiddenSubagents: true},
 		TUIArgs:      []string{"codex", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		HeadlessArgs: []string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		ACPArgs:      []string{codexACP.Binary},
@@ -594,7 +600,10 @@ var profiles = map[string]Profile{
 		CredentialPaths: []string{".omp/agent"},
 		LoginBroker:     true,
 		VMState:         []VMState{{Dir: ".local/share/omp"}, {Dir: ".local/state/omp"}, {Dir: ".cache/omp"}},
-		LocalRoot:       ".omp",
+		// omp unpacks its native module, about 150 MB, into
+		// <PI_NATIVES_DIR>/<version> unless the file is there at its size.
+		VMCacheEnv: map[string]string{"PI_NATIVES_DIR": "omp/natives"},
+		LocalRoot:  ".omp",
 		// The WAL and shm files hold provider keys too.
 		DenyNames:       []string{"agent.db", "agent.db-wal", "agent.db-shm"},
 		InstructionArgs: []string{"--append-system-prompt", InstructionsPlaceholder},

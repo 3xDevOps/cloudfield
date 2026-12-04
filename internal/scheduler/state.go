@@ -136,9 +136,13 @@ const (
 )
 
 func publicCleanupError(cause string) string {
-	switch cause {
-	case "", cleanupEvidenceError, cleanupKeptError, cleanupRuntimeError, cleanupStateError, cleanupLookupError, cleanupUnknownError:
+	switch {
+	case cause == "", cause == cleanupEvidenceError, cause == cleanupKeptError, cause == cleanupRuntimeError,
+		cause == cleanupStateError, cause == cleanupLookupError, cause == cleanupUnknownError:
 		return cause
+	case strings.HasPrefix(cause, domain.WorkNotCapturedPrefix):
+		// captureCause bounds and redacts the boot's error as a reason.
+		return publicRunStatusReason(cause)
 	default:
 		return cleanupUnknownError
 	}

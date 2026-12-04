@@ -22,7 +22,7 @@ func init() {
 			"cloudfield workspace grant <workspace> <member-id>...\n" +
 			"cloudfield workspace revoke <workspace> <member-id>\n" +
 			"cloudfield workspace owner <workspace> <member-id>\n" +
-			"cloudfield workspace settings [--workspace <name>] [--message-others everyone|admins-only] [--child-max-live <n>]\n" +
+			"cloudfield workspace settings [--workspace <name>] [--message-others everyone|admins-only] [--questions on|off] [--child-max-live <n>]\n" +
 			"cloudfield workspace origin [--workspace <name>] [<url>|--clear]\n" +
 			"cloudfield workspace env list [--workspace <name>]\n" +
 			"cloudfield workspace env set [--workspace <name>] <NAME>=<value>...\n" +

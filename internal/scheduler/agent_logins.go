@@ -36,10 +36,6 @@ const (
 // keeps none.
 var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
 
-// ErrVMAddedLogins refuses an added login on a server that runs sessions
-// as VMs.
-var ErrVMAddedLogins = errors.New("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
-
 // ErrNoStartLogin refuses a launch that names no login when none of the
 // launcher's own logins serves without being named.
 var ErrNoStartLogin = errors.New("none of your logins starts a session unless you name it")
@@ -115,9 +111,6 @@ func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.Member
 func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberID, agent string) error {
 	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
 		return err
-	}
-	if s.sessionVMs() {
-		return ErrVMAddedLogins
 	}
 	return nil
 }
@@ -309,7 +302,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		return nil, err
 	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
-		Name:             "aether-login-" + string(sign.id),
+		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
 		Env:              plan.Env,
 		WorkingDir:       plan.Home,
@@ -727,27 +720,36 @@ func (s *Scheduler) ReconcileLogins(ctx context.Context, member domain.MemberID)
 		if running {
 			continue
 		}
-		owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
-				errs = append(errs, fmt.Errorf("login %s: %w", l.ID, removeErr))
-			}
-		case err != nil:
-			errs = append(errs, fmt.Errorf("login %s: %w", l.ID, err))
-		case owner != l.Member:
-			// Moved, the directory no longer names the volume of its old
-			// path, so it stays until that volume goes.
-			if volumeErr := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); volumeErr != nil {
-				errs = append(errs, volumeErr)
-				continue
-			}
-			errs = append(errs, s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID))
-		default:
-			errs = append(errs, s.dropKept(ctx, l.Member, l.Agent, l.ID))
-		}
+		errs = append(errs, s.reconcileLogin(ctx, l))
 	}
 	return errors.Join(errs...)
+}
+
+// reconcileLogin makes login l's directories match its row, under the
+// lock a sign-in again holds from reading the rows until Renew has moved a
+// directory in and named it, so a reconcile neither takes that directory
+// for an old one nor moves the login half renewed.
+func (s *Scheduler) reconcileLogin(ctx context.Context, l memberhome.StoredLogin) error {
+	defer s.LockLogins(l.Member)()
+	owner, err := s.cfg.Store.AgentLoginOwner(ctx, l.Agent, l.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		if removeErr := s.removeSignInLeftovers(ctx, l.Member, l.Agent, l.ID); removeErr != nil {
+			return fmt.Errorf("login %s: %w", l.ID, removeErr)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("login %s: %w", l.ID, err)
+	case owner != l.Member:
+		// Moved, the directory no longer names the volume of its old
+		// path, so it stays until that volume goes.
+		if err := s.RemoveLoginVolume(ctx, l.Member, l.Agent, l.ID); err != nil {
+			return err
+		}
+		return s.cfg.Logins.Move(l.Member, owner, l.Agent, l.ID)
+	default:
+		return s.dropKept(ctx, l.Member, l.Agent, l.ID)
+	}
 }
 
 // removeSignInLeftovers removes what a sign-in of login id that added no

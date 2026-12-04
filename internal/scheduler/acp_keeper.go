@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +17,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
+
+var enhancedExecEnv = []string{coordtransport.EnhancedEnv + "=1", envname.New(coordtransport.EnhancedEnv) + "=1", "NO_BROWSER=1"}
 
 // keeperRecord is how a server process reattaches to the keeper of a run's
 // adapter: its container-local socket, the token the server gave it, and the
@@ -51,7 +55,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 		WorkingDir:  d.s.cfg.WorktreeMount,
 		CreationKey: "acp-" + rand.Text(),
 		// A container started for a Standard run lacks both.
-		Env: append([]string{coordtransport.EnhancedEnv + "=1", "NO_BROWSER=1"}, protect...),
+		Env: append(slices.Clone(enhancedExecEnv), protect...),
 	})
 	runtime.Part(ctx, "keeper_exec")
 	if err != nil {
@@ -153,7 +157,7 @@ func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed ru
 func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
 		Argv: command, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "acp-" + rand.Text(),
-		Env: []string{coordtransport.EnhancedEnv + "=1", "NO_BROWSER=1"},
+		Env: slices.Clone(enhancedExecEnv),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)
@@ -311,24 +315,28 @@ func (d *acpDriver) stopExec(exec runtime.ManagedExec) error {
 
 // stopStaleExec stops the keeper, or the adapter an older server ran without
 // one, that an earlier open or server process started and that is not
-// reattached.
-func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) {
+// reattached. One it ran out of time to ask about may still run, so it stays
+// recorded and the open fails rather than start a second agent beside it.
+func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error {
 	d.s.mu.Lock()
 	stale := entry.agentExec
 	d.s.mu.Unlock()
 	if stale == nil {
-		return
+		return nil
 	}
 	if managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok {
 		if exec, err := managed.RecoverExec(ctx, *stale); err == nil {
 			if stopErr := d.stopExec(exec); stopErr != nil {
 				slog.Warn("scheduler: stop the earlier ACP server", "run", entry.runID, "error", stopErr)
 			}
+		} else if ctx.Err() != nil {
+			return fmt.Errorf("%w: find the earlier ACP server to stop it: %w", errKeeperUnreached, err)
 		} else {
 			slog.Info("scheduler: earlier ACP server is gone", "run", entry.runID, "error", err)
 		}
 	}
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = nil, nil })
+	return nil
 }
 
 func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {

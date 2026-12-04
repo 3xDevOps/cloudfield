@@ -293,7 +293,7 @@ func unblockAccount(ctx context.Context, s *edgestore.Store, key string, out io.
 
 func deleteAccount(ctx context.Context, s *edgestore.Store, key string, out io.Writer) error {
 	provider, subject, _ := splitAccount(key)
-	d, err := s.DeleteAccount(ctx, provider, subject, time.Now())
+	d, err := s.DeleteAccount(ctx, provider, subject, time.Now)
 	if errors.Is(err, edgestore.ErrNotFound) {
 		return fmt.Errorf("account %s does not exist at this edge", key)
 	}

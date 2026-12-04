@@ -206,8 +206,8 @@ To repeat a job that failed:
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
-The merge queue and `main` run the Docker suites on amd64 and also run the
-`arm64` job: the standard-image and browser-image builds, the smoke tests,
+The merge queue and `main` run the Docker suites on amd64, and a push to
+`main` also runs the `arm64` job: the standard-image and browser-image builds, the smoke tests,
 `make browser-smoke` and the browser runtime tests on a native arm64 runner.
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
@@ -441,6 +441,91 @@ rel=$(mktemp -d) &&
     INTEGRATION_RUN='^TestIntegrationUpgradeFromReleaseMidTurn$'
 ```
 
+## The systemd harness
+
+`TestIntegrationSystemdHostMove` (`systemd_hostmove_integration_test.go`,
+harness in `systemd_harness_integration_test.go`) runs a released
+`aether-server` under a real systemd: for systemd 249 (`ubuntu:22.04`),
+252 (`debian:12`) and 255 (`ubuntu:24.04`) it builds an image with systemd
+and Docker, and gives every case a privileged container of its own booted
+with systemd as its init. The release is laid out as `install.sh` and
+the release's own `install` command leave it, started with `systemctl enable --now`,
+and makes its own data directory and host key; cases that need a member
+link the release's client as the first, super-admin member and add a
+workspace. Each case is a step of the plan's server host move
+([docs/plans/2026-12-03-names-under-the-hood.md](plans/2026-12-03-names-under-the-hood.md#the-server-host),
+trial `research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md`)
+and asserts what the release does there today:
+
+| Case | Proves |
+| --- | --- |
+| `statedirectory-through-link` | with `/var/lib/aether` a link, the released unit (`StateDirectory=aether`) exits `238/STATE_DIRECTORY` on 249 and 252 and starts on 255; a dangling link makes no directory; `StateDirectory=cloudfield` starts on all three with the same host key |
+| `dropin-under-alias` | the installed `cloudfield-server.service` alias reads only the real name's drop-in of the same file name, and `journalctl -u cloudfield-server` has no entries |
+| `layout-h` | with the names swapped by hand (real `cloudfield-server.service`, `aether-server.service` its alias, real `cloudfield-server`, links at the old names): restart by either name and the other calls by the old name work, and `enable` by it is refused; the journal and `ps -o comm=` name `cloudfield-serv`, `ps -o args=` `/usr/local/bin/cloudfield-server`, and `journalctl -u aether-server` shows no startup; `dropin-own-name`: a drop-in under the alias's directory with a file name of its own, and one through a link at the old directory name, are both read; `dropin-setting-takes-effect`: an `Environment=` line from a drop-in under the alias's directory reaches the running server; `old-manual-rollback`: the documented manual rollback stops at its first `mv`, and with the `.prev` files renamed back it replaces the old-name links while the unit keeps running the release |
+| `slice-alias` | `cloudfield.slice` as a link to `aether.slice` is a slice of its own, without its weights |
+| `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
+| `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds the link, not the database; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
+| `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
+| `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
+| `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
+
+A bind mount of `/srv/disk` stands in for a data disk. The move's own
+cases, which need `migrate-names`, the start guards, the restore steps or
+a machine, are added by the rows that implement them.
+
+It needs Docker that can run privileged containers with a private cgroup
+namespace and its own network namespace, on cgroup v2, and network access
+for the image builds. It does not change the machine's kernel settings,
+clock, devices or consoles, and loads no kernel module itself (Docker inside
+the container may make the kernel load the netfilter modules it needs, as
+Docker on the machine does): the images mask the units that would
+(`systemdMaskedUnits` in the harness), `/proc/sys` is read-only in each
+container except its own `net` keys, and every case fails first if a
+masked unit runs or a `kernel.kptr_restrict` write is not refused. The
+test itself also reads a fixed list of the machine's kernel settings
+(`hostKernelSettings`) from `/proc/sys` before the first container and
+after the last, logs the first values, and fails on any difference.
+Download the release, its client and the release before, check them, and
+run it:
+
+```sh
+rel=$(mktemp -d) &&
+  gh release download v0.10.0 -R 3xDevOps/cloudfield -D "$rel/v0.10.0" \
+    -p aether-server-linux-amd64 -p aether-linux-amd64 -p checksums.txt &&
+  gh release download v0.9.0 -R 3xDevOps/cloudfield -D "$rel/v0.9.0" \
+    -p aether-server-linux-amd64 -p checksums.txt &&
+  (cd "$rel/v0.10.0" && grep -E ' aether(-server)?-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  (cd "$rel/v0.9.0" && grep ' aether-server-linux-amd64$' checksums.txt | sha256sum -c -) &&
+  chmod +x "$rel"/*/aether*-linux-amd64 &&
+  CLOUDFIELD_SYSTEMD_FROM="$rel/v0.10.0/aether-server-linux-amd64" \
+    CLOUDFIELD_SYSTEMD_CLIENT="$rel/v0.10.0/aether-linux-amd64" \
+    CLOUDFIELD_SYSTEMD_PREVIOUS="$rel/v0.9.0/aether-server-linux-amd64" \
+    go test -tags integration -timeout 90m -v \
+    -run '^TestIntegrationSystemdHostMove$' ./internal/server/
+```
+
+`CLOUDFIELD_SYSTEMD_VERSIONS=255` (or `249,252`) runs only those
+versions. Without `CLOUDFIELD_SYSTEMD_PREVIOUS`, `downgrade-by-hand` and
+`layout-h`'s `old-manual-rollback` skip;
+without the first two, the whole test skips, which is what CI's
+integration jobs do. With them set and no Docker daemon answering, it fails.
+
+Each case's container carries the label `cloudfield.test=systemd-harness`
+and is removed when the case ends. A run killed before its cleanups
+(Ctrl-C, the `-timeout` panic) leaves its privileged containers running;
+the next run removes those whose `-timeout` deadline has passed. With no
+run going, this removes them now:
+
+```sh
+docker ps -aq --filter label=cloudfield.test=systemd-harness | xargs -r docker rm -f
+```
+
+The three images, `cloudfield-systemd-harness:249`, `:252` and `:255`,
+stay after a run so the next one reuses them; they take about 640, 750
+and 660 MB. `docker rmi cloudfield-systemd-harness:249
+cloudfield-systemd-harness:252 cloudfield-systemd-harness:255` removes
+them.
+
 ## Real-agent smoke tests
 
 `internal/harness/smoke_integration_test.go` starts the vendors' real agent
@@ -591,6 +676,29 @@ insufficient host memory headroom`, the session stays asleep, and once
 memory is back the server wakes it once without being asked. Memory stays
 short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 4 and 8 seconds apart, so only the periodic retry can land the wake.
+`TestIntegrationRealCodexEnhancedUsageLimit`
+(`internal/server/realagents_usagelimit_integration_test.go`) answers an
+Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
+the mock's `limit` step. The real adapter returns it from `session/prompt` as
+a `usageLimitExceeded` error, and the run must end needing you with the reason
+`Usage limit reached on Ada's account; no other account is shared to fall back
+on`. The suite has no second Codex login, so it does not show the session
+moving to one.
+`TestIntegrationRealCodexEnhancedSession`
+(`internal/server/realagents_codex_integration_test.go`) reads what the real
+Enhanced Codex adapter offers without a model: its sign-in methods must be
+`api-key` and `chat-gpt-device-code` (the session's keeper sets
+`NO_BROWSER=1`, which drops `chat-gpt`), and its model option must hold three
+exact ids of the catalog Codex bundles, since the mock answers no `/models`.
+It then switches the session to the `read-only` mode, after which the session
+must still hold the whole option list, and the mock's `escalated` step asks
+Codex to run a command outside its sandbox: the session must wait on an
+approval titled by the command while the run needs you, and allowing it once
+must run the command. In `TestIntegrationRealAgents` an Enhanced session's
+`subagent` turn must also leave the newest snapshot of the call that launched
+the subagent holding the whole prompt: Claude Code's launch call, and Codex's
+`spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
+sessions.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
@@ -1077,7 +1185,7 @@ It refuses to start while a container named `aether-edge` exists, removes
 everything it creates, and takes about two and a half minutes with warm
 caches, plus about a minute for each further starting point; this tree's
 builds are made once for all of them. CI runs
-it in `edge-image.yml` in the merge queue and on `main`, and in
+it in `edge-image.yml` on every push to `main`, and in
 `release-build.yml` before a release publishes.
 
 ## Dashboard component tests
@@ -1230,9 +1338,9 @@ sudo env "PATH=$PATH" "HOME=$HOME" \
   attempt that passed.
 - A failed test keeps its scratch directory, `/tmp/aether-e2e-*`. After a session
   as root it holds root-owned files; remove it with `sudo rm -rf`.
-- In CI each shard uploads `playwright-report-<shard>` and
-  `playwright-results-<shard>` for seven days, on success and failure:
-  `gh run download <session-id> -n playwright-report-1`.
+- In CI each shard uploads one artifact, `playwright-<shard>`, for seven
+  days, on success and failure. It holds `playwright-report/` and
+  `test-results/`: `gh run download <session-id> -n playwright-1`.
 
 In CI (`CI` set) a failed test is retried once, on a new server and new
 gateways like any other test; locally nothing is retried. A test that failed
@@ -1354,7 +1462,7 @@ output from the built `dist/aether`, in a `console` block.
 ````markdown
 ```console
 $ dist/aether version
-aether 634dc0838 (634dc0838)
+cloudfield 634dc0838 (634dc0838)
 ```
 ````
 
@@ -1655,19 +1763,24 @@ required, so read them before `gh pr merge`. It skips a pull request that
 later push neither cancels the run nor starts another; marking the pull
 request ready again does both.
 
-The merge queue runs every job, so the full
-suite runs once per change, on the merge result, before `main` moves. A
-pull request whose run fails there is removed from the queue, but not always
-at once: while it stays, the groups queued behind it are built on top of it
-and fail with it. The one exception is
-`kvm`, which boots VMs: the queue runs it only when the change can affect
-the VM tests (the `vm` mode below), and the nightly run always does.
+The merge queue runs the jobs a change is likely to break: the pull request
+jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,
+before `main` moves. It also runs `kvm`, which boots VMs, when the change can
+affect the VM tests (the `vm` mode below). It leaves `arm64`, `edge-image`,
+`windows`, `windows-install` and `release-build` to the push to `main` that
+follows: they failed queue runs for reasons that were seldom the change (a
+package mirror's rate limit, a Windows runner), each such failure rebuilt
+every entry behind it, and they held most of the hosted runners a queue run
+used. A change that breaks one of them therefore reaches `main`, and the
+push's red `CI gate` is what says so; no nightly or release is built from a
+commit whose push run failed.
 
 The queue moves `main` to the commit it tested, so a push to `main` reuses
 that verdict: `scripts/ci-queue-verdict.sh` finds the merge queue run on the
 same commit that completed with conclusion success and whose `CI gate`
-passed, and the push runs only `changes` and `CI gate`, whose summary links
-that run. The push runs every job when no such run exists, when a lookup
+passed, and the push runs `changes`, whose summary links that run, `audit`, the jobs
+the queue left to it (`arm64`, `edge-image`, `windows`, `windows-install`,
+`release-build`) and `CI gate`. The push runs every job when no such run exists, when a lookup
 fails, when the push touches 300 files or more (GitHub's compare limit), or
 when it changes a file a cache key hashes (`ci-classify-areas.sh caches`).
 Caches save only from runs on `main`, because a merge queue run's caches are
@@ -1678,7 +1791,8 @@ key, and the push that reuses the verdict downloads it in `changes`, saves it
 as a cache on `main` and deletes the ones it replaces. A failure there leaves
 the older cache in use and does not fail the push. Every other cache is
 refreshed by the nightly run and by a push that runs every job, so a session
-restores those up to a day old. One of them is `lint`'s own compiler cache:
+restores those up to a day old; the jobs the queue leaves to the push save
+none on a push that only follows a queue run. One of them is `lint`'s own compiler cache:
 only `lint` builds golangci-lint, compiles every package without the race
 detector for it, and vets the client for Windows and macOS. The nightly run
 also
@@ -1691,21 +1805,23 @@ hotfix release reads that run.
 
 `CI gate` is the one required check: it passes when
 every other job passed or was skipped by its own rule, and fails when any
-failed or was cancelled. In the merge queue no rule skips a job, so there it
-passes only when every job passed: a cancellation can leave a job skipped. A
+failed or was cancelled. In the merge queue the gate counts a skipped job as
+not passed, since a cancellation can leave a job skipped; the jobs the queue
+leaves to the push are inside `suite`, which reports one result. A
 new job in `ci.yml` must be added to its `needs` list to gate `main`; a job
 in `ci-suite.yml` gates it through `suite`.
 
 `main` takes changes through a merge queue. `gh pr merge <n> --squash` adds a
 ready pull request whose `CI gate` passed; the queue batches up to five
-entries, runs the full suite on each batch's merge result, and moves `main`
+entries, runs the jobs above on each batch's merge result, and moves `main`
 only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
-merge queue jobs that install Ubuntu packages (`dashboard-e2e` and
-`release-build`) first run `.github/actions/apt-mirrors`. It asks
+job that installs Ubuntu packages on a hosted runner
+(`release-build`) first runs `.github/actions/apt-mirrors`; `dashboard-e2e`
+instead tries Playwright's install up to three times. The action asks
 `archive.ubuntu.com`, `azure.archive.ubuntu.com` and
 `mirrors.edge.kernel.org` for the release's `InRelease` file, 5 s each, and
 writes `/etc/apt/apt-mirrors.txt` with the ones that answered first, in that
@@ -1718,9 +1834,9 @@ timeout and orders the same three mirrors by asking each for `InRelease` with
 http, where a silent one costs 10 s a file. The test fails after 3 minutes
 with the build's output instead of running into `go test`'s limit.
 
-Every job runs on a GitHub-hosted runner: `ubuntu-latest` and
-`ubuntu-24.04-arm` for the Linux jobs, `windows-latest` and `windows-11-arm`
-for the Windows ones. Outside contributors' runs wait for a maintainer's approval
+A job that does not go through `azure-job.yml` (below) runs on a
+GitHub-hosted runner: `ubuntu-latest` and `ubuntu-24.04-arm` for the Linux
+jobs, `windows-latest` and `windows-11-arm` for the Windows ones. Outside contributors' runs wait for a maintainer's approval
 (`gh api repos/3xDevOps/cloudfield/actions/permissions/fork-pr-contributor-approval`
 reports `all_external_contributors`; organization members and repository
 collaborators are not asked). A fork can edit the workflows, so read its
@@ -1728,16 +1844,18 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
-The four `integration` jobs, `arm64` and `dashboard-e2e` delete about 22 GB of
-toolchains preinstalled on the runner (`.github/actions/free-disk`). The
-deletion runs as the systemd unit `free-disk` while the job restores its
-caches and builds its images. The step before the job's first test step waits
-for it, prints `df -h /` and fails the job if `rm` failed.
+On a hosted runner the four `integration` jobs, `arm64` and `dashboard-e2e`
+delete about 22 GB of toolchains preinstalled on the runner
+(`.github/actions/free-disk`); an Azure runner has the room. The deletion
+runs as the systemd unit `free-disk` while the job restores its caches, and
+in `arm64` while it builds its images too. A later step waits for it, before
+the job's commands in a job that goes through `azure-job.yml`, prints
+`df -h /` and fails the job if `rm` failed.
 
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
-| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint` |
+| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
 | `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd 1/2)`, `(sshd 2/2)`, `(cli)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS` and `CLI_PKGS`, with `-race`; the first two lists in four processes, two on each runner | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"`, `make test TEST_PKGS="..."` |
@@ -1767,10 +1885,9 @@ pass or a failure.
 A job that passes `group` stays on a hosted runner while the repository
 variable `AZURE_HOSTED_GROUPS` lists that group. The `unit-tests` jobs pass
 `unit`: they are no faster on Azure.
-`script-tests`, `unit-tests`, `store-tests`,
-`integration (scheduler, other packages)` and
-`integration (server-restart, server-flows)` run through it, so their checks
-are named `<job> / run`.
+`script-tests`, `unit-tests`, `store-tests`, `dashboard`, the four
+`integration` jobs and `dashboard-e2e` run through it, so their checks are
+named `<job> / run`.
 
 A pull request that changes only `docs/**` or root-level `*.md` files runs
 `audit` and nothing else, unless it changes a Go file there,
@@ -1833,12 +1950,13 @@ To rerun only the failed jobs of a session: `gh run rerun <session-id> --failed`
 You can work on Cloudfield from inside a Cloudfield run (an agent's container on
 a Cloudfield server). Two things differ there.
 
-A session sets `AETHER_*` variables (`AETHER_RUN_ID`, `AETHER_HARNESS`,
-`AETHER_WORKSPACE_ID` and others) that some tests read. `internal/coordcli`
-fails with them set. Unset them for the test command:
+A session sets `CLOUDFIELD_*` and `AETHER_*` variables (`CLOUDFIELD_RUN_ID`,
+`CLOUDFIELD_HARNESS`, `CLOUDFIELD_WORKSPACE_ID` and others, each also under
+its `AETHER_` name) that some tests read. `internal/coordcli` fails with them
+set. Unset both names for the test command:
 
 ```sh
-env $(env | grep -o '^AETHER_[A-Z_]*' | sed 's/^/-u /') make test
+env $(env | grep -oE '^(AETHER|CLOUDFIELD)_[A-Z_]*' | sed 's/^/-u /') make test
 ```
 
 The Docker suites need a Docker daemon inside the session. On a server with

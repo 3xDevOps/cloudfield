@@ -93,7 +93,7 @@ func TestCheckTreeBoundsStopsTreeBomb(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			start := time.Now()
-			err := e.checkTreeBounds(ctx, store, heldContent{repo: store}, tree, 1<<20, ErrSnapshotStorageLimit)
+			err := e.checkTreeBounds(ctx, store, nil, heldContent{repo: store}, tree, 1<<20, ErrSnapshotStorageLimit)
 			elapsed := time.Since(start)
 			if !errors.Is(err, ErrSnapshotStorageLimit) {
 				t.Fatalf("checkTreeBounds = %v, want ErrSnapshotStorageLimit", err)
@@ -119,13 +119,13 @@ func TestCheckTreeBoundsRefusesOversizeContent(t *testing.T) {
 	big := hashBlob(t, store, bytes.Repeat([]byte("A"), 3<<20))
 	tree := mktree(t, store, fmt.Sprintf("100644 blob %s\tbig\n", big))
 
-	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: empty}, tree, 2<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{repo: empty}, tree, 2<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("checkTreeBounds over the limit = %v, want ErrSnapshotStorageLimit", err)
 	}
-	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: empty}, tree, 8<<20, ErrSnapshotStorageLimit); err != nil {
+	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{repo: empty}, tree, 8<<20, ErrSnapshotStorageLimit); err != nil {
 		t.Fatalf("checkTreeBounds within the limit = %v, want nil", err)
 	}
-	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: store}, tree, 2<<20, ErrSnapshotStorageLimit); err != nil {
+	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{repo: store}, tree, 2<<20, ErrSnapshotStorageLimit); err != nil {
 		t.Fatalf("checkTreeBounds of held content = %v, want nil", err)
 	}
 }
@@ -147,10 +147,10 @@ func TestCheckTreeBoundsCountsABlobOnce(t *testing.T) {
 		fmt.Fprintf(&spec, "100644 blob %s\tcopy-%d\n", blob, i)
 	}
 	tree := mktree(t, store, spec.String())
-	if err := e.checkTreeBounds(t.Context(), store, heldContent{repo: empty}, tree, 3<<20, ErrSnapshotStorageLimit); err != nil {
+	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{repo: empty}, tree, 3<<20, ErrSnapshotStorageLimit); err != nil {
 		t.Fatalf("checkTreeBounds of one new blob at five paths = %v, want nil", err)
 	}
-	if err := e.checkTreeBounds(t.Context(), store, heldContent{}, tree, 3<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{}, tree, 3<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("checkTreeBounds counting every path = %v, want ErrSnapshotStorageLimit", err)
 	}
 }
@@ -169,7 +169,7 @@ func TestTreeBoundsLeaveFreeDiskToStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := mktree(t, store, fmt.Sprintf("100644 blob %s\tbig\n", claimedBlob(t, store, free+(1<<30))))
-	if err = e.checkTreeBounds(t.Context(), store, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit); err != nil {
+	if err = e.checkTreeBounds(t.Context(), store, nil, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit); err != nil {
 		t.Fatalf("checkTreeBounds of a tree larger than the free disk = %v, want nil", err)
 	}
 	if err = e.checkStagedTree(t.Context(), store, store, heldContent{}, tree, 1<<62, ErrSnapshotStorageLimit, true); !errors.Is(err, ErrSnapshotStorageLimit) {
@@ -242,7 +242,7 @@ func TestStagedTreeCountsRegularFilesOnly(t *testing.T) {
 	if err := e.checkStagedTree(t.Context(), store, store, heldContent{}, tree, 1<<20, ErrSnapshotStorageLimit, true); err != nil {
 		t.Fatalf("checkStagedTree of a 1 MiB file and a link at a 1 MiB limit = %v, want nil", err)
 	}
-	if err := e.checkTreeBounds(t.Context(), store, heldContent{}, tree, 1<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err := e.checkTreeBounds(t.Context(), store, nil, heldContent{}, tree, 1<<20, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("checkTreeBounds of a 1 MiB file and a link at a 1 MiB limit = %v, want ErrSnapshotStorageLimit", err)
 	}
 }
@@ -311,7 +311,7 @@ func captureBoundsModes(t *testing.T, e *Engine, run domain.RunID, checkout stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := e.scratchIndex(store, checkout, run)
+	index, err := e.scratchIndex(t.Context(), store, checkout, run)
 	if err != nil {
 		t.Fatal(err)
 	}

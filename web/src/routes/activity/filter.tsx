@@ -31,6 +31,33 @@ const filterTypes: EventType[] = [
   'member.changed',
 ]
 
+/**
+ * The filter types whose events the server publishes with a run id, so their
+ * rows carry a session link. Mixed types are a guess: every event ('') and
+ * workspace.timeline are taken as session events, workspace.presence as the
+ * workspace heartbeat's, which has no run.
+ */
+export const runTypes = new Set<string>([
+  '',
+  'run.status',
+  'run.retention',
+  'run.input',
+  'run.title',
+  'run.agent',
+  'run.diff',
+  'workspace.timeline',
+  'workspace.room_message',
+  'run.controller',
+  'run.cost',
+  'run.usage_limit',
+  'run.account',
+  'run.overlap',
+  'coord.message',
+  'git.branch',
+  'run.protected',
+  'sync.conflict',
+])
+
 export const agentMessages = '@messages'
 
 export type Option = [value: string, label: string]

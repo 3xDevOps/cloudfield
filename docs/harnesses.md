@@ -103,7 +103,19 @@ You do this once per agent, per person.
    The environment has no `cloudfield` command, so run
    `cloudfield` commands on your computer, never in this shell.
 
-2. Sign in:
+2. Sign in. In the dashboard, **Agents** > **Sign in** on the agent's row opens
+   the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)); it runs
+   the agent's own sign-in command (the **Sign in** column above, such as
+   `claude auth login`) in a new tab of your environment terminal. The dialog
+   does not forward ports. Its **Copy link** and **Open sign-in page** buttons
+   appear only for Claude Code's and Codex's own sign-in hosts. When the
+   sign-in link redirects to a `localhost` callback (a loopback OAuth link,
+   as opencode, pi and omp print), the dialog shows it only in its terminal:
+   run `cloudfield forward terminal <callback-port>` on your computer, then
+   copy the link the sign-in printed and open it on that computer. Or sign in
+   in a terminal tab of the Environment page on a gateway that can forward,
+   where clicking the link starts the forward. The alternative, from your own
+   computer:
 
    ```sh
    cloudfield agent login <name>
@@ -112,8 +124,8 @@ You do this once per agent, per person.
    On a terminal, this opens the environment's terminal with the agent's
    sign-in command typed (the **Sign in** column above); finish it there. The
    environment has no browser: open the URL the CLI prints in your own browser.
-   In the dashboard, clicking an OAuth URL with a loopback redirect starts the
-   callback forward for you. From the CLI, start it yourself in a second
+   In a dashboard terminal tab (not the sign-in dialog), clicking an OAuth URL
+   with a loopback redirect starts the callback forward for you. From the CLI, start it yourself in a second
    terminal on your computer before you finish the browser flow:
 
    ```sh
@@ -141,6 +153,8 @@ You do this once per agent, per person.
      cloudfield agent login claude
    An API key stored as a workspace secret works instead: docs/harnesses.md#use-an-api-key
    ```
+
+   The dashboard's **Agents** > **Sign in** needs no terminal of your own.
 
 3. Check the agent:
 
@@ -240,8 +254,9 @@ While the server knows a login is signed out:
 
 | Where | What you see |
 | --- | --- |
-| Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in on Agents**, on every page but Agents and the refused session, which show it themselves |
-| **Agents** page, **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem, and **Log in** |
+| Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
+| **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
+| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem and no sign-in action: **Open Agents** is the route. The signed-out band offers **Sign in again** there only when the server has the terminal socket |
 | Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cloudfield status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cloudfield agent login claude` |
@@ -271,7 +286,7 @@ the server cannot see, such as an `apiKeyHelper` or `env` in
 `~/.claude/settings.json`, does not lift the refusal: remove the dead OAuth
 login with the agent's own sign-out, or sign in again.
 
-The account's owner signs in again on the **Agents** page (**Log in**) or with
+The account's owner signs in again on the **Agents** page (**Sign in again**) or with
 `cloudfield agent login <name>`. Nothing needs dismissing: every surface reads the
 login again and clears by itself.
 
@@ -313,8 +328,8 @@ where `<home>` is what `echo "$HOME"` prints in `cloudfield terminal`: `/root`, 
 
 ### Per-agent setup
 
-Run each login in your environment's shell, which `cloudfield terminal` opens from
-your computer. API keys set in the server's environment
+Run each login from the dashboard's **Agents** page, or in your environment's
+shell, which `cloudfield terminal` opens from your computer. API keys set in the server's environment
 (`/etc/aether/aether-server.env` with the shipped systemd unit) replace the
 login. To send an agent through a model gateway such as LiteLLM or OpenRouter,
 also set the base-URL variable its section names. A variable Cloudfield does not
@@ -352,7 +367,7 @@ that is a symlink leaving your home. Cloudfield reads the profile directory at
 `~/.config/anthropic`; a workspace variable `ANTHROPIC_CONFIG_DIR` or
 `ANTHROPIC_PROFILE` that points Claude Code elsewhere is not followed.
 
-`cloudfield agent login claude --as <name>` adds a login beside this one
+**Agents** > **Add login**, or `cloudfield agent login claude --as <name>`, adds a login beside this one
 ([agents.md](agents.md#several-logins)). A session on an added login mounts,
 from the login's directory on the server, its `credentials.json` over
 `~/.claude/.credentials.json` and its `anthropic/` at `~/.config/anthropic`;
@@ -829,6 +844,19 @@ an Isolated session keeps its own, so nothing it writes there reaches the home.
 omp's memories, history and model cache are each session's own. Settings in
 `~/.omp/agent/config.yml` stay shared.
 
+At its start omp unpacks its native module, 130 to 150 MB, into
+`<omp version>/` of its natives directory, unless the file is there at its
+size. In an omp session's VM that directory is not in the session's own
+`~/.local/share/omp`, where every session would unpack it again:
+`PI_NATIVES_DIR` is `/aether-cache/omp/natives`, in the member's tool caches
+([environments.md](environments.md#sessions-in-virtual-machines)), unless the
+workspace sets the variable. One session of the member unpacks a version, and
+the sessions that start after its caches became the member's newest read it
+from there. Only the member's own sessions write those caches, the sessions
+that also write the member's home and omp plugins, and what an Isolated
+session writes to them never goes back. An omp release that does not read
+`PI_NATIVES_DIR` (18.0.0 does not, 18.10.0 does) unpacks in every session.
+
 The server checks every request: a session reaches only the broker of the
 account it runs on, while it is open and its launcher may still launch on that
 account. A session on another member's account may only read the logins,
@@ -960,9 +988,9 @@ environment.
 Cloudfield gives each session its role card and the co-author rule
 ([agent instructions](coordination.md#agent-instructions)), followed by the
 [team memory brief](memory.md#what-sessions-see-automatically). An Enhanced
-Claude Code session made from a
+session made from a
 [spare](enhanced-sessions.md#spare-sessions) has the text of the spare's
-start, up to 15 minutes before the launch. How the text reaches the agent
+start, up to 2 hours before the launch. How the text reaches the agent
 depends on the agent:
 
 | Agent | Delivery |
@@ -1237,7 +1265,9 @@ mounts.
 - Antigravity has no Enhanced mode.
 - Only Claude Code and oh-my-pi can switch a running session between Standard
   and Enhanced ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
-- Codex subagents do not nest in the Enhanced timeline.
+- Codex subagents do not nest in the Enhanced timeline: Cloudfield does not
+  ask Codex for subagent sessions, so a spawn shows as a `spawnAgent` tool
+  call holding its prompt, and the subagent's own work is not shown (#1900).
 - Antigravity has no hooks and no idle wake. A
   [subsession](teams.md#subsessions) refuses it Standard, so it runs
   Background there.

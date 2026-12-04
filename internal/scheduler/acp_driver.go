@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"path"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -31,6 +32,11 @@ const (
 	// acpConnectTimeout bounds starting the adapter and opening its session:
 	// a cold npm adapter takes seconds, a hung one must not hold a launch.
 	acpConnectTimeout = time.Minute
+	// acpReattachTimeout bounds a wake reaching the keeper of the agent its
+	// VM was saved with, apart from acpConnectTimeout: a guest still loading
+	// its memory after a restore, or short of CPU, takes its time to answer,
+	// and the agent it holds is worth the wait.
+	acpReattachTimeout = 2 * time.Minute
 	// acpLoginTimeout bounds the store and home reads behind a turn's end.
 	acpLoginTimeout = 10 * time.Second
 	// acpRecoveryWait bounds how long a call waits for recovery.
@@ -68,10 +74,12 @@ type acpDriver struct {
 	ops     map[domain.RunID]*opLock
 	waiters map[domain.RunID]*waiter
 	opening map[domain.RunID]*opening
+	ahead   map[domain.RunID]*keeperAhead
 	// behind holds the prompts that waited for a turn to end when a save
 	// detached the run's session, until the session that adopts it takes
 	// them or the run has no agent to take them.
-	behind map[domain.RunID][]acphost.Queued
+	behind    map[domain.RunID][]acphost.Queued
+	reminders sync.WaitGroup
 }
 
 // opLock and waiter entries live only while someone holds or waits on them.
@@ -113,6 +121,7 @@ func newACPDriver(s *Scheduler) *acpDriver {
 		waiters: make(map[domain.RunID]*waiter),
 		behind:  make(map[domain.RunID][]acphost.Queued),
 		opening: make(map[domain.RunID]*opening),
+		ahead:   make(map[domain.RunID]*keeperAhead),
 	}
 }
 
@@ -456,17 +465,22 @@ const (
 
 var errKeeperUnreached = errors.New("reattach to the agent's keeper")
 
+func (s *Scheduler) reattachTimeout() time.Duration {
+	return cmp.Or(s.cfg.reattachTimeout, acpReattachTimeout)
+}
+
 func (d *acpDriver) connect(ctx context.Context, entry *supervised, how acpOpen) {
 	defer d.lockOp(entry.runID)()
 	d.connectLocked(ctx, entry, how)
 }
 
 func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how acpOpen) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpConnectTimeout)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
 	if err := d.open(ctx, entry, how); err != nil {
 		if acphost.AuthRequired(err) {
-			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(ctx, entry.runID), err, refusedUnrestarted))
+			loginCtx, cancel := context.WithTimeout(ctx, acpLoginTimeout)
+			err = fmt.Errorf("%w; %s", err, d.s.loginRefusedAdvice(d.s.runLogin(loginCtx, entry.runID), err, refusedUnrestarted))
+			cancel()
 			// A Background run's exit detail keeps only its start.
 			d.s.mu.Lock()
 			if entry.launchMode == domain.LaunchHeadless {
@@ -488,18 +502,22 @@ func (d *acpDriver) connectLocked(ctx context.Context, entry *supervised, how ac
 // openContinue or openWake, and returns the failure instead of recording it.
 func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acpOpen) error {
 	defer d.lockOp(entry.runID)()
-	ctx, cancel := context.WithTimeout(ctx, acpConnectTimeout)
-	defer cancel()
 	return d.open(ctx, entry, how)
 }
 
 // open runs under the run's op lock. openRestore and openWake with no live
 // session first reattach to the keeper an earlier server process, or the
 // VM a wake restored, left running and adopt its session; every other open,
-// or a reattach that failed while ctx was live, stops that keeper and starts
-// the adapter under a new one. One that ctx's end cut short proves nothing
-// about the keeper, which stays recorded for the next open.
-func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) error {
+// or a reattach that failed in time, stops that keeper and starts the
+// adapter under a new one. A reattach that ran out of time proves nothing
+// about the keeper, which stays recorded, and its agent running, for the
+// next open. An open has acpConnectTimeout; a wake's reattach has
+// acpReattachTimeout instead, and what follows it acpConnectTimeout anew.
+func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) error {
+	ctx, cancel := context.WithTimeout(parent, acpConnectTimeout)
+	defer cancel()
+	ahead := d.takeKeeperAhead(entry.runID)
+	defer func() { d.dropKeeperAhead(entry.runID, ahead) }()
 	if err := d.stopAdapterLocked(ctx, entry.runID); err != nil {
 		slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", err)
 	}
@@ -515,36 +533,11 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		d.setRun(entry.runID, &acpRun{err: errors.New("the container is paused")})
 		return nil
 	}
-	run, err := d.s.cfg.Store.GetRun(ctx, entry.runID)
-	if err != nil {
-		return fmt.Errorf("load session: %w", err)
-	}
-	profile, argv, err := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	a, err := d.agentCommand(ctx, entry.runID)
 	if err != nil {
 		return err
 	}
-	adapter := argv[domain.LaunchACP]
-	if len(adapter) == 0 {
-		return fmt.Errorf("agent %q has no ACP command", run.Harness)
-	}
-	if profile.ACPEffortArgs {
-		adapter = append(slices.Clone(adapter), profile.EffortLaunchArgs(run.Effort)...)
-	}
-	var cli, version string
-	if tui := argv[domain.LaunchTUI]; len(tui) > 0 {
-		cli = tui[0]
-	}
-	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
-		var readErr error
-		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
-			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", entry.runID, "error", readErr)
-		}
-	}
-	command := profile.ACPCommand(adapter, cli, version)
-	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
-	if !ok {
-		return fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
-	}
+	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
 	// A restart during a launch's open, or a move after one that failed,
 	// leaves no session to restore: the run's first one is still owed, with
 	// its mode, model, effort and task, whatever a keeper of the unfinished
@@ -566,15 +559,23 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		return err
 	}
 	runtime.Part(ctx, "agent_prep")
-	var protect []string
-	if profile.ShellPrefixEnv != "" {
-		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
-	}
 	var exec, bridge runtime.ManagedExec
 	var keeper *acpkeeper.Client
 	var adopt *acphost.Adoption
 	if (how == openRestore || how == openWake || how == openSent) && kept && !fresh {
-		exec, keeper, bridge, err = d.reattach(ctx, entry, managed, cid, protect)
+		reach := ctx
+		if how == openWake {
+			var stop context.CancelFunc
+			reach, stop = context.WithTimeout(parent, d.s.reattachTimeout())
+			defer stop()
+		}
+		exec, keeper, bridge, err = d.reattach(reach, entry, managed, cid, protect)
+		unreached := reach.Err() != nil
+		if how == openWake {
+			var stop context.CancelFunc
+			ctx, stop = context.WithTimeout(parent, acpConnectTimeout)
+			defer stop()
+		}
 		if err == nil {
 			state := keeper.State()
 			adopt = &acphost.Adoption{Initialize: state.Initialize, Session: state.Session, SessionID: state.SessionID, ReplayWait: acpRecoveryWait, Subagents: state.Subagents}
@@ -583,7 +584,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 			}
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
 		} else {
-			if ctx.Err() != nil {
+			if unreached {
 				return fmt.Errorf("%w: %w", errKeeperUnreached, err)
 			}
 			slog.Warn("scheduler: reattach to the agent's keeper", "run", entry.runID, "error", err)
@@ -601,11 +602,32 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	case keeper != nil:
 		_, _ = stderr.Write([]byte(keeper.State().Stderr))
 	default:
-		if err = d.restoreHome(ctx, entry); err != nil {
-			return err
+		if ahead != nil {
+			<-ahead.done
+			late := ahead.ctx.Err() != nil
+			ahead.cancel()
+			runtime.Part(ctx, "keeper_wait")
+			runtime.JoinParts(ctx, ahead.ctx)
+			if ahead.err != nil {
+				return ahead.err
+			}
+			exec, keeper, bridge, err = ahead.exec, ahead.keeper, ahead.bridge, ahead.startErr
+			ahead = nil
+			// A start that ran out of its own time, which this open still
+			// has some of, proves nothing about the container's binary:
+			// the guest was slow, and the agent is not run without a keeper.
+			if err != nil && late {
+				return err
+			}
+		} else {
+			if err = d.restoreHome(ctx, entry); err != nil {
+				return err
+			}
+			if err = d.stopStaleExec(ctx, entry); err != nil {
+				return err
+			}
+			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
 		}
-		d.stopStaleExec(ctx, entry)
-		exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
 		if err == nil {
 			break
 		}
@@ -636,12 +658,16 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	var mcp []acp.McpServer
 	if coordDir != "" {
 		// Set either way: a container first launched for Standard has it.
-		card := acp.EnvVariable{Name: coordtransport.RoleCardEnv}
+		card := ""
 		if systemPrompt != "" {
-			card.Value = "1"
+			card = "1"
+		}
+		var env []acp.EnvVariable
+		for _, name := range envname.Names(coordtransport.RoleCardEnv) {
+			env = append(env, acp.EnvVariable{Name: name, Value: card})
 		}
 		mcp = []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: []acp.EnvVariable{card},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
 		}}}
 	}
 	r := &acpRun{exec: exec, keeper: keeper, bridge: bridge, stderr: stderr}
@@ -659,10 +685,11 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
-		SystemPrompt: systemPrompt,
-		ClaudeCode:   profile.Capabilities.BackgroundTasks,
-		AgentCommand: adapter[0],
-		TitleLookup:  titleLookup,
+		SystemPrompt:    systemPrompt,
+		ClaudeCode:      profile.Capabilities.BackgroundTasks,
+		HiddenSubagents: profile.Capabilities.HiddenSubagents,
+		AgentCommand:    adapter[0],
+		TitleLookup:     titleLookup,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports

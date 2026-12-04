@@ -900,7 +900,23 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 	e.rt.mu.Lock()
 	e.rt.volumeErr = nil
 	e.rt.mu.Unlock()
-	if err := e.sched.ReconcileLogins(ctx, ""); err != nil {
+	// A sign-in again of the old owner's that settles holds their logins
+	// lock until it has named its directory; the move waits for it.
+	unlock := e.sched.LockLogins(e.member.ID)
+	done := make(chan error, 1)
+	go func() { done <- e.sched.ReconcileLogins(ctx, "") }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("a reconcile finished while a sign-in held the old owner's logins lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := os.Lstat(old); err != nil {
+		unlock()
+		t.Fatalf("the login's directory while a sign-in held the lock: %v; want it where it was", err)
+	}
+	unlock()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	e.rt.mu.Lock()

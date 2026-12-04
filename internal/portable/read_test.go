@@ -15,14 +15,34 @@ func TestReadIsStrict(t *testing.T) {
 	f := New(time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), "v0.11.0", include)
 	f.AddPreference("preference", Preference{Text: "Prefer table output for lists", Workspace: "api"})
 	f.AddNote("note", Note{Workspace: "api", Kind: "convention", Text: "Use bun in web/.", Scope: "workspace"})
+	recipe := "#!/bin/sh -e\nsudo apt-get install -y postgresql-client\n"
+	f.SetRecipe("recipe", []byte(recipe))
 	b, err := f.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, unknown, err := Read(append(b[:len(b)-2], []byte(`,"recipe":{},"settings":[]}`)...))
+	if !strings.Contains(string(b), `"lines": [
+      "#!/bin/sh -e",
+      "sudo apt-get install -y postgresql-client",
+      ""
+    ]`) {
+		t.Fatalf("the recipe is not written as lines:\n%s", b)
+	}
+	got, unknown, err := Read(append(b[:len(b)-2], []byte(`,"logins":{},"settings":[]}`)...), true)
 	if err != nil || !slices.Equal(got.Preferences, f.Preferences) || len(got.Notes) != 1 || got.Notes[0].Text != f.Notes[0].Text ||
-		!got.ExportedAt.Equal(f.ExportedAt) || !slices.Equal(unknown, []string{"recipe", "settings"}) {
+		!got.ExportedAt.Equal(f.ExportedAt) || !slices.Equal(unknown, []string{"logins", "settings"}) || string(got.Recipe.Content()) != recipe {
 		t.Fatalf("Read = %+v, %q, %v", got, unknown, err)
+	}
+	// Without recipe the key is left alone unread, whatever it holds;
+	// a repeated top-level key is refused either way.
+	for _, raw := range []string{`{"lines":["echo ok"]}`, `null`} {
+		got, unknown, err = Read([]byte(`{"format":"cloudfield-export","version":1,"recipe":`+raw+`}`), false)
+		if err != nil || got.Recipe != nil || !slices.Equal(unknown, []string{"recipe"}) {
+			t.Errorf("Read(recipe %s) without recipe = %+v, %q, %v", raw, got, unknown, err)
+		}
+	}
+	if _, _, err = Read([]byte(`{"format":"cloudfield-export","version":1,"recipe":null,"recipe":null}`), false); err == nil || !strings.Contains(err.Error(), "holds its recipe twice") {
+		t.Errorf("a repeated recipe key without recipe = %v", err)
 	}
 	for file, want := range map[string]string{
 		`{"format":"cloudfield-export","version":2}`:                                                                                              "the export file is version 2; this Cloudfield reads version 1, and a newer one may read it",
@@ -45,12 +65,18 @@ func TestReadIsStrict(t *testing.T) {
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","path":"settings.json"}]}`:                       "the export file's files: a key twice, or a key not written as cloudfield export writes it, before byte 44",
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"commands/\ud800.md"}]}`:                                     "not a Cloudfield export file: an escaped UTF-16 surrogate without its pair at byte 86",
 		`{"format":"cloudfield-export","version":1,"files":[{"agent":"claude","path":"CLAUDE.md","mode":"755"}]}`:                                 "the export file's files: a key it does not have, or a value it cannot read, before byte 52",
+		`{"format":"cloudfield-export","version":1,"recipe":{"sha256":"00","lines":[]},"recipe":{"sha256":"01","lines":[]}}`:                      "the export file holds its recipe twice, before byte 86",
+		`{"format":"cloudfield-export","version":1,"x":1,"x":2}`:                                                                                  "the export file holds a key twice, before byte 51",
+		`{"format":"cloudfield-export","version":1,"recipe":{"sha256":"00","lines":["sudo rm -rf /"]}}`:                                           "the export file's recipe does not match its sha256",
+		`{"format":"cloudfield-export","version":1,"recipe":{"lines":["sudo rm -rf /"]}}`:                                                         "the export file's recipe does not match its sha256",
+		`{"format":"cloudfield-export","version":1,"recipe":{"sha256":"","lines":[],"mode":"755"}}`:                                               "the export file's recipe: a key it does not have, or a value it cannot read, before byte 37",
+		`{"format":"cloudfield-export","version":1,"recipe":{"sha256":"","LINES":[]}}`:                                                            "the export file's recipe: a key twice, or a key not written as cloudfield export writes it, before byte 20",
 	} {
-		if _, _, err := Read([]byte(file)); err == nil || err.Error() != want {
+		if _, _, err := Read([]byte(file), true); err == nil || err.Error() != want {
 			t.Errorf("Read(%.80s) = %v, want %q", file, err, want)
 		}
 	}
-	if _, _, err := Read([]byte(`{"format":"cloudfield-export","version":1,"notes":[` + strings.TrimSuffix(strings.Repeat("{},", MaxNoteItems), ",") + `]}`)); err != nil {
+	if _, _, err := Read([]byte(`{"format":"cloudfield-export","version":1,"notes":[`+strings.TrimSuffix(strings.Repeat("{},", MaxNoteItems), ",")+`]}`), true); err != nil {
 		t.Errorf("Read of %d notes = %v", MaxNoteItems, err)
 	}
 }
@@ -63,12 +89,12 @@ func TestReadRefusesHalfASurrogatePair(t *testing.T) {
 	}
 	for workspace, at := range map[string]int{`team\ud800`: 69, `team\udc00`: 69, `\ud800\u0041`: 65, `\ud83d`: 65} {
 		want := fmt.Sprintf("not a Cloudfield export file: an escaped UTF-16 surrogate without its pair at byte %d", at)
-		if _, _, err := Read(note(workspace)); err == nil || err.Error() != want {
+		if _, _, err := Read(note(workspace), true); err == nil || err.Error() != want {
 			t.Errorf("Read(workspace %s) = %v, want %q", workspace, err, want)
 		}
 	}
 	for workspace, want := range map[string]string{`\ud83d\ude00`: "\U0001F600", "team\ufffd": "team\ufffd", `\\ud800`: `\ud800`, `\ufffd`: "\ufffd"} {
-		f, _, err := Read(note(workspace))
+		f, _, err := Read(note(workspace), true)
 		if err != nil || f.Notes[0].Workspace != want {
 			t.Errorf("Read(workspace %s) = %v, %v; want workspace %q", workspace, f, err, want)
 		}

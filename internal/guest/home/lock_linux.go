@@ -1,9 +1,11 @@
 package home
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -19,12 +21,16 @@ const (
 	maxLockRanges = 4096
 	maxLockLinks  = 4096
 	offsetMax     = 1<<63 - 1
+	// maxWaiters bounds the VM's Lock calls that wait at once, each on one
+	// of its maxStreams.
+	maxWaiters = 32
 )
 
 // locks are a VM's host locks; server.mu guards them. A byte-range owner's
-// locks on a file live on a descriptor of their own, as open file
-// description locks, so they never conflict with each other and closing
-// any other descriptor of the file keeps them. A flock lives on the
+// locks on a file through one share live on a descriptor of their own, as
+// open file description locks, so they never conflict with each other and
+// closing any other descriptor of the file keeps them. Through two shares
+// of one host file they conflict, as two VMs' do. A flock lives on the
 // handle's own descriptor. On a read-only share both live on a memfd per
 // file instead, so they hold only within the VM and never lock the host
 // file. Lock state belongs to an open file, never to a handle id, which
@@ -40,15 +46,17 @@ type locks struct {
 	links  int
 }
 
+// recordKey keeps an owner's locks on one host file apart for each share it
+// reaches the file through, as the guest's inodes do.
 type recordKey struct {
 	node, owner uint64
-	readOnly    bool
+	share       *share
 }
 
-// record is one owner's byte ranges on one file. It ends with its last
-// range, at LockRelease, or when any handle a lock was taken through is
-// released: the owner closed a descriptor of the file, which ends its
-// locks even when the guest's flush did not reach the service.
+// record is one owner's byte ranges on one file through one share. It
+// ends with its last range, at LockRelease, or when the last handle a lock
+// was taken through is released, which ends its locks even when the
+// guest's flush did not reach the service.
 type record struct {
 	fd       int
 	writable bool
@@ -71,48 +79,99 @@ type flockHeld struct {
 	typ   int16
 }
 
-func (s *server) Lock(_ context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeErrnoReply, error) {
-	if req.GetType() > unix.F_UNLCK || !req.GetFlock() && !validSpan(req) {
+func (s *server) Lock(ctx context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeErrnoReply, error) {
+	gen := s.renew()
+	if req.GetType() > unix.F_UNLCK || !req.GetFlock() && !validSpan(req) || req.GetWait() && req.GetType() == unix.F_UNLCK {
 		return &guestpb.HomeErrnoReply{Errno: int32(unix.EINVAL)}, nil
 	}
-	errno := s.locked(req, func(f *openFile, node uint64) syscall.Errno {
-		if req.GetFlock() {
-			return s.locks.flock(f, node, int16(req.GetType()))
+	cancel := context.CancelFunc(func() {})
+	if req.GetWait() {
+		ctx, cancel = context.WithTimeout(ctx, s.waitSlice)
+		defer cancel()
+	}
+	var first *openFile
+	var seq, answerGen uint64
+	try := func() syscall.Errno {
+		var errno syscall.Errno
+		errno, seq, answerGen = s.locked(req, &first, func(f *openFile, node uint64) syscall.Errno {
+			// A waiter outlives no lapse: its guest has been silent since.
+			if req.GetWait() && (superseded(ctx) || s.lockGen != gen) {
+				cancel()
+			}
+			switch h := s.locks.flocks[f]; {
+			case req.GetWait() && ctx.Err() != nil:
+				return unix.EAGAIN
+			case req.GetWait() && req.GetFlock() && h != nil && h.typ != int16(req.GetType()):
+				// A non-blocking flock of another type would convert, and
+				// a refused conversion drops the held flock.
+				return unix.EEXIST
+			case req.GetWait() && req.GetFlock() && h != nil:
+				return 0
+			case req.GetFlock():
+				return s.locks.flock(f, node, int16(req.GetType()))
+			}
+			return s.locks.setRange(f, node, req)
+		})
+		return errno
+	}
+	errno := try()
+	if req.GetWait() && errno == unix.EAGAIN && ctx.Err() == nil {
+		errno = s.wait(ctx, try)
+	}
+	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq, LockGen: answerGen}, nil
+}
+
+// wait tries again, with a backoff, until try takes the lock or fails
+// otherwise, or ctx ends. Each try is non-blocking and runs under s.mu,
+// which nothing holds between tries; a host call blocked in the kernel
+// could not be stopped once its call ended. ctx bounds the polling, not
+// the answer: a try can queue on s.mu behind a slow call.
+func (s *server) wait(ctx context.Context, try func() syscall.Errno) syscall.Errno {
+	for n := s.waiting.Load(); ; n = s.waiting.Load() {
+		if n >= maxWaiters {
+			return unix.EBUSY
 		}
-		return s.locks.setRange(f, node, req)
-	})
-	return &guestpb.HomeErrnoReply{Errno: int32(errno)}, nil
+		if s.waiting.CompareAndSwap(n, n+1) {
+			break
+		}
+	}
+	defer s.waiting.Add(-1)
+	for pause := time.Millisecond; ; pause = min(2*pause, 50*time.Millisecond) {
+		select {
+		case <-ctx.Done():
+			return unix.EAGAIN
+		case <-time.After(pause):
+		}
+		// select picks either when the timer and a cancel are both ready.
+		if ctx.Err() != nil {
+			return unix.EAGAIN
+		}
+		if errno := try(); errno != unix.EAGAIN || ctx.Err() != nil {
+			return errno
+		}
+	}
 }
 
 func (s *server) LockRelease(_ context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeErrnoReply, error) {
-	errno := s.locked(req, func(f *openFile, node uint64) syscall.Errno {
-		s.locks.end(recordKey{node, req.GetOwner(), f.share.ReadOnly})
+	s.renew()
+	errno, seq, gen := s.locked(req, nil, func(f *openFile, node uint64) syscall.Errno {
+		s.locks.end(recordKey{node, req.GetOwner(), f.share})
 		return 0
 	})
-	return &guestpb.HomeErrnoReply{Errno: int32(errno)}, nil
+	return &guestpb.HomeErrnoReply{Errno: int32(errno), LockSeq: seq, LockGen: gen}, nil
 }
 
 func (s *server) Getlk(_ context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeLockReply, error) {
+	s.renew()
 	if req.GetFlock() || req.GetType() > unix.F_WRLCK || !validSpan(req) {
 		return &guestpb.HomeLockReply{Errno: int32(unix.EINVAL)}, nil
 	}
 	reply := &guestpb.HomeLockReply{}
-	reply.Errno = int32(s.locked(req, func(f *openFile, node uint64) syscall.Errno {
+	errno, _, gen := s.locked(req, nil, func(f *openFile, node uint64) syscall.Errno {
 		l := &s.locks
-		key := recordKey{node, req.GetOwner(), f.share.ReadOnly}
+		key := recordKey{node, req.GetOwner(), f.share}
 		lk := flockT(req.GetStart(), req.GetEnd(), int16(req.GetType()))
-		test := func(fd int) syscall.Errno { return errnoOf(unix.FcntlFlock(uintptr(fd), unix.F_OFD_GETLK, &lk)) }
-		var errno syscall.Errno
-		switch r, m := l.records[key], l.memfds[node]; {
-		case r != nil:
-			errno = test(r.fd)
-		case key.readOnly && m == nil:
-			lk.Type = unix.F_UNLCK
-		case key.readOnly:
-			errno = test(m.fd)
-		default:
-			errno = withFD(f.File, test)
-		}
+		errno := l.test(f, key, &lk)
 		if errno != 0 || lk.Type == unix.F_UNLCK {
 			reply.Type = unix.F_UNLCK
 			return errno
@@ -125,8 +184,26 @@ func (s *server) Getlk(_ context.Context, req *guestpb.HomeLockRequest) (*guestp
 			reply.Pid = l.holder(key, lockRange{reply.Start, reply.End, lk.Type})
 		}
 		return 0
-	}))
+	})
+	reply.Errno, reply.LockGen = int32(errno), gen
 	return reply, nil
+}
+
+// test asks the kernel for the first lock of another owner that conflicts
+// with lk, on a descriptor that holds key's locks and no other's. s.mu is
+// held.
+func (l *locks) test(f *openFile, key recordKey, lk *unix.Flock_t) syscall.Errno {
+	getlk := func(fd int) syscall.Errno { return errnoOf(unix.FcntlFlock(uintptr(fd), unix.F_OFD_GETLK, lk)) }
+	switch r, m := l.records[key], l.memfds[key.node]; {
+	case r != nil:
+		return getlk(r.fd)
+	case key.share.ReadOnly && m == nil:
+		lk.Type = unix.F_UNLCK
+		return 0
+	case key.share.ReadOnly:
+		return getlk(m.fd)
+	}
+	return withFD(f.File, getlk)
 }
 
 func validSpan(req *guestpb.HomeLockRequest) bool {
@@ -138,16 +215,25 @@ func validSpan(req *guestpb.HomeLockRequest) bool {
 // binding of the handle id and never acts on a file already retired. A
 // missing handle, or one the service does not hold, is EBADFD, which
 // neither fcntl nor flock returns: the guest opens the file again and sets
-// its locks again, and no call here opens one.
-func (s *server) locked(req *guestpb.HomeLockRequest, fn func(*openFile, uint64) syscall.Errno) syscall.Errno {
+// its locks again, and no call here opens one. With pin, the handle must
+// name the open file *pin names, set by the first call. It also returns
+// the call's place in the order of the VM's lock calls and the generation
+// of the locks it saw, both 0 when the handle failed these checks before fn
+// looked at the locks. A handle id the service holds for another file than
+// the handle's node is EBADFD too, so a lock call never reaches a file the
+// guest did not mean, also in a new operation after a wait's slice.
+func (s *server) locked(req *guestpb.HomeLockRequest, pin **openFile, fn func(*openFile, uint64) syscall.Errno) (syscall.Errno, uint64, uint64) {
 	if req.GetHandle() == nil {
-		return unix.EBADFD
+		return unix.EBADFD, 0, 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.handles[req.GetHandle().GetId()]
-	if f == nil {
-		return unix.EBADFD
+	f, _ := s.held(req.GetHandle())
+	switch {
+	case f == nil, pin != nil && *pin != nil && *pin != f:
+		return unix.EBADFD, 0, 0
+	case pin != nil:
+		*pin = f
 	}
 	var st unix.Statx_t
 	errno := withFD(f.File, func(fd int) syscall.Errno {
@@ -159,9 +245,10 @@ func (s *server) locked(req *guestpb.HomeLockRequest, fn func(*openFile, uint64)
 		errno = unix.EINVAL
 	}
 	if errno != 0 {
-		return errno
+		return errno, 0, 0
 	}
-	return fn(f, nodeID(&st))
+	s.lockSeq++
+	return fn(f, nodeID(&st)), s.lockSeq, s.lockGen
 }
 
 func flockT(start, end uint64, typ int16) unix.Flock_t {
@@ -195,7 +282,13 @@ func (l *locks) setRange(f *openFile, node uint64, req *guestpb.HomeLockRequest)
 	case typ == unix.F_RDLCK && !readable, typ == unix.F_WRLCK && !writable:
 		return unix.EBADF
 	}
-	key := recordKey{node, req.GetOwner(), f.share.ReadOnly}
+	key := recordKey{node, req.GetOwner(), f.share}
+	if lk := flockT(req.GetStart(), req.GetEnd(), typ); req.GetWait() && typ != unix.F_UNLCK {
+		// A waiter's try that would conflict opens nothing and copies no ranges.
+		if errno = l.test(f, key, &lk); errno != 0 || lk.Type != unix.F_UNLCK {
+			return cmp.Or(errno, unix.EAGAIN)
+		}
+	}
 	r := l.records[key]
 	if r == nil {
 		if typ == unix.F_UNLCK {
@@ -247,7 +340,7 @@ func (l *locks) apply(r *record, start, end uint64, typ int16) syscall.Errno {
 // upgrade takes a write lock for an owner whose descriptor was opened for
 // reading only: it moves the owner's ranges to a descriptor opened for
 // writing, and back if the lock is refused, so a refused lock leaves no
-// descriptor open for writing. s.mu is held.
+// descriptor open for writing unless the move back fails too. s.mu is held.
 func (l *locks) upgrade(r *record, f *openFile, start, end uint64) syscall.Errno {
 	if next := set(r.ranges, start, end, unix.F_WRLCK); l.ranges-len(r.ranges)+len(next) > maxLockRanges {
 		return unix.ENOLCK
@@ -263,12 +356,10 @@ func (l *locks) upgrade(r *record, f *openFile, start, end uint64) syscall.Errno
 		return errno
 	}
 	errno := l.apply(r, start, end, unix.F_WRLCK)
-	if errno != 0 && l.move(r, f, false) != 0 {
-		// The writable descriptor stays; ending with f bounds it by f's own.
-		if _, linked := r.handles[f]; !linked {
-			r.handles[f] = struct{}{}
-			l.links++
-		}
+	if errno != 0 {
+		// A failed move back leaves the writable descriptor until the
+		// record ends, never a link of f: no lock was taken through it.
+		_ = l.move(r, f, false)
 	}
 	return errno
 }
@@ -449,22 +540,31 @@ func (l *locks) dropFlock(f *openFile) {
 	delete(l.flocks, f)
 }
 
-// released ends the locks of an open file the guest released, or whose
-// handle id Open gave another file. s.mu is held.
+// released ends the flock of an open file the guest released, or whose
+// handle id Open gave another file, and unlinks it from the records a
+// lock was taken through it, ending each it was the last link of. An OFD
+// owner is the guest's open file's address, which a new open can reuse
+// before the old one's release arrives; a take through the new one keeps
+// the record. s.mu is held.
 func (l *locks) released(f *openFile) {
 	l.dropFlock(f)
 	for key, r := range l.records {
-		if _, ok := r.handles[f]; ok {
+		if _, ok := r.handles[f]; !ok {
+			continue
+		}
+		delete(r.handles, f)
+		l.links--
+		if len(r.handles) == 0 {
 			l.end(key)
 		}
 	}
 }
 
-// holder returns the guest pid of another owner's record that holds
-// exactly the lock the kernel reported, or 0. s.mu is held.
+// holder returns the guest pid of another record that holds exactly the
+// lock the kernel reported, or 0. s.mu is held.
 func (l *locks) holder(asking recordKey, held lockRange) uint32 {
 	for key, r := range l.records {
-		if key.node != asking.node || key.readOnly != asking.readOnly || key.owner == asking.owner {
+		if key.node != asking.node || key.share.ReadOnly != asking.share.ReadOnly || key == asking {
 			continue
 		}
 		for _, mine := range r.ranges {

@@ -273,18 +273,18 @@ func runLink(args []string) error {
 	return recordWorkspaceOrigin(c, wl.Workspaces, wsID, opts.repo)
 }
 
-func linkClone(cfg cli.Config, workspaceID, repo string) (string, error) {
-	_, url, out, err := localops.LinkRepo(cfg, repo, workspaceID)
+func linkClone(cfg cli.Config, workspaceID, repo string) (localops.Remote, error) {
+	_, remote, out, err := localops.LinkRepo(cfg, repo, workspaceID)
 	if err != nil {
-		return "", err
+		return localops.Remote{}, err
 	}
 	_, _ = fmt.Fprint(os.Stderr, out)
-	fmt.Printf("git remote aether -> %s\n", url)
-	return url, nil
+	fmt.Printf("git remote %s -> %s\n", remote.Name, remote.URL)
+	return remote, nil
 }
 
 func linkRepoCommand(cfg cli.Config, workspaceID, repo string) string {
-	return cli.LinkCommand(cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
+	return cli.LinkCommand("cloudfield", cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
 }
 
 // joinRetry is how often aether link tries a join again while the server

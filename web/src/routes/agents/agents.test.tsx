@@ -385,15 +385,15 @@ describe('Claude Code logins', () => {
 
   it('shows Add login and an added login\'s Sign in again disabled with the server\'s reason, and keeps the default login\'s Sign in', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: false, enhanced: 'adapter' })])
-    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, { ...two[1]!, problem: 'it holds no sign-in right now' }]), added_refused: "session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one" })
+    vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, { ...two[1]!, problem: 'it holds no sign-in right now' }]), added_refused: "only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login" })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     expect(within(claudeRow()).getByRole('button', { name: 'Add login' })).toHaveProperty('disabled', true)
     const again = within(claudeRow()).getByRole('button', { name: 'Sign in again to work' })
     expect(again).toHaveProperty('disabled', true)
-    expect(document.getElementById(again.getAttribute('aria-describedby')!)!.textContent).toBe("Added logins cannot run on this server: session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one")
-    expect(within(claudeRow()).getAllByText("session VMs cannot verify an added login's mounts yet, so this server runs Claude Code only on a default login, not an added one").length).toBe(1)
+    expect(document.getElementById(again.getAttribute('aria-describedby')!)!.textContent).toBe("Added logins cannot run on this server: only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login")
+    expect(within(claudeRow()).getAllByText("only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login").length).toBe(1)
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in to default' })).toHaveProperty('disabled', false)
   })
 
