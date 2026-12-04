@@ -110,7 +110,7 @@ func TestKVMIdleSessionHaltsInMemoryAndWakesAtOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		skew := time.Unix(0, nanos).Sub(time.Now())
+		skew := time.Until(time.Unix(0, nanos))
 		if skew.Abs() > 500*time.Millisecond {
 			t.Fatalf("after %s halted the guest's clock is %s off the host's", wait, skew)
 		}
