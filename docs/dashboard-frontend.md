@@ -9228,8 +9228,8 @@ that runs a newer release than a client refuses that client
     password: {cli_path} is in a directory this account cannot write to.
     The dialog is labelled osascript, the tool Cloudfield asks
     through. Cloudfield never sees your password.*
-  - *manual*: no button. The row shows `sudo aether update` with a copy
-    button.
+  - *manual*: no button. The row shows `sudo` and the `update_command` the
+    gateway reports (`aether update` when it reports none), with a copy button.
 
   When `update.check`'s top-level `can_self_update` is not `true` (a packaged or a
   development build), there is no button and no
@@ -9304,7 +9304,8 @@ that runs a newer release than a client refuses that client
   published release matches the server; the click then installs nothing
   and shows that error. Progress, the real error and a cancelled
   administrator prompt share one status live region. The manual command
-  (`cloudfield update`, or `sudo aether update` for a *manual* install) is
+  (the gateway's `update_command`, with `sudo` before it for a *manual* install;
+  `aether update` when the gateway reports none) is
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
   followed by what makes it take effect: *Then restart `cloudfield gui` and

@@ -2150,8 +2150,11 @@ export interface UpdateStatus {
    * gateway could not probe it; install_method is absent with it. */
   cli_path?: string
   /** `admin-prompt`: macOS asks for the admin password first. `manual`: the
-   * member runs `sudo aether update`. Absent when the probe failed. */
+   * member runs `sudo` and update_command. Absent when the probe failed. */
   install_method?: 'direct' | 'admin-prompt' | 'manual'
+  /** The command that updates this CLI from a terminal: `cloudfield update`
+   * where that name runs this binary, else `aether update`. Absent with cli_path. */
+  update_command?: 'cloudfield update' | 'aether update'
   /** The connected server's release is newer than this client, so it
    * refuses normal calls until the client updates. Absent on older
    * gateways; false when the server did not answer. */
