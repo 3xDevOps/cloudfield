@@ -131,9 +131,8 @@ function ProviderRow({ name, provider, now, own }: { name: UsageProviderName; pr
   return (
     <SettingRow
       label={label}
-      help={status === 'unauthenticated' && own && canSignIn
-        ? <>{help} <Button variant="link" size="sm" onClick={() => openSignIn({ agent: name, mode: 'again' })}>Sign in again</Button></>
-        : help}
+      help={help}
+      control={status === 'unauthenticated' && own && canSignIn && <Button variant="secondary" size="sm" onClick={() => openSignIn({ agent: name, mode: 'again' })}>Sign in again</Button>}
     >
       {windows.length > 0 ? (
         <UsageMeters label={label} windows={windows} now={now} />

@@ -56,11 +56,11 @@ export function SignedOutAlert() {
   const { text, soft } = toneClasses('needs-you')
   const several = signedOut.length > 1
   const signIn = (agent: AgentInfo, className?: string) => canSignIn && (
-    <Button size="sm" variant="secondary" className={className} aria-label={`Sign in again to ${label(agent)}`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>
+    <Button size="sm" variant="secondary" className={className} aria-label={`Sign in to ${label(agent)} again`} hint={`Sign in to ${label(agent)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>
   )
   return (
     <div role="alert" data-tone="needs-you" className={cn('flex min-w-0 items-start gap-2 border-b border-seam px-3 py-1.5 text-ui text-text md:items-center', soft)}>
-      <ul className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <ul className="flex min-w-0 flex-1 flex-col gap-1">
         {signedOut.map((agent) => (
           <li key={agent.name} className="flex min-w-0 flex-col gap-x-3 md:flex-row md:items-baseline">
             <span className={cn('shrink-0 font-medium', text)}>{signedOutTitle(agent)}</span>

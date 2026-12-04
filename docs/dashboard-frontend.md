@@ -4711,7 +4711,8 @@ naming no login: a run does not say whether its login was named at launch or
 chosen by the server, so the replacement is chosen as a launch that names
 none. Another viewer's replacement launches as any launch of theirs does, on
 their own account and settings. On a run on the viewer's own account it adds **Sign in
-again**, where the gateway serves the terminal socket, which opens the
+again** as its primary action (the terminal buttons turn secondary), where the
+gateway serves the terminal socket, which opens the
 sign-in dialog in place on the run's login (`account_login`: an added one,
 or else the default login), and when that agent's `agent.list` row has `login_problem` its
 title is the alert's ("Claude Code is signed out" or "Claude Code's sign-in
@@ -7531,8 +7532,8 @@ it in (`login_blocks_launch`) or "Claude Code's sign-in was refused" when an
 agent refused, then the problem verbatim, **Sign in again** and a dismiss
 button at the right. **Sign in again** opens the sign-in dialog in place on
 that agent's default login; with several agents signed out there is one per
-agent, at the end of its line (under it on narrow screens), named "Sign in
-again to <agent>" for a screen reader, and where the gateway serves no terminal
+agent, at the end of its line (under it on narrow screens), named and hinted
+"Sign in to <agent> again", and where the gateway serves no terminal
 socket there is none. On narrow screens each agent's label and problem stack;
 the actions stay beside them. Dismissal hides the alert for the current app
 launch; it appears again next launch. Otherwise it leaves out what already
@@ -8364,7 +8365,7 @@ Categories:
   `workspace.child_limits`, a read-only row gives the active workspace's limit.
 - **Usage**: the subscription usage of your account, or of an account
   shared with you. A provider that reports `unauthenticated` keeps the
-  server's error and adds **Sign in again**, which opens the sign-in dialog
+  server's error and adds **Sign in again** at the row's end, which opens the sign-in dialog
   in place, where the gateway serves the terminal socket.
 - **This computer**, only on the local gateway: the **Linked server** and
   **Repository** (`link.status`) with **Link another server** (**Link a

@@ -135,7 +135,7 @@ function OpenInStandard({ run, switchable, nav }: { run: RunRecord; switchable: 
   )
 }
 
-function LoginActions({ run, command, methods, shells, nav }: { run: RunRecord; command: string | undefined; methods: AuthMethod[]; shells: RunShells; nav: RunNavigation }) {
+function LoginActions({ run, command, methods, shells, nav, secondary }: { run: RunRecord; command: string | undefined; methods: AuthMethod[]; shells: RunShells; nav: RunNavigation; secondary: boolean }) {
   const terminal = methods.filter((method) => method.type === 'terminal')
   const openShell = async (typed?: string) => {
     nav.go('terminal', { remember: false })
@@ -148,11 +148,11 @@ function LoginActions({ run, command, methods, shells, nav }: { run: RunRecord; 
   return (
     <>
       {terminal.map((method) => (
-        <Button key={method.id} size="sm" onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
+        <Button key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
           {method.name}
         </Button>
       ))}
-      <Button size="sm" variant={terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
+      <Button size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
         Open a terminal
       </Button>
     </>
@@ -204,8 +204,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
         title={signedOut ? signedOutTitle(signedOut) : 'The agent is not signed in'}
         actions={
           <>
-            {own && canSignIn && <Button size="sm" variant="secondary" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>Sign in again</Button>}
-            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} />
+            {own && canSignIn && <Button size="sm" onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>Sign in again</Button>}
+            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={own && canSignIn} />
             {stopped && retryButton('secondary')}
             <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
           </>

@@ -26,7 +26,7 @@ describe('SignedOutAlert', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Claude Code is signed out')
     expect(alert.textContent).toContain(fileProblem)
-    const again = within(alert).getByRole('button', { name: 'Sign in again to Claude Code' })
+    const again = within(alert).getByRole('button', { name: 'Sign in to Claude Code again' })
     expect(again.textContent).toBe('Sign in again')
     fireEvent.click(again)
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
@@ -42,8 +42,8 @@ describe('SignedOutAlert', () => {
       `Claude Code is signed out${fileProblem}Sign in again`,
       `Codex's sign-in was refused${refusal}Sign in again`,
     ])
-    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Sign in again to Claude Code', 'Sign in again to Codex', 'Dismiss notification'])
-    fireEvent.click(within(alert).getByRole('button', { name: 'Sign in again to Codex' }))
+    expect(within(alert).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Sign in to Claude Code again', 'Sign in to Codex again', 'Dismiss notification'])
+    fireEvent.click(within(alert).getByRole('button', { name: 'Sign in to Codex again' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'again' })
   })
 

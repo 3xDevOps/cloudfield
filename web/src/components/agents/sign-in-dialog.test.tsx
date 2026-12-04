@@ -300,16 +300,18 @@ describe('sign-in dialog: add', () => {
     await waitFor(() => expect(useSignInDialog.getState().target).toBeNull())
   })
 
-  it('counts down the time the server gives the sign-in, and leaves it running on Close', async () => {
+  it('counts down the time the server gives the sign-in, and leaves it running on Close without picking what it adds', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     onTestFinished(() => { vi.useRealTimers() })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const endsAt = new Date(Date.now() + 14 * 60_000 - 1000).toISOString()
+    let end = (_: AgentLogin) => {}
     const client = show({
       agentLoginState: vi.fn(async () => state({ sign_in: { login_id: 'lgn-run00000001', name: 'spare', ends_at: endsAt } })),
-      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+      agentLoginResult: vi.fn(() => new Promise<AgentLogin>((resolve) => { end = resolve })),
     })
-    act(() => openSignIn({ agent: 'claude', mode: 'add', login: 'lgn-run00000001' }))
+    const onAdded = vi.fn()
+    act(() => openSignIn({ agent: 'claude', mode: 'add', login: 'lgn-run00000001', onAdded }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('Close keeps it running. If you do not finish, it stops in about 14 minutes and adds nothing.')).toBeDefined()
     act(() => { vi.advanceTimersByTime(60_000) })
@@ -317,6 +319,8 @@ describe('sign-in dialog: add', () => {
     await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
     expect(client.agentLoginCancel).not.toHaveBeenCalled()
     expect(useSignInDialog.getState().target).toBeNull()
+    await act(async () => end({ ...work, id: 'lgn-run00000001', name: 'spare' }))
+    expect(onAdded).not.toHaveBeenCalled()
   })
 })
 

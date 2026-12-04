@@ -79,7 +79,7 @@ test("the signed-out band's Sign in again opens the dialog in place, and the ban
   // By selector, not role: an open dialog hides the rest of the page from the accessibility tree.
   const band = page.locator('[role="alert"]:has(button[aria-label="Dismiss notification"])')
   await expect(band).toContainText('Claude Code is signed out', { timeout: 60_000 })
-  await band.getByRole('button', { name: 'Sign in again to Claude Code' }).click()
+  await band.getByRole('button', { name: 'Sign in to Claude Code again' }).click()
   const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code again' })
   await expectLink(dialog)
   expect(new URL(page.url()).searchParams.get('page')).not.toBe('agents')

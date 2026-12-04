@@ -58,6 +58,7 @@ describe('terminal login', () => {
 })
 
 describe('signed-out login', () => {
+  const primaries = () => screen.getAllByRole('button').filter((button) => button.classList.contains('bg-action')).map((button) => button.textContent)
   const problem = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
 
   it("says the account's login is signed out, shows the problem and signs it in again in place", () => {
@@ -67,6 +68,7 @@ describe('signed-out login', () => {
     expect(screen.getByText(/Sign in again, or log in from a terminal in this session/)).toBeDefined()
     expect(screen.getByText(problem)).toBeDefined()
     expect(screen.getByRole('button', { name: 'Log in' })).toBeDefined()
+    expect(primaries()).toEqual(['Sign in again'])
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
     expect(useStore.getState().route.name).toBe('run')
@@ -83,7 +85,7 @@ describe('signed-out login', () => {
     useStore.setState({ info: serverInfo, agentList: null, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     renderCallout(signedOutSession())
     expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Log in' })).toBeDefined()
+    expect(primaries()).toEqual(['Log in'])
   })
 
   it("offers no Sign in again for a run on another member's account", () => {

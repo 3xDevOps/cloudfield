@@ -57,7 +57,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await page.reload()
   await expect(alert).toContainText('Claude Code is signed out')
   await expect(alert).toContainText(fileProblem)
-  await alert.getByRole('button', { name: 'Sign in again to Claude Code' }).click()
+  await alert.getByRole('button', { name: 'Sign in to Claude Code again' }).click()
   const signInDialog = page.getByRole('dialog', { name: 'Sign in to Claude Code again' })
   await expect(signInDialog).toBeVisible()
   await signInDialog.getByRole('button', { name: 'Close' }).last().click()
