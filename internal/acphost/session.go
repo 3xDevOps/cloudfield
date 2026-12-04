@@ -218,9 +218,12 @@ type Session struct {
 	mu sync.Mutex
 	// Serialize option RPCs without holding mu, which inbound updates need
 	// before the SDK can finish the corresponding response.
-	optionMu   sync.Mutex
-	options    optionCatalog
-	proj       *projector
+	optionMu sync.Mutex
+	options  optionCatalog
+	proj     *projector
+	// launches holds the item log's newest record of each subagent launch
+	// call, read once (loggedLaunchLocked).
+	launches   map[string]ToolCall
 	turn       int64
 	turnActive bool
 	starting   *turnAck

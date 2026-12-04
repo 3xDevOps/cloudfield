@@ -152,6 +152,9 @@ type ToolCall struct {
 type Subagent struct {
 	Description string `json:"description,omitempty"`
 	Type        string `json:"type,omitempty"`
+	// Session is the child session an agent announced, which the call
+	// stands for in every later turn.
+	Session string `json:"session,omitempty"`
 	// Stopped marks a child whose turn was cancelled while the call that
 	// launched it stays open for a later message.
 	Stopped bool `json:"stopped,omitempty"`

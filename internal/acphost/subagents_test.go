@@ -115,7 +115,7 @@ func TestSubagentSessionsNest(t *testing.T) {
 		"call_c1_read": {c1, "completed"}, "call_c2_grep": {c2, "completed"}, "call_send_c1": {"", "completed"},
 	})
 	if l := last[c1]; l.Title != "Explorer" || l.ToolKind != "think" || l.ToolName != "" ||
-		!reflect.DeepEqual(l.Subagent, &Subagent{Description: "Explorer"}) || string(l.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
+		!reflect.DeepEqual(l.Subagent, &Subagent{Description: "Explorer", Session: c1[len("subagent:"):]}) || string(l.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
 		t.Fatalf("launch %+v", l)
 	}
 	for id, in := range map[string]string{
@@ -270,11 +270,11 @@ func TestDraftSubagentUpdates(t *testing.T) {
 	last := checkCalls(t, its, map[string]callWant{
 		r1: {"", "completed"}, r2: {r1, "failed"}, r3: {"", "in_progress"}, "r2-test": {r2, "completed"},
 	})
-	if l := last[r1]; l.Title != "Review the diff" || !reflect.DeepEqual(l.Subagent, &Subagent{Description: "Review the diff"}) ||
+	if l := last[r1]; l.Title != "Review the diff" || !reflect.DeepEqual(l.Subagent, &Subagent{Description: "Review the diff", Session: "rfd-child-1"}) ||
 		string(l.RawInput) != `{"description":"Reviews the auth changes"}` {
 		t.Fatalf("a state-only update lost the labels: %+v", l)
 	}
-	if l := last[r3]; l.Title != "" || !reflect.DeepEqual(l.Subagent, &Subagent{}) {
+	if l := last[r3]; l.Title != "" || !reflect.DeepEqual(l.Subagent, &Subagent{Session: "rfd-child-3"}) {
 		t.Fatalf("a null title was not cleared: %+v", l)
 	}
 	if got := textByParent(its)[r1]; got != "Looking at auth.go." {
@@ -498,6 +498,16 @@ func TestTheSubagentReaderOnShapesItDoesNotExpect(t *testing.T) {
 				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "paused", "stopReason": "cancelled"}}},
 			}
 		}},
+		// StandardSubagentEventRouter.ts sends unknown for thread/closed,
+		// thread/archived and notLoaded: no new work.
+		{"a thread that closes after an interruption", `{"description":"worker","prompt":"Find the bug"}`, true, 0, func(root, child string) []update {
+			return []update{
+				{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:worker", "senderSessionId": root, "recipientSessionId": child, "content": text("Find the bug")}},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "cancelled"}}},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "unknown"}}},
+				{"", map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "capabilities": map[string]any{"cancel": nil}}},
+			}
+		}},
 		{"a message to a child never announced", `{"description":"worker"}`, false, 0, func(root, _ string) []update {
 			return []update{{"", map[string]any{"sessionUpdate": "session_message", "messageId": "spawn:to:ghost", "senderSessionId": root, "recipientSessionId": root + ":subagent:ghost", "content": text("Haunt")}}}
 		}},
@@ -588,7 +598,7 @@ func TestARestoredSubagentWithAnUnreadableLaunchInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, it := range []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{
-		ID: launch, Title: "Worker", ToolKind: "think", Status: "completed", RawInput: json.RawMessage(`["cut"]`),
+		ID: launch, Title: "Worker", ToolKind: "think", Status: "completed", RawInput: json.RawMessage(`["cut"]`), Subagent: &Subagent{Description: "Worker"},
 	}}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}} {
 		if err := log.Append(&it); err != nil {
 			t.Fatal(err)

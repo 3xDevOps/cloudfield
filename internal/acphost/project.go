@@ -314,7 +314,7 @@ func (p *projector) subagent(parent string, c subagentChild) {
 	}
 	label, _ := cutTail(l.title, maxLinkBytes)
 	kind := string(acp.ToolKindThink)
-	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label, Stopped: l.stopped}, publish: c.Prompt != nil})
+	p.tool(c.Launch, toolPatch{parent: parent, title: &l.title, kind: &kind, status: &l.status, rawInput: in, subagent: &Subagent{Description: label, Session: c.ID, Stopped: l.stopped}, publish: c.Prompt != nil})
 }
 
 // label merges what an update says about a child with a launch id Aether

@@ -116,20 +116,30 @@ func (s *Session) restoredSubagent(parent string, c subagentChild, adopted bool)
 }
 
 // loggedLaunchLocked finds the newest record of a launch call in the item
-// log.
+// log. The first call reads the log once, backwards, for every launch call;
+// a launch the session writes later is labelled already.
 func (s *Session) loggedLaunchLocked(launch string) (ToolCall, bool) {
-	for before := int64(math.MaxInt64); ; {
-		items, err := s.log.ReadBefore(before, 512)
-		if err != nil || len(items) == 0 {
-			return ToolCall{}, false
-		}
-		for i := len(items) - 1; i >= 0; i-- {
-			if tc := items[i].ToolCall; items[i].Kind == KindToolCall && tc != nil && tc.ID == launch {
-				return *tc, true
+	if s.launches == nil {
+		s.launches = map[string]ToolCall{}
+		for before := int64(math.MaxInt64); ; {
+			items, err := s.log.ReadBefore(before, 512)
+			if err != nil || len(items) == 0 {
+				break
 			}
+			for i := len(items) - 1; i >= 0; i-- {
+				tc := items[i].ToolCall
+				if items[i].Kind != KindToolCall || tc == nil || tc.Subagent == nil {
+					continue
+				}
+				if _, seen := s.launches[tc.ID]; !seen {
+					s.launches[tc.ID] = *tc
+				}
+			}
+			before = items[0].Seq
 		}
-		before = items[0].Seq
 	}
+	tc, ok := s.launches[launch]
+	return tc, ok
 }
 
 // patchedString reads a draft patch field: nil when omitted, empty when
@@ -146,11 +156,12 @@ func patchedString(raw json.RawMessage) *string {
 }
 
 // subagentStatus maps a child's state to its launch call's status. A
-// cancelled or disconnected child leaves it in progress: a later message
-// can wake the child, and a cancelled one is marked stopped.
+// cancelled child leaves it in progress, marked stopped: a later message can
+// wake the child. Unknown, which codex-acp sends when it loses sight of a
+// thread, is no evidence of work and changes nothing.
 func subagentStatus(state, stop string) string {
 	switch state {
-	case "running", "requires_action", "unknown":
+	case "running", "requires_action":
 		return "in_progress"
 	case "completed":
 		return "completed"
