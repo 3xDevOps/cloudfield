@@ -20,6 +20,10 @@ const snapshotInflightParentRef = "refs/aether/inflight/parent"
 const snapshotInflightTreeRef = "refs/aether/inflight/tree"
 const snapshotInflightUpstreamRef = "refs/aether/inflight/upstream"
 
+// snapshotInflightFreshRef names the inflight tree when its staging created
+// the tree's history ref, so a replay after a dropped publish still knows.
+const snapshotInflightFreshRef = "refs/aether/inflight/fresh"
+
 func (e *Engine) initSnapshotStore(ctx context.Context, run domain.RunID, checkout, store string) error {
 	if err := e.ensureScratchGitDir(ctx, store, checkout); err != nil {
 		return err

@@ -310,38 +310,61 @@ func TestARefusalKeepsTheHistoryOfAnAcceptedTree(t *testing.T) {
 		}
 		return strings.TrimSpace(string(id))
 	}
-	a, b, c := tree("A\n"), tree("B\n"), tree("C\n")
+	a, b, c, d, f := tree("A\n"), tree("B\n"), tree("C\n"), tree("D\n"), tree("F\n")
 	gitOutput(t, store, "update-ref", "refs/aether/base", a)
-	record := func(staged string, refuse bool) error {
+	record := func(staged string, publishErr error) error {
 		_, recordErr := e.recordWatchSnapshot(ctx, "ses1", "", func() (string, bool, error) {
 			fresh, retainErr := e.retainSnapshot(ctx, store, staged)
 			return staged, fresh, retainErr
-		}, func(string) error {
-			if refuse {
-				return ErrSnapshotStorageLimit
-			}
-			return nil
-		})
+		}, func(string) error { return publishErr })
 		return recordErr
 	}
 	for _, accepted := range []string{a, b} {
-		if err = record(accepted, false); err != nil {
+		if err = record(accepted, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// The session goes back to A, and the server refuses it this time, for
 	// too little free disk say.
-	if err = record(a, true); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err = record(a, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("refused snapshot = %v", err)
 	}
 	if ok, _ := e.refExists(ctx, store, snapshotHistoryRoot+a); !ok {
 		t.Fatal("a refusal deleted the history of a tree the server accepted before")
 	}
-	if err = record(c, true); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err = record(c, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("refused snapshot = %v", err)
 	}
 	if ok, _ := e.refExists(ctx, store, snapshotHistoryRoot+c); ok {
 		t.Fatal("a tree only the refused attempt staged kept its history ref")
+	}
+	// The watch drops before the server answers for D, so the interval stays
+	// inflight; the replay resumes D without staging it and is refused.
+	if err = record(d, errors.New("stream broken")); err == nil {
+		t.Fatal("a failed publish recorded the snapshot")
+	}
+	if err = record(a, ErrSnapshotStorageLimit); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("refused replay = %v", err)
+	}
+	if ok, _ := e.refExists(ctx, store, snapshotHistoryRoot+d); ok {
+		t.Fatal("a tree refused on its replay kept the history ref its staging gave it")
+	}
+	if ok, _ := e.refExists(ctx, store, snapshotInflightFreshRef); ok {
+		t.Fatal("a refusal left the refused tree pinned as the fresh inflight tree")
+	}
+	for _, accepted := range []string{a, b} {
+		if ok, _ := e.refExists(ctx, store, snapshotHistoryRoot+accepted); !ok {
+			t.Fatal("a refused replay deleted the history of a tree the server accepted before")
+		}
+	}
+	// F is accepted on its replay, comes back, and is refused on a replay.
+	for _, publishErr := range []error{errors.New("stream broken"), nil, errors.New("stream broken"), ErrSnapshotStorageLimit} {
+		if err = record(f, publishErr); !errors.Is(err, publishErr) {
+			t.Fatalf("record F = %v, want %v", err, publishErr)
+		}
+	}
+	if ok, _ := e.refExists(ctx, store, snapshotHistoryRoot+f); !ok {
+		t.Fatal("a refused replay deleted the history of a tree the server accepted on an earlier replay")
 	}
 }
 

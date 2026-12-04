@@ -557,8 +557,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 	if err = os.WriteFile(filepath.Join(store, "history-gap"), []byte("1\n"), 0o600); err != nil {
 		return "", err
 	}
-	var tree, previous, upstream string
-	fresh := false
+	var tree, previous, upstream, freshTree string
 	if _, err = os.Stat(filepath.Join(store, "HEAD")); err == nil {
 		refs, _, refsErr := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether/inflight/")
 		if refsErr != nil {
@@ -576,6 +575,8 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 				tree = fields[1]
 			case snapshotInflightUpstreamRef:
 				upstream = fields[1]
+			case snapshotInflightFreshRef:
+				freshTree = fields[1]
 			}
 		}
 		if (tree == "") != (previous == "") {
@@ -584,6 +585,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
+	fresh := tree != "" && freshTree == tree
 	if tree == "" {
 		tree, fresh, err = stage()
 		if err != nil {
@@ -615,6 +617,9 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 		if upstream != "" {
 			transaction += "update " + snapshotInflightUpstreamRef + " " + upstream + "\n"
 		}
+		if fresh {
+			transaction += "update " + snapshotInflightFreshRef + " " + tree + "\n"
+		}
 		transaction += "prepare\ncommit\n"
 		if _, pinErr := e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); pinErr != nil {
 			return "", pinErr
@@ -628,7 +633,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 				// history ref this staging gave it goes too; one an earlier,
 				// accepted interval gave it stays.
 				unpin := "start\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
-					"\ndelete " + snapshotInflightUpstreamRef + "\n"
+					"\ndelete " + snapshotInflightUpstreamRef + "\ndelete " + snapshotInflightFreshRef + "\n"
 				if fresh {
 					unpin += "delete " + snapshotHistoryRoot + tree + "\n"
 				}
@@ -660,7 +665,8 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, run domain.RunID, base
 			"\ndelete " + snapshotInflightUpstreamRef + "\n"
 	}
 	transaction += "update " + snapshotPublishedRef + " " + tree +
-		"\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef + "\nprepare\ncommit\n"
+		"\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
+		"\ndelete " + snapshotInflightFreshRef + "\nprepare\ncommit\n"
 	if _, acknowledgeErr := e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin"); acknowledgeErr != nil {
 		return "", acknowledgeErr
 	}
