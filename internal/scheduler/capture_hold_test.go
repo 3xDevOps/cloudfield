@@ -278,3 +278,33 @@ func TestACloseBehindAFailingFinishCaptureGetsTheFailure(t *testing.T) {
 		t.Fatalf("close behind a failing finish capture = %v, want the capture's failure", err)
 	}
 }
+
+// The memory guard leaves alone a VM whose capture boot started after the
+// guard listed it: it checks again once it holds the session.
+func TestTheMemoryGuardRechecksACandidateForACaptureBoot(t *testing.T) {
+	t.Parallel()
+	e, vr, _, run := sleepingVMThatCannotWake(t, time.Minute)
+	cid := e.cid(t, run)
+	vr.mu.Lock()
+	vr.bootHook = func(ctx context.Context) error {
+		if err := vr.Start(ctx, cid); err != nil {
+			return err
+		}
+		return neverAnswers(ctx)
+	}
+	vr.mu.Unlock()
+	if err := e.closeAnswered(t, run); err == nil {
+		t.Fatal("close went ahead while the capture boot ran")
+	}
+	e.waitTerminal(t, run)
+	waitFor(t, "the capture boot's VM running", func() bool { return containerState(e.container(t, run)) == "running" })
+	e.sched.mu.Lock()
+	listed := memoryCandidate{e: e.sched.runs[run], cid: cid, closed: true, asleep: true, idle: true, memory: 1 << 30}
+	e.sched.mu.Unlock()
+	if e.sched.saveCandidate(t.Context(), listed, false) {
+		t.Fatal("the memory guard saved or stopped a VM during its capture boot")
+	}
+	if state := containerState(e.container(t, run)); state != "running" {
+		t.Fatalf("the VM is %s after the memory guard's pass, want its capture boot running", state)
+	}
+}

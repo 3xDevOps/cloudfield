@@ -384,6 +384,14 @@ func (s *Scheduler) saveCandidate(ctx context.Context, c memoryCandidate, workin
 		return false
 	}
 	defer c.e.lifecycleMu.Unlock()
+	// A capture job takes no lifecycle lock, and may have started since
+	// memoryCandidates listed c.
+	s.mu.Lock()
+	capturing := s.captureJobRunningLocked(c.e.runID)
+	s.mu.Unlock()
+	if capturing {
+		return false
+	}
 	if c.asleep {
 		s.mu.Lock()
 		closed := s.runs[c.e.runID] == c.e && c.e.retained && !c.e.asleepSince.IsZero()
