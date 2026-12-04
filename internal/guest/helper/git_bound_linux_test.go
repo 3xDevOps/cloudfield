@@ -677,3 +677,36 @@ func TestAVMPublishPastWhichAMemberPushedReturnsTheBranchTip(t *testing.T) {
 		t.Fatalf("PublishRunBranch past a member's push = %q, %v; want the member's %s", got, err, member)
 	}
 }
+
+// A stopped VM whose last reported HEAD never reached the server does not
+// publish the older HEAD it staged before, once the bound is raised: the
+// session replaced that HEAD.
+func TestAStoppedVMDoesNotPublishAStagedHeadItReplaced(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	runGit(t, p.checkout, "add", "big.bin")
+	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	runGit(t, p.checkout, "commit", "--quiet", "--amend", "-m", "replaced")
+	objects := filepath.Join(p.sessionStore(), "objects")
+	if err := os.Chmod(objects, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err := p.host.PublishRunBranch(ctx, testRun)
+	if chmodErr := os.Chmod(objects, 0o755); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err == nil {
+		t.Fatal("PublishRunBranch with the store unwritable = nil, want its error")
+	}
+	p.down.Store(true)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err == nil {
+		t.Fatal("PublishRunBranch of the stopped VM = nil, want it refused: the VM replaced what it staged")
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
+		t.Fatalf("%s = %s, want it left at %s", p.branch, got, p.base)
+	}
+}
