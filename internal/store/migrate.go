@@ -2921,6 +2921,11 @@ CREATE INDEX idx_runs_review ON runs(workspace_id) WHERE status = 'completed' AN
 CREATE INDEX idx_runs_ended_unopened ON runs(workspace_id, member_id, finished_at)
 	WHERE finish_unopened = 1 AND status IN ('failed', 'interrupted') AND (status = 'interrupted' OR outcome_unseen = 0);
 `,
+	// v130: whether a member's next added login starts on for shares, the
+	// choice of their last add that made one; on until they choose.
+	`
+ALTER TABLE members ADD COLUMN share_new_logins INTEGER NOT NULL DEFAULT 1;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

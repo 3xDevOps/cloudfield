@@ -476,6 +476,51 @@ func TestFailedMergeRestoresTheArchivedHome(t *testing.T) {
 	}
 }
 
+// A merged member's next added login starts off for shares when either
+// side chose off, whichever side's settings it keeps, and the plan shows
+// each side's choice.
+func TestMergeKeepsEitherSidesShareNewLoginsOff(t *testing.T) {
+	for _, offOnSurvivor := range []bool{false, true} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
+		for _, m := range []*domain.Member{a, b} {
+			if err := db.CreateMember(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		off := b.ID
+		if offOnSurvivor {
+			off = a.ID
+		}
+		if err := db.SetShareNewLogins(ctx, off, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Side(off).Settings.ShareNewLogins || !plan.Other(off).Settings.ShareNewLogins {
+			t.Fatalf("plan settings = %+v, %+v; want %s's share_new_logins off and the other's on", plan.Minted.Settings, plan.Proposer.Settings, off)
+		}
+		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now}); err != nil {
+			t.Fatal(err)
+		}
+		if on, err := db.ShareNewLogins(ctx, a.ID); err != nil || on {
+			t.Fatalf("off on the survivor %v: survivor's share_new_logins after the merge = %v, %v; want off", offOnSurvivor, on, err)
+		}
+	}
+}
+
 // When the merged member stays an admin, the open invitations the absorbed
 // admin created become the survivor's, so demoting the survivor revokes
 // them.
