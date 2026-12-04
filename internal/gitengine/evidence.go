@@ -173,7 +173,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 	// it survives a concurrent checkout removal detaching the run's store.
 	var checkoutObjects string
 	if checkout != "" {
-		if _, checkoutObjects, err = e.checkoutGitFiles(checkout); err != nil {
+		if checkoutObjects, err = e.checkoutGitFiles(checkout); err != nil {
 			return EvidenceRevision{}, err
 		}
 	}

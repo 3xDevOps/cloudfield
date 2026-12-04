@@ -4,12 +4,22 @@
 // the real path, without spending a browser on it.
 
 import type { Member } from '../fixtures'
-import type { RepoPushResult, WorkspaceResult } from './client'
+import type { InviteResult, RepoPushResult, WorkspaceResult } from './client'
 
 /** The server's id for whoever this gateway is linked as. */
 export async function memberID(member: Member): Promise<string> {
   const info = await member.api.rpc<{ member: { id: string } }>('server.info')
   return info.member.id
+}
+
+/**
+ * Mints an invite code, which only an admin may do. The member it admits is
+ * granted every workspace the admin reaches now.
+ */
+export async function invite(admin: Member): Promise<string> {
+  const { workspaces } = await admin.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const workspace_ids = workspaces.map((w) => w.id)
+  return (await admin.api.rpc<InviteResult>('member.invite', { workspace_ids })).code
 }
 
 /**

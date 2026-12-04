@@ -263,6 +263,7 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	bodies := e.sup.ran()
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "unset "+coordtransport.EnhancedEnv+" CLOUDFIELD_ENHANCED\n") ||
 		!strings.Contains(bodies[0], "export "+coordtransport.WakeEnv+"='1'\n") ||
+		!strings.Contains(bodies[0], "export CLOUDFIELD_IDLE_WAKE='1'\n") ||
 		!strings.Contains(bodies[0], "exec 'omp' '--auto-approve' '--resume="+session+"' '-e' '/run/aether/status.ts'") {
 		t.Fatalf("supervisor ran %q", bodies)
 	}
@@ -318,7 +319,7 @@ func TestSwitchEnhancedRunToStandardAndBack(t *testing.T) {
 	if len(execs) != 2 || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionResume) {
 		t.Fatalf("the new adapter did not resume the session: %+v", execs)
 	}
-	if spec := e.rt.specs[1]; !slices.Contains(spec.Env, coordtransport.EnhancedEnv+"=1") {
+	if spec := e.rt.specs[1]; !slices.Contains(spec.Env, coordtransport.EnhancedEnv+"=1") || !slices.Contains(spec.Env, "CLOUDFIELD_ENHANCED=1") {
 		t.Fatalf("adapter env %v", spec.Env)
 	}
 	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchACP || !row.ACP {

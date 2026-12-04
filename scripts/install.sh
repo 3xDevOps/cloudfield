@@ -57,12 +57,12 @@ SYSTEM_BIN_DIR="${AETHER_SYSTEM_BIN_DIR:-/usr/local/bin}"
 USER_BIN_DIR="${HOME:-}/.local/bin"
 
 die() {
-	printf 'aether install: %s\n' "$*" >&2
+	printf 'cloudfield install: %s\n' "$*" >&2
 	exit 1
 }
 
 say() {
-	printf 'aether install: %s\n' "$*"
+	printf 'cloudfield install: %s\n' "$*"
 }
 
 while [ $# -gt 0 ]; do
@@ -101,7 +101,7 @@ usage: install.sh [--version <tag>] [--bin-dir <dir>] [--client | --server]
               newest release with every asset this install needs published)
   --bin-dir   where to put the binaries (default: /usr/local/bin, or
               ~/.local/bin when the role is client)
-  --client    install the aether CLI only
+  --client    install the cloudfield CLI only
   --server    install the aether-server binary only (Linux)
   --role      what this machine is, skipping the question:
                 server  both binaries into /usr/local/bin, then
@@ -297,7 +297,7 @@ fi
 if ! $sudo mkdir -p "$BIN_DIR"; then
 	[ -n "$sudo" ] || die "cannot create ${BIN_DIR}"
 	if [ "$COMPONENTS" = client ]; then
-		die "cannot create ${BIN_DIR} with sudo. To install only the aether CLI, without sudo, run:
+		die "cannot create ${BIN_DIR} with sudo. To install only the cloudfield CLI, without sudo, run:
   curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sh -s -- --client --role none --bin-dir \"\$HOME/.local/bin\""
 	fi
 	die "cannot create ${BIN_DIR} with sudo. Installing aether-server needs root, passwordless sudo, or a terminal where sudo can ask for the password: rerun as root, or over \`ssh -t\`"
@@ -332,7 +332,7 @@ cleanup() {
 		for name in $names; do $sudo rm -f "${BIN_DIR}/.${name}.install.$$"; done
 	fi
 	if [ "$replacing" = yes ]; then
-		echo "aether install: stopped while replacing binaries; now ${VERSION}: ${replaced:-none}; still the previous version: ${pending}" >&2
+		echo "cloudfield install: stopped while replacing binaries; now ${VERSION}: ${replaced:-none}; still the previous version: ${pending}" >&2
 	fi
 }
 trap cleanup EXIT
@@ -929,7 +929,7 @@ run_server_setup() {
 # there is nothing to check for here.
 run_gui_build() {
 	if [ ! -x "${BIN_DIR}/aether" ]; then
-		say "the aether CLI was not installed here, so there is no app to build"
+		say "the cloudfield CLI was not installed here, so there is no app to build"
 		return 1
 	fi
 	echo
@@ -1158,7 +1158,7 @@ client)
 	fi
 	if [ -n "$gui_failure" ]; then
 		echo
-		say "the aether CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
+		say "the cloudfield CLI is installed in ${BIN_DIR}; the desktop app is not: ${gui_failure}"
 	fi
 	if [ -n "$open_failure" ]; then
 		echo

@@ -2,10 +2,12 @@ package gitengine
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -161,8 +163,8 @@ func TestFetchRunBranchIgnoresTheCheckoutURLRewrites(t *testing.T) {
 	}
 }
 
-// gitBeforeFetch makes e run the shell command before each git fetch, with
-// git on PATH.
+// gitBeforeFetch makes e run the shell command before each git fetch or
+// pack-objects, with git on PATH.
 func gitBeforeFetch(t *testing.T, e *Engine, command string) {
 	t.Helper()
 	gitBin, err := exec.LookPath("git")
@@ -171,7 +173,7 @@ func gitBeforeFetch(t *testing.T, e *Engine, command string) {
 	}
 	wrapper := filepath.Join(t.TempDir(), "git")
 	script := "#!/bin/sh\n" +
-		"case \" $* \" in *\" fetch \"*)\n" +
+		"case \" $* \" in *\" fetch \"*|*\" pack-objects \"*)\n" +
 		"  ( git() { '" + gitBin + "' \"$@\"; }; " + command + " ) || exit 1;;\n" +
 		"esac\n" +
 		"exec '" + gitBin + "' \"$@\"\n"
@@ -183,16 +185,22 @@ func gitBeforeFetch(t *testing.T, e *Engine, command string) {
 
 func TestFetchRunBranchFailsWhenTheRefMovesDuringTheFetch(t *testing.T) {
 	e := newUnitEngine(t)
-	checkout, want := fetchSetup(t, e)
+	checkout, first := fetchSetup(t, e)
 	const ref = "refs/remotes/children/run-other"
-	if got, err := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); err != nil || got != want {
-		t.Fatalf("first FetchRunBranch = %s, %v; want %s", got, err, want)
+	if got, err := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); err != nil || got != first {
+		t.Fatalf("first FetchRunBranch = %s, %v; want %s", got, err, first)
 	}
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushCommit(t, repo, "feature", "second.txt")
 	base := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
 	gitBeforeFetch(t, e, "git -C '"+checkout+"' -c core.hooksPath=/dev/null update-ref "+ref+" "+base)
 
-	if got, fetchErr := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); fetchErr == nil {
-		t.Fatalf("FetchRunBranch = %s, want an error", got)
+	got, fetchErr := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref)
+	if fetchErr == nil || !strings.Contains(fetchErr.Error(), fmt.Sprintf("expected %q", first)) {
+		t.Fatalf("FetchRunBranch = %s, %v; want the ref's expected old value refused", got, fetchErr)
 	}
 	if got := runCheckoutGit(t, checkout, "rev-parse", ref); got != base {
 		t.Fatalf("checkout ref = %s, want %s", got, base)
