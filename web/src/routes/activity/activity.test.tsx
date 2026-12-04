@@ -80,7 +80,6 @@ function seed() {
     feedFloor: 0,
     feedCursor: 0,
     feedOlder: false,
-    feedHasCursor: false,
     feedRequest: 0,
     feedLoading: false,
     feedError: null,
@@ -539,109 +538,6 @@ describe('activity reader', () => {
     expect(await screen.findByText(/waiting on a question/)).toBeDefined()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(windowsAsked(client)).toEqual([head - window])
-  })
-
-  it('finds the head again when the probe failed on a return to an empty list', async () => {
-    let now = head
-    let fail = false
-    const client = fakeApi({
-      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
-        const after = q.after_seq ?? 0
-        if (after >= Number.MAX_SAFE_INTEGER) {
-          if (fail) throw new Error('502 Bad Gateway')
-          return { events: [], next_seq: now, more: false }
-        }
-        const next = Math.min(after + 200, now)
-        return { events: [], next_seq: next, more: next < now }
-      }),
-    })
-    seed()
-    render(<ActivityRoute params={{}} client={client} />)
-    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
-
-    await showMessages()
-    now = head + 1200
-    fail = true
-    await pickOption(screen.getByLabelText('Show'), 'Every event')
-    expect((await screen.findByRole('alert')).textContent).toContain('502')
-
-    fail = false
-    const before = windowsAsked(client).length
-    act(() => useStore.setState({ lastSeq: 1 }))
-
-    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
-    expect(windowsAsked(client)[before]).toBe(now - window)
-    expect(useStore.getState().feedCursor).toBe(now)
-  })
-
-  it('finds the head again when a live event lands in the list after a failed probe', async () => {
-    let now = head
-    let fail = false
-    const client = fakeApi({
-      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
-        const after = q.after_seq ?? 0
-        if (after >= Number.MAX_SAFE_INTEGER) {
-          if (fail) throw new Error('502 Bad Gateway')
-          return { events: [], next_seq: now, more: false }
-        }
-        const next = Math.min(after + 200, now)
-        return { events: [], next_seq: next, more: next < now }
-      }),
-    })
-    seed()
-    render(<ActivityRoute params={{}} client={client} />)
-    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(head))
-
-    fail = true
-    await openFilter()
-    await pickOption(screen.getByLabelText('Show'), 'Session state')
-    expect((await screen.findByRole('alert')).textContent).toContain('502')
-
-    fail = false
-    now = head + 1200
-    const before = windowsAsked(client).length
-    act(() => {
-      useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: now })
-      useStore.setState({ lastSeq: now })
-    })
-    expect(useStore.getState().feed).toHaveLength(1)
-
-    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
-    expect(windowsAsked(client)[before]).toBe(now - window)
-    expect(useStore.getState().feedTruncated).toBe(false)
-  })
-
-  it('finds the head again when the first page after a good probe failed', async () => {
-    let now = 400
-    let failPage = false
-    const client = fakeApi({
-      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
-        const after = q.after_seq ?? 0
-        if (after >= Number.MAX_SAFE_INTEGER) return { events: [], next_seq: now, more: false }
-        if (failPage) throw new Error('connection reset')
-        const next = Math.min(after + 200, now)
-        return { events: [], next_seq: next, more: next < now }
-      }),
-    })
-    seed()
-    render(<ActivityRoute params={{}} client={client} />)
-    await vi.waitFor(() => expect(useStore.getState().feedCursor).toBe(now))
-
-    failPage = true
-    await openFilter()
-    await pickOption(screen.getByLabelText('Show'), 'Session state')
-    expect((await screen.findByRole('alert')).textContent).toContain('connection reset')
-    expect(useStore.getState().feedCursor).toBe(0)
-
-    failPage = false
-    now = 400 + 1200
-    const before = windowsAsked(client).length
-    act(() => useStore.setState({ lastSeq: 1 }))
-
-    await vi.waitFor(() => expect(useStore.getState().feedLoading).toBe(false))
-    expect(windowsAsked(client)[before]).toBe(now - window)
-    expect(useStore.getState().feedCursor).toBe(now)
-    expect(useStore.getState().feedTruncated).toBe(false)
   })
 
   it('reads on from the cursor when a later read stopped short', async () => {

@@ -149,20 +149,17 @@ export function useLiveFeed(active: boolean, client: Api = api): void {
     return useStore.subscribe((s, prev) => {
       if (s.lastSeq === prev.lastSeq || s.feedLoading) return
       if (!s.feedError && !s.feedTruncated) return
-      void retry(useStore, client)
+      // Nothing loaded means the opening probe may never have found the
+      // head; draining from zero would page the log from its start.
+      void (s.feed.length === 0 ? openFeed(useStore, client) : drain(useStore, client))
     })
   }, [active, client])
 
   useEffect(() => {
     const reconnected = live && !wasLive.current
     wasLive.current = live
-    if (reconnected && active && !useStore.getState().feedLoading) void retry(useStore, client)
+    if (reconnected && active && !useStore.getState().feedLoading) void drain(useStore, client)
   }, [live, active, client])
-}
-
-/** A retry or reconnect drains only from a cursor this read established with a data page; otherwise it probes the head again. */
-function retry(store: RootStore, client: Api): Promise<void> {
-  return store.getState().feedHasCursor ? drain(store, client) : openFeed(store, client)
 }
 
 /**
@@ -170,10 +167,9 @@ function retry(store: RootStore, client: Api): Promise<void> {
  * and the window starts `feedWindow` before it.
  */
 export async function openFeed(store: RootStore, client: Api = api): Promise<void> {
-  const { feedFilters, feedReadFor, beginFeed, resetFeed, setFeedHasCursor } = store.getState()
+  const { feedFilters, feedReadFor, beginFeed, resetFeed } = store.getState()
   if (!feedFilters.workspaceID) return
   beginFeed()
-  setFeedHasCursor(false)
   // A re-read of the same filters keeps its rows on screen until the probe
   // answers; another filter's rows must not stand under this one.
   if (!dequal(feedFilters, feedReadFor)) resetFeed(0, false)
@@ -238,7 +234,6 @@ async function read(
       const got = await client.workspaceTimeline(query(filters, cursor, feedPage))
       if (store.getState().feedRequest !== id) return true
       store.getState().appendFeed(got.events, got.next_seq)
-      if (until === 0 && !store.getState().feedHasCursor) store.getState().setFeedHasCursor(true)
       cursor = got.next_seq
       if (!got.more || (until > 0 && cursor >= until)) {
         store.getState().setFeedLoading(false)
