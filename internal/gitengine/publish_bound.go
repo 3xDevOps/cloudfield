@@ -621,9 +621,12 @@ func (e *Engine) publishStaged(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return "", err
 	}
-	store, head, _, err := e.stagedHead(ctx, run, meta)
+	store, head, reported, err := e.stagedHead(ctx, run, meta)
 	if err != nil || head == "" || tip == "" || head == tip || e.isAncestor(ctx, repo, head, tip) {
 		return "", err
+	}
+	if reported != "" && reported != head {
+		return "", fmt.Errorf("gitengine: publish session branch %s: its VM reported HEAD %s, which was never copied to the server, after it staged %s", run, reported, head)
 	}
 	if !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, store, tip) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %s is at %s, which does not hold the staged HEAD %s", run, meta.Branch, tip, head)
