@@ -707,7 +707,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		ensureCoordinationCLIPath(plan.Env)
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(coordArgs, argv)
+		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, coordArgs, argv)
 	} else {
 		argv = append(argv, coordArgs...)
 	}
