@@ -170,8 +170,17 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 		Purpose: req.Purpose, Task: req.Task, BaseCommit: base, BaseBranch: p.parent.Branch,
 		Fallback: spec.fallback, IdempotencyKey: req.IdempotencyKey, RequestHash: requestHash(req),
 	}
-	// A spare session that waits for a subsession of this kind becomes it.
-	spare := s.cfg.Runs.ReserveSpare(ctx, p.parent, c)
+	counts, err := s.cfg.Store.ChildCounts(ctx, p.parent.ID)
+	if err != nil {
+		return protocol.ChildReceipt{}, rpcErr(method, err)
+	}
+	// A spare session that waits for a subsession of this kind becomes it,
+	// unless the subsession waits for one of its parent's to finish: the
+	// spare would be kept from the member's other sessions until then.
+	var spare domain.RunID
+	if counts.Busy+counts.Queued < p.limits.MaxLive {
+		spare = s.cfg.Runs.ReserveSpare(ctx, p.parent, c)
+	}
 	c.RunID = spare
 	reserved, replay, err := s.cfg.Store.ReserveChild(ctx, c)
 	if spare != "" && (err != nil || reserved.RunID != spare) {

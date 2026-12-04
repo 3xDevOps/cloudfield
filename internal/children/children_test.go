@@ -468,6 +468,25 @@ func TestStartReservesTheSubsessionUnderItsSparesID(t *testing.T) {
 	}
 }
 
+// A subsession that waits for one of its lead's to finish is reserved under
+// no spare: it would keep that spare from the member's other leads until
+// then.
+func TestASubsessionThatWillQueueIsReservedUnderNoSpare(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	one := 1
+	if _, err := h.svc.SetLimits(h.ctx, protocol.WorkspaceChildLimitsParams{WorkspaceID: string(h.ws.ID), MaxLive: &one}); err != nil {
+		t.Fatal(err)
+	}
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.spare = "run-spare"
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-2"}); got.RunID == "run-spare" {
+		t.Fatal("a subsession that waits for its lead's limit was reserved under the spare")
+	}
+}
+
 // A subsession that misses the spare it was reserved under waits for the
 // spare's removal with the launch lock released, so every other launch on
 // the server goes on, and then starts under the same ID.

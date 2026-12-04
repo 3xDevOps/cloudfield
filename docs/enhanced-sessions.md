@@ -252,8 +252,10 @@ by its member, among the largest storage owners.
   instructions name it when the conversation opens. A subsession no spare
   can stand in for (extra repositories, a Linear issue in its task or on
   its lead, an added login, a workspace with a setup script) reserves
-  none. A spare whose subsession is cancelled or refused before it starts
-  is removed.
+  none. Nor does one that is queued behind its lead's limit of busy
+  subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
+  stays for your other leads. A spare whose subsession is cancelled or
+  refused before it starts is removed.
 - **Miss.** When anything else differs, the spare is removed and the
   launch runs as it does without one. A subsession starts once its spare is
   gone, since it starts under the same session ID. No other launch waits
