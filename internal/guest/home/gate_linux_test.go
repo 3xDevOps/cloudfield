@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
@@ -456,5 +458,51 @@ func TestFreezeWhileTheLapseWaitsLeavesTheGuestARenewal(t *testing.T) {
 	leaseTicks(c.s, 1)
 	if rng, fl := c.othersTake(); !rng || !fl {
 		t.Errorf("%v after the thaw the other VM took the range %v, the flock %v; want both", LockRenewInterval, rng, fl)
+	}
+}
+
+// Serve checks the stamp before kept: a refused Rename keeps nothing, so
+// its repeat under the current stamp runs. Were the gate inside kept, the
+// repeat would get the kept refusal for ever.
+func TestServeGatesBeforeKept(t *testing.T) {
+	dir, _ := fixture(t)
+	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "home.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() {
+		served <- Serve(l, Config{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Shares: []Share{{Source: filepath.Join(dir, "home")}}}, Reserve{MinFree: -1})
+	}()
+	t.Cleanup(func() { _ = l.Close(); <-served })
+	conn, err := grpc.NewClient("unix://"+l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	api := guestpb.NewHomeClient(conn)
+	op := func(n, attempt int, heard string, locks ...string) context.Context {
+		md := metadata.Pairs(OpIDKey, lockBoot+"-"+strconv.Itoa(n), AttemptKey, strconv.Itoa(attempt), DoneBelowKey, "1", ServiceKey, heard)
+		for _, v := range locks {
+			md.Append(LocksKey, v)
+		}
+		return metadata.NewOutgoingContext(t.Context(), md)
+	}
+	var md metadata.MD
+	if _, err := api.Statfs(op(1, 1, ""), &guestpb.HomeNodeRequest{}, grpc.Header(&md)); err != nil {
+		t.Fatal(err)
+	}
+	service := md.Get(ServiceKey)[0]
+	rename := &guestpb.HomeRenameRequest{Path: "0/a.txt", NewPath: "0/b.txt"}
+	md = nil
+	if _, err := api.Rename(op(2, 1, service, "AAAAAAAAAAAAAAAAAAAAAAAAAA.1"), rename, grpc.Header(&md)); !refused(err) {
+		t.Fatalf("the rename stamped with another run = %v, want FailedPrecondition", err)
+	}
+	r, err := api.Rename(op(2, 2, service, md.Get(LocksKey)...), rename)
+	if err != nil || r.GetErrno() != 0 {
+		t.Fatalf("the rename's repeat under the current stamp = %v, %v; want it run", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home/b.txt")); err != nil {
+		t.Error(err)
 	}
 }
