@@ -584,12 +584,14 @@ default; the list does not govern that store. A server lists its build's
 default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it. A server
 started with another `--standard-image` lists no tag of that default, so a
 test server started with `--standard-image busybox:1.36` leaves a real
-server's images alone. A server lists its build's default
+server's standard images alone. A server lists its build's default
 `ghcr.io/3xdevops/aether-browser:<tag>` once Docker has created a session's
 browser companion from it, and only when the browser image is the release
 default. A companion in a session VM runs from the browser disk the VM booted
 with and lists nothing, and resuming a paused companion lists nothing either,
-since it keeps the image it was created from.
+since it keeps the image it was created from. A test server built at a
+release tag that opens a browser lists the browser tag too, unless it is
+started with another `--browser-image`.
 
 The list holds the tags this server used, not tags no other server uses.
 Docker keeps one set of tags per daemon: when two servers on one daemon both

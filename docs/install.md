@@ -1532,7 +1532,8 @@ pointer mark is in `update.json` beside `config.json`.
 
 - `/etc/aether/`, and a browser image pinned with `browser-image`. Without a
   pin, a server removes the `aether-browser` tags of earlier releases that it
-  no longer uses: from Docker those it created a browser companion from, and
+  no longer uses: from Docker those it created a browser companion from
+  since its upgrade to a version that lists browser tags, and
   with `session-runtime vm` also those in its own image store
   ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
 - The systemd unit. When the release ships a different one, the journal warns
