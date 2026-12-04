@@ -287,6 +287,7 @@ describe('sign-in dialog: reading the logins', () => {
     act(() => openSignIn({ agent: 'claude', mode: 'again', login: work.id, name: 'work' }))
     const dialog = await screen.findByRole('dialog')
     expect((await within(dialog).findByRole('alert')).textContent).toBe('Login work is no longer in your logins.')
+    expect(within(dialog).queryByText(/beside your default login/)).toBeNull()
     await user.click(within(dialog).getAllByRole('button', { name: 'Close' }).find((button) => button.textContent === 'Close')!)
     expect(screen.queryByRole('dialog')).toBeNull()
   })

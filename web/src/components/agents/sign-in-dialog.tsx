@@ -236,11 +236,13 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
     <>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>
-          {replacing
-            ? `Sign in with the same account${replacing.email ? `, ${[replacing.email, replacing.organization_name].filter(Boolean).join(' · ')}` : ''}. The login keeps its name, place and switches, and stays as it is until the sign-in ends.`
-            : 'Sign in to another Claude subscription or a Console account beside your default login.'}
-        </DialogDescription>
+        {(replacing || named) && (
+          <DialogDescription>
+            {replacing
+              ? `Sign in with the same account${replacing.email ? `, ${[replacing.email, replacing.organization_name].filter(Boolean).join(' · ')}` : ''}. The login keeps its name, place and switches, and stays as it is until the sign-in ends.`
+              : 'Sign in to another Claude subscription or a Console account beside your default login.'}
+          </DialogDescription>
+        )}
       </DialogHeader>
       <StepIndicator steps={steps} current={0} />
       {readError ? (
