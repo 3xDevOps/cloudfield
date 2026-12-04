@@ -380,13 +380,80 @@ mounted. It is package `internal/guest/home`, API
   mounted. That denial is the VM's own, but the claiming call is a lock
   call like any other: on a writable share it can take a host lock that
   containers and other VMs meet.
+- A `Lock` with `wait` set, for `F_SETLKW`, polls for at most 10 seconds
+  for the conflicting lock to go, then answers `EAGAIN` with nothing
+  taken, and the guest asks again. The 10 seconds bound the polling, not
+  the answer or the call's use of a stream: a try can queue on the
+  service's mutex behind a slow call. A cancelled call starts no new try,
+  but one already started answers once it gets the mutex. The service
+  tries the lock without blocking, after 1 ms, then twice as long each
+  time up to every 50 ms. Between tries it holds no thread, mutex, lock
+  descriptor, range or link. A try first asks the kernel for a conflict
+  and, if it finds one, opens no descriptor. `wait` with an unlock, or
+  with `flock`, answers `EINVAL` and changes no lock: waits for a
+  blocking `flock` are not served yet. Like every lock call of a stamped
+  operation, such a call can be the one that claims the lock boot, and
+  another boot or an unstamped caller gets `ENOLCK` first.
+- The service keeps the outcome of every waiting `Lock`, as of every
+  mutating call, except past its 65,536 kept results (see the helper's
+  repeats above). A guest that was interrupted or lost the reply repeats
+  the same operation until the answer is not `EINPROGRESS`, which a
+  repeat gets at once while the first attempt still runs. After `EAGAIN`
+  or `EBUSY` it sends a new operation, after a pause for `EBUSY`:
+  repeating the same one would get the kept answer again for ever. A repeat that reaches the
+  service before its first attempt runs as the first attempt and can wait
+  a whole slice. The answer is the first run's: 0 means that call took
+  the lock, as when Linux grants `F_SETLKW` before a signal, not that it
+  is still held after a later unlock or close; `EAGAIN` means nothing was
+  taken. An attempt running on an older connection never takes after an
+  unlock or `LockRelease` of the same owner that the service admitted
+  from a newer connection of the guest. A wait that never reached the
+  service and is sent again on the new connection runs there as a first
+  attempt, ordered by `lock_seq` like any call.
+- Operation numbers are not the order in which the service changed the
+  locks: a wait can take after a later `LockRelease` answered. So every
+  answer of `Lock`, `LockRelease` and `Release` carries `lock_seq`, which
+  counts up in the order the service decided the answers, and the guest
+  applies lock answers to its own table in `lock_seq` order, never in
+  operation order. The numbers skip, since a `Getlk` and each try of a
+  wait use one: a missing number is no lost answer, so the guest neither
+  waits for gaps to fill nor drops an answer because a higher one
+  arrived; where two outstanding operations of one owner overlap, the
+  higher number's effect wins on the overlap. An answer given before the
+  service looked at the locks carries 0 and changed nothing; a new run of
+  the service counts from 1 again. An `Open` that replaces a handle id's
+  file ends that file's locks without a number, so the guest's reopen
+  after `EBADFD` must not run while another call uses the handle: a
+  `Read` can reopen it by path and a lock call take a lock first.
+- At most 32 calls of a service wait at once, across its connections;
+  one more that would wait answers `EBUSY`, and a call whose context has
+  already ended answers `EAGAIN` without taking a place. `EAGAIN`,
+  `EBUSY` and `EINPROGRESS` only tell the guest to call again. `EBADFD`
+  on a handle the service does not hold, as after it restarted, tells the
+  guest to open the file again and set its locks again. A wait whose
+  handle a try finds released, or naming another file, by the same run
+  of the service also ends with `EBADFD` (a release or rebind after the
+  last try answers `EAGAIN`): the program has closed or lost that
+  descriptor, so the answer does not matter to it, and the guest returns
+  it as is. Every other errno reaches the program.
+  The per-VM limits apply once a try gets past the conflict check: a new
+  range blocked by another lock waits even when all 1,024 lock
+  descriptors are in use.
+- A host process or container that blocks in the kernel for the same lock
+  got it first in 28 of 30 handovers measured, and one that takes it again
+  at once after letting go kept a waiting VM out for seconds, past a
+  slice. No deadlock is detected, within one VM or across VMs: processes
+  waiting for each other's locks wait until one lets go or its VM ends,
+  where Linux would answer `EDEADLK` to a classic `fcntl` lock.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;
   [harnesses.md](harnesses.md#agents-in-session-vms) says how each agent's
   databases are kept apart.
-- A VM can hold at most 128 requests in flight, each no larger than one
-  1 MiB write, and the unit's `MemoryMax` bounds the rest.
+- One connection of a VM can hold at most 128 requests in flight, each no
+  larger than one 1 MiB write, and the unit's `MemoryMax` bounds the
+  rest. A waiting `Lock` holds one of its connection's while it polls,
+  and until its last try answers.
 - While the data filesystem is below the server's disk reserve, the service
   lets no file take new space: a write that appends, or reaches past a
   file's end or into a hole, and a truncate to a larger size fail with

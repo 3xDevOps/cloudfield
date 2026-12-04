@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -77,6 +78,12 @@ type server struct {
 	mu      sync.Mutex
 	handles map[uint64]*openFile
 	locks   locks
+
+	// waitSlice bounds one waiting Lock call; waiting counts them.
+	waitSlice time.Duration
+	waiting   atomic.Int32
+	// lockSeq numbers the lock calls in the order they ran under mu.
+	lockSeq uint64
 }
 
 // share holds its source open from the start, as a bind mount would. A
@@ -89,7 +96,7 @@ type share struct {
 
 func newServer(cfg Config, reserve Reserve) *server {
 	s := &server{
-		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{},
+		uid: int(cfg.UID), gid: int(cfg.GID), started: time.Now(), handles: map[uint64]*openFile{}, waitSlice: 10 * time.Second,
 		space: space{reserve: reserve, measure: disk.Filesystem, held: map[uint64]int64{}},
 		locks: locks{records: map[recordKey]*record{}, flocks: map[*openFile]*flockHeld{}, memfds: map[uint64]*memfd{}},
 	}
