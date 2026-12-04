@@ -1,12 +1,14 @@
 package gitengine
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A publish moves the branch to the HEAD it checked against the bound, even
@@ -49,6 +51,29 @@ func TestPublishMovesTheBranchOnlyToTheCheckedHead(t *testing.T) {
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); got != small || tip != small {
 		t.Fatalf("publish of %s returned %s and left the branch at %s; the concurrently staged %s bypassed the bound", small, got, tip, big)
+	}
+}
+
+// A refusal whose pack could not be counted to its end before the deadline
+// names what was counted as a floor.
+func TestARefusalCountCutShortSaysAtLeast(t *testing.T) {
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) git \"$@\"; exec sleep 60 ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "slow", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "big.bin", 100_000)
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) || !strings.Contains(err.Error(), "its new commits are at least ") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal naming a floor", err)
 	}
 }
 

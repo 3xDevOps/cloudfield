@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -153,8 +155,9 @@ func TestPublishOverTheWorkspaceBoundIsRefusedThenCarried(t *testing.T) {
 		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
 	}
 	raise := "git -C " + repo + " config receive.maxInputSize <bytes>"
-	if !strings.Contains(err.Error(), "over 20000 bytes") || !strings.Contains(err.Error(), raise) {
-		t.Fatalf("refusal %q names neither the bound nor %q", err, raise)
+	size := fmt.Sprintf("its new commits are %d bytes, over 20000 bytes", packBytes(t, checkout, head+"\n^"+base+"\n"))
+	if !strings.Contains(err.Error(), size) || !strings.Contains(err.Error(), raise) {
+		t.Fatalf("refusal %q does not say %q and %q", err, size, raise)
 	}
 	if got := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); got != base {
 		t.Fatalf("refused publish moved %s to %s", branch, got)
@@ -166,7 +169,7 @@ func TestPublishOverTheWorkspaceBoundIsRefusedThenCarried(t *testing.T) {
 		t.Fatalf("second PublishRunBranch = %q, %v; want the same refusal", again, againErr)
 	}
 	msgs := told.messages()
-	want := "Cloudfield did not publish branch " + branch + ": its new commits are over 20000 bytes, this workspace's bound. " +
+	want := "Cloudfield did not publish branch " + branch + ": " + size + ", this workspace's bound. " +
 		"The commits stay in the session; the next publish after the bound is raised carries them. " +
 		"To raise it, an operator runs on the server:\n" + raise
 	if len(msgs) != 1 || msgs[0] != want || told.runs[0] != "run1" {
@@ -206,6 +209,19 @@ func TestDiffWatchTellsARefusalOnce(t *testing.T) {
 	}
 	runCheckoutGit(t, repo, "config", boundKey, "10m")
 	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
+}
+
+// packBytes is the size of the pack git pack-objects writes in dir for revs,
+// one per line.
+func packBytes(t *testing.T, dir, revs string, args ...string) int {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "pack-objects", "--revs", "--stdout", "-q"}, args...)...)
+	cmd.Stdin = strings.NewReader(revs)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git pack-objects: %v", err)
+	}
+	return len(out)
 }
 
 func waitFor(t *testing.T, done func() bool) {

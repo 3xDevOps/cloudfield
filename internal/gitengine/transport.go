@@ -107,9 +107,19 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		return -1, fmt.Errorf("gitengine: stdin pipe: %w", err)
 	}
 	cmd.Stdin = stdinR
+	pushed := &pushPackCounter{}
+	copied := make(chan bool, 1)
 	go func() {
-		_, _ = io.Copy(stdinW, stdin)
+		if service != "receive-pack" {
+			_, _ = io.Copy(stdinW, stdin)
+			_ = stdinW.Close()
+			return
+		}
+		// Once git stops reading, the rest of the push is still read, and
+		// counted, so a refusal can name the pack's size.
+		_, copyErr := io.Copy(&discardOnError{w: stdinW}, io.TeeReader(stdin, pushed))
 		_ = stdinW.Close()
+		copied <- copyErr == nil
 	}()
 	defer func() {
 		_ = stdinR.Close()
@@ -137,7 +147,16 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 
 	err = cmd.Wait()
 	if refused.Load() {
-		_, _ = io.WriteString(stderr, pushRefusal(repo, bound))
+		_ = stdinR.Close()
+		whole := false
+		timer := time.NewTimer(snapshotTimeout)
+		select {
+		case whole = <-copied:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+		_, _ = io.WriteString(stderr, pushRefusal(repo, bound, pushed.size.Load(), whole))
 	}
 	if err != nil {
 		if errors.Is(err, exec.ErrWaitDelay) {
@@ -169,6 +188,68 @@ func unblockPackWriter(w io.Writer) {
 	if c, ok := w.(io.Closer); ok {
 		_ = c.Close()
 	}
+}
+
+// discardOnError writes to w until a write fails, then discards the rest.
+type discardOnError struct {
+	w      io.Writer
+	failed bool
+}
+
+func (d *discardOnError) Write(p []byte) (int, error) {
+	if !d.failed {
+		if _, err := d.w.Write(p); err != nil {
+			d.failed = true
+		}
+	}
+	return len(p), nil
+}
+
+// pushPackCounter counts the pack of a push: what follows the pkt-lines of
+// its commands and push options, from the pack's "PACK" signature on.
+type pushPackCounter struct {
+	header  []byte
+	skip    int
+	flushed bool
+	inPack  bool
+	broken  bool
+	size    atomic.Int64
+}
+
+func (c *pushPackCounter) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 && !c.broken {
+		switch {
+		case c.inPack:
+			c.size.Add(int64(len(p)))
+			return n, nil
+		case c.skip > 0:
+			k := min(c.skip, len(p))
+			c.skip -= k
+			p = p[k:]
+			continue
+		}
+		k := min(4-len(c.header), len(p))
+		c.header = append(c.header, p[:k]...)
+		p = p[k:]
+		if len(c.header) < 4 {
+			continue
+		}
+		header := string(c.header)
+		c.header = c.header[:0]
+		if c.flushed && header == "PACK" {
+			c.inPack = true
+			c.size.Add(4)
+			continue
+		}
+		length, err := strconv.ParseUint(header, 16, 16)
+		c.broken = err != nil
+		c.flushed = length == 0
+		if length > 4 {
+			c.skip = int(length) - 4
+		}
+	}
+	return n, nil
 }
 
 // watchedBranchTips resolves the current bare-repo tip of every

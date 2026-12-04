@@ -49,6 +49,23 @@ type GitError struct {
 
 func (e *GitError) Error() string { return e.Message }
 
+// PackTooLargeError is a pack longer than Limit: Size bytes in all, or at
+// least Size when the stream ended before the pack did.
+type PackTooLargeError struct {
+	Limit, Size int64
+	Whole       bool
+}
+
+func (e *PackTooLargeError) Error() string {
+	size := fmt.Sprintf("%d bytes", e.Size)
+	if !e.Whole {
+		size = "at least " + size
+	}
+	return fmt.Sprintf("%v: %s, over %d bytes", ErrPackTooLarge, size, e.Limit)
+}
+
+func (e *PackTooLargeError) Unwrap() error { return ErrPackTooLarge }
+
 var (
 	// ErrPackTooLarge reports a pack longer than the caller's limit.
 	ErrPackTooLarge = errors.New("guest: pack exceeds its size limit")
@@ -176,7 +193,8 @@ func (g *Git) Flush(ctx context.Context, key string) error {
 }
 
 // Objects writes to w a pack of every object reachable from wants and from
-// none of haves, failing with ErrPackTooLarge past limit bytes.
+// none of haves. Past limit bytes it writes no more, reads the rest of the
+// pack to count it until ctx ends, and fails with a *PackTooLargeError.
 func (g *Git) Objects(ctx context.Context, key string, wants, haves []string, w io.Writer, limit int64) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -187,15 +205,21 @@ func (g *Git) Objects(ctx context.Context, key string, wants, haves []string, w 
 	var written int64
 	for {
 		chunk, err := stream.Recv()
-		if errors.Is(err, io.EOF) {
+		switch {
+		case written > limit:
+			if err == nil {
+				written += int64(len(chunk.GetData()))
+				continue
+			}
+			return fmt.Errorf("guest: objects %s: %w", key, &PackTooLargeError{Limit: limit, Size: written, Whole: errors.Is(err, io.EOF)})
+		case errors.Is(err, io.EOF):
 			return nil
-		}
-		if err != nil {
+		case err != nil:
 			return gitErr("objects", key, err)
 		}
 		data := chunk.GetData()
 		if written += int64(len(data)); written > limit {
-			return fmt.Errorf("guest: objects %s: %w (%d bytes)", key, ErrPackTooLarge, limit)
+			continue
 		}
 		if _, err := w.Write(data); err != nil {
 			return fmt.Errorf("guest: objects %s: %w", key, err)

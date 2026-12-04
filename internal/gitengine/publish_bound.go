@@ -36,6 +36,40 @@ const packTooLargeMarker = "pack exceeds maximum allowed size"
 // errPackTooLarge marks a receive refused at the workspace's bound.
 var errPackTooLarge = errors.New("gitengine: pack exceeds the workspace's bound")
 
+// packOverBound is a pack refused at the workspace's bound: size bytes, or
+// at least size when counting it was cut short.
+type packOverBound struct {
+	size   int64
+	whole  bool
+	detail string
+}
+
+func (p *packOverBound) Error() string {
+	return fmt.Sprintf("%v: %s: %s", errPackTooLarge, describeSize(p.size, p.whole), p.detail)
+}
+
+func (p *packOverBound) Unwrap() error { return errPackTooLarge }
+
+func describeSize(n int64, whole bool) string {
+	if whole {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	return fmt.Sprintf("at least %d bytes", n)
+}
+
+// countingReader counts what is read through it, for a reader on another
+// goroutine.
+type countingReader struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
 // workspaceBound is repo's boundKey, def when the repository sets none.
 func (e *Engine) workspaceBound(ctx context.Context, repo string, def int64) (int64, error) {
 	out, err := e.git(ctx, repo, "config", "--local", "--type=int", "--get", boundKey)
@@ -70,11 +104,11 @@ func raiseBoundCommand(repo string) string {
 	return "git -C " + repo + " config " + boundKey + " <bytes>"
 }
 
-// pushRefusal is what a member whose push git refused at bound reads after
-// git's own "pack exceeds maximum allowed size".
-func pushRefusal(repo string, bound int64) string {
-	return fmt.Sprintf("cloudfield: this push is over %s, the bound on what one push adds to this workspace. To raise it, an operator runs on the server:\n  %s\n",
-		describeBound(bound), raiseBoundCommand(repo))
+// pushRefusal is what a member whose push of a size-byte pack git refused at
+// bound reads after git's own "pack exceeds maximum allowed size".
+func pushRefusal(repo string, bound, size int64, whole bool) string {
+	return fmt.Sprintf("cloudfield: this push's pack is %s, over %s, the bound on what one push adds to this workspace. To raise it, an operator runs on the server:\n  %s\n",
+		describeSize(size, whole), describeBound(bound), raiseBoundCommand(repo))
 }
 
 // refusalWatch passes git's output on and records whether git refused a pack
@@ -103,6 +137,7 @@ type publishTooLarge struct {
 	repo   string
 	bound  int64
 	commit bool
+	pack   *packOverBound
 }
 
 func (p *publishTooLarge) Error() string {
@@ -119,8 +154,8 @@ func (p *publishTooLarge) notice() string {
 		what = fmt.Sprintf("commit this session's changes to branch %s: they are", p.branch)
 		kept = "The changes stay in the session's checkout."
 	}
-	return fmt.Sprintf("Cloudfield did not %s over %s, this workspace's bound. %s To raise it, an operator runs on the server:\n%s",
-		what, describeBound(p.bound), kept, raiseBoundCommand(p.repo))
+	return fmt.Sprintf("Cloudfield did not %s %s, over %s, this workspace's bound. %s To raise it, an operator runs on the server:\n%s",
+		what, describeSize(p.pack.size, p.pack.whole), describeBound(p.bound), kept, raiseBoundCommand(p.repo))
 }
 
 // packRefusal is the head a publish was refused for, at bound, and whether
@@ -156,12 +191,13 @@ func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head 
 // person and the agent read, and tells the session once for the tip the
 // branch is at (before) and the bound. Any other error passes through.
 func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMeta, repo, head, before string, bound int64, err error) error {
-	if !errors.Is(err, errPackTooLarge) {
+	var pack *packOverBound
+	if !errors.As(err, &pack) {
 		return err
 	}
 	return e.tellRefusal(ctx, key, packRefusal{
 		head: head, bound: bound, episode: "publish:" + before,
-		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound},
+		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, pack: pack},
 	})
 }
 
@@ -169,12 +205,13 @@ func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMe
 // changes staged on head. A later commit is a new attempt, so nothing is
 // remembered.
 func (e *Engine) refuseCommit(ctx context.Context, key domain.RunID, meta runMeta, repo, head string, bound int64, err error) error {
-	if !errors.Is(err, errPackTooLarge) {
+	var pack *packOverBound
+	if !errors.As(err, &pack) {
 		return err
 	}
 	return e.tellRefusal(ctx, key, packRefusal{
 		episode: "commit:" + head,
-		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true},
+		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true, pack: pack},
 	})
 }
 
@@ -263,19 +300,30 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	}
 	indexCmd := exec.CommandContext(ctx, e.cfg.GitPath, append(slices.Clone(config), "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(bound, 10))...)
 	indexCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+incoming)
-	indexCmd.Stdin = stream
+	counted := &countingReader{r: stream}
+	indexCmd.Stdin = counted
 	indexCmd.Stderr = &indexStderr
 	if err = packCmd.Start(); err != nil {
 		return fmt.Errorf("gitengine: pack objects of session %s: %w", run, err)
 	}
 	indexErr := indexCmd.Run()
-	if indexErr != nil {
+	refused := indexErr != nil && strings.Contains(indexStderr.String(), packTooLargeMarker)
+	switch {
+	case refused:
+		// Count the rest of the pack, so the refusal names its size, for at
+		// most the deadline a diff watch's publish runs under.
+		countCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+		stop := context.AfterFunc(countCtx, func() { _ = packCmd.Process.Kill() })
+		_, _ = io.Copy(io.Discard, counted)
+		stop()
+		cancel()
+	case indexErr != nil:
 		_ = packCmd.Process.Kill()
 	}
 	packErr := packCmd.Wait()
 	switch {
-	case indexErr != nil && strings.Contains(indexStderr.String(), packTooLargeMarker):
-		return fmt.Errorf("%w: %s", errPackTooLarge, strings.TrimSpace(indexStderr.String()))
+	case refused:
+		return &packOverBound{size: counted.n.Load(), whole: packErr == nil, detail: strings.TrimSpace(indexStderr.String())}
 	case indexErr == nil && packErr != nil:
 		return fmt.Errorf("gitengine: pack objects of session %s: %w: %s", run, packErr, strings.TrimSpace(packStderr.String()))
 	case indexErr != nil:

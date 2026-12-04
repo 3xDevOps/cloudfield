@@ -194,8 +194,11 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store str
 		cancel()
 	}
 	waitErr := cmd.Wait()
-	if bounded && errors.Is(sendErr, guest.ErrPackTooLarge) {
-		return fmt.Errorf("%w: session %s: %w", errPackTooLarge, run, sendErr)
+	// Past the limit nothing reaches index-pack, so the idle window above
+	// also bounds how long the rest of the pack is counted.
+	var tooLarge *guest.PackTooLargeError
+	if bounded && errors.As(sendErr, &tooLarge) {
+		return &packOverBound{size: tooLarge.Size, whole: tooLarge.Whole, detail: fmt.Sprintf("session %s: %v", run, sendErr)}
 	}
 	if sendErr != nil {
 		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, sendErr)

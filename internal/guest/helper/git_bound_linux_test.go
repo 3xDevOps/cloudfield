@@ -2,7 +2,9 @@ package helper
 
 import (
 	"crypto/rand"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +29,19 @@ func boundedPair(t *testing.T) *gitPair {
 	return p
 }
 
+// packBytes is the size of the pack git pack-objects writes in dir for revs,
+// one per line.
+func packBytes(t *testing.T, dir, revs string) int {
+	t.Helper()
+	cmd := exec.Command("git", "-C", dir, "pack-objects", "--revs", "--stdout", "-q")
+	cmd.Stdin = strings.NewReader(revs)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git pack-objects: %v", err)
+	}
+	return len(out)
+}
+
 func (p *gitPair) toldBodies() []string {
 	var bodies []string
 	p.told.Range(func(_, body any) bool {
@@ -44,15 +59,16 @@ func TestVMPublishOverTheWorkspaceBoundIsRefusedThenCarried(t *testing.T) {
 	head := runGit(t, p.checkout, "rev-parse", "HEAD")
 
 	raise := "git -C " + p.repo + " config receive.maxInputSize <bytes>"
+	size := fmt.Sprintf("its new commits are %d bytes, over 20000 bytes", packBytes(t, p.checkout, head+"\n^"+p.base+"\n"))
 	for range 2 {
-		if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") || !strings.Contains(err.Error(), raise) {
-			t.Fatalf("PublishRunBranch = %v, want a refusal naming the bound and %q", err, raise)
+		if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), size) || !strings.Contains(err.Error(), raise) {
+			t.Fatalf("PublishRunBranch = %v, want a refusal saying %q and %q", err, size, raise)
 		}
 	}
 	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
 		t.Fatalf("refused publish moved %s to %s", p.branch, got)
 	}
-	want := "Cloudfield did not publish branch " + p.branch + ": its new commits are over 20000 bytes, this workspace's bound. " +
+	want := "Cloudfield did not publish branch " + p.branch + ": " + size + ", this workspace's bound. " +
 		"The commits stay in the session; the next publish after the bound is raised carries them. " +
 		"To raise it, an operator runs on the server:\n" + raise
 	if got := p.toldBodies(); len(got) != 1 || got[0] != want {
@@ -79,7 +95,16 @@ func TestVMCommitOverTheWorkspaceBoundIsRefused(t *testing.T) {
 	if got := runGit(t, p.checkout, "rev-parse", "HEAD"); got != p.base {
 		t.Fatalf("refused commit moved HEAD to %s", got)
 	}
-	want := "Cloudfield did not commit this session's changes to branch " + p.branch + ": they are over 20000 bytes, this workspace's bound. " +
+	// The commit is charged for the staged tree's objects the fork point lacks.
+	index := filepath.Join(t.TempDir(), "index")
+	stage := exec.Command("sh", "-c", "git add -A && git write-tree")
+	stage.Dir, stage.Env = p.checkout, append(os.Environ(), "GIT_INDEX_FILE="+index)
+	tree, err := stage.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := packBytes(t, p.checkout, strings.TrimSpace(string(tree))+"\n"+p.base+"\n^"+p.base+"\n")
+	want := "Cloudfield did not commit this session's changes to branch " + p.branch + fmt.Sprintf(": they are %d bytes, over 20000 bytes, this workspace's bound. ", size) +
 		"The changes stay in the session's checkout. To raise it, an operator runs on the server:\n" +
 		"git -C " + p.repo + " config receive.maxInputSize <bytes>"
 	if got := p.toldBodies(); len(got) != 1 || got[0] != want {
@@ -102,11 +127,13 @@ func TestVMPublishBoundsWhatTheStoreAlreadyHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.nextDiff(t, hasFile("big.bin"))
-	if _, err := p.host.CommitAll(ctx, testRun, "big", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil); err != nil {
+	commit, err := p.host.CommitAll(ctx, testRun, "big", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil)
+	if err != nil {
 		t.Fatalf("CommitAll of a snapshotted tree: %v", err)
 	}
-	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
-		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	size := fmt.Sprintf("its new commits are %d bytes, over 20000 bytes", packBytes(t, p.checkout, commit+"\n^"+p.base+"\n"))
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), size) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal saying %q", err, size)
 	}
 	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
 		t.Fatalf("%s moved to %s past the bound", p.branch, got)
