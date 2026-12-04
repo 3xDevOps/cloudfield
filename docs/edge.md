@@ -962,6 +962,18 @@ at https://<relay host>/mcp; upgrade it ...` for a server at protocol 2.
 - 1000 members and open invitations per server.
 - Login and email invitations match only within 24 hours of the account's last
   GitHub sign-in.
+- `edge.db` syncs to disk only the writes that take access away or change who
+  owns or may reach a server: sign-outs and device revocations, blocks and
+  unblocks, account and server removal, claims and owner changes, a change of a
+  server's access policy, retired sign-ins, the servers an account reached and
+  the account deletions owed to them, and a sign-in, which can take a GitHub
+  login from another account. A killed edge loses no committed write. A power
+  loss or kernel crash can roll back the last few other writes, never one of
+  those, and the database stays consistent: a device that signed in just
+  before is unknown to the edge and runs `cloudfield login` again, a browser
+  signs in again, and a server's directory goes back to the one it pushed
+  before until it reconnects and pushes again; the server refuses a removed
+  member itself.
 
 ## Running your own edge
 
@@ -2192,7 +2204,8 @@ flat-rate or capped by the provider.
 owners, owed deletions and blocks; secrets only as SHA-256 hashes), `edge_key`
 (the Ed25519 signing key, mode 0600), `backups/`, lock files and, with the
 edge's own certificates, `acme/`. Keep it on a local filesystem: `flock` does not
-lock across NFS.
+lock across NFS. What a power loss can roll back in `edge.db` is under
+[Limits](#limits).
 
 Copy `edge_key` once, offline, right after the first start. It never changes,
 and whoever holds a copy can act as the edge, so encrypt it. If it is lost while
