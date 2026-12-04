@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,41 @@ func TestNewFileBytesStopsAtTheLimitLargestFirst(t *testing.T) {
 	}
 	if need != 3<<20 || len(found) != 1 || found[0].path != "big.bin" {
 		t.Fatalf("newFileBytes = %d, %+v; want only big.bin's %d bytes", need, found, 3<<20)
+	}
+}
+
+// TestNewFileBytesHashesChangedKnownFilesInBatches gives newFileBytes ids
+// read at an older stat of every file: each file is read again, so each
+// counts against the batch, and the first lookup in the workspace
+// repository comes after two 8 MiB files, not after all four.
+func TestNewFileBytesHashesChangedKnownFilesInBatches(t *testing.T) {
+	e := newUnitEngine(t)
+	repo := t.TempDir()
+	gitOutput(t, repo, "init", "-q", "--bare")
+	dir := t.TempDir()
+	var files []treeEntry
+	known := make(map[string]treeEntry)
+	for i := range 4 {
+		path := fmt.Sprintf("data-%d.bin", i)
+		bigFile(t, filepath.Join(dir, path), i, 8<<20)
+		info, err := os.Stat(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, treeEntry{path: path, size: 8 << 20, stat: statOf(info)})
+		known[path] = treeEntry{id: strings.Repeat("0", 40), path: path, size: 8 << 20}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	need, _, read, err := e.newFileBytes(t.Context(), root, repo, files, 1<<20, known)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if need != 8<<20 || len(read) != 2 {
+		t.Fatalf("newFileBytes = %d bytes after reading %d files, want %d after 2", need, len(read), 8<<20)
 	}
 }
 

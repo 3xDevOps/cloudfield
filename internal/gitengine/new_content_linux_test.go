@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,5 +166,69 @@ func TestCapturePreflightRefusesWhatTheDiskCannotStage(t *testing.T) {
 	err = e.preflight(t, ctx, "run-disk", checkout, index)
 	if !errors.Is(err, ErrEvidenceStorageLimit) || !strings.Contains(err.Error(), "insufficient free disk") {
 		t.Fatalf("preflight of more than the free disk = %v, want the free-disk refusal", err)
+	}
+}
+
+// objectBytes sums the sizes of the files under a store's objects directory.
+func objectBytes(t *testing.T, store string) int64 {
+	t.Helper()
+	var total int64
+	err := filepath.WalkDir(filepath.Join(store, "objects"), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			total += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total
+}
+
+func TestCaptureCountsAFileThatReplacedASymlink(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws-link")
+	repo, err := e.existingRepoPath("ws-link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	gitOutput(t, src, "clone", "-q", repo, ".")
+	if err = os.Symlink("file.txt", filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, src, "add", "link")
+	gitOutput(t, src, "-c", "user.name=Main", "-c", "user.email=main@example.test", "commit", "-q", "-m", "link")
+	gitOutput(t, src, "push", "-q", "origin", "main")
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-link", "run-link", "main", "a task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.writeSnapshotTreeOnce(t, "run-link", checkout); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(checkout, "link")
+	if err = os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	randomTestFile(t, link, 2<<20)
+	store, err := e.snapshotStorePath("run-link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := objectBytes(t, store)
+	lock := e.snapshotLock("run-link")
+	lock.Lock()
+	_, err = e.stageSnapshotTreeLocked(t.Context(), "run-link", checkout, 1<<20, ErrEvidenceStorageLimit)
+	lock.Unlock()
+	if !errors.Is(err, ErrEvidenceStorageLimit) || !strings.Contains(err.Error(), `"link"`) {
+		t.Fatalf("capture of a file over the limit where a symlink was = %v, want a refusal naming it", err)
+	}
+	if after := objectBytes(t, store); after-before > 1<<20 {
+		t.Fatalf("the refused capture wrote %d bytes into the snapshot store", after-before)
 	}
 }

@@ -47,7 +47,7 @@ func (e *Engine) checkStagedBounds(ctx context.Context, run domain.RunID, checko
 	if err != nil {
 		return err
 	}
-	return e.checkTreeBounds(ctx, filepath.Dir(index), held, strings.TrimSpace(tree), MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
+	return e.checkStagedTree(ctx, filepath.Dir(index), held, strings.TrimSpace(tree), MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
 }
 
 // snapshotStorePath validates run and returns its snapshot store path
@@ -219,19 +219,44 @@ func regularFile(root *os.Root, path string) (os.FileInfo, error) {
 // prints every subtree it descends into, so even a bomb of empty folders
 // that holds no blob still drives the listing past the bound. The first
 // listing keeps only a sum; only a tree over limit is listed again to look
-// up its distinct blobs.
+// up its distinct blobs. It does not look at free disk, as the server's
+// check of a VM's tree never did.
 func (e *Engine) checkTreeBounds(ctx context.Context, dir string, held heldContent, tree string, limit uint64, limitErr error) error {
+	_, err := e.treeNeed(ctx, dir, held, tree, limit, limitErr)
+	return err
+}
+
+// checkStagedTree is checkTreeBounds for a tree just staged into dir, which
+// also refuses when the bytes it counts pass dir's free disk.
+func (e *Engine) checkStagedTree(ctx context.Context, dir string, held heldContent, tree string, limit uint64, limitErr error) error {
+	need, err := e.treeNeed(ctx, dir, held, tree, limit, limitErr)
+	if err != nil {
+		return err
+	}
+	free, err := disk.Free(dir)
+	if err != nil {
+		return fmt.Errorf("%w: cannot inspect free disk", limitErr)
+	}
+	if need > free {
+		return fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
+	}
+	return nil
+}
+
+// treeNeed is checkTreeBounds's count: the bytes of the tree's blobs it
+// takes as new, all of them while they do not pass limit.
+func (e *Engine) treeNeed(ctx context.Context, dir string, held heldContent, tree string, limit uint64, limitErr error) (uint64, error) {
 	if !validObjectID(tree) {
-		return ErrInvalidObjectID
+		return 0, ErrInvalidObjectID
 	}
 	w, err := e.listTree(ctx, dir, tree, limit, limitErr, held.repo == "", false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	need := w.total
 	if need > limit {
 		if w, err = e.listTree(ctx, dir, tree, limit, limitErr, false, true); err != nil {
-			return err
+			return 0, err
 		}
 		ids := make([]string, 0, len(w.blobs))
 		for id := range w.blobs {
@@ -239,7 +264,7 @@ func (e *Engine) checkTreeBounds(ctx context.Context, dir string, held heldConte
 		}
 		missing, missingErr := e.missingObjects(ctx, held.repo, ids)
 		if missingErr != nil {
-			return missingErr
+			return 0, missingErr
 		}
 		need = 0
 		var found []treeEntry
@@ -250,17 +275,10 @@ func (e *Engine) checkTreeBounds(ctx context.Context, dir string, held heldConte
 			}
 		}
 		if need > limit {
-			return newContentError(limitErr, held, need, limit, largest(found), false)
+			return 0, newContentError(limitErr, held, need, limit, largest(found), false)
 		}
 	}
-	free, err := disk.Free(dir)
-	if err != nil {
-		return fmt.Errorf("%w: cannot inspect free disk", limitErr)
-	}
-	if need > free {
-		return fmt.Errorf("%w: insufficient free disk for staged input", limitErr)
-	}
-	return nil
+	return need, nil
 }
 
 // listTree runs one bounded listing of tree. refuse stops it once its blobs
@@ -428,7 +446,7 @@ func (e *Engine) stageSnapshotTreeLocked(ctx context.Context, run domain.RunID, 
 	if !validObjectID(tree) {
 		return "", fmt.Errorf("gitengine: git write-tree for session %s returned %q, not an object id", run, tree)
 	}
-	if err = e.checkTreeBounds(ctx, store, held, tree, limit, limitErr); err != nil {
+	if err = e.checkStagedTree(ctx, store, held, tree, limit, limitErr); err != nil {
 		return "", err
 	}
 	if err = e.retainSnapshot(ctx, store, tree); err != nil {

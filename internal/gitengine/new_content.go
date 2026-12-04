@@ -89,7 +89,7 @@ func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, f
 	for start := 0; start < len(files) && need <= limit; {
 		end, read := start, uint64(0)
 		for end < len(files) && end-start < hashBatchFiles && (end == start || read+files[end].size <= hashBatchBytes) {
-			if _, ok := known[files[end].path]; !ok {
+			if _, ok := knownID(known, files[end]); !ok {
 				read += files[end].size
 			}
 			end++
@@ -98,8 +98,8 @@ func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, f
 		start = end
 		var ids []string
 		for i := range batch {
-			if prior, ok := known[batch[i].path]; ok && prior.size == batch[i].size && prior.stat == batch[i].stat {
-				batch[i].id = prior.id
+			if id, ok := knownID(known, batch[i]); ok {
+				batch[i].id = id
 			} else if batch[i].id, err = blobID(ctx, root, batch[i].path, batch[i].size, format); err != nil {
 				return 0, nil, nil, err
 			}
@@ -130,6 +130,16 @@ func (e *Engine) newFileBytes(ctx context.Context, root *os.Root, repo string, f
 		}
 	}
 	return need, found[:min(len(found), largestNewFiles)], hashed, nil
+}
+
+// knownID is the id known holds for file when file's stat is the one it was
+// read at.
+func knownID(known map[string]treeEntry, file treeEntry) (string, bool) {
+	prior, ok := known[file.path]
+	if !ok || prior.size != file.size || prior.stat != file.stat {
+		return "", false
+	}
+	return prior.id, true
 }
 
 // changedFiles lists, in checkout, the untracked files and the tracked ones
@@ -177,14 +187,14 @@ func (e *Engine) changedFiles(ctx context.Context, run domain.RunID, checkout, i
 			}
 			break
 		}
-		if entry.mode != "100644" && entry.mode != "100755" {
-			continue
-		}
 		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), filepath.FromSlash(entry.path)))
 		if statErr != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if entry.stat.matches(statOf(info)) && entry.stat.mtime < indexInfo.ModTime().Truncate(time.Second).UnixNano() {
+		// A regular file where the index holds a symlink or a gitlink is
+		// new content whatever the entry's stat says.
+		regular := entry.mode == "100644" || entry.mode == "100755"
+		if regular && entry.stat.matches(statOf(info)) && entry.stat.mtime < indexInfo.ModTime().Truncate(time.Second).UnixNano() {
 			continue
 		}
 		if listed += len(entry.path) + 1; listed > listingLimit {
