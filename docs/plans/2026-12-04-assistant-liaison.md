@@ -60,6 +60,12 @@ planning (release 5) is not part of finished.
 | R4 Conditional authority and fleet | Merge when the review gate and checks pass, bound to the exact head; fleet health; model routing and cost budgets; recommendations; the management-load figures | Fleet view, routing rules and budgets | Grant without conditional capabilities | ~5,700 lines, 5 PRs |
 | R5 Autonomous planning | Later; not part of finished | | | |
 
+Nightlies ship every merge, so each release's new behaviour ships default off.
+R1's workspace setting `questions` is off by default. R2's **Use the
+Assistant**, grants, the events queue and health pushes are off by default.
+The last pull request of each release switches it on, after that release's
+proof on a private instance.
+
 **After R1 the owner can** leave twenty leads running and none freezes on a
 question: each goes on with its default, and the morning inbox lists every
 question (asked, defaulted or open) with the asker's pick, whether he uses the
@@ -201,8 +207,8 @@ Rules, enforced in the store:
   still answer a defaulted question while the run is live: state
   `answered_late`, and the mail says `<member> answered after your default:
   <answer>`. A person may overrule a delegate's answer while the run is live:
-  `answered` becomes `overruled` (only from `answered`, only by a person),
-  and the mail says `<member> overrules the answer of <time>: <answer>`.
+  `answered` or `answered_by_standing` becomes `overruled` (only from those
+  two states, only by a person), and the mail says `<member> overrules the answer of <time>: <answer>`.
 - A question with no default (every `needs-input` report) has no deadline.
   One derived from a `needs-input` report stays open until it is answered,
   withdrawn, or the run reports again (`superseded`), as a `needs-input`
@@ -318,6 +324,17 @@ other leads add migrations at the same time.
 | 1.2 | `feat(dashboard): list every question in Needs you` — rows, pick, default, buttons, Went ahead on their default, phone, push levels, `aether_answer` ask branch | M ~1,300 | yes (a connector answer path) |
 | 1.3 | `feat(scheduler): cap live sessions per member` | S ~600 | no |
 | 1.4 | `docs: describe questions and the cap` plus the liaison-mistake tests for R1 | S ~400 | no |
+
+PR 1.1 merged as #1866. Its migration took the number free at its last
+rebase, v132 (`internal/store/migrate.go`), and the deadline sweep reads its
+own partial index, `idx_questions_due` (`internal/store/migrate.go`).
+
+PR 1.2 also makes a handoff (`store.TransferRun`) move an open question's
+`owner_member_id` to the new owner: the new owner may answer, the old one may
+not. Its proof on a private instance shows a second member: the owner
+answers; a teammate who is neither owner nor controller is refused or sees no
+answer buttons; after a handoff the new owner answers and the old owner
+cannot.
 
 ## R2. Grants, events, and the Assistant
 
@@ -573,8 +590,9 @@ model treats agent text as data inside a turn is hygiene, not a boundary.
   confirmed for 30 days, is listed in the brief with **Keep** and **Remove**:
   it is never dropped silently and never applied without being named. This
   holds for today's preferences in R2 and for the knowledge layer's in R3K;
-  the answer row stores the ids it applied (`applied_refs`), a field agreed
-  with the knowledge layer.
+  the answer row stores the ids it applied as `applied_refs`, a list of
+  `{id, version}` of at most 16, a field agreed with the knowledge layer,
+  which owns `knowledge.signal` and `knowledge.stop`.
 - **Activity** is the audit list filtered to delegates, with new fields:
   `origin`, `need_key`, `approval` (`grant`, `rule`, `auto`, `card`),
   `grant_id`, `grant_version`, `card_id`. Grant, ceiling, Pause and Resume
