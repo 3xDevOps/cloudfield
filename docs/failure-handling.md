@@ -356,8 +356,9 @@ you are saying the work is merged.
 
 `cloudfield close` prints the warnings to stderr and asks `Close anyway? [y/N]` on
 a terminal; `--force` skips the question. When the warnings include the
-session's own `cleanup_pending`, a `y` or `--force` also acknowledges it,
-which lets a session whose VM cannot boot close
+session's own `cleanup_pending` with a boot error, a `y` or `--force` also
+sends that error back as `acknowledged`, which lets a session whose VM
+cannot boot close
 ([Close a session whose VM cannot boot](#close-a-session-whose-vm-cannot-boot)).
 Without a terminal it prints them
 and closes, so scripts keep working. A failed check prints its error. On a
@@ -2219,16 +2220,18 @@ with the VM's monitor and console log tails.
 To close it without that work, close it again over that warning: answer `y`
 to `Close anyway? [y/N]`, pass `cloudfield close <session-id> --outcome
 abandoned --force`, or pick **Close as abandoned** or **Close as merged** in
-**Close session…** while it shows the error. Cloudfield then boots the VM
-once more at once, without waiting for the next scheduled try. A boot
-that works commits and captures the work as usual. One that fails again
-gives the capture up, as the sixth failed try does above, and the close
-succeeds: `cloudfield close` prints `work in the VM was not captured:
-<error>`, the timeline notes `Kept this session's sandbox: ... Last error:
-<error>`, and the VM and its disk stay as a kept VM does until **Delete
-run** removes them. Only a failed boot ends the close this way: while the host is too short of
-memory to boot the VM, or a commit or publish in the booted VM fails, the
-close fails as before.
+**Close session…** while it shows the error. The close sends the boot error
+it showed; when that is still the session's stored error, Cloudfield gives
+the capture up without booting the VM, as the sixth failed try does above,
+and the close succeeds: `cloudfield close` prints `work in the VM was not
+captured: <error>`, and the timeline notes `Kept this session's sandbox: its
+VM did not boot to commit its work, and the session was closed without it.
+... Boot error: <error>`. The VM and its disk stay as a kept VM does, past
+the session's deadline and disk reclaim, until **Delete run**, which tries
+the capture once more. Either outcome gives the capture up; the outcome only
+labels the session. Only a stored boot failure closes this way: a commit or
+publish that failed in the booted VM stores no boot error, the warning
+carries none, and the close fails as before.
 
 ### Relaunching a closed session
 

@@ -25,9 +25,10 @@ export function closeWarned(check: RunCloseCheck | undefined, outcome?: CloseOut
   return Boolean(check.error) || check.warnings.some((warning) => !(outcome === 'merged' && warning.kind === 'unmerged_work'))
 }
 
-/** A close made while the check shows the session's own cleanup warning acknowledges it: run.close then may close a session whose VM did not boot without its work. */
-export function closeAcknowledges(check: RunCloseCheck | undefined): boolean {
-  return Boolean(check && !check.error && check.warnings.some((warning) => warning.kind === 'cleanup_pending' && !warning.subsession))
+/** The boot error a close made over this check acknowledges, from the session's own cleanup warning, or '': run.close then closes a session whose VM did not boot without its work. */
+export function closeAcknowledges(check: RunCloseCheck | undefined): string {
+  if (!check || check.error) return ''
+  return check.warnings.find((warning) => warning.kind === 'cleanup_pending' && !warning.subsession && warning.boot_error)?.boot_error ?? ''
 }
 
 /** What a close was asked against; a close is dropped when this changed before it runs, such as after Not yet. */

@@ -60,7 +60,7 @@ const byRisk = (a: CloseWarning, b: CloseWarning) => order.indexOf(a.kind) - ord
 /** onLeave closes whatever dialog shows the warnings before a session link navigates away; a dialog that does not scroll its body passes a height limit in className. */
 export function CloseWarnings({ check, run, onLeave, className }: { check: RunCloseCheck; run: Run; onLeave: () => void; className?: string }) {
   const listed = check.warnings
-    .filter((warning) => !warning.subsession && (warning.kind !== 'cleanup_pending' || !retentionShows(run, warning)))
+    .filter((warning) => !warning.subsession && (warning.kind !== 'cleanup_pending' || warning.boot_error || !retentionShows(run, warning)))
     .sort(byRisk)
   const working = run.state === 'working'
   if (!working && !check.error && listed.length === 0 && !run.container_retained_until && !run.cleanup_pending && !run.cleanup_error) return null
@@ -200,7 +200,9 @@ function Explain({ warning, run, onLeave }: { warning: CloseWarning; run: Run | 
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'
       return `${warning.detail}.`
     case 'cleanup_pending':
-      return `${warning.detail}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`
+      return warning.boot_error
+        ? `${warning.detail}. Closing anyway does not capture the work in its VM: the VM and its disk are kept until the session is deleted, and the delete tries the capture once more.`
+        : `${warning.detail}. Cleanup keeps retrying after the close; the sandbox may stay until it succeeds.`
     default:
       return `${warning.detail}.`
   }

@@ -655,8 +655,8 @@ function finishedNow(): Partial<RunRecord> {
   return { state: '', stateChangedAt: new Date().toISOString(), stateChangedAtEstimated: true, stateChangedAtPredicted: true }
 }
 
-/** The Close dialog's choice; the server answers a repeat of a landed close as success. acknowledged: chosen over the session's cleanup warning (closeAcknowledges). */
-export function closeCommand(runID: string, outcome: 'merged' | 'abandoned', acknowledged = false): Command {
+/** The Close dialog's choice; the server answers a repeat of a landed close as success. acknowledged: the boot error it was chosen over (closeAcknowledges). */
+export function closeCommand(runID: string, outcome: 'merged' | 'abandoned', acknowledged = ''): Command {
   return {
     id: `close-${outcome}`,
     label: outcome === 'merged' ? 'Merged' : 'Abandoned',

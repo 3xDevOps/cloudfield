@@ -160,6 +160,8 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On the session's own cleanup_pending warning: its stored boot error, which run.close's acknowledged repeats. */
+  boot_error?: string
 }
 
 /** A run's close warnings, or the error reading them. */
