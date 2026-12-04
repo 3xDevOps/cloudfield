@@ -221,6 +221,18 @@ The other warnings are `Activity does not show that <old> was replaced`,
 `similar notes could not be listed`. Use the returned note id; do not repeat
 the add.
 
+`memory.pin`, `memory.unpin` and `memory.rm` work the same way: when the
+change is stored but its event is not published, the call succeeds and its
+`warnings` hold `Activity does not show that <id> was pinned`,
+`was unpinned` or `was removed`, one per note. `cloudfield memory pin`,
+`unpin` and `rm` print each as a `warning:` line; the change is done, so do
+not repeat it:
+
+```text
+removed note-hwwtypyr97
+warning: Activity does not show that note-hwwtypyr97 was removed: <cause>
+```
+
 ## Remove what a bad session wrote
 
 Find the session in the `RUN` column of `cloudfield memory ls`, then delete everything

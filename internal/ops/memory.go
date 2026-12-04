@@ -95,10 +95,16 @@ func memoryAdd(ctx context.Context, c calls, in memoryAddInput) (string, any, er
 	if res.Duplicate {
 		text = fmt.Sprintf("The workspace already remembers this as note %s; nothing new was added.", res.Item.ID)
 	}
-	if len(res.Warnings) > 0 {
-		out["warnings"] = res.Warnings
+	return warned(text, out, res.Warnings)
+}
+
+// warned adds what failed after a memory write was stored to the tool's
+// text and to out's warnings.
+func warned(text string, out map[string]any, warnings []string) (string, any, error) {
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
 	}
-	for _, warning := range res.Warnings {
+	for _, warning := range warnings {
 		text += " Warning: " + warning
 	}
 	return text, out, nil
@@ -110,14 +116,15 @@ func memoryPin(ctx context.Context, c calls, in memoryPinInput) (string, any, er
 		return "", nil, err
 	}
 	var item protocol.MemoryItem
+	var warnings []string
 	if in.Pin {
 		var res protocol.MemoryPinResult
 		err = c.act(ctx, protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: in.WorkspaceID, ID: in.ID, Scope: protocol.MemoryScopeWorkspace}, &res)
-		item = res.Item
+		item, warnings = res.Item, res.Warnings
 	} else {
 		var res protocol.MemoryUnpinResult
 		err = c.act(ctx, protocol.MethodMemoryUnpin, protocol.MemoryUnpinParams{WorkspaceID: in.WorkspaceID, ID: in.ID}, &res)
-		item = res.Item
+		item, warnings = res.Item, res.Warnings
 	}
 	if err != nil {
 		return "", nil, err
@@ -126,5 +133,5 @@ func memoryPin(ctx context.Context, c calls, in memoryPinInput) (string, any, er
 	if item.PinnedAt != nil {
 		verb = "Pinned"
 	}
-	return fmt.Sprintf("%s note %s.", verb, item.ID), map[string]any{"id": item.ID, "pinned": item.PinnedAt != nil, "url": url}, nil
+	return warned(fmt.Sprintf("%s note %s.", verb, item.ID), map[string]any{"id": item.ID, "pinned": item.PinnedAt != nil, "url": url}, warnings)
 }

@@ -97,6 +97,33 @@ func TestMemoryAddPrintsWarnings(t *testing.T) {
 	}
 }
 
+func TestMemoryPinUnpinRmPrintWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		result any
+		args   []string
+		want   string
+	}{
+		{protocol.MethodMemoryPin, protocol.MemoryPinResult{Item: protocol.MemoryItem{ID: "note-0000000001", Scope: protocol.MemoryScopeWorkspace},
+			Warnings: []string{"Activity does not show that note-0000000001 was pinned: bus down"}},
+			[]string{"pin", "note-0000000001"},
+			"pinned note-0000000001: every new session's brief lists it\nwarning: Activity does not show that note-0000000001 was pinned: bus down\n"},
+		{protocol.MethodMemoryUnpin, protocol.MemoryUnpinResult{Item: protocol.MemoryItem{ID: "note-0000000001"},
+			Warnings: []string{"Activity does not show that note-0000000001 was unpinned: bus down"}},
+			[]string{"unpin", "note-0000000001"},
+			"unpinned note-0000000001: it stays searchable\nwarning: Activity does not show that note-0000000001 was unpinned: bus down\n"},
+		{protocol.MethodMemoryRm, protocol.MemoryRmResult{IDs: []string{"note-0000000001", "note-0000000002"},
+			Warnings: []string{"Activity does not show that note-0000000002 was removed: bus down"}},
+			[]string{"rm", "--run", "run-bad"},
+			"removed note-0000000001\nremoved note-0000000002\nwarning: Activity does not show that note-0000000002 was removed: bus down\n"},
+	} {
+		c, _ := memoryControl(t, tc.method, tc.result)
+		if got := runMemoryCall(t, c, tc.args...); got != tc.want {
+			t.Errorf("cloudfield memory %s = %q, want %q", strings.Join(tc.args, " "), got, tc.want)
+		}
+	}
+}
+
 func TestParseMemoryRejectsBadInputBeforeAnyRPC(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
