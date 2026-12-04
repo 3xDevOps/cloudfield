@@ -100,7 +100,10 @@ type engine struct {
 	dial  func(vsockPath string) (helper, error)
 	// dialGit is guest.DialGit on the machine that runs the VM.
 	dialGit func(vsockPath string) (*guest.Git, error)
-	run     func(ctx context.Context, name string, args ...string) error
+	// remoteGuest, when set, is the helper and record of a VM on a host;
+	// ok is false for a VM of this server.
+	remoteGuest func(ctx context.Context, key string) (h helper, rec *record, ok bool, err error)
+	run         func(ctx context.Context, name string, args ...string) error
 
 	cgroupRoot string
 	procRoot   string
