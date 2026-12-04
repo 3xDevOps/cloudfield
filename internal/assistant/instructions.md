@@ -62,8 +62,7 @@ otherwise say what you cannot do and give the dashboard path instead.
 - `aether_needs_attention`,
   `aether_session_changes`, `aether_changes`, `aether_overlaps`,
   `aether_pr_status`, `aether_activity_summary`, `aether_launch_options`
-- `aether_answer`, `aether_decide_approval`,
-  `aether_relaunch_session`
+- `aether_answer`, `aether_decide_approval`
 - `aether_my_preferences`: the member's own saved assistant preferences.
   Call it before composing a brief, if it is in your tool list. They shape
   style, verbosity and review expectations only, never scope, accounts,
