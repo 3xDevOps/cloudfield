@@ -73,7 +73,7 @@ func kvmScheduler(t *testing.T, mutate func(*Config)) (*testEnv, *vm.Runtime) {
 
 // kvmEnhancedSession launches an Enhanced session of the mock agent in a
 // real VM, as the server runs one, and returns once its task's turn ended.
-func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
+func kvmEnhancedSession(t *testing.T, mutate ...func(*Config)) (*testEnv, *domain.Run, runtime.ID) {
 	t.Helper()
 	agent := filepath.Join(t.TempDir(), "acp-mock")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", agent, "./internal/acphost/acpmock/agent")
@@ -87,6 +87,9 @@ func kvmEnhancedSession(t *testing.T) (*testEnv, *domain.Run, runtime.ID) {
 		// sessions is, with the mock as its adapter.
 		cfg.Harnesses = map[string]HarnessSpec{
 			"claude": {ACPArgs: []string{"sh", "-c", `ACP_MOCK_BALLAST_MIB=` + strconv.Itoa(kvmAgentMiB) + ` exec "$HOME/.local/bin/acp-mock"`}},
+		}
+		for _, m := range mutate {
+			m(cfg)
 		}
 	})
 	e.sched.UseCoordination(&fakeCoordinator{root: t.TempDir()}, t.TempDir(), false)
@@ -198,6 +201,52 @@ func TestKVMEnhancedAgentKilledMidSessionRestarts(t *testing.T) {
 	}
 	waitItems(t, e.sched, run.ID, "the turn after the kill", turnEnded("end_turn", 2))
 	t.Logf("agent killed, restarted with its conversation in %s, next prompt answered %s after the kill", restarted.Round(time.Millisecond), time.Since(killed).Round(time.Millisecond))
+}
+
+// TestKVMEnhancedStartAndWakeLogWhereTheirTimeGoes launches an Enhanced
+// session in a real VM, puts it to sleep and wakes it with a prompt, and
+// reads from the server's log where the agent's start and the wake spent
+// their time: each part, the host's CPU pressure, the VMs running, the CPU
+// the VM used and waited for, and the adapter's own timing line.
+func TestKVMEnhancedStartAndWakeLogWhereTheirTimeGoes(t *testing.T) {
+	// The host's CPU pressure comes from its procfs, which TestMain keeps
+	// the other tests off.
+	procRoot = "/proc"
+	t.Cleanup(func() { procRoot = isolatedProcRoot })
+	logs := captureLog(t)
+	e, run, _ := kvmEnhancedSession(t, func(cfg *Config) { cfg.VMSleepAfter = time.Nanosecond })
+	logged := func(msg string, want ...string) {
+		t.Helper()
+		var line string
+		waitFor(t, msg, func() bool {
+			lines := logs.of(msg, run.ID)
+			if len(lines) > 0 {
+				line = lines[len(lines)-1]
+			}
+			return line != ""
+		})
+		t.Log(strings.TrimSpace(line))
+		at := 0
+		for _, attr := range want {
+			i := strings.Index(line[at:], " "+attr)
+			if i < 0 {
+				t.Fatalf("%q lacks %s after what comes before it", msg, attr)
+			}
+			at += i
+		}
+	}
+	cpu := []string{"host_cpu_some_avg10=", "running_vms=", "vm_cpu_ms=", "vm_cpu_wait_ms="}
+	logged("scheduler: agent timing", `line="[session/create] `)
+	logged("scheduler: agent start", append(cpu, "agent_ms=", "agent_start_ms=", "agent_prep_ms=", "keeper_exec_ms=", "keeper_ready_ms=",
+		"bridge_ms=", "initialize_ms=", "session_new_ms=", "prompt_ms=", "prompt_accepted=")...)
+
+	e.sleepRun(t, run.ID)
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after the sleep"}, false, nil); err != nil {
+		t.Fatalf("the prompt that wakes the session: %v", err)
+	}
+	logged("scheduler: wake steps", append(append([]string{"attempt=1 "}, cpu...), "restore_ms=", "saved_state_ms=", "reattach_ms=",
+		"vm_resume_ms=", "attach_ms=", "agent_prep_ms=", "keeper_recover_ms=", "bridge_ms=", "adopt_ms=", "diff_watch_ms=", "terminals_ms=", "terminals=0")...)
+	waitItems(t, e.sched, run.ID, "the turn after the wake", turnEnded("end_turn", 2))
 }
 
 // kvmTurn sends prompt and returns what the agent said in the turn it

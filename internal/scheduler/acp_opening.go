@@ -63,12 +63,17 @@ func (d *acpDriver) openBehindLaunch(ctx context.Context, entry *supervised) boo
 	d.mu.Lock()
 	d.opening[entry.runID] = o
 	d.mu.Unlock()
+	d.s.mu.Lock()
+	cid := entry.containerID
+	d.s.mu.Unlock()
 	go func() {
 		defer d.s.wg.Done()
 		defer needed()
+		ctx := runtime.WithParts(ctx)
+		cpu := d.s.markCPU(ctx, cid)
 		d.connectLocked(ctx, entry, openNew)
 		runtime.Step(ctx, "agent_start")
-		runtime.LogSteps(ctx, "scheduler: agent start", "run", entry.runID)
+		runtime.LogSteps(ctx, "scheduler: agent start", append([]any{"run", entry.runID}, cpuAttrs(ctx, cpu)...)...)
 		unlock()
 		for {
 			d.mu.Lock()

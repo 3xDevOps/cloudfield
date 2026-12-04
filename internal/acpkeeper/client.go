@@ -37,6 +37,9 @@ type Hello struct {
 	// the newest it saw, and a newer one preempts the attached one.
 	Gen   uint64
 	Token string
+	// Timing, when set, gets the adapter's timing lines the keeper sends,
+	// at most timingLines of them whatever the guest sends.
+	Timing func(line string)
 }
 
 // Client is a server's attachment to a keeper. Reader and Writer carry the
@@ -49,6 +52,10 @@ type Client struct {
 	in    *io.PipeWriter
 	kick  chan struct{}
 	done  chan struct{}
+	// timing and timed are Hello.Timing and how many lines it got, read
+	// only by the read loop.
+	timing func(string)
+	timed  int
 
 	wmu sync.Mutex
 
@@ -89,7 +96,7 @@ func attach(conn io.ReadWriteCloser, hello Hello) (*Client, error) {
 	out, in := io.Pipe()
 	return &Client{
 		conn: conn, br: br, state: state, out: out, in: in,
-		kick: make(chan struct{}, 1), done: make(chan struct{}),
+		kick: make(chan struct{}, 1), done: make(chan struct{}), timing: hello.Timing,
 	}, nil
 }
 
@@ -258,6 +265,11 @@ func (c *Client) read() {
 		case framePreempted:
 			err = ErrPreempted
 			return
+		case frameTiming:
+			if c.timing != nil && c.timed < timingLines {
+				c.timed++
+				c.timing(string(f.Data))
+			}
 		}
 	}
 }

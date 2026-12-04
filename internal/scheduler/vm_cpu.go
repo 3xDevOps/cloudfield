@@ -228,6 +228,59 @@ func heldOver(first, last cpuReading) domain.RunHeld {
 	return held
 }
 
+// cpuMark is a VM's CPU counters when an agent start or a wake began, zero
+// for a VM that was not running and nil when they could not be read.
+type cpuMark struct {
+	source cpuUseRuntime
+	id     runtime.ID
+	from   *sysstats.CgroupCPUStat
+}
+
+// markCPU reads the VM id's counters for cpuAttrs; nil on a runtime that
+// runs no VMs.
+func (s *Scheduler) markCPU(ctx context.Context, id runtime.ID) *cpuMark {
+	source, ok := s.cfg.Runtime.(cpuUseRuntime)
+	if !ok {
+		return nil
+	}
+	m := &cpuMark{source: source, id: id}
+	if use, err := source.CPUUse(ctx); err == nil {
+		from := use[id]
+		m.from = &from
+	}
+	return m
+}
+
+// cpuAttrs are the log attributes that tell a slow step's work from its
+// wait: the host's CPU pressure, the VMs running, and the CPU time the VM
+// used and waited for since m. One that cannot be read is left out.
+func cpuAttrs(ctx context.Context, m *cpuMark) []any {
+	var attrs []any
+	if wait, err := sysstats.HostCPUWait(procRoot); err == nil && wait != nil {
+		attrs = append(attrs, "host_cpu_some_avg10", *wait)
+	}
+	if m == nil {
+		return attrs
+	}
+	use, err := m.source.CPUUse(ctx)
+	if err == nil {
+		attrs = append(attrs, "running_vms", len(use))
+	}
+	to, ok := use[m.id]
+	if !ok || m.from == nil || cpuFell(*m.from, to) {
+		return attrs
+	}
+	attrs = append(attrs, "vm_cpu_ms", (to.UsageUsec-m.from.UsageUsec)/1000)
+	if to.PressureSomeUsec != nil {
+		var from float64
+		if m.from.PressureSomeUsec != nil {
+			from = *m.from.PressureSomeUsec
+		}
+		attrs = append(attrs, "vm_cpu_wait_ms", int64(*to.PressureSomeUsec-from)/1000)
+	}
+	return attrs
+}
+
 func cpuFell(from, to sysstats.CgroupCPUStat) bool {
 	return to.UsageUsec < from.UsageUsec || to.Periods < from.Periods || to.Throttled < from.Throttled ||
 		from.PressureSomeUsec != nil && to.PressureSomeUsec != nil && *to.PressureSomeUsec < *from.PressureSomeUsec
