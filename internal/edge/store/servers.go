@@ -1,7 +1,6 @@
 package edgestore
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -67,23 +66,20 @@ func (e Enrollment) columns() (origin, build sql.NullString, at sql.NullInt64) {
 // EnrollServer records the name and access policy a claimed server
 // announced when it enrolled, with its enrollment, and reports whether it
 // is claimed. An unclaimed server records nothing, and neither does an
-// enrollment that would change nothing stored: it reads on the read pool
-// and does not wait for the writer.
+// enrollment of a claimed server that would change nothing stored: it
+// reads on the read pool and does not wait for the writer. Any other
+// outcome of that read, an unknown server included, takes the writer, so
+// an enrollment during the server's first claim waits for that claim.
 func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed bool, err error) {
 	origin, build, at := e.columns()
 	var storedName string
 	var storedPolicy edgeproto.AccessPolicy
 	var storedOrigin, storedBuild sql.NullString
 	var storedAt sql.NullInt64
-	err = s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
-		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("edgestore: enroll server: %w", err)
-	case storedName == name && storedPolicy == policy &&
-		(!origin.Valid || storedOrigin == origin && storedBuild == build && storedAt == at):
+	if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
+		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil &&
+		storedName == name && storedPolicy == policy &&
+		(!origin.Valid || storedOrigin == origin && storedBuild == build && storedAt == at) {
 		return true, nil
 	}
 	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
@@ -176,17 +172,15 @@ func (s *Store) RecordClaim(ctx context.Context, id, name string, policy edgepro
 // claimed server id. It fails with ErrNotFound for a server that is not
 // claimed, ErrNoAccount or ErrAccountBlocked. A server whose owner is
 // already owner, an account that is not blocked, records nothing: the
-// server reports its owner at every enrollment.
+// server reports its owner at every enrollment. Only a read that proves
+// it skips the writer.
 func (s *Store) TransferOwner(ctx context.Context, id string, owner edgeproto.Principal) error {
 	if owner.Validate() == nil {
 		var same bool
-		if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers s JOIN accounts a ON a.id = s.owner_account_id
+		if s.rdb.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers s JOIN accounts a ON a.id = s.owner_account_id
 			WHERE s.id = ? AND s.owner_type = ? AND a.provider = ? AND a.subject = ?
 				AND NOT EXISTS (SELECT 1 FROM blocked_accounts b WHERE b.provider = a.provider AND b.subject = a.subject))`,
-			id, owner.Type, owner.Provider, owner.Subject).Scan(&same); err != nil {
-			return fmt.Errorf("edgestore: transfer owner: %w", err)
-		}
-		if same {
+			id, owner.Type, owner.Provider, owner.Subject).Scan(&same) == nil && same {
 			return nil
 		}
 	}
@@ -214,8 +208,14 @@ func (s *Store) TransferOwner(ctx context.Context, id string, owner edgeproto.Pr
 }
 
 // DropOwner records that the claimed server id has no owner, or returns
-// ErrNotFound for a server that is not claimed.
+// ErrNotFound for a server that is not claimed. A server already
+// ownerless records nothing: an ownerless server reports so at every
+// enrollment. Only a read that proves it skips the writer.
 func (s *Store) DropOwner(ctx context.Context, id string) error {
+	var ownerless bool
+	if s.rdb.QueryRowContext(ctx, `SELECT owner_account_id IS NULL FROM servers WHERE id = ?`, id).Scan(&ownerless) == nil && ownerless {
+		return nil
+	}
 	err := oneRow(s.exec(ctx, `UPDATE servers SET owner_type = NULL, owner_account_id = NULL WHERE id = ?`, id))
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("edgestore: drop owner: %w", err)
@@ -248,12 +248,11 @@ func (s *Store) DeleteServer(ctx context.Context, id string) error {
 
 // ReplaceDirectory replaces a claimed server's directory with entries in
 // one transaction. The caller validates the entries. A directory equal to
-// the stored one, in any order, records nothing: the server pushes its
-// directory at every enrollment.
+// the stored one, in the same order, records nothing: the server pushes
+// its directory at every enrollment. Only a read that proves it skips the
+// writer.
 func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
-	if same, err := s.sameDirectory(ctx, serverID, entries); err != nil {
-		return fmt.Errorf("edgestore: replace directory: %w", err)
-	} else if same {
+	if same, err := s.sameDirectory(ctx, serverID, entries); err == nil && same {
 		return nil
 	}
 	tx, end, err := s.begin(ctx)
@@ -306,16 +305,13 @@ func storedEntry(e edgeproto.DirectoryEntry) entryRow {
 	return r
 }
 
-func compareEntryRows(a, b entryRow) int {
-	return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.provider, b.provider), cmp.Compare(a.subject, b.subject),
-		cmp.Compare(a.login, b.login), cmp.Compare(a.email, b.email), cmp.Compare(a.role, b.role), cmp.Compare(a.expires, b.expires))
-}
-
 // sameDirectory reports whether the claimed server serverID stores
-// exactly entries, as a multiset: no reader depends on the rows' order.
+// exactly entries, in their order: the first entry that matches an
+// account gives its role, and rows are inserted, so numbered, in the
+// order pushed.
 func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) (bool, error) {
 	rows, err := s.rdb.QueryContext(ctx, `SELECT e.kind, e.provider, e.subject, e.login, e.email, e.role, e.expires_at
-		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id WHERE s.id = ?`, serverID)
+		FROM servers s LEFT JOIN directory_entries e ON e.server_id = s.id WHERE s.id = ? ORDER BY e.rowid`, serverID)
 	if err != nil {
 		return false, err
 	}
@@ -343,8 +339,6 @@ func (s *Store) sameDirectory(ctx context.Context, serverID string, entries []ed
 	for i, e := range entries {
 		pushed[i] = storedEntry(e)
 	}
-	slices.SortFunc(stored, compareEntryRows)
-	slices.SortFunc(pushed, compareEntryRows)
 	return slices.Equal(stored, pushed), nil
 }
 

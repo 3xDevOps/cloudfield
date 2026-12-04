@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/edge/relay"
 )
 
 // stormServer is one claimed server of a restart storm: its key, its
@@ -182,17 +184,38 @@ func stormSession(ctx context.Context, h *harness, s stormServer, enrolled chan<
 	}
 }
 
+// storedDirectories is the relay's view of the edge's account service,
+// telling stored the id of every server whose directory push it stored.
+type storedDirectories struct {
+	relay.Directory
+	stored chan<- string
+}
+
+func (d storedDirectories) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
+	err := d.Directory.ReplaceDirectory(ctx, serverID, entries)
+	if err == nil {
+		select {
+		case d.stored <- serverID:
+		default:
+		}
+	}
+	return err
+}
+
 // TestStormUnchangedReconnects restarts the edge under 400 claimed servers
 // that changed nothing, and holds the database's write lock from outside
-// while they all reconnect at once, sending what the agent sends: every
-// one is back while the lock is still held, no control channel closes,
-// and the edge commits nothing. A reconnect that needed a write would
-// wait for the lock and fail at the 5 s busy timeout, so none would be
-// back.
+// while they all reconnect at once, sending what the agent sends, the
+// directory in the order it was stored: every one is back and has its
+// directory push stored while the lock is still held, no control channel
+// closes, and the edge commits nothing. A reconnect that needed a write
+// would wait for the lock and fail at the 5 s busy timeout, so none would
+// be back.
 func TestStormUnchangedReconnects(t *testing.T) {
 	h := newHarness(t)
 	path := filepath.Join(h.edgeDir, "edge.db")
 	servers := seedStorm(t, path, 400)
+	stored := make(chan string, 2*len(servers))
+	h.directory = func(d relay.Directory) relay.Directory { return storedDirectories{d, stored} }
 	h.stopEdge()
 	h.startEdge()
 
@@ -243,9 +266,10 @@ func TestStormUnchangedReconnects(t *testing.T) {
 	defer cancel()
 	enrolled := make(chan error, len(servers))
 	var closed atomic.Int32
+	var sessions sync.WaitGroup
 	gate := time.Now()
 	for _, s := range servers {
-		go stormSession(ctx, h, s, enrolled, &closed)
+		sessions.Go(func() { stormSession(ctx, h, s, enrolled, &closed) })
 	}
 	deadline := time.NewTimer(waitTimeout)
 	defer deadline.Stop()
@@ -269,17 +293,28 @@ func TestStormUnchangedReconnects(t *testing.T) {
 	}
 	t.Logf("%d servers back in %v", back, time.Since(gate))
 
-	// Each server's directory store starts once the edge reads its push,
-	// right after answering its owner; one that needed the lock would fail
-	// at the 5 s busy timeout and close its channel.
-	time.Sleep(6 * time.Second)
+	want := make(map[string]bool, len(servers))
+	for _, s := range servers {
+		want[s.id] = true
+	}
+	for len(want) > 0 {
+		select {
+		case id := <-stored:
+			delete(want, id)
+		case <-deadline.C:
+			t.Fatalf("%d of %d directory pushes stored within %v while the write lock was held", len(servers)-len(want), len(servers), waitTimeout)
+		}
+	}
+	t.Logf("%d directory pushes stored in %v", len(servers), time.Since(gate))
 	if n := closed.Load(); n != 0 {
 		t.Fatalf("%d control channels closed while the write lock was held", n)
 	}
 	release()
-	// Stopping the edge closes its store, which waits for every write in
-	// progress, so any write the reconnects caused is committed by now.
+	// Stopping the edge drains every server and closes its store, which
+	// waits for every write in progress, so any write the reconnects
+	// caused is committed by now.
 	h.stopEdge()
+	sessions.Wait()
 	if n := closed.Load(); n != 0 {
 		t.Errorf("%d control channels closed before the edge drained them", n)
 	}

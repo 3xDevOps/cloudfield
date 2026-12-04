@@ -49,12 +49,18 @@ func seedReconnecting(t *testing.T, s *Store, n int) []reconnecting {
 	return out
 }
 
-// commits watches the store's database through PRAGMA data_version on a
-// read connection of its own: the value it returns changes after another
-// connection committed, and is 0 while none has.
-func commits(t *testing.T, s *Store) func() int64 {
+// commits watches the database at path through PRAGMA data_version on a
+// read-only handle of its own, outside the store's read pool: the value it
+// returns changes after another connection committed, and is 0 while none
+// has.
+func commits(t *testing.T, path string) func() int64 {
 	t.Helper()
-	c, err := s.rdb.Conn(context.Background())
+	db, err := openRO(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	c, err := db.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,10 +101,10 @@ func holdWriteLock(t *testing.T, path string) (release func()) {
 }
 
 // TestUnchangedReconnectCommitsNothing reconnects claimed servers that
-// report what the edge stores, the directory in another order, while
-// another connection holds the write lock: none of them needs the lock,
-// which would fail them with SQLITE_BUSY after the busy timeout, and
-// nothing is committed.
+// report what the edge stores, half of them ownerless, while another
+// connection holds the write lock: none of them needs the lock, which
+// would fail them with SQLITE_BUSY after the busy timeout, and nothing is
+// committed.
 func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	s, err := Open(path)
@@ -107,33 +113,158 @@ func TestUnchangedReconnectCommitsNothing(t *testing.T) {
 	}
 	defer s.Close() //nolint:errcheck // test cleanup
 	servers := seedReconnecting(t, s, 10)
-	committed := commits(t, s)
+	for i := 1; i < len(servers); i += 2 {
+		if err := s.DropOwner(context.Background(), servers[i].id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	committed := commits(t, path)
 	defer holdWriteLock(t, path)()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	for _, r := range servers {
+	for i, r := range servers {
 		for _, e := range []Enrollment{{}, testEnrollment} {
 			if claimed, err := s.EnrollServer(ctx, r.id, r.name, edgeproto.PolicyAccount, e); err != nil || !claimed {
 				t.Fatalf("enroll %s with %+v: claimed %v, %v", r.id, e, claimed, err)
 			}
 		}
-		if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(r.owner)); err != nil {
+		if i%2 == 1 {
+			if err := s.DropOwner(ctx, r.id); err != nil {
+				t.Fatalf("%s ownerless again: %v", r.id, err)
+			}
+		} else if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(r.owner)); err != nil {
 			t.Fatalf("owner of %s again: %v", r.id, err)
 		}
 		if err := s.ReplaceDirectory(ctx, r.id, r.entries); err != nil {
 			t.Fatalf("directory of %s again: %v", r.id, err)
 		}
-		reordered := slices.Clone(r.entries)
-		slices.Reverse(reordered)
-		if err := s.ReplaceDirectory(ctx, r.id, reordered); err != nil {
-			t.Fatalf("directory of %s again, reordered: %v", r.id, err)
-		}
-	}
-	if claimed, err := s.EnrollServer(ctx, "unclaimed", "new", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
-		t.Fatalf("enroll an unclaimed server: claimed %v, %v", claimed, err)
 	}
 	if n := committed(); n != 0 {
 		t.Fatalf("unchanged reconnects committed: data_version moved by %d", n)
+	}
+}
+
+// TestReconnectDuringFirstClaim enrolls a server again while its first
+// claim holds the writer with its row inserted but not committed: the
+// enrollment waits for the claim and is told the server is claimed.
+func TestReconnectDuringFirstClaim(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	tx, end, err := s.begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO servers (id, name, kind, access_policy, claimed_at) VALUES (?, 'alpha', ?, ?, 0)`,
+		serverA, edgeproto.ServerSelfHosted, edgeproto.PolicyAccount); err != nil {
+		t.Fatal(err)
+	}
+	waits := s.db.Stats().WaitCount
+	type result struct {
+		claimed bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		claimed, err := s.EnrollServer(ctx, serverA, "alpha", edgeproto.PolicyAccount, Enrollment{})
+		done <- result{claimed, err}
+	}()
+	var res result
+wait:
+	for {
+		select {
+		case res = <-done:
+			break wait
+		case <-time.After(time.Millisecond):
+			if s.db.Stats().WaitCount > waits {
+				if err := tx.Commit(); err != nil {
+					t.Fatal(err)
+				}
+				end()
+				res = <-done
+				break wait
+			}
+		}
+	}
+	if res.err != nil || !res.claimed {
+		t.Fatalf("enrolled during the claim: claimed %v, %v", res.claimed, res.err)
+	}
+}
+
+// TestFailedComparisonWrites fails every read on the read pool: each
+// report is then written as before and its change is stored.
+func TestFailedComparisonWrites(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	r := seedReconnecting(t, s, 1)[0]
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "999", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := s.EnrollServer(ctx, r.id, "renamed", edgeproto.PolicyAccount, Enrollment{}); err != nil || !claimed {
+		t.Errorf("enroll: claimed %v, %v", claimed, err)
+	}
+	if err := s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(other)); err != nil {
+		t.Errorf("transfer owner: %v", err)
+	}
+	entries := r.entries[:2]
+	if err := s.ReplaceDirectory(ctx, r.id, entries); err != nil {
+		t.Errorf("replace directory: %v", err)
+	}
+	want := stateOf(r, testEnrollment, entries, other)
+	want.name = "renamed"
+	if got := readServerState(t, s, r.id); !sameState(got, want) {
+		t.Errorf("stored %+v, want %+v", got, want)
+	}
+	if err := s.DropOwner(ctx, r.id); err != nil {
+		t.Errorf("drop owner: %v", err)
+	}
+	if got := readServerState(t, s, r.id); got.owner != "" {
+		t.Errorf("owner %q after drop owner", got.owner)
+	}
+}
+
+// TestDirectoryOrderDecidesRole pushes two live invitations for the same
+// login with different roles, then the same two in the other order: the
+// first entry that matches gives the role (service.roleOf), so the second
+// push is stored and changes the role.
+func TestDirectoryOrderDecidesRole(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	invited := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "4242", Login: "invited", IdentityAt: testNow}
+	entries := []edgeproto.DirectoryEntry{
+		{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "invited", Role: "viewer", ExpiresAt: testNow.Add(time.Hour)},
+		{Kind: edgeproto.EntryInvitation, Provider: edgeproto.ProviderGitHub, Login: "invited", Role: "collaborator", ExpiresAt: testNow.Add(time.Hour)},
+	}
+	role := func() string {
+		t.Helper()
+		acc, err := s.ServerAccess(ctx, serverA, invited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range acc.Entries {
+			if e.Matches(invited, testNow) {
+				return e.Role
+			}
+		}
+		return ""
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, entries); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(); got != "viewer" {
+		t.Fatalf("role %q, want viewer", got)
+	}
+	slices.Reverse(entries)
+	if err := s.ReplaceDirectory(ctx, serverA, entries); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(); got != "collaborator" {
+		t.Fatalf("role after the reordered push %q, want collaborator", got)
 	}
 }
 
@@ -151,12 +282,14 @@ type serverState struct {
 func readServerState(t *testing.T, s *Store, id string) serverState {
 	t.Helper()
 	var st serverState
-	if err := s.db.QueryRow(`SELECT s.name, s.access_policy, s.relay_origin, s.agent_version, s.enrolled_at, a.provider || ':' || a.subject
-		FROM servers s JOIN accounts a ON a.id = s.owner_account_id WHERE s.id = ?`, id).
+	if err := s.db.QueryRow(`SELECT s.name, s.access_policy, s.relay_origin, s.agent_version, s.enrolled_at,
+			COALESCE(a.provider || ':' || a.subject, '')
+		FROM servers s LEFT JOIN accounts a ON a.id = s.owner_account_id WHERE s.id = ?`, id).
 		Scan(&st.name, &st.policy, &st.origin, &st.build, &st.at, &st.owner); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.db.Query(`SELECT kind, provider, subject, login, email, role, expires_at FROM directory_entries WHERE server_id = ?`, id)
+	rows, err := s.db.Query(`SELECT kind, provider, subject, login, email, role, expires_at FROM directory_entries
+		WHERE server_id = ? ORDER BY rowid`, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,18 +303,24 @@ func readServerState(t *testing.T, s *Store, id string) serverState {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		t.Fatal(err)
 	}
-	slices.SortFunc(st.directory, compareEntryRows)
 	return st
 }
 
+// stateOf is what the edge must store for r after it reported e, entries
+// and owner, the directory in the order pushed. It maps each entry to its
+// columns itself, not through the store's code.
 func stateOf(r reconnecting, e Enrollment, entries []edgeproto.DirectoryEntry, owner edgeproto.Account) serverState {
-	origin, build, at := e.columns()
-	st := serverState{name: r.name, policy: edgeproto.PolicyAccount, origin: origin, build: build, at: at,
-		owner: owner.Provider + ":" + owner.Subject}
+	st := serverState{name: r.name, policy: edgeproto.PolicyAccount,
+		origin: sql.NullString{String: e.RelayOrigin, Valid: true}, build: sql.NullString{String: e.AgentVersion, Valid: true},
+		at: sql.NullInt64{Int64: e.At.UnixNano(), Valid: true}, owner: owner.Provider + ":" + owner.Subject}
 	for _, e := range entries {
-		st.directory = append(st.directory, storedEntry(e))
+		var expires int64
+		if !e.ExpiresAt.IsZero() {
+			expires = e.ExpiresAt.UnixNano()
+		}
+		st.directory = append(st.directory, entryRow{kind: e.Kind, provider: e.Provider, subject: e.Subject,
+			login: e.Login, email: e.Email, role: e.Role, expires: expires})
 	}
-	slices.SortFunc(st.directory, compareEntryRows)
 	return st
 }
 
@@ -189,7 +328,12 @@ func stateOf(r reconnecting, e Enrollment, entries []edgeproto.DirectoryEntry, o
 // at a time: each change is committed and reads back, and an entry
 // removed is gone.
 func TestRealChangeIsStored(t *testing.T) {
-	s := openStore(t)
+	path := filepath.Join(t.TempDir(), "edge.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close() //nolint:errcheck // test cleanup
 	ctx := context.Background()
 	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "999", Login: "other"}
 	if _, err := s.SignIn(ctx, other, testNow); err != nil {
@@ -200,6 +344,8 @@ func TestRealChangeIsStored(t *testing.T) {
 		// apply reports the change for r and returns what the edge must
 		// then store.
 		apply func(r reconnecting) (serverState, error)
+		// ownerless drops r's owner before the change.
+		ownerless bool
 	}
 	enroll := func(r reconnecting, name string, policy edgeproto.AccessPolicy, e Enrollment) (serverState, error) {
 		stored := testEnrollment
@@ -219,68 +365,98 @@ func TestRealChangeIsStored(t *testing.T) {
 		return stateOf(r, testEnrollment, entries, r.owner), s.ReplaceDirectory(ctx, r.id, entries)
 	}
 	changes := []change{
-		{"name", func(r reconnecting) (serverState, error) {
+		{name: "name", apply: func(r reconnecting) (serverState, error) {
 			return enroll(r, "renamed", edgeproto.PolicyAccount, Enrollment{})
 		}},
-		{"policy", func(r reconnecting) (serverState, error) {
+		{name: "policy", apply: func(r reconnecting) (serverState, error) {
 			return enroll(r, r.name, edgeproto.PolicyApprovedDevices, Enrollment{})
 		}},
-		{"relay origin", func(r reconnecting) (serverState, error) {
+		{name: "relay origin", apply: func(r reconnecting) (serverState, error) {
 			e := testEnrollment
 			e.RelayOrigin = "https://relay2.example.test"
 			return enroll(r, r.name, edgeproto.PolicyAccount, e)
 		}},
-		{"build", func(r reconnecting) (serverState, error) {
+		{name: "build", apply: func(r reconnecting) (serverState, error) {
 			e := testEnrollment
 			e.AgentVersion = "v1.0.1"
 			return enroll(r, r.name, edgeproto.PolicyAccount, e)
 		}},
-		{"enrollment time", func(r reconnecting) (serverState, error) {
+		{name: "enrollment time", apply: func(r reconnecting) (serverState, error) {
 			e := testEnrollment
 			e.At = e.At.Add(time.Nanosecond)
 			return enroll(r, r.name, edgeproto.PolicyAccount, e)
 		}},
-		{"owner", func(r reconnecting) (serverState, error) {
+		{name: "owner", apply: func(r reconnecting) (serverState, error) {
 			return stateOf(r, testEnrollment, r.entries, other), s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(other))
 		}},
-		{"member added", func(r reconnecting) (serverState, error) {
+		{name: "ownerless, its former owner again", ownerless: true, apply: func(r reconnecting) (serverState, error) {
+			return stateOf(r, testEnrollment, r.entries, r.owner), s.TransferOwner(ctx, r.id, edgeproto.AccountPrincipal(r.owner))
+		}},
+		{name: "ownerless", apply: func(r reconnecting) (serverState, error) {
+			want := stateOf(r, testEnrollment, r.entries, r.owner)
+			want.owner = ""
+			return want, s.DropOwner(ctx, r.id)
+		}},
+		{name: "provider", apply: func(r reconnecting) (serverState, error) {
+			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry {
+				d[4].Provider = edgeproto.ProviderGitHub
+				return d
+			})
+		}},
+		{name: "kind", apply: func(r reconnecting) (serverState, error) {
+			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry {
+				d[1].Kind = edgeproto.EntryInvitation
+				return d
+			})
+		}},
+		{name: "order", apply: func(r reconnecting) (serverState, error) {
+			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { slices.Reverse(d); return d })
+		}},
+		{name: "member added", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry {
 				return append(d, edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: edgeproto.ProviderGitHub, Subject: "777", Role: "viewer"})
 			})
 		}},
-		{"member removed", func(r reconnecting) (serverState, error) {
+		{name: "member removed", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { return slices.Delete(d, 1, 2) })
 		}},
-		{"directory emptied", func(r reconnecting) (serverState, error) {
+		{name: "directory emptied", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func([]edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { return nil })
 		}},
-		{"role", func(r reconnecting) (serverState, error) {
+		{name: "role", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { d[1].Role = "admin"; return d })
 		}},
-		{"member subject", func(r reconnecting) (serverState, error) {
+		{name: "member subject", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { d[1].Subject = "778"; return d })
 		}},
-		{"login", func(r reconnecting) (serverState, error) {
+		{name: "login", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { d[3].Login = "renamed"; return d })
 		}},
-		{"email", func(r reconnecting) (serverState, error) {
+		{name: "email", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry {
 				d[4].Email = "other@example.test"
 				return d
 			})
 		}},
-		{"expiry by 1ns", func(r reconnecting) (serverState, error) {
+		{name: "expiry by 1ns", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry {
 				d[3].ExpiresAt = d[3].ExpiresAt.Add(time.Nanosecond)
 				return d
 			})
 		}},
-		{"an entry twice in place of another", func(r reconnecting) (serverState, error) {
+		{name: "an entry twice in place of another", apply: func(r reconnecting) (serverState, error) {
 			return push(r, func(d []edgeproto.DirectoryEntry) []edgeproto.DirectoryEntry { d[2] = d[1]; return d })
 		}},
 	}
 	servers := seedReconnecting(t, s, len(changes))
-	committed := commits(t, s)
+	for i, c := range changes {
+		if c.ownerless {
+			if err := s.DropOwner(ctx, servers[i].id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	committed := commits(t, path)
 	for i, c := range changes {
 		r := servers[i]
 		before := committed()
@@ -306,6 +482,12 @@ func TestRealChangeIsStored(t *testing.T) {
 	}
 	if err := s.ReplaceDirectory(ctx, "unknown", nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("directory of an unknown server: %v", err)
+	}
+	if err := s.DropOwner(ctx, "unknown"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ownerless report of an unknown server: %v", err)
+	}
+	if claimed, err := s.EnrollServer(ctx, "unknown", "new", edgeproto.PolicyAccount, testEnrollment); err != nil || claimed {
+		t.Errorf("enroll an unknown server: claimed %v, %v", claimed, err)
 	}
 	if err := s.BlockAccount(ctx, r.owner.Provider, r.owner.Subject, testNow); err != nil {
 		t.Fatal(err)
