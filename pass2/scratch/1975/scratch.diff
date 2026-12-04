@@ -1,0 +1,153 @@
+diff --git a/internal/edge/store/accounts.go b/internal/edge/store/accounts.go
+index 7c644a4d2..619dafcc0 100644
+--- a/internal/edge/store/accounts.go
++++ b/internal/edge/store/accounts.go
+@@ -117,7 +117,7 @@ func (s *Store) UseSession(ctx context.Context, tokenHash, signin string, now, e
+ 	}
+ 	err = c.QueryRowContext(ctx, useSessionQuery,
+ 		unix(expires), signin, signin, tokenHash, unix(now)).Scan(&sess.ID, &sess.AccountID, &created)
+-	c.Close() //nolint:errcheck // returns the connection to the pool
++	s.release(c)
+ 	if errors.Is(err, sql.ErrNoRows) {
+ 		return Session{}, ErrNotFound
+ 	}
+diff --git a/internal/edge/store/edgestore.go b/internal/edge/store/edgestore.go
+index 130de0c77..570f62a9a 100644
+--- a/internal/edge/store/edgestore.go
++++ b/internal/edge/store/edgestore.go
+@@ -15,6 +15,8 @@ import (
+ 	"os"
+ 	"runtime"
+ 	"strconv"
++	"strings"
++	"sync"
+ 	"time"
+ 
+ 	sqlite "modernc.org/sqlite" // pure-Go sqlite driver
+@@ -56,6 +58,9 @@ const busyTimeout = 5 * time.Second
+ // never wait behind a write. No method
+ // may use db while it holds a transaction on db: that would wait forever.
+ type Store struct {
++	holdMu     sync.Mutex
++	holder     string
++	since      time.Time
+ 	db         *sql.DB
+ 	rdb        *sql.DB
+ 	writerWait time.Duration
+@@ -127,10 +132,23 @@ func withReaders(db *sql.DB, path string) (*Store, error) {
+ func (s *Store) writer(ctx context.Context) (*sql.Conn, error) {
+ 	wctx, cancel := context.WithTimeout(ctx, s.writerWait)
+ 	defer cancel()
++	t0 := time.Now()
+ 	c, err := s.db.Conn(wctx)
++	caller := scratchCaller()
+ 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
++		s.holdMu.Lock()
++		fmt.Fprintf(os.Stderr, "SCRATCH busy: %s waited %s; holder %s for %s; waiters %d\n", caller, time.Since(t0), s.holder, time.Since(s.since), s.db.Stats().WaitCount)
++		s.holdMu.Unlock()
+ 		return nil, fmt.Errorf("%w: waited %s for the writer connection", ErrBusy, s.writerWait)
+ 	}
++	if w := time.Since(t0); err == nil && w > 500*time.Millisecond {
++		fmt.Fprintf(os.Stderr, "SCRATCH wait: %s waited %s\n", caller, w)
++	}
++	if err == nil {
++		s.holdMu.Lock()
++		s.holder, s.since = caller, time.Now()
++		s.holdMu.Unlock()
++	}
+ 	return c, err
+ }
+ 
+@@ -139,7 +157,7 @@ func (s *Store) exec(ctx context.Context, query string, args ...any) (sql.Result
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	defer c.Close() //nolint:errcheck // returns the connection to the pool
++	defer s.release(c)
+ 	return c.ExecContext(ctx, query, args...)
+ }
+ 
+@@ -156,7 +174,7 @@ func (s *Store) begin(ctx context.Context) (tx *sql.Tx, end func(), err error) {
+ 	}
+ 	return tx, func() {
+ 		tx.Rollback() //nolint:errcheck // no-op after Commit
+-		c.Close()     //nolint:errcheck // returns the connection to the pool
++		s.release(c)
+ 	}, nil
+ }
+ 
+@@ -533,3 +551,32 @@ func conflict(err error) error {
+ 	}
+ 	return err
+ }
++
++var scratchHold, _ = time.ParseDuration(os.Getenv("SCRATCH_HOLD"))
++
++func scratchCaller() string {
++	var b []byte
++	for i := 2; i < 6; i++ {
++		_, f, l, ok := runtime.Caller(i)
++		if !ok {
++			break
++		}
++		b = fmt.Appendf(b, "%s:%d ", f[strings.LastIndex(f, "/")+1:], l)
++	}
++	return string(b)
++}
++
++func (s *Store) release(c *sql.Conn) {
++	s.holdMu.Lock()
++	since, holder := s.since, s.holder
++	s.holdMu.Unlock()
++	if time.Since(since) > time.Millisecond && strings.Contains(holder, os.Getenv("SCRATCH_HOLDER")) {
++		time.Sleep(scratchHold)
++	}
++	s.holdMu.Lock()
++	if d := time.Since(s.since); d > 0 {
++		fmt.Fprintf(os.Stderr, "SCRATCH hold: %s held %s\n", s.holder, d)
++	}
++	s.holdMu.Unlock()
++	c.Close() //nolint:errcheck
++}
+diff --git a/internal/edge/store/scratch_sync_test.go b/internal/edge/store/scratch_sync_test.go
+new file mode 100644
+index 000000000..b13c45b3e
+--- /dev/null
++++ b/internal/edge/store/scratch_sync_test.go
+@@ -0,0 +1,36 @@
++package edgestore
++
++import (
++	"context"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestScratchSync(t *testing.T) {
++	s, err := Open(filepath.Join(t.TempDir(), "edge.db"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer s.Close()
++	var mode int
++	if err := s.db.QueryRow(`PRAGMA synchronous`).Scan(&mode); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("synchronous=%d", mode)
++	for _, m := range []string{"FULL", "NORMAL"} {
++		if _, err := s.db.Exec(`PRAGMA synchronous=` + m); err != nil {
++			t.Fatal(err)
++		}
++		t0 := time.Now()
++		var worst time.Duration
++		for i := range 50 {
++			t1 := time.Now()
++			if _, err := s.exec(context.Background(), `INSERT INTO egress (month, bytes) VALUES (?, 1) ON CONFLICT (month) DO UPDATE SET bytes = bytes + 1`, i%3); err != nil {
++				t.Fatal(err)
++			}
++			worst = max(worst, time.Since(t1))
++		}
++		t.Logf("%s: 50 commits %s, worst %s", m, time.Since(t0), worst)
++	}
++}
