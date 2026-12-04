@@ -1329,7 +1329,15 @@ channel › Automatic updates**
 carries it as `auto_update`, and `cloudfield server update --status` prints
 `automatic updates  off`.
 
-The server's check runs every 6 hours on every setting.
+With automatic updates Off the server checks for a release every 6
+hours. With `idle` or `available` it also reads its channel's signed
+pointer (`<channel>.json` and its `.sig` on the `channels` release) every
+5 minutes, plus or minus 10%, starting right after the server starts, and runs the full check as soon as the pointer
+names a build above the one the last check accepted. A release is then
+found within about 5½ minutes of its pointer being published. Each look is
+two small downloads from the release host, about 576 a day per server.
+A failed check is retried after 5 minutes, doubling up to 6 hours, on
+every setting; looks pause until a check succeeds again.
 
 **Off.** The check's result is a prompt: *Server update to <tag> is
 available (automatic updates are off)* in every workspace's timeline,
@@ -1399,11 +1407,10 @@ time the new server takes to reconnect its sessions. During it:
   migration to finish starting; the rollback's error gives the copy's time and how long ago
   that was.
 
-On the nightly channel a scheduled release is published at most about every hour,
-but the server checks only every 6 hours, so this setting restarts it
-up to about 4 times a day by itself, and once more for each check someone runs
-by hand (**Check now**, or **Check for Updates…** in the desktop app) that
-finds a newer nightly.
+On the nightly channel a scheduled release is published at most about
+every hour, and the server finds each within about 5 minutes, so this
+setting restarts it up to about once an hour, and more when a nightly is
+built by hand or a release is rolled back.
 
 `server.update_status` marks a pending update the server scheduled
 `by_server` with the `rule` it applies under, `idle` or `available`; `last`
