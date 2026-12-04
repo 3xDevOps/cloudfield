@@ -384,7 +384,7 @@ func (s *Service) reviseRule(ctx context.Context, method string, actor *domain.M
 		return protocol.KnowledgeItemResult{}, &protocol.Error{Code: protocol.CodeDenied,
 			Message: method + ": a session cannot edit a rule; write a new proposal"}
 	case p.Scope != "" || p.ScopeRef != "" || p.Directive || p.ExpiresAt != nil:
-		return protocol.KnowledgeItemResult{}, invalid(method, "an edit changes only the text; supersede the rule to change its expiry, or write a new rule and withdraw this one to change its scope")
+		return protocol.KnowledgeItemResult{}, invalid(method, "an edit changes only the text; supersede an active directive to change its expiry; for a proposal, withdraw it and propose again with the new expiry; to change the scope, write a new rule and withdraw this one")
 	case p.ExpectedVersion <= 0:
 		return protocol.KnowledgeItemResult{}, invalid(method, "an edit names the version it replaces (expected_version)")
 	}

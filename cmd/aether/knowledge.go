@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -189,7 +190,9 @@ func parseKnowledge(args []string) (memoryCall, error) {
 			return nil, usage(errors.New("the rule text is required"))
 		}
 		var until *time.Time
-		if expires != 0 {
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "expires" })
+		if given {
 			t := time.Now().Add(expires).UTC()
 			until = &t
 		}

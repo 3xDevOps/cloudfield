@@ -86,8 +86,8 @@ func TestKnowledgeProposeChecksExpiry(t *testing.T) {
 		return res
 	}
 	for _, minutes := range []int{0, -5, 1441} {
-		if res := propose(map[string]any{"text": "Hold merges", "expires_in_minutes": minutes}); !res.IsError {
-			t.Errorf("expires_in_minutes %d = %+v; want refused", minutes, res)
+		if code := errorCode(t, propose(map[string]any{"text": "Hold merges", "expires_in_minutes": minutes})); code != protocol.CodeInvalidParams {
+			t.Errorf("expires_in_minutes %d refused with code %d; want %d", minutes, code, protocol.CodeInvalidParams)
 		}
 	}
 	if res := propose(map[string]any{"text": "Batch commits"}); res.IsError {

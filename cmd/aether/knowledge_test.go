@@ -50,6 +50,31 @@ func TestParseKnowledgeRefusesWhatItWouldDrop(t *testing.T) {
 	}
 }
 
+// A given --expires is always sent, so the server refuses --expires 0s
+// instead of storing a rule that never expires.
+func TestKnowledgeWriteSendsAGivenExpiry(t *testing.T) {
+	c, reply := memoryControl(t, protocol.MethodKnowledgeWrite, protocol.KnowledgeItemResult{})
+	call, err := parseKnowledge([]string{"write", "--directive", "--expires", "0s", "Hold merges"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = call(c, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(reply.params()); !strings.Contains(got, `"expires_at":`) {
+		t.Fatalf("knowledge.write params = %s; want expires_at for --expires 0s", got)
+	}
+}
+
+// A --help in a rule's text after -- is text: dispatch reports the flag
+// error instead of printing help.
+func TestKnowledgeHelpAfterDashesIsText(t *testing.T) {
+	err := dispatch([]string{"knowledge", "edit", "--version", "1", "--expires", "1h", "kn-x", "--", "Never", "pass", "--help"})
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -expires") {
+		t.Fatalf("dispatch = %v; want the --expires flag refused", err)
+	}
+}
+
 // ls prints a scope ref's control characters as spaces, as show does.
 func TestKnowledgeLsPrintsTheScopeRefSafely(t *testing.T) {
 	var out strings.Builder

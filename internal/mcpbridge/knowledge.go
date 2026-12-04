@@ -91,7 +91,7 @@ func registerKnowledgeTools(srv *mcp.Server, socket string) error {
 		p := protocol.KnowledgeWriteParams{Type: "rule", Text: in.Text, Scope: in.Scope, ScopeRef: in.Ref}
 		if in.ExpiresIn != nil {
 			if *in.ExpiresIn < 1 || *in.ExpiresIn > 1440 {
-				return failed(fmt.Errorf("expires_in_minutes is %d; a directive expires after 1 to 1440 minutes, or omit it for a rule that does not expire", *in.ExpiresIn)), protocol.KnowledgeItemResult{}, nil
+				return failed(&protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("expires_in_minutes is %d; a directive expires after 1 to 1440 minutes, or omit it for a rule that does not expire", *in.ExpiresIn)}), protocol.KnowledgeItemResult{}, nil
 			}
 			t := time.Now().Add(time.Duration(*in.ExpiresIn) * time.Minute).UTC()
 			p.Directive, p.ExpiresAt = true, &t

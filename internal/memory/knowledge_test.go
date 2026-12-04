@@ -60,7 +60,7 @@ func TestKnowledgeRuleRoles(t *testing.T) {
 	wantDenied(t, "a collaborator's edit of the admin's rule", err,
 		"knowledge.write: permission denied: a collaborator may propose a workspace rule; a workspace admin edits it (knowledge.write "+own.Item.ID+" with expected_version, docs/knowledge.md)")
 	_, err = f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Scope: "repository", ScopeRef: "org/api", Text: "Never force-push main"})
-	wantError(t, err, protocol.CodeInvalidParams, "knowledge.write: an edit changes only the text; supersede the rule to change its expiry, or write a new rule and withdraw this one to change its scope")
+	wantError(t, err, protocol.CodeInvalidParams, "knowledge.write: an edit changes only the text; supersede an active directive to change its expiry; for a proposal, withdraw it and propose again with the new expiry; to change the scope, write a new rule and withdraw this one")
 	edited, err := f.svc.KnowledgeWrite(ctx, admin.ID, protocol.KnowledgeWriteParams{WorkspaceID: ws, ID: own.Item.ID, ExpectedVersion: 1, Type: "rule", Text: "Never force-push main or release"})
 	if err != nil || edited.Item.Version != 2 || edited.Item.ApprovedBy != string(admin.ID) {
 		t.Fatalf("admin's edit = %+v, %v; want v2 approved by the admin", edited.Item, err)

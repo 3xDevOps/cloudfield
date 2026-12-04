@@ -103,7 +103,8 @@ func dispatch(args []string) error {
 	switch {
 	case helpFlags == nil:
 		return err
-	case errors.Is(err, flag.ErrHelp), slices.ContainsFunc(args[1:], isHelpFlag):
+	// A knowledge rule's text after -- may itself contain --help.
+	case errors.Is(err, flag.ErrHelp), c.name != "knowledge" && slices.ContainsFunc(args[1:], isHelpFlag):
 		return writeHelp(os.Stdout, c, helpFlags.Name(), helpFlags)
 	case err != nil:
 		return fmt.Errorf("%w; see cloudfield %s --help", err, helpFlags.Name())

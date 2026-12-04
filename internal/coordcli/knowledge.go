@@ -2,6 +2,7 @@ package coordcli
 
 import (
 	"context"
+	"flag"
 	"strings"
 	"time"
 
@@ -78,7 +79,9 @@ func knowledgeCommand(ctx context.Context, socket string, args []string) (any, e
 		if p.Text = strings.Join(words, " "); strings.TrimSpace(p.Text) == "" {
 			return nil, usageError("knowledge propose: the rule text is required")
 		}
-		if *expires != 0 {
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "expires" })
+		if given {
 			t := time.Now().Add(*expires).UTC()
 			p.ExpiresAt = &t
 		}
