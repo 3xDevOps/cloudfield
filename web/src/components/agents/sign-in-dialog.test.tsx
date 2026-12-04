@@ -877,6 +877,18 @@ describe('sign-in dialog: switching the default login', () => {
     })
   }
 
+  it('says the default login did not change, and offers Start again, when it reads back as it was listed at Start', async () => {
+    const user = userEvent.setup()
+    const client = show({ agentList: vi.fn(async () => [claude]) })
+    act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
+    const dialog = await signInWith(client, 'Claude subscription', fallback)
+    expect(within(dialog).getByRole('alert').textContent).toBe('Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
+    await user.click(within(dialog).getByRole('button', { name: 'Start again' }))
+    expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
+    expect(client.agentLoginCheck).toHaveBeenCalledTimes(3)
+  })
+
   it('shows a plain success when the kind read back is the one chosen', async () => {
     const client = show({ agentList: vi.fn(async () => [claude]) })
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))

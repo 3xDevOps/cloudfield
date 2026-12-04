@@ -83,6 +83,8 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
   const choosing = !!agent?.console_login_command && startedCommand === null
   const command = startedCommand ?? (agent && (agent.console_login_command ? kind && signInCommand(agent, kind) : signInCommand(agent, 'subscription')))
   const steps = ['Sign in', 'Done']
+  // A switch's default login as listed at Start: a sign-in that failed, or signed in to the same account, reads back the same.
+  const [before, setBefore] = useState<AgentLogin | undefined>()
   // Switching waits for agent.login.check: 'checking', null once it answers, else its refusal verbatim. An older server has no check.
   const [check, setCheck] = useState<string | null>(target.switching ? 'checking' : null)
   // A session may start between the dialog opening and Start, so Start checks again and runs onPass once the check passes.
@@ -164,7 +166,8 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
       : read!.login_problem ? `${name} is still signed out: ${read!.login_problem}`
         : read!.login_found === false ? `${command} ended, but no login was found in your home` : null
     const login = loginsOn && loginsRead === 'read' ? logins.logins?.find((item) => item.id === 'default') : undefined
-    const mismatch = chosen && login ? kindMismatch(chosen, login.kind) : null
+    const unchanged = !!before && !!login && before.kind === login.kind && before.email === login.email && before.organization_id === login.organization_id
+    const mismatch = chosen && login && !unchanged ? kindMismatch(chosen, login.kind) : null
     return (
       <>
         {header}
@@ -174,11 +177,12 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         ) : (
           <>
             <StepBody>
-              <Callout tone={mismatch ? 'needs-you' : 'done'} title={<span role="status">{login
+              <Callout tone={mismatch || unchanged ? 'needs-you' : 'done'} title={<span role="status">{login
                 // The account facts come from Claude Code's configuration, which the new sign-in may have written, not from the file read as the kind.
                 ? <LoginFacts login={mismatch ? { ...login, email: undefined, organization_name: undefined } : login} />
                 : 'Login found'}</span>}>
                 {mismatch && <p role="alert" className="text-ui-sm text-text">{mismatch}</p>}
+                {unchanged && <p role="alert" className="text-ui-sm text-text">Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.</p>}
                 {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
                 {loginsOn && loginsRead === 'reading' && <p className="text-ui-sm text-muted">Reading your logins…</p>}
                 {loginsOn && loginsRead === 'failed' && (
@@ -190,6 +194,7 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
               </Callout>
             </StepBody>
             <div className={dialogFooterClass}>
+              {unchanged && <Button variant="secondary" onClick={again}>Start again</Button>}
               <Button onClick={closeSignIn}>Done</Button>
             </div>
           </>
@@ -238,9 +243,11 @@ export function DefaultSignIn({ target, client }: { target: SignInTarget; client
         <div className={dialogFooterClass}>
           <Button variant="secondary" onClick={closeSignIn}>Cancel</Button>
           <Button disabled={!kind || !command} onClick={() => {
+            const prior = target.switching ? logins.logins?.find((item) => item.id === 'default') : undefined
             const start = () => {
               setChosen(kind)
               setStartedCommand(command!)
+              setBefore(prior)
             }
             if (target.switching) runCheck(start)
             else start()

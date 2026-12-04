@@ -7638,7 +7638,11 @@ sign-in may have written), and an alert says what Cloudfield found in which file
 (`~/.claude/.credentials.json`, `~/.config/anthropic/credentials/<profile>.json`,
 `primaryApiKey`), then what Anthropic documents Claude Code uses;
 for a subscription read after the Console it also says Cloudfield cannot
-tell which of a subscription and a saved API key Claude Code uses. A default
+tell which of a subscription and a saved API key Claude Code uses. After a
+switch, a default login read back with the kind, email and organization id
+it had in the list at **Start sign-in** turns the callout needs-you with
+"Your default login did not change: …" and puts **Start again** beside
+**Done**, since the terminal's exit carries no result. A default
 Console or API-key login's **Use for shares** says "A share cannot use this
 kind of login.", as on its row. A dropped
 connection leaves the tab running and says so.
