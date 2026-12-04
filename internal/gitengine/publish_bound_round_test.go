@@ -1,0 +1,186 @@
+package gitengine
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A publish moves the branch to the HEAD it checked against the bound, even
+// when a concurrent publish stages a larger HEAD in the same store meanwhile.
+func TestPublishMovesTheBranchOnlyToTheCheckedHead(t *testing.T) {
+	dir := t.TempDir()
+	hook := filepath.Join(dir, "hook")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) [ -f '" + hook + "' ] && sh '" + hook + "' ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "race", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "checkout", "--quiet", "-b", "side")
+	big := commitRandom(t, checkout, "big.bin", 100_000)
+	runCheckoutGit(t, checkout, "checkout", "--quiet", branch)
+	small := commitRandom(t, checkout, "small.bin", 100)
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	store, err := e.snapshotStorePath("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While the first publish indexes what it checked, another stages big.
+	moved := filepath.Join(dir, "moved")
+	move := "env -u GIT_OBJECT_DIRECTORY git -C '" + store + "' update-ref refs/heads/" + branch + " " + big + " && touch '" + moved + "'\n"
+	if err = os.WriteFile(hook, []byte(move), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.PublishRunBranch(ctx, "run1")
+	if _, statErr := os.Stat(moved); statErr != nil {
+		t.Fatalf("the concurrent stage never ran: %v", statErr)
+	}
+	if err != nil {
+		t.Fatalf("PublishRunBranch: %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); got != small || tip != small {
+		t.Fatalf("publish of %s returned %s and left the branch at %s; the concurrently staged %s bypassed the bound", small, got, tip, big)
+	}
+}
+
+// What a publish is charged leaves out what the workspace repository already
+// holds, even from a branch that moved on after the session fetched it.
+func TestPublishChargesOnlyWhatTheWorkspaceLacks(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	work := t.TempDir()
+	runCheckoutGit(t, work, "clone", "--quiet", repo, work)
+	runCheckoutGit(t, work, "checkout", "--quiet", "-b", "feature")
+	feature := commitRandom(t, work, "big.bin", 100_000)
+	runCheckoutGit(t, work, "push", "--quiet", "origin", "feature")
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "merge", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, work, "later.bin", 100)
+	runCheckoutGit(t, work, "push", "--quiet", "origin", "feature")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "merge", "--quiet", "--no-ff", "--no-edit", feature)...)
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	if got, err := e.PublishRunBranch(ctx, "run1"); err != nil || got != head {
+		t.Fatalf("publishing a merge of what the repository holds = %q, %v; want %s", got, err, head)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+}
+
+// Checkout cleanup keeps a checkout whose commits were refused, and the first
+// cleanup after the bound is raised publishes them before removing it.
+func TestCleanupKeepsAnUnpublishedCheckout(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	head := commitRandom(t, checkout, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("RemoveRunCheckout = %v, want the checkout kept for its refused commits", err)
+	}
+	if _, err = os.Stat(checkout); err != nil {
+		t.Fatalf("checkout of unpublished commits removed: %v", err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout after raising: %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s after cleanup, want %s", branch, tip, head)
+	}
+	if _, err = os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkout survived cleanup after its commits published: %v", err)
+	}
+}
+
+// A watch started after a restart publishes a HEAD whose publish was refused
+// once the bound is raised, with no new commit.
+func TestRestartedWatchPublishesARefusedHead(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	head := commitRandom(t, checkout, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	restarted, err := New(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = restarted.StartDiffWatch(ctx, "ws1", "run1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch) == head })
+}
+
+// A refusal remembered for a HEAD does not outlive its publish: lowering the
+// bound again does not refuse a HEAD the branch already holds.
+func TestAPublishedHeadIsNotRefusedFromMemory(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	head := commitRandom(t, checkout, "big.bin", 100_000)
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+		t.Fatalf("PublishRunBranch after raising: %v", err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	if got, err := e.PublishRunBranch(ctx, "run1"); err != nil || got != head {
+		t.Fatalf("publishing the already published %s at the old bound = %q, %v", head, got, err)
+	}
+}
+
+// A refusal the session could not be told, its inbox full, is told on the
+// next retry of the same HEAD.
+func TestARefusalThatCouldNotBeToldIsToldOnRetry(t *testing.T) {
+	e, told, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	commitRandom(t, checkout, "big.bin", 100_000)
+	told.mu.Lock()
+	told.full = 1
+	told.mu.Unlock()
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) || !strings.Contains(err.Error(), "inbox full") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal that could not be told", err)
+	}
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("retry = %v, want the same refusal", err)
+	}
+	if msgs := told.messages(); len(msgs) != 1 {
+		t.Fatalf("session told %d times after its inbox had room, want once: %q", len(msgs), msgs)
+	}
+}

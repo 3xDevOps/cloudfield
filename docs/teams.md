@@ -396,7 +396,11 @@ git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <byt
 
 With `--conflict-coordination=false` the server writes to no session's
 inbox, and the refusal is only in the server log. While the session runs, its next check
-after the bound is raised publishes the branch. To set the bound for every write to one workspace, run that
+after the bound is raised publishes the branch. After a session on the
+server's disk ends, its checkout is not cleaned up while its commits are
+unpublished: cleanup tries the publish again, at intervals growing from
+15 minutes to 6 hours, and the first try after the bound is raised
+publishes them. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 

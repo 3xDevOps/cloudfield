@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -122,17 +123,21 @@ func (p *publishTooLarge) notice() string {
 		what, describeBound(p.bound), kept, raiseBoundCommand(p.repo))
 }
 
-// packRefusal is the head a publish was refused for, at bound.
+// packRefusal is the head a publish was refused for, at bound, and whether
+// the session has been told.
 type packRefusal struct {
-	head  string
-	bound int64
-	err   error
+	head    string
+	bound   int64
+	refusal *publishTooLarge
+	episode string
+	told    bool
 }
 
 // publishBound is the bound a publish of head into repo runs under. A head
 // already refused at that bound fails again at once: the diff watch retries a
 // failed publish on every check, and each retry would copy up to the bound
-// again only to be refused.
+// again only to be refused. Such a retry tells the session if it could not
+// be told before.
 func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head string) (int64, error) {
 	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
 	if err != nil {
@@ -142,7 +147,7 @@ func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head 
 	r, ok := e.refused[key]
 	e.mu.Unlock()
 	if ok && r.head == head && r.bound == bound {
-		return 0, r.err
+		return 0, e.tellRefusal(ctx, key, r)
 	}
 	return bound, nil
 }
@@ -154,40 +159,62 @@ func (e *Engine) refusePublish(ctx context.Context, key domain.RunID, meta runMe
 	if !errors.Is(err, errPackTooLarge) {
 		return err
 	}
-	refusal := e.tellRefusal(ctx, key, &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound}, "publish:"+before)
-	e.mu.Lock()
-	e.refused[key] = packRefusal{head: head, bound: bound, err: refusal}
-	e.mu.Unlock()
-	return refusal
+	return e.tellRefusal(ctx, key, packRefusal{
+		head: head, bound: bound, episode: "publish:" + before,
+		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound},
+	})
 }
 
 // refuseCommit is refusePublish for the server's commit of a session's
-// changes staged on head.
+// changes staged on head. A later commit is a new attempt, so nothing is
+// remembered.
 func (e *Engine) refuseCommit(ctx context.Context, key domain.RunID, meta runMeta, repo, head string, bound int64, err error) error {
 	if !errors.Is(err, errPackTooLarge) {
 		return err
 	}
-	return e.tellRefusal(ctx, key, &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true}, "commit:"+head)
+	return e.tellRefusal(ctx, key, packRefusal{
+		episode: "commit:" + head,
+		refusal: &publishTooLarge{branch: meta.Branch, repo: repo, bound: bound, commit: true},
+	})
 }
 
-func (e *Engine) tellRefusal(ctx context.Context, key domain.RunID, refusal *publishTooLarge, episode string) error {
-	if e.cfg.TellRun == nil {
-		return refusal
+// tellRefusal tells the session about r unless it was told, remembers a
+// publish refusal with whether the telling worked, and returns the refusal.
+func (e *Engine) tellRefusal(ctx context.Context, key domain.RunID, r packRefusal) error {
+	var tellErr error
+	if !r.told && e.cfg.TellRun != nil {
+		run, _ := domain.ParentRun(key)
+		idempotency := "pack-refused:" + string(key) + ":" + r.episode + ":" + strconv.FormatInt(r.refusal.bound, 10)
+		if tellErr = e.cfg.TellRun(ctx, run, r.refusal.notice(), idempotency); tellErr != nil {
+			tellErr = fmt.Errorf("gitengine: tell session %s: %w", run, tellErr)
+		}
 	}
-	run, _ := domain.ParentRun(key)
-	idempotency := "pack-refused:" + string(key) + ":" + episode + ":" + strconv.FormatInt(refusal.bound, 10)
-	if err := e.cfg.TellRun(ctx, run, refusal.notice(), idempotency); err != nil {
-		return errors.Join(refusal, fmt.Errorf("gitengine: tell session %s: %w", run, err))
+	r.told = r.told || tellErr == nil
+	if r.head != "" {
+		e.mu.Lock()
+		e.refused[key] = r
+		e.mu.Unlock()
 	}
-	return refusal
+	if tellErr != nil {
+		return errors.Join(r.refusal, tellErr)
+	}
+	return r.refusal
+}
+
+func (e *Engine) forgetRefusal(key domain.RunID) {
+	e.mu.Lock()
+	delete(e.refused, key)
+	e.mu.Unlock()
 }
 
 // receiveSessionPack copies into repo, from source, the objects of head that
 // repo lacks, as one pack of at most bound bytes. git fetch honours no
 // max-input-size, so index-pack --max-input-size writes the pack and stops
-// at the bound, into a quarantine that is dropped on refusal; the fetch that
-// follows then finds every object present and only moves the ref.
-func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head string, bound int64) error {
+// at the bound, into a quarantine that is dropped on refusal. The pack leaves
+// out everything reachable from the repository's refs, so a merge of what
+// the repository already holds costs only the merge. guest marks objects
+// from a VM, indexed under the guest-receive limits.
+func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head string, bound int64, guest bool) error {
 	if e.hasObject(ctx, repo, head) {
 		return nil
 	}
@@ -195,52 +222,65 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	if err != nil {
 		return err
 	}
-	// The pack leaves out what the repository holds, as far as the source
-	// can read it; a missing tip prints "<id> missing".
-	held, err := e.gitInput(ctx, source, e.gitEnv(), []byte(tips+"\n"), "cat-file", "--batch-check=%(objectname)")
-	if err != nil {
-		return err
-	}
-	var haves []string
-	for _, id := range strings.Split(held, "\n") {
-		if validObjectID(id) {
-			haves = append(haves, id)
-		}
-	}
 	objects := filepath.Join(repo, "objects")
 	quarantine, err := os.MkdirTemp(objects, "tmp_objdir-incoming-")
 	if err != nil {
 		return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
 	}
 	defer func() { _ = os.RemoveAll(quarantine) }()
-	if _, err = borrowObjects(quarantine, objects, run); err != nil {
+	// pack reads the source and the repository, whose refs it walks to leave
+	// out what the repository holds; incoming is where the pack lands.
+	pack, incoming := filepath.Join(quarantine, "pack"), filepath.Join(quarantine, "incoming")
+	for dir, borrowed := range map[string]string{
+		pack:     filepath.Join(source, "objects") + "\n" + objects + "\n",
+		incoming: objects + "\n",
+	} {
+		if err = os.MkdirAll(filepath.Join(dir, "info"), 0o700); err != nil {
+			return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, "info", "alternates"), []byte(borrowed), 0o600); err != nil {
+			return fmt.Errorf("gitengine: quarantine objects of session %s: %w", run, err)
+		}
+	}
+	var input strings.Builder
+	input.WriteString(head + "\n")
+	for _, tip := range strings.Fields(tips) {
+		input.WriteString("^" + tip + "\n")
+	}
+	config := []string{"-C", repo, "-c", "safe.directory=*"}
+	env := e.gitEnv()
+	if guest {
+		config, env = append(config, guestReceiveConfig...), guestReceiveEnv(env)
+	}
+	packCmd := exec.CommandContext(ctx, e.cfg.GitPath, append(slices.Clone(config), "pack-objects", "--revs", "--stdout", "-q")...)
+	packCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+pack)
+	packCmd.Stdin = strings.NewReader(input.String())
+	var packStderr, indexStderr bytes.Buffer
+	packCmd.Stderr = &packStderr
+	stream, err := packCmd.StdoutPipe()
+	if err != nil {
 		return err
 	}
-	incoming := filepath.Join(quarantine, "objects")
-
-	pack, writer := io.Pipe()
-	packed := make(chan error, 1)
-	go func() {
-		packErr := e.packObjects(ctx, source, []string{head}, haves, writer)
-		_ = writer.CloseWithError(packErr)
-		packed <- packErr
-	}()
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*",
-		"index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(bound, 10))
-	cmd.Env = append(e.gitEnv(), "GIT_OBJECT_DIRECTORY="+incoming)
-	cmd.Stdin = pack
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	indexErr := cmd.Run()
-	_ = pack.CloseWithError(io.ErrClosedPipe)
-	packErr := <-packed
+	indexCmd := exec.CommandContext(ctx, e.cfg.GitPath, append(slices.Clone(config), "index-pack", "--stdin", "--max-input-size="+strconv.FormatInt(bound, 10))...)
+	indexCmd.Env = append(slices.Clone(env), "GIT_OBJECT_DIRECTORY="+incoming)
+	indexCmd.Stdin = stream
+	indexCmd.Stderr = &indexStderr
+	if err = packCmd.Start(); err != nil {
+		return fmt.Errorf("gitengine: pack objects of session %s: %w", run, err)
+	}
+	indexErr := indexCmd.Run()
+	if indexErr != nil {
+		_ = packCmd.Process.Kill()
+	}
+	packErr := packCmd.Wait()
 	switch {
-	case indexErr != nil && strings.Contains(stderr.String(), packTooLargeMarker):
-		return fmt.Errorf("%w: %s", errPackTooLarge, strings.TrimSpace(stderr.String()))
-	case packErr != nil:
-		return fmt.Errorf("gitengine: receive objects of session %s: %w", run, packErr)
+	case indexErr != nil && strings.Contains(indexStderr.String(), packTooLargeMarker):
+		return fmt.Errorf("%w: %s", errPackTooLarge, strings.TrimSpace(indexStderr.String()))
+	case indexErr == nil && packErr != nil:
+		return fmt.Errorf("gitengine: pack objects of session %s: %w: %s", run, packErr, strings.TrimSpace(packStderr.String()))
 	case indexErr != nil:
-		return fmt.Errorf("gitengine: receive objects of session %s: %w: %s", run, indexErr, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("gitengine: receive objects of session %s: %w: %s %s", run, indexErr,
+			strings.TrimSpace(indexStderr.String()), strings.TrimSpace(packStderr.String()))
 	}
 	files, err := os.ReadDir(filepath.Join(incoming, "pack"))
 	if err != nil {
@@ -256,6 +296,62 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 				return fmt.Errorf("gitengine: receive objects of session %s: %w", run, err)
 			}
 		}
+	}
+	return nil
+}
+
+// moveRunRef points ref at head, whose objects receiveSessionPack brought
+// in, if ref still names before: a publish moves the branch only to the
+// commit it checked, never to whatever a concurrent publish staged since.
+// When ref moved meanwhile to a descendant of head, a later publish landed
+// and its tip is returned.
+func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, head, before string) (string, error) {
+	if _, err := e.git(ctx, repo, "rev-list", "--quiet", "--objects", head, "--not", "--all"); err != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: the repository lacks objects of %s: %w", run, head, err)
+	}
+	_, casErr := e.git(ctx, repo, "update-ref", "-m", "cloudfield: publish session "+string(run), ref, head, before)
+	if casErr == nil {
+		return head, nil
+	}
+	now, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	if now == head || (now != "" && e.isAncestor(ctx, repo, head, now)) {
+		return now, nil
+	}
+	return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, casErr)
+}
+
+// keepUnpublished refuses to let a checkout on the server's disk go while
+// its HEAD is not on its published branch and publishing it is refused at
+// the bound: the checkout holds the only copy of those commits. Checkout
+// cleanup tries again later, and the first try after the bound is raised
+// publishes them. A HEAD the branch already contains, such as one a member
+// fast-forwarded past, is not published again.
+func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
+	if _, err := os.Stat(checkout); err != nil {
+		return nil
+	}
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return nil
+	}
+	_, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return nil
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return nil
+	}
+	head, err := e.checkoutHead(ctx, run, checkout)
+	if err != nil {
+		return nil
+	}
+	tip, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
+	if tip == head || (tip != "" && e.isAncestor(ctx, repo, head, tip)) {
+		return nil
+	}
+	if _, err = e.publishRunBranch(ctx, run); errors.Is(err, errPackTooLarge) {
+		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
 	}
 	return nil
 }

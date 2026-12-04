@@ -378,7 +378,7 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
 
 // publishVMHead publishes the run branch at head, a commit the VM reports
 // its checkout's HEAD moved to: the server copies the commit's objects from
-// the VM and fetches the branch from them, as publishRunBranch fetches it
+// the VM and imports them into the workspace repo, as publishRunBranch does
 // from a checkout on its own disk.
 func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) error {
 	if !validObjectID(head) {
@@ -403,11 +403,22 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
 	// idle timeout bounds a stalled VM.
+	if head == have {
+		e.forgetRefusal(run)
+		return nil
+	}
 	bound, err := e.publishBound(ctx, run, repo, head)
 	if err != nil {
 		return err
 	}
-	if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, bound); err != nil {
+	// The VM leaves out what it shares with any branch of the workspace,
+	// such as a base branch it merged.
+	branches, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/")
+	if err != nil {
+		return err
+	}
+	haves := append([]string{meta.Base, have}, strings.Fields(branches)...)
+	if err = e.fetchVMObjects(ctx, run, store, []string{head}, haves, bound); err != nil {
 		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
@@ -427,21 +438,21 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if _, err = e.git(ctx, store, "update-ref", staged, head); err != nil {
 		return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
-	// The fetch copies the commit's objects a second time, into the workspace
+	// The import copies the commit's objects a second time, into the workspace
 	// repo, so hold to the free-disk floor before it as the store receive did.
+	// The store may hold objects no receive bounded, such as a commit built
+	// on a snapshot tree, so the import is bounded too.
 	if err = e.checkVMReceiveSpace(repo); err != nil {
 		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
-	if err = e.gitReceive(ctx, repo, "fetch", "--quiet", store, "+"+staged+":"+ref); err != nil {
-		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
+	if err = e.receiveSessionPack(ctx, run, repo, store, head, bound, true); err != nil {
+		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
-	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
+	after, err := e.moveRunRef(ctx, run, repo, ref, head, before)
 	if err != nil {
 		return err
 	}
-	if after != head {
-		return fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
-	}
+	e.forgetRefusal(run)
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}

@@ -21,11 +21,17 @@ type toldRuns struct {
 	mu     sync.Mutex
 	bodies map[string]string
 	runs   []domain.RunID
+	// full refuses that many tells, as a session inbox at its cap does.
+	full int
 }
 
 func (r *toldRuns) tell(_ context.Context, run domain.RunID, body, key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.full > 0 {
+		r.full--
+		return errors.New("inbox full")
+	}
 	if _, ok := r.bodies[key]; !ok {
 		r.bodies[key] = body
 		r.runs = append(r.runs, run)
@@ -45,10 +51,16 @@ func (r *toldRuns) messages() []string {
 
 func boundEngine(t *testing.T) (*Engine, *toldRuns, string) {
 	t.Helper()
+	return boundEngineWith(t, "")
+}
+
+// boundEngineWith is boundEngine running gitPath as git.
+func boundEngineWith(t *testing.T, gitPath string) (*Engine, *toldRuns, string) {
+	t.Helper()
 	told := &toldRuns{bodies: map[string]string{}}
 	dir := t.TempDir()
 	e, err := New(Config{
-		ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), TellRun: told.tell,
+		ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts"), TellRun: told.tell, GitPath: gitPath,
 		QuietPeriod: 50 * time.Millisecond, MinInterval: 100 * time.Millisecond, MaxInterval: 500 * time.Millisecond,
 	})
 	if err != nil {

@@ -981,7 +981,7 @@ records the snapshot only when the tree is a tree within the snapshot's
 128 MiB bound, HEAD is a commit, and the base lies between the fork point and
 HEAD. The bound check stops as soon as the listing passes the bound, so a tree
 whose recursive expansion is enormous cannot burn a CPU core. The store
-borrows the workspace repository's objects, which hold the fork point. A moved HEAD is published by fetching it from that store into
+borrows the workspace repository's objects, which hold the fork point. A moved HEAD is published by copying its new objects from that store into
 the workspace repository, as for a checkout on the server's disk. While the
 VM is not running, the session's patch is its last recorded snapshot, also on
 a server switched back to `session-runtime docker`. The server never calls

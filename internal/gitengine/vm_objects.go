@@ -159,11 +159,9 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, store str
 	if err != nil {
 		return err
 	}
-	var present []string
-	for _, id := range haves {
-		if validObjectID(id) && e.hasObject(ctx, store, id) {
-			present = append(present, id)
-		}
+	present, err := e.presentObjects(ctx, store, haves)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -256,6 +254,32 @@ func (e *Engine) checkVMReceiveSpace(path string) error {
 	return nil
 }
 
+// presentObjects is the valid ids among ids that store holds, read with one
+// git however many there are.
+func (e *Engine) presentObjects(ctx context.Context, store string, ids []string) ([]string, error) {
+	var input strings.Builder
+	for _, id := range ids {
+		if validObjectID(id) {
+			input.WriteString(id + "\n")
+		}
+	}
+	if input.Len() == 0 {
+		return nil, nil
+	}
+	// A missing object prints "<id> missing", which is not an object id.
+	out, err := e.gitInput(ctx, store, e.gitEnv(), []byte(input.String()), "cat-file", "--batch-check=%(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	var present []string
+	for _, line := range strings.Split(out, "\n") {
+		if validObjectID(line) {
+			present = append(present, line)
+		}
+	}
+	return present, nil
+}
+
 func (e *Engine) hasObject(ctx context.Context, store, id string) bool {
 	_, _, err := e.gitBareBounded(ctx, store, 0, "cat-file", "-e", id+"^{object}")
 	return err == nil
@@ -286,11 +310,9 @@ func (e *Engine) PackObjects(ctx context.Context, run domain.RunID, wants, haves
 			return fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
-	var present []string
-	for _, id := range haves {
-		if validObjectID(id) && e.hasObject(ctx, store, id) {
-			present = append(present, id)
-		}
+	present, err := e.presentObjects(ctx, store, haves)
+	if err != nil {
+		return err
 	}
 	return e.packObjects(ctx, store, wants, present, w)
 }

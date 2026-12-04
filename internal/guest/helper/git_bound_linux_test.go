@@ -91,3 +91,49 @@ func TestVMCommitOverTheWorkspaceBoundIsRefused(t *testing.T) {
 		t.Fatalf("CommitAll after raising = %q, %v", commit, err)
 	}
 }
+
+// A commit the server builds on a snapshot tree is in the session's store
+// with no receive from the VM, so its publish is bounded on the way into the
+// workspace repository.
+func TestVMPublishBoundsWhatTheStoreAlreadyHolds(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
+	p.nextDiff(t, hasFile("big.bin"))
+	if _, err := p.host.CommitAll(ctx, testRun, "big", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil); err != nil {
+		t.Fatalf("CommitAll of a snapshotted tree: %v", err)
+	}
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != p.base {
+		t.Fatalf("%s moved to %s past the bound", p.branch, got)
+	}
+}
+
+// A VM's publish of a merge of a workspace branch it fetched is not charged
+// for that branch's history.
+func TestVMPublishChargesOnlyWhatTheWorkspaceLacks(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	work := t.TempDir()
+	runGit(t, work, "clone", "--quiet", p.repo, work)
+	runGit(t, work, "checkout", "--quiet", "-b", "feature")
+	data := make([]byte, 100_000)
+	_, _ = rand.Read(data)
+	if err := os.WriteFile(filepath.Join(work, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, work, "add", "big.bin")
+	runGit(t, work, "commit", "--quiet", "-m", "big")
+	runGit(t, work, "push", "--quiet", "origin", "feature")
+	runGit(t, p.checkout, "fetch", "--quiet", p.repo, "feature")
+	runGit(t, p.checkout, "merge", "--quiet", "--no-ff", "--no-edit", "FETCH_HEAD")
+	head := runGit(t, p.checkout, "rev-parse", "HEAD")
+	runGit(t, p.repo, "config", "receive.maxInputSize", "20000")
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != head {
+		t.Fatalf("publishing a merge of a workspace branch = %q, %v; want %s", got, err, head)
+	}
+}

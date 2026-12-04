@@ -420,7 +420,7 @@ func writeTempSigningKey(key []byte) (path string, cleanup func(), err error) {
 	return f.Name(), cleanup, nil
 }
 
-// publishRunBranch fetches the run's branch from its checkout into the
+// publishRunBranch brings the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
 // is known from the watch registry.
@@ -453,23 +453,22 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
+	if head == before {
+		e.forgetRefusal(run)
+		return head, nil
+	}
 	bound, err := e.publishBound(ctx, run, repo, head)
 	if err != nil {
 		return "", err
 	}
-	if err = e.receiveSessionPack(ctx, run, repo, scratch, head, bound); err != nil {
+	if err = e.receiveSessionPack(ctx, run, repo, scratch, head, bound, false); err != nil {
 		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
 	}
-	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
-	}
-	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
+	after, err := e.moveRunRef(ctx, run, repo, ref, head, before)
 	if err != nil {
 		return "", err
 	}
-	if after != head {
-		return "", fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
-	}
+	e.forgetRefusal(run)
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}
@@ -488,10 +487,14 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if err != nil {
 		return err
 	}
-	e.stopDiffWatch(run, true)
 	if e.IsVMCheckout(run) {
+		e.stopDiffWatch(run, true)
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}
+	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
+		return err
+	}
+	e.stopDiffWatch(run, true)
 	// Detach while source/evidence maintenance is excluded. Acquire this
 	// before the per-run snapshot lock, as CaptureEvidence does.
 	e.repoMaintenanceMu.Lock()

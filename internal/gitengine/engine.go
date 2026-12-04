@@ -307,7 +307,7 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 // fast-forward refs/heads/aether/run-* or refs/heads/cloudfield/run-* but
 // never rewrite one. Deletions are
 // refused wholesale by receive.denyDeletes (transport.go). Update hooks only
-// fire under receive-pack, so PublishRunBranch's direct fetch into the bare
+// fire under receive-pack, so PublishRunBranch's direct ref update in the bare
 // repo rewrites run branches unimpeded.
 const updateHook = `#!/bin/sh
 # Installed by Cloudfield; do not edit - rewritten when the workspace is touched.
