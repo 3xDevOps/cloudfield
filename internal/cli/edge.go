@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -182,10 +184,30 @@ func DialClaim(ctx context.Context, cfg Config, code string) (*Conn, error) {
 	}
 	client, err := pinnedHandshake(ctx, nc, EdgeHost(serverID), user, signer, pinnedHostKey(serverID, "the server the claim code names"))
 	if err != nil {
-		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), err)
+		return nil, edgeFailure(edge, serverID, &session, handshakeLayer(err), unconfirmedClaim(err))
 	}
 	return &Conn{client: client, cfg: cfg}, nil
 }
+
+// unconfirmedClaim is err, a failed claim handshake, with what to do when
+// the connection ended without the server's answer: an edge that
+// restarted before it stored the claim refuses it, and the same code
+// claims again.
+func unconfirmedClaim(err error) error {
+	if handshakeLayer(err) == LayerAuthorization ||
+		!errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, syscall.ECONNRESET) {
+		return err
+	}
+	return &claimNotConfirmed{err}
+}
+
+type claimNotConfirmed struct{ err error }
+
+func (e *claimNotConfirmed) Error() string {
+	return e.err.Error() + "\nThe claim was not confirmed. If the edge restarted before storing it, run the same command again."
+}
+
+func (e *claimNotConfirmed) Unwrap() error { return e.err }
 
 // DialJoin sends the join secret only in the SSH user name, after the host
 // key proved the server id in the link, so neither the edge nor a server
