@@ -10,7 +10,7 @@ import { useClock } from '@/lib/clock'
 import type { AccountAccess, Member, UsageProvider, UsageProviderName, UsageProviderStatus, UsageWindow } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
+import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const METHOD_NOT_FOUND = -32601
 
@@ -220,6 +220,13 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
     setFailure(null)
     void request(false)
   }, [connection, request, selectedID])
+
+  const signingIn = useSignInDialog((s) => s.target !== null)
+  const wasSigningIn = useRef(signingIn)
+  useEffect(() => {
+    if (wasSigningIn.current && !signingIn) void request(true)
+    wasSigningIn.current = signingIn
+  }, [signingIn, request])
 
   const byName = useMemo(() => new Map((providers?.list ?? []).map((provider) => [provider.provider, provider])), [providers])
   if (!selfID) return null

@@ -96,7 +96,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const accountPicked = useRef(false)
   const fallbackPicked = useRef(false)
   const [fallback, setFallback] = useState(restored?.fallback ?? automaticFallback)
-  const accountStatus = useAccountStatus(accounts, ownAccountID)
+  const [signInsClosed, setSignInsClosed] = useState(0)
+  const accountStatus = useAccountStatus(accounts, ownAccountID, api, signInsClosed)
   const [savedAttempt, setSavedAttempt] = useState(0)
   const savedRead = useLaunchDefaultsRead(api, savedAttempt)
   const saved = savedRead.result
@@ -172,6 +173,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     if (!signingIn) {
       choice.reload()
       setLoginAttempt((n) => n + 1)
+      setSignInsClosed((n) => n + 1)
     }
   }
   const picked = login ? ownLogins?.find((item) => item.id === login.id) : undefined
@@ -448,7 +450,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
-      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} />}
+      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!signedIn} />}
       {savedRead.error && (
         <Callout
           tone="failed"
@@ -478,12 +480,20 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </div>
     )
-    : listMatters && (login || ownRead === null) && (
-      <p className="flex flex-col gap-1 text-ui-sm text-muted">
-        <span className="text-ui font-medium text-text">Login</span>
-        {login ? `${login.name}: ${ownRead === null ? 'reading your logins…' : 'your logins could not be read.'}` : 'Reading your logins…'}
-      </p>
-    ))
+    : listMatters
+      ? (login || ownRead === null) && (
+        <p className="flex flex-col gap-1 text-ui-sm text-muted">
+          <span className="text-ui font-medium text-text">Login</span>
+          {login ? `${login.name}: ${ownRead === null ? 'reading your logins…' : 'your logins could not be read.'}` : 'Reading your logins…'}
+        </p>
+      )
+      : canSignIn && ownRead?.error && (
+        <div className="flex flex-col items-start gap-1">
+          <span className="text-ui font-medium text-text">Login</span>
+          <p role="alert" className="text-ui-sm text-state-failed">Your logins could not be read: {ownRead.error}</p>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>
+        </div>
+      ))
   const fallbackOffered = accounts.length > 1 || severalLogins
   const saves = severalLogins
     ? accounts.length > 1
@@ -513,7 +523,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       role="alert"
       title="Launch failed"
       actions={signedOut ? (
-        <Button type="button" size="sm" variant="secondary" aria-label={`Sign in to ${signedOut.name} again`} hint={`Sign in to ${signedOut.name} again`} onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in again</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
       ) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
         : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}

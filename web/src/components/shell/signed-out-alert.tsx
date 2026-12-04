@@ -42,14 +42,15 @@ export function SignedOutAlert() {
   const canSignIn = useCanSignIn()
   const [dismissed, setDismissed] = useState(false)
   // The Agents page shows every finding beside its Log in, and a live
-  // session's Chat shows its own agent's beside Sign in again after a
-  // refusal.
+  // session's Chat on the default login shows its own agent's beside Sign in
+  // again after a refusal.
   const onAgents = useStore((s) => s.route.name === 'agents')
   const inChat = useStore((s) => {
     const run = s.route.name === 'run' ? s.runs[s.route.params.runId ?? ''] : undefined
     const refused = run?.reason !== undefined && !isTerminal(run.status) && refusable.test(run.reason) && run.reason.includes('Authentication required')
     const own = (run?.account_member_id || run?.member_id) === s.info?.member.id
-    return refused && own && s.shownRunView?.runId === run?.id && s.shownRunView?.view === 'session' ? run?.harness : undefined
+    const onDefault = !run?.account_login || run.account_login === 'default'
+    return refused && own && onDefault && s.shownRunView?.runId === run?.id && s.shownRunView?.view === 'session' ? run?.harness : undefined
   })
   const signedOut = agents?.filter((agent) => agent.installed && agent.login_problem && agent.name !== inChat) ?? []
   if (!signedOut.length || onAgents || dismissed) return null

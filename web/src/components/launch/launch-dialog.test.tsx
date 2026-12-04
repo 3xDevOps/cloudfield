@@ -8,7 +8,7 @@ import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
-import { useSignInDialog } from '@/store/sign-in-dialog'
+import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { optimisticDeadlineMs } from '@/store/optimistic'
@@ -1236,6 +1236,20 @@ describe('new run', () => {
       await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ account_member_id: bob.id, fallback_account_member_ids: [vera.id, alice.id] })))
     })
 
+    it('reads your own account again once a sign-in from the launch closes', async () => {
+      useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
+      useSignInDialog.setState({ target: null })
+      vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
+      await open()
+      const ownRow = () => within(screen.getByRole('radiogroup', { name: 'Account' })).getByRole('radio', { name: /^Alice/ })
+      await waitFor(() => expect(ownRow().textContent).toContain('Signed out'))
+      const note = (await screen.findByText('Claude Code is signed out')).closest('[data-slot="callout"]') as HTMLElement
+      fireEvent.click(within(note).getByRole('button', { name: 'Sign in to Claude Code again' }))
+      vi.mocked(api.agentList).mockResolvedValue([claude()])
+      act(() => closeSignIn())
+      await waitFor(() => expect(ownRow().textContent).not.toContain('Signed out'))
+    })
+
     it("says the shared account's login is signed out and that its owner signs in again", async () => {
       vi.mocked(api.agentList).mockImplementation(async (account?: string) => account === bob.id ? [claude({ login_problem: signedOut, login_blocks_launch: true })] : [claude()])
       await open()
@@ -1938,6 +1952,38 @@ describe('login', () => {
     await waitFor(() => expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeSign in after launch'))
   })
 
+  it('lets a picked signed-in added login outrank a signed-out default, in the row and the note', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
+    vi.mocked(api.agentLoginList).mockResolvedValue([logins[0]!, logins[1]!])
+    await open()
+    const picker = await screen.findByRole('combobox', { name: 'Login' })
+    const note = (await screen.findByText('Claude Code is signed out')).closest('[data-slot="callout"]') as HTMLElement
+    const status = () => agentRow(/^Claude Code/).querySelector('[title]')!
+    expect(status().textContent).toBe('Signed out')
+    expect(note.textContent).toContain('a launch here is refused')
+    await pickOption(picker, 'work')
+    await waitFor(() => expect(status().textContent).toBe('Ready'))
+    expect(status().getAttribute('title')).toBe('Ready')
+    expect(note.textContent).toContain(signedOut)
+    expect(note.textContent).not.toContain('a launch here is refused')
+  })
+
+  it('says a failed first read of your logins where Add a login… would be, with Retry, and still launches on Automatic', async () => {
+    useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
+    const unreachable = 'agent.login.list: server unreachable: dial tcp: connection refused'
+    vi.mocked(api.agentLoginList).mockRejectedValueOnce(new Error(unreachable))
+    await open()
+    const failed = await screen.findByText(new RegExp(unreachable))
+    expect(failed.closest('[role="alert"]')).not.toBeNull()
+    setTask('automatic')
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry login read' }))
+    expect(await screen.findByRole('combobox', { name: 'Login' })).toBeDefined()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('login')
+  })
+
   describe('signing in from the launch', () => {
     beforeEach(() => {
       useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
@@ -1982,7 +2028,9 @@ describe('login', () => {
       fireEvent.click(launchButton())
       const alert = (await screen.findByText('Launch failed')).closest('[role="alert"]') as HTMLElement
       expect(alert.textContent).toContain(refusal)
-      fireEvent.click(within(alert).getByRole('button', { name: 'Sign in to work again' }))
+      const again = within(alert).getByRole('button', { name: 'Sign in to work again' })
+      expect(again.textContent).toBe('Sign in to work again')
+      fireEvent.click(again)
       expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
     })
 

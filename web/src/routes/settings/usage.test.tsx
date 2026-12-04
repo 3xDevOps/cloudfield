@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { UsageSection } from '@/routes/settings/usage'
 import { ApiError, type Api } from '@/lib/api'
 import type { UsageResult } from '@/lib/types'
 import { alice, bob, serverInfo } from '@/test/fixtures'
 import { pickOption } from '@/test/select'
 import { useStore } from '@/store'
-import { useSignInDialog } from '@/store/sign-in-dialog'
+import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 function seed() {
   useStore.setState({
@@ -138,5 +138,20 @@ describe('usage section', () => {
     render(<UsageSection client={client({ accountUsage: vi.fn(async () => signedOut) })} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in again' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
+  })
+
+  test('reads the usage again once the sign-in dialog closes', async () => {
+    seed()
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['terminal'] } })
+    useSignInDialog.setState({ target: null })
+    const signedOut: UsageResult = { account_member_id: alice.id, providers: [{ provider: 'claude', status: 'unauthenticated', windows: [], checked_at: '2026-09-18T10:00:00Z' }] }
+    const accountUsage = vi.fn(async (_: unknown) => signedOut)
+    render(<UsageSection client={client({ accountUsage })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in again' }))
+    accountUsage.mockResolvedValue(usage(alice.id, 35))
+    act(() => closeSignIn())
+    expect(await screen.findByText(/^35% used/)).toBeTruthy()
+    expect(accountUsage).toHaveBeenLastCalledWith({ refresh: true })
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
   })
 })

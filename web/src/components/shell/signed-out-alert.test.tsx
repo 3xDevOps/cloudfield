@@ -94,6 +94,19 @@ describe('SignedOutAlert', () => {
     expect(alert.textContent).toContain("Claude Code's sign-in was refused")
   })
 
+  it("keeps the default login's line while the Chat shows a refusal of a session on an added login", async () => {
+    const reason = 'enhanced turn failed: acphost: session/prompt: {"code":-32000,"message":"Authentication required"}; Alice\'s Claude Code login work is signed out'
+    vi.spyOn(api, 'agentList').mockResolvedValue([claude({ login_problem: fileProblem, login_blocks_launch: true })])
+    useStore.setState({
+      agentList: null,
+      route: { name: 'run', params: { runId: 'run_1' } },
+      shownRunView: { runId: 'run_1', view: 'session' },
+      runs: runRecords(run({ id: 'run_1', harness: 'claude', status: 'needs-attention', member_id: alice.id, reason, account_login: 'lgn-work0000001', account_login_name: 'work' })),
+    })
+    render(<SignedOutAlert />)
+    expect((await screen.findByRole('alert')).textContent).toContain('Claude Code is signed out')
+  })
+
   it('shows nothing for a working login or an agent that is not installed', async () => {
     const list = vi.spyOn(api, 'agentList').mockResolvedValue([claude(), agentInfo({ name: 'codex', installed: false, login_problem: fileProblem })])
     render(<SignedOutAlert />)

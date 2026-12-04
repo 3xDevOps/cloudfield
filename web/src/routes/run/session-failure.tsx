@@ -169,10 +169,11 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const [retrying, setRetrying] = useState(false)
   const own = useStore((s) => (run.account_member_id || run.member_id) === s.info?.member.id)
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
-  const signedOut = own && agent?.login_problem ? agent : undefined
   const canSignIn = useCanSignIn()
   // The added login the session runs on; the default login otherwise.
   const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
+  // agent.list diagnoses only the default login.
+  const signedOut = own && !added && agent?.login_problem ? agent : undefined
   const failure = sessionFailure(session)
   if (!failure || isTerminal(run.status)) return null
   const target = { kind: 'failure' as const, workspace_id: run.workspace_id, run_id: run.id, failure: failure.kind, seq: failure.seq, label: failure.kind === 'auth' ? 'Agent not signed in' : failure.title }
@@ -216,6 +217,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
             <p>Sign in again, or log in from a terminal in this session, {then}.</p>
             {signedOut.login_blocks_launch && <p className="mt-1 font-code text-ui-sm break-words">{signedOut.login_problem}</p>}
           </>
+        ) : own && added && canSignIn ? (
+          <p>{label ? `${label}. ` : ''}Sign in again is for sessions started afterwards: this session keeps the old sign-in's files until it ends, so start a new session on {run.account_login_name || added} to be sure of the new sign-in. Or log in from a terminal in this session, {then}.</p>
         ) : own ? (
           <p>{label ? `${label}. ` : ''}Log the agent in from a terminal in this session, {then}.</p>
         ) : (
