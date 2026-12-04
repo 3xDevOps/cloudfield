@@ -181,7 +181,8 @@ questions
   subject       optional: commit sha | repo#n@head sha | artifact digest
   in_person     set by the asker or the person; never cleared by a delegate
   state         open | answered | defaulted | answered_late | withdrawn |
-                answered_by_standing | overruled
+                answered_by_standing | overruled | superseded |
+                dismissed
   answer        option id (delegates) or text (people)
   answered_by   member + device (+ connector id and client when one
                 answered), or delegate grant id + version
@@ -191,7 +192,8 @@ questions
 Rules, enforced in the store:
 
 - At most 3 open questions per run; identical text while one is open returns
-  the open id. A subsession's questions count against its lead.
+  the open id. A subsession's questions count against its lead while the
+  subsession is live; questions of ended runs count against no cap.
 - Answer, deadline and withdraw each change state only from `open`
   (`UPDATE ... WHERE state='open'`); only the winner writes the reply mail, in
   the same transaction. A delegate's losing answer returns `q-… already
@@ -203,10 +205,13 @@ Rules, enforced in the store:
   and the mail says `<member> overrules the answer of <time>: <answer>`.
 - A question with no default (every `needs-input` report) has no deadline.
   One derived from a `needs-input` report stays open until it is answered,
-  withdrawn, or the run reports again, as a `needs-input` does today; any
+  withdrawn, or the run reports again (`superseded`), as a `needs-input`
+  does today; any
   other stays open until it is answered or withdrawn, also after its run
   ends: its answer then goes to **Launch a follow-up with this answer** or to
-  the parent session (Sources, below).
+  the parent session (Sources, below). A person may dismiss a question of an
+  ended run, and archiving a run dismisses its open questions (`dismissed`),
+  as Needs you skips archived runs today (`internal/sshd/attention.go:87`).
 - Who may answer: the same `Steer` and control admission as
   `run.input.respond` (`internal/sshd/input_respond.go:19`, `:86-117`),
   checked against the recipient resolved at answer time. A handoff updates
@@ -425,7 +430,9 @@ only removes; it cannot let a call past a role check.
   - At the end of every turn the server stops the adapter's whole process
     tree (adapter, `aether mcp --assistant` bridge and anything they
     started, `internal/assistant/assistant.go:560-565`) and then every
-    other process in the container, so a process that left the group with
+    other process in the container except its PID 1 (`assistantIdle`, whose
+    TERM trap would stop the container,
+    `internal/scheduler/assistant_container.go:36`), so a process that left the group with
     `setsid` (today's stop kills one process group,
     `internal/devexec/supervisor_linux.go:170`, `:219`) dies too. The next
     turn resumes the agent session from its stored id. The bridge starts
