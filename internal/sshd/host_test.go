@@ -284,7 +284,7 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	e := newTestEnv(t, nil)
 	signer, _ := e.joinHost(t)
 	client := e.linkHost(t, signer)
-	for _, kind := range []string{"session", "direct-tcpip", "cloudfield-host-down@1"} {
+	for _, kind := range []string{"session", "direct-tcpip", hostproto.ChannelStream} {
 		_, _, err := client.OpenChannel(kind, nil)
 		var open *ssh.OpenChannelError
 		if !errors.As(err, &open) || open.Reason != ssh.UnknownChannelType {
@@ -298,6 +298,11 @@ func TestHostConnectionServesOnlyItsChannels(t *testing.T) {
 	pc, err := openControl(t, client)
 	if err != nil {
 		t.Fatal(err)
+	}
+	_, _, err = client.OpenChannel(hostproto.ChannelDown, nil)
+	var early *ssh.OpenChannelError
+	if !errors.As(err, &early) || early.Reason != ssh.Prohibited || early.Message != errHostChannelEarly {
+		t.Fatalf("down channel before hello = %v; want it refused", err)
 	}
 	// Nothing is answered before Hello, and a host older than the minimum
 	// is refused with the text it shows.

@@ -206,7 +206,7 @@ func (s *Scheduler) connectGitHubLocked(ctx context.Context, member domain.Membe
 		return domain.GitHubConnection{}, fmt.Errorf("scheduler: prepare commit signing: %w", err)
 	}
 
-	title := "aether " + string(member)
+	title := "cloudfield " + string(member)
 	// gh ssh-key add takes no --hostname: the key goes to gh's default
 	// host, which is github.com unless the home sets GH_HOST.
 	code, _, said, err = gh("gh", "ssh-key", "add", ".ssh/aether_signing.pub", "--type", "signing", "--title", title)
