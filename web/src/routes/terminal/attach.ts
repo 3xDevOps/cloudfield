@@ -147,6 +147,7 @@ export interface ControlResult extends ControlMetadata {
   request_id?: number
   code?: number
   error?: string
+  revocation_reason?: AttachFrame['revocation_reason']
 }
 
 export type TakeoverAction = 'start' | 'confirm' | 'cancel' | 'accept' | 'deny'
@@ -231,10 +232,11 @@ export interface AttachHandlers {
   /** The member cannot steer this run. The attach continues as a mirror. */
   onWriteDenied: (message?: string) => void
   /**
-   * Another session took or released writable control. This is an ephemeral
-   * lease loss, not a permission denial.
+   * Another session holds writable control. This is an ephemeral lease loss,
+   * not a permission denial. `occupied`: a fresh ask for the lease was
+   * refused. `displaced`: a lease this session held was taken over or fenced.
    */
-  onControlLost?: () => void
+  onControlLost?: (cause: 'occupied' | 'displaced') => void
   /** A geometry update from the session; replay draining awaits its reflow. */
   onGeometry?: (cols: number, rows: number) => AttachDataResult
   /** Whether this client follows the session geometry. */
@@ -601,6 +603,7 @@ export function connectAttach(
       ok: frame.ok === true,
       code: frame.code,
       error: frame.error,
+      revocation_reason: frame.revocation_reason,
       control_session_id: frame.control_session_id ?? controlSessionID,
       control_generation: generation,
       has_control: granted,
@@ -1194,6 +1197,7 @@ export function connectAttach(
       // the terminal.
       if (ack.code === codeConflict && askedWrite) {
         pendingControl = null
+        const held = hasControl
         if (handlers.developmentTerminal) {
           handlers.onControlResult?.({
             ok: false, error: ack.error, code: ack.code,
@@ -1209,7 +1213,7 @@ export function connectAttach(
           attempt = Math.max(attempt, 1)
           return
         }
-        handlers.onControlLost?.()
+        handlers.onControlLost?.(held ? 'displaced' : 'occupied')
         attempt = 0
         return
       }
@@ -1258,7 +1262,7 @@ export function connectAttach(
         if (controlTakenOver) {
           // This loss is ephemeral: clear the caller's write preference but
           // leave the permanent permission-denied latch untouched.
-          handlers.onControlLost?.()
+          handlers.onControlLost?.('displaced')
         } else {
           writeDenied = true
           handlers.onWriteDenied()

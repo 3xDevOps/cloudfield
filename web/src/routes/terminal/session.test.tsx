@@ -1014,3 +1014,231 @@ describe('useRunTerminalSession', () => {
     expect(mounted.cancelStructuralReplay).toHaveBeenCalledWith(1)
   })
 })
+
+describe('asking for control again when the lease frees', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const writeAsks = (socket: StubSocket) =>
+    socket.frames().filter((frame) => {
+      const control = frame as { type?: string; write?: boolean }
+      return control.type === 'control' && control.write === true
+    })
+
+  function setController(mounted: ReturnType<typeof mount>, props: MountProps, memberID: string) {
+    act(() => {
+      useStore.getState().applyRunController('run_1', memberID)
+      mounted.rerender(props)
+    })
+  }
+
+  /** Let the scheduled reconnect open and send its header. */
+  function reconnect(): StubSocket {
+    const before = StubSocket.opened.length
+    for (let waited = 0; StubSocket.opened.length === before && waited < 60_000; waited += 100) {
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+    }
+    return opened()
+  }
+
+  function opened(): StubSocket {
+    const socket = StubSocket.last()
+    act(() => socket.onopen?.())
+    return socket
+  }
+
+  function ack(socket: StubSocket, fields: Record<string, unknown>) {
+    act(() => {
+      socket.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, ...fields }) })
+    })
+  }
+
+  /** Mount while Bob holds the lease and let the attach end as a mirror. */
+  function mirrorBehindBob(refusal: Record<string, unknown>) {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_bob' }))
+    const first = opened()
+    expect(first.frames()[0]).toMatchObject({ write: true })
+    act(() => {
+      first.onmessage?.({ data: JSON.stringify({ ok: false, has_control: false, ...refusal }) })
+      first.onclose?.({ code: 1008 })
+    })
+    const socket = reconnect()
+    expect(socket.frames()[0]).not.toHaveProperty('write')
+    ack(socket, { has_control: false, control_generation: 5 })
+    return { mounted, socket }
+  }
+
+  const occupied = { code: -32003, error: 'session control is held by another client' }
+
+  it('asks once, unfenced, when an automatic ask was refused as occupied', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    expect(writeAsks(socket)).toEqual([])
+
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toEqual([{ type: 'control', request_id: 1, write: true }])
+
+    setController(mounted, owner, 'mem_bob')
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    mounted.unmount()
+  })
+
+  it('keeps writing after a reconnect once the re-ask is granted', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    setController(mounted, owner, '')
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', request_id: 1, ok: true,
+          control_session_id, control_generation: 6, has_control: true,
+        }),
+      })
+    })
+    expect(mounted.result.current.state.write).toBe(true)
+
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).toMatchObject({ write: true, takeover: true, control_generation: 6 })
+    mounted.unmount()
+  })
+
+  it('does not ask when the person never wanted write', () => {
+    const mounted = mount({}, initialTerminal, {}, run({ controller_member_id: 'mem_bob' }))
+    const socket = opened()
+    expect(socket.frames()[0]).not.toHaveProperty('write')
+    ack(socket, { has_control: false, control_generation: 5 })
+    setController(mounted, {}, '')
+    expect(writeAsks(socket)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('does not ask after a take by someone without automatic write was refused as occupied', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, {}, run({ controller_member_id: 'mem_bob' }))
+    act(() => mounted.result.current.takeControl())
+    const first = opened()
+    expect(first.frames()[0]).toMatchObject({ write: true })
+    act(() => {
+      first.onmessage?.({ data: JSON.stringify({ ok: false, has_control: false, ...occupied }) })
+      first.onclose?.({ code: 1008 })
+    })
+    const mirror = reconnect()
+    expect(mirror.frames()[0]).not.toHaveProperty('write')
+    ack(mirror, { has_control: false, control_generation: 5 })
+
+    setController(mounted, {}, '')
+    expect(writeAsks(mirror)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('does not ask after a permission denial', () => {
+    const { mounted, socket } = mirrorBehindBob({ code: -32001, error: 'permission denied' })
+    expect(mounted.result.current.state.steerDenied).toBe(true)
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('does not ask after the person released control', () => {
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    setController(mounted, owner, 'mem_alice')
+
+    act(() => mounted.result.current.releaseControl())
+    setController(mounted, owner, '')
+    setController(mounted, owner, 'mem_bob')
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('does not ask after the person took control and released it', () => {
+    const { mounted, socket } = mirrorBehindBob(occupied)
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    act(() => mounted.result.current.takeControl())
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', request_id: 1, ok: true,
+          control_session_id, control_generation: 6, has_control: true,
+        }),
+      })
+    })
+    setController(mounted, owner, 'mem_alice')
+    act(() => mounted.result.current.releaseControl())
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toHaveLength(1)
+    mounted.unmount()
+  })
+
+  it('does not ask after a takeover revoked the lease', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    setController(mounted, owner, 'mem_alice')
+
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'control', ok: false, error: 'session control was revoked',
+          control_session_id, control_generation: 5, has_control: false,
+          revocation_reason: 'takeover',
+        }),
+      })
+    })
+    expect(mounted.result.current.state.write).toBe(false)
+    setController(mounted, owner, 'mem_bob')
+
+    // A reconnect after the takeover is a mirror, so it cannot be refused
+    // as occupied and arm a later ask.
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    const next = reconnect()
+    expect(next.frames()[0]).not.toHaveProperty('write')
+    ack(next, { has_control: false, control_generation: 5 })
+
+    setController(mounted, owner, '')
+    expect(writeAsks(socket)).toEqual([])
+    expect(writeAsks(next)).toEqual([])
+    mounted.unmount()
+  })
+
+  it('does not ask when a reconnect finds its held lease fenced', () => {
+    vi.useFakeTimers()
+    const mounted = mount({}, initialTerminal, owner)
+    const socket = opened()
+    const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+    ack(socket, { control_session_id, control_generation: 5, has_control: true })
+    setController(mounted, owner, 'mem_alice')
+
+    act(() => {
+      socket.onclose?.({ code: 1006 })
+    })
+    const reclaim = reconnect()
+    expect(reclaim.frames()[0]).toMatchObject({ write: true, takeover: true, control_generation: 5 })
+    setController(mounted, owner, 'mem_bob')
+    act(() => {
+      reclaim.onmessage?.({ data: JSON.stringify({ ok: false, has_control: false, ...occupied }) })
+      reclaim.onclose?.({ code: 1008 })
+    })
+    const mirror = reconnect()
+    expect(mirror.frames()[0]).not.toHaveProperty('write')
+    ack(mirror, { has_control: false, control_generation: 6 })
+
+    setController(mounted, owner, '')
+    expect(writeAsks(mirror)).toEqual([])
+    mounted.unmount()
+  })
+})

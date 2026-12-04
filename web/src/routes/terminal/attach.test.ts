@@ -18,7 +18,7 @@ let attaches = 0
 let ackIncarnation = 0
 let refusalCode: number | undefined
 let denied = false
-let controlLost = false
+let controlLost: false | 'occupied' | 'displaced' = false
 let write = false
 let sessionPending = false
 let size = { cols: 120, rows: 40 }
@@ -65,8 +65,8 @@ function attach(
       denied = true
       write = false
     },
-    onControlLost: () => {
-      controlLost = true
+    onControlLost: (cause) => {
+      controlLost = cause
       write = false
     },
     sessionPending: () => sessionPending,
@@ -1381,8 +1381,8 @@ describe('connectAttach', () => {
         denied = true
         write = false
       },
-      onControlLost: () => {
-        controlLost = true
+      onControlLost: (cause) => {
+        controlLost = cause
         write = false
       },
       geometry: () => ({ cols: 120, rows: 40 }),
@@ -1397,7 +1397,7 @@ describe('connectAttach', () => {
     a.reopen({ resume: true, releaseControl: true })
     socket.onclose?.({ code: 1008, reason: 'control taken over' })
 
-    expect(controlLost).toBe(true)
+    expect(controlLost).toBe('displaced')
     expect(receivedControl).toMatchObject({ has_control: false, control_generation: 4 })
     expect(StubSocket.opened).toHaveLength(1)
     expect(refusal).toBeNull()
@@ -1442,8 +1442,8 @@ describe('connectAttach', () => {
         denied = true
         write = false
       },
-      onControlLost: () => {
-        controlLost = true
+      onControlLost: (cause) => {
+        controlLost = cause
         write = false
       },
       geometry: () => ({ cols: 120, rows: 40 }),
@@ -1638,7 +1638,7 @@ describe('connectAttach', () => {
       }),
     })
 
-    expect(controlLost).toBe(true)
+    expect(controlLost).toBe('occupied')
     expect(denied).toBe(false)
     expect(refusal).toBeNull()
 
@@ -1675,7 +1675,7 @@ describe('connectAttach', () => {
         error: 'run.attach: control generation is stale',
       }),
     })
-    expect(controlLost).toBe(true)
+    expect(controlLost).toBe('displaced')
     expect(refusal).toBeNull()
 
     StubSocket.last().onclose?.({ code: 1008 })
@@ -1741,7 +1741,7 @@ describe('connectAttach', () => {
         expect(StubSocket.last().frames()[0]).toEqual(plainWrite)
       }
 
-      expect(controlLost).toBe(true)
+      expect(controlLost).toBe('occupied')
       expect(Date.now() - seeded).toBeGreaterThanOrEqual(15_000)
       // Backoff, not one attach per tick: 0.5-1 s, then 1-2 s, 2-4 s, ...
       expect(StubSocket.opened.length).toBeGreaterThanOrEqual(4)
@@ -1781,7 +1781,7 @@ describe('connectAttach', () => {
       StubSocket.last().onclose?.({ code: 1006 })
       nextAttach()
       occupied()
-      expect(controlLost).toBe(true)
+      expect(controlLost).toBe('displaced')
     })
   })
 
@@ -2239,7 +2239,7 @@ describe('connectAttach', () => {
     ack({ has_control: true, control_generation: 9 })
 
     StubSocket.last().onclose?.({ code: 1008, reason: 'control taken over' })
-    expect(controlLost).toBe(true)
+    expect(controlLost).toBe('displaced')
     expect(receivedControl).toMatchObject({ has_control: false, control_generation: 9 })
     expect(denied).toBe(false)
     expect(write).toBe(false)

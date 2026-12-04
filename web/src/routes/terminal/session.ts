@@ -158,6 +158,11 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   const [takeoverError, setTakeoverError] = useState<string>()
   const attachmentRef = useRef<Attachment | null>(null)
   const takeoverRequestedRef = useRef(false)
+  // An automatic write ask refused as occupied asks again when the run's
+  // lease frees, as the Enhanced stream does (store/session-stream.ts).
+  const askWhenFreeRef = useRef(false)
+  const controllerID = run?.controller_member_id
+  const previousControllerRef = useRef(controllerID)
   const terminalRef = useRef<Terminal | null>(terminal)
   const intentMatches = fenceMatches(storedWriteIntent, input)
   const explicitWriteRef = useRef<boolean | null>(
@@ -296,6 +301,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
   const updateControl = useCallback(
     (metadata: ControlMetadata) => {
       setControlMetadata(metadata)
+      if (metadata.has_control) askWhenFreeRef.current = false
       setTerminal(runID, { write: metadata.has_control })
       rememberControlSession(metadata.control_session_id)
     },
@@ -313,7 +319,8 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         setTerminal(runID, { message: null, refused: false })
         return
       }
-      explicitWriteRef.current = null
+      // After a revocation the person must take control back themselves.
+      explicitWriteRef.current = result.revocation_reason ? false : null
       clearWriteIntent(runID)
       if (result.code === codeDenied) {
         setTerminal(runID, {
@@ -491,7 +498,8 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
         clearWriteIntent(runID)
         setTerminal(runID, { steerDenied: true, write: false })
       },
-      onControlLost: () => {
+      onControlLost: (cause) => {
+        askWhenFreeRef.current = cause === 'occupied'
         // An occupied lease must reconnect as a mirror. Leaving the ref null
         // makes an owner ask for write again and conflict in a loop.
         explicitWriteRef.current = false
@@ -647,6 +655,17 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
     }
     if (phoneChanged) attachment.reopen({ resume: true })
   }, [automaticWrite, phone])
+
+  useEffect(() => {
+    const previous = previousControllerRef.current
+    previousControllerRef.current = controllerID
+    if (!previous || controllerID !== '' || !askWhenFreeRef.current) return
+    const attachment = attachmentRef.current
+    if (!attachment || attachment.isEnded() || !refs.current.automaticWrite) return
+    askWhenFreeRef.current = false
+    explicitWriteRef.current = null
+    attachment.setControl(true)
+  }, [controllerID, refs])
 
   const send = useCallback((data: string) => {
     if (authorityChanged || !state.write || gate.muted()) return
