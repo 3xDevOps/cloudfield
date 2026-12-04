@@ -466,18 +466,26 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 	return env, nil
 }
 
-// createContainer creates every container the scheduler starts. It empties
-// the CLOUDFIELD_ name of every variable in coordtransport.NewNameReadEnv,
-// so an image's ENV cannot stand in for one through the new name. It runs after a terminal's fingerprint is taken, so the
-// emptied names do not make a kept terminal look changed.
+// createContainer creates every container the scheduler starts. It sets the
+// CLOUDFIELD_ name of every session variable to that variable's value, and
+// empties it for one in coordtransport.NewNameReadEnv the session leaves
+// unset, so an image's ENV cannot stand in for it through the new name. It
+// runs after a terminal's fingerprint is taken, so the added names do not
+// make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
 	spec.Env = maps.Clone(spec.Env)
 	if spec.Env == nil {
 		spec.Env = map[string]string{}
 	}
-	for _, name := range coordtransport.NewNameReadEnv {
-		spec.Env[envname.New(name)] = ""
+	for _, name := range coordtransport.SessionEnv {
+		if v, ok := spec.Env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
+			spec.Env[envname.New(name)] = v
+		}
 	}
+	// v0.10.0 clears the role card for a process it starts in the container
+	// under the AETHER_ name alone, and readers take a non-empty CLOUDFIELD_
+	// name first.
+	spec.Env[envname.New(coordtransport.RoleCardEnv)] = ""
 	return s.cfg.Runtime.Create(ctx, spec)
 }
 

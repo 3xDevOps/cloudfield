@@ -768,8 +768,9 @@ session's sandbox, after it starts and before the agent. It runs as `/bin/sh -ec
 `/workspace` as the session's user, which is never root. A session with
 extra repos (`cloudfield session --repo`) runs it in the primary one; the others are at
 `/repos/<workspace name>`. It sees the
-workspace variables, your `$HOME` and tool caches, `AETHER_RUN_ID` and
-`AETHER_WORKSPACE_ID`.
+workspace variables, your `$HOME` and tool caches, `CLOUDFIELD_RUN_ID` and
+`CLOUDFIELD_WORKSPACE_ID`. Each is also set under its old `AETHER_` name with
+the same value.
 
 Install system packages with `sudo`, for example `sudo apt-get install -y
 libpq-dev`. In a Default session that `sudo` runs without asking anyone, since no

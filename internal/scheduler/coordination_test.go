@@ -599,6 +599,7 @@ func TestEveryLaunchCarriesTheRoleCard(t *testing.T) {
 				}
 				profile, _ := harness.Lookup(name)
 				env := e.rt.byName(string(run.ID)).spec.Env
+				checkSessionTwins(t, env)
 				if background := env[coordtransport.BackgroundEnv] == "1"; background != g.Background {
 					t.Fatalf("%s = %q in a %s launch", coordtransport.BackgroundEnv, env[coordtransport.BackgroundEnv], tc.mode)
 				}

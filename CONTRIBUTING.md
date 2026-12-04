@@ -185,7 +185,7 @@ CI on a pull request runs only the fast jobs, and one that changes only
 Marking a pull request ready runs the integration and dashboard end-to-end
 suites once. The merge queue runs the full suite on every change before it reaches `main`
 ([How CI runs the suites](docs/testing.md#how-ci-runs-the-suites)). Inside a
-Cloudfield session, unset its `AETHER_*` variables before testing, or some
+Cloudfield session, unset its `CLOUDFIELD_*` and `AETHER_*` variables before testing, or some
 tests fail
 ([how](docs/testing.md#running-the-docker-suites-inside-a-session)).
 
