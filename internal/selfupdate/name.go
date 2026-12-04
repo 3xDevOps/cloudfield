@@ -12,7 +12,8 @@ import (
 // binary at self, a path with its symlinks resolved: "cloudfield" when the
 // cloudfield that runs from a shell is the one Link made beside it, else
 // "aether". Another program named cloudfield, beside self or earlier on
-// PATH, is not ours, so a message never points a person at it.
+// PATH, is not ours, and a link no PATH entry reaches does not run from a
+// shell, so a message never points a person at either.
 func CommandName(self string) string {
 	dir := filepath.Dir(self)
 	link := filepath.Join(dir, "cloudfield")
@@ -25,7 +26,7 @@ func CommandName(self string) string {
 	} else if !linksTo(link, self) {
 		return "aether"
 	}
-	if found, err := exec.LookPath("cloudfield"); err == nil && !sameFile(found, link) {
+	if found, err := exec.LookPath("cloudfield"); err != nil || !sameFile(found, link) {
 		return "aether"
 	}
 	return "cloudfield"

@@ -110,10 +110,19 @@ test('a binary this account cannot write gets sudo and no button', () => {
 
 test('names aether update where no cloudfield command runs this binary', () => {
   useStore.setState({
-    update: updateStatus({ client_update_required: true, install_method: 'manual', update_command: 'aether update' }),
+    update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: 'aether update' }),
   })
   render(<UpdateGate client={fakeApi()} />)
-  expect(screen.getByText('sudo aether update')).toBeTruthy()
+  expect(screen.getByText('aether update')).toBeTruthy()
+  expect(screen.queryByText(/cloudfield update/)).toBeNull()
+})
+
+test('names aether update when an older gateway sends no update_command', () => {
+  useStore.setState({
+    update: updateStatus({ client_update_required: true, install_method: 'direct', update_command: undefined }),
+  })
+  render(<UpdateGate client={fakeApi()} />)
+  expect(screen.getByText('aether update')).toBeTruthy()
   expect(screen.queryByText(/cloudfield update/)).toBeNull()
 })
 

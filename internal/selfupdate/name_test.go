@@ -51,6 +51,20 @@ func TestCommandNameNeedsOurCloudfieldToRunFromTheShell(t *testing.T) {
 			t.Fatalf("CommandName = %q, want aether", got)
 		}
 	})
+	t.Run("only aether on PATH, through a symlink", func(t *testing.T) {
+		dir, self := installDir(t)
+		if err := Link(dir); err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		if err := os.Symlink(self, filepath.Join(bin, "aether")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		if got := CommandName(self); got != "aether" {
+			t.Fatalf("CommandName = %q, want aether: no cloudfield runs from the shell", got)
+		}
+	})
 	t.Run("another program earlier on PATH", func(t *testing.T) {
 		dir, self := installDir(t)
 		if err := Link(dir); err != nil {
