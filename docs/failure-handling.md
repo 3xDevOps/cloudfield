@@ -2322,16 +2322,21 @@ turns off the `git gc` that git would start after a fetch or push. Instead the
 server compacts the workspace repositories when it starts, before it starts
 its services, the scheduler, SSH or the dashboard, so nothing writes into a
 repository while it is compacted. A repository with 6,700 or more loose
-objects gets packs of up to 50,000 of them, reachable or not, made with
-`git pack-objects --window=0` in a scratch directory under `repos/` and moved
-in once complete, followed by `git prune-packed`, until fewer than 6,700 are
-left; those stay loose until a later start finds 6,700 or more. It deletes no
-object, packs no refs and expires no reflogs. Only the evidence prune
-([privacy.md](privacy.md)) deletes objects, and its `git gc` folds the packs
-together. Each repository gets at most 30 seconds and all of them together 2
-minutes, so compaction adds at most about 2 minutes to a start; packing 50,000
-loose objects took 2 to 4 seconds on a loaded 8-CPU host. A repository that
-does not fit is logged with
+objects gets packs of up to 50,000 of them or 64 MiB of their files, whichever
+comes first, reachable or not, made with `git pack-objects --window=0` in a
+scratch directory under `repos/` and moved in once complete, followed by
+`git prune-packed`, until fewer than 6,700 are left; those stay loose until a
+later start finds 6,700 or more. It deletes no object, packs no refs and
+expires no reflogs. Only the evidence prune ([privacy.md](privacy.md)) deletes
+objects, and its `git gc` folds the packs together. Each repository gets at
+most 30 seconds and all of them together 2 minutes, so compaction adds at most
+about 2 minutes to a start. On a loaded 8-CPU host a pack of 50,000 small
+objects took 5.0 to 5.4 seconds and one of 64 MiB of incompressible data 3.8
+to 6.3 seconds, including `git index-pack` and `git prune-packed`, so a
+repository of large objects is packed 64 MiB at a time and every start makes
+progress; 256 MiB took 31 seconds. A loose object whose file is larger than 64
+MiB is not packed and stays loose. A repository that does not fit is logged
+with
 `gitengine: compaction of a workspace repository stopped; the next start retries it`
 or
 `gitengine: the start's compaction time is spent; the next start compacts the rest`,

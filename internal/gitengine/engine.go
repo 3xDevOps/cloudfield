@@ -172,9 +172,11 @@ type Engine struct {
 	pruneCtx           context.Context
 	cancelPrunes       context.CancelFunc
 	prunesRunning      sync.WaitGroup
-	// compactRepoLimit and compactBudget bound CompactWorkspaceRepos.
-	compactRepoLimit time.Duration
-	compactBudget    time.Duration
+	// compactBatchBytes, compactRepoLimit and compactBudget bound
+	// CompactWorkspaceRepos.
+	compactBatchBytes int64
+	compactRepoLimit  time.Duration
+	compactBudget     time.Duration
 	// preparing counts the background preparations of checkout disks. Close
 	// waits for them to stop; a build already started outlives them.
 	preparing sync.WaitGroup
@@ -226,6 +228,7 @@ func New(cfg Config) (*Engine, error) {
 		heldPins:           make(map[domain.RunID]map[string]bool),
 		repoFences:         make(map[string]chan struct{}),
 		evidencePruneDelay: evidencePruneDelay,
+		compactBatchBytes:  compactBatchBytes,
 		compactRepoLimit:   compactRepoLimit,
 		compactBudget:      compactBudget,
 		pruneCtx:           pruneCtx,

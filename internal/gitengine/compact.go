@@ -18,13 +18,17 @@ import (
 
 const (
 	// compactLoose is how many loose objects make a repository worth
-	// compacting, git's gc.auto default; compactBatch is the most one pack
-	// takes, as in git maintenance's loose-objects task.
-	compactLoose = 6700
-	compactBatch = 50000
+	// compacting, git's gc.auto default. One pack takes at most
+	// compactBatch of them, as in git maintenance's loose-objects task, and
+	// at most compactBatchBytes of loose files, so that a pack of large
+	// objects still fits compactRepoLimit and every start makes progress.
+	compactLoose      = 6700
+	compactBatch      = 50000
+	compactBatchBytes = 64 << 20
 	// compactRepoLimit and compactBudget bound a server start: one
-	// repository's compaction and all of them. Packing 50,000 loose objects
-	// took 2 to 4 s on a loaded 8-CPU host.
+	// repository's compaction and all of them. On a loaded 8-CPU host a
+	// batch of 50,000 small objects took 5.0 to 5.4 s and one of 64 MiB of
+	// random data 3.8 to 6.3 s; 256 MiB took 31 s.
 	compactRepoLimit = 30 * time.Second
 	compactBudget    = 2 * time.Minute
 	// compactScratch prefixes the directories in ReposDir that a
@@ -38,8 +42,9 @@ const (
 // or writes a workspace repository runs, so it takes no lock.
 //
 // A repository with compactLoose or more loose objects gets packs of up to
-// compactBatch of them, reachable or not, until fewer than compactLoose
-// are left; that tail waits for the next start. Each repository gets at
+// compactBatch of them and compactBatchBytes of their files, reachable or
+// not, until fewer than compactLoose are left; that tail waits for the
+// next start. Each repository gets at
 // most compactRepoLimit and all of them compactBudget. What does not fit is
 // logged and left for the next start. It deletes no object.
 func (e *Engine) CompactWorkspaceRepos(ctx context.Context, workspaces []domain.WorkspaceID) {
@@ -77,8 +82,8 @@ func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) (int, e
 	}
 	packed := 0
 	for {
-		ids, listErr := looseObjectIDs(ctx, repo, compactBatch)
-		if listErr != nil || len(ids) < compactLoose {
+		ids, loose, listErr := looseObjectIDs(ctx, repo, compactBatch, e.compactBatchBytes)
+		if listErr != nil || loose < compactLoose {
 			return packed, listErr
 		}
 		if err = e.packLoose(ctx, repo, ids); err != nil {
@@ -136,31 +141,51 @@ func (e *Engine) packLoose(ctx context.Context, repo string, ids []string) error
 	return nil
 }
 
-// looseObjectIDs lists up to limit of repo's loose objects.
-func looseObjectIDs(ctx context.Context, repo string, limit int) ([]string, error) {
+// looseObjectIDs counts repo's loose objects whose files take at most
+// maxBytes, and lists the first of them, up to limit objects and maxBytes
+// of their files. A larger one would not fit one compaction, so it stays
+// loose rather than make every start fail on it.
+func looseObjectIDs(ctx context.Context, repo string, limit int, maxBytes int64) (ids []string, loose int, err error) {
 	objects := filepath.Join(repo, "objects")
 	dirs, err := os.ReadDir(objects)
 	if err != nil {
-		return nil, fmt.Errorf("gitengine: list loose objects: %w", err)
+		return nil, 0, fmt.Errorf("gitengine: list loose objects: %w", err)
 	}
-	var ids []string
+	var size int64
+	full := false
 	for _, dir := range dirs {
 		if name := dir.Name(); dir.IsDir() && len(name) == 2 {
 			if err = ctx.Err(); err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			files, readErr := os.ReadDir(filepath.Join(objects, name))
 			if readErr != nil {
-				return nil, fmt.Errorf("gitengine: list loose objects: %w", readErr)
+				return nil, 0, fmt.Errorf("gitengine: list loose objects: %w", readErr)
 			}
 			for _, file := range files {
-				if id := name + file.Name(); validObjectID(id) {
-					if ids = append(ids, id); len(ids) == limit {
-						return ids, nil
-					}
+				id := name + file.Name()
+				if !validObjectID(id) {
+					continue
 				}
+				info, infoErr := file.Info()
+				if infoErr != nil {
+					return nil, 0, fmt.Errorf("gitengine: list loose objects: %w", infoErr)
+				}
+				if info.Size() > maxBytes {
+					continue
+				}
+				loose++
+				if full {
+					continue
+				}
+				if size+info.Size() > maxBytes {
+					full = true
+					continue
+				}
+				ids, size = append(ids, id), size+info.Size()
+				full = len(ids) == limit
 			}
 		}
 	}
-	return ids, nil
+	return ids, loose, nil
 }

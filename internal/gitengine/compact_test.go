@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
@@ -222,5 +223,63 @@ func TestStartupCompactionKeepsToItsBudget(t *testing.T) {
 		if _, fsckErr := e.git(t.Context(), repo, "fsck", "--connectivity-only", "--no-dangling"); fsckErr != nil {
 			t.Errorf("%s: %v", ws, fsckErr)
 		}
+	}
+}
+
+// A batch takes at most compactBatchBytes of loose files, so a repository
+// of large loose objects is packed in several packs that each fit the
+// time a start gives it, instead of one that never does.
+func TestStartupCompactionSplitsBatchesBySize(t *testing.T) {
+	e := newUnitEngine(t)
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLooseCommit(t, e, repo, "refs/heads/loose", "loose", 4*compactLoose)
+	_, loose, err := looseObjectIDs(t.Context(), repo, compactBatch, 1<<62)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size int64
+	err = filepath.WalkDir(filepath.Join(repo, "objects"), func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || len(filepath.Base(filepath.Dir(path))) != 2 {
+			return walkErr
+		}
+		info, infoErr := d.Info()
+		size += info.Size()
+		return infoErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packs := func() int {
+		matches, globErr := filepath.Glob(filepath.Join(repo, "objects", "pack", "*.pack"))
+		if globErr != nil {
+			t.Fatal(globErr)
+		}
+		return len(matches)
+	}
+	// An object larger than a whole batch stays loose instead of stopping
+	// every start.
+	content := make([]byte, size/8+1000)
+	if _, err = rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	huge, err := e.gitInput(t.Context(), repo, e.gitEnv(), content, "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := packs()
+	e.compactBatchBytes = size / 8
+	e.CompactWorkspaceRepos(t.Context(), []domain.WorkspaceID{"ws1"})
+	if !exists(filepath.Join(repo, "objects", huge[:2], huge[2:])) {
+		t.Error("an object larger than a batch was packed")
+	}
+	if n := looseObjects(t, e, repo); n >= compactLoose {
+		t.Fatalf("%d loose objects of %d left after the compaction", n, loose)
+	}
+	if made := packs() - before; made < 4 {
+		t.Fatalf("the compaction of %d bytes of loose files under a %d-byte batch made %d packs, want at least 4", size, size/8, made)
 	}
 }
