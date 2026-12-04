@@ -299,26 +299,36 @@ func writeIndexV2(t *testing.T, dir string, names ...string) {
 }
 
 func TestCaptureRefusesAPathWithParentSegments(t *testing.T) {
-	for _, fileExists := range []bool{false, true} {
-		t.Run(fmt.Sprintf("file exists %v", fileExists), func(t *testing.T) {
+	cases := []struct {
+		name  string
+		path  string
+		files []string
+	}{
+		{"leaving the checkout, file missing", "x/../../outside/outside.txt", nil},
+		{"leaving the checkout, file present", "x/../../outside/outside.txt", []string{"../outside/outside.txt"}},
+		{"inside the checkout", "dir/../file.txt", []string{"dir/kept.txt", "file.txt"}},
+		{"the checkout itself", ".", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			e := newUnitEngine(t)
 			seedEvidenceWorkspace(t, e, "ws-staged-path")
 			checkout, _, err := e.CreateRunCheckout(t.Context(), "ws-staged-path", "run-staged-path", "main", "capture", "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			dir := filepath.Join(filepath.Dir(checkout), "outside")
-			if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
-				t.Fatal(mkErr)
-			}
-			if fileExists {
-				if writeErr := os.WriteFile(filepath.Join(dir, "outside.txt"), []byte("x"), 0o600); writeErr != nil {
+			for _, name := range tc.files {
+				file := filepath.Join(checkout, name)
+				if mkErr := os.MkdirAll(filepath.Dir(file), 0o700); mkErr != nil {
+					t.Fatal(mkErr)
+				}
+				if writeErr := os.WriteFile(file, []byte("x"), 0o600); writeErr != nil {
 					t.Fatal(writeErr)
 				}
 			}
-			writeIndexV2(t, checkout, "x/../../outside/outside.txt")
+			writeIndexV2(t, checkout, tc.path)
 			err = e.checkEvidenceCaptureBounds(t.Context(), "run-staged-path", checkout)
-			want := `gitengine: Git returned an invalid staged path "x/../../outside/outside.txt"`
+			want := fmt.Sprintf("gitengine: Git returned an invalid staged path %q", tc.path)
 			if err == nil || err.Error() != want {
 				t.Fatalf("capture bounds = %v, want %s", err, want)
 			}

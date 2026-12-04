@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,7 +138,7 @@ func (e *Engine) checkCaptureBounds(ctx context.Context, run domain.RunID, check
 		}
 		seen[path] = struct{}{}
 		rel := filepath.FromSlash(path)
-		if !filepath.IsLocal(rel) {
+		if !filepath.IsLocal(rel) || rel == "." || slices.Contains(strings.Split(rel, string(filepath.Separator)), "..") {
 			return fmt.Errorf("gitengine: Git returned an invalid staged path %q", path)
 		}
 		info, statErr := e.checkoutsRoot.Lstat(filepath.Join(string(run), rel))
