@@ -100,8 +100,12 @@ const (
 	// one task the way codex-acp 2.13.0 reports it to a client that
 	// declares subagents: a subagent_update on the parent, then the task as
 	// a session_message the parent sends, the child's view of it, and the
-	// link between the two.
+	// link between the two. A second child, Reviewer, gets its task and is
+	// interrupted, a turn that ends cancelled, while the parent goes on.
 	PromptCodexSubagent = "codex subagent"
+	// PromptCodexSubagentHeld plays PromptCodexSubagent, then keeps the
+	// parent's turn open until session/cancel arrives.
+	PromptCodexSubagentHeld = "codex subagent, keep working"
 	// PromptSpawn starts `sleep 600` as a child of the agent, as a shell
 	// tool leaves a command running, and replies "spawned <pid>".
 	PromptSpawn = "spawn a sleeper"
@@ -546,6 +550,13 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	case PromptCodexSubagent:
 		a.codexSubagent(ctx)
 		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptCodexSubagentHeld:
+		a.codexSubagent(ctx)
+		select {
+		case <-cancelled:
+		case <-ctx.Done():
+		}
+		return map[string]any{"stopReason": "cancelled"}, nil
 	case PromptBackground, PromptBackgroundPair:
 		a.launch(ctx, BackgroundTaskID, "local_workflow")
 		time.AfterFunc(BackgroundDelay, func() { a.finish(BackgroundTaskID) })
@@ -824,6 +835,12 @@ func (a *Agent) codexSubagent(ctx context.Context) {
 	send(root, map[string]any{"sessionUpdate": "session_message", "messageId": spawn, "recipientMessageId": "item-task"})
 	send(child, chunk("Reading the billing module."))
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
+	reviewer := root + ":subagent:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"
+	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": reviewer, "capabilities": map[string]any{}, "title": "Reviewer", "description": "reviewer"})
+	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": reviewer, "state": map[string]any{"state": "running"}})
+	send(root, map[string]any{"sessionUpdate": "session_message", "messageId": "call_spawn_review:to:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03",
+		"senderSessionId": root, "recipientSessionId": reviewer, "content": []any{map[string]any{"type": "text", "text": "Review the diff"}}})
+	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": reviewer, "state": map[string]any{"state": "idle", "stopReason": "cancelled"}})
 	send(root, chunk("The audit is done."))
 }
 

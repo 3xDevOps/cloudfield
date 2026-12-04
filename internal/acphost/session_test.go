@@ -424,9 +424,13 @@ func TestTheMockCodexSubagentShowsItsTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.waitIdle(t)
-	launch := "subagent:" + loadFixture(t, "codex").SessionID() + ":subagent:019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"
-	if tc := lastCalls(items(t, s))[launch]; tc == nil || tc.Status != "completed" || string(tc.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
+	root := "subagent:" + loadFixture(t, "codex").SessionID() + ":subagent:"
+	calls := lastCalls(items(t, s))
+	if tc := calls[root+"019a2c3e-5f10-7c21-9d3b-1a2b3c4d5e01"]; tc == nil || tc.Status != "completed" || string(tc.RawInput) != `{"description":"explorer","prompt":"Map the billing module"}` {
 		t.Fatalf("the subagent's launch call %+v", tc)
+	}
+	if tc := calls[root+"019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"]; tc == nil || tc.Subagent == nil || !tc.Subagent.Stopped || string(tc.RawInput) != `{"description":"reviewer","prompt":"Review the diff"}` {
+		t.Fatalf("the interrupted subagent's launch call %+v", tc)
 	}
 }
 
