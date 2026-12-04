@@ -433,7 +433,11 @@ session's repositories does not stop the others.
 
 After a session ends, its refused commits stay with its checkout on the
 server's disk; nothing publishes them until the checkout is due
-for cleanup, `--checkout-ttl` (72 hours) after the session ended. Cleanup
+for cleanup, `--checkout-ttl` (72 hours) after the session ended, except
+for an ended subsession: its parent's `aether-internal subsession fetch`
+publishes the checkout of the branch it fetches as cleanup does, so after
+the bound is raised the parent can fetch again at once. While that publish
+fails, the fetch fails with its error. Cleanup
 removes a checkout only once the session's branch holds its HEAD. When the
 branch is behind the HEAD, or still at the last tip the session's own
 publish moved it to, as after the session amended a published commit,
