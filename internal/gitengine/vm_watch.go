@@ -395,7 +395,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return err
 	}
-	staged, ref, err := publishRefs(run, meta)
+	_, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return err
 	}
@@ -423,6 +423,16 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
+	}
+	return e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
+}
+
+// importVMHead stages head, already in the session's store, and imports it
+// into the workspace repo as the run branch, which read have before.
+func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMeta, repo, store, head, have string, bound int64) error {
+	staged, ref, err := publishRefs(run, meta)
+	if err != nil {
+		return err
 	}
 	lock := e.snapshotLock(run)
 	lock.Lock()

@@ -487,14 +487,13 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if err != nil {
 		return err
 	}
-	if e.IsVMCheckout(run) {
-		e.stopDiffWatch(run, true)
-		return e.removeVMCheckout(ctx, run, checkout, meta)
-	}
 	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 		return err
 	}
 	e.stopDiffWatch(run, true)
+	if e.IsVMCheckout(run) {
+		return e.removeVMCheckout(ctx, run, checkout, meta)
+	}
 	// Detach while source/evidence maintenance is excluded. Acquire this
 	// before the per-run snapshot lock, as CaptureEvidence does.
 	e.repoMaintenanceMu.Lock()

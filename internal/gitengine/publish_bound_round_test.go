@@ -3,6 +3,7 @@ package gitengine
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,6 +108,24 @@ func TestCleanupKeepsAnUnpublishedCheckout(t *testing.T) {
 	}
 	if _, err = os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("checkout survived cleanup after its commits published: %v", err)
+	}
+}
+
+// Checkout cleanup does not bring back a session branch a member deleted.
+func TestCleanupLeavesADeletedBranchDeleted(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "dropped", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "small.bin", 100)
+	runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/"+branch)
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout: %v", err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output(); err == nil {
+		t.Fatalf("cleanup brought back the deleted %s at %s", branch, out)
 	}
 }
 

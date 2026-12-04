@@ -320,12 +320,14 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 	return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, casErr)
 }
 
-// keepUnpublished refuses to let a checkout on the server's disk go while
-// its HEAD is not on its published branch and publishing it is refused at
-// the bound: the checkout holds the only copy of those commits. Checkout
-// cleanup tries again later, and the first try after the bound is raised
-// publishes them. A HEAD the branch already contains, such as one a member
-// fast-forwarded past, is not published again.
+// keepUnpublished refuses to let a checkout go while its HEAD is not on its
+// published branch and publishing it is refused at the bound: removal drops
+// the only copy of those commits. Checkout cleanup tries again later, and
+// the first try after the bound is raised publishes them. A HEAD the branch
+// already contains, such as one a member fast-forwarded past, is not
+// published again, and a branch a member deleted is not brought back. A VM
+// may be stopped, so its HEAD is the one its last publish staged in the
+// session's store, and it is published from there.
 func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout string) error {
 	if _, err := os.Stat(checkout); err != nil {
 		return nil
@@ -334,7 +336,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	if err != nil {
 		return nil
 	}
-	_, ref, err := publishRefs(run, meta)
+	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
 		return nil
 	}
@@ -342,15 +344,30 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	if err != nil {
 		return nil
 	}
-	head, err := e.checkoutHead(ctx, run, checkout)
-	if err != nil {
-		return nil
-	}
 	tip, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", ref)
-	if tip == head || (tip != "" && e.isAncestor(ctx, repo, head, tip)) {
+	if tip == "" {
 		return nil
 	}
-	if _, err = e.publishRunBranch(ctx, run); errors.Is(err, errPackTooLarge) {
+	var head, store string
+	if meta.VM {
+		if store, err = e.snapshotStorePath(run); err == nil {
+			head, err = e.git(ctx, store, "rev-parse", "--verify", "--quiet", staged)
+		}
+	} else {
+		head, err = e.checkoutHead(ctx, run, checkout)
+	}
+	if err != nil || head == tip || e.isAncestor(ctx, repo, head, tip) {
+		return nil
+	}
+	if meta.VM {
+		var bound int64
+		if bound, err = e.publishBound(ctx, run, repo, head); err == nil {
+			err = e.importVMHead(ctx, run, meta, repo, store, head, tip, bound)
+		}
+	} else {
+		_, err = e.publishRunBranch(ctx, run)
+	}
+	if errors.Is(err, errPackTooLarge) {
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
 	}
 	return nil
