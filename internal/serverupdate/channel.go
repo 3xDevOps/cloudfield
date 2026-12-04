@@ -258,6 +258,10 @@ func (s *Service) checkNow(ctx context.Context) (selfupdate.Release, error) {
 	}
 	st := s.checkLocked(ctx)
 	<-s.run
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
 	s.schedule(ctx)
 	s.showPointers(ctx, st, false)
 	if st.Error != "" {
