@@ -29,6 +29,7 @@ function clientStatus(latest: string, cli: Partial<UpdateStatus['cli']> = {}, ex
     server_behind: false,
     supervised: false,
     install_method: 'direct',
+    update_command: 'cloudfield update',
     cli_path: '/x/aether',
     client_update_required: false,
     can_self_update: true,

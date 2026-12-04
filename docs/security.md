@@ -1645,7 +1645,7 @@ place as root after checking its SHA-256. Your password goes to macOS, never
 through Cloudfield. A same-user process can make the update fail or stall, not
 install other bytes: the digest is part of the command. A mismatch afterwards
 reports `installed <path> does not match the release checksum; do not run it`.
-Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
+Where Cloudfield cannot offer the dialog, the banner shows `sudo cloudfield update` (`sudo aether update` where no `cloudfield` runs this binary)
 ([local-gateway.md](local-gateway.md#localv1-verbs)).
 
 ## Vulnerability scanning

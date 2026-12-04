@@ -223,6 +223,7 @@ export function updateStatus(over: Partial<UpdateStatus> = {}): UpdateStatus {
     supervised: true,
     cli_path: '/home/user/.local/bin/aether',
     install_method: 'direct',
+    update_command: 'cloudfield update',
     can_self_update: true,
     ...over,
   }
@@ -836,6 +837,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     preferenceAdd: vi.fn<Api['preferenceAdd']>(async () => needsOverride('preferenceAdd')),
     preferenceUpdate: vi.fn<Api['preferenceUpdate']>(async () => needsOverride('preferenceUpdate')),
     preferenceDelete: vi.fn<Api['preferenceDelete']>(async () => needsOverride('preferenceDelete')),
+    memberExport: vi.fn<Api['memberExport']>(async () => needsOverride('memberExport')),
+    memberImport: vi.fn<Api['memberImport']>(async () => needsOverride('memberImport')),
     watchList: vi.fn(async () => []),
     watchGet: vi.fn(async () => needsOverride('watchGet')),
     watchUpdate: vi.fn(async () => needsOverride('watchUpdate')),
