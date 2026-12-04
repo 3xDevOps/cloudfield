@@ -16,6 +16,10 @@ const file = '{"format":"cloudfield-export","version":1}\n'
 const b64 = Buffer.from(file).toString('base64')
 const sum = createHash('sha256').update(file).digest('hex')
 const recipePath = '~/.aether/environment.sh'
+const recipeScript = '#!/bin/sh\nset -e\nsudo apt-get install -y jq\n'
+const recipeFile = `${JSON.stringify({ format: 'cloudfield-export', version: 1, recipe: { sha256: createHash('sha256').update(recipeScript).digest('hex'), lines: recipeScript.split('\n') } })}\n`
+const recipeB64 = Buffer.from(recipeFile).toString('base64')
+const recipeSum = createHash('sha256').update(recipeFile).digest('hex')
 
 function plan(over: Partial<MemberExportResult> = {}): MemberExportResult {
   return {
@@ -145,13 +149,14 @@ describe('export', () => {
     const control = 'control character at 2:17; Cloudfield carries only text you can read'
     const viewer = 'permission denied: launching sessions requires the collaborator role'
     const cases: [Partial<MemberExportResult>, string, string][] = [
-      [{ sections: ['preferences', 'notes', 'recipe'], recipe: { label: recipePath, size: 1204 } }, '1 script, 1.2 KB', `${recipePath}, the setup script you keep in your home and run yourself.`],
+      [{ sections: ['preferences', 'notes', 'recipe'], recipe: { label: recipePath, size: recipeScript.length } }, `1 script, ${recipeScript.length} B`, `${recipePath}, the setup script you keep in your home and run yourself.`],
       [{ sections: ['preferences', 'notes', 'recipe'] }, 'None', `No ${recipePath} yet; cloudfield env draft writes one.`],
       [{ sections: ['preferences', 'notes', 'recipe'], left_out: [{ item: recipePath, reason: control }] }, 'Left out', `Left out: ${control}`],
       [{ sections: ['preferences', 'notes'], left_out: [{ item: recipePath, reason: viewer }] }, 'Left out', `Left out: ${viewer}`],
     ]
     for (const [over, count, help] of cases) {
-      const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? plan(over) : plan({ ...over, content_base64: b64, sha256: sum })))
+      const download = over.recipe ? { content_base64: recipeB64, sha256: recipeSum } : { content_base64: b64, sha256: sum }
+      const memberExport = vi.fn(async (p: { dry_run?: boolean }) => (p.dry_run ? plan(over) : plan({ ...over, ...download })))
       const { unmount } = render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
       await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
       const dialog = await screen.findByRole('dialog', { name: 'Export' })
@@ -162,9 +167,32 @@ describe('export', () => {
       await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
       await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
       expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes', 'recipe'], recipe: true })
+      const saved = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text()
+      if (over.recipe) expect(JSON.parse(saved).recipe.lines.join('\n')).toBe(recipeScript)
       vi.mocked(saveFile).mockClear()
       unmount()
     }
+  })
+
+  it('saves nothing when the export changed since its dry run, and shows what it holds now', async () => {
+    const shown = plan({ sections: ['preferences', 'notes', 'recipe'] })
+    const now = plan({ sections: ['preferences', 'notes', 'recipe'], recipe: { label: recipePath, size: recipeScript.length } })
+    const memberExport = vi.fn(async (p: { dry_run?: boolean }) => {
+      if (p.dry_run) return shown
+      return { ...now, content_base64: recipeB64, sha256: recipeSum }
+    })
+    render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Export' })
+    const row = within(dialog).getByRole('checkbox', { name: /Environment recipe/ }).closest('li')!
+    await within(row).findByText('None')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('the export changed since it was shown, so nothing was saved; check what it holds now and download again')
+    expect(saveFile).not.toHaveBeenCalled()
+    expect(within(row).getByText(`1 script, ${recipeScript.length} B`)).toBeDefined()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
+    await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
+    expect(memberExport).toHaveBeenLastCalledWith({ only: ['preferences', 'notes', 'recipe'], recipe: true })
   })
 
   it('counts a recipe-only export as something to download', async () => {
@@ -305,6 +333,7 @@ describe('import', () => {
     const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
     expect(within(list).getByRole('listitem').textContent).toMatch(/^~\/\.aether\/environment\.sh \(1\.2 KB\)New$/)
     expect(list.previousElementSibling!.textContent).toBe('Import writes the script and does not run it. When you run it, it runs as you, with sudo; read it in the export file first.')
+    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).parentElement!.textContent).toContain('Writes ~/.aether/environment.sh, not run; it runs as you, with sudo, when you run it.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1', recipe_sha256: 'ab12' })
@@ -323,6 +352,7 @@ describe('import', () => {
     expect(within(list).getByRole('listitem').textContent).toBe(`~/.aether/environment.sh (1.2 KB)${reason}Left out`)
     expect(list.previousElementSibling!.textContent).toBe('The dashboard does not replace a recipe. cloudfield import with --overwrite on this file does, after its own preview.')
     expect(dialog.textContent).not.toContain('does not run it')
+    expect(dialog.textContent).not.toContain('Writes ~/.aether/environment.sh')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
     await screen.findByRole('dialog', { name: 'Imported' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1' })
@@ -344,6 +374,14 @@ describe('import', () => {
       expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1' })
       cleanup()
     }
+  })
+
+  it('names no recipe in an empty file’s sentence when this server left the recipe alone', async () => {
+    const memberImport = vi.fn(async () => ({ ...preview([]), left_alone: ['recipe'] }))
+    const { dialog } = await pick(memberImport)
+    await within(dialog).findByText('The file holds no preferences or notes.')
+    expect(dialog.textContent).toContain('Left alone, since this server does not read them: "recipe".')
+    expect(dialog.textContent).not.toContain('or recipe')
   })
 
   it('counts the items that need a workspace beside Import', async () => {

@@ -8275,7 +8275,10 @@ current one arrives. A server older than the recipe section refuses
 line saying this server does not carry the recipe and to untick it, and
 unticks nothing itself. The dialog also shows what was left
 out and why, what is never included and the secret scan; **Download** sends
-the request of the dry run shown, without `dry_run`, checks the file's SHA-256 in the browser and saves
+the request of the dry run shown, without `dry_run`. If its answer
+differs from the dry run shown in sections, counts, the recipe's size or
+`left_out`, it saves nothing, shows the new answer and says the export
+changed since it was shown; otherwise it checks the file's SHA-256 in the browser and saves
 `cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
 mismatch; closing the dialog first discards the download. With nothing to
 export it reads **Nothing to export yet**.
@@ -8314,10 +8317,16 @@ Every import call sends `recipe: true`. A file's recipe is its own group,
 it would be written, a line that import does not run it and that it runs
 as you, with sudo, when you run it. **Import** sends the previewed recipe's
 SHA-256 as `recipe_sha256`, and the server writes no other recipe. A
-recipe left out shows the server's reason, such as a control character
-or a secret; the dialog has no replace choice, so a different recipe
-already there stays left out with a line naming `cloudfield import` with
-`--overwrite`.
+recipe left out shows the server's reason, such as a control character;
+one the secret scanner flags shows only `recipe, text not shown` and its
+reason, without path or size. The dialog has no replace choice: a
+different text recipe already there stays left out with a line naming
+`cloudfield import` with `--overwrite`, which shows only for that reason,
+not for a binary file already there, which import never replaces. While
+the plan writes a recipe, a line beside the sticky **Import** says
+`Writes ~/.aether/environment.sh, not run; it runs as you, with sudo,
+when you run it.` A file with no items reads `The file holds no
+preferences or notes.` when the server left its recipe alone.
 After the write the dialog lists what was added, with **Pin for me** on an
 added note the file had pinned for its exporter, and the preferences
 reload. The file stays in the dialog's own state: never in the store, local

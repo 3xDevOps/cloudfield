@@ -139,6 +139,11 @@ const sectionRows: { section: PortableSection; label: string; help: string }[] =
   { section: 'recipe', label: 'Environment recipe', help: `${recipePath}, the setup script you keep in your home and run yourself.` },
 ]
 
+/** What the dialog shows of an export, to compare the downloaded file with the dry run shown. */
+function holds(r: MemberExportResult): string {
+  return JSON.stringify([r.sections, r.preferences, r.notes, r.note_workspaces, r.recipe?.size ?? null, r.left_out])
+}
+
 /** A server older than the recipe section refuses `only` naming it with portable.Select's message. */
 function refusesRecipe(err: unknown): boolean {
   return err instanceof ApiError && err.code === codeInvalidParams && err.message.includes('unknown section "recipe"')
@@ -182,6 +187,11 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
     setError(null)
     try {
       const result = await client.memberExport(current.asked)
+      if (!open.current) return
+      if (current.result && holds(result) !== holds(current.result)) {
+        setAnswer({ asked: current.asked, result: { ...result, content_base64: undefined, sha256: undefined } })
+        throw new Error('the export changed since it was shown, so nothing was saved; check what it holds now and download again')
+      }
       const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
       if (!open.current) return
@@ -407,6 +417,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return !done && waiting.has(it.workspace) ? 'waiting' : undefined
   }
   const needing = items.filter((it) => choice(it) === 'waiting').length
+  const writesRecipe = items.some((it) => it.item === 'recipe' && it.outcome === 'add')
   const refused = error !== null && !preview && !done
   const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
   const groups = useMemo(() => {
@@ -507,7 +518,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {shown && (shown.left_alone_flagged ?? 0) > 0 && (
           <p className="text-ui-sm text-muted">Left alone and not named: {shown.left_alone_flagged === 1 ? 'a section whose name' : `${shown.left_alone_flagged} sections whose names`} the secret scanner flags.</p>
         )}
-        {shown && shown.items.length === 0 && <p className="text-ui text-muted">The file holds no preferences, notes or recipe.</p>}
+        {shown && shown.items.length === 0 && <p className="text-ui text-muted">{shown.left_alone.includes('recipe') ? 'The file holds no preferences or notes.' : 'The file holds no preferences, notes or recipe.'}</p>}
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{items.every((it) => it.outcome === 'skip') ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'}</p>
         )}
@@ -530,8 +541,11 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             <Button variant={done ? 'primary' : 'secondary'} onClick={onClose}>Close</Button>
           ) : (
             <>
-              {needing > 0 && (
-                <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you max-sm:order-last sm:mr-auto sm:self-center"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>
+              {(needing > 0 || writesRecipe) && (
+                <div className="flex min-w-0 flex-col gap-1 max-sm:order-last sm:mr-auto sm:self-center">
+                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
+                  {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath}, not run; it runs as you, with sudo, when you run it.</p>}
+                </div>
               )}
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
               <Button disabled={busy || adds === 0 || content === null || !fresh} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Import' : `Import ${counted(adds, 'item')}`}</Button>

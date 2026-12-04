@@ -717,9 +717,13 @@ beside a workspace name that two workspaces you reach share. Export has a
 box for the recipe beside preferences and notes, and its row shows what
 the file would hold: its size, none, or left out with the reason. Import
 shows a file's recipe by where it is written and its size, writes it only
-on **Import**, and never runs it. It never replaces a different recipe
-already there: that row reads left out, and `cloudfield import FILE
---overwrite` replaces it.
+on **Import**, and never runs it; beside **Import** it says it writes
+`~/.aether/environment.sh`, not run. A recipe the secret scanner flags
+shows only its reason, without path or size. Import never replaces a
+different recipe already there: that row reads left out, and when the one
+there is text, `cloudfield import FILE --overwrite` replaces it. If the
+file changed between the dry run shown and **Download**, export saves
+nothing and shows what the file holds now.
 
 `cloudfield import FILE` adds a file's preferences and notes as yours, and writes its recipe. It
 first prints every item and what would happen to it, then asks before it
