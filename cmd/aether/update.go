@@ -467,7 +467,7 @@ func updateCommandIn(dir string) string {
 func printCheck(got selfupdate.Check) {
 	switch {
 	case got.Disabled:
-		fmt.Printf("release checks are off: %s is set (running %s)\n", selfupdate.OptOutEnv, version.String())
+		fmt.Printf("release checks are off: %s is set (running %s)\n", envname.SetName(os.Getenv, selfupdate.OptOutEnv), version.String())
 	case got.Dev:
 		fmt.Printf("dev build (%s); releases are not checked\n", version.String())
 	case got.UpdateAvailable && got.Packaged != "":

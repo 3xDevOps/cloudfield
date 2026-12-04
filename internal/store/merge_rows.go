@@ -62,10 +62,13 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 			WHERE member_id = ?1 AND idempotency_key IN (
 				SELECT idempotency_key FROM run_launch_receipts WHERE member_id = ?2
 				UNION SELECT idempotency_key FROM launch_intents WHERE member_id = ?2)`},
-		// A launch's key goes with the receipt that says which request it
-		// is of: a started launch keeps no request of its own to compare.
-		{"waiting launches' receipts", `UPDATE run_launch_receipts SET member_id = ?2
-			WHERE member_id = ?1 AND idempotency_key IN (SELECT idempotency_key FROM launch_intents WHERE member_id = ?1)`},
+		// A retry of the absorbed member's launch is the survivor's now and
+		// must be answered with its session: its receipt moves, a reserved
+		// one too, except under a key the survivor holds, which stays the
+		// survivor's alone.
+		{"launch receipts", `UPDATE OR IGNORE run_launch_receipts SET member_id = ?2
+			WHERE member_id = ?1 AND idempotency_key NOT IN (SELECT idempotency_key FROM launch_intents WHERE member_id = ?2)`},
+		{"launch receipts", `DELETE FROM run_launch_receipts WHERE member_id = ?1`},
 		{"waiting launches", `UPDATE launch_intents SET member_id = ?2 WHERE member_id = ?1`},
 		{"subsessions", `UPDATE run_children SET account_member_id = ?2 WHERE account_member_id = ?1`},
 		{"subsession fallback order", `UPDATE run_children SET fallback_order = replace(fallback_order, '"' || ?1 || '"', '"' || ?2 || '"')

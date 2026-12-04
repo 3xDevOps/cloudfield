@@ -802,6 +802,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     agentLoginList: vi.fn<Api['agentLoginList']>(async () => [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }]),
     agentLoginAdd: vi.fn<Api['agentLoginAdd']>(async () => needsOverride('agentLoginAdd')),
     agentLoginResult: vi.fn<Api['agentLoginResult']>(async () => needsOverride('agentLoginResult')),
+    agentLoginCancel: vi.fn<Api['agentLoginCancel']>(async () => needsOverride('agentLoginCancel')),
     agentLoginRename: vi.fn<Api['agentLoginRename']>(async () => needsOverride('agentLoginRename')),
     agentLoginRemove: vi.fn<Api['agentLoginRemove']>(async () => needsOverride('agentLoginRemove')),
     agentLoginOrder: vi.fn<Api['agentLoginOrder']>(async () => needsOverride('agentLoginOrder')),

@@ -288,6 +288,10 @@ func (f *fakeLoginSignIns) EndLoginSignIns(context.Context, domain.MemberID) err
 	return f.endErr
 }
 
+func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol.AgentLoginSignIn {
+	return nil
+}
+
 func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.MemberID) error {
 	f.reconciled = append(f.reconciled, member)
 	return f.reconcileErr

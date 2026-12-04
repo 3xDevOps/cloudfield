@@ -180,9 +180,10 @@ back, the host sends the same text to the primary in the
 `fence_unconfirmed` field of each report; the primary does not show it
 yet.
 
-A freeze that comes while the host creates, boots, saves or restores a VM
-cuts the VMs' network at once and freezes when that operation ends, or
-when the operation's own time limit passes if it is still running then;
+A freeze that comes while the host creates, boots, stops, pauses, resumes,
+saves, restores or destroys a VM cuts the VMs' network at once and freezes
+when that operation ends, or when the operation's own time limit passes if
+it is still running then;
 before a sleep it freezes at once. Only the primary's thaw over a live
 link lifts the freeze and the fence. Each freeze, fence and thaw is a line
 in `<data-dir>/host/freeze.jsonl`.
@@ -192,6 +193,16 @@ directory, a machine with `/etc/systemd/system/aether-server.service` and
 one where root runs `cloudfield-server serve` under either of the
 binary's names, and `host freeze-group` and
 `aether-host.service` stop with that error.
+
+## A host's session VMs
+
+The primary names each session VM it asks a host for by the session's
+generation, which grows each time the session gets a new VM. A host takes
+`end` and `destroy` at any generation, so a primary that has moved a
+session on still stops its older VM. Any other call (`boot`, `stop`,
+`pause`, `resume`, `save`, `restore`, `hold`, `release`) whose generation
+is not the VM's is refused, and a `create` for a session that still has a
+VM is refused until that VM is destroyed.
 
 ## What a host is not
 
