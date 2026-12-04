@@ -70,6 +70,8 @@ type GitEngine interface {
 	RetryRefusedPublish(ctx context.Context, r domain.PublishRefusal, owner domain.WorkspaceID) error
 	// PublishRefusalNote is what an ended session's page says about r.
 	PublishRefusalNote(r domain.PublishRefusal) string
+	// PublishRefusalCommand raises r's workspace bound enough for r.
+	PublishRefusalCommand(r domain.PublishRefusal) string
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error

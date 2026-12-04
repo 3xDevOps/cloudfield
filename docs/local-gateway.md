@@ -856,11 +856,14 @@ Unchanged cleanup retries publish nothing. These events do not change status,
 completion timestamps, or the outcome-unseen flag and must not be treated as
 another `run.status` completion.
 
-An ended session's snapshot also carries `publish_note` while Cloudfield has
-not published one of its branches: a line per repository, in the words of
-[Teams](teams.md), apart from `reason`. A `workspace.timeline` note starting
-`Cloudfield did not publish branch ` or `Cloudfield published branch ` marks
-a change to it.
+An ended session's snapshot also carries `publish_refusals` while Cloudfield
+has not published one of its branches, apart from `reason`: one entry per
+repository with `branch`, `outcome` (`refused`, `branch-moved` or
+`branch-deleted`), `head`, `size` (a lower bound unless `whole`), `bound`,
+`command`, which raises the bound enough, for a refusal, and `note`, the
+words of [Teams](teams.md). A `workspace.timeline` note starting
+`Cloudfield did not publish branch ` or `Cloudfield published branch `
+marks a change to it.
 
 #### Independent execution and input state
 

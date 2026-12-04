@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,16 @@ func (e *testEnv) refusals(t *testing.T, run domain.RunID) []domain.PublishRefus
 		t.Fatal(err)
 	}
 	return rows
+}
+
+// note is what the page says of run's unpublished branches, a line each.
+func (e *testEnv) note(t *testing.T, run *domain.Run) string {
+	t.Helper()
+	var notes []string
+	for _, r := range e.sched.PublishRefusals(t.Context(), run) {
+		notes = append(notes, r.Note)
+	}
+	return strings.Join(notes, "\n")
 }
 
 // retryNow retries run's refused publishes as the hourly pass does, and
@@ -70,22 +81,28 @@ func TestARefusedFinalPublishIsRecordedThenPublishedByTheRetry(t *testing.T) {
 	if len(rows) != 1 || rows[0].Key != run.ID || rows[0].Branch != run.Branch || rows[0].Tip != base || rows[0].Outcome != domain.PublishRefused {
 		t.Fatalf("rows %+v, want run's refusal from %s", rows, base)
 	}
-	note := e.sched.PublishNote(t.Context(), ended)
+	shown := e.sched.PublishRefusals(t.Context(), ended)
+	command := fmt.Sprintf("sudo git -C %s config receive.maxInputSize %d", bare, rows[0].Size)
+	if len(shown) != 1 || shown[0].Command != command || !rows[0].Whole {
+		t.Fatalf("the page shows %+v, want the command %q", shown, command)
+	}
 	for _, want := range []string{
 		"Cloudfield did not publish branch " + run.Branch + ": its new commits are ",
-		" bytes, over 20000 bytes, this workspace's bound. ",
-		"publishes them once the bound is raised. ",
-		"sudo git -C " + bare + " config receive.maxInputSize <bytes>",
+		fmt.Sprintf(" KiB (%d bytes), over this workspace's 19.5 KiB bound. ", rows[0].Size),
+		fmt.Sprintf("To publish them, an operator raises the bound on the server, setting it to at least %d bytes:\n%s\n", rows[0].Size, command),
+		"The commits are kept; the server publishes them within the hour after that, or when it next starts.",
 	} {
-		if !strings.Contains(note, want) {
-			t.Fatalf("the page's note reads %q, want it to say %q", note, want)
+		if !strings.Contains(shown[0].Note, want) {
+			t.Fatalf("the page's note reads %q, want it to say %q", shown[0].Note, want)
 		}
 	}
 	if got := runGit(t, bare, "rev-parse", run.Branch); got != base {
 		t.Fatalf("refused publish moved %s to %s", run.Branch, got)
 	}
 
-	runGit(t, bare, "config", "receive.maxInputSize", "10m")
+	if out, runErr := exec.Command("sh", "-c", strings.TrimPrefix(command, "sudo ")).CombinedOutput(); runErr != nil {
+		t.Fatalf("%s: %v\n%s", command, runErr, out)
+	}
 	e.sched.goRetryRefusedPublishes(t.Context())
 	waitFor(t, "the retry's publish", func() bool { return len(e.refusals(t, run.ID)) == 0 })
 	if got := runGit(t, bare, "ls-tree", "--name-only", run.Branch, "big.bin"); got != "big.bin" {
@@ -95,9 +112,9 @@ func TestARefusedFinalPublishIsRecordedThenPublishedByTheRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Status != domain.RunAbandoned || after.Reason != ended.Reason || e.sched.PublishNote(t.Context(), after) != "" {
+	if after.Status != domain.RunAbandoned || after.Reason != ended.Reason || e.note(t, after) != "" {
 		t.Fatalf("after the publish the session reads %s %q, note %q; want it as it ended, without a note",
-			after.Status, after.Reason, e.sched.PublishNote(t.Context(), after))
+			after.Status, after.Reason, e.note(t, after))
 	}
 	if _, err = os.Stat(run.Worktree); err != nil {
 		t.Fatalf("the retry removed the checkout before --checkout-ttl: %v", err)
@@ -135,7 +152,7 @@ func TestARefusedPublishNoteFollowsTheRepositoryStillRefused(t *testing.T) {
 	runGit(t, primary, "config", "receive.maxInputSize", "10m")
 	e.retryNow(t, run.ID)
 	rows := e.refusals(t, run.ID)
-	note := e.sched.PublishNote(t.Context(), ended)
+	note := e.note(t, ended)
 	if len(rows) != 1 || rows[0].Key != run.Extras[0].Key || !strings.Contains(note, run.Extras[0].Branch) ||
 		!strings.Contains(note, "git -C "+extraBare+" ") || strings.Contains(note, primary) {
 		t.Fatalf("after the primary published, rows %+v and the note reads %q; want only the extra repository's refusal", rows, note)
@@ -195,8 +212,8 @@ func TestARefusedPublishRetryLeavesAMembersBranchMoves(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows) != 1 || rows[0].Outcome != tc.outcome || !strings.Contains(e.sched.PublishNote(t.Context(), r), tc.says) {
-			t.Errorf("%s: rows %+v, note %q; want outcome %s saying %q", tc.run.Branch, rows, e.sched.PublishNote(t.Context(), r), tc.outcome, tc.says)
+		if len(rows) != 1 || rows[0].Outcome != tc.outcome || !strings.Contains(e.note(t, r), tc.says) {
+			t.Errorf("%s: rows %+v, note %q; want outcome %s saying %q", tc.run.Branch, rows, e.note(t, r), tc.outcome, tc.says)
 		}
 	}
 	notes := 0
@@ -236,7 +253,7 @@ func TestAFailureReasonCannotPassForARefusedPublishNote(t *testing.T) {
 	}
 	r := e.waitStoreStatus(t, run.ID, domain.RunAbandoned)
 	r.Reason = forged
-	if note := e.sched.PublishNote(t.Context(), r); note != "" {
+	if note := e.note(t, r); note != "" {
 		t.Fatalf("a session with no refused publish shows the note %q", note)
 	}
 }

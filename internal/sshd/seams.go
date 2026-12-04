@@ -30,11 +30,11 @@ type VMSync interface {
 	ServeVMSync(ctx context.Context, run domain.RunID, stream io.ReadWriteCloser) error
 }
 
-// PublishNoter says which branches of an ended session Cloudfield has not
-// published. A RunController that keeps no such record does not implement
-// it.
-type PublishNoter interface {
-	PublishNote(ctx context.Context, run *domain.Run) string
+// PublishRefusals says which branches of an ended session Cloudfield has
+// not published. A RunController that keeps no such record does not
+// implement it.
+type PublishRefusals interface {
+	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
 }
 
 // PTYAttacher is the SSH server's view of the PTY host (*ptyhost.Host).

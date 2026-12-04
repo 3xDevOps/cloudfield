@@ -45,19 +45,26 @@ func TestARefusedPublishNoteNamesARunnableCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	note := e.PublishRefusalNote(domain.PublishRefusal{
-		Workspace: "ws1", Branch: "cloudfield/run-x", Size: 600 << 20, Whole: true, Bound: defaultPublishBound, Outcome: domain.PublishRefused,
-	})
-	_, command, ok := strings.Cut(note, "an operator runs on the server: ")
-	if !ok || !strings.HasPrefix(command, "sudo git -C ") || !strings.HasSuffix(command, " config "+boundKey+" <bytes>") {
-		t.Fatalf("note %q gives no sudo git command", note)
+	refusal := domain.PublishRefusal{
+		Workspace: "ws1", Branch: "cloudfield/run-x", Size: 612368384, Whole: true, Bound: defaultPublishBound, Outcome: domain.PublishRefused,
 	}
-	command = strings.Replace(strings.TrimPrefix(command, "sudo "), "<bytes>", "1073741824", 1)
-	if out, runErr := exec.Command("sh", "-c", command).CombinedOutput(); runErr != nil {
+	command := e.PublishRefusalCommand(refusal)
+	want := "Cloudfield did not publish branch cloudfield/run-x: its new commits are 584 MiB (612368384 bytes), over this workspace's 512 MiB bound. " +
+		"To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:\n" + command + "\n" +
+		"The commits are kept; the server publishes them within the hour after that, or when it next starts."
+	if note := e.PublishRefusalNote(refusal); note != want || !strings.HasPrefix(command, "sudo git -C ") {
+		t.Fatalf("note:\n%s\nwant:\n%s", note, want)
+	}
+	if out, runErr := exec.Command("sh", "-c", strings.TrimPrefix(command, "sudo ")).CombinedOutput(); runErr != nil {
 		t.Fatalf("%s: %v\n%s", command, runErr, out)
 	}
-	if got := runCheckoutGit(t, repo, "config", boundKey); got != "1073741824" {
+	if got := runCheckoutGit(t, repo, "config", boundKey); got != "612368384" {
 		t.Fatalf("%s set %s to %q", command, boundKey, got)
+	}
+	refusal.Whole = false
+	if cut := e.PublishRefusalCommand(refusal); !strings.HasSuffix(cut, " config "+boundKey+" <bytes>") ||
+		!strings.Contains(e.PublishRefusalNote(refusal), "at least 584 MiB (612368384 bytes)") || !strings.Contains(e.PublishRefusalNote(refusal), "setting it above 612368384 bytes") {
+		t.Fatalf("a size cut short reads %q with the command %q", e.PublishRefusalNote(refusal), cut)
 	}
 }
 

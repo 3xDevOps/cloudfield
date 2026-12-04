@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -187,21 +187,27 @@ func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID, r
 	}
 }
 
-// PublishNote is what an ended session's page says about each of its
-// branches Cloudfield has not published, a line each; "" when there is
-// none.
-func (s *Scheduler) PublishNote(ctx context.Context, run *domain.Run) string {
+// PublishRefusals are the branches of an ended session Cloudfield has not
+// published, as its page shows them; none while it runs.
+func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
 	if !run.Status.Terminal() {
-		return ""
+		return nil
 	}
 	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run.ID)
 	if err != nil {
 		slog.Warn("scheduler: read a session's refused publishes", "run", run.ID, "error", err)
-		return ""
+		return nil
 	}
-	notes := make([]string, len(rows))
-	for i, r := range rows {
-		notes[i] = s.cfg.Git.PublishRefusalNote(r)
+	var out []protocol.PublishRefusal
+	for _, r := range rows {
+		shown := protocol.PublishRefusal{
+			Branch: r.Branch, Outcome: string(r.Outcome), Head: r.Head, Size: r.Size, Whole: r.Whole, Bound: r.Bound,
+			Note: s.cfg.Git.PublishRefusalNote(r),
+		}
+		if r.Outcome == domain.PublishRefused {
+			shown.Command = s.cfg.Git.PublishRefusalCommand(r)
+		}
+		out = append(out, shown)
 	}
-	return strings.Join(notes, "\n")
+	return out
 }
