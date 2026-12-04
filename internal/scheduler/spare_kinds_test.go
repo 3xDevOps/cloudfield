@@ -1,12 +1,15 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -59,6 +62,40 @@ func TestALaunchFromAnotherCommitLeavesASpareWhoseSetupRan(t *testing.T) {
 	e.git.mu.Unlock()
 	if run.ID == spare || len(switched) != 0 {
 		t.Fatalf("the launch made %s (the spare was %s) and switched %v, want a cold start and no switch", run.ID, spare, switched)
+	}
+}
+
+// A spare's agent opened its conversation in the checkout at the spare's
+// base, and what it read of the repository then, such as AGENTS.md, is that
+// commit's. A cold launch's agent opens its conversation in the checkout at
+// the launch's base. So a claim that switched the checkout owes the agent a
+// conversation opened after the switch.
+//
+// This fails: the claim keeps the spare's conversation. It is what stands
+// between a switched spare and the session a cold launch makes, and why a
+// spare does not yet serve launches from any commit.
+func TestAClaimThatSwitchedTheCheckoutOpensTheAgentsConversationThere(t *testing.T) {
+	t.Parallel()
+	e, rt := newSpareEnv(t)
+	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	spare := e.waitSpare(t)
+	agents := rt.all()
+	wire := &agents[len(agents)-1].wire
+	opened := func() int {
+		wire.mu.Lock()
+		defer wire.mu.Unlock()
+		return bytes.Count(wire.data.Bytes(), []byte(`"method":"`+acp.AgentMethodSessionNew+`"`))
+	}
+	before := opened()
+	e.base.mu.Lock()
+	e.base.result.Commit = movedBaseCommit
+	e.base.mu.Unlock()
+	if run := e.launchClaude(t, "say pong again", domain.LaunchOptions{}); run.ID != spare {
+		t.Fatalf("the launch made %s, want the spare %s", run.ID, spare)
+	}
+	waitItems(t, e.sched, spare, "the claimed task's turn", turnEnded("end_turn", 1))
+	if after := opened(); before != 1 || after != 2 {
+		t.Fatalf("the spare's agent opened %d conversation(s) before the claim switched its checkout and %d in all; want one at the spare's base and one at the launch's", before, after)
 	}
 }
 
