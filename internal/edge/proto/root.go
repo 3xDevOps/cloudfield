@@ -78,6 +78,15 @@ func validRootPair(edge string, root, key ed25519.PublicKey) error {
 	return nil
 }
 
+// validRootToken reports whether signed holds only the base64url alphabet
+// and the separator. Base64 decoding skips CR and LF, so without this one
+// certificate would have several spellings, and a certificate is compared
+// byte for byte.
+func validRootToken(signed string) bool {
+	return strings.Trim(signed,
+		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
+}
+
 func (c RootCert) validate() error {
 	if c.Seq == 0 {
 		return errors.New("certificate number is 0")
@@ -108,6 +117,9 @@ func SignRootCert(root ed25519.PrivateKey, c RootCert) (string, error) {
 func VerifyRootCert(root ed25519.PublicKey, edge, signed string) (RootCert, error) {
 	if !ValidEdgeKey(root) {
 		return RootCert{}, fmt.Errorf("%w: root certificate: the root is not an Ed25519 public key, or is of small order", ErrGrantMalformed)
+	}
+	if !validRootToken(signed) {
+		return RootCert{}, fmt.Errorf("%w: root certificate: a byte outside base64url and the separator", ErrGrantMalformed)
 	}
 	var c RootCert
 	if err := openPayload(root, rootCertContext, signed, &c); err != nil {
@@ -143,6 +155,9 @@ func SignRootIntro(key ed25519.PrivateKey, i RootIntro) (string, error) {
 func VerifyRootIntro(key ed25519.PublicKey, signed string) (RootIntro, error) {
 	if !ValidEdgeKey(key) {
 		return RootIntro{}, fmt.Errorf("%w: root introduction: the key is not an Ed25519 public key, or is of small order", ErrGrantMalformed)
+	}
+	if !validRootToken(signed) {
+		return RootIntro{}, fmt.Errorf("%w: root introduction: a byte outside base64url and the separator", ErrGrantMalformed)
 	}
 	var i RootIntro
 	if err := openPayload(key, rootIntroContext, signed, &i); err != nil {
@@ -184,6 +199,8 @@ func checkRootReady(serverID, origin string, nonce []byte, cert, intro string) e
 		return errors.New("edgeproto: a root-ready signature's origin holds a NUL byte")
 	case len(cert) > MaxGrantSize || len(intro) > MaxGrantSize:
 		return fmt.Errorf("edgeproto: a root-ready certificate or introduction is over %d bytes", MaxGrantSize)
+	case !validRootToken(cert) || !validRootToken(intro):
+		return errors.New("edgeproto: a root-ready certificate or introduction holds a byte outside base64url and the separator")
 	}
 	return nil
 }

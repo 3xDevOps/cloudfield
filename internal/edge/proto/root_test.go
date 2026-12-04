@@ -237,6 +237,38 @@ func TestVerifyRootReady(t *testing.T) {
 	}
 }
 
+// TestRootTokenOneSpelling refuses a certificate or introduction respelled
+// without its signer's key: base64 decoding skips CR and LF, and a
+// certificate is compared byte for byte.
+func TestRootTokenOneSpelling(t *testing.T) {
+	must := mustSign(t)
+	key, nonce := edgeKey(1), testNonce(2)
+	cert := must(SignRootCert(edgeKey(11), testCert()))
+	intro := must(SignRootIntro(key, testIntro()))
+	for _, respell := range []func(string) string{
+		func(s string) string { return s[:10] + "\n" + s[10:] },
+		func(s string) string { return s[:10] + "\r\n" + s[10:] },
+		func(s string) string { return s + "\n" },
+		func(s string) string { return strings.Replace(s, ".", "\r.", 1) },
+		func(s string) string { return s[:10] + "=" + s[10:] },
+	} {
+		wrappedCert, wrappedIntro := respell(cert), respell(intro)
+		if _, err := VerifyRootCert(pubOf(edgeKey(11)), testEdgeName, wrappedCert); !errors.Is(err, ErrGrantMalformed) {
+			t.Errorf("VerifyRootCert(%q) = %v, want %v", wrappedCert, err, ErrGrantMalformed)
+		}
+		if _, err := VerifyRootIntro(pubOf(key), wrappedIntro); !errors.Is(err, ErrGrantMalformed) {
+			t.Errorf("VerifyRootIntro(%q) = %v, want %v", wrappedIntro, err, ErrGrantMalformed)
+		}
+		sig := ed25519.Sign(key, rootReadyMessage(noticeServer, noticeOrigin, nonce, wrappedCert, wrappedIntro))
+		if err := VerifyRootReady(pubOf(key), noticeServer, noticeOrigin, nonce, wrappedCert, wrappedIntro, sig); err == nil {
+			t.Errorf("VerifyRootReady accepts %q and %q", wrappedCert, wrappedIntro)
+		}
+		if _, err := SignRootReady(key, noticeServer, noticeOrigin, nonce, wrappedCert, wrappedIntro); err == nil {
+			t.Errorf("SignRootReady signs %q and %q", wrappedCert, wrappedIntro)
+		}
+	}
+}
+
 // TestRootFixtures keeps the encodings of a certificate, an introduction
 // and a root-ready signature: an edge, a server and the offline machine
 // that certifies keys run different builds, so what a build signs never
