@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -791,6 +792,9 @@ type serverNode struct {
 	ssh           *sshd.Server
 	agent         *edgeagent.Agent
 	stop          func()
+	// admitted, when set, runs once sshd admitted a claimant, before the
+	// agent goes on with the claim.
+	admitted atomic.Pointer[func()]
 
 	// edge is the server's edge-url, the harness's relay origin when
 	// empty.
@@ -875,7 +879,7 @@ func (s *serverNode) start() {
 			t.Fatal(err)
 		}
 	}
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv,
+	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: admittingSSH{srv, s},
 		AccessPolicy: s.policy, HTTP: mcp})
 	if err != nil {
 		t.Fatal(err)
@@ -918,6 +922,25 @@ func (s *serverNode) start() {
 		return nil
 	})
 	s.addr = srv.Addr().String()
+}
+
+// admittingSSH is sshd as s's agent uses it: s.admitted runs once a
+// claim's local admission succeeded.
+type admittingSSH struct {
+	*sshd.Server
+	s *serverNode
+}
+
+func (a admittingSSH) ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(string, func(string) error) error) {
+	a.Server.ServeEdgeClaim(ctx, nc, grant, func(code string, claim func(string) error) error {
+		return attempt(code, func(admin string) error {
+			err := claim(admin)
+			if hook := a.s.admitted.Load(); err == nil && hook != nil {
+				(*hook)()
+			}
+			return err
+		})
+	})
 }
 
 // restart stops the server and starts it again under policy, as editing

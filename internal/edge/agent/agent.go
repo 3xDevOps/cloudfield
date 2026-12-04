@@ -113,7 +113,9 @@ type Agent struct {
 	relayed map[string]context.CancelFunc
 	grace   *time.Timer
 	// live is the enrolled control connection, nil between connections.
-	live *session
+	// liveChanged is closed, and replaced, each time live changes.
+	live        *session
+	liveChanged chan struct{}
 	// edgeState is the edge's last reported state for this server,
 	// edgeproto.StateClaimed or StateUnclaimed, empty until it answers.
 	// It is read from the state at New and recorded there on change.
@@ -178,6 +180,7 @@ func New(cfg Config) (*Agent, error) {
 		seen:             make(map[string]time.Time),
 		relayed:          make(map[string]context.CancelFunc),
 		claimWaits:       make(map[string]chan error),
+		liveChanged:      make(chan struct{}),
 		edgeState:        edgeState,
 	}, nil
 }

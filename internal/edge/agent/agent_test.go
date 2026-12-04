@@ -68,6 +68,8 @@ type fakeEdge struct {
 	// ready's frame in place of the edge.
 	signFrames bool
 	signReady  func(f frameSigner, frame []byte) ([]byte, error)
+	// confirmsClaims is Ready's.
+	confirmsClaims bool
 
 	mu      sync.Mutex
 	tickets map[string]string
@@ -190,7 +192,8 @@ func (e *fakeEdge) control(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	notices := e.notices
 	e.mu.Unlock()
-	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays}
+	ready := edgeproto.Ready{ServerID: id, State: e.state, EdgeKey: e.pub, RelayOrigins: e.relayOrigins, RegionalRelays: e.regionalRelays,
+		ConfirmsClaims: e.confirmsClaims}
 	if e.readyKey != nil {
 		ready.EdgeKey = e.readyKey
 	}
@@ -958,12 +961,16 @@ func TestLeaveUnenrollsAndForgetsTheOwner(t *testing.T) {
 	if _, _, err := state.IssueClaimCode(a.serverID, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	writePending(t, state, edge.pub, PendingClaim{ConnID: edgeproto.NewConnID(), Owner: testOwner, Since: time.Now()})
 	if err := a.Leave(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	expect[edgeproto.Unenroll](t, edge.nextControl(t))
 	if owner, _ := state.Owner(); owner != nil {
 		t.Error("owner kept after leave")
+	}
+	if p := pendingAt(t, state, edge.pub); p != nil {
+		t.Errorf("pending claim %+v kept after leave", p)
 	}
 	if _, ok, _ := state.ClaimCode(); ok {
 		t.Error("claim code kept after leave")

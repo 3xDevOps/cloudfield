@@ -227,6 +227,47 @@ func TestClaimSurvivesAMoveProbe(t *testing.T) {
 	h.mustDial(al, s)
 }
 
+// A move probe replaces the server's control connection while the claim
+// is in SSH authentication, once the server admitted the claimant and
+// before it reports the claim, so the server has no live control
+// connection when it goes on. The claim waits, is reported on the next
+// connection, and succeeds without the claimant doing anything.
+func TestClaimDisplacedDuringAuthentication(t *testing.T) {
+	h := newHarness(t)
+	s := h.newServer(edgeproto.PolicyAccount)
+	al := h.login(alice)[0]
+	admitted, proceed := make(chan struct{}), make(chan struct{})
+	var held, released sync.Once
+	release := func() { released.Do(func() { close(proceed) }) }
+	t.Cleanup(release)
+	hold := func() {
+		held.Do(func() {
+			close(admitted)
+			<-proceed
+		})
+	}
+	s.admitted.Store(&hold)
+	done := h.claimAsync(al, s.claimCode(t, time.Now()))
+	waitFor(t, "the claimant admitted", admitted)
+
+	if _, err := moveHeld(t, s, h.relayURL, "http://127.0.0.3:9"); err == nil {
+		t.Fatal("move to an address the edge does not serve succeeded")
+	}
+	eventually(t, "the probe displaced the control connection", func() error {
+		if s.agent.Connected() {
+			return errors.New("still connected")
+		}
+		return nil
+	})
+	release()
+	if err := waitFor(t, "claim result", done); err != nil {
+		t.Fatalf("claim displaced during authentication: %v", err)
+	}
+	h.agreeOn(t, s, &alice)
+	codeSpent(t, s)
+	h.mustDial(al, s)
+}
+
 // The server leaves the edge after the claim was confirmed: the leave
 // removes the claim at the edge and on the server.
 func TestClaimThenLeave(t *testing.T) {
@@ -335,8 +376,8 @@ func TestLateClaimReportAfterTheServerWasRemoved(t *testing.T) {
 	}
 	h.proxy.restoreServers()
 	h.agreeOn(t, s, nil)
-	if _, err := h.edgeStore().Server(t.Context(), s.id); err != nil && !errors.Is(err, edgestore.ErrNotFound) {
-		t.Fatal(err)
+	if srv, err := h.edgeStore().Server(t.Context(), s.id); !errors.Is(err, edgestore.ErrNotFound) {
+		t.Fatalf("the edge holds %+v, %v after the removal; want no row", srv, err)
 	}
 	if err := waitFor(t, "claim result", done); err == nil {
 		t.Fatal("the claim whose answer was lost succeeded")

@@ -136,7 +136,7 @@ func (a *Agent) attach(ctx context.Context, s *session, m edgeproto.Open, grant 
 	case edgeproto.KindHTTP:
 		a.serveHTTP(ctx, s, rc)
 	case edgeproto.KindClaim:
-		a.cfg.SSH.ServeEdgeClaim(ctx, rc, grant, a.claimAttempt(grant))
+		a.cfg.SSH.ServeEdgeClaim(ctx, rc, grant, a.claimAttempt(s, grant))
 	default:
 		a.cfg.SSH.ServeEdgeConn(ctx, rc, grant)
 	}

@@ -48,6 +48,16 @@ func issueAdmin(t *testing.T, s *State, admin string, at time.Time) string {
 
 func claimOK(string) error { return nil }
 
+// pinOf is the edge key pinned in s.
+func pinOf(t *testing.T, s *State) ed25519.PublicKey {
+	t.Helper()
+	key, err := s.PinnedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 // ownerOnly is claim as attemptClaim runs it for a claim that waits for
 // no edge's confirmation.
 func ownerOnly(claim func(string) error) func(string) (string, error) {
@@ -73,11 +83,11 @@ func TestClaimCodeAllowsFiveAttempts(t *testing.T) {
 		if i == edgeproto.ClaimCodeAttempts {
 			want = edgeproto.RefusalClaimExhausted
 		}
-		if err := s.attemptClaim(wrongCode(code), testOwner, now, ownerOnly(claim)); !errors.Is(err, want) {
+		if err := s.attemptClaim(wrongCode(code), testOwner, pinOf(t, s), now, ownerOnly(claim)); !errors.Is(err, want) {
 			t.Fatalf("attempt %d: %v, want %v", i, err, want)
 		}
 	}
-	if err := s.attemptClaim(code, testOwner, now, ownerOnly(claim)); !errors.Is(err, edgeproto.RefusalClaimExhausted) {
+	if err := s.attemptClaim(code, testOwner, pinOf(t, s), now, ownerOnly(claim)); !errors.Is(err, edgeproto.RefusalClaimExhausted) {
 		t.Fatalf("right code after five wrong attempts: %v, want exhausted", err)
 	}
 	if claims != 0 {
@@ -94,10 +104,10 @@ func TestClaimCodeExpires(t *testing.T) {
 	issued := time.Now()
 	code := issue(t, s, issued)
 	late := issued.Add(edgeproto.ClaimCodeTTL + time.Second)
-	if err := s.attemptClaim(code, testOwner, late, ownerOnly(claimOK)); !errors.Is(err, edgeproto.RefusalClaimExpired) {
+	if err := s.attemptClaim(code, testOwner, pinOf(t, s), late, ownerOnly(claimOK)); !errors.Is(err, edgeproto.RefusalClaimExpired) {
 		t.Fatalf("expired code: %v", err)
 	}
-	if err := s.attemptClaim(code, testOwner, issued, ownerOnly(claimOK)); err == nil {
+	if err := s.attemptClaim(code, testOwner, pinOf(t, s), issued, ownerOnly(claimOK)); err == nil {
 		t.Fatal("an expired code claimed after the clock went back")
 	}
 }
@@ -114,7 +124,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 		t.Fatal("the claim code's secret is stored in the clear")
 	}
 	var admin string
-	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, now, ownerOnly(func(a string) error { admin = a; return nil })); err != nil {
+	if err := s.attemptClaim("  "+strings.ToUpper(code)+"\n", testOwner, pinOf(t, s), now, ownerOnly(func(a string) error { admin = a; return nil })); err != nil {
 		t.Fatalf("right code as a person typed it: %v", err)
 	}
 	if admin != "m-1" {
@@ -126,7 +136,7 @@ func TestClaimCodeIsUsedOnce(t *testing.T) {
 	if _, ok, _ := s.ClaimCode(); ok {
 		t.Error("a used code was kept")
 	}
-	if err := s.attemptClaim(code, testOwner, now, ownerOnly(claimOK)); !errors.Is(err, edgeproto.RefusalClaimed) {
+	if err := s.attemptClaim(code, testOwner, pinOf(t, s), now, ownerOnly(claimOK)); !errors.Is(err, edgeproto.RefusalClaimed) {
 		t.Fatalf("second claim: %v, want already claimed", err)
 	}
 }
@@ -136,7 +146,7 @@ func TestFailedClaimKeepsTheCodeButSpendsTheAttempt(t *testing.T) {
 	now := time.Now()
 	code := issue(t, s, now)
 	boom := errors.New("store is read-only")
-	if err := s.attemptClaim(code, testOwner, now, ownerOnly(func(string) error { return boom })); !errors.Is(err, boom) {
+	if err := s.attemptClaim(code, testOwner, pinOf(t, s), now, ownerOnly(func(string) error { return boom })); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
 	c, ok, _ := s.ClaimCode()
@@ -226,8 +236,8 @@ func TestClaimIsReportedOnTheLiveControlConnection(t *testing.T) {
 	}
 }
 
-// A claim the edge cannot be told about records no owner and keeps the
-// code for another attempt.
+// A claim an edge that does not confirm claims cannot be told about
+// records no owner and keeps the code for another attempt.
 func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 	edge := newFakeEdge(t)
 	a := newAgent(t, edge.srv.URL, t.TempDir(), newFakeSSH())
@@ -235,7 +245,7 @@ func TestClaimWithoutAControlConnectionRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := issueFor(t, a)
-	err := a.claimAttempt(claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK)
+	err := a.claimAttempt(&session{edgeKey: edge.pub}, claimGrant(t, a, edgeproto.NewConnID()))(code, claimOK)
 	if err == nil || !strings.Contains(err.Error(), "not connected") {
 		t.Fatalf("claim while not connected = %v", err)
 	}

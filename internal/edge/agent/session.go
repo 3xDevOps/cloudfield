@@ -83,11 +83,16 @@ type session struct {
 }
 
 func (s *session) send(m edgeproto.Message) error {
+	return s.sendBy(time.Now().Add(writeTimeout), m)
+}
+
+// sendBy sends m, giving up at deadline.
+func (s *session) sendBy(deadline time.Time, m edgeproto.Message) error {
 	data, err := edgeproto.EncodeControl(m)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	if err := s.c.Write(ctx, websocket.MessageText, data); err != nil {
 		return fmt.Errorf("edgeagent: send: %w", err)
@@ -480,6 +485,9 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go a.pushDirectory(sctx, s)
+	if s.confirmsClaims {
+		go a.replayPending(sctx, s)
+	}
 	go a.ping(sctx, s)
 	go a.chooseRegional(sctx, s, ready.RegionalRelays)
 	recorded := make(chan struct{})
@@ -507,15 +515,15 @@ func (a *Agent) session(ctx context.Context) (time.Duration, error) {
 // answer settles the owner; an edge that does not confirm claims, as
 // after a rollback of the edge, never answers, so the claim is dropped.
 func (a *Agent) reconcileOwner(s *session, state string) error {
-	switch p, err := a.state.PendingClaim(); {
+	switch p, err := a.state.pendingOf(s.edgeKey); {
 	case err != nil:
 		return err
 	case p != nil && s.confirmsClaims:
 		return a.reportPending(s)
 	case p != nil:
-		slog.Warn("edge: the edge no longer confirms claims, so the claim waiting for it is dropped; claim again with a new code from `sudo cloudfield-server edge claim-code`",
+		slog.Warn("edge: "+errNoConfirm.Error(),
 			"edge", a.origin, "owner_provider", p.Owner.Provider, "owner_subject", p.Owner.Subject)
-		if err := a.state.RemovePendingClaim(); err != nil {
+		if _, err := a.state.removePendingIf(s.edgeKey, p.ConnID); err != nil {
 			return err
 		}
 	}
@@ -674,7 +682,17 @@ func (a *Agent) EdgeKey() ed25519.PublicKey {
 func (a *Agent) setLive(s *session) {
 	a.mu.Lock()
 	a.live = s
+	close(a.liveChanged)
+	a.liveChanged = make(chan struct{})
 	a.mu.Unlock()
+}
+
+// watchLive returns the live control connection and a channel closed
+// once it changes.
+func (a *Agent) watchLive() (*session, <-chan struct{}) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.live, a.liveChanged
 }
 
 func (a *Agent) setEdgeState(state string) error {
@@ -709,18 +727,10 @@ func (a *Agent) setClaimed(reports uint64) error {
 // such as `aether-server device approve` accepting an invitation. An
 // unchanged directory is not sent again. When the owner's identity is no
 // longer a member's, the server is ownerless: the agent forgets the owner
-// and tells the edge. Each refresh also reports a pending claim again,
-// such as one an earlier server process wrote after this session
-// enrolled.
+// and tells the edge.
 func (a *Agent) pushDirectory(ctx context.Context, s *session) {
 	var sent []edgeproto.DirectoryEntry
-	refreshed := false
 	for {
-		if refreshed {
-			if err := a.reportPending(s); err != nil && ctx.Err() == nil {
-				slog.Error("edge: report the pending claim", "error", err)
-			}
-		}
 		// The owner is read before the directory: a claim or a transfer
 		// records an owner only once its member is in the directory.
 		owner, err := a.state.Owner()
@@ -743,9 +753,7 @@ func (a *Agent) pushDirectory(ctx context.Context, s *session) {
 		case <-ctx.Done():
 			return
 		case <-a.cfg.SSH.EdgeDirectoryChanged():
-			refreshed = false
 		case <-time.After(a.directoryRefresh):
-			refreshed = true
 		}
 	}
 }
@@ -790,7 +798,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 		case edgeproto.OwnerTransferResult:
 			s.transferAnswered(m)
 		case edgeproto.ClaimResult:
-			if err := a.claimAnswered(m); err != nil {
+			if err := a.claimAnswered(s, m); err != nil {
 				return err
 			}
 		case edgeproto.AccountDeleted:
@@ -804,7 +812,7 @@ func (a *Agent) serve(run, ctx context.Context, s *session) error {
 			}
 		case edgeproto.Unenroll:
 			a.closeRelayed()
-			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemovePendingClaim()); err != nil {
+			if err := errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(s.edgeKey, false)); err != nil {
 				return err
 			}
 			return errors.New("the owner removed this server at the edge; it stays reachable directly and over the tailnet")
@@ -832,7 +840,7 @@ func (a *Agent) Leave(ctx context.Context) error {
 		return fmt.Errorf("edgeagent: leave %s: %w", a.origin, err)
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
-	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.ClearOwner(), a.state.RemoveClaimCode(), a.state.RemovePendingClaim())
+	return errors.Join(a.setEdgeState(edgeproto.StateUnclaimed), a.state.forgetClaim(e.ready.EdgeKey, true))
 }
 
 // maxDialMessage bounds the refusal text a DialError keeps.

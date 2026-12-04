@@ -372,30 +372,52 @@ refused: internal error`, which `edge status` shows, and the claim completes onc
 the edge stores it. If no answer comes in time, the claim fails with `the claim
 failed on the server: the edge has not confirmed the claim within 10s; the
 server reports it again as it reconnects and every 1m0s. Check with `cloudfield
-link <server id>` in a minute`. Another claim meanwhile is refused with `a claim
-of this server waits for the edge to confirm it; retry in a minute`. `edge
-leave`, and the owner removing the server at the edge, end the wait without an
-owner.
+link <server id>` in a minute`. Meanwhile another claim is refused with `a claim
+of this server waits for the edge to confirm it; retry in a minute`, and `edge
+claim-code` with `the claim by github account <login> waits for the edge to
+confirm it (since <time>), so no new code is issued`. `edge leave`, and the
+owner removing the server at the edge, end the wait without an owner.
+
+The edge keeps what it needs to record a claim for 60 seconds from when the
+claim connection opened. A claim it has not stored by then, because the server
+was stopped that long or the edge's database kept failing, is refused when the
+server reports it again, as below with `no claim grant remains for connection
+<id>; the owner was not recorded`; `edge status` then shows the claim code again
+instead of the waiting claim.
 
 If the edge refuses the claim, the server logs, and the claim fails with, `the
 edge did not record the claim: ownership report refused: <reason>. The server
-stays unclaimed; if the edge restarted or lost the claim, claim again with a new
-code from `sudo cloudfield-server edge claim-code``. The code keeps the attempt
-spent and claims again while it has attempts left.
+stays unclaimed; claim again with the same code while it is valid, otherwise
+with a new one from `sudo cloudfield-server edge claim-code --admin <member
+id>``. The server already made the claimant an admin, so a new code needs
+`--admin`. The code keeps the attempt spent, and claims again, while it has
+attempts left, only for the same account: another account is refused with `this
+claim code was already used by github account <subject>, whose claim the edge
+did not record, so only that account claims with it again; another account
+needs a new code from ...`.
 
 One case always needs a second claim: the edge restarts after the report reached
 it and before it stored the claim. The edge holds claim connections in memory
-only, so the claim fails as the edge stops, with `ssh handshake with <server
+only, so the claim fails as the edge stops, and `cloudfield link --claim` prints
+the connection error, such as `ssh handshake with <server
 id>.edge.aether.invalid: ssh: handshake failed: failed to get reader: failed to
-read frame header: EOF`, and the edge refuses the report the server sends again with `no claim
-grant remains for connection <id>; the owner was not recorded`, which the
-server logs as above. Run `cloudfield link --claim` again.
+read frame header: EOF`, then `The claim was not confirmed. If the edge
+restarted before storing it, run the same command again.` The edge refuses the
+report the server sends again with `no claim grant remains for connection <id>;
+the owner was not recorded`, which the server logs as above. Run the same
+`cloudfield link --claim` command again.
+
+A claim is bound to the edge key pinned when it came in. If `sudo
+cloudfield-server edge trust` pins another key before the edge answers, the
+claim is dropped with `the pinned edge key is now <fingerprint>, not
+<fingerprint>, the key of the edge this claim came through ... claim again once
+the server is connected to the edge holding the pinned key`.
 
 An edge from before claim confirmation does not offer it in its `ready`: the
 server records the owner as soon as it has sent the report, as earlier servers
 did. A claim still waiting when the server connects to such an edge, as after
 the edge is rolled back, is dropped with a warning in the server's log; claim
-again.
+again with the same code.
 
 ### Checking the connection
 
