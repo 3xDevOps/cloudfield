@@ -224,7 +224,7 @@ func (w *vmWatch) follow() (bool, error) {
 		case ev.Diff != nil:
 			failure = w.record(ev.Diff)
 		default:
-			failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head)
+			_, failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head)
 		}
 		if failure != nil {
 			if now := time.Now(); now.Sub(w.lastWarn) >= diffWarnInterval {
@@ -420,38 +420,38 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
 // its checkout's HEAD moved to: the server copies the commit's objects from
 // the VM and imports them into the workspace repo, as publishRunBranch does
 // from a checkout on its own disk.
-func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) error {
+func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) (string, error) {
 	if !validObjectID(head) {
-		return fmt.Errorf("%w: %q", ErrInvalidObjectID, head)
+		return "", fmt.Errorf("%w: %q", ErrInvalidObjectID, head)
 	}
 	if err := e.checkBranchName(ctx, meta.Branch); err != nil {
-		return err
+		return "", err
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
-		return err
+		return "", err
 	}
 	store, err := e.vmStore(ctx, run, meta)
 	if err != nil {
-		return err
+		return "", err
 	}
 	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Until head is staged, it may be on the VM's disk alone: cleanup keeps
 	// that disk while what the VM reported is not what is staged. git keeps
 	// no ref to an object it lacks, so this is a file.
 	if err = os.WriteFile(filepath.Join(store, vmReportedFile), []byte(head+"\n"), 0o600); err != nil {
-		return fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
+		return "", fmt.Errorf("gitengine: record the HEAD session %s reported: %w", run, err)
 	}
 	have, err := e.refTip(ctx, repo, ref)
 	if err != nil {
-		return err
+		return "", err
 	}
 	last, err := e.refTip(ctx, store, staged)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// A session that staged nothing yet has its branch where it was made,
 	// at the fork point: that is what it published.
@@ -462,7 +462,7 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// published, it is not published again over a branch a member deleted or
 	// pushed past.
 	if head == last && head != have && (have == "" || e.isAncestor(ctx, repo, head, have)) {
-		return nil
+		return have, nil
 	}
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
@@ -476,20 +476,20 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 		_, err = e.git(ctx, store, "update-ref", staged, head)
 		lock.Unlock()
 		if err != nil {
-			return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
+			return "", fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 		}
-		return nil
+		return head, nil
 	}
 	bound, err := e.publishBound(ctx, run, repo, head)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// The VM leaves out what it shares with any branch or tag of the
 	// workspace, such as a base branch or a tagged release it merged, and
 	// with the HEAD it last staged, which a refused publish leaves unpublished.
 	shared, err := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)", "refs/heads/", "refs/tags/")
 	if err != nil {
-		return err
+		return "", err
 	}
 	haves := append([]string{meta.Base, have, last}, strings.Fields(shared)...)
 	// The copy into the session's store is bounded by what one copy may
@@ -499,41 +499,41 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 		if errors.Is(err, errPackTooLarge) {
 			// No copy can bring this HEAD, so cleanup does not wait for it.
 			if rmErr := os.Remove(filepath.Join(store, vmReportedFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return fmt.Errorf("gitengine: forget the HEAD session %s reported: %w", run, rmErr)
+				return "", fmt.Errorf("gitengine: forget the HEAD session %s reported: %w", run, rmErr)
 			}
-			return fmt.Errorf("gitengine: session %s: %w: its new commits are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, maxVMHistoryBytes, err)
+			return "", fmt.Errorf("gitengine: session %s: %w: its new commits are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, maxVMHistoryBytes, err)
 		}
-		return err
+		return "", err
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
-		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
+		return "", fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)
 	}
 	return e.importVMHead(ctx, run, meta, repo, store, head, have, bound)
 }
 
 // importVMHead stages head, already in the session's store, and imports it
 // into the workspace repo as the run branch, which read have before.
-func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMeta, repo, store, head, have string, bound int64) error {
+func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMeta, repo, store, head, have string, bound int64) (string, error) {
 	staged, ref, err := publishRefs(run, meta)
 	if err != nil {
-		return err
+		return "", err
 	}
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
 	now, err := e.refTip(ctx, repo, ref)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if now != have && now != head && e.isAncestor(ctx, store, head, now) {
 		// The branch advanced to a descendant of this head while we fetched,
 		// so a publish that started later has already landed; do not move it
 		// back. A branch still at the tip we read (now == have) is an
 		// intentional move to publish, an older-commit reset included.
-		return nil
+		return now, nil
 	}
 	if _, err = e.git(ctx, store, "update-ref", staged, head); err != nil {
-		return fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
+		return "", fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
 	// The import copies the commit's objects a second time, into the workspace
 	// repo, so it reserves its share of the free disk as the store receive
@@ -544,7 +544,7 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	// bound must not hold the rest of the disk from every other receive.
 	need, err := e.importSize(ctx, repo, store, head)
 	if err != nil {
-		return fmt.Errorf("gitengine: publish session branch %s: size its import: %w", run, err)
+		return "", fmt.Errorf("gitengine: publish session branch %s: size its import: %w", run, err)
 	}
 	// The import writes no more than its limit: past it the bound refuses
 	// it, so a refusal is not mistaken for a disk the import could not use.
@@ -552,33 +552,33 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	want := min(need, limit)
 	grant, err := e.reserveVMReceive(repo, want)
 	if err != nil {
-		return fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
 	}
 	defer e.releaseVMReceive(grant)
 	if grant < want {
-		return fmt.Errorf("gitengine: publish session branch %s: %w: its import needs about %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, want)
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs about %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, want)
 	}
 	// The branch moves only from the tip the caller checked: a push that
 	// landed since, other than one past this head, fails the move.
 	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, false, true)
 	if limit < bound && errors.Is(err, errPackTooLarge) {
-		return fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
 	}
 	if err != nil {
-		return e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
+		return "", e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
 	e.forgetRefusal(run)
 	// As for a checkout on the server's disk, cleanup may later rewrite the
 	// branch from this tip, which the session published itself.
 	if after == head {
 		if _, err = e.git(ctx, store, "update-ref", publishedTipRef, head); err != nil {
-			return fmt.Errorf("gitengine: record the tip session %s published: %w", run, err)
+			return "", fmt.Errorf("gitengine: record the tip session %s published: %w", run, err)
 		}
 	}
 	if after != have {
 		e.publishBranch(ctx, run, have, after)
 	}
-	return nil
+	return after, nil
 }
 
 // importSize is about what importing head from store writes into repo: the

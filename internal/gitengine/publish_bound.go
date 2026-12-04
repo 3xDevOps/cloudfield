@@ -614,7 +614,8 @@ const vmReportedFile = "reported-head"
 // publishStaged publishes, from the session's store alone, the HEAD a VM's
 // last publish staged there, when it is ahead of the run branch: the VM may
 // be stopped. It writes nothing over a branch a member deleted or moved
-// elsewhere. It returns that HEAD, or "" when there is nothing to publish.
+// elsewhere. It returns the tip it leaves the branch at, or "" when there is
+// nothing to publish.
 func (e *Engine) publishStaged(ctx context.Context, run domain.RunID, meta runMeta) (string, error) {
 	repo, tip, err := e.publishedTip(ctx, run, meta)
 	if err != nil {
@@ -631,5 +632,5 @@ func (e *Engine) publishStaged(ctx context.Context, run domain.RunID, meta runMe
 	if err != nil {
 		return "", err
 	}
-	return head, e.importVMHead(ctx, run, meta, repo, store, head, tip, bound)
+	return e.importVMHead(ctx, run, meta, repo, store, head, tip, bound)
 }

@@ -477,7 +477,7 @@ func TestAVMImportMovesTheBranchOnlyFromTheCheckedTip(t *testing.T) {
 	have := runCheckoutGit(t, repo, "rev-parse", ref)
 	member := runCheckoutGit(t, repo, append(strings.Fields(testAuthor), "commit-tree", "-p", ref, "-m", "a member's push", ref+"^{tree}")...)
 	runCheckoutGit(t, repo, "update-ref", ref, member)
-	if err = e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, defaultPublishBound); err == nil {
+	if _, err = e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, defaultPublishBound); err == nil {
 		t.Fatal("importVMHead over a member's push since the check = nil, want the move refused")
 	}
 	if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != member {
@@ -540,7 +540,8 @@ func TestAVMImportReservesNoMoreThanItsBoundLetsItWrite(t *testing.T) {
 	have := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
 	imported := make(chan error, 1)
 	go func() {
-		imported <- e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, 20000)
+		_, importErr := e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, 20000)
+		imported <- importErr
 	}()
 	waitFor(t, func() bool { _, statErr := os.Stat(started); return statErr == nil })
 	e.vmReceiveMu.Lock()
