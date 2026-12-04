@@ -771,11 +771,23 @@ func (e *Engine) publishCheckout(ctx context.Context, run domain.RunID, meta run
 		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
 	}
 	e.forgetRefusal(run)
+	// Cleanup may later rewrite the branch from this tip, which the session
+	// itself published, as when it amended a commit after the publish. A
+	// later publish's tip, which the branch went on to, is not this one's.
+	if after == head {
+		if _, err = e.git(ctx, scratch, "update-ref", publishedTipRef, head); err != nil {
+			return "", fmt.Errorf("gitengine: record the tip session %s published: %w", run, err)
+		}
+	}
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}
 	return after, nil
 }
+
+// publishedTipRef, in a session's store, names the last tip a publish of
+// the session moved its branch to. Members cannot write the store.
+const publishedTipRef = "refs/aether/published"
 
 // removeRunCheckout deletes the checkout and identity, not recorded diff
 // history or source branches. Snapshot objects are detached from the checkout's

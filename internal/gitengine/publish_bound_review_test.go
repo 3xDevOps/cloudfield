@@ -255,3 +255,37 @@ func TestCleanupsPublishOutlivesTheRemovalDeadline(t *testing.T) {
 		t.Fatalf("RemoveRunCheckout once published: %v", err)
 	}
 }
+
+// Checkout cleanup publishes an amend of a tip the session published itself:
+// the session rewrote its own commit, which no member holds.
+func TestCleanupPublishesAnAmendOfATipTheSessionPublished(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "amend", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := commitRandom(t, checkout, "small.bin", 100)
+	if got, pubErr := e.PublishRunBranch(ctx, "run1"); pubErr != nil || got != first {
+		t.Fatalf("PublishRunBranch = %q, %v; want %s", got, pubErr, first)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	data := make([]byte, 100_000)
+	_, _ = rand.Read(data)
+	if err = os.WriteFile(filepath.Join(checkout, "big.bin"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "add", "big.bin")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "--amend", "--no-edit")...)
+	amend := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch of the amend = %v, want a refusal", err)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatalf("RemoveRunCheckout once the bound is raised: %v", err)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != amend {
+		t.Fatalf("%s = %s after cleanup, want the amend %s", branch, tip, amend)
+	}
+}

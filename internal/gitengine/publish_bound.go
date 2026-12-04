@@ -434,10 +434,11 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			err = fmt.Errorf("its branch %s is gone and no other ref holds its HEAD %s", meta.Branch, head)
 		}
 	case head == tip || e.isAncestor(ctx, repo, head, tip):
-	case e.isAncestor(ctx, store, tip, head):
+	case e.isAncestor(ctx, store, tip, head) || e.publishedBySession(ctx, store, tip):
 		// The branch moves only from the tip checked here, and the publish is
 		// not cut at the removal's deadline: it ends itself once its pack
-		// stops arriving.
+		// stops arriving. A tip the session published itself may be rewritten,
+		// as the session rewrote it after an amend.
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head)
 	default:
 		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
@@ -446,6 +447,13 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return fmt.Errorf("gitengine: keep the checkout of session %s, whose commits are not published: %w", run, err)
 	}
 	return nil
+}
+
+// publishedBySession reports whether tip is the last tip a publish of the
+// session moved its branch to, as its store records.
+func (e *Engine) publishedBySession(ctx context.Context, store, tip string) bool {
+	recorded, err := e.refTip(ctx, store, publishedTipRef)
+	return err == nil && recorded == tip
 }
 
 // publishedTip is run's workspace repository and its branch's tip there, ""

@@ -435,7 +435,9 @@ After a session ends, its refused commits stay with its checkout on the
 server's disk; nothing publishes them until the checkout is due
 for cleanup, `--checkout-ttl` (72 hours) after the session ended. Cleanup
 removes a checkout only once the session's branch holds its HEAD. When the
-branch is behind the HEAD, cleanup publishes it once. If that publish fails
+branch is behind the HEAD, or still at the last tip the session's own
+publish moved it to, as after the session amended a published commit,
+cleanup publishes it once. If that publish fails
 for any reason, the bound or another, or the branch cannot be read, cleanup
 keeps the checkout and tries again on a later pass. When a member pushed to
 the branch commits that do not hold the HEAD, cleanup writes nothing and
