@@ -1756,9 +1756,11 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
-merge queue entry, a manual run, or a pull request from a branch of this
-repository) and the repository variable `AZURE_RUNNERS` is `true`; any other
-run uses a hosted runner. The `azure-trusted` runner group accepts only jobs
+merge queue entry or a manual run) and the repository variable
+`AZURE_RUNNERS` is `true`; any other run uses a hosted runner. A pull request
+from a branch of this repository is trusted too, but runs on hosted runners
+unless the repository variable `AZURE_PULL_REQUESTS` is `true`: pull request
+runs are most of the jobs and hosted runners carry them for nothing. The `azure-trusted` runner group accepts only jobs
 that file defines at `main`, so a pull request cannot move itself onto those
 runners by editing a workflow. Its `size` input picks an Azure runner with
 4, 8 or 16 CPUs, `node` adds Node and bun, `go-cache` names the compiler
