@@ -182,12 +182,51 @@ func TestCompactionRunsTheGCAndTheLooseObjectsTask(t *testing.T) {
 	if _, catErr := e.git(ctx, repo, "cat-file", "-e", unreachable); catErr != nil {
 		t.Errorf("unreachable object gone after a compaction: %v", catErr)
 	}
-	// Only the gc task packs refs.
-	if exists(filepath.Join(repo, "refs", "aether", "held", "run-held")) {
-		t.Error("refs/aether/held/run-held is still a loose ref: git gc did not run")
+	// Only git gc writes a commit-graph.
+	if !exists(filepath.Join(repo, "objects", "info", "commit-graph")) {
+		t.Error("no objects/info/commit-graph after a compaction: git gc did not run")
 	}
 	if _, revErr := e.git(ctx, repo, "rev-list", "--objects", "refs/aether/held/run-held"); revErr != nil {
 		t.Errorf("objects refs/aether/held/run-held reaches after the compaction: %v", revErr)
+	}
+}
+
+// pack-refs holds packed-refs.lock, which every ref deletion takes, and
+// reflog expire holds each ref's lock while it walks that ref's history;
+// a ref update waits 100 ms for it (core.filesRefLockTimeout). The
+// compaction runs neither, so no ref update waits for it.
+func TestCompactionLeavesRefsAndReflogsAlone(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := writeLooseCommit(t, e, repo, "refs/aether/held/run-held", "held", 40, 200)
+	// A reflog entry from 1970, which reflog expire would drop.
+	old := "0000000000000000000000000000000000000000 " + commit + " Compact Test <compact@example.test> 1 +0000\tbackdated\n"
+	logs := filepath.Join(repo, "logs", "refs", "heads", "kept")
+	if err = os.MkdirAll(filepath.Dir(logs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(logs, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.git(ctx, repo, "update-ref", "--no-deref", "refs/heads/kept", commit); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.compactRepo(ctx, "ws1"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(repo, "objects", "info", "commit-graph")) {
+		t.Fatal("no objects/info/commit-graph after a compaction: git gc did not run")
+	}
+	if !exists(filepath.Join(repo, "refs", "aether", "held", "run-held")) {
+		t.Error("the compaction packed refs/aether/held/run-held: pack-refs ran")
+	}
+	if log, readErr := os.ReadFile(logs); readErr != nil || !strings.Contains(string(log), "backdated") {
+		t.Errorf("reflog of refs/heads/kept after a compaction = %q (%v), want its 1970 entry: reflog expire ran", log, readErr)
 	}
 }
 

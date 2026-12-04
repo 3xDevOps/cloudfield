@@ -2203,7 +2203,8 @@ reachable loose objects once git estimates more than `gc.auto` of them (6,700
 by default, estimated from `objects/17`); then `git maintenance run --auto
 --task=loose-objects`, which packs every loose object once there are 6,700
 (`maintenance.loose-objects.auto`); then `git prune-packed`. It deletes no
-object: `gc.pruneExpire=never` keeps unreachable ones, in a pack. Only the
+object: `gc.pruneExpire=never` keeps unreachable ones, in a pack. It packs no
+refs and expires no reflogs, so no ref update waits for it. Only the
 evidence prune ([privacy.md](privacy.md)) deletes objects. A compaction usually takes a few
 seconds. While it runs, a launch in that workspace waits for it before
 cloning, and that workspace's evidence prune and its deletion wait for it;

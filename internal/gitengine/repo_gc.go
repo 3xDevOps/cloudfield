@@ -195,7 +195,11 @@ func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) error {
 	}
 	// A detached gc would go on rewriting the repository after the locks
 	// are released.
-	env := e.gitEnv("gc.autoDetach=false", "gc.pruneExpire=never", "maintenance.loose-objects.auto=6700")
+	// Without pack-refs and reflog expire the gc takes no ref lock, which
+	// a ref update or deletion would otherwise wait for and fail on
+	// (builtin/gc.c, gc_config and gc_before_repack).
+	env := e.gitEnv("gc.autoDetach=false", "gc.pruneExpire=never", "gc.packRefs=false",
+		"gc.reflogExpire=never", "gc.reflogExpireUnreachable=never", "maintenance.loose-objects.auto=6700")
 	for _, args := range [][]string{
 		{"gc", "--auto", "--quiet"},
 		{"maintenance", "run", "--auto", "--quiet", "--task=loose-objects"},
