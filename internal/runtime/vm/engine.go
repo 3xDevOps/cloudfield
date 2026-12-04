@@ -62,6 +62,9 @@ const (
 	stateDiskBytes = 1 << 30
 	minMemoryMiB   = 256
 	bootTimeout    = 90 * time.Second
+	// unitStopTimeout outlasts the unit's TimeoutStopSec, after which systemd
+	// kills what is left.
+	unitStopTimeout = 30 * time.Second
 	// helperRedial is how often a wait for a booting or restored guest's
 	// helper ends the client's reconnect backoff.
 	helperRedial = 10 * time.Millisecond
@@ -650,7 +653,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.path(rec.Key, launchFile), data); err != nil {
+	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -669,7 +672,22 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if rec.Lifetime > 0 {
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
-	properties = append(properties, sandbox(filepath.Dir(e.root), e.cfg.Monitor[0], rec, l)...)
+	if err := e.stopUnit(ctx, rec.Key); err != nil {
+		return err
+	}
+	if err := checkReveal(l.Reveal); err != nil {
+		return err
+	}
+	version, versionErr := e.units.ManagerVersion(ctx)
+	if versionErr != nil {
+		return versionErr
+	}
+	dataDir := filepath.Dir(e.root)
+	realDataDir, resolveErr := filepath.EvalSymlinks(dataDir)
+	if resolveErr != nil {
+		return fmt.Errorf("vm runtime: resolve the data directory %s: %w", dataDir, resolveErr)
+	}
+	properties = append(properties, sandbox(dataDir, realDataDir, e.cfg.Monitor[0], rec, l, version >= privatePIDsSince)...)
 	argv := append(append([]string{}, e.cfg.Monitor...), e.dir(rec.Key))
 	if err := os.Rename(logPath, logPath+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: keep the last monitor log of VM %s: %w", rec.Key, err)
@@ -681,6 +699,24 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if err := e.units.Start(ctx, unitName(rec.Key), argv, properties); err != nil {
 		return err
+	}
+	return nil
+}
+
+// stopUnit waits until no process of key's last unit is left: a unit still
+// deactivating reads as inactive.
+func (e *engine) stopUnit(ctx context.Context, key string) error {
+	stopCtx, cancel := context.WithTimeout(ctx, unitStopTimeout)
+	defer cancel()
+	if err := e.units.Stop(stopCtx, unitName(key)); err != nil {
+		return fmt.Errorf("vm runtime: stop the last unit of VM %s: %w", key, err)
+	}
+	_, err := os.Stat(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	switch {
+	case err == nil:
+		return fmt.Errorf("vm runtime: the last unit of VM %s still has processes after it stopped", key)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("vm runtime: check that the last unit of VM %s stopped: %w", key, err)
 	}
 	return nil
 }
