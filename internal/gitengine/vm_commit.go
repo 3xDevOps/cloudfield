@@ -85,6 +85,35 @@ func (e *Engine) recordFinal(run domain.RunID, tree, head string) error {
 	return e.writeRunMeta(run, meta)
 }
 
+// CheckoutSettled reports, without asking the VM, whether SealCheckout is
+// worth its staging: the diff watch of every checkout of run stopped with
+// its last snapshot recorded, and that tree is the tree of the commit its
+// branch is published at. A checkout the server already knows holds
+// uncommitted work, or knows nothing recent about, is not.
+func (e *Engine) CheckoutSettled(ctx context.Context, run domain.RunID) bool {
+	keys, err := e.extraKeys(run, false)
+	if err != nil {
+		return false
+	}
+	for _, key := range append([]domain.RunID{run}, keys...) {
+		meta, metaErr := e.readRunMeta(key)
+		if metaErr != nil || !meta.VM || meta.Spare {
+			return false
+		}
+		e.mu.Lock()
+		tree := e.settled[key]
+		e.mu.Unlock()
+		repo, repoErr := e.existingRepoPath(meta.Workspace)
+		if tree == "" || repoErr != nil {
+			return false
+		}
+		if published, _ := e.git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+meta.Branch+"^{tree}"); published != tree {
+			return false
+		}
+	}
+	return true
+}
+
 // SealCheckout is for a session whose VM is about to be saved with the
 // session's processes frozen in it, so nothing can change a checkout
 // afterwards. It reports whether every checkout of run holds nothing

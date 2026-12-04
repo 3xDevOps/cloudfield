@@ -105,7 +105,9 @@ type vmCheckoutGit struct {
 	final map[domain.RunID]bool
 }
 
-func (g *vmCheckoutGit) IsVMCheckout(domain.RunID) bool { return g.committed.Load() }
+func (g *vmCheckoutGit) CheckoutSettled(context.Context, domain.RunID) bool {
+	return g.committed.Load()
+}
 
 func (g *vmCheckoutGit) SealCheckout(_ context.Context, run domain.RunID) (bool, error) {
 	if !g.rt.serves(run) {

@@ -1906,17 +1906,23 @@ What applies to both steps:
   for a running one, with one exception: a session asleep on disk whose
   checkouts held nothing uncommitted when it was saved ends as it lies,
   and its VM is not restored.
-- To know that, a save the idle sweep makes first freezes the session's
-  processes in the guest and has the guest stage each checkout as it does
-  for the final commit. When every staged tree is the tree of its `HEAD`,
-  the server publishes the session branch and records the commit, the guest
-  writes its disks and is paused, and the wake thaws the processes. A
-  session with uncommitted work, or whose guest cannot freeze it, is thawed
-  at once, saved as before and woken to end; its uncommitted content is
-  staged in the guest and not copied to the server. So is one whose guest did not
-  write its disks before the pause, and one the memory guard saved frozen
-  or a server restart found asleep in memory, which are saved without
-  being asked. A process that root in the VM moved out of the
+- To know that, a save the idle sweep makes compares, for each checkout,
+  the last diff snapshot, which it takes as it lets go of the diff watch,
+  with the commit the session branch is published at. Only when they are
+  the same tree does it freeze the session's processes in the guest and
+  have the guest stage each checkout as it does for the final commit. When
+  every staged tree is the tree of its `HEAD`, the server publishes the
+  session branch and records the commit, the guest writes its disks and is
+  paused, and the wake thaws the processes. A session whose snapshot shows
+  uncommitted work, or whose last snapshot was not recorded, as one over
+  the snapshot size limit is not, is saved as before, with no freeze and
+  no staging, and woken to end. So is one whose guest cannot freeze it or
+  whose staging finds a change made after the snapshot, which is thawed at
+  once; one whose guest did not write its disks before the pause; and one
+  a server restart found asleep in memory. A save the server makes because
+  the host is short of memory, for the memory guard or to admit a launch
+  or a wake, never freezes or stages: it frees the memory first, and the
+  session is woken to end. A process that root in the VM moved out of the
   session's cgroup is not frozen, and a file it writes to the checkout
   between the staging and the pause is in the saved memory only.
 

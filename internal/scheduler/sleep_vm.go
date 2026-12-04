@@ -204,8 +204,10 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	} else {
 		s.mu.Lock()
 		// A save the memory guard or admission makes is for memory the host
-		// lacks: a wake waits for it, and is admitted like any other.
-		if entry.memorySaving == 0 {
+		// lacks: a wake waits for it, and is admitted like any other. It
+		// does not wait for the guest to stage a checkout either.
+		forMemory := entry.memorySaving > 0
+		if !forMemory {
 			entry.abortSleep = cancel
 			if entry.wakeWaits && s.superCtx.Err() == nil {
 				cancel()
@@ -213,7 +215,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		}
 		s.mu.Unlock()
 		detachErr = s.detachForSave(saveCtx, entry)
-		sealed = s.sealForSave(saveCtx, entry)
+		sealed = !forMemory && s.sealForSave(saveCtx, entry)
 		saveErr = saver.Save(saveCtx, cid)
 		// A save cut short by a wake says so; one that failed otherwise
 		// while a wake came in keeps its own error for the log.
@@ -267,11 +269,13 @@ const sealTimeout = 30 * time.Second
 // wake. It reports whether that is recorded; a session with uncommitted
 // work, or whose guest cannot freeze it, runs on until the save pauses it,
 // and is woken to end as before. The wake thaws a session saved frozen.
+// Only checkouts the diff watch, just stopped, left settled are tried: the
+// staging of any other costs the guest what the wake spends again.
 func (s *Scheduler) sealForSave(ctx context.Context, entry *supervised) bool {
 	s.mu.Lock()
 	run, cid := entry.runID, entry.containerID
 	s.mu.Unlock()
-	if !s.cfg.Git.IsVMCheckout(run) {
+	if !s.cfg.Git.CheckoutSettled(ctx, run) {
 		return false
 	}
 	sealCtx, cancel := context.WithTimeout(ctx, sealTimeout)

@@ -114,7 +114,10 @@ type Engine struct {
 	mu            sync.Mutex
 	watches       map[domain.RunID]watcher
 	registry      map[domain.RunID]runInfo
-	closed        bool
+	// settled holds, for a VM checkout whose diff watch stopped with the
+	// VM's last snapshot recorded, that snapshot's tree.
+	settled map[domain.RunID]string
+	closed  bool
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -201,6 +204,7 @@ func New(cfg Config) (*Engine, error) {
 		checkoutsRoot:      checkoutsRoot,
 		watches:            make(map[domain.RunID]watcher),
 		registry:           make(map[domain.RunID]runInfo),
+		settled:            make(map[domain.RunID]string),
 		snapshotLocks:      make(map[domain.RunID]*sync.Mutex),
 		repoLocks:          make(map[domain.WorkspaceID]*sync.RWMutex),
 		captureIDs:         make(map[domain.RunID]map[string]treeEntry),
@@ -302,6 +306,7 @@ func (e *Engine) RemoveWorkspaceRepo(ctx context.Context, ws domain.WorkspaceID)
 	for run, info := range e.registry {
 		if info.workspace == ws {
 			delete(e.registry, run)
+			delete(e.settled, run)
 		}
 	}
 	e.mu.Unlock()

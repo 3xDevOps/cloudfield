@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -94,5 +95,58 @@ func TestAStopDoesNotWaitForAWatchThatCannotStart(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(p.guestDir, string(testRun)+".diffsnap", "history-gap")); err != nil {
 		t.Fatalf("the last snapshot is no history gap: %v", err)
+	}
+}
+
+// A checkout is settled, so worth staging for a seal, only once its watch
+// stopped with its last snapshot recorded and that tree is its published
+// commit's: not before any watch, not with uncommitted work, and not when
+// the last snapshot was refused for its size.
+func TestOnlyACheckoutLeftCommittedIsSettled(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	// The session works while its checkout is watched.
+	after := func(work func()) bool {
+		t.Helper()
+		if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+			t.Fatal(err)
+		}
+		work()
+		p.host.StopDiffWatch(testRun)
+		return p.host.CheckoutSettled(ctx, testRun)
+	}
+	if p.host.CheckoutSettled(ctx, testRun) {
+		t.Fatal("a checkout no watch has snapshotted is settled")
+	}
+	if !after(func() {}) {
+		t.Fatal("an untouched checkout is not settled after its watch stopped")
+	}
+	if after(func() {
+		if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte("work\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Fatal("a checkout with an uncommitted file is settled")
+	}
+	if !after(func() {
+		// A watch reports only a HEAD that moves once it runs.
+		if err := os.WriteFile(filepath.Join(p.checkout, "more.txt"), []byte("more\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p.nextDiff(t, hasFile("more.txt"))
+		runGit(t, p.checkout, "add", "-A")
+		runGit(t, p.checkout, "commit", "--quiet", "-m", "agent work")
+	}) {
+		t.Fatal("a checkout whose work is committed is not settled")
+	}
+	// Renamed in whole, so no snapshot sees part of it.
+	partial := filepath.Join(p.guestDir, "results.bin")
+	randomFile(t, partial, gitengine.MaxSnapshotInputBytes+(2<<20))
+	if after(func() {
+		if err := os.Rename(partial, filepath.Join(p.checkout, "results.bin")); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Fatal("a checkout whose last snapshot was refused for its size is settled")
 	}
 }

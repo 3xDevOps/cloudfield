@@ -1,9 +1,14 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // A session whose VM was saved with nothing uncommitted in its checkout
@@ -92,5 +97,56 @@ func TestAFailedSaveUnsealsTheCheckout(t *testing.T) {
 	c := e.container(t, run.ID)
 	if state := e.sched.Sleep(run.ID); state.AsleepSince != nil || vg.CheckoutSealed(run.ID) || containerState(c) != "running" {
 		t.Fatalf("after the failed save the session is %+v, sealed %v, in a %s VM; want awake, unsealed and running", state, vg.CheckoutSealed(run.ID), containerState(c))
+	}
+}
+
+// sealCountGit is fakeGit for checkouts on a VM's disk that counts the
+// seals asked of it; settled is what the server last knew of the checkouts.
+type sealCountGit struct {
+	*fakeGit
+	settled bool
+	seals   atomic.Int32
+}
+
+func (g *sealCountGit) CheckoutSettled(context.Context, domain.RunID) bool { return g.settled }
+
+func (g *sealCountGit) SealCheckout(context.Context, domain.RunID) (bool, error) {
+	g.seals.Add(1)
+	return false, nil
+}
+
+// A session whose last recorded snapshot is not its published commit holds
+// uncommitted work as far as the server knows: its save neither freezes it
+// nor has the guest stage the checkout, which a wake to end it would do
+// again.
+func TestASaveStagesNoCheckoutKnownToHoldUncommittedWork(t *testing.T) {
+	t.Parallel()
+	var git *sealCountGit
+	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
+		git = &sealCountGit{fakeGit: cfg.Git.(*vmCheckoutGit).fakeGit}
+		cfg.Git = git
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	if saved, seals := vr.isSaved(e.container(t, run.ID).id), git.seals.Load(); !saved || seals != 0 {
+		t.Fatalf("the idle session is saved %v after %d seals of its checkout; want it saved with none", saved, seals)
+	}
+}
+
+// A save the memory guard makes is for memory the host lacks, and a wake
+// cannot cut it short: it does not wait for the guest to stage a checkout.
+func TestASaveForMemorySealsNoCheckout(t *testing.T) {
+	t.Parallel()
+	var git *sealCountGit
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(cfg *Config) {
+		git = &sealCountGit{fakeGit: cfg.Git.(*fakeGit), settled: true}
+		cfg.Git = git
+	})
+	cid := e.launchVM(t, mr, "say pong", 4<<30)
+	mr.setAvailable(3 << 30)
+	e.guard(t)
+	if saved, seals := mr.isSaved(cid), git.seals.Load(); !saved || seals != 0 {
+		t.Fatalf("the memory guard saved the idle VM %v after %d seals of its checkout; want it saved with none", saved, seals)
 	}
 }
