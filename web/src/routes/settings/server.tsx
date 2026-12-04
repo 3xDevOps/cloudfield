@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useCheckForUpdates, useUpdateNotice, useUpdateTargets } from '@/components/update-banner'
 import { checkedTime, packagedLine, verbatim } from '@/components/update-banner-shared'
 import { draftOf, limitsText, parseLimits, RunLimitsFields, useServerRunLimits } from '@/components/launch/run-limits'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Input } from '@/components/ui/input'
 import { CodeBlock } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
 import { releaseFinishedPlan } from '@/lib/commands'
 import { api, type Api } from '@/lib/api'
+import type { ServerLiveSessionLimit } from '@/lib/types'
 import { errorSentence } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { buildLabel } from '@/lib/version'
@@ -120,9 +122,10 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
         />
       </SettingsSection>
       <ReleaseChannelSection client={client} />
-      {admin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('run.release') || caps.hasMethod('server.run_limits')) && (
+      {admin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('run.release') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit')) && (
         <SettingsSection title="Admin" scope="Server · admins">
           {superAdmin && <RunLimitsRow client={client} />}
+          {superAdmin && <LiveSessionLimitRow client={client} />}
           {superAdmin && <DockerInRunsRow client={client} />}
           <RetainedContainersRow />
         </SettingsSection>
@@ -186,6 +189,95 @@ function RunLimitsRow({ client }: { client: Api }) {
         setDraft(next)
       }} placeholders={limits.default} disabled={saving} />
       {(parsed.error ?? saveError) && <p role="alert" className="text-ui-sm text-state-failed">{parsed.error ?? saveError}</p>}
+    </SettingRow>
+  )
+}
+
+function LiveSessionLimitRow({ client }: { client: Api }) {
+  const offered = useCapability().hasMethod('server.live_session_limit')
+  const identityKey = useStore((s) => s.identityKey)
+  const [read, setRead] = useState<ServerLiveSessionLimit | null>(null)
+  const [readError, setReadError] = useState<string | null>(null)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const load = useCallback(() => {
+    setReadError(null)
+    const current = () => useStore.getState().identityKey === identityKey
+    client.serverLiveSessionLimit().then(
+      (next) => current() && setRead(next),
+      (err: unknown) => current() && setReadError(errorSentence(err)),
+    )
+  }, [client, identityKey])
+  useEffect(() => {
+    setRead(null)
+    setDraft(null)
+    if (offered) load()
+  }, [offered, load])
+  if (!offered) return null
+  if (!read) {
+    return (
+      <SettingRow id="live-session-limit" label="Live sessions per member" help={readError ? null : 'Reading the limit…'}>
+        {readError && <Callout tone="failed" role="alert">{readError}</Callout>}
+        {readError && <TryAgain onClick={load} />}
+      </SettingRow>
+    )
+  }
+  const saved = read.max_live_sessions_per_member
+  const shown = draft ?? (saved ? String(saved) : '')
+  const typed = shown.trim() === '' ? 0 : Number(shown)
+  const invalid = !Number.isInteger(typed) || typed < 0 ? 'The limit must be a whole number, 0 or more.' : null
+  const suggested = read.most_live
+  const save = () => {
+    setSaving(true)
+    setSaveError(null)
+    const current = () => useStore.getState().identityKey === identityKey
+    client.serverLiveSessionLimit({ max_live_sessions_per_member: typed }).then(
+      (next) => {
+        if (!current()) return
+        setRead(next)
+        setDraft(null)
+      },
+      (err: unknown) => current() && setSaveError(errorSentence(err)),
+    ).finally(() => setSaving(false))
+  }
+  return (
+    <SettingRow
+      id="live-session-limit"
+      label="Live sessions per member"
+      labelFor="live-session-limit-input"
+      stackControl
+      help={[
+        'The most open sessions, subsessions included, one member may own. A launch past it is refused; a subsession waits until one closes. Empty or 0 is no limit.',
+        saved ? `Now: ${saved}.` : 'Now: no limit.',
+        suggested > 0 && `Suggested: ${suggested}, the most any member has open now, so nobody's open work is refused.`,
+      ].filter(Boolean).join(' ')}
+      control={(
+        <div className="flex items-center gap-2">
+          <Input
+            id="live-session-limit-input"
+            className="w-24"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={1}
+            placeholder="No limit"
+            value={shown}
+            disabled={saving}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          {suggested > 0 && String(suggested) !== shown && (
+            <Button size="sm" variant="secondary" disabled={saving} onClick={() => setDraft(String(suggested))}>
+              Use {suggested}
+            </Button>
+          )}
+          <Button size="sm" disabled={draft === null || saving || invalid !== null || typed === saved} onClick={save}>
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+      )}
+    >
+      {(invalid ?? saveError) && <p role="alert" className="text-ui-sm text-state-failed">{invalid ?? saveError}</p>}
     </SettingRow>
   )
 }

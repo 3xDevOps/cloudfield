@@ -230,9 +230,15 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation) (agai
 		return ctx.Err() == nil
 	}
 	if err != nil && !created {
+		// A member at their live session limit waits as for room, with
+		// the limit's own words.
+		var limit *store.LiveSessionLimitError
+		if errors.As(err, &limit) {
+			err = limit
+		}
 		// Queued again before the lock goes, so a cancel behind it finds
 		// the subsession in the queue.
-		waits = s.cfg.Runs.CapacityRefused(err) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit && s.wait(ctx, c, err.Error())
+		waits = (limit != nil || s.cfg.Runs.CapacityRefused(err)) && s.cfg.Now().Sub(c.CreatedAt) < capacityWaitLimit && s.wait(ctx, c, err.Error())
 		unlock()
 		if waits {
 			s.toldWaiting(ctx, c, err.Error())

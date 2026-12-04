@@ -111,6 +111,9 @@ func (s *Scheduler) Relaunch(ctx context.Context, run domain.RunID, actor domain
 		// normal recovery, otherwise a natural exit leaves the row stranded.
 		s.startSupervision(entry)
 	}
+	if err = s.cfg.Store.CheckLiveSessionLimit(ctx, old.MemberID); err != nil {
+		return nil, err
+	}
 	if old.HomeMemberID == "" && old.MemberID != old.AccountMember() {
 		return nil, fmt.Errorf("%w: session %s predates the narrowed account share, and its container still mounts the account owner's whole home; it stays closed, so launch a new session",
 			ErrInvalidTransition, run)
