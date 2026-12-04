@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -51,6 +52,11 @@ func TestAMoveEndsWithTheRowOfTheNewContainersRequests(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeRunInput}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sub.Close() }()
 			e.rt.byName(string(run.ID)).exitNow(1)
 			e.assertMovedToOwner(t, run.ID, notes)
 			waitFor(t, "the move to end", func() bool {
@@ -71,6 +77,18 @@ func TestAMoveEndsWithTheRowOfTheNewContainersRequests(t *testing.T) {
 			}
 			if !tc.permission && after.StatusSeq != before.StatusSeq {
 				t.Fatalf("status_seq %d -> %d with an unchanged row", before.StatusSeq, after.StatusSeq)
+			}
+			// A reader that cleared the run's needs during the move reads it
+			// again, though its row did not change.
+			for {
+				select {
+				case ev := <-sub.Events():
+					if p, ok := ev.Payload.(events.RunInputPayload); ok && len(p.PendingInputs) == 0 {
+						return
+					}
+				case <-time.After(waitTimeout):
+					t.Fatal("the moved session was not published again")
+				}
 			}
 		})
 	}

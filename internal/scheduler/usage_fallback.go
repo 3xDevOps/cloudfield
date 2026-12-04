@@ -1035,6 +1035,12 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	if rerr := s.refreshActivityLocked(ctx, entry); rerr != nil {
 		slog.Warn("scheduler: refresh the moved session's activity", "run", run.ID, "error", rerr)
 	}
+	// A reader that read the run during the claim held its needs back, and
+	// cleared them; an unchanged row writes nothing to have it read again.
+	entry.inputPublishPending = true
+	if perr := s.publishPendingInputLocked(ctx, entry); perr != nil {
+		slog.Warn("scheduler: publish the moved session's needs", "run", run.ID, "error", perr)
+	}
 	killed, cid := entry.killRequested, entry.containerID
 	s.mu.Unlock()
 	s.publishAccount(ctx, run.ID, from)
