@@ -8324,8 +8324,8 @@ different text recipe already there stays left out with a line naming
 `cloudfield import` with `--overwrite`, which shows only for that reason,
 not for a binary file already there, which import never replaces. While
 the plan writes a recipe, a line beside the sticky **Import** says
-`Writes ~/.aether/environment.sh, not run; it runs as you, with sudo,
-when you run it.` A file with no items reads `The file holds no
+`Writes ~/.aether/environment.sh without running it. When you run it, it
+runs as you, with sudo.` A file with no items reads `The file holds no
 preferences or notes.` when the server left its recipe alone.
 After the write the dialog lists what was added, with **Pin for me** on an
 added note the file had pinned for its exporter, and the preferences

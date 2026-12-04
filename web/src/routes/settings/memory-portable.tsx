@@ -545,7 +545,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
               {(needing > 0 || writesRecipe) && (
                 <div className="flex min-w-0 flex-col gap-1 max-sm:order-last sm:mr-auto sm:self-center">
                   {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
-                  {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath}, not run; it runs as you, with sudo, when you run it.</p>}
+                  {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath} without running it. When you run it, it runs as you, with sudo.</p>}
                 </div>
               )}
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
@@ -610,10 +610,10 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
 
 function summary(result: MemberImportResult): string {
   const added = (prefix: string) => result.items.filter((it) => it.outcome === 'add' && it.item.startsWith(prefix)).length
-  const [prefs, notes] = [added('preference '), added('note ')]
-  const counts = `Added ${counted(prefs, 'preference')} and ${counted(notes, 'note')}.`
-  if (!result.items.some((it) => it.item === 'recipe' && it.outcome === 'add')) return counts
-  return prefs + notes === 0 ? 'Wrote your environment recipe, not run.' : `${counts} Wrote your environment recipe, not run.`
+  const counts = ([['preference ', 'preference'], ['note ', 'note']] as const).filter(([prefix]) => added(prefix) > 0).map(([prefix, noun]) => counted(added(prefix), noun))
+  const sentences = counts.length > 0 ? [`Added ${counts.join(' and ')}.`] : []
+  if (result.items.some((it) => it.item === 'recipe' && it.outcome === 'add')) sentences.push('Wrote your environment recipe, not run.')
+  return sentences.length > 0 ? sentences.join(' ') : 'Added 0 preferences and 0 notes.'
 }
 
 function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {

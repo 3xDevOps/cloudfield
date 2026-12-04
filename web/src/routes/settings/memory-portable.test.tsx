@@ -357,11 +357,11 @@ describe('import', () => {
     const list = await within(dialog).findByRole('list', { name: 'Environment recipe' })
     expect(within(list).getByRole('listitem').textContent).toMatch(/^~\/\.aether\/environment\.sh \(1\.2 KB\)New$/)
     expect(list.previousElementSibling!.textContent).toBe('Read it in the export file first.')
-    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).parentElement!.textContent).toContain('Writes ~/.aether/environment.sh, not run; it runs as you, with sudo, when you run it.')
+    expect(within(dialog).getByRole('button', { name: 'Import 2 items' }).parentElement!.textContent).toContain('Writes ~/.aether/environment.sh without running it. When you run it, it runs as you, with sudo.')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 items' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
     expect(memberImport).toHaveBeenLastCalledWith({ content_base64: b64, workspaces: {}, recipe: true, plan: 'plan-1', recipe_sha256: 'ab12' })
-    expect(done.textContent).toContain('Added 1 preference and 0 notes. Wrote your environment recipe, not run.')
+    expect(done.textContent).toContain('Added 1 preference. Wrote your environment recipe, not run.')
     expect(within(done).getByRole('list', { name: 'Environment recipe' }).previousElementSibling!.textContent).toBe('Read it, then run bash ~/.aether/environment.sh in cloudfield terminal and save with cloudfield env save.')
   })
 
