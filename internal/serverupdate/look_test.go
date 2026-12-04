@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -96,4 +97,44 @@ func TestLookAtAnUnmovedPointerRunsNoCheck(t *testing.T) {
 	if got := e.svc.current().CheckedAt; !got.Equal(checked) {
 		t.Fatalf("checked at %s, want no check after %s", got, checked)
 	}
+}
+
+// A release a look's check accepted while another was pending is taken by
+// a later look once that one has applied, not at the next full check.
+func TestLookTakesAnAcceptedReleaseOnceThePendingOneApplied(t *testing.T) {
+	e := lookEnv(t, store.AutoUpdateIdle)
+	bound := lookEvery + lookEvery/10
+	e.busy = domain.ServerBusy{Runs: 1}
+	publishPointer(t, e.rel, "nightly", pointer("nightly", "v0.9.0-nightly.13", 413), releasetest.NightlyKey)
+	e.advance(t, 2*bound, func() bool { return e.pending(t) != nil })
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+	publishPointer(t, e.rel, "nightly", pointer("nightly", "v0.9.0-nightly.14", 414), releasetest.NightlyKey)
+	e.advance(t, 2*bound, func() bool { return e.svc.current().Pointers["nightly"].Build == 414 })
+	if st := e.svc.current(); st.Pointers["nightly"].Build != 414 || st.LatestVersion != "v0.9.0-nightly.14" {
+		t.Fatalf("check = %+v, want nightly.14 accepted", st)
+	}
+	e.wantPending(t, "v0.9.0-nightly.13", ServerActor)
+
+	e.busy, e.underSystemd = domain.ServerBusy{}, true
+	e.svc.Tick(t.Context())
+	if got := e.read(t, e.self); got != newServerBinary {
+		t.Fatal("nightly.13 did not apply")
+	}
+	rec, err := loadRecord(e.state)
+	if err != nil || rec == nil {
+		t.Fatalf("swap record = %+v (%v), want one", rec, err)
+	}
+	e.svc.release()
+	setRunning(t, "v0.9.0-nightly.13", 413, 0)
+	e.svc = e.restart(t)
+	if err = (&Trial{dir: e.state, rec: rec}).Commit(t.Context(), e.db, e.bus); err != nil {
+		t.Fatal(err)
+	}
+	e.wantPending(t, "", "")
+
+	took := e.advance(t, 2*bound, func() bool { return e.pending(t) != nil })
+	if took > bound+30*time.Second {
+		t.Fatalf("pending after %s (%+v), want nightly.14 within %s", took, e.pending(t), bound)
+	}
+	e.wantPending(t, "v0.9.0-nightly.14", ServerActor)
 }

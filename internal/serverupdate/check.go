@@ -179,8 +179,23 @@ func (s *Service) step(ctx context.Context) {
 		return
 	}
 	s.nextLook = now.Add(jitter(lookEvery))
-	if s.moved(ctx, channel) {
+	moved, ok := s.moved(ctx, channel)
+	switch {
+	case !ok:
+	case moved:
 		s.checkAndSchedule(ctx)
+	default:
+		// A release the last check accepted may not have been taken then:
+		// another was pending, or the last update's outcome was not yet
+		// recorded. A failing schedule keeps to its backoff instead.
+		s.checkMu.Lock()
+		st, failing := s.check, s.scheduleFails > 0
+		s.checkMu.Unlock()
+		if !failing && s.takes(ctx, st, st.latest()) {
+			scheduleCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+			s.schedule(scheduleCtx)
+			cancel()
+		}
 	}
 }
 
@@ -203,19 +218,19 @@ func (s *Service) looks(ctx context.Context) (string, bool) {
 }
 
 // moved reports whether channel's verified pointer names a release the
-// last check has not accepted. A pointer that fails to fetch or verify
-// moves nothing; the next look or check asks again.
-func (s *Service) moved(ctx context.Context, channel string) bool {
+// last check has not accepted; ok is false when the pointer failed to
+// fetch or verify, and the next look or check asks again.
+func (s *Service) moved(ctx context.Context, channel string) (moved, ok bool) {
 	lookCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	p, err := selfupdate.FetchPointer(lookCtx, s.cfg.Checker.BaseURL(), channel)
 	if err != nil {
 		slog.Debug("serverupdate: look at the channel pointer", "channel", channel, "error", err)
-		return false
+		return false, false
 	}
 	st := s.current()
-	seen, ok := st.Pointers[channel]
-	return st.Channel != channel || !ok || p.Build > seen.Build || p.Build == seen.Build && p.Hotfix > seen.Hotfix
+	seen, marked := st.Pointers[channel]
+	return st.Channel != channel || !marked || p.Build > seen.Build || p.Build == seen.Build && p.Hotfix > seen.Hotfix, true
 }
 
 // Close stops the background check.
