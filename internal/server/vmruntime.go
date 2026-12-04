@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,6 +36,13 @@ func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, min
 	images, err := vmimage.Open(filepath.Join(dataDir, "vm", "images"), kernel, docker, ledger)
 	if err != nil {
 		return nil, nil, fmt.Errorf("server: open the VM image store: %w", err)
+	}
+	changed, err := serversetup.AllowGuestHugePages(serversetup.HugePagesDir)
+	for _, c := range changed {
+		slog.Info("session VMs: changed a huge page setting of the host", "setting", c)
+	}
+	if err != nil {
+		slog.Warn("session VMs: guest memory may stay on 4 KiB pages, which makes a VM slower to boot", "error", err)
 	}
 	rt, err := vm.New(vm.Config{
 		Docker: docker, DataDir: dataDir, Images: images,
