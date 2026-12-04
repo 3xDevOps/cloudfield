@@ -69,6 +69,14 @@ type GitEngine interface {
 	// HostCheckout reports a checkout that is a directory on the server and
 	// outlives the session's sandbox; false when that cannot be told.
 	HostCheckout(run domain.RunID) bool
+	// SealCheckout is for a session frozen in a VM about to be saved: it
+	// reports whether run's checkouts hold nothing uncommitted, and then
+	// records that, with the branch published, until UnsealCheckout, which
+	// comes before the session runs again. CheckoutSealed reads the record:
+	// CommitAll and PublishRunBranch then need nothing from the VM.
+	SealCheckout(ctx context.Context, run domain.RunID) (bool, error)
+	CheckoutSealed(run domain.RunID) bool
+	UnsealCheckout(run domain.RunID) error
 }
 
 type PTYHost interface {

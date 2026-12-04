@@ -83,7 +83,7 @@ func (e *Engine) startVMWatch(ctx context.Context, workspace domain.WorkspaceID,
 	// The session runs again, so its last commit no longer stands for its
 	// checkout.
 	if meta.FinalTree != "" {
-		if err = e.recordFinalTree(run, ""); err != nil {
+		if err = e.recordFinal(run, "", ""); err != nil {
 			return err
 		}
 	}
@@ -201,7 +201,7 @@ func (w *vmWatch) follow() (bool, error) {
 		case ev.Diff != nil:
 			failure = w.record(ev.Diff)
 		default:
-			failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head)
+			failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head, false)
 		}
 		if failure != nil {
 			if now := time.Now(); now.Sub(w.lastWarn) >= diffWarnInterval {
@@ -379,8 +379,9 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, error) {
 // publishVMHead publishes the run branch at head, a commit the VM reports
 // its checkout's HEAD moved to: the server copies the commit's objects from
 // the VM and fetches the branch from them, as publishRunBranch fetches it
-// from a checkout on its own disk.
-func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) error {
+// from a checkout on its own disk. With stored, the run's store already
+// holds the commit and the VM is not asked.
+func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string, stored bool) error {
 	if !validObjectID(head) {
 		return fmt.Errorf("%w: %q", ErrInvalidObjectID, head)
 	}
@@ -403,8 +404,10 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The receive reaches into the guest, so it runs before the run's snapshot
 	// lock, which the run's own Close and evidence capture wait on; its own
 	// idle timeout bounds a stalled VM.
-	if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, maxVMHistoryBytes); err != nil {
-		return err
+	if !stored {
+		if err = e.fetchVMObjects(ctx, run, store, []string{head}, []string{meta.Base, have}, maxVMHistoryBytes); err != nil {
+			return err
+		}
 	}
 	if kind := e.objectType(ctx, store, head); kind != "commit" {
 		return fmt.Errorf("%w: session %s reported a %s as its HEAD", ErrInvalidObjectID, run, kind)

@@ -18,36 +18,26 @@ import (
 // staged tree, so the signing key never enters the VM, and the VM installs
 // it as the checkout's HEAD with the staged index. As commitAll, it has no
 // bound on the checkout's size; only the new objects are bounded, as a
-// moved HEAD's are.
+// moved HEAD's are. The checkout of a VM that does not run has nothing left
+// to commit once its final commit is recorded.
 func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return "", err
 	}
 	g, err := e.vmGit(ctx, run)
+	if errors.Is(err, guest.ErrVMNotRunning) && meta.FinalTree != "" {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
-	tree, head, err := g.Stage(ctx, string(run), false)
-	if err != nil {
-		return "", vmErr(err)
-	}
-	store, err := e.vmStore(ctx, run, meta)
+	store, tree, head, clean, err := e.stageVM(ctx, g, run, meta)
 	if err != nil {
 		return "", err
 	}
-	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
-		return "", err
-	}
-	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
-		return "", fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
-	}
-	headTree, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", head+"^{tree}")
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(headTree) == tree {
-		return "", e.recordFinalTree(run, tree)
+	if clean {
+		return "", e.recordFinal(run, tree, head)
 	}
 	commit, subject, err := e.commitTree(ctx, store, tree, head, message, author, signingKey)
 	if err != nil {
@@ -62,12 +52,39 @@ func (e *Engine) vmCommit(ctx context.Context, run domain.RunID, message string,
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return commit, e.recordFinalTree(run, tree)
+	return commit, e.recordFinal(run, tree, commit)
 }
 
-// recordFinalTree records tree, committed into the checkout, as what a
-// stopped VM's checkout holds: evidence may retain it once the VM is down.
-func (e *Engine) recordFinalTree(run domain.RunID, tree string) error {
+// stageVM has the VM stage run's checkout for a commit and copies the staged
+// tree and the checkout's HEAD into the run's store. clean reports that the
+// tree is HEAD's own, so a commit would add nothing.
+func (e *Engine) stageVM(ctx context.Context, g *guest.Git, run domain.RunID, meta runMeta) (store, tree, head string, clean bool, err error) {
+	tree, head, err = g.Stage(ctx, string(run), false)
+	if err != nil {
+		return "", "", "", false, vmErr(err)
+	}
+	store, err = e.vmStore(ctx, run, meta)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	if err = e.fetchVMObjects(ctx, run, store, []string{tree, head}, []string{meta.Base, e.lastSnapshotTree(run)}, maxVMHistoryBytes); err != nil {
+		return "", "", "", false, err
+	}
+	if e.objectType(ctx, store, tree) != "tree" || e.objectType(ctx, store, head) != "commit" {
+		return "", "", "", false, fmt.Errorf("%w: session %s staged %s on %s, not a tree on a commit", ErrInvalidObjectID, run, tree, head)
+	}
+	headTree, _, err := e.gitBareBounded(ctx, store, 256, "rev-parse", "--verify", head+"^{tree}")
+	if err != nil {
+		return "", "", "", false, err
+	}
+	return store, tree, head, strings.TrimSpace(headTree) == tree, nil
+}
+
+// recordFinal records tree, committed into the checkout as head, as what a
+// stopped VM's checkout holds: once the VM is down, evidence may retain the
+// tree and the run branch is published at head. Empty values take the
+// record back.
+func (e *Engine) recordFinal(run domain.RunID, tree, head string) error {
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
@@ -75,8 +92,83 @@ func (e *Engine) recordFinalTree(run domain.RunID, tree string) error {
 	if err != nil {
 		return err
 	}
-	meta.FinalTree = tree
+	meta.FinalTree, meta.FinalHead = tree, head
 	return e.writeRunMeta(run, meta)
+}
+
+// SealCheckout is for a session whose VM is about to be saved with the
+// session's processes frozen in it, so nothing can change a checkout
+// afterwards. It reports whether every checkout of run holds nothing
+// uncommitted, and then records each one's final commit and publishes its
+// branch, so ending the session needs nothing from the saved VM. Otherwise
+// it records nothing.
+func (e *Engine) SealCheckout(ctx context.Context, run domain.RunID) (bool, error) {
+	keys, err := e.extraKeys(run, false)
+	if err != nil {
+		return false, err
+	}
+	for _, key := range append([]domain.RunID{run}, keys...) {
+		sealed, sealErr := e.sealVM(ctx, key)
+		if sealErr != nil || !sealed {
+			return false, errors.Join(sealErr, e.UnsealCheckout(run))
+		}
+	}
+	return true, nil
+}
+
+func (e *Engine) sealVM(ctx context.Context, run domain.RunID) (bool, error) {
+	meta, err := e.readRunMeta(run)
+	if err != nil || !meta.VM || meta.Spare {
+		return false, err
+	}
+	g, err := e.vmGit(ctx, run)
+	if err != nil {
+		return false, err
+	}
+	_, tree, head, clean, err := e.stageVM(ctx, g, run, meta)
+	if err != nil || !clean {
+		return false, err
+	}
+	if err = e.publishVMHead(ctx, run, meta, head, true); err != nil {
+		return false, err
+	}
+	return true, e.recordFinal(run, tree, head)
+}
+
+// CheckoutSealed reports whether every checkout of run has its final commit
+// recorded, so its VM holds nothing uncommitted or unpublished.
+func (e *Engine) CheckoutSealed(run domain.RunID) bool {
+	keys, err := e.extraKeys(run, false)
+	if err != nil {
+		return false
+	}
+	for _, key := range append([]domain.RunID{run}, keys...) {
+		if meta, metaErr := e.readRunMeta(key); metaErr != nil || !meta.VM || meta.FinalTree == "" || meta.FinalHead == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// UnsealCheckout takes back the final commit recorded for each checkout of
+// run, for a caller about to run the session again, which may change them.
+func (e *Engine) UnsealCheckout(run domain.RunID) error {
+	keys, err := e.extraKeys(run, false)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, key := range append([]domain.RunID{run}, keys...) {
+		meta, metaErr := e.readRunMeta(key)
+		if errors.Is(metaErr, ErrRunMetadataNotFound) || metaErr == nil && meta.FinalTree == "" {
+			continue
+		}
+		if metaErr == nil {
+			metaErr = e.recordFinal(key, "", "")
+		}
+		errs = append(errs, metaErr)
+	}
+	return errors.Join(errs...)
 }
 
 // commitTree builds the commit commitAll would: the message cleaned up as

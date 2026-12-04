@@ -1903,7 +1903,21 @@ What applies to both steps:
   `--run-sleep-after` is, and keeps its disks, except the cache disk, without its memory
   ([Relaunching a closed session](#relaunching-a-closed-session)). Closing
   or killing a sleeping session wakes it first, so its work is committed as
-  for a running one.
+  for a running one, with one exception: a session asleep on disk whose
+  checkouts held nothing uncommitted when it was saved ends as it lies,
+  and its VM is not restored.
+- To know that, a save the idle sweep makes first freezes the session's
+  processes in the guest and has the guest stage each checkout as it does
+  for the final commit. When every staged tree is the tree of its `HEAD`,
+  the server publishes the session branch and records the commit, the guest
+  writes its disks and is paused, and the wake thaws the processes. A
+  session with uncommitted work, or whose guest cannot freeze it, is thawed
+  at once, saved as before and woken to end. So is one whose guest did not
+  write its disks before the pause, and one the memory guard saved frozen
+  or a server restart found asleep in memory, which are saved without
+  being asked. A process that root in the VM moved out of the
+  session's cgroup is not frozen, and a file it writes to the checkout
+  between the staging and the pause is in the saved memory only.
 
 A sleeping VM keeps everything: its processes, including dev servers,
 nested Docker containers such as a `docker compose` stack and the Browser

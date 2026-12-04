@@ -56,9 +56,11 @@ type runMeta struct {
 	VM     bool   `json:"vm,omitempty"`
 	Origin string `json:"origin,omitempty"`
 	// Target is where the session sees a checkout in a VM, and FinalTree
-	// the tree its last commit recorded since the VM last started.
+	// the tree its last commit recorded since the VM last started, with
+	// FinalHead the commit its HEAD then named.
 	Target    string `json:"target,omitempty"`
 	FinalTree string `json:"final_tree,omitempty"`
+	FinalHead string `json:"final_head,omitempty"`
 	// Spare marks the checkout of a spare session no launch has claimed:
 	// it is published to spareRef, and Branch is only its name in the
 	// checkout. Claim is the branch NameRunBranch makes for it, recorded

@@ -219,6 +219,7 @@ func (r *recordingTestRuntime) Restore(context.Context, runtime.ID) error {
 	return errors.ErrUnsupported
 }
 func (r *recordingTestRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
+func (r *recordingTestRuntime) SavedSynced(runtime.ID) bool            { return false }
 func (r *recordingTestRuntime) SetCommand(context.Context, runtime.ID, []string) error {
 	return errors.ErrUnsupported
 }

@@ -23,6 +23,7 @@ type codexSaveRuntime struct {
 
 func (r *codexSaveRuntime) Saves(runtime.ID) bool                                  { return true }
 func (r *codexSaveRuntime) SavedMemory(runtime.ID) (uint64, error)                 { return 0, nil }
+func (r *codexSaveRuntime) SavedSynced(runtime.ID) bool                            { return true }
 func (r *codexSaveRuntime) SetCommand(context.Context, runtime.ID, []string) error { return nil }
 
 func (r *codexSaveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
