@@ -1965,14 +1965,16 @@ refuses a credential file, and a folder holding one of those fixed paths,
 with the same code, since a renamed copy would be readable. `home.remove`
 and `home.upload` work on a credential file, except a path a session mounts
 a login over: each agent's login paths, its `CredentialPaths`
-([adapters.md](adapters.md)), such as `.claude/.credentials.json` or
+([adapters.md](adapters.md)) and those of the server-wide definitions
+(`--agent-definitions`), such as `.claude/.credentials.json` or
 `.codex/auth.json`; `.claude/.claude.json`,
 `.claude/.config.json`, and `.config/anthropic`. Replacing or deleting one
-from the server detaches the mounts over it, so a running session goes on with
-whatever the home then holds there. `home.write`, `home.upload` over an
+by rename or unlink detaches the mounts over it, so a running session goes on
+with whatever the home then holds there; that holds in a shell too, the
+Environment terminal included, wherever the path is not mounted. `home.write`, `home.upload` over an
 existing one, `home.rename`, and `home.remove` of one, or of a folder holding
 one such as `.claude`, are refused with `-32001` and a message such as
-`.claude/.credentials.json is a login sessions mount; replace it in the Environment terminal`.
+`.claude/.credentials.json is a login running sessions mount; Files cannot replace it without detaching them`.
 `home.read` of one returns `writable` false. `config.write` refuses
 `.claude/.config.json` with the same message after `config: `, and
 `cloudfield config push` leaves it out as an ignored file. The lock keeps credential bytes

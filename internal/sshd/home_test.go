@@ -204,9 +204,19 @@ func TestHomeRPCListsButNeverReadsCredentials(t *testing.T) {
 
 func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 	t.Parallel()
-	e := newHomeEnv(t)
+	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes.GuardLoginPaths([]string{".aider/auth.json"})
+	te := newTestEnv(t, func(c *Config) { c.Homes = homes })
+	home, err := homes.Path(te.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := homeEnv{testEnv: te, client: controlClient(t, te), home: home}
 	c := e.client
-	pinned := []string{".claude/.credentials.json", ".claude/.claude.json", ".claude/.config.json", ".gemini/oauth_creds.json", ".codex/auth.json"}
+	pinned := []string{".claude/.credentials.json", ".claude/.claude.json", ".claude/.config.json", ".gemini/oauth_creds.json", ".codex/auth.json", ".aider/auth.json"}
 	before := map[string]os.FileInfo{}
 	for _, rel := range pinned {
 		e.seed(t, rel, `{"made":"up"}`)
@@ -219,26 +229,26 @@ func TestHomeRPCKeepsLoginFilesSessionsMount(t *testing.T) {
 
 	for _, rel := range pinned {
 		wantHomeError(t, c.Call(protocol.MethodHomeUpload, protocol.HomeUploadParams{Path: rel, Content: []byte("{}"), Overwrite: true}, nil),
-			protocol.CodeDenied, rel+" is a login sessions mount; replace it in the Environment terminal")
+			protocol.CodeDenied, rel+" is a login running sessions mount; Files cannot replace it without detaching them")
 		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: rel}, nil),
-			protocol.CodeDenied, rel+" is a login sessions mount; delete it in the Environment terminal")
+			protocol.CodeDenied, rel+" is a login running sessions mount; Files cannot delete it without detaching them")
 	}
 	wantHomeError(t, c.Call(protocol.MethodHomeWrite, protocol.HomeWriteParams{Path: ".claude/.config.json", Content: "{}"}, nil),
-		protocol.CodeDenied, ".claude/.config.json is a login sessions mount; edit it in the Environment terminal")
+		protocol.CodeDenied, ".claude/.config.json is a login running sessions mount; Files cannot edit it without detaching them")
 	wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: ".claude/.config.json", To: "config.json"}, nil),
-		protocol.CodeDenied, ".claude/.config.json is a login sessions mount; rename or move it in the Environment terminal")
+		protocol.CodeDenied, ".claude/.config.json is a login running sessions mount; Files cannot rename or move it without detaching them")
 	var read protocol.ConfigFileReadResult
 	if err := c.Call(protocol.MethodHomeRead, protocol.HomePathParams{Path: ".claude/.config.json"}, &read); err != nil || read.Writable {
 		t.Fatalf("home.read .claude/.config.json = %+v, %v; want read-only", read, err)
 	}
 	e.seed(t, ".config/anthropic/profile.json", "{}")
 	wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: ".config/anthropic"}, nil),
-		protocol.CodeDenied, ".config/anthropic is a login sessions mount; delete it in the Environment terminal")
-	for _, dir := range []string{".claude", ".gemini", ".codex"} {
+		protocol.CodeDenied, ".config/anthropic is a login running sessions mount; Files cannot delete it without detaching them")
+	for _, dir := range []string{".claude", ".gemini", ".codex", ".aider"} {
 		wantHomeError(t, c.Call(protocol.MethodHomeRename, protocol.HomeRenameParams{From: dir, To: "moved"}, nil),
-			protocol.CodeDenied, dir+" holds credential files; rename or move it in the Environment terminal")
+			protocol.CodeDenied, dir+" holds a login running sessions mount; Files cannot rename or move it without detaching them")
 		wantHomeError(t, c.Call(protocol.MethodHomeRemove, protocol.HomePathParams{Path: dir}, nil),
-			protocol.CodeDenied, dir+" holds a login sessions mount; delete it in the Environment terminal")
+			protocol.CodeDenied, dir+" holds a login running sessions mount; Files cannot delete it without detaching them")
 	}
 
 	for _, rel := range pinned {

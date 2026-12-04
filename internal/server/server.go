@@ -426,6 +426,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if herr != nil {
 		return nil, fmt.Errorf("server: create member homes: %w", herr)
 	}
+	for name, spec := range cfg.Harnesses {
+		paths, pathErr := harness.Profile{Name: name, CredentialPaths: spec.CredentialPaths}.LoginPaths()
+		if pathErr != nil {
+			return nil, fmt.Errorf("server: %w", pathErr)
+		}
+		homes.GuardLoginPaths(paths)
+	}
 	logins, lerr := memberhome.NewLogins(filepath.Join(cfg.DataDir, "logins"))
 	if lerr != nil {
 		return nil, fmt.Errorf("server: create member logins: %w", lerr)

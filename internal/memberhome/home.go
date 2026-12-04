@@ -89,12 +89,14 @@ var pinnedLoginPaths = sync.OnceValue(func() []string {
 	return paths
 })
 
-func homePinned(rel string) bool {
-	return slices.Contains(pinnedLoginPaths(), rel)
+func (m *Manager) homePinned(rel string) bool {
+	return slices.Contains(pinnedLoginPaths(), rel) || slices.Contains(m.definedLogins, rel)
 }
 
+// refusePinned names no shell to do it in: a shell without that mount
+// detaches it the same way, and one that pins the path gets EBUSY.
 func refusePinned(rel, verb string) error {
-	return refuse(ErrConfigDenied, "%s is a login sessions mount; %s it in the Environment terminal", rel, verb)
+	return refuse(ErrConfigDenied, "%s is a login running sessions mount; Files cannot %s it without detaching them", rel, verb)
 }
 
 // homeHoldsCredentials reports whether renaming the directory rel would move
@@ -108,10 +110,11 @@ func homeHoldsCredentials(rel string) bool {
 	return false
 }
 
-// homeHoldsPinned reports whether the directory rel holds a pinned login
-// file, which renaming or removing it would take along.
-func homeHoldsPinned(rel string) bool {
-	return slices.ContainsFunc(pinnedLoginPaths(), func(p string) bool { return strings.HasPrefix(p, rel+"/") })
+// homeHoldsPinned reports whether the directory rel holds a login path
+// sessions mount, which renaming or removing it would take along.
+func (m *Manager) homeHoldsPinned(rel string) bool {
+	under := func(p string) bool { return strings.HasPrefix(p, rel+"/") }
+	return slices.ContainsFunc(pinnedLoginPaths(), under) || slices.ContainsFunc(m.definedLogins, under)
 }
 
 // inHome runs op on one path of the member's home under that member's home
@@ -218,7 +221,7 @@ func (m *Manager) HomeRead(ctx context.Context, member domain.MemberID, raw stri
 			return refuseLocked(rel, "read")
 		}
 		out, err = readConfigFile(ctx, home, rel)
-		out.Writable = out.Writable && !homePinned(rel)
+		out.Writable = out.Writable && !m.homePinned(rel)
 		return err
 	})
 	return out, err
@@ -235,7 +238,7 @@ func (m *Manager) HomeWrite(member domain.MemberID, raw string, content []byte, 
 			return ErrConfigBinary
 		case homeLocked(rel):
 			return refuseLocked(rel, "edit")
-		case homePinned(rel):
+		case m.homePinned(rel):
 			return refusePinned(rel, "edit")
 		}
 		out, err = writeConfigFile(home, home, rel, content, expected)
@@ -276,11 +279,14 @@ func (m *Manager) HomeRename(member domain.MemberID, rawFrom, rawTo string) erro
 		if homeLocked(from) {
 			return refuseLocked(from, "rename or move")
 		}
-		if homePinned(from) {
+		if m.homePinned(from) {
 			return refusePinned(from, "rename or move")
 		}
-		if homeHoldsCredentials(from) || homeHoldsPinned(from) {
+		if homeHoldsCredentials(from) {
 			return refuse(ErrConfigDenied, "%s holds credential files; rename or move it in the Environment terminal", from)
+		}
+		if m.homeHoldsPinned(from) {
+			return refuse(ErrConfigDenied, "%s holds a login running sessions mount; Files cannot rename or move it without detaching them", from)
 		}
 		if strings.HasPrefix(to, from+"/") {
 			return refuse(ErrConfigDenied, "%s cannot be moved into itself", from)
@@ -309,10 +315,10 @@ func (m *Manager) HomeRemove(member domain.MemberID, raw string) error {
 		switch {
 		case rel == ".":
 			return refuse(ErrConfigDenied, "the home itself cannot be deleted")
-		case homePinned(rel):
+		case m.homePinned(rel):
 			return refusePinned(rel, "delete")
-		case homeHoldsPinned(rel):
-			return refuse(ErrConfigDenied, "%s holds a login sessions mount; delete it in the Environment terminal", rel)
+		case m.homeHoldsPinned(rel):
+			return refuse(ErrConfigDenied, "%s holds a login running sessions mount; Files cannot delete it without detaching them", rel)
 		}
 		parent, err := openHomeParent(home, rel)
 		if err != nil {
@@ -346,7 +352,7 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 			return ErrConfigDenied
 		case !overwrite:
 			return refuse(ErrConfigConflict, "%s already exists", rel)
-		case homePinned(rel):
+		case m.homePinned(rel):
 			return refusePinned(rel, "replace")
 		default:
 			mode = info.Mode().Perm()
