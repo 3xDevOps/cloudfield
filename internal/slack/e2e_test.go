@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,8 +235,22 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 // its device approved, or no device.
 type slackRef struct {
 	s      *Service
+	db     *store.DB
 	mu     sync.Mutex
 	before []bool
+}
+
+// lookupFails is a store whose Slack link lookups fail while fail is set.
+type lookupFails struct {
+	*store.DB
+	fail atomic.Bool
+}
+
+func (l *lookupFails) GetSlackLink(ctx context.Context, member domain.MemberID) (*store.SlackLink, error) {
+	if l.fail.Load() {
+		return nil, errors.New("slack link lookup refused in this test")
+	}
+	return l.DB.GetSlackLink(ctx, member)
 }
 
 func (r *slackRef) Status(ctx context.Context, member domain.MemberID) (protocol.SlackStatusResult, error) {
@@ -249,9 +264,9 @@ func (r *slackRef) Unlink(ctx context.Context, member domain.MemberID) (protocol
 }
 func (r *slackRef) Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
 	working := false
-	if link, err := r.s.cfg.Store.GetSlackLink(ctx, member); err == nil {
+	if link, err := r.db.GetSlackLink(ctx, member); err == nil {
 		working = link.Device == ""
-		if dev, derr := r.s.cfg.Store.(store.IdentityStore).GetDevice(ctx, link.Device); derr == nil {
+		if dev, derr := r.db.GetDevice(ctx, link.Device); derr == nil {
 			working = dev.Status == domain.DeviceApproved
 		}
 	}
@@ -280,14 +295,15 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 		t.Fatalf("bus: %v", err)
 	}
 	t.Cleanup(func() { _ = bus.Close() })
-	ref := &slackRef{}
+	ref := &slackRef{db: h.db}
+	lookups := &lookupFails{DB: h.db}
 	srv, err := sshd.New(sshd.Config{Addr: "127.0.0.1:0", HostKeyPath: filepath.Join(t.TempDir(), "host_ed25519_key"),
 		Store: h.db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: &e2eRuns{}, Name: "build-box", Services: sshd.Services{Slack: ref}})
 	if err != nil {
 		t.Fatalf("sshd.New: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	h.svc, err = New(Config{Store: h.db, AppToken: "xapp-test", BotToken: "xoxb-test", Name: "build-box",
+	h.svc, err = New(Config{Store: lookups, AppToken: "xapp-test", BotToken: "xoxb-test", Name: "build-box",
 		API: h.slack.srv.URL + "/api/", HTTP: h.slack.srv.Client(),
 		Local: func(ctx context.Context, grant sshd.ConnectorGrant, id string) (Caller, error) {
 			if checkErr := srv.CheckConnectorGrant(ctx, grant); checkErr != nil {
@@ -336,6 +352,14 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 	}
 	if _, err = h.db.GetSlackLink(ctx, h.ada.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the link after a failed last message: %v, want it ended", err)
+	}
+	h.link()
+	lookups.fail.Store(true)
+	raw, perr = srv.Local(h.ada.ID).Call(ctx, protocol.MethodSlackUnlink, nil)
+	lookups.fail.Store(false)
+	unlinked = protocol.SlackUnlinkResult{}
+	if perr != nil || json.Unmarshal(raw, &unlinked) != nil || !strings.Contains(unlinked.LastMessageError, "slack link lookup refused in this test") {
+		t.Fatalf("slack.unlink when the link cannot be read for its last message = %s, %v; want unlinked with the lookup's error", raw, perr)
 	}
 
 	deviceKey := func() string {
@@ -391,6 +415,19 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 	if perr != nil || json.Unmarshal(raw, &revoked) != nil || revoked.Device.Status != string(domain.DeviceRevoked) ||
 		!strings.Contains(revoked.SlackMessageError, "channel_not_found") {
 		t.Fatalf("member.device.revoke when the last message fails = %s, %v; want revoked with Slack's error", raw, perr)
+	}
+	devLookup := &domain.Device{Member: h.ada.ID, Provider: "github", Subject: identity.Subject, Login: identity.Login,
+		Credential: deviceKey(), Label: "test-lookup", Status: domain.DeviceApproved}
+	if err = h.db.RegisterDevice(ctx, devLookup); err != nil {
+		t.Fatal(err)
+	}
+	lookups.fail.Store(true)
+	raw, perr = srv.Local(h.ada.ID).Call(ctx, protocol.MethodMemberDeviceRevoke, json.RawMessage(`{"device_id":"`+string(devLookup.ID)+`"}`))
+	lookups.fail.Store(false)
+	revoked = protocol.MemberDeviceResult{}
+	if perr != nil || json.Unmarshal(raw, &revoked) != nil || revoked.Device.Status != string(domain.DeviceRevoked) ||
+		!strings.Contains(revoked.SlackMessageError, "slack link lookup refused in this test") {
+		t.Fatalf("member.device.revoke when the link cannot be read = %s, %v; want revoked with the lookup's error", raw, perr)
 	}
 
 	dev3 := &domain.Device{Member: h.ada.ID, Provider: "github", Subject: identity.Subject, Login: identity.Login,

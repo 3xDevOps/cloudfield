@@ -850,7 +850,8 @@ terminal and shows a made one only on one: with stdin or stderr redirected,
 the export before anything is written. `--dry-run`, and the list printed
 before the prompt, work with output redirected. `--out` cannot be the
 sign-ins file's own name, compared without case. When a session changes a
-login between the list and the passphrase, the server refuses with
+login or its account between the list and the passphrase (a refreshed
+token does not count), the server refuses with
 `your sign-ins changed since the list; run the export again`.
 It travels to the server in the request, over your own
 authenticated connection; the server encrypts the file in memory, writes
@@ -896,8 +897,8 @@ hours: "Your sign-ins were exported", the time, whether the call came
 through a `cloudfield` client or the server's dashboard, and what to do if
 it was not you: revoke the API keys and GitHub token at their providers and
 sign out of the agents, since signing in again does not end a copied key.
-The client's release is named only when it says one shaped like `v1.2.3`,
-since the client itself reports it.
+The client's release is named only when it is a release tag such as
+`v1.2.3`, not a local build's, since the client itself reports it.
 When the server cannot look up your devices in its own store, no file is
 returned. When Slack refuses the notice, the file is still returned and
 `cloudfield export --logins` prints `slack notice failed: <error>` after it.

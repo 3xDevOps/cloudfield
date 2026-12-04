@@ -122,6 +122,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	writeFixture(t, home, ".config/gh/hosts.yml", "github.com:\n  user: octo-test\n  oauth_token: made-up-gh\n  git_protocol: https\n  extra_key: made-up-extra\n"+
 		"ghe.example.com:\n  user: other\n  oauth_token: made-up-ghe\n")
 	writeFixture(t, home, ".copilot/config.json", `{"made-up":"copilot"}`)
+	writeFixture(t, home, ".gemini/oauth_creds.json", "")
 	writeFixture(t, home, ".made-up-elsewhere/auth.json", `{"made-up":"omp"}`)
 	if err = os.MkdirAll(filepath.Join(home, ".omp"), 0o700); err != nil {
 		t.Fatal(err)
@@ -397,6 +398,43 @@ func TestMemberSignInsExportNeedsItsAuditEntry(t *testing.T) {
 	}
 }
 
+// The list an export is bound to holds each sign-in's account, Codex's
+// ChatGPT account included, and no token: switching accounts between the
+// list and the passphrase is refused, a token refreshed meanwhile is not.
+func TestSignInsExportIsBoundToItsAccounts(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	homes, err := memberhome.New(filepath.Join(data, "homes"), filepath.Join(data, "caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, func(c *Config) { c.Homes = homes })
+	key, alice := addMember(t, e, "Alice", domain.RoleCollaborator, false)
+	home, err := homes.Path(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codex := func(account, refresh string) {
+		writeFixture(t, home, signinfile.CodexFile, `{"auth_mode":"chatgpt","tokens":{"account_id":"`+account+`","refresh_token":"`+refresh+`"}}`)
+	}
+	c := controlAs(t, e, key)
+	const pass = "made-up-passphrase-for-this-test"
+	codex("acct-made-up-a", "made-up-refresh-1")
+	var dry protocol.MemberSignInsExportResult
+	if err = c.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &dry); err != nil {
+		t.Fatal(err)
+	}
+	codex("acct-made-up-b", "made-up-refresh-1")
+	if err = c.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, nil); rpcCode(err) != protocol.CodeConflict {
+		t.Fatalf("an export after Codex switched ChatGPT accounts = %v, want a conflict", err)
+	}
+	codex("acct-made-up-a", "made-up-refresh-2")
+	var res protocol.MemberSignInsExportResult
+	if err = c.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass, Inventory: dry.Inventory}, &res); err != nil || len(res.Content) == 0 {
+		t.Fatalf("an export after Codex refreshed its token = %v, want the file", err)
+	}
+}
+
 // A Codex login is the one Codex picks from the whole auth.json, by its
 // own precedence, and only that login's credential is carried; a login of
 // a mode the export does not carry is left out with none of its values.
@@ -454,6 +492,7 @@ func TestSignInsNoticeShowsOnlyARelease(t *testing.T) {
 		"v1.2.3-rc.1":                       true,
 		"v1.2.3-" + strings.Repeat("a", 33): true,
 		"v1.2.3-" + strings.Repeat("a", 34): false,
+		"v1.2.3-4-gabcdef0":                 false,
 		"v1.2.3 call +1 555 0100 now":       false,
 		"v1.2.3\nrevoke nothing":            false,
 		"dev":                               false,

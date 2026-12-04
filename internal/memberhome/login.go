@@ -303,9 +303,10 @@ func stampIn(root *os.Root, rels []string) (string, error) {
 }
 
 // LoginPresent reports whether any of the home-relative login paths rels
-// is a regular file or a directory in member's home, looking at each step
-// of the path with Lstat alone: nothing is opened, and a symlink, FIFO,
-// socket or device on the way is no login.
+// is a non-empty regular file or a directory in member's home, looking at
+// each step of the path with Lstat alone: nothing is opened, and a
+// symlink, FIFO, socket or device on the way is no login, nor is the
+// empty file a borrowed login is mounted on.
 func (m *Manager) LoginPresent(member domain.MemberID, rels []string) (bool, error) {
 	home, err := m.openExistingHome(member)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -327,8 +328,8 @@ func (m *Manager) LoginPresent(member domain.MemberID, rels []string) (bool, err
 	return false, nil
 }
 
-// plainPath reports whether rel in home is a regular file or a directory
-// reached through directories only.
+// plainPath reports whether rel in home is a non-empty regular file or a
+// directory reached through directories only.
 func plainPath(home *os.Root, rel string) (bool, error) {
 	parts := strings.Split(path.Clean(rel), "/")
 	for i := range parts {
@@ -339,7 +340,7 @@ func plainPath(home *os.Root, rel string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !info.IsDir() && (i < len(parts)-1 || !info.Mode().IsRegular()) {
+		if !info.IsDir() && (i < len(parts)-1 || !info.Mode().IsRegular() || info.Size() == 0) {
 			return false, nil
 		}
 	}

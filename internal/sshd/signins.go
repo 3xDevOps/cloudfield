@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/portable"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -153,7 +153,12 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (paylo
 	add = func(in signinfile.SignIn, kind, account string, moves bool, dropped int) {
 		addListed(in, kind, account, moves, dropped)
 		listed := out.SignIns[len(out.SignIns)-1]
-		line, _ := json.Marshal([]any{listed.Agent, in.Slot, listed.Login, kind, account, fieldNames(in.Fields)})
+		// The accounts, never a token: a refresh does not change the list.
+		var tokens struct {
+			AccountID string `json:"account_id"`
+		}
+		_ = json.Unmarshal(in.Fields["tokens"], &tokens)
+		line, _ := json.Marshal([]any{listed.Agent, in.Slot, listed.Login, kind, account, in.Account, tokens.AccountID, fieldNames(in.Fields)})
 		inventory.Write(append(line, '\n'))
 	}
 	homes := s.cfg.Homes
@@ -430,20 +435,16 @@ func (s *Server) tellSignInsExported(ctx context.Context, member domain.MemberID
 	})
 }
 
-// releaseVersion is a release version as Cloudfield names one; a client
-// says its own, so text of any other shape is not shown.
-var releaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
-
 // callerText is how the call behind ctx came, as a person reads it: the
 // dashboard, or a cloudfield client and the release it gives, when that
-// is a release version of at most 40 bytes.
+// is a release tag of at most 40 bytes: the client says its own.
 func (s *Server) callerText(ctx context.Context) string {
 	via, _, _ := auditVia(ctx)
 	if via != ViaCLI {
 		return "the dashboard this server hosts"
 	}
 	from := "a cloudfield client"
-	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && len(id.client.Version) <= 40 && releaseVersion.MatchString(id.client.Version) {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); ok && !id.legacyClient && len(id.client.Version) <= 40 && selfupdate.ValidTag(id.client.Version) {
 		from += " at release " + id.client.Version
 	}
 	return from
