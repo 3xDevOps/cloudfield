@@ -23,6 +23,9 @@ var captureMain = []string{"/bin/sh", "-c", "exec sleep infinity"}
 // failed save leaves it, only has them started. Either way its session's
 // processes stay frozen if they were.
 func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("capture")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", id)
