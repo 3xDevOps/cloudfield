@@ -1421,19 +1421,28 @@ type HomeLockRequest struct {
 	End   uint64 `protobuf:"varint,6,opt,name=end,proto3" json:"end,omitempty"`
 	// pid is the guest process asking, which a Getlk this lock blocks reports.
 	Pid uint32 `protobuf:"varint,7,opt,name=pid,proto3" json:"pid,omitempty"`
-	// wait asks Lock to poll up to 10 seconds for a conflicting range lock to
-	// go. With type F_UNLCK, or with flock, which waits are not served for
-	// yet, it is EINVAL and changes no lock. Its outcome is kept as any
-	// mutating call's. A repeated answer is the first run's, with its
+	// wait asks Lock to poll up to 10 seconds for a conflicting lock to go.
+	// With type F_UNLCK it is EINVAL and changes no lock. Its outcome is kept
+	// as any mutating call's. A repeated answer is the first run's, with its
 	// lock_seq: 0 means that call took the lock, not that it is still held.
-	// Three answers never reach a program. After a lost reply or
-	// EINPROGRESS, an earlier attempt of this operation still running, the
-	// guest repeats the same operation. After EAGAIN, the slice ended with
-	// nothing taken, or EBUSY, 32 calls of the service already wait, it sends
-	// a new operation, after a pause for EBUSY: the same one would get the
-	// kept answer again for ever. A try
-	// that finds the wait's handle released or naming another file ends it
-	// with EBADFD; a release or rebind after the last try answers EAGAIN.
+	// Four answers never reach a program. After a lost reply or EINPROGRESS,
+	// an earlier attempt of this operation still running, the guest repeats
+	// the same operation. After EAGAIN, the slice ended with nothing taken,
+	// or EBUSY, 32 calls of the service already wait, it sends a new
+	// operation, after a pause for EBUSY: the same one would get the kept
+	// answer again for ever. A waiting flock never converts: while the
+	// handle's open file holds a flock of the other type, it answers EEXIST
+	// at once and changes nothing, and one of the type held answers 0. The
+	// guest converts with a Lock without wait first, which the kernel does in
+	// one step, and waits only if that answered EAGAIN. Any answer but 0 to a
+	// flock without wait of another type than the one held that carries a
+	// lock_seq means the open file holds no flock; one with lock_seq 0
+	// changed nothing. After EEXIST it starts the conversion again with the
+	// Lock without wait at once. Unlike Linux, whose sleeper waits for the
+	// conflicting holder to let go, that can drop a flock another user of
+	// the open file took during the wait while the holder is still there. A
+	// try that finds the wait's handle released or naming another file ends
+	// it with EBADFD; a release or rebind after the last try answers EAGAIN.
 	Wait          bool `protobuf:"varint,8,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
