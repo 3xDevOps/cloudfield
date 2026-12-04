@@ -178,7 +178,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   }
   const picked = login ? ownLogins?.find((item) => item.id === login.id) : undefined
   const pickedLogin = loginsOffered && picked ? picked.id : ''
-  const signedIn = pickedLogin && pickedLogin !== 'default' && !picked?.problem ? loginAgent : undefined
+  const pickedAdded = pickedLogin && pickedLogin !== 'default' ? picked : undefined
   // A picked login is sent only once a fresh read of the list holds it; until then the launch waits.
   const loginWait = loginsOffered && login && !picked ? (ownRead === null ? 'reading' : ownRead.error !== null ? 'unread' : 'gone') : null
   // For a member who saved "your logins only", read several logins before or picked one, the list decides what is sent:
@@ -450,7 +450,17 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         </Callout>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
-      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!signedIn} />}
+      {agents && agentError === null && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
+      {pickedAdded?.problem && (
+        <Callout
+          tone="needs-you"
+          role="status"
+          title={`Your login ${pickedAdded.name} is signed out`}
+          actions={canSignIn && <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
+        >
+          <p className="font-code text-ui-sm">{pickedAdded.problem}</p>
+        </Callout>
+      )}
       {savedRead.error && (
         <Callout
           tone="failed"
@@ -621,7 +631,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         >
           {permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />}
           {promptsChoice}
-          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} signedIn={signedIn} />
+          <RunFields choice={choice} task={task} onTask={setTask} onSetUp={setUp} onChoice={() => { choiceEdited.current = true; setError(null) }} disabled={launching} autoFocus shared={shared !== '' && task === shared} linked={linked} account={accountChoice} owner={sharedAccount ? accountName : undefined} picked={pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} />
           {limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />}
           {childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />}
           {reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />}

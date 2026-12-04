@@ -606,7 +606,7 @@ describe('new run', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Account' })).toBeNull()
     const note = screen.getByText('Claude Code is signed out').closest('[data-slot="callout"]')!
     expect(note.textContent).toContain(signedOut)
-    expect(note.textContent).toContain('Until you sign in again, a launch here is refused, unless a workspace variable signs the agent in.')
+    expect(note.textContent).toContain('Until you sign in again, a launch on your default login is refused, unless a workspace variable signs the agent in.')
     expect(launchButton().disabled).toBe(false)
   })
 
@@ -1949,7 +1949,7 @@ describe('login', () => {
     await pickOption(picker, 'work')
     await waitFor(() => expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeReady'))
     await pickOption(picker, /^gone/)
-    await waitFor(() => expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeSign in after launch'))
+    await waitFor(() => expect(agentRow(/^Claude Code/).textContent).toBe('Claude CodeSigned out'))
   })
 
   it('lets a picked signed-in added login outrank a signed-out default, in the row and the note', async () => {
@@ -1960,12 +1960,31 @@ describe('login', () => {
     const note = (await screen.findByText('Claude Code is signed out')).closest('[data-slot="callout"]') as HTMLElement
     const status = () => agentRow(/^Claude Code/).querySelector('[title]')!
     expect(status().textContent).toBe('Signed out')
-    expect(note.textContent).toContain('a launch here is refused')
+    expect(picker.textContent).toBe('Automatic')
+    expect(note.textContent).toContain('Until you sign in again, a launch on your default login is refused')
     await pickOption(picker, 'work')
     await waitFor(() => expect(status().textContent).toBe('Ready'))
     expect(status().getAttribute('title')).toBe('Ready')
     expect(note.textContent).toContain(signedOut)
-    expect(note.textContent).not.toContain('a launch here is refused')
+    expect(note.textContent).not.toContain('is refused')
+  })
+
+  it("shows a picked added login's own problem in the row, with Sign in to it again, though the default is healthy", async () => {
+    useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
+    useSignInDialog.setState({ target: null })
+    const expired = { ...logins[1]!, problem: 'scheduler: login is signed out: login work: Claude OAuth access token is expired' }
+    vi.mocked(api.agentList).mockResolvedValue([claude()])
+    vi.mocked(api.agentLoginList).mockResolvedValue([logins[0]!, expired])
+    await open()
+    const picker = await screen.findByRole('combobox', { name: 'Login' })
+    const status = () => agentRow(/^Claude Code/).querySelector('[title]')!
+    expect(status().textContent).toBe('Ready')
+    await pickOption(picker, /^work/)
+    await waitFor(() => expect(status().textContent).toBe('Signed out'))
+    expect(status().getAttribute('title')).toBe(expired.problem)
+    const note = screen.getByText(expired.problem).closest('[data-slot="callout"]') as HTMLElement
+    fireEvent.click(within(note).getByRole('button', { name: 'Sign in to work again' }))
+    expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: expired.id, name: 'work' })
   })
 
   it('says a failed first read of your logins where Add a login… would be, with Retry, and still launches on Automatic', async () => {

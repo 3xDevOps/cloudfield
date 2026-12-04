@@ -3104,9 +3104,11 @@ for any agent whose login file cannot sign it in (`login_blocks_launch`), or
 an agent stays selectable: the server refuses the launch itself when
 `login_blocks_launch` is set, unless a workspace variable signs the agent in.
 `login_found` and `login_problem` speak of the default login only, so while an
-added login with no `problem` is picked in **Login**, the row says "Ready"
-and the callout below drops the sentence that a launch is refused: the
-session runs on the picked login.
+added login is picked in **Login** the row speaks of that login instead:
+"Ready", or "Signed out" with its `problem` as the tooltip, and then a
+needs-you callout "Your login <name> is signed out" with the problem verbatim
+and **Sign in to <name> again** (where the gateway serves the terminal
+socket).
 For the chosen agent a needs-you callout under the refusal notes says
 "Claude Code is signed out" or "Claude Code's sign-in was refused" (on a
 shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
@@ -3114,7 +3116,11 @@ Claude Code sign-in was refused") with `login_problem` verbatim; on the member's
 account it has **Sign in again**, which opens the sign-in dialog over the
 launch dialog on that agent's default login (where the gateway serves the
 terminal socket), and on a shared one it says "<owner> signs in again on their Agents
-page or with `cloudfield agent login <agent>`". While
+page or with `cloudfield agent login <agent>`". When `login_blocks_launch`
+is set it adds "Until you sign in again, a launch on your default login is
+refused, unless a workspace variable signs the agent in." (on a shared
+account, "Until then a launch here is refused, …"), left out while a healthy
+added login is picked. While
 the list is read again for another account the last one stays, dimmed and
 disabled, and Launch stays off until it answers. An agent
 that is not installed is not listed. **Install more agents...** below the

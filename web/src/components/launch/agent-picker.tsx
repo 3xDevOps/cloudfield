@@ -27,11 +27,14 @@ export function needsLogin(owner = 'the owner', clip = true): string {
   return `Needs ${clip && owner.length > 13 ? `${owner.slice(0, 12)}…` : owner}'s login`
 }
 
-function status(agent: AgentInfo, owner: string | undefined, signedIn: string | undefined): string {
+/** An added login picked in Login: the launch runs on it, not on the default login agent.list speaks of. */
+export type PickedLogin = { agent: string; problem?: string }
+
+function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin | undefined): string {
   if (agent.login_missing) return needsLogin(owner)
   if (agent.own_account_only) return 'Your account only'
   if (agent.unavailable) return 'Unavailable'
-  if (agent.name === signedIn) return 'Ready'
+  if (agent.name === picked?.agent) return picked.problem ? 'Signed out' : 'Ready'
   if (agent.login_problem) return signedOutState(agent)
   if (agent.source !== 'shipped' || agent.login_found === undefined) return ''
   return agent.login_found ? 'Ready' : 'Sign in after launch'
@@ -44,7 +47,7 @@ export function AgentPicker({
   onChange,
   onSetUp,
   owner,
-  signedIn,
+  picked,
   disabled = false,
 }: {
   label: string
@@ -53,15 +56,17 @@ export function AgentPicker({
   onChange: (name: string) => void
   onSetUp?: () => void
   owner?: string
-  /** The agent a picked added login signs in, whatever its default login holds or lacks. */
-  signedIn?: string
+  picked?: PickedLogin
   disabled?: boolean
 }) {
   const phone = useMediaQuery(phoneScreen)
   const [browsing, setBrowsing] = useState(false)
   const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
   const rows = [
-    ...sorted.map((agent) => ({ name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner, signedIn), title: agent.login_missing ? needsLogin(owner, false) : (agent.name !== signedIn && agent.login_problem) || status(agent, owner, signedIn), warns: Boolean(agent.login_problem) && agent.name !== signedIn, enabled: launchable(agent) })),
+    ...sorted.map((agent) => {
+      const problem = agent.name === picked?.agent ? picked.problem : agent.login_problem
+      return { name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner, picked), title: agent.login_missing ? needsLogin(owner, false) : problem || status(agent, owner, picked), warns: Boolean(problem), enabled: launchable(agent) }
+    }),
     { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
   ]
   const chosen = rows.find((row) => row.name === value)
@@ -160,7 +165,7 @@ export function SignedOutNote({ agent, owner, signedIn = false }: { agent: Agent
       {(owner || blocks) && (
         <p className="mt-1">
           {owner && <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</>}
-          {blocks && (owner ? ' Until then' : 'Until you sign in again,') + ' a launch here is refused, unless a workspace variable signs the agent in.'}
+          {blocks && (owner ? ' Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused') + ', unless a workspace variable signs the agent in.'}
         </p>
       )}
     </Callout>
