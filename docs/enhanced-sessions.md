@@ -779,6 +779,9 @@ one the memory brake froze does: the server waits 3 seconds for the keeper
 to confirm the detach and 1 second for it to take the ack of the last output
 recorded, then lets go as a killed server would
 ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)).
+A VM asleep in memory is not asked: the server lets go of its agent at once,
+as a killed server would
+([failure-handling.md](failure-handling.md#sessions-in-vms)).
 A killed one can, rarely, record twice the agent output it logged in the
 instant before it died. A server killed
 after it recorded a new turn but before the turn's prompt reached the keeper

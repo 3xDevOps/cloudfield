@@ -352,7 +352,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, nonce string, argv []str
 		env[key] = merged[key]
 	}
 	if appServer {
-		argv = codexapp.LaunchCommand(launch.args, argv)
+		argv = codexapp.LaunchCommand(m.s.containerServer(ctx, m.cid), launch.args, argv)
 	} else {
 		argv = append(argv, launch.args...)
 	}

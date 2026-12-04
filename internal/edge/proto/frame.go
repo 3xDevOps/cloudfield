@@ -84,6 +84,26 @@ func SignFrame(edgeKey ed25519.PrivateKey, serverID, origin string, nonce []byte
 	return out, nil
 }
 
+// IsSignedFrame reports whether data is a signed envelope rather than a
+// plain control message. It checks only the "type" member.
+func IsSignedFrame(data []byte) bool {
+	var env struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(data, &env) == nil && env.Type == SignedType
+}
+
+// UnverifiedFrame returns the frame envelope carries without checking its
+// signature, for a reader that learns from the frame which key to verify
+// the envelope with before VerifyFrame.
+func UnverifiedFrame(envelope []byte) ([]byte, error) {
+	var f signedFrame
+	if err := json.Unmarshal(envelope, &f); err != nil {
+		return nil, fmt.Errorf("edgeproto: decode signed frame: %w", err)
+	}
+	return f.Frame, nil
+}
+
 // VerifyFrame checks that envelope is SignFrame's encoding of a frame
 // signed with the edge key as number seq on this connection, and returns
 // the frame. The caller decodes the frame.

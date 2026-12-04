@@ -31,7 +31,10 @@ export function useRemoval(client: Api, workspaceID: string, onSettled: () => vo
     setPending(null)
     setGone((ids) => new Set(ids).add(item.id))
     client.memoryRm(current.workspaceID, item.id).then(
-      () => settled.current(),
+      ({ warnings }) => {
+        for (const warning of warnings ?? []) toast.warning(warning)
+        settled.current()
+      },
       (error: unknown) => {
         toast.error(message(error))
         setGone((ids) => {

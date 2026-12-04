@@ -216,14 +216,28 @@ note is stored, `memory.add` still returns the note and names the step in
 
 ```text
 added note-ypysnvwf06; searchable now, in briefs once pinned: cloudfield memory pin note-ypysnvwf06
-warning: Activity does not show that note-ypysnvwf06 was added: <cause>
+warning: Activity may not show that note-ypysnvwf06 was added: <cause>
 ```
 
-The other warnings are `Activity does not show that <old> was replaced`,
-`Activity does not show that the pin moved to <id>`,
-`Activity does not show that <id> was pinned` (the note is pinned), and
+The other warnings are `Activity may not show that <old> was replaced`,
+`Activity may not show that the pin moved to <id>`,
+`Activity may not show that <id> was pinned` (the note is pinned), and
 `similar notes could not be listed`. Use the returned note id; do not repeat
 the add.
+
+`memory.pin`, `memory.unpin` and `memory.rm` work the same way: when the
+change is stored but publishing its event reports an error, the call
+succeeds and its
+`warnings` hold `Activity may not show that <id> was pinned`,
+`was unpinned` or `was removed`, one per note. `cloudfield memory pin`,
+`unpin` and `rm` print each as a `warning:` line; the change is done, so do
+not repeat it. The warning says "may" because publishing can report an
+error after the event was stored, so **Activity** can still show the change:
+
+```text
+removed note-hwwtypyr97
+warning: Activity may not show that note-hwwtypyr97 was removed: <cause>
+```
 
 ## Remove what a bad session wrote
 

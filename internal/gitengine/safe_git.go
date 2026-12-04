@@ -197,7 +197,22 @@ func (e *Engine) resolveCheckoutHEAD(checkout string) (string, error) {
 // checkoutHEADRef is resolveCheckoutHEAD that also names the ref HEAD points
 // at: "HEAD" itself when it is detached.
 func (e *Engine) checkoutHEADRef(checkout string) (ref, head string, err error) {
-	data, err := e.readCheckoutGitFile(checkout, "HEAD", maxCheckoutHeadBytes)
+	return resolveHEAD(e.checkoutGitReader(checkout))
+}
+
+// gitFileReader reads at most limit bytes of the file name in one Git
+// directory, as inert data.
+type gitFileReader func(name string, limit int64) ([]byte, error)
+
+func (e *Engine) checkoutGitReader(checkout string) gitFileReader {
+	return func(name string, limit int64) ([]byte, error) {
+		return e.readCheckoutGitFile(checkout, name, limit)
+	}
+}
+
+// resolveHEAD is checkoutHEADRef for the Git directory read reads.
+func resolveHEAD(read gitFileReader) (ref, head string, err error) {
+	data, err := read("HEAD", maxCheckoutHeadBytes)
 	if err != nil {
 		return "", "", fmt.Errorf("gitengine: read checkout HEAD: %w", err)
 	}
@@ -207,7 +222,7 @@ func (e *Engine) checkoutHEADRef(checkout string) (ref, head string, err error) 
 		if !strings.HasPrefix(ref, "refs/heads/") || !validCheckoutRef(ref) {
 			return "", "", fmt.Errorf("gitengine: checkout HEAD has invalid ref %q", ref)
 		}
-		head, err = e.resolveCheckoutRef(checkout, ref)
+		head, err = resolveRef(read, ref)
 		if err != nil {
 			return "", "", fmt.Errorf("gitengine: checkout HEAD ref: %w", err)
 		}
@@ -222,14 +237,18 @@ func (e *Engine) checkoutHEADRef(checkout string) (ref, head string, err error) 
 // file first, then packed-refs. ref must satisfy validCheckoutRef. A ref in
 // neither wraps os.ErrNotExist. The value is not validated.
 func (e *Engine) resolveCheckoutRef(checkout, ref string) (string, error) {
-	loose, err := e.readCheckoutGitFile(checkout, ref, maxCheckoutRefBytes)
+	return resolveRef(e.checkoutGitReader(checkout), ref)
+}
+
+func resolveRef(read gitFileReader, ref string) (string, error) {
+	loose, err := read(ref, maxCheckoutRefBytes)
 	if err == nil {
 		return strings.TrimSpace(string(loose)), nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read %s: %w", ref, err)
 	}
-	packed, err := e.readCheckoutGitFile(checkout, "packed-refs", maxCheckoutPackedRefsBytes)
+	packed, err := read("packed-refs", maxCheckoutPackedRefsBytes)
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", ref, err)
 	}
@@ -340,26 +359,9 @@ func (e *Engine) attributeSource(ctx context.Context, workTree, gitDir, objects 
 // fsmonitor, filters, external diff, textconv, pagers, and inherited Git
 // command variables cannot influence the process.
 func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string, limit int, args ...string) (string, bool, error) {
-	objects := filepath.Join(gitDir, "objects")
-	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
-		return "", false, err
-	}
-	if err := e.syncCheckoutExclude(workTree, gitDir); err != nil {
-		return "", false, err
-	}
-	attributes, err := e.attributeSource(ctx, workTree, gitDir, objects)
+	argv, env, err := e.worktreeGit(ctx, workTree, gitDir, index, filepath.Join(gitDir, "objects"))
 	if err != nil {
 		return "", false, err
-	}
-	argv := []string{
-		"--git-dir", gitDir,
-		"--work-tree", workTree,
-		"-c", "safe.directory=*",
-		"-c", "core.quotePath=false",
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.fsmonitor=false",
-		"-c", "core.splitIndex=false",
-		"-c", "diff.external=",
 	}
 	if len(args) > 0 && args[0] == "diff" {
 		args = append([]string{"diff", "--no-ext-diff"}, args[1:]...)
@@ -367,35 +369,38 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 	// The two commands that walk the worktree for untracked files leave
 	// linked worktrees out by pathspec, which no ignore rule in the
 	// checkout can negate.
+	var worktrees []string
 	if len(args) > 0 && (args[0] == "add" || args[0] == "ls-files") {
-		worktrees, worktreesErr := e.linkedWorktreeDirs(workTree)
-		if worktreesErr != nil {
-			return "", false, worktreesErr
+		if worktrees, err = e.linkedWorktreeDirs(workTree); err != nil {
+			return "", false, err
 		}
-		if len(worktrees) > 0 {
-			args = slices.Clone(args)
-			if !slices.Contains(args, "--") {
-				args = append(args, "--")
-			}
-			if args[len(args)-1] == "--" {
-				args = append(args, ":(top)")
-			}
-			for _, dir := range worktrees {
-				args = append(args, ":(top,exclude,literal)"+dir)
-			}
+		args = excludePathspecs(args, worktrees)
+	}
+	var gitlinks []string
+	if len(args) > 0 && args[0] == "add" {
+		if args, gitlinks, err = e.leaveOutGitlinks(ctx, workTree, argv, env, worktrees, args); err != nil {
+			return "", false, err
 		}
 	}
-	argv = append(argv, args...)
-	cmd := exec.CommandContext(ctx, e.cfg.GitPath, argv...)
-	cmd.Env = append(e.gitEnv(),
-		"GIT_INDEX_FILE="+index,
-		"GIT_OBJECT_DIRECTORY="+objects,
-		"GIT_ATTR_SOURCE="+attributes,
-		"GIT_PAGER=cat",
-		"PAGER=cat",
-		"GIT_EDITOR=/bin/false",
-		"GIT_SEQUENCE_EDITOR=/bin/false",
-	)
+	out, over, err := e.runGitWith(ctx, argv, env, nil, limit, args...)
+	if err == nil {
+		err = e.recordGitlinks(ctx, argv, env, gitlinks)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return out, over, nil
+}
+
+// runGitWith runs git with the leading arguments argv, environment env and
+// standard input input, keeping limit bytes of its output as gitWorktree
+// does.
+func (e *Engine) runGitWith(ctx context.Context, argv, env []string, input []byte, limit int, args ...string) (string, bool, error) {
+	cmd := exec.CommandContext(ctx, e.cfg.GitPath, slices.Concat(argv, args)...)
+	cmd.Env = env
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	out := &boundedBuffer{limit: limit}
 	var stderr bytes.Buffer
 	cmd.Stdout = out
@@ -405,6 +410,45 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 			strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out.buf), out.over, nil
+}
+
+// worktreeGit prepares gitDir for a git command over workTree and returns
+// the leading arguments and environment gitWorktree runs git with.
+func (e *Engine) worktreeGit(ctx context.Context, workTree, gitDir, index, objects string) (argv, env []string, err error) {
+	if err = e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
+		return nil, nil, err
+	}
+	if err = e.syncCheckoutExclude(workTree, gitDir); err != nil {
+		return nil, nil, err
+	}
+	attributes, err := e.attributeSource(ctx, workTree, gitDir, objects)
+	if err != nil {
+		return nil, nil, err
+	}
+	argv = []string{
+		"--git-dir", gitDir,
+		"--work-tree", workTree,
+		"-c", "safe.directory=*",
+		"-c", "core.quotePath=false",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "core.splitIndex=false",
+		"-c", "diff.external=",
+		"-c", "diff.ignoreSubmodules=dirty",
+		"-c", "submodule.recurse=false",
+	}
+	env = append(e.gitEnv(),
+		"GIT_INDEX_FILE="+index,
+		"GIT_OBJECT_DIRECTORY="+objects,
+		"GIT_ATTR_SOURCE="+attributes,
+		"GIT_PAGER=cat",
+		"PAGER=cat",
+		"GIT_EDITOR=/bin/false",
+		"GIT_SEQUENCE_EDITOR=/bin/false",
+		"GIT_EXEC_PATH="+e.noExecDir,
+		"PATH="+e.noExecDir,
+	)
+	return argv, env, nil
 }
 
 // gitCheckout is the read-only form used by diff watching and checkout file
@@ -432,6 +476,31 @@ func (e *Engine) gitCheckoutBounded(ctx context.Context, run domain.RunID, check
 	}
 	defer release()
 	return e.gitWorktree(ctx, checkout, store, index, limit, args...)
+}
+
+// checkoutGit is gitCheckoutBounded's setup: the arguments and environment
+// it runs git with, over a copy of the checkout's index that release
+// removes.
+func (e *Engine) checkoutGit(ctx context.Context, run domain.RunID, checkout string) (argv, env []string, release func(), err error) {
+	store, err := e.snapshotStorePath(run)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if _, err = e.scratchObjects(store, checkout, run); err != nil {
+		return nil, nil, nil, err
+	}
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return nil, nil, nil, err
+	}
+	index, _, release, err := e.checkoutIndexCopy(run, checkout)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if argv, env, err = e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects")); err != nil {
+		release()
+		return nil, nil, nil, err
+	}
+	return argv, env, release, nil
 }
 
 // gitStaged runs a Git command with a server-owned scratch repository,

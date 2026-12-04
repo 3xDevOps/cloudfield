@@ -63,7 +63,7 @@ import type {
   MemoryAddParams,
   MemoryAddResult,
   MemoryBriefResult,
-  MemoryItem,
+  MemoryPinResult,
   MemoryRmResult,
   MemoryScope,
   MemorySearchParams,
@@ -575,9 +575,9 @@ export const api = {
   memoryAdd: (params: MemoryAddParams) => call<MemoryAddResult>('memory.add', params),
   /** Without a scope the note keeps its own, as `aether memory pin` does. */
   memoryPin: (workspaceID: string, id: string, scope?: MemoryScope) =>
-    call<{ item: MemoryItem }>('memory.pin', { workspace_id: workspaceID, id, scope }),
+    call<MemoryPinResult>('memory.pin', { workspace_id: workspaceID, id, scope }),
   memoryUnpin: (workspaceID: string, id: string) =>
-    call<{ item: MemoryItem }>('memory.unpin', { workspace_id: workspaceID, id }),
+    call<MemoryPinResult>('memory.unpin', { workspace_id: workspaceID, id }),
   memoryRm: (workspaceID: string, id: string) => call<MemoryRmResult>('memory.rm', { workspace_id: workspaceID, id }),
   accountShare: (memberID: string) =>
     call<unknown>('account.share', { member_id: memberID }),
