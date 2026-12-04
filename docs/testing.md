@@ -1384,9 +1384,11 @@ go test ./internal/runrepo
 
 ## Android
 
-`make android` runs the app's JUnit tests, then builds the APK and the app
-bundle, all in pinned containers; `make android-debug` builds a debug APK
-without the tests. Building, signing and installing are in
+`make android` runs the app's JUnit tests, then builds both APKs
+(`ai.cloudfield.android` and `io.aether.android`) and the app bundle, all in
+pinned containers, and checks each APK's package id with `aapt2`;
+`make android-debug` builds an `io.aether.android` debug APK without the
+tests. Building, signing and installing are in
 [Android shell](../CONTRIBUTING.md#android-shell).
 `scripts/android-version-code-test.sh` and
 `scripts/android-verify-signature-test.sh`, both in `make test-scripts`,

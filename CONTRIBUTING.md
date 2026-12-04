@@ -432,10 +432,17 @@ Cloudfield Edge mode, the local gateway of the `aether` CLI it carries
 pinned by digest, so it needs Docker and no Android SDK:
 
 ```sh
-make android         # JUnit tests, then dist/aether-android-unsigned.apk and .aab
+make android         # JUnit tests, then dist/cloudfield-android-unsigned.apk,
+                     # dist/aether-android-unsigned.apk and dist/aether-android-unsigned.aab
 make android-debug   # dist/aether-android-debug.apk, without the tests
 adb install -r dist/aether-android-debug.apk
 ```
+
+One source builds two apps by Gradle flavor. `cloudfield-android.apk` and the
+`.aab` are `ai.cloudfield.android`; `aether-android.apk` and
+`aether-android-debug.apk` are `io.aether.android`, the id the app had before
+the rename. Android treats them as separate installs. The `.aab` file keeps its `aether-` name until the
+release workflow changes.
 
 `make android` first builds the dashboard and the CLI into
 `android/app/src/main/jniLibs/<abi>/libaether.so`. A debug or unsigned APK
@@ -446,8 +453,10 @@ the Play listing in `android/listing/` and [docs/privacy.md](docs/privacy.md).
 <details>
 <summary>Signing, version codes and pinned dependencies</summary>
 
-With signing variables set, `make android` writes `dist/aether-android.apk`
-and `.aab` and fails unless both carry the keystore's certificate. Keep the
+With signing variables set, `make android` writes `dist/cloudfield-android.apk`,
+`dist/aether-android.apk` and `dist/aether-android.aab` and fails unless each
+APK and the bundle carry the keystore's certificate, and unless each APK has
+the package id above. Keep the
 keystore outside the checkout:
 
 ```sh
