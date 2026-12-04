@@ -757,8 +757,8 @@ type pieceRecorder struct {
 }
 
 type pieceEvent struct {
-	deadline time.Time
-	write    []byte
+	deadline, at time.Time
+	write        []byte
 }
 
 func (p *pieceRecorder) Header() http.Header { return p.header }
@@ -766,7 +766,7 @@ func (p *pieceRecorder) Header() http.Header { return p.header }
 func (p *pieceRecorder) WriteHeader(int) {}
 
 func (p *pieceRecorder) Write(b []byte) (int, error) {
-	p.events = append(p.events, pieceEvent{write: bytes.Clone(b)})
+	p.events = append(p.events, pieceEvent{write: bytes.Clone(b), at: time.Now()})
 	return len(b), nil
 }
 
@@ -792,6 +792,7 @@ func TestImportReplyPiecesOverHTTP2(t *testing.T) {
 		t.Fatalf("Content-Length = %q, want %d", got, len(reply))
 	}
 	var sent []byte
+	last := start
 	for i, e := range w.events {
 		if e.write == nil {
 			continue
@@ -799,10 +800,10 @@ func TestImportReplyPiecesOverHTTP2(t *testing.T) {
 		if len(e.write) > 16<<10 {
 			t.Fatalf("piece of %d bytes is larger than a TLS record", len(e.write))
 		}
-		if i == 0 || w.events[i-1].write != nil || w.events[i-1].deadline.Before(start) {
+		if i == 0 || w.events[i-1].write != nil || w.events[i-1].deadline.Before(last.Add(g.configImportIdle)) {
 			t.Fatalf("piece %d bytes into the reply was written without a fresh write deadline", len(sent))
 		}
-		sent = append(sent, e.write...)
+		sent, last = append(sent, e.write...), e.at
 	}
 	if !bytes.Equal(sent, reply) {
 		t.Fatalf("pieces carry %d bytes that differ from the %d-byte reply", len(sent), len(reply))
