@@ -61,7 +61,8 @@ with its own kernel instead
 ([Sessions in virtual machines](environments.md#sessions-in-virtual-machines)
 has its network rules). Cloud Hypervisor and the host services a VM uses,
 such as its [file service](vm-guest.md#the-file-service) and `virtiofsd`, run
-as root on the host, so a flaw in any of them reaches the host. The guest
+on the host with capabilities that read and write any file they can see,
+so a flaw in any of them reaches the host. The guest
 kernel is [hardened](vm-guest.md#kernel-hardening) to keep an unprivileged
 agent from reaching root inside the VM without the sudo gate, and the one
 remaining `virtiofsd` share (a checkout not yet on a VM disk) cannot carry a
@@ -77,30 +78,96 @@ limits what a flaw in them reaches:
   which hides `/home`, `/root` and `/run/user`, unless the data directory or
   the guest kernel lives under one of those (a server run from a home
   directory), since that setting hides a path past every bind.
-- A tmpfs hides the whole data directory, so the database is gone from the
-  unit, and on systemd 257 and later so are every other VM's disks and
-  files. Only the paths this VM needs
+- A tmpfs hides the whole data directory, so the database and every other
+  VM's disks and files are gone from the unit, except, on systemd before
+  257, between two units that a server older than this release started
+  (see the unit id below). Only the paths this VM needs
   are bound back, writable only where it writes: its own directory, its state
   disk, each checkout's directory, the home and shares the session mounts,
   and the directories of the sockets forwarded into it, those read-only. Its
   disks reach their base images through hard links inside those directories,
-  so the image store itself is never exposed; those links, the helper disk,
-  and the record and launch files the server trusts across a restart or
-  restore are bound read-only inside the writable directories, so the unit
-  cannot rewrite them to reach another VM's disks or the database on its next
-  boot. The server writes the record and launch files through a temporary
-  file outside every VM's directory. Only regular files with the names the server gives them,
+  so the image store itself is never exposed; those links, the helper disk
+  and the launch file (`launch.json`) are bound read-only inside the
+  writable directories, so the unit cannot rewrite them to reach another
+  VM's disks or the database on its next boot. The record the server reads
+  for each VM, its disks, mounts, user, command and resources, is
+  `<data dir>/vm/.records/<key>.json`, outside every VM's directory. The
+  `vm.json` in the VM's directory is a copy for an earlier release after a
+  downgrade, which this release writes and never reads. The server writes
+  the record and launch files through a temporary file outside every VM's
+  directory. Only regular files with the names the server gives them,
   `program-<n>.img` and `<disk>.<base id>.base`, are bound as such links. The
   server builds the list of bound paths from the VM's record, at a wake as at
   a boot, waits for the VM's last unit to be gone, and checks each path before
   the unit starts; a launch that fails the check names the path.
 - Its capability bounding set is `CAP_CHOWN`, `CAP_DAC_OVERRIDE`,
   `CAP_FOWNER` and `CAP_FSETID` for the file service, plus `CAP_NET_ADMIN`,
-  with which Cloud Hypervisor makes the VM's tap, when it has a network. A VM
-  with a virtio-fs share also starts with `CAP_SYS_ADMIN`, `CAP_SETUID`,
-  `CAP_SETGID` and `CAP_SETPCAP` for the mount and `virtiofsd`; the monitor
-  drops them once `virtiofsd` runs, before Cloud Hypervisor and the file
-  service start.
+  with which Cloud Hypervisor makes the VM's tap, when it has a network.
+  The unit starts as root with `CAP_SETUID`, `CAP_SETGID` and `CAP_SETPCAP`
+  too, and a VM with a virtio-fs share with `CAP_SYS_ADMIN` for the mount
+  and `virtiofsd`. Once `virtiofsd` runs, and before Cloud Hypervisor and
+  the file service start, the monitor drops those four and takes the VM's
+  unit id as its uid and gid, with no supplementary groups; Cloud
+  Hypervisor gets the capabilities it keeps as ambient ones. `virtiofsd`
+  stays root, in PID, mount and network namespaces of its own.
+- Each VM has its own unit id, kept as `unit_id` in its record from its
+  first launch, in the range `1879048192`-`2147352575`
+  (`0x70000000`-`0x7FFDFFFF`): above systemd's container range and below
+  its foreign range, which systemd gives to no user or service. The server
+  gives the lowest id no other VM holds and that `getent passwd` and
+  `getent group` do not name, so a user or group from LDAP or SSSD is
+  skipped too; when every id is taken the launch fails naming the range.
+  Each launch asks `getent` again, and a VM whose id a user or group has
+  taken since gets a new one. A VM whose record an earlier release rewrote
+  without its id, or whose record was refused (below), keeps the id its
+  `launch.json` names from other VMs. A
+  launch fails when the record's id is outside the range or another VM's
+  record holds it too, naming the id, or when another VM's record cannot
+  be read, naming that VM. A VM launched or woken by a server still
+  running after its binary was replaced fails until that server restarts.
+  A session whose launch failed then stays failed; launch a new one with
+  `cloudfield session` after the restart. A sleeping session whose wake
+  failed then stays asleep; `cloudfield resume <session-id>` wakes it after
+  the restart. A VM's `/proc` lists only the processes it may trace
+  (`ProtectProc=invisible`). Not being root, it cannot grow a disk image
+  into the blocks ext4 reserves for root.
+- After an update to this release, a VM session runs as its unit id from
+  its next boot or wake; a session already running keeps the unit it was
+  started with, as root, until then; on systemd before 257 such units are
+  not kept apart from each other as units with ids are. A session moves
+  over when it sleeps and wakes, which an idle session does after
+  `--run-sleep-after` ([Sessions in
+  VMs](failure-handling.md#sessions-in-vms)), or when you close and reopen
+  it: `cloudfield close <session-id> --outcome <merged|abandoned>`, then
+  `cloudfield reopen <session-id>`. A server restart does not move it. On
+  the host, this lists the units still running as root:
+
+  ```sh
+  ps -eo uid=,unit=,comm= | awk '$1 == 0 && $2 ~ /^aether-vm-/ && $3 == "cloud-hyperviso" {print $2}'
+  ```
+
+  The disks, links and records in a VM's directory stay owned by root, in
+  every VM, not only earlier ones: the unit reads and writes them through
+  `CAP_DAC_OVERRIDE`, and no other VM's unit can reach that directory, so
+  their owner changes nothing and nothing is migrated.
+- After an update to this release, the server copies each VM's `vm.json`
+  to `.records/<key>.json` the first time it reads it. For a VM that
+  launched, it first checks the record against `launch.json`, which a unit
+  cannot change. A record that names a key, unit id, host path, disk, base
+  image, processor count, memory size or network that the VM's last launch
+  did not have is not copied, nor is a link, a pipe, a file over 16 MiB or
+  one that does not decode in its place. The VM is then listed as partial,
+  and its start and wake fail with the reason:
+
+  ```
+  vm runtime: VM <key>: the vm.json an earlier release kept in its directory is refused: it names <what>, which its last launch (launch.json) did not; delete its session (cloudfield delete <session-id>) to remove the VM: record refused
+  ```
+
+  A VM last launched by v0.8.7-beta.14 or earlier has no bound paths in its
+  `launch.json` and is refused the same way. The fields a launch does not
+  show are copied as they are: what runs in the guest and as whom, the
+  processor quota, process limit and lifetime, the cache pool and the
+  VM's own state.
 - It runs native system calls only (`SystemCallArchitectures=native`) and
   is refused, with `EPERM`, the calls none of its processes make:
   `open_by_handle_at`, `ptrace`, `process_vm_readv`, `process_vm_writev`,
@@ -116,9 +183,9 @@ limits what a flaw in them reaches:
 - A VM with a virtio-fs share may hold 1,000,000 open files
   (`LimitNOFILE=1000000`): `virtiofsd` holds one for each file the guest
   has looked up in the share.
-- What it does not stop, on systemd 257 and later: it reads the host
-  outside the data directory as root, outside `/home`, `/root`, `/run`,
-  `/tmp` and `/var/tmp`.
+- What it does not stop: with `CAP_DAC_OVERRIDE` it reads the host outside
+  the data directory, outside `/home`, `/root`, `/run`, `/tmp` and
+  `/var/tmp`.
   `CAP_NET_ADMIN` still lets
   a compromised Cloud Hypervisor change host interfaces and routes through
   `ioctl`. A mount of one file inside a directory, as an Isolated session's
@@ -1042,6 +1109,19 @@ against you, since your terminal reads the same home, and a credential under
 another name is not recognized. Whatever you upload or edit is visible to your
 environment and every session you launch.
 
+`cloudfield export --agent-files` and `--agent-memory` copy files out of
+your home by an allow list, not this lock: agents' instruction, command,
+subagent, skill and memory markdown files, scanned for secrets, never a
+settings or login file. A subagent, command or skill whose frontmatter
+declares `hooks`, `mcpServers`, `permissionMode`, `allowed-tools` or
+`initialPrompt`, or cannot be read, is left out on export and on import,
+since those keys run commands, allow tools or send a prompt for you without
+asking. `cloudfield import` writes such
+files back only with the same flags and only to those paths
+([privacy.md](privacy.md#portable-export)). Import cannot leave out
+shell commands in a file's text that an agent may run, so read the files
+before you import.
+
 ## SSH into a session
 
 `ssh <session-id>.aether` ([terminal.md](terminal.md#ssh-and-editors)) gives you
@@ -1071,7 +1151,8 @@ a shell, file transfer and port forwarding inside a session's sandbox.
 > for the rest.
 
 The desktop app opens only exact editor links to a session, such as
-`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`.
+`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`. It accepts the
+host suffix `.cloudfield` in place of `.aether` and nothing else.
 
 ### SSH port forwarding
 
@@ -1585,7 +1666,7 @@ place as root after checking its SHA-256. Your password goes to macOS, never
 through Cloudfield. A same-user process can make the update fail or stall, not
 install other bytes: the digest is part of the command. A mismatch afterwards
 reports `installed <path> does not match the release checksum; do not run it`.
-Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
+Where Cloudfield cannot offer the dialog, the banner shows `sudo cloudfield update` (`sudo aether update` where no `cloudfield` runs this binary)
 ([local-gateway.md](local-gateway.md#localv1-verbs)).
 
 ## Vulnerability scanning

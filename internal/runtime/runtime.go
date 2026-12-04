@@ -128,6 +128,17 @@ type FreezeRuntime interface {
 	Thaw(ID) error
 }
 
+// HaltRuntime optionally stops a running container's CPUs and lets them run
+// on later. A halted container keeps its memory, its processes and every
+// connection the server holds into it, and answers nothing until Unhalt,
+// which also sets its clock. Halted reports one whose CPUs are stopped.
+// Save writes a halted container as it stands.
+type HaltRuntime interface {
+	Halt(context.Context, ID) error
+	Unhalt(context.Context, ID) error
+	Halted(context.Context, ID) bool
+}
+
 // CacheRuntime optionally starts a container whose cache disk is never
 // published to its member's pool of caches (Spec.CacheUnpublished), which
 // PublishCache lifts for a container some member now owns.

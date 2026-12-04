@@ -37,6 +37,8 @@ type reading struct {
 	notices   []Notice
 	final     bool
 	nextCheck time.Time
+	// held is whether the run's needs were held when they were read.
+	held bool
 }
 
 // evaluate reads watch id's target as it stands and commits what it
@@ -121,7 +123,7 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 	// Queued before the watch is saved, so a watch saved done never
 	// leaves a delivered need without its clear.
 	if readErr == nil && r.ok && !slices.ContainsFunc(r.notices, func(n Notice) bool { return n.Condition == protocol.WatchNeedsYou }) {
-		if err := s.withdrawEnded(ctx, w); err != nil {
+		if err := s.withdrawEnded(ctx, w, r.held); err != nil {
 			return err
 		}
 	}
@@ -150,10 +152,10 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 
 // withdrawEnded queues the quiet replacement of w's delivered needs_you
 // pushes, once its target needs nothing from the owner or they stopped
-// watching for it. A paused run's needs read as none while they are still
-// open, so they stay.
-func (s *Service) withdrawEnded(ctx context.Context, w *store.Watch) error {
-	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && w.TargetKind == protocol.WatchTargetRun && s.runs.Paused(w.RunID) {
+// watching for it. held is whether the read that found no need found the
+// run's needs held: they can still come back, so they stay.
+func (s *Service) withdrawEnded(ctx context.Context, w *store.Watch, held bool) error {
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && held {
 		return nil
 	}
 	n, err := s.store.WithdrawWatchNeeds(ctx, w.ID, s.now())
@@ -252,10 +254,11 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
 	var needs []need
+	var held bool
 	for slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
-		needs = s.runNeeds(run)
+		needs, held = s.runNeeds(run)
 		// The scheduler writes a run's open requests and its row together
-		// under the lock PendingInputs takes, so a row read after them is
+		// under the lock InputState takes, so a row read after them is
 		// at least as new; an unchanged status_seq means the first read
 		// matched them.
 		again, err := s.store.GetRun(ctx, w.RunID)
@@ -267,7 +270,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		}
 		run = again
 	}
-	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final()}
+	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held}
 	link := RunLink(run.ID)
 	r.observed = protocol.WatchObserved{RunStatus: string(run.Status), Activity: string(run.Activity)}
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
@@ -337,12 +340,13 @@ var questionKinds = []string{"question", "form", "extension_ui"}
 // table's order: each of its own open permission requests and questions,
 // else its status when domain.Run.NeedsAttention holds. Each is a need
 // of its own. A reported success is the finished condition's, not a need.
-func (s *Service) runNeeds(run *domain.Run) []need {
-	if !run.Status.Live() || s.runs.Paused(run.ID) {
-		return nil
+// held is whether the same read found the run's needs held, with none.
+func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
+	inputs, held := s.runs.InputState(run.ID)
+	if !run.Status.Live() || held {
+		return nil, held
 	}
 	var out []need
-	inputs := s.runs.PendingInputs(run.ID)
 	for i := range inputs {
 		if inputs[i].Kind == "permission" {
 			out = append(out, need{key: inputKey(&inputs[i]), body: s.requestLine(run, &inputs[i], "Permission requested")})
@@ -356,15 +360,15 @@ func (s *Service) runNeeds(run *domain.Run) []need {
 		}
 	}
 	if len(out) > 0 || !run.NeedsAttention(false) || run.Review == domain.ReviewReady {
-		return out
+		return out, false
 	}
 	// A need the push layer shows and does not announce is not announced
 	// to a watcher either.
 	body := push.AttentionBody(run)
 	if body == "" {
-		return out
+		return out, false
 	}
-	return []need{{key: "status:" + run.NeedKey(), body: body}}
+	return []need{{key: "status:" + run.NeedKey(), body: body}}, false
 }
 
 // followed is whether Follow made w for the assistant, rather than a person

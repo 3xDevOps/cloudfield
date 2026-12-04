@@ -233,18 +233,72 @@ func TestUpdateRefusesAServerThatCannotOpenTheDatabase(t *testing.T) {
 	}
 }
 
+func TestUpdateCommandNamesOnlyACloudfieldThatIsOurs(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "aether")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := updateCommandFor(self); got != "aether update" {
+		t.Fatalf("no cloudfield link: %q", got)
+	}
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := updateCommandFor(self); got != "cloudfield update" {
+		t.Fatalf("with the link: %q", got)
+	}
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "cloudfield"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", other+string(os.PathListSeparator)+dir)
+	if got := updateCommandFor(self); got != "aether update" {
+		t.Fatalf("another cloudfield earlier on PATH: %q", got)
+	}
+}
+
 func TestUpdateCommandNamesSudoForAnUnwritableDirectory(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes anywhere")
 	}
 	dir := t.TempDir()
-	if got := updateCommandIn(dir); got != "cloudfield update" {
-		t.Fatalf("writable dir: %q", got)
+	self := filepath.Join(dir, "aether")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if err := selfupdate.Link(dir); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	if got := updateCommandIn(dir); got != "sudo aether update" {
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if got := updateCommandFor(self); got != "sudo cloudfield update" {
 		t.Fatalf("read-only dir: %q", got)
+	}
+}
+
+func TestPrintCheckNamesTheOptOutVariableThatIsSet(t *testing.T) {
+	for _, tc := range []struct {
+		name, old, new, want string
+	}{
+		{"new name", "", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
+		{"old name keeps working", "1", "", "AETHER_NO_UPDATE_CHECK is set"},
+		{"both names", "1", "1", "CLOUDFIELD_NO_UPDATE_CHECK is set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AETHER_NO_UPDATE_CHECK", tc.old)
+			t.Setenv("CLOUDFIELD_NO_UPDATE_CHECK", tc.new)
+			out, err := captureStdout(t, func() error {
+				printCheck(selfupdate.Check{Disabled: true})
+				return nil
+			})
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("printCheck = %q, %v; want it to contain %q", out, err, tc.want)
+			}
+		})
 	}
 }

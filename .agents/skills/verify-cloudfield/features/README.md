@@ -44,6 +44,7 @@ Agent `mock` is `acpmock` (`internal/acphost/acpmock/acpmock.go`), a scripted AC
 | `demo` | a paced turn: a thought, a plan, two reads, `npm test` with output, an edit shown as a diff, and the answer `The totals now round to cents before they are returned.` |
 | `demo edit` | `demo`, and it writes `src/billing.js` in the session's checkout, so Changes shows `1 file changed` `+3` |
 | `ask permission` | asks to run `rm -rf build` with options `Allow`, `Reject` and an always-allow option; replies `permission: allow`, `permission: reject`, `permission: allow-always` or `permission: cancelled` |
+| `Round invoice totals to cents and keep the tests passing.` | `demo edit` with the plan read, round totals, run the tests, and `test/billing.test.js` in place of `src/logging.js`. It writes `src/billing.js` at the edit step, then asks to run `npm test`, runs it with passing output only after `Allow`, and answers that `npm test` passes. A rejected ask marks `npm test` failed and ends the turn with `The edit is in, but the tests were not run.`; an interrupted ask ends it cancelled. A prompt that starts with it matches, so it also works as the launch task |
 | `ask form` | asks `Which database?`; replies `form: <action> <content JSON>` |
 | `wait` | a turn that runs until interrupted, then `Cancelled` |
 | `run: <command>` | runs the command with `sh -c` in the sandbox and replies with its output |
@@ -59,3 +60,4 @@ The launch task reaches the agent wrapped in session instructions, so it is neve
 - [Environment terminal and save](environment.md): Environment, Open, typing in the terminal, Save environment, `cloudfield terminal exec`, `cloudfield env save`.
 - [Team memory](memory.md): add, search and pin notes in Memory and with `cloudfield memory`.
 - [Agent sign-in](agent-sign-in.md): add a Claude Code login with `cloudfield agent login claude --as <name>` against a stand-in `claude`; the four endings and cancel.
+- [Export and import](export-and-import.md): Settings → Memory's Export… and Import… dialogs, `cloudfield export`, `cloudfield import`, onto the same and a second run.

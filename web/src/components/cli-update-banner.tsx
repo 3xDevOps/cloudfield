@@ -112,6 +112,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
   if (method === 'manual') {
     // Windows has no sudo; its release asset is the only one ending in .exe.
     const windows = update.cli.asset?.endsWith('.exe') === true
+    const command = update.update_command ?? 'aether update'
     return (
       <div className="space-y-1.5">
         <p className="text-ui-sm leading-5 text-muted">
@@ -120,7 +121,7 @@ function HowItInstalls({ update }: { update: UpdateStatus }) {
             ? 'Run this from an elevated terminal (Run as administrator), or reinstall:'
             : 'Update it from a terminal:'}
         </p>
-        <CopyableCommand command={windows ? 'aether update' : 'sudo aether update'} />
+        <CopyableCommand command={windows ? command : `sudo ${command}`} />
       </div>
     )
   }

@@ -1,0 +1,312 @@
+package sshd
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/portable"
+	"github.com/3xDevOps/cloudfield/internal/preference"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+func init() {
+	registerGuarded(protocol.MethodMemberImport, permissions.View, nil, preferenceMethod(func(s *Server, prefs PreferenceService, ctx context.Context, m domain.MemberID, p protocol.MemberImportParams) (any, error) {
+		return s.memberImport(ctx, prefs, m, p)
+	}))
+}
+
+// memberImport adds the file's preferences and notes as the caller's own,
+// through the services that check them, in workspaces matched by name
+// among those the caller reaches. Nothing in the file names a member, a
+// session or an id. Every call plans each item as a preview; a write
+// carries the plan digest of the preview it follows and is refused when
+// the plan has changed since, so nothing is written that was not shown.
+func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, member domain.MemberID, p protocol.MemberImportParams) (protocol.MemberImportResult, error) {
+	const method = protocol.MethodMemberImport
+	invalid := func(msg string) error {
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: method + ": " + msg}
+	}
+	include, err := portable.Select(p.Only)
+	if err != nil {
+		return protocol.MemberImportResult{}, invalid(err.Error())
+	}
+	if !p.DryRun && p.Plan == "" {
+		return protocol.MemberImportResult{}, invalid("a write needs the plan of its preview; preview first with dry_run")
+	}
+	f, leftAlone, err := portable.Read(p.Content)
+	if err != nil {
+		return protocol.MemberImportResult{}, invalid(err.Error())
+	}
+	leaveOut, err := leaveOutNames(f, include, p)
+	if err != nil {
+		return protocol.MemberImportResult{}, invalid(err.Error())
+	}
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return protocol.MemberImportResult{}, err
+	}
+	if p.AgentFiles || p.AgentMemory {
+		if deniedErr := s.agentFilesAllowed(method, actor); deniedErr != nil {
+			return protocol.MemberImportResult{}, deniedErr
+		}
+	}
+	reached, err := s.reachableWorkspaces(ctx, actor)
+	if err != nil {
+		return protocol.MemberImportResult{}, err
+	}
+	byName, byID := map[string][]domain.WorkspaceID{}, map[string]string{}
+	for _, w := range reached {
+		byName[w.Name] = append(byName[w.Name], w.ID)
+		byID[string(w.ID)] = w.Name
+	}
+	// workspace is the id the file's name maps to, or why there is none;
+	// a name the caller cannot reach reads the same whether it exists. Only
+	// the caller's own mapping may name a workspace by id, since names are
+	// not unique.
+	workspace := func(old string) (string, domain.WorkspaceID, string) {
+		if leaveOut[old] {
+			return old, "", fmt.Sprintf("you chose to leave out workspace %q", old)
+		}
+		name := old
+		if to, ok := p.Workspaces[old]; ok {
+			if mapped, isID := byID[to]; isID {
+				return mapped, domain.WorkspaceID(to), ""
+			}
+			name = to
+		}
+		switch ids := byName[name]; len(ids) {
+		case 0:
+			return name, "", fmt.Sprintf("no workspace named %q that you reach", name)
+		case 1:
+			return name, ids[0], ""
+		default:
+			return name, "", fmt.Sprintf("%d workspaces you reach are named %q; pick one by id with --workspace %q=<id> (cloudfield workspace list shows ids)",
+				len(ids), name, old)
+		}
+	}
+	sum := sha256.Sum256(p.Content)
+	out := protocol.MemberImportResult{SHA256: hex.EncodeToString(sum[:]), ExportedAt: f.ExportedAt, Version: f.Version,
+		Items: []protocol.MemberImportItem{}, LeftAlone: []string{}}
+	for _, key := range leftAlone {
+		if portable.Secret(key) != "" {
+			out.LeftAloneFlagged++
+			continue
+		}
+		out.LeftAlone = append(out.LeftAlone, key)
+	}
+	var notes MemoryService
+	if include[portable.SectionPreferences] {
+		items, perr := planPreferences(ctx, prefs, member, f.Preferences, workspace)
+		if perr != nil {
+			return protocol.MemberImportResult{}, perr
+		}
+		out.Items = append(out.Items, items...)
+	}
+	if include[portable.SectionNotes] {
+		var perr *protocol.Error
+		if notes, perr = s.memory(method); perr != nil {
+			return protocol.MemberImportResult{}, perr
+		}
+		out.Items = append(out.Items, planNotes(ctx, notes, member, f.Notes, workspace)...)
+	}
+	files, contents := s.planFiles(member, f.Files, p)
+	out.Items = append(out.Items, files...)
+	var chosen []string
+	for name := range leaveOut {
+		chosen = append(chosen, name)
+	}
+	slices.Sort(chosen)
+	plan, err := json.Marshal(struct {
+		Items    []protocol.MemberImportItem
+		LeaveOut []string
+	}{out.Items, chosen})
+	if err != nil {
+		return protocol.MemberImportResult{}, err
+	}
+	digest := sha256.Sum256(plan)
+	out.Plan = hex.EncodeToString(digest[:])
+	if p.DryRun {
+		return out, nil
+	}
+	if p.Plan != out.Plan {
+		return protocol.MemberImportResult{}, &protocol.Error{Code: protocol.CodeConflict,
+			Message: method + ": what this server would do changed since the preview, so nothing was imported; run the import again to see the new preview"}
+	}
+	for i := range out.Items {
+		it := &out.Items[i]
+		switch content, file := contents[it.Item]; {
+		case it.Outcome != protocol.ImportAdd:
+		case file:
+			s.writeFile(member, it, content)
+		default:
+			s.importItem(ctx, prefs, notes, member, it)
+		}
+	}
+	return out, nil
+}
+
+// leaveOutNames is p's leave_out as a set, refusing an entry that is
+// empty, repeated, also mapped, or the workspace of no item in the
+// sections imported: a typo or a case slip would otherwise import what the
+// person meant to leave out. Refusals name the entry by position, never by
+// its text.
+func leaveOutNames(f *portable.File, include map[string]bool, p protocol.MemberImportParams) (map[string]bool, error) {
+	inFile := map[string]bool{}
+	if include[portable.SectionPreferences] {
+		for _, pref := range f.Preferences {
+			inFile[pref.Workspace] = true
+		}
+	}
+	if include[portable.SectionNotes] {
+		for _, n := range f.Notes {
+			inFile[n.Workspace] = true
+		}
+	}
+	set := map[string]bool{}
+	for i, name := range p.LeaveOut {
+		_, mapped := p.Workspaces[name]
+		switch {
+		case name == "":
+			return nil, fmt.Errorf("leave_out entry %d is empty", i+1)
+		case set[name]:
+			return nil, fmt.Errorf("leave_out entry %d repeats an earlier one", i+1)
+		case mapped:
+			return nil, fmt.Errorf("leave_out entry %d is also mapped in workspaces; leave it out or map it, not both", i+1)
+		case !inFile[name]:
+			return nil, fmt.Errorf("leave_out entry %d is not the workspace of any item imported from the file; names must match the file exactly, case included", i+1)
+		}
+		set[name] = true
+	}
+	return set, nil
+}
+
+// importItem writes one planned item and records what happened. A scoped
+// preference is checked against reach again, as preference.add checks it.
+func (s *Server) importItem(ctx context.Context, prefs PreferenceService, notes MemoryService, member domain.MemberID, it *protocol.MemberImportItem) {
+	if strings.HasPrefix(it.Item, "preference ") {
+		err := s.preferenceWorkspace(ctx, member, it.WorkspaceID)
+		var res protocol.PreferenceResult
+		if err == nil {
+			res, err = prefs.Add(ctx, member, it.Text, it.WorkspaceID, protocol.PreferenceSourceImport, "", it.Enabled)
+		}
+		switch {
+		case err == nil:
+			it.ID = res.Preference.ID
+		case rpcError(err).Code == protocol.CodeConflict:
+			it.Outcome, it.Reason = protocol.ImportSkip, "already saved"
+		default:
+			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message
+		}
+		return
+	}
+	res, err := notes.Add(ctx, member, protocol.MemoryAddParams{WorkspaceID: it.WorkspaceID, Kind: it.Kind, Scope: it.Scope, Text: it.Text, Files: it.Files})
+	switch {
+	case err != nil:
+		it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message
+	case res.Duplicate:
+		it.Outcome, it.Reason, it.ID = protocol.ImportSkip, "already a note", res.Item.ID
+	default:
+		it.ID = res.Item.ID
+	}
+}
+
+// hidden blanks everything of an item but its place in the file, for an
+// item where the scanner found a secret in a text the reply would echo.
+func hidden(it protocol.MemberImportItem, reason string) protocol.MemberImportItem {
+	return protocol.MemberImportItem{Item: it.Item, Outcome: protocol.ImportLeave, Reason: reason}
+}
+
+type workspaceMatch func(name string) (mapped string, id domain.WorkspaceID, miss string)
+
+func planPreferences(ctx context.Context, prefs PreferenceService, member domain.MemberID, list []portable.Preference, workspace workspaceMatch) ([]protocol.MemberImportItem, error) {
+	saved, err := prefs.List(ctx, member, protocol.PreferenceListParams{IncludeDisabled: true})
+	if err != nil {
+		return nil, err
+	}
+	type key struct{ workspace, text string }
+	have := map[key]bool{}
+	for _, pref := range saved.Preferences {
+		have[key{pref.WorkspaceID, pref.Text}] = true
+	}
+	count := len(saved.Preferences)
+	items := make([]protocol.MemberImportItem, 0, len(list))
+	for i, pref := range list {
+		it := protocol.MemberImportItem{Item: fmt.Sprintf("preference %d", i+1), Text: pref.Text, Enabled: pref.Enabled}
+		var id domain.WorkspaceID
+		var miss string
+		if pref.Workspace != "" {
+			it.Workspace, id, miss = workspace(pref.Workspace)
+		}
+		it.WorkspaceID = string(id)
+		text, cleanErr := preference.Clean(pref.Text)
+		if cleanErr == nil {
+			it.Text = text
+		}
+		k := key{string(id), text}
+		reason := cmp.Or(pref.Secret(), portable.Secret(preference.Normalize(pref.Text)), portable.Secret(pref.Workspace))
+		switch {
+		case reason != "":
+			it = hidden(it, reason)
+		case miss != "":
+			it.Outcome, it.Reason = protocol.ImportLeave, miss
+		case cleanErr != nil:
+			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(cleanErr).Message
+		case have[k]:
+			it.Outcome, it.Reason = protocol.ImportSkip, "already saved"
+		case count >= store.MaxPreferences:
+			it.Outcome, it.Reason = protocol.ImportLeave, store.ErrPreferenceCap.Error()
+		default:
+			it.Outcome, have[k] = protocol.ImportAdd, true
+			count++
+		}
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, list []portable.Note, workspace workspaceMatch) []protocol.MemberImportItem {
+	type key struct {
+		workspace domain.WorkspaceID
+		hash      string
+	}
+	planned := map[key]bool{}
+	items := make([]protocol.MemberImportItem, 0, len(list))
+	for i, n := range list {
+		text := strings.TrimSpace(n.Text)
+		it := protocol.MemberImportItem{Item: fmt.Sprintf("note %d", i+1), Text: text, Kind: n.Kind, Scope: n.Scope, Files: n.Files, PinnedForMe: n.PinnedForMe}
+		var id domain.WorkspaceID
+		var miss string
+		it.Workspace, id, miss = workspace(n.Workspace)
+		it.WorkspaceID = string(id)
+		if reason := cmp.Or(n.Secret(), portable.Secret(strings.Join([]string{n.Workspace, n.Kind, n.Scope}, "\n"))); reason != "" {
+			items = append(items, hidden(it, reason))
+			continue
+		}
+		if miss != "" {
+			it.Outcome, it.Reason = protocol.ImportLeave, miss
+			items = append(items, it)
+			continue
+		}
+		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: text, Files: n.Files})
+		k := key{id, store.MemoryHash(text)}
+		switch {
+		case err != nil:
+			it.Outcome, it.Reason = protocol.ImportLeave, rpcError(err).Message
+		case dup != "" || planned[k]:
+			it.Outcome, it.Reason, it.ID = protocol.ImportSkip, "already a note", dup
+		default:
+			it.Outcome, planned[k] = protocol.ImportAdd, true
+		}
+		items = append(items, it)
+	}
+	return items
+}

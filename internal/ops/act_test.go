@@ -277,6 +277,12 @@ func TestConnectorMemoryWrites(t *testing.T) {
 	if !strings.Contains(text, "already remembers this as note mem-9") || out["url"] != "https://aether.example/?page=memory" {
 		t.Fatalf("duplicate add = %q %v", text, out)
 	}
+	f.answers[protocol.MethodMemoryAdd] = returns(protocol.MemoryAddResult{Item: protocol.MemoryItem{ID: "mem-8", Kind: "gotcha", WorkspaceID: "ws-1"},
+		Warnings: []string{"Activity does not show that mem-8 was added: bus down"}})
+	if text, out = run(t, cs, "aether_memory_add", map[string]any{"workspace_id": "ws-1", "kind": "gotcha", "text": "CI needs Podman."}); text != "Added gotcha note mem-8. Warning: Activity does not show that mem-8 was added: bus down" ||
+		fmt.Sprint(out["warnings"]) != "[Activity does not show that mem-8 was added: bus down]" {
+		t.Fatalf("add with a warning = %q %v", text, out)
+	}
 	if text, _ = run(t, cs, "aether_memory_pin", map[string]any{"workspace_id": "ws-1", "id": "mem-9", "pin": true}); text != "Pinned note mem-9." ||
 		called(f, protocol.MethodMemoryPin)[0].params != `{"workspace_id":"ws-1","id":"mem-9","scope":"workspace"}` {
 		t.Fatalf("pin = %q, %+v", text, called(f, protocol.MethodMemoryPin))

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -177,7 +178,7 @@ func (e *Engine) createRunCheckout(ctx context.Context, ws domain.WorkspaceID, r
 		return e.createVMCheckout(ctx, repo, ws, run, checkoutPath, baseCommit, baseBranch, task, origin, spare)
 	}
 
-	if _, cloneErr := e.git(ctx, "", "clone", "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
+	if cloneErr := e.cloneRepo(ctx, ws, checkoutPath, "--local", "--no-checkout", repo, checkoutPath); cloneErr != nil {
 		return "", "", cloneErr
 	}
 	cleanup := func() { _ = os.RemoveAll(checkoutPath) }
@@ -426,6 +427,36 @@ func writeTempSigningKey(key []byte) (path string, cleanup func(), err error) {
 	return f.Name(), cleanup, nil
 }
 
+// cloneAttempts bounds the clones of one launch that lose their walk.
+const cloneAttempts = 3
+
+// lostCloneWalk matches the errors git clone dies with when an object file
+// it listed vanishes or changes before it links or copies the file, as a
+// receive-pack quarantine, a tmp_obj_* or a tmp_pack_* does while a push,
+// publish or fetch writes it (builtin/clone.c, copy_or_link_directory).
+// Ubuntu's git resolves each file it links with strbuf_realpath first,
+// which dies with "Invalid path" when the quarantine directory is gone.
+// gitEnv sets LC_ALL=C, so the messages are git's English ones.
+var lostCloneWalk = regexp.MustCompile(`fatal: (hardlink different from source at '[^\n]*'|failed to (create link|copy file to) '[^\n]*': No such file or directory|Invalid path '[^\n]*/objects/[^\n]*': No such file or directory)`)
+
+// cloneRepo runs git clone with args, the last of them dest, from the
+// repository of ws under the shared workspace lock, retrying a clone that
+// lost its walk to a concurrent write.
+func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest string, args ...string) error {
+	lock := e.repoLock(ws)
+	lock.RLock()
+	defer lock.RUnlock()
+	args = append([]string{"clone"}, args...)
+	_, err := e.git(ctx, "", args...)
+	for attempt := 1; attempt < cloneAttempts && err != nil && lostCloneWalk.MatchString(err.Error()); attempt++ {
+		if removeErr := os.RemoveAll(dest); removeErr != nil {
+			return fmt.Errorf("%w; remove the partial clone: %w", err, removeErr)
+		}
+		_, err = e.git(ctx, "", args...)
+	}
+	return err
+}
+
 // publishRunBranch fetches the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
@@ -492,7 +523,7 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 		return e.removeVMCheckout(ctx, run, checkout, meta)
 	}
 	// Detach while source/evidence maintenance is excluded. Acquire this
-	// before the per-run snapshot lock, as CaptureEvidence does.
+	// before the per-run snapshot lock, as RemoveWorkspaceRepo does.
 	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
 	lock := e.snapshotLock(run)
@@ -504,6 +535,9 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	if checkoutErr := e.cfg.RemoveCheckout(ctx, checkout); checkoutErr != nil {
 		return fmt.Errorf("gitengine: remove checkout for session %s: %w", run, checkoutErr)
 	}
+	e.mu.Lock()
+	delete(e.captureIDs, run)
+	e.mu.Unlock()
 	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}
