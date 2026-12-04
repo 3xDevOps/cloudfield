@@ -1,11 +1,14 @@
 package vm
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,10 +27,106 @@ var hiddenDirs = []string{"/home", "/root", "/run/user"}
 // virtiofsd its shares.
 var fileCaps = []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_FSETID"}
 
-// shareCaps are what the monitor needs to compose the virtio-fs share and
-// virtiofsd its namespace sandbox. The monitor drops them once virtiofsd
-// runs (dropShareCaps).
-var shareCaps = []string{"CAP_SYS_ADMIN", "CAP_SETUID", "CAP_SETGID", "CAP_SETPCAP"}
+// idCaps are what the monitor needs to take the unit's own uid and gid,
+// and virtiofsd to serve a share as the guest's users; shareCaps what the
+// monitor needs to compose the share and virtiofsd its namespace sandbox.
+// The monitor drops both once virtiofsd runs (takeUnitID).
+var (
+	idCaps    = []string{"CAP_SETUID", "CAP_SETGID", "CAP_SETPCAP"}
+	shareCaps = []string{"CAP_SYS_ADMIN"}
+)
+
+// Unit ids lie between systemd's container ids, which end at 0x6FFFFFFF,
+// and its foreign ids, which start at 0x7FFE0000, neither of which systemd
+// gives to a user or a DynamicUser; the allocator skips any the host's user
+// and group databases name all the same.
+const firstUnitID = 0x70000000
+
+var lastUnitID = 0x7FFDFFFF
+
+func validUnitID(id int) bool { return id >= firstUnitID && id <= lastUnitID }
+
+// unitID checks rec's unit id before a launch: one in the range that no
+// other VM's record holds. A record without one is given the lowest id
+// that no other record holds and no user or group of the host has, and
+// stored.
+func (e *engine) unitID(ctx context.Context, rec *record) error {
+	e.unitIDMu.Lock()
+	defer e.unitIDMu.Unlock()
+	keys, err := e.keys()
+	if err != nil {
+		return err
+	}
+	used, err := e.heldUnitIDs(keys, rec.Key)
+	if err != nil {
+		return err
+	}
+	if rec.UnitID != 0 {
+		if !validUnitID(rec.UnitID) {
+			return fmt.Errorf("vm runtime: VM %s has unit id %d, outside %d-%d", rec.Key, rec.UnitID, firstUnitID, lastUnitID)
+		}
+		if other, ok := used[rec.UnitID]; ok {
+			return fmt.Errorf("vm runtime: VM %s has unit id %d, which VM %s holds too", rec.Key, rec.UnitID, other)
+		}
+		return nil
+	}
+	for id := firstUnitID; id <= lastUnitID; id++ {
+		if _, ok := used[id]; ok {
+			continue
+		}
+		host, err := e.hostHasID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !host {
+			rec.UnitID = id
+			return e.store(rec)
+		}
+	}
+	return fmt.Errorf("vm runtime: every unit id from %d to %d is held by a VM or by a user or group of the host", firstUnitID, lastUnitID)
+}
+
+// hostHasID reports whether the host's user or group database names id.
+// getent asks NSS, so it sees a directory service such as SSSD or LDAP,
+// which Go's os/user does not in a server built without cgo; it exits 2
+// for an id no database names.
+func hostHasID(ctx context.Context, id int) (bool, error) {
+	for _, db := range []string{"passwd", "group"} {
+		var stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, "getent", db, strconv.Itoa(id))
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if err == nil {
+			return true, nil
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+			return false, fmt.Errorf("vm runtime: getent %s %d: %w: %s", db, id, err, strings.TrimSpace(stderr.String()))
+		}
+	}
+	return false, nil
+}
+
+// heldUnitIDs maps the unit id of each VM of keys but except to its key. A
+// record a destroy removed after keys were listed is skipped: a destroy
+// removes it only once its unit has no process.
+func (e *engine) heldUnitIDs(keys []string, except string) (map[int]string, error) {
+	used := map[int]string{}
+	for _, key := range keys {
+		if key == except {
+			continue
+		}
+		other, err := e.load(key)
+		if errors.Is(err, runtime.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("vm runtime: read the unit ids of the other VMs: %w", err)
+		}
+		used[other.UnitID] = key
+	}
+	return used, nil
+}
 
 // deniedCalls are system calls none of the unit's processes make. Cloud
 // Hypervisor and virtiofsd are outside programs whose calls vary by version,
@@ -177,10 +276,10 @@ func basePin(name string, disks []string) bool {
 // Hypervisor makes the VM's tap, which takes CAP_NET_ADMIN; without netlink
 // it cannot touch the host's firewall or routes through it. It has its own
 // IPC objects, /dev/shm, /run, /tmp and /var/tmp, and, with pids, its own
-// PID namespace. The monitor binary systemd execs is bound back wherever it
-// lives.
+// PID namespace; its /proc lists only the processes it may trace. The
+// monitor binary systemd execs is bound back wherever it lives.
 func sandbox(dataDir, realDataDir, monitor string, rec *record, l launch, pids bool) []string {
-	caps := slices.Clone(fileCaps)
+	caps := slices.Concat(fileCaps, idCaps)
 	if len(l.Shares) > 0 {
 		caps = append(caps, shareCaps...)
 	}
@@ -195,7 +294,7 @@ func sandbox(dataDir, realDataDir, monitor string, rec *record, l launch, pids b
 		"RestrictAddressFamilies=AF_UNIX AF_INET",
 		"SystemCallArchitectures=native", "SystemCallFilter=~" + deniedCalls, "SystemCallErrorNumber=EPERM",
 		"TemporaryFileSystem=" + dataDir + ":ro",
-		"PrivateIPC=yes", "TemporaryFileSystem=/dev/shm", "TemporaryFileSystem=/run:ro",
+		"PrivateIPC=yes", "ProtectProc=invisible", "TemporaryFileSystem=/dev/shm", "TemporaryFileSystem=/run:ro",
 		"TemporaryFileSystem=/tmp:ro", "TemporaryFileSystem=/var/tmp:ro",
 		`BindReadOnlyPaths="-` + bindQuoting.Replace(monitor) + `"`,
 		"CapabilityBoundingSet=" + strings.Join(caps, " "),

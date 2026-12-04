@@ -513,7 +513,8 @@ func (e *engine) destroy(ctx context.Context, key string) error {
 		cancel()
 	}
 	e.forgetHelper(key)
-	if err = e.units.Stop(ctx, unitName(key)); err != nil {
+	// The record goes only once no process holds its unit id.
+	if err = e.stopUnit(ctx, key); err != nil {
 		return err
 	}
 	if loadErr == nil && !up {
