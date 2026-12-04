@@ -776,6 +776,7 @@ type fakeGit struct {
 	nameErr       error
 	commits       map[domain.RunID][]string
 	published     map[domain.RunID]int
+	kept          map[domain.RunID]int
 	watching      map[domain.RunID]domain.WorkspaceID
 	lastFile      map[domain.RunID]time.Time
 	baseCommits   map[domain.RunID]string
@@ -791,6 +792,9 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	authors       map[domain.RunID][]domain.GitIdentity
 	signed        map[domain.RunID][]bool
+	// commitBudget is the time the last CommitAll had left before its
+	// deadline.
+	commitBudget time.Duration
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -798,6 +802,7 @@ func newFakeGit(root string) *fakeGit {
 		root:        root,
 		commits:     make(map[domain.RunID][]string),
 		published:   make(map[domain.RunID]int),
+		kept:        make(map[domain.RunID]int),
 		watching:    make(map[domain.RunID]domain.WorkspaceID),
 		lastFile:    make(map[domain.RunID]time.Time),
 		baseCommits: make(map[domain.RunID]string),
@@ -907,12 +912,15 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	return g.origins[run]
 }
 
-func (g *fakeGit) CommitAll(_ context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
+func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	if g.commitHook != nil {
 		g.commitHook(run, message)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		g.commitBudget = time.Until(deadline)
+	}
 	g.commits[run] = append(g.commits[run], message)
 	g.authors[run] = append(g.authors[run], author)
 	g.signed[run] = append(g.signed[run], len(signingKey) > 0)
@@ -933,6 +941,16 @@ func (g *fakeGit) PublishRunBranch(_ context.Context, run domain.RunID) (string,
 	}
 	g.published[run]++
 	return "tip", nil
+}
+
+func (g *fakeGit) PublishKept(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.publishErr != nil {
+		return g.publishErr
+	}
+	g.kept[run]++
+	return nil
 }
 
 func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
@@ -1290,4 +1308,16 @@ func (s *fakePTYSession) output() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.out.String()
+}
+
+func (g *fakeGit) keptCount(run domain.RunID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.kept[run]
+}
+
+func (g *fakeGit) lastCommitBudget() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.commitBudget
 }
