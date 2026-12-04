@@ -121,16 +121,19 @@ func (e *Engine) CommitAll(ctx context.Context, run domain.RunID, message string
 	return commit, err
 }
 
-// PublishRunBranch handles a missing main checkout as CommitAll does.
+// PublishRunBranch publishes the extra repositories even when the main
+// one's publish fails, such as at its workspace's bound, and handles a
+// missing main checkout as CommitAll does.
 func (e *Engine) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	commit, err := e.publishRunBranch(ctx, run)
-	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
-		return "", err
-	}
-	if extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
+	extraErr := e.eachExtra(run, false, func(key domain.RunID) error {
 		_, keyErr := e.publishRunBranch(ctx, key)
 		return keyErr
-	}); extraErr != nil {
+	})
+	if err != nil && !errors.Is(err, ErrCheckoutNotFound) {
+		return "", errors.Join(err, extraErr)
+	}
+	if extraErr != nil {
 		return commit, extraErr
 	}
 	return commit, err
