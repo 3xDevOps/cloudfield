@@ -428,20 +428,24 @@ mounted. It is package `internal/guest/home`, API
   mounted. That denial is the VM's own, but the claiming call is a lock
   call like any other: on a writable share it can take a host lock that
   containers and other VMs meet.
-- A `Lock` with `wait` set, for `F_SETLKW`, polls for at most 10 seconds
-  for the conflicting lock to go, then answers `EAGAIN` with nothing
-  taken, and the guest asks again. The 10 seconds bound the polling, not
-  the answer or the call's use of a stream: a try can queue on the
-  service's mutex behind a slow call. A cancelled call starts no new try,
-  but one already started answers once it gets the mutex. The service
-  tries the lock without blocking, after 1 ms, then twice as long each
-  time up to every 50 ms. Between tries it holds no thread, mutex, lock
-  descriptor, range or link. A try first asks the kernel for a conflict
-  and, if it finds one, opens no descriptor. `wait` with an unlock, or
-  with `flock`, answers `EINVAL` and changes no lock: waits for a
-  blocking `flock` are not served yet. Like every lock call of a stamped
-  operation, such a call can be the one that claims the lock boot, and
-  another boot or an unstamped caller gets `ENOLCK` first.
+- A `Lock` with `wait` set, for `F_SETLKW` and a blocking `flock`, polls
+  for at most 10 seconds for the conflicting lock to go, then answers
+  `EAGAIN` with nothing taken, and the guest asks again. The 10 seconds
+  bound the polling, not the answer or the call's use of a stream: a try
+  can queue on the service's mutex behind a slow call. A cancelled call
+  starts no new try, but one already started answers once it gets the
+  mutex. The service tries the lock without blocking, after 1 ms, then
+  twice as long each time up to every 50 ms. Between tries it holds no
+  thread, mutex, lock descriptor, range or link. A range try first asks
+  the kernel for a conflict and, if it finds one, opens no descriptor; a
+  flock try on a read-only share opens and closes a descriptor of the
+  share's in-memory stand-in, never the host file. A flock it takes there
+  keeps that descriptor and the file's stand-in open until unlock or
+  release: two of the 1,024 lock descriptors, so 512 such files fill
+  them. `wait` with an unlock
+  answers `EINVAL` and changes no lock. Like every lock call of a
+  stamped operation, such a call can be the one that claims the lock
+  boot, and another boot or an unstamped caller gets `ENOLCK` first.
 - The service keeps the outcome of every waiting `Lock`, as of every
   mutating call, except past its 65,536 kept results (see the helper's
   repeats above). A guest that was interrupted or lost the reply repeats
@@ -473,20 +477,36 @@ mounted. It is package `internal/guest/home`, API
   file ends that file's locks without a number, so the guest's reopen
   after `EBADFD` must not run while another call uses the handle: a
   `Read` can reopen it by path and a lock call take a lock first.
+- A waiting `flock` never converts a flock its open file holds. While the
+  open file holds a flock of the other type, before the first try or
+  taken meanwhile, the wait ends at once with `EEXIST` and changes
+  nothing; one of the type held answers 0 without a call to the kernel.
+  A program's blocking conversion is two calls: a `Lock` without `wait`,
+  which the kernel converts in one step; then, only after `EAGAIN`, a
+  waiting `Lock`. Any answer but 0 to a flock without `wait` of another
+  type than the one held that carries a `lock_seq` means the open file
+  holds no flock; one with `lock_seq` 0 changed nothing. `EEXIST` is not
+  "call again": the guest starts the conversion again with the first
+  call. That differs from Linux: when another user of the same open file
+  takes a flock during the wait, the restarted conversion can drop it
+  while the conflicting holder is still there, where Linux's sleeper
+  would wait for that holder to let go. Only programs that mix lock types
+  through one shared open file see it.
 - At most 32 calls of a service wait at once, across its connections;
   one more that would wait answers `EBUSY`, and a call whose context has
   already ended answers `EAGAIN` without taking a place. `EAGAIN`,
-  `EBUSY` and `EINPROGRESS` only tell the guest to call again. `EBADFD`
-  on a handle the service does not hold, as after it restarted, tells the
-  guest to open the file again and set its locks again. A wait whose
-  handle a try finds released, or naming another file, by the same run
-  of the service also ends with `EBADFD` (a release or rebind after the
-  last try answers `EAGAIN`): the program has closed or lost that
-  descriptor, so the answer does not matter to it, and the guest returns
-  it as is. Every other errno reaches the program.
-  The per-VM limits apply once a try gets past the conflict check: a new
-  range blocked by another lock waits even when all 1,024 lock
-  descriptors are in use.
+  `EBUSY` and `EINPROGRESS` only tell the guest to call again, and a
+  waiting flock's `EEXIST` to start its conversion again. `EBADFD` on a
+  handle the service does not hold, as after it restarted, tells the
+  guest to open the file again and set its locks again. A wait whose handle a try finds released, or naming
+  another file, by the same run of the service also ends with `EBADFD`
+  (a release or rebind after the last try answers `EAGAIN`): the program
+  has closed or lost that descriptor, so the answer does not matter to
+  it, and the guest returns it as is. Every other errno reaches the program.
+  For a range, the per-VM limits apply once a try gets past the conflict
+  check: a new range blocked by another lock waits even when all 1,024
+  lock descriptors are in use. A new flock at that limit answers `ENOLCK`
+  at once, on either kind of share.
 - A host process or container that blocks in the kernel for the same lock
   got it first in 28 of 30 handovers measured, and one that takes it again
   at once after letting go kept a waiting VM out for seconds, past a
