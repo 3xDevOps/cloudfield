@@ -1,0 +1,158 @@
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { ServerText } from '@/components/ui/server-text'
+import { dialogFooterClass } from '@/components/ui/dialog'
+import { ApiError, type Api } from '@/lib/api'
+import { useClock } from '@/lib/clock'
+import { message } from '@/lib/format'
+import type { AgentLogin, AgentLoginSignIn } from '@/lib/types'
+import { cn } from '@/lib/utils'
+import { sameIdentity } from '@/store'
+import { unanswered } from '@/store/optimistic'
+
+export type SignInOutcome = { login: AgentLogin } | { refused: string }
+
+const rewaitMs = 1000
+
+/**
+ * Waits on agent.login.result for sign-in `id` until the server says how it ended, then calls `onEnded` once.
+ * A wait the server did not answer (the gateway's bound, a dropped hop, a proxy's 502 or 504 with no protocol code, a failed fetch)
+ * is not an outcome: it waits again.
+ */
+export function useSignInResult(client: Pick<Api, 'agentLoginResult'>, agent: string, id: string | undefined, onEnded: (outcome: SignInOutcome) => void) {
+  const ended = useRef(onEnded)
+  ended.current = onEnded
+  useEffect(() => {
+    if (!id) return
+    const abort = new AbortController()
+    const same = sameIdentity()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const end = (outcome: SignInOutcome) => {
+      if (!abort.signal.aborted && same()) ended.current(outcome)
+    }
+    const wait = () => {
+      client.agentLoginResult(agent, id, abort.signal).then(
+        (login) => end({ login }),
+        (err: unknown) => {
+          if (abort.signal.aborted) return
+          if (err instanceof ApiError && err.code !== undefined && !unanswered(err)) end({ refused: message(err) })
+          else timer = setTimeout(wait, rewaitMs)
+        },
+      )
+    }
+    wait()
+    return () => {
+      abort.abort()
+      clearTimeout(timer)
+    }
+  }, [client, agent, id])
+}
+
+/** Minutes until the server stops a sign-in, at least one while it runs. */
+export function useMinutesLeft(endsAt: string | undefined): number | undefined {
+  useClock()
+  if (!endsAt) return undefined
+  return Math.max(1, Math.ceil((Date.parse(endsAt) - Date.now()) / 60_000))
+}
+
+/** The time a running sign-in has left, as the dialog and the Agents page both say it. */
+export function endsWords(minutes: number): string {
+  return `If you do not finish, it stops in about ${minutes} minute${minutes === 1 ? '' : 's'} and adds nothing.`
+}
+
+/** What leaving a running sign-in does, and the time it has left. */
+export function LeaveNote({ endsAt }: { endsAt?: string }) {
+  const minutes = useMinutesLeft(endsAt)
+  return (
+    <p className="text-ui-sm text-muted">
+      Close keeps it running.{minutes !== undefined && ` ${endsWords(minutes)}`}
+    </p>
+  )
+}
+
+/** A dialog step's body: on a phone sheet it scrolls, so the actions after it stay at the bottom. */
+export function StepBody({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:flex-1 max-md:overflow-y-auto', className)}>{children}</div>
+}
+
+/** Cancels a running sign-in on the server, showing its refusal verbatim. */
+export function useCancelSignIn(client: Pick<Api, 'agentLoginCancel'>, agent: string, onCancelled: () => void) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const cancel = (id: string) => {
+    setBusy(true)
+    setError(null)
+    client.agentLoginCancel(agent, id).then(
+      () => {
+        setBusy(false)
+        onCancelled()
+      },
+      (err: unknown) => {
+        setBusy(false)
+        setError(message(err))
+      },
+    )
+  }
+  return { busy, error, cancel }
+}
+
+/** "Sign-in for <name> is still running", with Return and Cancel sign-in. */
+export function RunningSignIn({ signIn, client, agent, onReturn, onCancelled, className }: {
+  signIn: AgentLoginSignIn
+  client: Pick<Api, 'agentLoginCancel'>
+  agent: string
+  onReturn: () => void
+  onCancelled: () => void
+  className?: string
+}) {
+  const minutes = useMinutesLeft(signIn.ends_at)
+  const { busy, error, cancel } = useCancelSignIn(client, agent, onCancelled)
+  return (
+    <Callout
+      tone="neutral"
+      role="status"
+      className={className}
+      title={<span className="text-text">Sign-in{signIn.replaces && ' again'} for <span className="font-code">{signIn.name}</span> is still running</span>}
+      actions={
+        <>
+          <Button size="sm" onClick={onReturn}>Return to the sign-in</Button>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => cancel(signIn.login_id)}>{busy ? 'Cancelling…' : 'Cancel sign-in'}</Button>
+        </>
+      }
+    >
+      {minutes !== undefined && <p className="text-ui-sm text-muted">{endsWords(minutes)}</p>}
+      {error && <p role="alert" className="font-code text-ui-sm break-words text-state-failed"><ServerText text={error} /></p>}
+    </Callout>
+  )
+}
+
+/** What the server read of a login: kind and plan, email and organisation. */
+export function LoginFacts({ login }: { login: AgentLogin }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {[kindWords(login), login.email, login.organization_name].filter(Boolean).join(' · ')}
+      <LoginPerUseBadge login={login} />
+    </span>
+  )
+}
+
+/** A sign-in that ended without adding anything: the server's words, verbatim. */
+/** A sign-in that added nothing, in the server's words. Start again shows only with `onAgain`, where trying again can succeed. */
+export function NothingAdded({ text, onAgain, onClose, below }: { text: string; onAgain?: () => void; onClose: () => void; below?: ReactNode }) {
+  return (
+    <>
+      <StepBody>
+        <Callout tone="failed" role="alert" title={below ? 'Sign-in result' : undefined}>
+          <span className="font-code"><ServerText text={text} /></span>
+        </Callout>
+        {below}
+      </StepBody>
+      <div className={dialogFooterClass}>
+        <Button variant="secondary" onClick={onClose}>Close</Button>
+        {onAgain && <Button onClick={onAgain}>Start again</Button>}
+      </div>
+    </>
+  )
+}

@@ -166,7 +166,7 @@ func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient("passthrough:///guest",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return dialVsock(ctx, vsockPath, port)
+			return DialVsock(ctx, vsockPath, port)
 		}),
 		grpc.WithConnectParams(grpc.ConnectParams{
 			Backoff:           backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
@@ -180,9 +180,9 @@ func dial(vsockPath string, port uint32) (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
-// dialVsock connects to port in the VM through Cloud Hypervisor's hybrid
+// DialVsock connects to port in the VM through Cloud Hypervisor's hybrid
 // vsock: a CONNECT line on the device's Unix socket, answered by OK.
-func dialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error) {
+func DialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return nil, err
@@ -205,7 +205,7 @@ func dialVsock(ctx context.Context, socket string, port uint32) (net.Conn, error
 // DialServed connects to the socket the helper serves on port (a
 // Config.Serves entry) and returns once the socket in the VM accepted.
 func DialServed(ctx context.Context, vsockPath string, port uint32) (net.Conn, error) {
-	conn, err := dialVsock(ctx, vsockPath, port)
+	conn, err := DialVsock(ctx, vsockPath, port)
 	if err != nil {
 		return nil, fmt.Errorf("guest: served socket: %w", err)
 	}

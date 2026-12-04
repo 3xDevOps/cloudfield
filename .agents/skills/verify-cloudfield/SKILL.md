@@ -26,18 +26,18 @@ The helper enforces this in code:
 - `cleanup` refuses while a `launch` is still starting the run (the run's `launching` file names a process that still runs: its pid and its start time from `/proc/<pid>/stat`, so the path you call the helper by does not matter). Only that launch aborts it: send it `SIGINT` or `SIGTERM` and it cleans up after itself.
 - `stack` runs only when `launch` starts it, once, on the run directory it just made: it needs the launch's one-time value in its environment and refuses when `state.json`, `supervisor.pid` or `data/` already exist.
 - `drive` and `cli` first check, as `doctor` does, that the recorded supervisor, server and gateway pids still run this run's command lines on loopback, then that the gateway's `link.status` names this run's server, and refuse otherwise. `doctor` stops before sending the gateway token once one of those process checks fails, and before any call that reaches the server once the link check fails; the stack's teardown skips asking a re-linked gateway what it owns.
-- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it.
+- `cli` runs only the `cloudfield` commands the feature map uses: `status`, `sessions`, `session`, `message`, `interrupt`, `answer`, `close`, `pull`, `reopen`, `memory`, `terminal`, `env`, `wait`, `logs`, `export`, `import`, with `HOME` and `AETHER_CONFIG_DIR` set to the run's test member. It refuses every other command (`link` and `gui` among them) and `message --attach`, which uploads a host file. To allow another command, check that it takes no host path or outside address, add it to `allowedCommands` in `cfv.ts` and to the feature file that drives it. A command that takes a host path gets its paths confined in code, as `export` and `import` do (see [Files](#files)).
 - A drive's `local()` calls only the gateway verbs that read: `link.status`, `daemon.status`, `edge.status`, `forward.status`, `sync.status`, `update.status`, `git.identity`. The others (`link.apply`, `link.repo`, `link.switch`, `repo.push`, `forward.start`, ... in `internal/localgw/local.go`) re-link the gateway, push, forward or reach an outside service.
 - The stack starts with `env -i`, so a Cloudfield session's `AETHER_*` variables never reach it.
 
-**Never share a Docker daemon with another Cloudfield server.** Most of what a server does in Docker is keyed on its own store: run containers by run id, environment images `aether/member-<member-id>`, terminals and updaters by member id, dictation engines by data directory, and all ids are random. Two paths are not, so a private server on a daemon a real server uses can break that server's sessions:
+**Never share a Docker daemon with another Cloudfield server.** Most of what a server does in Docker is keyed on its own store: run containers by run id, environment images `aether/member-<member-id>`, terminals and updaters by member id, dictation engines by data directory, and all ids are random. Two shared things remain:
 
-- At startup and in its hourly sweep, the server untags every `ghcr.io/3xdevops/aether-standard` tag that its own store does not reference (`sweepUnusedImages`, `internal/scheduler/environment_save.go`; called from `sweepCaches`, `internal/scheduler/cache.go`), and on a release-tagged build every `ghcr.io/3xdevops/aether-browser` tag too. Docker refuses only for an image a container uses, so the other server's image goes and its next session waits for a pull. This happens even with `--standard-image busybox:1.36`, because the sweep keys on the build's default image.
-- Every server's egress proxy listens on the gateway of the shared network `aether-egress`, port 3128 (`internal/egress/proxy.go`, `listen`). The first to bind it serves every server's egress-limited sessions, and looks their runs up in its own store; the other server's sessions get `look up session ...` errors (`source`). The server tries to bind at startup when the network exists (`internal/server/server.go`, "resume the egress proxy").
+- The image sweep, at startup and hourly, untags from Docker only default standard image tags listed in the server's own `<data-dir>/scheduler/default-images` (`sweepUnusedImages`, `internal/scheduler/environment_save.go`), and no `ghcr.io/3xdevops/aether-browser` tag. A server lists the standard tag only while it runs its build's default image, so this skill's server, started with `--standard-image busybox:1.36`, lists and removes no `ghcr.io/3xdevops/aether-standard` tag. The list says what a server used, not that no other server uses it: when two servers on one daemon both used a tag, the first to stop using it untags it while the other may still need it.
+- Every server's egress proxy listens on the gateway of the shared network `aether-egress`, port 3128 (`internal/egress/proxy.go`, `listen`), and the one holding it looks every session up in its own store; another server's sessions get `look up session ...` errors (`source`). A server binds it when it launches an egress-limited session, and at startup (`Resume`) only when a container on `aether-egress` is one of its own runs. This skill's `mock` sessions are not egress-limited, so its server does not bind; two servers that both have egress-limited sessions still cannot share a daemon.
 
-So `launch` refuses, before it creates anything, when the daemon shows a container labelled `aether.managed=true` that mounts nothing under `/tmp/cfv-*` or the e2e harness's `$TMPDIR/aether-e2e-*`, any `ghcr.io/3xdevops/aether-standard` or `ghcr.io/3xdevops/aether-browser` image, or a listener on the `aether-egress` gateway's port 3128. It lists what it found. If a listed image is your own and unused, `docker rmi` it.
+So `launch` refuses, before it creates anything, when the daemon shows a container labelled `aether.managed=true` that mounts nothing under `/tmp/cfv-*` or the e2e harness's `$TMPDIR/aether-e2e-*`, any `ghcr.io/3xdevops/aether-standard` or `ghcr.io/3xdevops/aether-browser` image, or a listener on the `aether-egress` gateway's port 3128. It lists what it found. If a listed image is your own and unused, `docker rmi` it. A labelled container the daemon cannot inspect (`docker ps -a` shows it `Dead`; dockerd logged `RW layer for container ... not found` at startup) is refused too, and `docker rm -f` answers `No such container`: only stopping dockerd and moving `<DockerRootDir>/containers/<id>` aside removes it, so do that only on a daemon you started and know.
 
-The check sees only those signs, so passing it does not prove the daemon is yours: an idle server on a custom standard image with no containers yet and no egress network passes, and its later egress-limited sessions could then meet this run's proxy. Use a machine or session sandbox whose Docker daemon you know holds nothing else. The listener check cannot tell whose proxy listens. Network `aether-egress` appears only when some server starts an egress-limited session (`ensureNetwork`, `internal/runtime/docker.go`; this skill's `mock` sessions are not), and from then on every server binds port 3128 on it at startup. So another verification run or `make test-e2e` on the same daemon passes the check until one of them starts an egress-limited session; after that the next launch is refused. Two launches side by side were tried: both passed the check and `doctor`.
+The check sees only those signs, so passing it does not prove the daemon is yours: an idle server on a custom standard image with no containers yet and no egress network passes. Use a machine or session sandbox whose Docker daemon you know holds nothing else. The listener check cannot tell whose proxy listens. Network `aether-egress` appears only when some server starts an egress-limited session (`ensureNetwork`, `internal/runtime/docker.go`), and from then on a listener on port 3128 is there whenever a server with egress-limited sessions runs. So another verification run or `make test-e2e` on the same daemon passes the check until one of them starts an egress-limited session; after that the next launch is refused. Two launches side by side were tried: both passed the check and `doctor`.
 
 `launch` and `cleanup` also refuse when `DOCKER_HOST` or `DOCKER_CONTEXT` is set to anything else, or the current `docker context` is not `default`: the server, started with `env -i`, always uses `unix:///var/run/docker.sock`, and every `docker` call of the helper names that socket too, so the checks, the server and `cleanup` see one daemon.
 
@@ -127,6 +127,7 @@ $H drive /tmp/cfv-XXXXXX <script.ts> [--viewport desktop|phone] [--label name]
 | `step(title, fn)` | awaits `fn`, logs `ok` with its time or `FAIL` with the error, and rethrows, so the first failing step ends the drive (`failure.png`, exit 1) |
 | `shot(name)` | saves `NN-name.png` and the page's ARIA snapshot `NN-name.aria.txt` |
 | `rpc(method, params)`, `local(verb, params)` | a second view through the same gateway: `POST /api/v1/<method>` and `/local/v1/<verb>`; `local` throws for a verb that is not read-only (see the hard rule) |
+| `file(name)` | the path of `name` in the run's `files/`, refused outside it (see [Files](#files)) |
 | `cli(...args)` | runs `cloudfield <args>` through `$H cli` synchronously (no `await`), returns `{ code, stdout, stderr }`; it does not throw on a non-zero `code` |
 | `note(key, value)` | writes `values.json`, token redacted |
 | `unreached(entry, reason)` | records an entry point this viewport cannot reach: logs `unreached: <entry>: <reason>`, adds it to `values.json` under `unreached`, and the drive's last line then reads `partial (N entry points unreached ...)` instead of `passed` (exit 0) |
@@ -157,13 +158,33 @@ $H cli /tmp/cfv-XXXXXX -- cloudfield sessions
 $H cli /tmp/cfv-XXXXXX -- cloudfield memory add --kind convention "Use bun in web/; never npm."
 ```
 
+### Files
+
+`export` and `import` read and write host files, so every file they touch lives directly in the run's own `<run>/files/` (mode 700, made on first use). `cfv.ts` parses their arguments itself (`cliargs.ts`) and passes the CLI a rebuilt argument list, so what it checked is what runs:
+
+- A path is a bare file name (`--out notes.json` means `<run>/files/notes.json`) or an absolute path whose parent, after symlinks, is `<run>/files`. Names are letters, digits, `.`, `_` and `-`, not starting with `.` or `-`.
+- Refused: a path outside, a relative path with a `/`, `..` or `-` as the file name, an absolute path whose directory does not resolve to `files/` (one through `..` that does resolve there passes), `/dev/stdin`, a symlink or directory in `files/`, a missing import file, a flag either command does not have (`--help` and `--` included), a flag given twice, and `export` without `--out` unless `--dry-run` (the CLI's default writes into the test clone). An existing regular file passes `--out`, so the CLI's own refusal to replace it shows.
+- When the CLI ran as root, `cli` hands the exported file back to you (`chown -h`).
+- A drive gets `file(name)`, the same check, for `download.saveAs(file(...))` and `chooser.setFiles(file(...))`; Chromium's downloads land in `<run>/downloads/`. The drive script is your own code, so this holds only while the script uses `file()`.
+
+To import in run B a file exported in run A, copy it while both runs exist:
+
+```sh
+$H copy-file /tmp/cfv-AAAAAA <file-name> /tmp/cfv-BBBBBB
+```
+
+It checks both runs as every subcommand does (yours, launched by you), reads only a regular file in A's `files/` and never replaces one in B's. `cleanup` copies `files/` into the evidence directory (`files/`) before it removes the run; a run's `cli` never reads another run's directory or the evidence.
+
+The argument checks have a test: `bun test ./.agents/skills/verify-cloudfield/` from the checkout. No CI job runs it.
+
 ## Evidence
 
 Everything lands in `/tmp/cloudfield-verify-evidence-<uid>/<cfv-XXXXXX>/`, one root per user (`<uid>` is `id -u`), mode 700, which `cleanup` never removes. `launch` refuses when that root exists and is not yours.
 
 - `<label>-<viewport>/` (mode 700): `steps.log` (each step, its time and result), `NN-name.png`, `NN-name.aria.txt`, `video.webm`, `values.json`, and `failure.png` when a drive failed. A drive never reuses a directory: a second drive with the same label and viewport writes `<label>-<viewport>-2/`, then `-3/`, and prints the directory first. The label defaults to the script's file name; `--label` takes one name of letters, digits, `.`, `_` and `-`.
 - The drive's own output is `steps.log`. For a transcript of every command you ran, pipe each through `2>&1 | tee -a <file>`; the token never reaches the terminal, so the file holds none.
-- `cli-transcript.txt`: every `cli` call, its output and exit code.
+- `cli-transcript.txt`: every `cli` call, its output and exit code. For `export` and `import` it shows the rebuilt arguments, absolute paths included.
+- `files/`: the run's `files/`, copied by `cleanup`.
 - `server.log` and `stack.log`: copied by `cleanup` from the run directory.
 
 A proof meets these standards:
@@ -188,7 +209,7 @@ Run it after every run, failed ones included. It acts only on what this run reco
 1. Sends `SIGTERM` to the recorded supervisor pid, after noting its child processes. The supervisor checks that the gateway is still linked to this run's server, then asks the server for its members and runs (`member.list`, `run.list`), stops the gateway, then the server (`SIGTERM`, `SIGKILL` after 10 s), then any child it started that had no handle yet (a launch aborted during startup), removes the containers `aether-run-<run-id>` and `aether-run-aether-terminal-<member-id>`, the agent updater containers and the saved environment images `aether/member-<member-id>:<tag>` by tag, and deletes its own port claims in `/tmp/aether-e2e-ports`: the files named for the 500 ports of its block that are regular files holding its pid, including ports it claimed but found taken and a claim an aborted startup left. After 120 s without exit, the supervisor is killed, and so are the children it had and the recorded server and gateway pids if they still run the same command lines.
 2. Removes any container labelled `aether.managed=true` that mounts a path under the run directory, and the member's `aether/member-<member-id>` tags (`docker rmi <tag>`, never by image id).
 3. Leaves `busybox:1.36` and the networks `aether-agents` and `aether-egress` alone: other runs on the daemon share them, they are cheap, and the next run reuses them.
-4. Copies `server.log` and `stack.log` into the evidence directory; a copy that fails is reported and cleanup goes on.
+4. Copies `server.log`, `stack.log` and the regular files in `files/` into the evidence directory; a log copy that fails is reported and cleanup goes on.
 5. When a process of this run still runs, Docker cannot be asked, or a removal fails, it prints what is left, keeps the run directory (so the same command can run again) and exits 1. Otherwise it removes the run directory with `rm -rf --one-file-system` (as root when the run used root), `meta.json` last. Without root, when a session left root-owned files, it first hands the directory back to you with the harness's `reclaimOwnership` (a `busybox:1.36` container running `chown -R`). If something still cannot be removed, it keeps the directory and `meta.json`, prints the error and exits 1, and the same cleanup can run again.
 6. Prints whether any root-owned file is left in the checkout, and lists the evidence directory.
 
@@ -214,10 +235,12 @@ Every step below differs from a real installation. A behavior that depends on on
 
 | File | Invocation |
 | --- | --- |
-| `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
+| `control-cloudfield` | `$H launch`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> -- cloudfield <args>`, `$H copy-file <from-run> <file-name> <to-run>`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
+| `cliargs.ts`, `cliargs.test.ts` | The argument checks of `export` and `import` and their test (see [Files](#files)). |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
+| `drives/export-import.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/export-import.ts [--viewport phone]`. |
 | `drives/readme-demo.ts` | A drive script that records the README demo video: `$H drive <run> $(dirname $H)/drives/readme-demo.ts`. Desktop only; see [docs/media/README.md](../../../docs/media/README.md). |
 
 ## Feature map

@@ -309,13 +309,19 @@ func (m *Manager) HomeUpload(member domain.MemberID, raw string, content []byte,
 
 // HomeDownload returns the bytes of one regular file up to ConfigMaxFileBytes.
 func (m *Manager) HomeDownload(member domain.MemberID, raw string) ([]byte, error) {
+	return m.HomeDownloadAtMost(member, raw, ConfigMaxFileBytes)
+}
+
+// HomeDownloadAtMost is HomeDownload refusing, with ErrConfigTooLarge, a
+// file over limit bytes before reading more than limit+1 of them.
+func (m *Manager) HomeDownloadAtMost(member domain.MemberID, raw string, limit int64) ([]byte, error) {
 	var out []byte
 	err := m.inHome(member, raw, false, func(home *os.Root, rel string) (err error) {
 		if homeLocked(rel) {
 			return refuseLocked(rel, "read")
 		}
-		out, err = readConfigBytes(home, rel)
-		if err == nil && len(out) > ConfigMaxFileBytes {
+		out, err = readBytesAtMost(home, rel, limit)
+		if err == nil && int64(len(out)) > limit {
 			err = ErrConfigTooLarge
 		}
 		return err

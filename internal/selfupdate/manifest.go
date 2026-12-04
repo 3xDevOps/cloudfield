@@ -16,6 +16,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -125,18 +126,37 @@ type ImageRelease struct {
 
 const EdgeImage = "ghcr.io/3xdevops/aether-edge"
 
-// ImageNames are the images every release publishes.
+// ImageNames are the images every release publishes, under the names an
+// installed client, server or edge reads.
 var ImageNames = []string{"aether-browser", "aether-edge", "aether-standard"}
 
-// Validate checks r names exactly ImageNames, each by digest, and that its
-// edge section describes tag and the aether-edge image.
+// CloudfieldImageNames are the session images a release also publishes
+// under their cloudfield-* names, by the index digest of the aether-* image
+// of the same suffix.
+var CloudfieldImageNames = []string{"cloudfield-browser", "cloudfield-standard"}
+
+// Validate checks r names exactly ImageNames, or those and
+// CloudfieldImageNames, each by digest, and that its edge section describes
+// tag and the aether-edge image.
 func (r ImageRelease) Validate(tag string) error {
-	if len(r.Images) != len(ImageNames) {
-		return fmt.Errorf("images: want exactly %s, got %d", strings.Join(ImageNames, ", "), len(r.Images))
+	names := ImageNames
+	if len(r.Images) == len(ImageNames)+len(CloudfieldImageNames) {
+		names = append(slices.Clone(ImageNames), CloudfieldImageNames...)
 	}
-	for _, name := range ImageNames {
+	if len(r.Images) != len(names) {
+		return fmt.Errorf("images: want exactly %s, or those and %s, got %d", strings.Join(ImageNames, ", "), strings.Join(CloudfieldImageNames, ", "), len(r.Images))
+	}
+	for _, name := range names {
 		if !ValidImageDigest(r.Images[name]) {
 			return fmt.Errorf("images: %s has digest %q, not sha256:<64 hex>", name, r.Images[name])
+		}
+	}
+	if len(names) > len(ImageNames) {
+		for _, name := range CloudfieldImageNames {
+			old := "aether-" + strings.TrimPrefix(name, "cloudfield-")
+			if r.Images[name] != r.Images[old] {
+				return fmt.Errorf("images: %s is %s, not the %s digest %s", name, r.Images[name], old, r.Images[old])
+			}
 		}
 	}
 	if r.Edge.Image != EdgeImage {
