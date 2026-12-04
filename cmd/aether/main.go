@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/3xDevOps/cloudfield/docs"
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -21,6 +22,9 @@ import (
 
 func main() {
 	selfupdate.RemoveOld()
+	if err := cli.AcceptNewRunHosts(); err != nil {
+		fmt.Fprintln(os.Stderr, "cloudfield:", err)
+	}
 	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
 	err := dispatch(os.Args[1:])

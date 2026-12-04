@@ -24,11 +24,23 @@ function show(over: Partial<Api> = {}, params: Record<string, string> = {}) {
     ...useStore.getInitialState(),
     route: { name: 'settings', params },
     capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    identityKey: 'alice',
+    hydrated: true,
   }, true)
   const client = fakeApi(over)
   render(<ConnectorsSection client={client} />)
   return client
 }
+
+it('waits for hydration while a saved identity is set, so a refused hydration cannot open Settings under the old key', async () => {
+  const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [claude] }) })
+  act(() => useStore.setState({ hydrated: false, hydrationError: 'device approval required' }))
+  expect(screen.getByText('Loading…')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^(Move|Reconnect) / })).toBeNull()
+  act(() => useStore.setState({ hydrated: true, hydrationError: null, identityKey: 'bob' }))
+  await screen.findByRole('button', { name: /^Reconnect Claude/ })
+  expect(client.connectorList).toHaveBeenCalled()
+})
 
 afterEach(() => {
   vi.restoreAllMocks()

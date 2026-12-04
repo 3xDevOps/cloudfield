@@ -50,11 +50,13 @@ func (s *Scheduler) watchVMDisks(ctx context.Context) {
 }
 
 // guardVMDisks keeps session VMs, whose sparse disks grow as their guests
-// write, from filling the data filesystem. Only a session whose disks grew
-// is ever paused, and only the guard's own pauses are resumed. The baseline
-// it measures growth against is taken when the filesystem first falls below
-// the reserve and kept until it recovers, so a session filling the disk
-// slowly is caught once it has grown enough in total, not only in one check.
+// write, from taking the room the data filesystem keeps for saving VM
+// memory. Only a session whose disks grew is ever paused, and only the
+// guard's own pauses are resumed. The baseline it measures growth against is
+// taken when the filesystem first falls below its growth line (disk.Lines)
+// and kept until it is back at its reclaim line, so a session filling the
+// disk slowly is caught once it has grown enough in total, not only in one
+// check.
 func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime)
 	if !ok {
@@ -67,16 +69,16 @@ func (s *Scheduler) guardVMDisks(ctx context.Context) {
 		slog.Warn("scheduler: disk guard: measure the data filesystem", "error", err)
 		return
 	}
-	floor := disk.Reserve(data.TotalBytes, s.cfg.MinFreeBytes)
-	recovered := s.cfg.MinFreeBytes < 0 || data.FreeBytes >= floor+disk.ReclaimHeadroom || floor+disk.ReclaimHeadroom >= data.TotalBytes
+	lines := s.cfg.Ledger.Lines(disk.DataFilesystem, data.TotalBytes)
+	recovered := s.cfg.MinFreeBytes < 0 || data.FreeBytes >= lines.Reclaim || lines.Reclaim >= data.TotalBytes
 	if recovered {
 		s.releaseHeldVMs(ctx)
 		s.vmDiskLow, s.vmDiskBase = false, nil
 		return
 	}
-	if data.FreeBytes >= floor {
-		// Between the reserve and its headroom: hold the baseline, neither
-		// pause nor resume, so the two thresholds do not flap.
+	if data.FreeBytes >= lines.Growth {
+		// Between the two lines: hold the baseline, neither pause nor
+		// resume, so the two thresholds do not flap.
 		return
 	}
 	// Spares go before any session is paused; the next check measures what

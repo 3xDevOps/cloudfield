@@ -4,6 +4,7 @@ import { eventLabel } from '@/lib/events'
 import type { Event, RunMessage, TimelinePage, TimelineQuery } from '@/lib/types'
 import { ActivityRoute } from '@/routes/activity'
 import { EventFeed } from '@/routes/activity/event-feed'
+import { RawEventsDialog } from '@/routes/run/raw-events'
 import { olderFeed, openFeed } from '@/routes/team/sync'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -77,9 +78,11 @@ function seed() {
     messageErrors: {},
     feed: [],
     feedFilters: emptyFilters,
+    feedReadFor: emptyFilters,
     feedFloor: 0,
     feedCursor: 0,
     feedOlder: false,
+    feedCleared: false,
     feedRequest: 0,
     feedLoading: false,
     feedError: null,
@@ -553,6 +556,61 @@ describe('activity reader', () => {
     await vi.waitFor(() => expect(useStore.getState().feedTruncated).toBe(false))
   })
 
+  // Retrying a failed filter switch is not this view's to change: the old
+  // filter's rows leave the list, and the retry reads what it read while they
+  // stood there, a drain from the cursor the first read reached (the head).
+  function failingProbeApi() {
+    let fail = false
+    const client = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) => {
+        const after = q.after_seq ?? 0
+        if (after >= Number.MAX_SAFE_INTEGER) {
+          if (fail) throw new Error('502 Bad Gateway')
+          return { events: [], next_seq: head, more: false }
+        }
+        return { events: after < head ? history : [], next_seq: head, more: false }
+      }),
+    })
+    return { client, failProbes: (on: boolean) => { fail = on } }
+  }
+
+  async function switchFilterAndFail(client: Api, failProbes: (on: boolean) => void) {
+    seed()
+    render(<ActivityRoute params={{}} client={client} />)
+    expect(await screen.findByText(/waiting on a question/)).toBeDefined()
+    failProbes(true)
+    await openFilter()
+    await pickOption(screen.getByLabelText('Show'), 'Session state')
+    expect((await screen.findByRole('alert')).textContent).toContain('502')
+    expect(useStore.getState().feed).toHaveLength(0)
+    failProbes(false)
+  }
+
+  it('drains from the first read\'s cursor when a live event follows a failed filter switch', async () => {
+    const { client, failProbes } = failingProbeApi()
+    await switchFilterAndFail(client, failProbes)
+    const calls = vi.mocked(client.workspaceTimeline).mock.calls.length
+
+    act(() => {
+      useStore.getState().appendLiveEvent({ ...history[1], id: 'evt_live', seq: head + 5 })
+      useStore.setState({ lastSeq: head + 5 })
+    })
+
+    await vi.waitFor(() => expect(vi.mocked(client.workspaceTimeline).mock.calls.length).toBe(calls + 1))
+    expect(vi.mocked(client.workspaceTimeline).mock.calls[calls][0].after_seq).toBe(head)
+  })
+
+  it('drains from the first read\'s cursor when an event the new filter skips follows a failed filter switch', async () => {
+    const { client, failProbes } = failingProbeApi()
+    await switchFilterAndFail(client, failProbes)
+    const calls = vi.mocked(client.workspaceTimeline).mock.calls.length
+
+    act(() => useStore.setState({ lastSeq: head + 5 }))
+
+    await vi.waitFor(() => expect(vi.mocked(client.workspaceTimeline).mock.calls.length).toBe(calls + 1))
+    expect(vi.mocked(client.workspaceTimeline).mock.calls[calls][0].after_seq).toBe(head)
+  })
+
   it('abandons a read the view has already moved on from', async () => {
     let release = (_: TimelinePage) => {}
     const inFlight = new Promise<TimelinePage>((resolve) => {
@@ -577,5 +635,25 @@ describe('activity reader', () => {
 
     expect(useStore.getState().feed).toHaveLength(0)
     expect(useStore.getState().feedLoading).toBe(true)
+  })
+})
+
+describe('raw events', () => {
+  it('shows the read error and no empty-state line when the opening probe fails', async () => {
+    const client = feedApi()
+    seed()
+    useStore.setState({ feedFilters: { ...emptyFilters, workspaceID: workspace.id } })
+    await openFeed(useStore, client)
+    expect(useStore.getState().feed.length).toBeGreaterThan(0)
+
+    const failing = fakeApi({
+      workspaceTimeline: vi.fn(async () => {
+        throw new Error('502 Bad Gateway')
+      }),
+    })
+    render(<RawEventsDialog run={toRecord(run({ id: 'run_2' }))} open onOpenChange={() => {}} returnTo={null} client={failing} />)
+
+    expect(await screen.findByText(/502 Bad Gateway/)).toBeTruthy()
+    expect(screen.queryByText('Nothing recorded for this session yet.')).toBeNull()
   })
 })

@@ -30,12 +30,23 @@ type fakeRuns struct {
 	mu     sync.Mutex
 	inputs map[domain.RunID][]domain.RunInputRequest
 	paused atomic.Bool
+	// beforeInputs runs once, at the next PendingInputs, before it reads.
+	beforeInputs atomic.Pointer[func()]
+	// afterInputs runs once, at the next PendingInputs, after it read.
+	afterInputs atomic.Pointer[func()]
 }
 
 func (f *fakeRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
+	if hook := f.beforeInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.inputs[run]
+	inputs := f.inputs[run]
+	f.mu.Unlock()
+	if hook := f.afterInputs.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return inputs
 }
 
 func (f *fakeRuns) Paused(domain.RunID) bool { return f.paused.Load() }
@@ -565,6 +576,137 @@ func TestANeedThatClearedBehindASlowSendIsNotSent(t *testing.T) {
 	phone.expect(t, idle)
 	phone.expectNone(t, testQuiet)
 	slow.expectNone(t, testQuiet)
+}
+
+func TestARequestClosedDuringAReadIsNotAnnouncedAsAStatusNeed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &sink{heard: make(chan string, 64)}
+	h.sink = heard
+	if err := h.svc.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	h.start()
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "")
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Permission requested", Run: string(run.ID)})
+	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Permission requested", "p1"))
+	phone.expectNone(t, testQuiet)
+
+	// The scheduler closes the request and moves the row in one step; it
+	// lands after the read of the row and before the read of requests.
+	closeRequest := func() {
+		h.runs.set(run.ID)
+		if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "agent resumed", domain.ActivityWorking, nil, nil); err != nil {
+			t.Errorf("UpdateRunStatus: %v", err)
+		}
+	}
+	h.runs.beforeInputs.Store(&closeRequest)
+	h.publish(run, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou})
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: clearedBody, Run: string(run.ID), Clear: true})
+	if h.runs.beforeInputs.Load() != nil {
+		t.Fatal("the read never reached the requests")
+	}
+	phone.expectNone(t, testQuiet)
+	for len(heard.heard) > 0 {
+		if got := <-heard.heard; got != string(run.ID)+" needs nothing" {
+			t.Fatalf("sink heard %q, want only that the session needs nothing", got)
+		}
+	}
+}
+
+// A handoff and a permission request land between the read of the row and
+// the read of its requests. Neither moves status_seq: the run needed its
+// owner before and after. The permission is the new owner's alone; the
+// former owner's device only stops saying the run needs them.
+func TestAPermissionOpenedDuringAHandoffGoesOnlyToTheNewOwner(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone, bobs := h.subscribe(h.ada), h.subscribe(h.bob)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	question := domain.RunInputRequest{ID: "q1", SessionID: "s1", Kind: "question"}
+
+	h.runs.set(run.ID, question)
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "")
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Question from the agent", Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+
+	handOff := func() {
+		if err := h.db.TransferRun(h.ctx, run.ID, h.bob.ID); err != nil {
+			t.Errorf("TransferRun: %v", err)
+		}
+		h.runs.set(run.ID, question, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	}
+	h.runs.beforeInputs.Store(&handOff)
+	h.publish(run, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou})
+	bobs.expect(t, notification{Title: "Upgrade the linter", Body: "Permission requested", Run: string(run.ID)})
+	if h.runs.beforeInputs.Load() != nil {
+		t.Fatal("the read never reached the requests")
+	}
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: clearedBody, Run: string(run.ID), Clear: true})
+	phone.expectNone(t, testQuiet)
+	bobs.expectNone(t, testQuiet)
+}
+
+// The last request closes and the row moves to working after the requests
+// were read: the device that was told of the request is cleared.
+func TestARequestClosedAfterItWasReadIsCleared(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+
+	h.runs.set(run.ID, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "")
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Permission requested", Run: string(run.ID)})
+	phone.expectNone(t, testQuiet)
+
+	closeRequest := func() {
+		h.runs.set(run.ID)
+		if _, err := h.db.UpdateRunStatus(h.ctx, run.ID, domain.RunRunning, "agent resumed", domain.ActivityWorking, nil, nil); err != nil {
+			t.Errorf("UpdateRunStatus: %v", err)
+		}
+	}
+	h.runs.afterInputs.Store(&closeRequest)
+	h.publish(run, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou})
+	phone.expect(t, notification{Title: "Upgrade the linter", Body: clearedBody, Run: string(run.ID), Clear: true})
+	if h.runs.afterInputs.Load() != nil {
+		t.Fatal("the read never reached the requests")
+	}
+	phone.expectNone(t, testQuiet)
+}
+
+// After the requests were read, the permission closes beside a standing
+// question and the run is handed off. Neither moves status_seq. The former
+// owner has no device to clear first, and the new owner hears only of the
+// question.
+func TestAPermissionClosedBeforeAHandoffIsNotSentToTheNewOwner(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	bobs := h.subscribe(h.bob)
+	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
+	question := domain.RunInputRequest{ID: "q1", SessionID: "s1", Kind: "question"}
+
+	h.runs.set(run.ID, question, domain.RunInputRequest{ID: "p1", SessionID: "s1", Kind: "permission"})
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "")
+	bobs.expectNone(t, testQuiet)
+
+	handOff := func() {
+		h.runs.set(run.ID, question)
+		if err := h.db.TransferRun(h.ctx, run.ID, h.bob.ID); err != nil {
+			t.Errorf("TransferRun: %v", err)
+		}
+	}
+	h.runs.afterInputs.Store(&handOff)
+	h.publish(run, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou})
+	bobs.expect(t, notification{Title: "Upgrade the linter", Body: "Question from the agent", Run: string(run.ID)})
+	if h.runs.afterInputs.Load() != nil {
+		t.Fatal("the read never reached the requests")
+	}
+	bobs.expectNone(t, testQuiet)
 }
 
 // A handoff commits while the former owner's first device is still being
