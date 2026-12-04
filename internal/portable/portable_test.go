@@ -67,7 +67,7 @@ func TestFileShape(t *testing.T) {
 	if strings.Contains(string(b), genericSecret) {
 		t.Fatal("the secret is in the file")
 	}
-	if _, err := Select([]string{"settings"}); err == nil {
+	if _, err = Select([]string{"settings"}); err == nil {
 		t.Fatal("Select accepted an unknown section")
 	}
 	if include, err = Select(nil); err != nil || !include[SectionRecipe] {

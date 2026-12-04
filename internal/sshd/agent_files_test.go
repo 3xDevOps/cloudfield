@@ -352,7 +352,7 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	mustCall(t, bobC, protocol.MethodMemberImport, replace, &shown)
 	writeAt(t, home, ".claude/CLAUDE.md", "Bob's newer.\n")
 	replace.DryRun, replace.Plan = false, shown.Plan
-	if err := bobC.Call(protocol.MethodMemberImport, replace, nil); rpcCode(err) != protocol.CodeConflict || read(".claude/CLAUDE.md") != "Bob's newer.\n" {
+	if err = bobC.Call(protocol.MethodMemberImport, replace, nil); rpcCode(err) != protocol.CodeConflict || read(".claude/CLAUDE.md") != "Bob's newer.\n" {
 		t.Fatalf("--overwrite of a file edited after the preview = %v", err)
 	}
 
@@ -361,12 +361,12 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	mustCall(t, bobC, protocol.MethodMemberImport, p, &preview)
 	writeAt(t, home, ".claude/projects/-workspace/memory/MEMORY.md", "Bob's memory.\n")
 	p.DryRun, p.Plan = false, preview.Plan
-	if err := bobC.Call(protocol.MethodMemberImport, p, nil); rpcCode(err) != protocol.CodeConflict || read(".claude/projects/-workspace/memory/MEMORY.md") != "Bob's memory.\n" {
+	if err = bobC.Call(protocol.MethodMemberImport, p, nil); rpcCode(err) != protocol.CodeConflict || read(".claude/projects/-workspace/memory/MEMORY.md") != "Bob's memory.\n" {
 		t.Fatalf("a write the preview did not show = %v", err)
 	}
 
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(home, ".claude/agents")); err != nil {
+	if err = os.Symlink(outside, filepath.Join(home, ".claude/agents")); err != nil {
 		t.Fatal(err)
 	}
 	crafted := craftedFile(t, portable.NewAgentFile("claude", `agents/x" (y.md`, []byte("planted")),
@@ -387,7 +387,7 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 		t.Fatalf("import of the same recipe = %q", recipeOutcome(res))
 	}
 	writeAt(t, home, protocol.EnvRecipePath, "Bob's recipe.\n")
-	if err := os.Chmod(filepath.Join(home, protocol.EnvRecipePath), 0o700); err != nil {
+	if err = os.Chmod(filepath.Join(home, protocol.EnvRecipePath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content}); recipeOutcome(res) != "recipe leave a different file is already there; --overwrite replaces it" ||
@@ -398,7 +398,7 @@ func TestMemberImportAgentFilesNeedTheirOwnOptIn(t *testing.T) {
 	mustCall(t, bobC, protocol.MethodMemberImport, recipeOnly, &shown)
 	writeAt(t, home, protocol.EnvRecipePath, "Bob's newer recipe.\n")
 	recipeOnly.DryRun, recipeOnly.Plan = false, shown.Plan
-	if err := bobC.Call(protocol.MethodMemberImport, recipeOnly, nil); rpcCode(err) != protocol.CodeConflict || read(protocol.EnvRecipePath) != "Bob's newer recipe.\n" {
+	if err = bobC.Call(protocol.MethodMemberImport, recipeOnly, nil); rpcCode(err) != protocol.CodeConflict || read(protocol.EnvRecipePath) != "Bob's newer recipe.\n" {
 		t.Fatalf("--overwrite of a recipe edited after the preview = %v", err)
 	}
 	res = confirmed(t, bobC, protocol.MemberImportParams{Content: exported.Content, Only: []string{portable.SectionRecipe}, Overwrite: true})
