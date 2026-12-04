@@ -509,27 +509,25 @@ Launches and wakes refused meanwhile wait for a pass under way and share its
 result instead of each running their own.
 
 Image cleanup, at server start, hourly and in these passes, untags from Docker
-only the standard and browser image tags listed in
+only the standard image tags listed in
 `<data-dir>/scheduler/default-images`, one per line, once nothing of this
 server uses them, and drops them from the list. With `session-runtime vm`, it
 also untags from the server's own image store under `<data-dir>/vm/images`,
 which no other server uses, every default standard tag nothing of this server
 uses, and every such default browser tag when the browser image is the release
 default; the list does not govern that store. A server lists its build's
-default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it, and on a
-release build its default `ghcr.io/3xdevops/aether-browser:<tag>` once it
-creates a browser companion in Docker. A companion in a session VM, which runs
-from the browser disk the VM started with, adds no tag, and neither does
-resuming a paused companion. A server started with another
-`--standard-image` or `--browser-image` lists no tag of that default, so a test
-server started with `--standard-image busybox:1.36` leaves a real server's
-images alone.
+default `ghcr.io/3xdevops/aether-standard:<tag>` while it runs on it. A server
+started with another `--standard-image` lists no tag of that default, so a
+test server started with `--standard-image busybox:1.36` leaves a real
+server's images alone. Browser companion images
+(`ghcr.io/3xdevops/aether-browser:<tag>`) are left in place in Docker, so the
+tags an upgrade replaced stay until you run `docker rmi <tag>`; reclaiming a
+server's own browser tags is a planned follow-up.
 
 The list holds the tags this server used, not tags no other server uses.
 Docker keeps one set of tags per daemon: when two servers on one daemon both
 used a tag, the first to stop using it untags it, and the other's next session
-or companion waits for a pull. Give each Cloudfield server a Docker daemon of
-its own.
+waits for a pull. Give each Cloudfield server a Docker daemon of its own.
 
 The first start after an upgrade to a version with this list lists the default
 tags this server's members and environment terminals use. An older tag in

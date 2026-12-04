@@ -114,33 +114,11 @@ func (s *Scheduler) developmentState() *developmentState {
 	defer s.developmentMu.Unlock()
 	if s.development == nil {
 		d := &developmentState{locks: make(map[domain.RunID]*sync.Mutex), reserved: make(map[domain.RunID]bool), sweepFailures: make(map[string]string)}
-		rt := s.cfg.Runtime
-		if browsers, ok := rt.(runtime.BrowserRuntime); ok {
-			rt = dockerBrowsers{Runtime: rt, BrowserRuntime: browsers, s: s}
-		}
-		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), rt, browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 1 << 30})
+		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), s.cfg.Runtime, browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 1 << 30})
 		s.development = d
 	}
 	return s.development
 }
-
-// dockerBrowsers records the browser tag before a companion is created on
-// the Docker daemon, which pulls it if missing. A session VM's companion runs
-// from the browser disk the VM booted with, and a resumed companion keeps its
-// image, so neither records one.
-type dockerBrowsers struct {
-	runtime.Runtime
-	runtime.BrowserRuntime
-	s *Scheduler
-}
-
-func (b dockerBrowsers) CreateBrowser(ctx context.Context, spec runtime.BrowserSpec) (runtime.ID, error) {
-	if _, vm := b.s.saver(spec.RunContainer); !vm {
-		b.s.recordBrowserImage(ctx)
-	}
-	return b.BrowserRuntime.CreateBrowser(ctx, spec)
-}
-
 func (d *developmentState) lock(id domain.RunID) *sync.Mutex {
 	d.mu.Lock()
 	defer d.mu.Unlock()

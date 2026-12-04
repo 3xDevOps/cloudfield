@@ -271,7 +271,7 @@ func (s *Scheduler) removeObsoleteMemberImages(ctx context.Context, member domai
 }
 
 // imageRecordFile, under the state directory, lists one tag per line: the
-// default standard and browser image tags this server ran.
+// default standard image tags this server ran.
 const imageRecordFile = "default-images"
 
 // vmImageStore is a runtime with its own image store under this server's
@@ -281,24 +281,12 @@ type vmImageStore interface {
 	UntagVMImage(tag string) error
 }
 
-// sweptImageRepos are the repositories whose recorded tags the image sweep
-// removes. browser reports whether the default browser repository is one.
-func (s *Scheduler) sweptImageRepos() (repos map[string]bool, browser bool) {
-	browser = s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage)
-	repos = map[string]bool{imageRepo(s.cfg.DefaultStandardImage): true}
-	if browser {
-		repos[imageRepo(s.cfg.DefaultBrowserImage)] = true
-	}
-	delete(repos, "")
-	return repos, browser
-}
-
 // readImageRecord returns the tags in imageRecordFile and the file's content.
-// A missing record is seeded from this server's stored references, filtered
-// to repos. Every line must be a tagged image reference
+// A missing record is seeded from this server's stored references in repo.
+// Every line must be a tagged image reference
 // with no digest; otherwise, or when the file cannot be read, it returns an
 // error and nothing may be removed.
-func (s *Scheduler) readImageRecord(ctx context.Context, repos map[string]bool) (tags []string, data string, missing bool, err error) {
+func (s *Scheduler) readImageRecord(ctx context.Context, repo string) (tags []string, data string, missing bool, err error) {
 	path := filepath.Join(s.cfg.StateDir, imageRecordFile)
 	raw, err := os.ReadFile(path)
 	if missing = errors.Is(err, os.ErrNotExist); err != nil && !missing {
@@ -324,7 +312,7 @@ func (s *Scheduler) readImageRecord(ctx context.Context, repos map[string]bool) 
 		return nil, "", true, fmt.Errorf("seed %s: %w", path, err)
 	}
 	for tag := range stored {
-		if repos[imageRepo(tag)] {
+		if imageRepo(tag) == repo {
 			tags = append(tags, tag)
 		}
 	}
@@ -347,49 +335,38 @@ func (s *Scheduler) writeImageRecord(tags []string, data string, missing bool) {
 	}
 }
 
-// recordBrowserImage records the default browser tag when this server creates
-// a companion in Docker, so a server that never does never removes the tag
-// another server's companions use.
-func (s *Scheduler) recordBrowserImage(ctx context.Context) {
-	repos, browser := s.sweptImageRepos()
-	if !browser {
-		return
-	}
-	s.imageRecordMu.Lock()
-	defer s.imageRecordMu.Unlock()
-	tags, data, missing, err := s.readImageRecord(ctx, repos)
-	if err != nil {
-		slog.Warn("scheduler: the image record cannot be used; the browser image is not recorded", "error", err)
-		return
-	}
-	s.writeImageRecord(append(tags, s.cfg.DefaultBrowserImage), data, missing)
-}
-
 // sweepUnusedImages untags the default standard and browser image tags
 // nothing references any more, so the images a server upgrade replaced do not
 // stay on disk. A VM runtime's own image store loses every such tag. Another
 // server on the same Docker daemon runs tags of the same repositories, so
-// only tags in imageRecordFile are removed from Docker. The standard tag is recorded while it is this server's default and its
-// --standard-image; the browser tag once this server uses a companion from
-// it. A record that cannot be read or parsed stops the sweep until a person
-// removes it. Only the default repositories are swept: a browser image pinned
-// by --browser-image (a tag, digest or image ID) stops the browser sweep,
-// since removing the last tag of a pinned ID deletes the image, and a source
-// build's browser image is built locally, not pulled. Docker refuses to
-// remove an image a container uses; that tag stays recorded until a later
-// sweep.
+// only standard tags in imageRecordFile are removed from Docker, and no
+// browser tag is. The standard tag is recorded while it is this server's
+// default and its --standard-image. A record that cannot be read or parsed
+// stops the Docker sweep until a person removes it. Only the default
+// repositories are swept: a browser image pinned by --browser-image (a tag,
+// digest or image ID) stops the browser sweep, since removing the last tag of
+// a pinned ID deletes the image, and a source build's browser image is built
+// locally, not pulled. Docker refuses to remove an image a container uses;
+// that tag stays recorded until a later sweep.
 func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
-	repos, _ := s.sweptImageRepos()
+	repo := imageRepo(s.cfg.DefaultStandardImage)
+	repos := []string{repo}
+	if s.cfg.BrowserImage == s.cfg.DefaultBrowserImage && releaseTagged(s.cfg.DefaultBrowserImage) {
+		repos = append(repos, imageRepo(s.cfg.DefaultBrowserImage))
+	}
 	refs, err := s.currentImageReferences(ctx)
 	if err != nil {
 		slog.Warn("scheduler: list image references", "error", err)
 		return
 	}
 	if vms, ok := s.cfg.Runtime.(vmImageStore); ok {
-		for repo := range repos {
-			tags, listErr := vms.VMImageTags(repo)
+		for _, vmRepo := range repos {
+			if vmRepo == "" {
+				continue
+			}
+			tags, listErr := vms.VMImageTags(vmRepo)
 			if listErr != nil {
-				slog.Warn("scheduler: list image tags", "repo", repo, "error", listErr)
+				slog.Warn("scheduler: list image tags", "repo", vmRepo, "error", listErr)
 				continue
 			}
 			for _, tag := range tags {
@@ -402,20 +379,23 @@ func (s *Scheduler) sweepUnusedImages(ctx context.Context) {
 			}
 		}
 	}
+	if repo == "" {
+		return
+	}
 	s.imageRecordMu.Lock()
 	defer s.imageRecordMu.Unlock()
-	recorded, data, missing, err := s.readImageRecord(ctx, repos)
+	recorded, data, missing, err := s.readImageRecord(ctx, repo)
 	if err != nil {
 		slog.Warn("scheduler: the image record cannot be used; no Docker image is swept", "error", err)
 		return
 	}
-	if s.cfg.StandardImage == s.cfg.DefaultStandardImage && repos[imageRepo(s.cfg.StandardImage)] {
+	if s.cfg.StandardImage == s.cfg.DefaultStandardImage {
 		recorded = append(recorded, s.cfg.StandardImage)
 	}
 	slices.Sort(recorded)
 	kept := make([]string, 0, len(recorded))
 	for _, tag := range slices.Compact(recorded) {
-		if refs[tag] || !repos[imageRepo(tag)] {
+		if refs[tag] || imageRepo(tag) != repo {
 			kept = append(kept, tag)
 			continue
 		}

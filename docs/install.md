@@ -1431,8 +1431,9 @@ pointer mark is in `update.json` beside `config.json`.
 ### What an update does not change
 
 - `/etc/aether/`, and a browser image pinned with `browser-image`. Without a
-  pin, the server removes `aether-browser` tags from earlier releases that no
-  container uses.
+  pin, a server with `session-runtime vm` removes from its own image store the
+  `aether-browser` tags of earlier releases that it no longer uses; tags in
+  Docker stay until you run `docker rmi <tag>`.
 - The systemd unit. When the release ships a different one, the journal warns
   with the command that applies it:
   `sudo cloudfield-server install --sysbox=false && sudo systemctl daemon-reload && sudo systemctl restart aether-server`.
