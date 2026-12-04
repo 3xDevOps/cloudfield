@@ -148,19 +148,23 @@ func TestReleaseIsOrderedWithTheOwnersOtherCalls(t *testing.T) {
 	take(tab, id, 1, 1, 0, 0, unix.F_WRLCK)
 	take(tab, id, 2, 2, 1, 1, unix.F_WRLCK)
 	tab.released(tab.releasing(1), answer(3, 1))
+	if got, want := heldOf(tab, id), []lockRange{{0, 1, unix.F_WRLCK}}; !slices.Equal(got, want) {
+		t.Errorf("a Release of one of the record's two links left %v, want %v", got, want)
+	}
+	tab.released(tab.releasing(2), answer(4, 1))
 	if tab.owned(id) {
-		t.Errorf("a Release of a handle the record links left %v", heldOf(tab, id))
+		t.Errorf("a Release of the record's last link left %v", heldOf(tab, id))
 	}
 	out := tab.begin(id)
-	take(tab, id, 1, 4, 0, 0, unix.F_WRLCK)
-	take(tab, id, 1, 5, 0, 0, unix.F_UNLCK)
-	take(tab, id, 2, 6, 1, 1, unix.F_WRLCK)
-	tab.released(tab.releasing(1), answer(7, 1))
+	take(tab, id, 1, 5, 0, 0, unix.F_WRLCK)
+	take(tab, id, 1, 6, 0, 0, unix.F_UNLCK)
+	take(tab, id, 2, 7, 1, 1, unix.F_WRLCK)
+	tab.released(tab.releasing(1), answer(8, 1))
 	tab.ranged(out, answer(0, 0), 1, 0, 0, unix.F_WRLCK)
 	if got := heldOf(tab, id); len(got) != 1 {
 		t.Errorf("a Release of a handle linked to a record that ended at its last range left %v, want byte 1", got)
 	}
-	tab.released(tab.releasing(2), answer(8, 1))
+	tab.released(tab.releasing(2), answer(9, 1))
 	if tab.owned(id) {
 		t.Errorf("a Release of the handle the new record links left %v", heldOf(tab, id))
 	}
@@ -355,7 +359,8 @@ func TestStaleAnswerTakesNoLapse(t *testing.T) {
 
 // LockRenew's lock_seq raises the mark of the calls sent after it, so a
 // Release answered ESTALE is placed after a take the service decided before
-// the renewal, as a Release numbered after both would be.
+// the renewal, as a Release numbered after both would be: the take links its
+// handle first, so the record outlives the Release.
 func TestRenewalNumberMarksLaterCalls(t *testing.T) {
 	id := lockID{node: 7, owner: 1}
 	rebound := answer(0, 0)
@@ -367,8 +372,8 @@ func TestRenewalNumberMarksLaterCalls(t *testing.T) {
 		tab.heard(lockRun, 5, 1)
 		tab.released(tab.releasing(1), a)
 		tab.ranged(late, answer(4, 1), 2, 20, 29, unix.F_WRLCK)
-		if got := heldOf(tab, id); got != nil {
-			t.Errorf("a Release answered errno %d after a renewal at 5 and a take at 4: held %v, want nothing", a.errno, got)
+		if got, want := heldOf(tab, id), []lockRange{{0, 9, unix.F_WRLCK}, {20, 29, unix.F_WRLCK}}; !slices.Equal(got, want) {
+			t.Errorf("a Release answered errno %d after a renewal at 5 and a take at 4: held %v, want %v", a.errno, got, want)
 		}
 	}
 }

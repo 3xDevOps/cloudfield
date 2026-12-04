@@ -43,7 +43,7 @@ const (
 	stepSet stepKind = iota
 	// stepEnd is a LockRelease: the record ends.
 	stepEnd
-	// stepRelease ends the record if h is linked to it.
+	// stepRelease unlinks h, ending the record at its last link.
 	stepRelease
 	// stepOnlyOther is a refused non-waiting flock: the service dropped the
 	// open file's flock only if it was of another type than the one asked.
@@ -59,14 +59,9 @@ type lockStep struct {
 	h          uint64
 }
 
-// releaseEndsRecord is the service's link rule (locks.released): a Release
-// of any handle linked to a record ends it. #1938 changes the service to
-// unlink the handle and end the record at its last link; then this is false.
-const releaseEndsRecord = true
-
 // lockState is what the guest believes the service holds for one record:
-// its ranges and the handles linked to it, any of whose Release ends it. An
-// open file's flock is the range [0, 0].
+// its ranges and the handles linked to it; the Release of its last link ends
+// it, as locks.released does. An open file's flock is the range [0, 0].
 type lockState struct {
 	ranges []lockRange
 	links  []uint64
@@ -88,7 +83,7 @@ func (s lockState) apply(st lockStep) lockState {
 	case stepRelease:
 		if i := slices.Index(s.links, st.h); i >= 0 {
 			s.links = slices.Delete(slices.Clone(s.links), i, i+1)
-			if releaseEndsRecord || len(s.links) == 0 {
+			if len(s.links) == 0 {
 				s = lockState{}
 			}
 		}
