@@ -584,6 +584,322 @@ describe('useRunTerminalSession', () => {
     mounted.unmount()
   })
 
+  describe('after an automatic write ask is refused as occupied', () => {
+    type Mounted = ReturnType<typeof mount>
+    const controlFrames = (socket: StubSocket) =>
+      socket.frames().filter((frame) => (frame as { type?: string }).type === 'control')
+    const plainAsk = { type: 'control', write: true }
+
+    function setController(mounted: Mounted, id: string, props: MountProps = owner) {
+      act(() => {
+        useStore.setState((store) => ({
+          runs: { run_1: { ...store.runs.run_1, controller_member_id: id } },
+        }))
+      })
+      mounted.rerender(props)
+    }
+
+    function attachMirror(socket: StubSocket) {
+      act(() =>
+        socket.onmessage?.({
+          data: JSON.stringify({ ok: true, replay: 0, has_control: false, control_generation: 5 }),
+        }),
+      )
+    }
+
+    /** Mount with an attach refused as occupied, then attach the mirror it reconnects as. */
+    function refusedOwner(props: MountProps = owner, controller = 'mem_bob') {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, props, run({ controller_member_id: controller }))
+      act(() => StubSocket.last().onopen?.())
+      const mirror = occupyAndReconnect()
+      attachMirror(mirror)
+      return { mounted, mirror }
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('asks once, plainly, when the controller becomes nobody', () => {
+      const { mounted, mirror } = refusedOwner()
+      expect(mirror.frames()[0]).not.toHaveProperty('write')
+      expect(controlFrames(mirror)).toEqual([])
+
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([{ ...plainAsk, request_id: 1 }])
+      setController(mounted, 'mem_carol')
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toHaveLength(1)
+
+      act(() =>
+        mirror.onmessage?.({
+          data: JSON.stringify({ type: 'control', request_id: 1, ok: true, has_control: true, control_generation: 6 }),
+        }),
+      )
+      expect(mounted.result.current.state.write).toBe(true)
+      expect(mounted.result.current.state.message).toBeNull()
+
+      // Granted, the terminal is back on automatic write and reclaims its lease.
+      act(() => mirror.onclose?.({ code: 1006 }))
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      act(() => StubSocket.last().onopen?.())
+      expect(StubSocket.last().frames()[0]).toMatchObject({ write: true, takeover: true, control_generation: 6 })
+      mounted.unmount()
+    })
+
+    it('asks at once when the controller is already nobody', () => {
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: '' }))
+      vi.useFakeTimers()
+      act(() => StubSocket.last().onopen?.())
+      const asked = occupyAndReconnect()
+      expect(asked.frames()[0]).toMatchObject({ write: true })
+      expect(asked.frames()[0]).not.toHaveProperty('control_generation')
+      expect(asked.frames()[0]).not.toHaveProperty('takeover')
+
+      // A refused re-ask waits for the next change instead of asking again.
+      const mirror = occupyAndReconnect()
+      expect(mirror.frames()[0]).not.toHaveProperty('write')
+      expect(mounted.result.current.state.message).toBeNull()
+      attachMirror(mirror)
+      expect(controlFrames(mirror)).toEqual([])
+
+      setController(mounted, 'mem_bob')
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([{ ...plainAsk, request_id: 1 }])
+      mounted.unmount()
+    })
+
+    it('stays silent after a refused re-ask and asks again on the next free change', () => {
+      const { mounted, mirror } = refusedOwner()
+      setController(mounted, '')
+      act(() =>
+        mirror.onmessage?.({
+          data: JSON.stringify({
+            type: 'control', request_id: 1, ok: false, code: -32003,
+            error: 'session control is held by another session', has_control: false, control_generation: 7,
+          }),
+        }),
+      )
+      expect(mounted.result.current.state.message).toBeNull()
+      expect(mounted.result.current.state.write).toBe(false)
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toHaveLength(1)
+
+      setController(mounted, 'mem_bob')
+      expect(controlFrames(mirror)).toHaveLength(1)
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([
+        { ...plainAsk, request_id: 1 },
+        { ...plainAsk, request_id: 2 },
+      ])
+      mounted.unmount()
+    })
+
+    it('shows a denied re-ask and does not ask again', () => {
+      const { mounted, mirror } = refusedOwner()
+      setController(mounted, '')
+      act(() =>
+        mirror.onmessage?.({
+          data: JSON.stringify({
+            type: 'control', request_id: 1, ok: false, code: -32001,
+            error: 'permission denied', has_control: false, control_generation: 0,
+          }),
+        }),
+      )
+      expect(mounted.result.current.state.message).toBe('permission denied')
+      setController(mounted, 'mem_bob')
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toHaveLength(1)
+      mounted.unmount()
+    })
+
+    it.each([
+      ['Take control', (session: RunTerminalSessionResult) => session.takeControl(), [{ ...plainAsk, request_id: 1 }]],
+      ['Release', (session: RunTerminalSessionResult) => session.releaseControl(), [{ type: 'control', request_id: 1, write: false, control_generation: 5 }]],
+    ] as const)('stops waiting after an explicit %s', (_name, act_, frames) => {
+      const { mounted, mirror } = refusedOwner()
+      act(() => act_(mounted.result.current))
+      act(() =>
+        mirror.onmessage?.({
+          data: JSON.stringify({ type: 'control', request_id: 1, ok: false, code: -32003, error: 'occupied', has_control: false }),
+        }),
+      )
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual(frames)
+      mounted.unmount()
+    })
+
+    it('stops waiting when automatic write turns off', () => {
+      const phone = { currentAutomaticWrite: false, currentPhone: true }
+      const { mounted } = refusedOwner()
+      mounted.rerender(phone)
+      const reopened = StubSocket.last()
+      act(() => reopened.onopen?.())
+      attachMirror(reopened)
+      setController(mounted, '', phone)
+      expect(reopened.frames()[0]).not.toHaveProperty('write')
+      expect(controlFrames(reopened)).toEqual([])
+      mounted.unmount()
+    })
+
+    it('does not wait after a manual Take control is refused', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_bob' }))
+      act(() => mounted.result.current.takeControl())
+      act(() => StubSocket.last().onopen?.())
+      expect(StubSocket.last().frames()[0]).toMatchObject({ write: true })
+      const mirror = occupyAndReconnect()
+      attachMirror(mirror)
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+
+    it('does not wait when automatic write turned off before the refusal', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_bob' }))
+      act(() => StubSocket.last().onopen?.())
+      mounted.rerender({ currentAutomaticWrite: false })
+      const mirror = occupyAndReconnect()
+      attachMirror(mirror)
+      setController(mounted, '', {})
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+
+    it('does not wait after a permission denial', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_bob' }))
+      const socket = StubSocket.last()
+      act(() => {
+        socket.onopen?.()
+        socket.onmessage?.({ data: JSON.stringify({ ok: false, code: -32001, error: 'permission denied' }) })
+        socket.onclose?.({ code: 1008 })
+      })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const mirror = StubSocket.last()
+      act(() => mirror.onopen?.())
+      attachMirror(mirror)
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+
+    it('does not wait after a held lease is gone on reconnect', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_alice' }))
+      const socket = StubSocket.last()
+      act(() => {
+        socket.onopen?.()
+        socket.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, has_control: true, control_generation: 5 }) })
+        socket.onclose?.({ code: 1006 })
+      })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      act(() => StubSocket.last().onopen?.())
+      expect(StubSocket.last().frames()[0]).toMatchObject({ write: true, takeover: true, control_generation: 5 })
+      const mirror = occupyAndReconnect()
+      attachMirror(mirror)
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+
+    it('asks again on the next attach when the re-ask was dropped unanswered', () => {
+      const { mounted, mirror } = refusedOwner()
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([{ ...plainAsk, request_id: 1 }])
+      act(() => mirror.onclose?.({ code: 1006 }))
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const next = StubSocket.last()
+      act(() => next.onopen?.())
+      expect(next.frames()[0]).not.toHaveProperty('write')
+      attachMirror(next)
+      expect(controlFrames(next)).toEqual([{ ...plainAsk, request_id: 2 }])
+      mounted.unmount()
+    })
+
+    it('arms after an automatic live ask is refused as occupied', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, {}, run({ controller_member_id: 'mem_bob' }))
+      const socket = StubSocket.last()
+      act(() => socket.onopen?.())
+      attachMirror(socket)
+      mounted.rerender(owner)
+      expect(controlFrames(socket)).toEqual([{ ...plainAsk, request_id: 1 }])
+      act(() =>
+        socket.onmessage?.({
+          data: JSON.stringify({ type: 'control', request_id: 1, ok: false, code: -32003, error: 'occupied', has_control: false }),
+        }),
+      )
+      setController(mounted, '')
+      expect(controlFrames(socket)).toEqual([
+        { ...plainAsk, request_id: 1 },
+        { ...plainAsk, request_id: 2 },
+      ])
+      mounted.unmount()
+    })
+
+    it('does not wait after a live takeover and an occupied reconnect', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_alice' }))
+      const socket = StubSocket.last()
+      act(() => socket.onopen?.())
+      const { control_session_id } = socket.frames()[0] as { control_session_id: string }
+      act(() => {
+        socket.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, has_control: true, control_generation: 5 }) })
+        socket.onmessage?.({
+          data: JSON.stringify({
+            type: 'control', ok: false, has_control: false, control_session_id,
+            control_generation: 5, revocation_reason: 'takeover',
+          }),
+        })
+        socket.onclose?.({ code: 1006 })
+      })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      act(() => StubSocket.last().onopen?.())
+      expect(StubSocket.last().frames()[0]).toMatchObject({ write: true })
+      expect(StubSocket.last().frames()[0]).not.toHaveProperty('takeover')
+      const mirror = occupyAndReconnect()
+      attachMirror(mirror)
+      setController(mounted, 'mem_bob')
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+
+    it('does not wait after the lease is taken over', () => {
+      vi.useFakeTimers()
+      const mounted = mount({}, initialTerminal, owner, run({ controller_member_id: 'mem_alice' }))
+      const socket = StubSocket.last()
+      act(() => {
+        socket.onopen?.()
+        socket.onmessage?.({ data: JSON.stringify({ ok: true, replay: 0, has_control: true, control_generation: 5 }) })
+        socket.onclose?.({ code: 1008, reason: 'control taken over' })
+      })
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      const mirror = StubSocket.last()
+      act(() => mirror.onopen?.())
+      attachMirror(mirror)
+      setController(mounted, 'mem_bob')
+      setController(mounted, '')
+      expect(controlFrames(mirror)).toEqual([])
+      mounted.unmount()
+    })
+  })
+
   it('puts a pre-ack control request on the attach header', () => {
     const mounted = mount()
     const socket = StubSocket.last()
