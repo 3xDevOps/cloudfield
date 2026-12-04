@@ -557,6 +557,7 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	if err != nil {
 		return err
 	}
+	runtime.Part(ctx, "agent_prep")
 	var protect []string
 	if profile.ShellPrefixEnv != "" {
 		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
@@ -716,8 +717,12 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				c.svc.ConversationCleared(runID)
 			}
 		},
-		Adopt: adopt,
+		OnPart: func(name string) { runtime.Part(ctx, name) },
+		Adopt:  adopt,
 	})
+	if adopt != nil {
+		runtime.Part(ctx, "adopt")
+	}
 	if err != nil {
 		close(published)
 		r.release()
@@ -747,11 +752,13 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 				slog.Warn("scheduler: record the mode notice", "run", runID, "error", err)
 			}
 		}
+		runtime.Part(ctx, "mode")
 	}
 	// An adopted session keeps the model and effort it had.
 	var modelErr, effortErr error
-	if adopt == nil {
+	if adopt == nil && (run.Model != "" || run.Effort != "") {
 		modelErr, effortErr = d.setModelAndEffort(ctx, sess, run, profile, oneShot)
+		runtime.Part(ctx, "model_effort")
 	}
 	// Recorded once the session is set up: a restart that finds none opens
 	// the run's first session again.
@@ -801,9 +808,18 @@ func (d *acpDriver) open(ctx context.Context, entry *supervised, how acpOpen) er
 	case oneShot:
 		d.startOneShot(ctx, entry, r, sess, fresh, prompt)
 	case fresh && task != "":
-		if _, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil); err != nil {
+		receipt, err := sess.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)}, false, nil)
+		if err != nil {
 			slog.Warn("scheduler: send the task to the agent", "run", runID, "error", err)
 		}
+		accepted := "agent"
+		switch {
+		case err != nil:
+			accepted = "no"
+		case receipt.Grace:
+			accepted = "grace"
+		}
+		runtime.Part(ctx, "prompt", "prompt_accepted", accepted)
 	case !fresh:
 		// The restore's idle report can run before setRun, when the run
 		// does not look idle yet.

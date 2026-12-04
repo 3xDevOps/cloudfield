@@ -2261,9 +2261,14 @@ outline covers Starting (queued and provisioning); then each span takes the
 state `run.status` history gives it. History knows only the server's
 needs-attention, so a past span reads **Needed attention**; the span since
 the last change shows the viewer's own state (`presentRun`), which alone
-knows Needs you, Paused and Finished: review. Once a session ends, its working
-spans take its outcome's colour, so only live work reads Working. Time
-before the history read is a dotted outline that says "History not loaded";
+knows Needs you, Paused and Finished: review. A request opened in a running
+turn changes no status, so a Needs you dated by its request (a permission,
+a question, a queued message) starts when the request opened, the time the
+card and sidebar show, and runs to now as one segment. Before it, the last
+history point holds until the request; only a session with no history point
+takes the server's state, or Running when that state is the request itself.
+Once a session ends, its working spans take its outcome's colour, so only
+live work reads Working. Time before the history read is a dotted outline that says "History not loaded";
 if the read fails, bars fall back to the current state and a **Session history**
 callout shows the server's error with **Retry**. A working bar has a 2px end
 cap and its activity text shimmers; a Needs you bar ends in a **Needs you**
@@ -3877,7 +3882,8 @@ not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
 nothing: the server authorizes when the editor connects
 ([terminal.md](terminal.md#ssh-and-editors)). The desktop app lets exactly
-those three link shapes out of its window.
+those three link shapes out of its window, with the host ending `.aether` or
+`.cloudfield`.
 
 The mode switch (`mode-switch.tsx`) is **Switch to Enhanced…** or **Switch
 to Standard…**, shown only for a live session of an agent `agent.list` reports
@@ -5273,7 +5279,11 @@ and the Environment keep native xterm scrollback.
   An interactive attach remains open as a read-only mirror, with no replay or
   reconnect. Input carries the current `control_generation`; stale input is
   fenced. Take and release do not reconnect or replay, and the UI changes its
-  writable state only from acknowledged metadata.
+  writable state only from acknowledged metadata. Closing or reloading the
+  tab sends that release on `pagehide` for a lease the tab holds
+  (`routes/terminal/session.ts`), so a reload's write attach takes it
+  straight back. A tab that never gets `pagehide`, such as one that crashed
+  or a phone discarded, leaves the lease to its reconnect window.
 - **A missing session is not a dead terminal.** `-32004` means the session has
   no PTY, and `internal/sshd/attach.go` refuses rather than waits
   for one, so the client is what has to tell a container that is still
@@ -7377,11 +7387,13 @@ and that a Console account's organisation is charged for those sessions, the
 member's and theirs). Automatic starts on, so Cloudfield may start or move
 the member's sessions onto it. Use for shares lets sessions of the teammates
 `account.list` names ("teammates you share your account with" until it
-answers) run on it, and starts on for a subscription and off for a Console
-account, which charges its organisation per use. The next screen changes
-either. The switches
-cannot sit on this step: `agent.login.add` takes only the name, and the
-login does not exist until its sign-in ends. It calls `agent.login.add`,
+answers) run on it, and starts off for a Console account, which charges its
+organisation per use. The line says nothing of a subscription login: the
+form sends no `shared`, so a server with the `logins-share-choice` feature
+follows the member's last choice (`share_new` in `agent.login.list`) and
+an older one adds it shared. The form shows no switch of its own; the live
+switches appear once the sign-in has added the login. It calls
+`agent.login.add`,
 and runs the sign-in under the heading "Sign in to <name>" in the
 assistant's sign-in terminal on `/ws/terminal?agent_login=<id>`, then shows
 how it ended. A login added retitles the panel "Added <name>", drops the
@@ -8025,7 +8037,7 @@ read with `workspace.environment.get` when the page opens. A link that opens
 the page with `section: 'environment'` scrolls that section into view once it
 has loaded.
 
-- An admin edits the **Setup script** in a monospace field and each variable
+- The workspace's owner or a super admin edits the **Setup script** in a monospace field and each variable
   as a row: name, value, a **Secret** checkbox and **Remove**. A saved secret
   shows a fixed row of dots, since the page never holds its value: its name is
   read-only, **Replace** swaps the dots for an empty field and **Keep
@@ -8104,6 +8116,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Connections (`connections`) | ChatGPT and Claude (`connectors`); GitHub (`github`) |
 | You | Notifications (`notifications`) | Push notifications (`push`); Watch notifications: push devices (`watch-push`), Quiet hours (`quiet-hours`); Slack (`slack`) |
 | You | Watches (`watches`) | Watches (`watch-list`) |
+| You | Memory (`memory`) | Assistant: Use my preferences in the assistant (`preferences-enabled`); Preferences (`preference-list`); Export and import (`export-import`) |
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
@@ -8111,6 +8124,49 @@ while one of its entries is visible, so the nav and search never disagree.
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Docker inside sessions (`docker`), Retained sandboxes (`retained-containers`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
+
+**Export and import** (`memory-portable.tsx`), at the end of Memory, has
+two buttons. **Export…** opens a dialog that calls `member.export` with
+`dry_run` for each choice of sections and shows their counts, what was left
+out and why, what is never included and the secret scan; **Download** calls
+it again, checks the file's SHA-256 in the browser and saves
+`cloudfield-export-<YYYY-MM-DD>.json`, or saves nothing and shows the
+mismatch; closing the dialog first discards the download. With nothing to
+export it reads **Nothing to export yet**.
+**Import…** takes a file and shows `member.import`'s dry run item by item,
+each group in the file's order, a **Left out** row in warning text with
+its reason; each group shows 20 rows and **Show N more**
+the next 20, and its tally counts them all. A workspace name in the file
+that matched none, or several, of the member's workspaces in any dry run,
+as the server reports it, gets a select (20, then **Show N more**) that
+maps it, by id, to one of them (`workspaces`) or leaves its items out
+(`leave_out`); a name several workspaces share is told apart by base
+branch, owner, origin and id. Rows of a name the latest dry run could not
+resolve, and no choice covers, read **Needs a workspace**, and a line beside
+**Import** counts them, such as `7 items need a workspace`; left out, they
+read **Left out**, muted, with the server's reason. A row mapped to a
+workspace of another name shows both, such as `"old-project" → "project"`.
+Each choice runs the dry
+run again, and **Import** waits for it and sends the same `workspaces` and
+`leave_out`; the plan digest covers every planned item, with its workspace,
+and the `leave_out` names. Text from the file
+or the server shows as the CLI's `visible()` shows it: control characters as
+spaces, format characters as `\u` escapes. **Import** sends the same call
+without `dry_run` and with the preview's `plan`, and locks the selects and
+**Cancel** until it answers; a `-32003` refusal shows the server's message
+and **Preview again**, and **Import** stays off until the new dry run
+answers. A dry run the server answers with a 5xx, such as `member import
+capacity is busy; retry later`, with a 408 because the upload timed out,
+or that loses its connection offers **Preview again** too; a failed write
+shows its error as it is, and **Import** sends the same `plan` again, which
+the server refuses if the first write landed. A 408 on the write leaves
+**Import** on for the same `plan`: the gateway answers 408 only while it
+reads the upload, before the server sees the call. A refused file, or one with nothing new, shows only
+**Close**.
+After the write the dialog lists what was added, with **Pin for me** on an
+added note the file had pinned for its exporter, and the preferences
+reload. The file stays in the dialog's own state: never in the store, local
+storage or a log. An imported preference reads **Imported** in the list.
 
 **Addressing.** The route is `{name: "settings", params: {section}}`, and
 the URL is `?page=settings&id=<id>`. A category id opens that category; a
@@ -8309,9 +8365,15 @@ Categories:
     memory stall could not be read, and why: what could not be
     measured, memory or a disk under its launch line (what the server keeps
     free plus the least a launch needs), or the server's memory stall at
-    its limit.
+    its limit. A disk under its line only for what writes under way have
+    booked says so, and when nothing else refuses the launch the verdict
+    ends *Launch again once they end; what they write may still leave too
+    little free, and this page then says how much.*
   - **Memory** and each **Disk** show free against total as a meter marked
-    at the launch line. **Memory stall** shows the server's figure over 60
+    at the launch line. A disk's line counts what is booked by the server's writes
+    under way (`booked_bytes`), which the caption names apart from what is kept free, and the row says how much of what
+    is kept free is the reserve and how much is for saving session VM memory (`save_band_bytes`). A disk with less free than what is
+    kept free plus a launch says how much to free and how: delete sessions, or an admin frees retained sandboxes in Settings › Server, the **Retained sandboxes** row. **Memory stall** shows the server's figure over 60
     seconds against the limit that refuses launches and the host's over 10
     seconds against the limit that saves session VMs, or `Not measured`
     with the reason. Each carries a `Launch fits` or `Launch refused` badge;
@@ -8975,8 +9037,9 @@ from a nightly is not older than that nightly.
   changed the database the rollback restores the copy taken as the update
   began, so everything stored since, including what sessions reported, is
   lost, and the rollback's error says how long that was; and how often:
-  *up to 6 scheduled releases a day, each a restart* on nightly, more if
-  one is rolled back or an admin cuts builds by hand. Once saved,
+  on nightly, *at most about once an hour* published, of which the server's
+  6-hour check installs *up to about 4 a day, each a restart*, more when someone
+  checks for updates by hand or a release is rolled back. Once saved,
   the row keeps the same list under **What an update interrupts**. When
   turning it off cancels the update the server had scheduled itself, the
   row says so. A save applies the server's answer at once: the setting,
@@ -9120,8 +9183,11 @@ that runs a newer release than a client refuses that client
       live terminal attach holds it back the same way a working session does.
       An update the server scheduled under As soon as released reads
       *Scheduled by the server, applies as soon as no session is starting.*
-      and names only the sessions still starting, or, after one undid an
-      attempt, when the next attempt is (`waiting.retry_at`). Who
+      and names only the sessions still starting. After the server took
+      an attempt back, for a session that was starting or for room that
+      writes under way have booked, a scheduled row under either rule
+      says the earliest the next attempt is (`waiting.retry_at`), after
+      any sessions still starting. Who
       scheduled it and the rule are the status's `pending` record for that
       release, ahead of the frame's, since the setting can change while an
       update waits; a frame's take-back reason is kept only while the
@@ -9206,8 +9272,8 @@ that runs a newer release than a client refuses that client
     password: {cli_path} is in a directory this account cannot write to.
     The dialog is labelled osascript, the tool Cloudfield asks
     through. Cloudfield never sees your password.*
-  - *manual*: no button. The row shows `sudo aether update` with a copy
-    button.
+  - *manual*: no button. The row shows `sudo` and the `update_command` the
+    gateway reports (`aether update` when it reports none), with a copy button.
 
   When `update.check`'s top-level `can_self_update` is not `true` (a packaged or a
   development build), there is no button and no
@@ -9282,7 +9348,8 @@ that runs a newer release than a client refuses that client
   published release matches the server; the click then installs nothing
   and shows that error. Progress, the real error and a cancelled
   administrator prompt share one status live region. The manual command
-  (`cloudfield update`, or `sudo aether update` for a *manual* install) is
+  (the gateway's `update_command`, with `sudo` before it for a *manual* install;
+  `aether update` when the gateway reports none) is
   chosen by the dashboard; the `command` a -32005 carries is ignored, so a
   server cannot choose what a member pastes into a terminal. It is
   followed by what makes it take effect: *Then restart `cloudfield gui` and

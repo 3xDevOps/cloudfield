@@ -273,11 +273,20 @@ type fakeLoginSignIns struct {
 	volumeErr  error
 	// reconcileErr is what ReconcileLogins fails with, when set.
 	reconcileErr error
+	// steps records the logins' lock taken and released, and each volume
+	// removed.
+	steps []string
 }
 
 func (f *fakeLoginSignIns) RemoveLoginVolume(_ context.Context, _ domain.MemberID, _ string, id domain.LoginID) error {
 	f.volumes = append(f.volumes, id)
+	f.steps = append(f.steps, "volume")
 	return f.volumeErr
+}
+
+func (f *fakeLoginSignIns) LockLogins(member domain.MemberID) func() {
+	f.steps = append(f.steps, "lock "+string(member))
+	return func() { f.steps = append(f.steps, "unlock") }
 }
 
 func (f *fakeLoginSignIns) LoginInUse(context.Context, domain.Account) (map[domain.RunID]domain.MemberID, error) {
@@ -286,6 +295,10 @@ func (f *fakeLoginSignIns) LoginInUse(context.Context, domain.Account) (map[doma
 
 func (f *fakeLoginSignIns) EndLoginSignIns(context.Context, domain.MemberID) error {
 	return f.endErr
+}
+
+func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol.AgentLoginSignIn {
+	return nil
 }
 
 func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.MemberID) error {
@@ -333,6 +346,12 @@ func TestRemovingALoginRemovesItsVolume(t *testing.T) {
 	}
 	if !slices.Equal(signIns.volumes, []domain.LoginID{"lgn-work000000", "lgn-work000000"}) {
 		t.Fatalf("volumes removed = %v; want work's, once per attempt", signIns.volumes)
+	}
+	// Under the lock a sign-in again swaps files in, so the swap finds the
+	// login whole or gone.
+	attempt := "lock " + string(e.member.ID) + ",volume,unlock"
+	if got := strings.Join(signIns.steps, ","); got != attempt+","+attempt {
+		t.Fatalf("removal steps = %s; want each attempt under the member's logins' lock", got)
 	}
 }
 

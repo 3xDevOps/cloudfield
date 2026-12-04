@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -285,8 +284,7 @@ func linkClone(cfg cli.Config, workspaceID, repo string) (string, error) {
 }
 
 func linkRepoCommand(cfg cli.Config, workspaceID, repo string) string {
-	return fmt.Sprintf("cloudfield link %s --repo %s --workspace %s",
-		shellquote.Quote(cmp.Or(cfg.ServerID, cfg.Addr)), shellquote.Quote(repo), workspaceID)
+	return cli.LinkCommand(cfg) + " --repo " + shellquote.Quote(repo) + " --workspace " + workspaceID
 }
 
 // joinRetry is how often aether link tries a join again while the server

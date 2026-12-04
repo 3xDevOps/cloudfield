@@ -31,6 +31,7 @@ type Store interface {
 	SupersedeMemory(ctx context.Context, old string, m *store.Memory, agent bool, vet func(old *store.Memory) error, workspaces []domain.WorkspaceID) (duplicate, movedPin bool, err error)
 	SearchMemory(ctx context.Context, q store.MemoryQuery) ([]*store.Memory, error)
 	TypedMemory(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) ([]*store.Memory, error)
+	DuplicateMemory(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error)
 	GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 	PinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, scope store.MemoryScope, vet func(*store.Memory) error) (*store.Memory, error)
 	UnpinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, vet func(*store.Memory) error) (*store.Memory, error)
@@ -83,28 +84,9 @@ func (s *Service) Add(ctx context.Context, member domain.MemberID, p protocol.Me
 func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.Run, p protocol.MemoryAddParams) (protocol.MemoryAddResult, error) {
 	const method = protocol.MethodMemoryAdd
 	workspace := domain.WorkspaceID(p.WorkspaceID)
-	if workspace == "" {
-		return protocol.MemoryAddResult{}, invalid(method, "workspace is required")
-	}
-	actor, err := s.authorize(ctx, member, workspace)
+	actor, text, err := s.vet(ctx, member, run, p)
 	if err != nil {
-		return protocol.MemoryAddResult{}, fail(method, err)
-	}
-	text := strings.TrimSpace(p.Text)
-	if err = checkNote(p.Kind, p.Scope, text, p.Files); err != nil {
 		return protocol.MemoryAddResult{}, err
-	}
-	if run != nil && p.Pin {
-		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied,
-			Message: "memory.add: agents cannot pin notes; ask a member to pin it (cloudfield memory pin ID)"}
-	}
-	if hits := secretscan.Scan("", []byte(strings.Join(append([]string{text}, p.Files...), "\n"))); len(hits) > 0 {
-		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
-			"memory.add: rejected, gitleaks rule %s at %s; remove the secret and retry", hits[0].Kind, hits[0].Location)}
-	}
-	if frameTag.MatchString(text) {
-		return protocol.MemoryAddResult{}, &protocol.Error{Code: protocol.CodeDenied,
-			Message: "memory.add: rejected, a note cannot contain <team-memory; remove it and retry"}
 	}
 	note := &store.Memory{
 		WorkspaceID: workspace, Kind: store.MemoryKind(p.Kind), Scope: store.MemoryScope(p.Scope),
@@ -152,36 +134,87 @@ func (s *Service) add(ctx context.Context, member domain.MemberID, run *domain.R
 	if run != nil {
 		runID = run.ID
 	}
-	if !duplicate {
-		if err = s.changed(ctx, workspace, runID, member, events.MemoryActionAdd, note.ID); err != nil {
-			return protocol.MemoryAddResult{}, fail(method, err)
+	var warnings []string
+	tell := func(run domain.RunID, action events.MemoryAction, id, what string) {
+		if pubErr := s.changed(ctx, workspace, run, member, action, id); pubErr != nil {
+			warnings = append(warnings, fmt.Sprintf("Activity does not show that %s: %v", what, errors.Unwrap(pubErr)))
 		}
 	}
+	if !duplicate {
+		tell(runID, events.MemoryActionAdd, note.ID, note.ID+" was added")
+	}
 	if p.Supersedes != "" {
-		if err = s.changed(ctx, workspace, runID, member, events.MemoryActionSupersede, p.Supersedes); err != nil {
-			return protocol.MemoryAddResult{}, fail(method, err)
-		}
+		tell(runID, events.MemoryActionSupersede, p.Supersedes, p.Supersedes+" was replaced")
 		if movedPin && !p.Pin {
-			if err = s.changed(ctx, workspace, runID, member, events.MemoryActionPin, note.ID); err != nil {
-				return protocol.MemoryAddResult{}, fail(method, err)
-			}
+			tell(runID, events.MemoryActionPin, note.ID, "the pin moved to "+note.ID)
 		}
 	}
 	item := protocol.MemoryItemFromStore(note)
 	if p.Pin {
-		pinned, pinErr := s.Pin(ctx, member, protocol.MemoryPinParams{WorkspaceID: string(workspace), ID: note.ID, Scope: p.Scope})
+		pinned, pinErr := s.pin(ctx, member, protocol.MemoryPinParams{WorkspaceID: string(workspace), ID: note.ID, Scope: p.Scope})
 		if pinErr != nil {
 			rpcErr := fail(protocol.MethodMemoryPin, pinErr)
 			return protocol.MemoryAddResult{}, &protocol.Error{Code: rpcErr.Code,
 				Message: fmt.Sprintf("memory.add: %s is stored but not pinned: %s", note.ID, rpcErr.Message)}
 		}
-		item = pinned.Item
+		tell(pinned.RunID, events.MemoryActionPin, pinned.ID, pinned.ID+" was pinned")
+		item = protocol.MemoryItemFromStore(pinned)
 	}
 	similar, err := s.similar(ctx, member, workspace, item.ID, text)
 	if err != nil {
-		return protocol.MemoryAddResult{}, err
+		warnings = append(warnings, "similar notes could not be listed: "+err.Error())
 	}
-	return protocol.MemoryAddResult{Item: item, Duplicate: duplicate, Similar: similar}, nil
+	return protocol.MemoryAddResult{Item: item, Duplicate: duplicate, Similar: similar, Warnings: warnings}, nil
+}
+
+// vet runs the checks of add before anything is stored and returns the
+// actor and the note's trimmed text.
+func (s *Service) vet(ctx context.Context, member domain.MemberID, run *domain.Run, p protocol.MemoryAddParams) (*domain.Member, string, error) {
+	const method = protocol.MethodMemoryAdd
+	workspace := domain.WorkspaceID(p.WorkspaceID)
+	if workspace == "" {
+		return nil, "", invalid(method, "workspace is required")
+	}
+	actor, err := s.authorize(ctx, member, workspace)
+	if err != nil {
+		return nil, "", fail(method, err)
+	}
+	text := strings.TrimSpace(p.Text)
+	if err = checkNote(p.Kind, p.Scope, text, p.Files); err != nil {
+		return nil, "", err
+	}
+	if run != nil && p.Pin {
+		return nil, "", &protocol.Error{Code: protocol.CodeDenied,
+			Message: "memory.add: agents cannot pin notes; ask a member to pin it (cloudfield memory pin ID)"}
+	}
+	if hits := secretscan.Scan("", []byte(strings.Join(append([]string{text}, p.Files...), "\n"))); len(hits) > 0 {
+		return nil, "", &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"memory.add: rejected, gitleaks rule %s at %s; remove the secret and retry", hits[0].Kind, hits[0].Location)}
+	}
+	if frameTag.MatchString(text) {
+		return nil, "", &protocol.Error{Code: protocol.CodeDenied,
+			Message: "memory.add: rejected, a note cannot contain <team-memory; remove it and retry"}
+	}
+	return actor, text, nil
+}
+
+// Check is what Add would do with p for member, storing nothing: Add's
+// refusal, or the id of the note Add would return as a duplicate, empty
+// when it would add one.
+func (s *Service) Check(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (string, error) {
+	_, text, err := s.vet(ctx, member, nil, p)
+	if err != nil {
+		return "", err
+	}
+	reach, err := s.reach(ctx, member)
+	if err != nil {
+		return "", fail(protocol.MethodMemoryAdd, err)
+	}
+	id, err := s.cfg.Store.DuplicateMemory(ctx, domain.WorkspaceID(p.WorkspaceID), text, reach)
+	if err != nil {
+		return "", fail(protocol.MethodMemoryAdd, err)
+	}
+	return id, nil
 }
 
 // checkNote enforces the note's kind and caps. Outcome notes come only
@@ -334,11 +367,11 @@ const headDiffPage = 32
 func (s *Service) similar(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, self, text string) ([]protocol.MemoryItem, error) {
 	reach, err := s.reach(ctx, member)
 	if err != nil {
-		return nil, fail(protocol.MethodMemoryAdd, err)
+		return nil, err
 	}
 	hits, err := s.cfg.Store.SearchMemory(ctx, store.MemoryQuery{Workspace: workspace, Workspaces: reach, Words: text, Limit: protocol.MemoryMaxSimilar + 1})
 	if err != nil {
-		return nil, fail(protocol.MethodMemoryAdd, err)
+		return nil, err
 	}
 	var out []protocol.MemoryItem
 	for _, hit := range hits {
@@ -418,31 +451,40 @@ func (s *Service) Typed(ctx context.Context, member domain.MemberID) ([]*store.M
 // Pin puts a note into briefs: every member's, or with scope member only
 // member's own.
 func (s *Service) Pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (protocol.MemoryPinResult, error) {
+	note, err := s.pin(ctx, member, p)
+	if err != nil {
+		return protocol.MemoryPinResult{}, err
+	}
+	if err := s.changed(ctx, domain.WorkspaceID(p.WorkspaceID), note.RunID, member, events.MemoryActionPin, note.ID); err != nil {
+		return protocol.MemoryPinResult{}, fail(protocol.MethodMemoryPin, err)
+	}
+	return protocol.MemoryPinResult{Item: protocol.MemoryItemFromStore(note)}, nil
+}
+
+// pin stores the pin without publishing its memory.change event.
+func (s *Service) pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (*store.Memory, error) {
 	const method = protocol.MethodMemoryPin
 	if p.WorkspaceID == "" || p.ID == "" {
-		return protocol.MemoryPinResult{}, invalid(method, "workspace and note ID are required")
+		return nil, invalid(method, "workspace and note ID are required")
 	}
 	switch p.Scope {
 	case "", protocol.MemoryScopeWorkspace, protocol.MemoryScopeMember:
 	default:
-		return protocol.MemoryPinResult{}, invalid(method, fmt.Sprintf("scope must be workspace or member; got %q", p.Scope))
+		return nil, invalid(method, fmt.Sprintf("scope must be workspace or member; got %q", p.Scope))
 	}
 	workspace := domain.WorkspaceID(p.WorkspaceID)
 	actor, err := s.authorize(ctx, member, workspace)
 	if err != nil {
-		return protocol.MemoryPinResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	if err = s.visible(ctx, member, workspace, p.ID, ""); err != nil {
-		return protocol.MemoryPinResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
 	note, err := s.cfg.Store.PinMemory(ctx, workspace, p.ID, member, store.MemoryScope(p.Scope), mayPin(method, p.Scope, actor))
 	if err != nil {
-		return protocol.MemoryPinResult{}, fail(method, err)
+		return nil, fail(method, err)
 	}
-	if err := s.changed(ctx, workspace, note.RunID, member, events.MemoryActionPin, note.ID); err != nil {
-		return protocol.MemoryPinResult{}, fail(method, err)
-	}
-	return protocol.MemoryPinResult{Item: protocol.MemoryItemFromStore(note)}, nil
+	return note, nil
 }
 
 func (s *Service) Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error) {

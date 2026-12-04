@@ -357,9 +357,11 @@ than `offline_access`, the only one the OAuth metadata lists in
 | `write` | **Launch and message**, checked by default | Launching sessions; messaging, pausing, resuming, relaunching, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
 | `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
 
-Every member can read every session on the server, so a connector can read all of
-them. A connector lists only the tools of its scopes, and `cloudfield mcp` shows
-each connector's scopes.
+A connector reads as its member does: every session whose workspace, and
+every extra repository's workspace, the member reaches
+([workspace access](teams.md#workspace-access)). A connector
+lists only the tools of its scopes, and `cloudfield mcp` shows each
+connector's scopes.
 
 The server also checks the scope of every call a connector makes, whatever the
 member's role. Reads such as `run.get`, `run.close_check`, `workspace.timeline`, `member.list`,
@@ -969,7 +971,9 @@ the server returns, so a full page reads `at least 50` and sets
 succeeds with `state: "not_found"`, so a retry is safe.
 `aether_memory_add` returns the existing note for a duplicate, and repeating
 a replacement (`supersedes`) that went through returns the note that replaced
-the old one.
+the old one. A step that failed after the note was stored does not fail the
+call: the result still holds the note's `id`, and names the step in
+`warnings` and in a `Warning:` sentence of the text.
 
 `aether_pr_merge` takes `repository`, `number` and `expected_head_oid`, the
 pull request's `repository`, `number` and `head_oid` `aether_pr_status`
@@ -1122,8 +1126,11 @@ The server also keeps a durable audit history of:
   one with its member, or when the edge account that authorized it or its
   device is unlinked or deleted (`connector.removed`)
 - account shares and revocations, member approvals, removals and role changes,
-  device revocations, edge sign-in removals, member merge acceptances, and
-  Slack link codes and unlinks, however they were made
+  device approvals and revocations, edge sign-in removals, member merge
+  acceptances, and Slack link codes and unlinks, however they were made;
+  a device approved with `cloudfield-server device approve` or
+  `cloudfield-server device review` on the server is written to the
+  database directly and is not recorded
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
@@ -1131,13 +1138,18 @@ The server also keeps a durable audit history of:
   `host.workspace.set` and `host.member.set`, however they were made;
   `cloudfield-server host remove` on the server writes the database
   directly and is not recorded
+- [added logins](agents.md#several-logins): `agent.login.rename` and
+  `agent.login.remove`, and `agent.login.added` when a sign-in adds its
+  login or `agent.login.replaced` when it signs one in again, which is after
+  the `agent.login.add` that started it returned; each
+  names the login id, never its email, organisation or what was typed
 
 A connector whose refresh token lapsed after 30 days unused is deleted without
 an entry.
 
 An entry names the member, how the call arrived, the method, the workspace,
 the session, note, question, connector, member,
-device, Slack user or host it acted on (for an accepted merge, the absorbed member;
+device, Slack user, host or login it acted on (for an accepted merge, the absorbed member;
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the

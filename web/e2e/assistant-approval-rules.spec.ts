@@ -129,3 +129,31 @@ test('Always approve saves a rule, a matching launch passes, another kind asks, 
   await expect(dialog).toBeHidden()
   await expect.poll(async () => (await settings()).auto_approve).toBe(true)
 })
+
+test('a launch card titles the launch up to its quoted task, whatever the workspace name and the task hold', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await alice.api.local('link.apply', { addr: aether.server.addr, name: alice.name })
+  const name = 'Payments: "Phase 2"'
+  const { workspace } = await alice.api.rpc<{ workspace: { id: string } }>('workspace.add', { name, base_branch: 'main', environment: {} })
+  const { cards } = await script(page, async () => true)
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(alice.url)
+  await page.getByRole('button', { name: 'Assistant' }).first().click()
+  const assistant = page.getByRole('complementary', { name: 'Assistant' })
+
+  const task = 'fix: "it" now'
+  await cards(
+    {
+      ...launchCard('conf-colon', task),
+      summary: `Launch claude (acp) in ${name}, permission root: "${task}"`,
+      params: { workspace_id: workspace.id, harness: 'claude', mode: 'acp', permission: 'root', task },
+    },
+    launchCard('conf-plain', task),
+  )
+  const colon = assistant.getByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in Payments/ })
+  await expect(colon.getByText(`Launch claude (acp) in ${name}, permission root`, { exact: true })).toBeVisible()
+  await expect(colon.getByRole('region', { name: 'What starts' })).toContainText(name)
+  const plain = assistant.getByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api/ })
+  await expect(plain.getByText('Launch claude (acp) in api, no fallback', { exact: true })).toBeVisible()
+})

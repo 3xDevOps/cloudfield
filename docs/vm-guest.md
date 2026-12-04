@@ -261,12 +261,37 @@ mounted. It is package `internal/guest/home`, API
 - The guest trusts what it learned of a name, including that it does not
   exist, and of a file's attributes for one second, so a new file or a
   change from another session shows in a listing or `stat` within it.
-  Opening a file gets the host's current version: the guest keeps its
-  cached pages and attributes only of a file the host has not changed
-  since the guest last opened it, as NFS's close-to-open consistency does.
-  An agent that reads a login another session just refreshed reads the
-  new login whole, unless another process in the VM still has the old one
-  open. An `O_APPEND` write appends at the host's end of the file.
+  Opening a file gets the host's current version, except as the next
+  point says. The guest keeps its cached pages and attributes only of a
+  file the host has not changed since the guest last opened it, as NFS's
+  close-to-open consistency does. An `O_APPEND` write appends at the
+  host's end of the file.
+- A file another session or the host replaces by rename can read wrong in
+  the VM. While the guest still trusts the old name, an open through it
+  reaches the old file's inode and usually gets the new file. One inode
+  has one size and one set of cached pages. `fstat` sends the guest no
+  file handle, so it can answer with the size of any older version still
+  on that inode: open in any process in the VM, the reader included, or
+  closed and not yet released by Linux. Linux keeps that size for up to a
+  second after the answer, and a read stops at it, so Node's
+  `readFileSync` and Go's `os.ReadFile` can get the new file cut short.
+  Shared pages can also give a reader the old file's bytes and a holder of
+  the old file the new file's bytes, even when both are the same size. A
+  pinned login (`~/.claude/.credentials.json` or
+  `~/.gemini/oauth_creds.json`, one file bound over its own path in the
+  VM) is rewritten in place by sessions rather than replaced. A rename over
+  it on the host still causes this, and not only while the guest trusts
+  the name, because the bind keeps one inode. In an Isolated VM's overlaid
+  home, a file looked up before another session or the host replaced it
+  keeps answering `ESTALE` once the guest no longer trusts the old name
+  ([#1732](https://github.com/3xDevOps/cloudfield/issues/1732)).
+  [#1594](https://github.com/3xDevOps/cloudfield/issues/1594) has the
+  cause, the measured rates and the designs tried.
+- When a process in the VM replaces a file by rename while another opens
+  it, an open that found the old file gets `ESTALE` from the guest, and
+  Linux walks the path once more and opens the new file. Linux retries only
+  once, so a second replacement within that same open still reaches the
+  program as `ESTALE`.
 - The helper raises the mount's read-ahead
   (`/sys/class/bdi/<device>/read_ahead_kb`) from the kernel's 128 KiB to
   512 KiB, so a program started from the home, such as an agent's binary,
@@ -276,7 +301,8 @@ mounted. It is package `internal/guest/home`, API
 - The helper repeats an operation whose connection dropped under it, with
   the operation's id and attempt number. The service keeps the result of
   every call that changes something (`Open`, `Write`, `Release`, `Fsync`,
-  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`) until the
+  `Setattr`, `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`,
+  `LockRelease`) until the
   helper reports the operation finished, and answers a repeat from it, so
   an exclusive create, an append or a rename runs once. A repeat it holds
   no result for is decided by one rule:
@@ -295,17 +321,65 @@ mounted. It is package `internal/guest/home`, API
 
   | Runs again | Fails with `EIO` |
   | --- | --- |
-  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs` (always) | |
+  | `Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`, `Statfs`, `Getlk` (always) | |
   | `Write` | `Write` on a handle opened with `O_APPEND` |
   | `Open` | `Open` with `O_EXCL` or `O_APPEND` |
   | `Setattr` of the size or the times | `Setattr` of the mode |
-  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename` |
+  | `Fsync`, `Release` | `Mknod`, `Symlink`, `Link`, `Remove`, `Rename`, `Lock`, `LockRelease` |
 
   A repeat that differs from the call kept under its id fails
   with `EIO` too, as does a repeat numbered among the calls the service ran
-  past the 65,536 results it keeps. For each such failure the helper logs
-  `its result is lost, so it is not run again` on the console. A program
+  past the 65,536 results it keeps for a boot. For each such failure the
+  helper logs `its result is lost, so it is not run again` on the console. A program
   sees `EIO` from its `write`, `open`, `rename` or other call.
+- A signal does not cut an operation short, since the service may already
+  have run it: `mount` would fail with `EINTR` and a repeated `rename` with
+  `ENOENT`. An operation still ends after 2 minutes with `EIO`, so a
+  process killed while the service stalls exits only then.
+- The service has lock calls (`Lock`, `Getlk`, `LockRelease`) that hold
+  `flock` and `fcntl` locks as host locks, which conflict across VMs and
+  with containers, but no guest calls them yet, so the point on `flock`
+  and `fcntl` below holds.
+- One run of the service serves lock calls to one boot of the guest: the
+  boot id, as stamped by the caller in the operation id, of the first
+  lock call that carries one. That call claims the service even if it
+  then fails; while no boot has sent a lock call, the claim stays free for
+  the next one. The service answers `ENOLCK` to a lock call stamped with
+  another boot id or not stamped, before the call changes anything; other
+  calls run for every boot. A lock call of the lock boot on a handle the
+  service does not hold, as after the service restarted, answers `EBADFD`
+  and takes or drops no lock.
+- From its first lock call on, the results of the lock boot's mutating
+  calls are kept in a table of their own, which no other boot's call
+  resets, so another boot cannot make such a lost call, a lock call or an
+  append, run twice. The results of other boots, and of the lock boot
+  before it claimed, are kept as before: in a second table that any call
+  of a different boot resets. Calls that only read, `Getlk` among them,
+  are not kept and run again on a repeat. The service keeps at most 65,536
+  results in each table.
+- A guest that boots again gets `ENOLCK` for its lock calls if the boot
+  before it claimed the service, and claims it if that boot sent no lock
+  call. The old boot's locks last until the VM ends, unless a call ends
+  them first: an `Open` that gives a handle id another file, or a
+  `Release` of it, ends that file's locks at once, from any boot, and
+  another VM can then take them.
+- The server ends a VM whose guest restarted on its own, which ends the
+  service and frees every lock it holds. It reads Cloud Hypervisor's event
+  log each second while it waits on the VM's main process; and during a
+  cold start, every 250 ms and when the helper answers while it waits for
+  the helper, then each second while it boots. A restart during the boot
+  of a VM that was already running, as after the server restarted, fails
+  that boot, and the VM is ended only by the next wait on its main
+  process. A VM whose session ended and that lingers for its checkouts is
+  not checked: its record says it exited, so no wait reads the log, and
+  the server powers it off within 10 minutes of the end, also across a
+  server restart. While the server is stopped nothing reads the log.
+- A program in the VM that sends the first lock call with a made-up boot
+  id denies locks to its VM's helper for that run of the service, as it
+  can already by using up the VM's 1,024 lock descriptors; the home stays
+  mounted. That denial is the VM's own, but the claiming call is a lock
+  call like any other: on a writable share it can take a host lock that
+  containers and other VMs meet.
 - `flock` and `fcntl` locks hold only within one VM, and memory maps are not
   shared across VMs. A SQLite database or a lock file in the home is not
   protected against the member's other sessions, as it is under Docker;

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"net"
 	"net/http"
@@ -281,7 +282,7 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 		if g := r.regionals[reg.home]; regional && g != nil && g.up && !r.throttled() {
 			c.carrier, c.ticketHash = reg.home, ""
 		}
-		r.conns[c.id] = c
+		r.addConnLocked(c)
 		if kind == edgeproto.KindClaim {
 			for id, g := range r.claims {
 				if now.After(g.expires) {
@@ -333,7 +334,7 @@ func (r *Relay) register(kind, serverID string, account edgeproto.Account, devic
 // that the edge no longer holds c.
 func (r *Relay) endCarried(c *relayConn) {
 	r.mu.Lock()
-	delete(r.conns, c.id)
+	r.removeConnLocked(c)
 	reg := r.servers[c.serverID]
 	closing := r.closing
 	r.mu.Unlock()
@@ -406,14 +407,16 @@ func (r *Relay) admitLocked(c *relayConn) (*registration, error) {
 		return reg, nil
 	}
 	perServer, perDevice := 0, 0
-	for _, o := range r.conns {
-		if o.serverID == c.serverID && o.kind != edgeproto.KindHTTP {
+	for o := range r.byServer[c.serverID] {
+		if o.kind != edgeproto.KindHTTP {
 			perServer++
 		}
+	}
+	for o := range r.byDevice[c.deviceID] {
 		// A carried connection ends when its server says so, so it counts
 		// against its device only at that server: a server that never
 		// reports an end cannot keep the device from the others.
-		if o.deviceID == c.deviceID && (o.carrier == "" || o.serverID == c.serverID) {
+		if o.carrier == "" || o.serverID == c.serverID {
 			perDevice++
 		}
 	}
@@ -484,10 +487,52 @@ func ended(reg *registration) error {
 
 func (r *Relay) drop(c *relayConn) {
 	r.mu.Lock()
-	if r.conns[c.id] == c {
-		delete(r.conns, c.id)
-	}
+	r.removeConnLocked(c)
 	r.mu.Unlock()
+}
+
+// connIndex holds connections by a key. It keeps no empty set.
+type connIndex map[string]map[*relayConn]struct{}
+
+func (x connIndex) add(key string, c *relayConn) {
+	if x[key] == nil {
+		x[key] = map[*relayConn]struct{}{}
+	}
+	x[key][c] = struct{}{}
+}
+
+func (x connIndex) remove(key string, c *relayConn) {
+	delete(x[key], c)
+	if len(x[key]) == 0 {
+		delete(x, key)
+	}
+}
+
+// conns yields the connections under key as they are when it is ranged
+// over.
+func (x connIndex) conns(key string) iter.Seq[*relayConn] {
+	return func(yield func(*relayConn) bool) {
+		for c := range x[key] {
+			if !yield(c) {
+				return
+			}
+		}
+	}
+}
+
+func (r *Relay) addConnLocked(c *relayConn) {
+	r.conns[c.id] = c
+	r.byServer.add(c.serverID, c)
+	r.byDevice.add(c.deviceID, c)
+}
+
+func (r *Relay) removeConnLocked(c *relayConn) {
+	if r.conns[c.id] != c {
+		return
+	}
+	delete(r.conns, c.id)
+	r.byServer.remove(c.serverID, c)
+	r.byDevice.remove(c.deviceID, c)
 }
 
 func (r *Relay) serveData(w http.ResponseWriter, req *http.Request) {

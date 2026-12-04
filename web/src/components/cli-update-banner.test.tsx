@@ -332,7 +332,7 @@ test('a binary the gateway cannot write gets the sudo command and no button', as
       '/usr/local/bin/aether is not writable by this account. Update it from a terminal:',
     ),
   ).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Copy sudo aether update' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Copy sudo cloudfield update' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   expect(screen.queryByText(/Updating replaces the aether binary/)).toBeNull()
 })
@@ -352,7 +352,7 @@ test('a Windows binary the gateway cannot write gets no sudo, only an elevated t
   render(<UpdateHost client={client} />)
 
   expect(await screen.findByText(/Run as administrator/)).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Copy aether update' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Copy cloudfield update' })).toBeTruthy()
   expect(screen.queryByText(/sudo/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
 })

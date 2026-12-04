@@ -37,7 +37,7 @@ type MachineStatus struct {
 	HostStallLimit float64
 	StallError     string
 	Filesystems    []MachineFilesystem
-	// StartDiskBytes is what a launch needs above a filesystem's reserve.
+	// StartDiskBytes is what a launch needs above what a filesystem keeps.
 	StartDiskBytes uint64
 	DiskError      string
 	// DiskUnchecked is set when a negative --min-free-disk turned the disk
@@ -45,13 +45,17 @@ type MachineStatus struct {
 	DiskUnchecked bool
 }
 
-// MachineFilesystem is a filesystem admission checks and the free space it
-// keeps on it.
+// MachineFilesystem is a filesystem admission checks and the free space a
+// launch leaves on it: the reserve, SaveBandBytes of it for saving VM
+// memory, and BookedBytes, which the server's writes under way have
+// booked.
 type MachineFilesystem struct {
-	Name         string
-	TotalBytes   uint64
-	FreeBytes    uint64
-	ReserveBytes uint64
+	Name          string
+	TotalBytes    uint64
+	FreeBytes     uint64
+	ReserveBytes  uint64
+	SaveBandBytes uint64
+	BookedBytes   uint64
 }
 
 // serverMemoryPressure is the "some avg60" memory pressure of the cgroup of
@@ -73,9 +77,9 @@ func serverMemoryPressure(pid int) (*float64, error) {
 }
 
 // MeasureMachine measures the machine for the server running as serverPID
-// with its data directory and --min-free-disk, without asking that server:
-// it answers while the server cannot.
-func MeasureMachine(serverPID int, dataDir string, minFree int64) MachineStatus {
+// with its data directory, --min-free-disk and the RAM disk.SaveBand takes,
+// without asking that server: it answers while the server cannot.
+func MeasureMachine(serverPID int, dataDir string, minFree int64, saveMemory uint64) MachineStatus {
 	m := MachineStatus{StartMemoryBytes: startupMemoryBytes, ServerStallLimit: maxMemoryPressure, HostStallLimit: memoryStallLimit, StartDiskBytes: startupDiskBytes}
 	total, available, err := sysstats.HostMemory(procRoot)
 	m.setMemory(total, available, err)
@@ -94,7 +98,8 @@ func MeasureMachine(serverPID int, dataDir string, minFree int64) MachineStatus 
 		if diskErr != nil {
 			m.DiskError = diskErr.Error()
 		} else {
-			m.setFilesystems([]runtime.FilesystemCapacity{{Name: "Cloudfield data filesystem", TotalBytes: data.TotalBytes, FreeBytes: data.FreeBytes}}, minFree)
+			m.setFilesystems([]runtime.FilesystemCapacity{{Name: disk.DataFilesystem, TotalBytes: data.TotalBytes, FreeBytes: data.FreeBytes}},
+				func(_ string, total uint64) disk.Lines { return disk.LinesFor(total, minFree, saveMemory) })
 		}
 	}
 	return m
@@ -108,17 +113,18 @@ func (m *MachineStatus) setMemory(total, available uint64, err error) {
 	m.MemoryTotalBytes, m.MemoryAvailableBytes, m.MemoryFloorBytes = total, available, memoryFloor(total)
 }
 
-func (m *MachineStatus) setFilesystems(filesystems []runtime.FilesystemCapacity, minFree int64) {
+func (m *MachineStatus) setFilesystems(filesystems []runtime.FilesystemCapacity, lines func(name string, total uint64) disk.Lines) {
 	m.Filesystems = nil
 	for _, f := range filesystems {
-		m.Filesystems = append(m.Filesystems, MachineFilesystem{Name: f.Name, TotalBytes: f.TotalBytes, FreeBytes: f.FreeBytes, ReserveBytes: disk.Reserve(f.TotalBytes, minFree)})
+		l := lines(f.Name, f.TotalBytes)
+		m.Filesystems = append(m.Filesystems, MachineFilesystem{Name: f.Name, TotalBytes: f.TotalBytes, FreeBytes: f.FreeBytes, ReserveBytes: l.Growth, SaveBandBytes: l.Growth - l.Reserve})
 	}
 }
 
 // Machine is MeasureMachine by the running server, with the filesystems of
 // its runtime and the memory its admission reads.
 func (s *Scheduler) Machine(ctx context.Context) MachineStatus {
-	m := MeasureMachine(os.Getpid(), "", -1)
+	m := MeasureMachine(os.Getpid(), "", -1, 0)
 	total, available, err := s.hostMemoryTotal()
 	m.MemoryError = ""
 	m.setMemory(total, available, err)
@@ -127,12 +133,15 @@ func (s *Scheduler) Machine(ctx context.Context) MachineStatus {
 	defer cancel()
 	// Admission asks the runtime with the disk check off too, and refuses
 	// every launch while it cannot answer.
-	filesystems, _, err := s.measureCapacity(probeCtx)
+	filesystems, err := s.measureCapacity(probeCtx)
 	switch {
 	case err != nil:
 		m.DiskError = err.Error()
 	case !m.DiskUnchecked:
-		m.setFilesystems(filesystems, s.cfg.MinFreeBytes)
+		m.setFilesystems(filesystems, s.cfg.Ledger.Lines)
+		for i := range m.Filesystems {
+			m.Filesystems[i].BookedBytes = s.cfg.Ledger.BookedOn(m.Filesystems[i].Name)
+		}
 	}
 	return m
 }

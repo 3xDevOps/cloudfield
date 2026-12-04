@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 bin="$tmp/bin"
 mkdir -p "$bin"
 
-old=$(date -u -d '-20 days' +%Y-%m-%dT%H:%M:%SZ)
+old=$(date -u -d '-4 days' +%Y-%m-%dT%H:%M:%SZ)
 young=$(date -u -d '-2 days' +%Y-%m-%dT%H:%M:%SZ)
 c1=1111111111111111111111111111111111111111
 
@@ -18,7 +18,8 @@ set -eu
 echo "gh \$*" >>"\$STATE/log"
 case "\$*" in
 "api --paginate repos/3xDevOps/Aether/releases?per_page=100 "*)
-	printf '%s\n' "v0.9.0-nightly.1 false $old" "v0.9.0-nightly.2 false $young" "v0.9.0-beta.1 false $old" "v0.9.0-nightly.3 true -"
+	printf '%s\n' "v0.9.0-nightly.1 false $old" "v0.9.0-nightly.2 false $young" "v0.9.0-beta.1 false $young" "v0.9.0 false $young" \
+		"v0.9.0-nightly.3 true -" "v0.9.1-beta.1 true -" "channels false $old"
 	;;
 "api repos/3xDevOps/Aether/releases/tags/channels") echo '{"assets":[{"name":"stable.json"},{"name":"stable.json.sig"},{"name":"nightly.json"},{"name":"nightly.json.sig"},{"name":"beta.json"}]}' ;;
 "release download "*)
@@ -27,7 +28,13 @@ case "\$*" in
 		shift
 	done
 	;;
-"api --paginate orgs/3xDevOps/packages/container/"*) cat "\$STATE/versions" ;;
+"api --paginate orgs/3xDevOps/packages/container/"*)
+	case "\$*" in
+	*"/\$(cat "\$STATE/missing" 2>/dev/null || echo -)/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+	*"/\$(cat "\$STATE/broken" 2>/dev/null || echo -)/"*) echo "gh: Bad credentials (HTTP 401)" >&2; exit 1 ;;
+	esac
+	cat "\$STATE/versions"
+	;;
 "api -X DELETE orgs/3xDevOps/packages/container/"*) ;;
 "release delete "*) ;;
 *) echo "gh stub: unexpected \$*" >&2; exit 2 ;;
@@ -69,14 +76,18 @@ prune() {
 		sh "$script_dir/nightly-prune.sh" "$@" >"$tmp/out" 2>"$tmp/err"
 }
 
-# Only nightlies older than 14 days have their manifests read; only
-# stable.json and nightly.json are downloaded.
+# Only nightlies older than 3 days, and every published beta and stable,
+# have their manifests read; only stable.json and nightly.json are
+# downloaded.
 reset
 prune --dry-run || fail "dry run: $(cat "$tmp/err")"
-grep -q 'release download v0.9.0-nightly.1 ' "$STATE/log" || fail "the old nightly's manifest was not read"
-for tag in v0.9.0-nightly.2 v0.9.0-beta.1 v0.9.0-nightly.3; do
-	if grep -q "release download $tag " "$STATE/log"; then fail "$tag's manifest was read"; fi
+for tag in v0.9.0-nightly.1 v0.9.0-beta.1 v0.9.0; do
+	grep -q "release download $tag " "$STATE/log" || fail "$tag's manifest was not read"
 done
+for tag in v0.9.0-nightly.2 v0.9.0-nightly.3 v0.9.1-beta.1 channels; do
+	if grep -q "release download $tag --repo 3xDevOps/Aether --pattern aether-release" "$STATE/log"; then fail "$tag's manifest was read"; fi
+done
+grep -q '^nightly-plan prune .* -keep 72h$' "$STATE/log" || fail "the window was not passed: $(cat "$STATE/log")"
 if grep -q 'pattern beta.json' "$STATE/log"; then fail "beta.json was downloaded"; fi
 if grep -q -e '-X DELETE' -e 'release delete' "$STATE/log"; then fail "the dry run deleted something"; fi
 grep -qx 'would delete release v0.9.0-nightly.1 (its git tag stays)' "$tmp/out" || fail "dry run output: $(cat "$tmp/out")"
@@ -87,7 +98,7 @@ grep -q 'would delete aether-edge version 10 ' "$tmp/out" || fail "dry run image
 # its git tag.
 reset
 prune || fail "prune: $(cat "$tmp/err")"
-for package in aether-browser aether-edge aether-standard; do
+for package in aether-browser aether-edge aether-standard cloudfield-browser cloudfield-standard; do
 	for id in 10 11; do
 		grep -qx "gh api -X DELETE orgs/3xDevOps/packages/container/$package/versions/$id" "$STATE/log" || fail "$package version $id was not deleted"
 	done
@@ -119,6 +130,24 @@ reset
 prune || fail "nothing: $(cat "$tmp/err")"
 grep -qx 'nothing to prune' "$tmp/out" || fail "nothing output: $(cat "$tmp/out")"
 if grep -q 'packages' "$STATE/log"; then fail "packages were listed with nothing to prune"; fi
+
+# A package nothing was pushed to yet is skipped; any other listing failure
+# stops the run before anything is deleted.
+reset
+echo cloudfield-browser >"$STATE/missing"
+prune || fail "a package that does not exist yet stopped the prune: $(cat "$tmp/err")"
+grep -q 'cloudfield-browser does not exist yet' "$tmp/err" || fail "missing package not reported: $(cat "$tmp/err")"
+grep -qx 'gh api -X DELETE orgs/3xDevOps/packages/container/cloudfield-standard/versions/10' "$STATE/log" || fail "the other packages were not pruned"
+reset
+echo cloudfield-standard >"$STATE/broken"
+if prune; then fail "a failed package listing was ignored"; fi
+grep -q 'cannot list cloudfield-standard: gh: Bad credentials (HTTP 401)' "$tmp/err" || fail "listing error hidden: $(cat "$tmp/err")"
+if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after a failed listing"; fi
+reset
+echo aether-edge >"$STATE/missing"
+if prune; then fail "a 404 for aether-edge was ignored"; fi
+grep -q 'cannot list aether-edge: gh: Not Found (HTTP 404)' "$tmp/err" || fail "aether-edge 404 hidden: $(cat "$tmp/err")"
+if grep -q -e 'DELETE' -e 'release delete' "$STATE/log"; then fail "deleted after aether-edge answered 404"; fi
 
 # A refusal of the tool (stable.json missing) deletes nothing.
 reset

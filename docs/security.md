@@ -49,7 +49,7 @@ credentials out of the report.
 | [Sysbox](#the-agent-container) | Docker inside a session without the host socket. Container root maps to an unprivileged host user. | Installing it from the dashboard runs a root script on the host. |
 | [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cloudfield gui build --zip` checks only the app layout of a local zip. |
 | [Self-update](#server-and-client-updates) | Only signed `v*` releases of `3xDevOps/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
-| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` runs on every pull request that changes code. | It is advisory: a finding does not fail the build. |
+| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` scans each change in the merge queue, and `main` nightly; pull requests skip it. | It is advisory: a finding does not fail the build. |
 
 ## The agent container
 
@@ -61,7 +61,8 @@ with its own kernel instead
 ([Sessions in virtual machines](environments.md#sessions-in-virtual-machines)
 has its network rules). Cloud Hypervisor and the host services a VM uses,
 such as its [file service](vm-guest.md#the-file-service) and `virtiofsd`, run
-as root on the host, so a flaw in any of them reaches the host. The guest
+on the host with capabilities that read and write any file they can see,
+so a flaw in any of them reaches the host. The guest
 kernel is [hardened](vm-guest.md#kernel-hardening) to keep an unprivileged
 agent from reaching root inside the VM without the sudo gate, and the one
 remaining `virtiofsd` share (a checkout not yet on a VM disk) cannot carry a
@@ -78,7 +79,9 @@ limits what a flaw in them reaches:
   the guest kernel lives under one of those (a server run from a home
   directory), since that setting hides a path past every bind.
 - A tmpfs hides the whole data directory, so the database and every other
-  VM's disks and files are gone from the unit. Only the paths this VM needs
+  VM's disks and files are gone from the unit, except, on systemd before
+  257, between two units that a server older than this release started
+  (see the unit id below). Only the paths this VM needs
   are bound back, writable only where it writes: its own directory, its state
   disk, each checkout's directory, the home and shares the session mounts,
   and the directories of the sockets forwarded into it, those read-only. Its
@@ -87,15 +90,80 @@ limits what a flaw in them reaches:
   and the record and launch files the server trusts across a restart or
   restore are bound read-only inside the writable directories, so the unit
   cannot rewrite them to reach another VM's disks or the database on its next
-  boot.
+  boot. The server writes the record and launch files through a temporary
+  file outside every VM's directory. Only regular files with the names the server gives them,
+  `program-<n>.img` and `<disk>.<base id>.base`, are bound as such links. The
+  server builds the list of bound paths from the VM's record, at a wake as at
+  a boot, waits for the VM's last unit to be gone, and checks each path before
+  the unit starts; a launch that fails the check names the path.
 - Its capability bounding set is `CAP_CHOWN`, `CAP_DAC_OVERRIDE`,
-  `CAP_DAC_READ_SEARCH`, `CAP_FOWNER` and `CAP_FSETID` for the file service,
-  plus `CAP_NET_ADMIN`, with which Cloud Hypervisor makes the VM's tap, when
-  it has a network. A VM with a virtio-fs share also starts with the mount
-  and `virtiofsd` capabilities; the monitor drops them once `virtiofsd` runs,
-  before Cloud Hypervisor and the file service start.
-- What it does not stop: it reads the host outside the data directory as
-  root, outside `/home`, `/root` and `/run/user`. `CAP_NET_ADMIN` still lets
+  `CAP_FOWNER` and `CAP_FSETID` for the file service, plus `CAP_NET_ADMIN`,
+  with which Cloud Hypervisor makes the VM's tap, when it has a network.
+  The unit starts as root with `CAP_SETUID`, `CAP_SETGID` and `CAP_SETPCAP`
+  too, and a VM with a virtio-fs share with `CAP_SYS_ADMIN` for the mount
+  and `virtiofsd`. Once `virtiofsd` runs, and before Cloud Hypervisor and
+  the file service start, the monitor drops those four and takes the VM's
+  unit id as its uid and gid, with no supplementary groups; Cloud
+  Hypervisor gets the capabilities it keeps as ambient ones. `virtiofsd`
+  stays root, in PID, mount and network namespaces of its own.
+- Each VM has its own unit id, kept as `unit_id` in its `vm.json` from its
+  first launch, in the range `1879048192`-`2147352575`
+  (`0x70000000`-`0x7FFDFFFF`): above systemd's container range and below
+  its foreign range, which systemd gives to no user or service. The server
+  gives the lowest id no other VM holds and that `getent passwd` and
+  `getent group` do not name, so a user or group from LDAP or SSSD is
+  skipped too; when every id is taken the launch fails naming the range.
+  Each launch asks `getent` again, and a VM whose id a user or group has
+  taken since gets a new one. A VM whose record an earlier release rewrote
+  without its id keeps the id its `launch.json` names from other VMs. A
+  launch fails when the record's id is outside the range or another VM's
+  record holds it too, naming the id, or when another VM's record cannot
+  be read, naming that VM. A VM launched or woken by a server still
+  running after its binary was replaced fails until that server restarts.
+  A session whose launch failed then stays failed; launch a new one with
+  `cloudfield session` after the restart. A sleeping session whose wake
+  failed then stays asleep; `cloudfield resume <session-id>` wakes it after
+  the restart. A VM's `/proc` lists only the processes it may trace
+  (`ProtectProc=invisible`). Not being root, it cannot grow a disk image
+  into the blocks ext4 reserves for root.
+- After an update to this release, a VM session runs as its unit id from
+  its next boot or wake; a session already running keeps the unit it was
+  started with, as root, until then; on systemd before 257 such units are
+  not kept apart from each other as units with ids are. A session moves
+  over when it sleeps and wakes, which an idle session does after
+  `--run-sleep-after` ([Sessions in
+  VMs](failure-handling.md#sessions-in-vms)), or when you close and reopen
+  it: `cloudfield close <session-id> --outcome <merged|abandoned>`, then
+  `cloudfield reopen <session-id>`. A server restart does not move it. On
+  the host, this lists the units still running as root:
+
+  ```sh
+  ps -eo uid=,unit=,comm= | awk '$1 == 0 && $2 ~ /^aether-vm-/ && $3 == "cloud-hyperviso" {print $2}'
+  ```
+
+  The disks, links and records in a VM's directory stay owned by root, in
+  every VM, not only earlier ones: the unit reads and writes them through
+  `CAP_DAC_OVERRIDE`, and no other VM's unit can reach that directory, so
+  their owner changes nothing and nothing is migrated.
+- It runs native system calls only (`SystemCallArchitectures=native`) and
+  is refused, with `EPERM`, the calls none of its processes make:
+  `open_by_handle_at`, `ptrace`, `process_vm_readv`, `process_vm_writev`,
+  `pidfd_getfd`, `perf_event_open` and `bpf`.
+- It has its own System V IPC and POSIX message queues (`PrivateIPC=yes`),
+  an empty `/dev/shm`, and an empty read-only `/run` into which the
+  directory of a socket forwarded into the VM is bound back read-only. Its
+  `/tmp` and `/var/tmp` are empty and read-only too; a path the VM needs
+  under them, and the monitor binary, are bound back. On
+  systemd 257 and later it also has its own PID namespace
+  (`PrivatePIDs=yes`); the server reads the running manager's version with
+  `systemctl show --property=Version --value` at each launch.
+- A VM with a virtio-fs share may hold 1,000,000 open files
+  (`LimitNOFILE=1000000`): `virtiofsd` holds one for each file the guest
+  has looked up in the share.
+- What it does not stop: with `CAP_DAC_OVERRIDE` it reads the host outside
+  the data directory, outside `/home`, `/root`, `/run`, `/tmp` and
+  `/var/tmp`.
+  `CAP_NET_ADMIN` still lets
   a compromised Cloud Hypervisor change host interfaces and routes through
   `ioctl`. A mount of one file inside a directory, as an Isolated session's
   own login, makes that whole directory writable to the unit; the file
@@ -535,7 +603,23 @@ and reads them through paths that refuse a symlink
 Claude Code writes there. A login's tokens are bearer secrets. They exist
 there, in the sign-in's container while it runs, and in the container of every
 session on the login, a closed session's kept container included. The server
-reads a login to learn its usage and its kind; no RPC returns its content.
+reads a login to learn its usage, its kind and whether it is signed out; no RPC
+returns its content. `agent.login.list` gives an added login's signed-out
+reason as `problem`, the words a launch on it is refused with.
+
+Only the member signs a login in. `agent.login.add`, `agent.login.result`,
+`agent.login.cancel` and the sign-in's terminal refuse the assistant with
+`only you sign an agent in, from the Cloudfield app or the cloudfield CLI; the
+assistant cannot`, and its tools offer no `agent.login` method. No connector
+can call an `agent.login` method or open a terminal, and a session's
+coordination socket serves none. The sign-in's terminal transcript holds what
+the agent printed, which can include a pasted code the agent echoed; it is
+removed when the sign-in ends, with the sign-in's container and, unless the
+login was added, its directory. A container that cannot be removed keeps both
+until the server's next start. `agent.login.cancel` ends a running sign-in
+that way, waits for the end, and fails naming what it could not remove. The
+[audit history](connectors.md#audit-history) records a login added, signed
+in again, renamed or removed by its id.
 
 What the two switches stop is in [agents.md](agents.md#manage-logins). With
 **Use for shares** off, Cloudfield also hands a session on the login to no one
@@ -570,7 +654,25 @@ What they do not stop:
   it with another account's of the same kind. Cloudfield compares the kind of
   sign-in, not which account it is, and refuses a change of kind with
   `scheduler: login lgn-… no longer holds the subscription sign-in it was
-  added with; its owner removes it and adds it again`.
+  added with; its owner uses Sign in again on the Agents page, or removes it
+  and adds it again`.
+- **Sign in again** ([agents.md](agents.md#sign-a-login-in-again)) refuses a
+  sign-in of another kind, or of another account than the email and
+  organisation the login recorded. That check guards against a mistake, not
+  an attacker: the recorded account comes from files the sign-in's container
+  wrote, which a `claude` planted in the home can forge (above). A login that
+  recorded no account takes any sign-in of its kind and is turned off for
+  shares. The new files are renamed into the login's directory, never written
+  into the old ones, so a session running on the login keeps the files it
+  mounted, and its refreshes go there, not to the new sign-in. The old
+  Anthropic profile directory is moved to
+  `<data-dir>/logins/<member-id>/claude/<login-id>.replaced/` and removed
+  once no session or kept container is on the login: at the server's next
+  start, when the login is signed in again or removed, or when another
+  sign-in adds a login. A session started afterwards mounts the new files;
+  a closed session reopened while still paused resumes with the old ones. The
+  [audit history](connectors.md#audit-history) records
+  `agent.login.replaced` with the login's id.
 - A move resumes the conversation on the next login, so the agent can send
   earlier conversation content to that login's provider. Do not let a
   session with content one organisation must not see move onto another's
@@ -581,7 +683,7 @@ What they do not stop:
 - A teammate's session and an Isolated session use another home than yours,
   as for a shared default login, so two sessions can refresh one login's
   token from different homes. Nothing here tests what Claude Code does then;
-  a login that ends up signed out is removed and added again
+  a login that ends up signed out is signed in again
   ([harnesses.md](harnesses.md#claude-code)).
 
 A usage-limit report comes from inside the container and can be forged. When
@@ -692,9 +794,9 @@ someone who can run code in the workspace.
 - Values are stored in `<data-dir>/workspace-secrets/<workspace-id>.json`,
   plain text, mode `0600`. The server administrator can read the file, and a
   backup of it is a credential backup. Deleting the workspace deletes it.
-- Plain variables and the setup script are readable by every member, so keep
-  credentials out of them. A variable marked secret later stays in old
-  database backups: change its value too.
+- Plain variables and the setup script are readable by every member who
+  reaches the workspace, so keep credentials out of them. A variable marked
+  secret later stays in old database backups: change its value too.
 - Every new session sandbox gets the secrets as
   environment variables, readable by every process in it and by anyone with
   Docker access on the host (`docker inspect`). Anyone who can launch or
@@ -1003,7 +1105,7 @@ a shell, file transfer and port forwarding inside a session's sandbox.
   running. Only **Free sandbox…** on a finished session is certain to end them.
 - Your `ssh` must be OpenSSH 9.6 or a build patched for CVE-2023-51385. Older
   clients can run a command on your computer when they open a crafted
-  `*.aether` host name, for example from a git submodule URL.
+  `*.aether` or `*.cloudfield` host name, for example from a git submodule URL.
 
 > [!WARNING]
 > An editor attached over SSH (VS Code, Cursor, Zed) trusts the machine it
@@ -1013,7 +1115,8 @@ a shell, file transfer and port forwarding inside a session's sandbox.
 > for the rest.
 
 The desktop app opens only exact editor links to a session, such as
-`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`.
+`vscode://vscode-remote/ssh-remote+<run-id>.aether/workspace`. It accepts the
+host suffix `.cloudfield` in place of `.aether` and nothing else.
 
 ### SSH port forwarding
 
@@ -1151,8 +1254,10 @@ there is no terminal, file, settings or git-writing tool.
   a registered or pending one, under either `edge-access` policy. Audit
   records name the connector, such as `ChatGPT connector con-7k2m9q4xbd`.
 - Scopes: the member picks them on the consent page, not the client. `read` is
-  always granted, and every member can read every session on the server, so a
-  connector can read all of them. `write` (launch sessions, message,
+  always granted, and a connector reads every session whose workspace, and
+  every extra repository's workspace, its member reaches
+  ([workspace access](teams.md#workspace-access)). `write`
+  (launch sessions, message,
   pause and resume sessions, answer questions, mark sessions reviewed, ask the assistant) is checked by
   default; `control` (decide permission requests, stop and close sessions) is not, because text an agent wrote could talk the assistant into
   approving or ending work. A connector serves only its scopes' tools, and the
@@ -1242,8 +1347,8 @@ there is no terminal, file, settings or git-writing tool.
   minutes, which also lets anyone who knows the login keep it locked, and
   the `429` confirms a guessed login, so keep the login as private as the
   password. A new password stops only new sign-ins; unlinking the login
-  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review: every
-  member reads every workspace.
+  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review, and
+  grant that member only the workspaces the review needs.
 - Under `edge-access account` the consent page has no code, so an
   authorization link someone started in their own ChatGPT or Claude, opened
   by a member signed in at the edge, is one **Allow** away from connecting
@@ -1525,15 +1630,18 @@ place as root after checking its SHA-256. Your password goes to macOS, never
 through Cloudfield. A same-user process can make the update fail or stall, not
 install other bytes: the digest is part of the command. A mismatch afterwards
 reports `installed <path> does not match the release checksum; do not run it`.
-Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
+Where Cloudfield cannot offer the dialog, the banner shows `sudo cloudfield update` (`sudo aether update` where no `cloudfield` runs this binary)
 ([local-gateway.md](local-gateway.md#localv1-verbs)).
 
 ## Vulnerability scanning
 
-CI runs `govulncheck` (`make vulncheck`) on every pull request that changes
-code. It is advisory: a finding does not fail the build. A reachable
-vulnerability it reports gets a fix, and `go.mod` pins a patched Go
-`toolchain` for release builds.
+CI runs `govulncheck` (`make vulncheck`) in the `lint` job on merge queue runs,
+the nightly run on `main`, pushes to `main` and pushes to `release/X.Y`
+branches. A pull request skips it, and so does a push to `main` whose commit
+passed the merge queue and changed nothing a cache key hashes. It is
+advisory: a finding does not fail the build. A reachable vulnerability it
+reports gets a fix, and `go.mod` pins a patched Go `toolchain` for release
+builds.
 
 ## Limits
 

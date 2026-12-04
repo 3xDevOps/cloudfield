@@ -71,6 +71,16 @@ func (r *saveRuntime) command(id runtime.ID) []string {
 
 func (r *saveRuntime) SavedMemory(runtime.ID) (uint64, error) { return 0, nil }
 
+func (r *saveRuntime) MemoryUse(context.Context) (map[runtime.ID]uint64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	use := map[runtime.ID]uint64{}
+	for id := range r.containers {
+		use[id] = 1 << 20
+	}
+	return use, nil
+}
+
 func (r *saveRuntime) Save(ctx context.Context, id runtime.ID) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -169,17 +179,17 @@ func newSaveEnv(t *testing.T, resumable bool, mutate ...func(*Config)) (*testEnv
 			m(cfg)
 		}
 	})
-	e.onGuestCPU("0")
+	e.idleGuestCPU()
 	return e, rt, sr
 }
 
-// onGuestCPU answers the sleep's CPU probe with percent.
-func (e *testEnv) onGuestCPU(percent string) {
+// idleGuestCPU answers the sleep's CPU probe with an idle guest.
+func (e *testEnv) idleGuestCPU() {
 	e.rt.mu.Lock()
 	defer e.rt.mu.Unlock()
 	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, guestCPUScript) {
-			return 0, percent + "\n", nil
+			return 0, "0\n", nil
 		}
 		return 0, "", nil
 	}

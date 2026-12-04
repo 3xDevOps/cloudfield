@@ -131,8 +131,6 @@ export function SignInTerminal({ agent, socket, onDone, back, cancel, reattaches
         setLiveURL(undefined)
         setSaid('')
         setRefused(undefined)
-        // A size measured before the attach was accepted was dropped.
-        if (live.current) attached.resize(live.current.cols, live.current.rows)
       },
       // A reconnect after the sign-in finished while disconnected would
       // start another sign-in and delete the one just made, unless the

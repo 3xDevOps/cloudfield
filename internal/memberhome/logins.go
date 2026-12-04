@@ -27,6 +27,10 @@ const (
 	LoginBackups     = "backups"
 	loginLegacyMask  = "legacy-mask"
 	loginIdentity    = "identity.json"
+	// loginKeptSuffix names the directory beside a login, never inside it,
+	// where Replace keeps the profile directories it moved out of the login
+	// while a container may still mount them; '.' is never in a login id.
+	loginKeptSuffix = ".replaced"
 )
 
 // The kinds of a Claude Code login.
@@ -202,13 +206,40 @@ func (l *Logins) Stamp(member domain.MemberID, agent string, id domain.LoginID) 
 	return stamp, nil
 }
 
-// Remove deletes a login's directory; an absent one is a no-op.
+// Remove deletes a login's directory and what Replace kept of it; an absent
+// one is a no-op.
 func (l *Logins) Remove(member domain.MemberID, agent string, id domain.LoginID) error {
 	rel, err := l.rel(member, agent, id)
 	if err != nil {
 		return err
 	}
+	if err := l.removeRel(rel + loginKeptSuffix); err != nil {
+		return err
+	}
 	return l.removeRel(rel)
+}
+
+// Kept reports whether Replace keeps anything of the login's.
+func (l *Logins) Kept(member domain.MemberID, agent string, id domain.LoginID) (bool, error) {
+	dir, err := l.Path(member, agent, id)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Lstat(dir + loginKeptSuffix)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RemoveKept deletes what Replace kept of the login's, once no container
+// may mount it.
+func (l *Logins) RemoveKept(member domain.MemberID, agent string, id domain.LoginID) error {
+	rel, err := l.rel(member, agent, id)
+	if err != nil {
+		return err
+	}
+	return l.removeRel(rel + loginKeptSuffix)
 }
 
 // RemoveMember deletes every added login of member.
@@ -262,6 +293,48 @@ func (l *Logins) Move(from, to domain.MemberID, agent string, id domain.LoginID)
 	if err := root.Rename(src, dst); err != nil {
 		return fmt.Errorf("memberhome: move login %s: %w", id, err)
 	}
+	if err := root.Rename(src+loginKeptSuffix, dst+loginKeptSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("memberhome: move login %s: %w", id, err)
+	}
+	return nil
+}
+
+// Replace renames the settled sign-in in login from over login to: its
+// credentials file, Anthropic profile directory and recorded identity, each
+// into to's directory, never written into a file there. A container that
+// mounted one of to's entries keeps the one it mounted. To's own profile
+// directory, which a rename cannot replace while it holds anything, is
+// first moved beside to's directory, where it is kept, for a container
+// that mounted it, until RemoveKept or Remove.
+func (l *Logins) Replace(member domain.MemberID, agent string, from, to domain.LoginID) error {
+	src, err := l.rel(member, agent, from)
+	if err != nil {
+		return err
+	}
+	dst, err := l.rel(member, agent, to)
+	if err != nil {
+		return err
+	}
+	root, err := openManagedRoot(l.root, false)
+	if err != nil {
+		return fmt.Errorf("memberhome: open logins root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := ensureDir(root, dst+loginKeptSuffix); err != nil {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+	}
+	old, aside := path.Join(dst, LoginAnthropic), path.Join(dst+loginKeptSuffix, string(from))
+	if err := root.Rename(old, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+	}
+	if err := root.Rename(path.Join(src, LoginAnthropic), old); err != nil {
+		return fmt.Errorf("memberhome: replace login %s: %w", to, errors.Join(err, root.Rename(aside, old)))
+	}
+	for _, name := range []string{LoginCredentials, loginIdentity} {
+		if err := root.Rename(path.Join(src, name), path.Join(dst, name)); err != nil {
+			return fmt.Errorf("memberhome: replace login %s: %w", to, err)
+		}
+	}
 	return nil
 }
 
@@ -300,6 +373,9 @@ func (l *Logins) List(member domain.MemberID) ([]StoredLogin, error) {
 				return nil, err
 			}
 			for _, id := range ids {
+				if strings.HasSuffix(id, loginKeptSuffix) {
+					continue
+				}
 				out = append(out, StoredLogin{Member: domain.MemberID(m), Agent: agent, ID: domain.LoginID(id)})
 			}
 		}
