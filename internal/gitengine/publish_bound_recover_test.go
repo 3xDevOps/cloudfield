@@ -420,3 +420,71 @@ func TestAStoppedVMsCleanupKeepsTheCheckoutOfABranchDeletedMeanwhile(t *testing.
 		t.Fatalf("cleanup brought back the deleted %s at %s", branch, got)
 	}
 }
+
+// A VM's import packs no more than the share of the disk it holds: an
+// object the store keeps as a delta on a base the repository gained since
+// is packed whole, past what the import first sized, and the import then
+// holds more before it writes it.
+func TestAVMImportPacksNoMoreThanItHolds(t *testing.T) {
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release, args := filepath.Join(dir, "started"), filepath.Join(dir, "release"), filepath.Join(dir, "args")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" index-pack \"*) if [ ! -f '" + started + "' ]; then echo \"$*\" > '" + args + "'; touch '" + started + "'; while [ ! -f '" + release + "' ]; do sleep 0.05; done; fi ;; esac\nexec '" + realGit + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "import", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 3<<20)
+	_, _ = rand.Read(data)
+	for i, size := range []int{len(data), len(data) - 1000} {
+		if err = os.WriteFile(filepath.Join(checkout, "data.bin"), data[:size], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runCheckoutGit(t, checkout, "add", "data.bin")
+		runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "-m", "data "+strconv.Itoa(i))...)
+	}
+	runCheckoutGit(t, checkout, "repack", "-a", "-d", "-f", "-q")
+	runCheckoutGit(t, checkout, "push", "--quiet", repo, "HEAD~1:refs/heads/base-only")
+	head := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	have := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch)
+	meta, err := e.readRunMeta("run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := make(chan error, 1)
+	go func() {
+		_, importErr := e.importVMHead(ctx, "run1", meta, repo, filepath.Join(checkout, ".git"), head, have, defaultPublishBound)
+		imported <- importErr
+	}()
+	waitFor(t, func() bool { _, statErr := os.Stat(started); return statErr == nil })
+	e.vmReceiveMu.Lock()
+	reserved := e.vmReceiveReserved
+	e.vmReceiveMu.Unlock()
+	line, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-imported; err != nil {
+		t.Fatalf("importVMHead: %v", err)
+	}
+	_, after, _ := strings.Cut(string(line), "--max-input-size=")
+	limit, err := strconv.ParseInt(strings.Fields(after)[0], 10, 64)
+	if err != nil || limit > reserved {
+		t.Fatalf("the import's index-pack took %q while the import held %d bytes of the free disk, want no more", line, reserved)
+	}
+	if tip := runCheckoutGit(t, repo, "rev-parse", "refs/heads/"+branch); tip != head {
+		t.Fatalf("%s = %s, want %s", branch, tip, head)
+	}
+}
