@@ -461,7 +461,7 @@ the install before an installed binary is replaced, so rerunning is safe.
 
 ## Windows install script
 
-In PowerShell or `cmd`, run the installer:
+In PowerShell, run the installer:
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"

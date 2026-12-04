@@ -38,8 +38,8 @@ in `~/.local/bin` without `sudo`, then builds the desktop app with `cloudfield g
 build`, which downloads Electron and takes a few minutes. If `~/.local/bin` is
 not on your `PATH`, the script prints the line that adds it.
 
-On Windows, run the PowerShell installer from PowerShell or `cmd`. It installs
-the CLI and the desktop app without administrator rights:
+On Windows, run the installer in PowerShell. It installs the CLI and the
+desktop app without administrator rights:
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.ps1 | iex"
