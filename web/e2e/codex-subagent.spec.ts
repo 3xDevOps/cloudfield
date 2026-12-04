@@ -1,7 +1,8 @@
 // A Codex subagent as codex-acp 2.13.0 reports it: the parent announces the
 // child and sends it the task as a message, which the child also reports. The
-// subagent's page shows that task as its prompt. A second child is
-// interrupted while the parent keeps working, and shows stopped at once.
+// subagent's page shows that task as its prompt. While the first child still
+// runs, a second is interrupted and shows stopped at once, and the turn
+// waits on the one that runs.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -30,17 +31,28 @@ test('a Codex subagent shows the task it was given', async ({ page, aether }, te
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(log.getByText('The audit is done.')).toBeVisible({ timeout: 30_000 })
 
-  await log.getByRole('button', { name: /^Delegated 2 tasks/ }).click()
-  await log.getByRole('button', { name: /^Explorer/ }).click()
+  const explorer = log.getByRole('button', { name: /^Explorer/ })
+  const reviewer = log.getByRole('button', { name: /^Reviewer/ })
+  if (!(await explorer.isVisible())) await log.getByRole('button', { name: /Delegated 2 tasks/ }).first().click()
+  // Explorer still runs and Reviewer was interrupted: the turn waits on one.
+  await expect(explorer).toHaveAccessibleName(/, Running$/)
+  await expect(reviewer).toContainText('Interrupted')
+  await expect(log.getByText('Waiting on 1 subagent').first()).toBeVisible()
+
+  await explorer.click()
   const transcript = page.getByRole('log', { name: 'Subagent transcript' })
   await expect(transcript.getByText('Reading the billing module.')).toBeVisible()
   await expect(transcript.getByText('Map the billing module')).toBeVisible()
+  await expect(page.getByText('Running', { exact: true }).first()).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('explorer.png') })
 
   await page.goBack()
   // The parent's turn is still open.
   await expect(page.getByRole('button', { name: 'Interrupt the agent' })).toBeVisible()
-  await log.getByRole('button', { name: /^Reviewer/ }).click()
+  await reviewer.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('chat.png') })
+  await reviewer.click()
   await expect(transcript.getByText('Review the diff')).toBeVisible()
   await expect(page.getByText('Stopped', { exact: true }).first()).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('codex-subagent.png') })
+  await page.screenshot({ path: testInfo.outputPath('reviewer.png') })
 })

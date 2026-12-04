@@ -103,8 +103,9 @@ const (
 	// link between the two. A second child, Reviewer, gets its task and is
 	// interrupted, a turn that ends cancelled, while the parent goes on.
 	PromptCodexSubagent = "codex subagent"
-	// PromptCodexSubagentHeld plays PromptCodexSubagent, then keeps the
-	// parent's turn open until session/cancel arrives.
+	// PromptCodexSubagentHeld plays PromptCodexSubagent with Explorer still
+	// running, then keeps the parent's turn open until session/cancel
+	// arrives.
 	PromptCodexSubagentHeld = "codex subagent, keep working"
 	// PromptSpawn starts `sleep 600` as a child of the agent, as a shell
 	// tool leaves a command running, and replies "spawned <pid>".
@@ -548,10 +549,10 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		a.subagents(ctx)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptCodexSubagent:
-		a.codexSubagent(ctx)
+		a.codexSubagent(ctx, false)
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptCodexSubagentHeld:
-		a.codexSubagent(ctx)
+		a.codexSubagent(ctx, true)
 		select {
 		case <-cancelled:
 		case <-ctx.Done():
@@ -813,7 +814,7 @@ func claudeUpdate(u map[string]any, parent, toolName string) json.RawMessage {
 	return b
 }
 
-func (a *Agent) codexSubagent(ctx context.Context) {
+func (a *Agent) codexSubagent(ctx context.Context, held bool) {
 	a.mu.Lock()
 	root := a.session
 	a.mu.Unlock()
@@ -834,7 +835,9 @@ func (a *Agent) codexSubagent(ctx context.Context) {
 		"senderMessageId": spawn, "content": task})
 	send(root, map[string]any{"sessionUpdate": "session_message", "messageId": spawn, "recipientMessageId": "item-task"})
 	send(child, chunk("Reading the billing module."))
-	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
+	if !held {
+		send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": map[string]any{"state": "idle", "stopReason": "end_turn"}})
+	}
 	reviewer := root + ":subagent:019a2c3e-9b70-7a13-a6e4-3c4d5e6f7a03"
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": reviewer, "capabilities": map[string]any{}, "title": "Reviewer", "description": "reviewer"})
 	send(root, map[string]any{"sessionUpdate": "subagent_update", "sessionId": reviewer, "state": map[string]any{"state": "running"}})
