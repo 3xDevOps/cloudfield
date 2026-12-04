@@ -1598,7 +1598,9 @@ load while the launch attaches. On that line `keeper_exec_ms`,
 `keeper_ready_ms` and `bridge_ms` are timed from the keeper's own start,
 each since the one before it, and overlap those two; `keeper_wait_ms`,
 before them, is what the start still waited for the keeper after
-`agent_prep_ms`.
+`agent_prep_ms`. A [spare session](enhanced-sessions.md#spare-sessions)
+starts its keeper the same way; the launch that takes the spare over starts
+none.
 
 | Part | What it covers |
 | --- | --- |
