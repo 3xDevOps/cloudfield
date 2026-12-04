@@ -36,6 +36,12 @@ const (
 // keeps none.
 var ErrNoAddedLogins = errors.New("only Claude Code keeps added logins")
 
+// ErrReplaceOnVMs refuses Sign in again on a server that runs sessions as
+// VMs: a session VM reads its login through the file service by path, so
+// one running on the login would write its old sign-in over the new one,
+// where a container keeps writing to the file it mounted.
+var ErrReplaceOnVMs = errors.New("sign in again in place is not available on a server that runs sessions as VMs yet: a session running on the login could write its old sign-in over the new one; remove the login and add it again")
+
 // ErrNoStartLogin refuses a launch that names no login when none of the
 // launcher's own logins serves without being named.
 var ErrNoStartLogin = errors.New("none of your logins starts a session unless you name it")
@@ -129,6 +135,9 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
 	if _, err := s.addedLoginProfile(ctx, member, member, agent); err != nil {
 		return "", err
+	}
+	if s.sessionVMs() {
+		return "", fmt.Errorf("scheduler: %w", ErrReplaceOnVMs)
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, member, agent)
 	if err != nil {

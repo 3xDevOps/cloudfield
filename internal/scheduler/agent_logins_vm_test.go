@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,10 @@ func TestAddedLoginsRunOnSessionVMs(t *testing.T) {
 	console := e.addLogin(t, e.member.ID, "lgn-cons000000", "console", "")
 	if _, err = e.launchOn(t, console, domain.PermissionIsolated); err == nil || !strings.Contains(err.Error(), "Isolated session cannot use a Console login") {
 		t.Fatalf("an Isolated launch on a Console login: %v", err)
+	}
+
+	if _, err = e.sched.BeginLoginReplace(t.Context(), e.member.ID, "claude", own.Login, nil); !errors.Is(err, ErrReplaceOnVMs) {
+		t.Fatalf("Sign in again on a VM server: %v; want ErrReplaceOnVMs", err)
 	}
 
 	sign := domain.LoginID("lgn-sign000000")
