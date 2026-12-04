@@ -207,13 +207,16 @@ func TestLaunchClonesSurviveACompaction(t *testing.T) {
 	t.Logf("%d clones ran during the compactions", clones.Load())
 }
 
-func TestCompactionHoldsBackOnlyItsOwnWorkspace(t *testing.T) {
+// heldGCEngine is an engine whose git gc, once started, writes started and
+// waits for release to exist.
+func heldGCEngine(t *testing.T) (e *Engine, started, release string) {
+	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	started, release := filepath.Join(bin, "started"), filepath.Join(bin, "release")
+	started, release = filepath.Join(bin, "started"), filepath.Join(bin, "release")
 	wrapper := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = gc ]; then\n" +
 		"\t\t: > '" + started + "'\n" +
 		"\t\twhile [ ! -e '" + release + "' ]; do sleep 0.05; done\n" +
@@ -223,22 +226,29 @@ func TestCompactionHoldsBackOnlyItsOwnWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	e, err := New(Config{ReposDir: filepath.Join(data, "repos"), CheckoutsDir: filepath.Join(data, "checkouts"), GitPath: gitPath})
+	e, err = New(Config{ReposDir: filepath.Join(data, "repos"), CheckoutsDir: filepath.Join(data, "checkouts"), GitPath: gitPath})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.Close() })
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+	return e, started, release
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestCompactionHoldsBackOnlyItsWorkspacesLaunches(t *testing.T) {
+	e, started, release := heldGCEngine(t)
 	ctx := t.Context()
 	seedEvidenceWorkspace(t, e, "ws1")
 	seedEvidenceWorkspace(t, e, "ws2")
 
 	compacted := make(chan error, 1)
 	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, statErr := os.Stat(started); statErr == nil {
-			break
-		}
+	for deadline := time.Now().Add(10 * time.Second); !exists(started); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the compaction never started git gc")
 		}
@@ -248,18 +258,33 @@ func TestCompactionHoldsBackOnlyItsOwnWorkspace(t *testing.T) {
 		_, _, launchErr := e.CreateRunCheckout(ctx, "ws1", "run-ws1", "main", "launch", "")
 		sameWorkspace <- launchErr
 	}()
-	otherWorkspace := make(chan error, 1)
-	go func() {
-		_, _, launchErr := e.CreateRunCheckout(ctx, "ws2", "run-ws2", "main", "launch", "")
-		otherWorkspace <- launchErr
-	}()
-	select {
-	case launchErr := <-otherWorkspace:
-		if launchErr != nil {
-			t.Fatalf("launch in another workspace during a compaction: %v", launchErr)
+	// git gc keeps every object younger than two weeks and every ref, so a
+	// file save, here or in another workspace, need not wait for it.
+	others := map[string]func() error{
+		"a launch in another workspace": func() error {
+			_, _, launchErr := e.CreateRunCheckout(ctx, "ws2", "run-ws2", "main", "launch", "")
+			return launchErr
+		},
+		"a file save in another workspace": func() error {
+			_, saveErr := e.FilesWrite(ctx, "ws2", "", "main", "saved.txt", []byte("saved\n"), "", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+			return saveErr
+		},
+		"a file save in the compacting workspace": func() error {
+			_, saveErr := e.FilesWrite(ctx, "ws1", "", "main", "saved.txt", []byte("saved\n"), "", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+			return saveErr
+		},
+	}
+	for what, do := range others {
+		done := make(chan error, 1)
+		go func() { done <- do() }()
+		select {
+		case doErr := <-done:
+			if doErr != nil {
+				t.Errorf("%s during a compaction: %v", what, doErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s waited for the compaction", what)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("a launch in another workspace waited for this workspace's compaction")
 	}
 	select {
 	case launchErr := <-sameWorkspace:
@@ -268,7 +293,7 @@ func TestCompactionHoldsBackOnlyItsOwnWorkspace(t *testing.T) {
 		t.Fatalf("the compaction finished before git gc was released: %v", compactErr)
 	default:
 	}
-	if err = os.WriteFile(release, nil, 0o600); err != nil {
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if compactErr := <-compacted; compactErr != nil {
@@ -276,6 +301,97 @@ func TestCompactionHoldsBackOnlyItsOwnWorkspace(t *testing.T) {
 	}
 	if launchErr := <-sameWorkspace; launchErr != nil {
 		t.Fatalf("launch after the compaction: %v", launchErr)
+	}
+}
+
+// shareHistory checks that the workspace repository holds a fork point and
+// then pins it, under repoMaintenanceMu; a gc in between could prune it.
+func TestCompactionWaitsForHistorySharing(t *testing.T) {
+	e, started, release := heldGCEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.repoMaintenanceMu.Lock()
+	compacted := make(chan error, 1)
+	go func() { compacted <- e.compactRepo(ctx, "ws1") }()
+	// While it waits it holds back no launch of the workspace.
+	if _, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "launch", ""); err != nil {
+		t.Fatalf("launch while the compaction waits for repoMaintenanceMu: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if exists(started) {
+		e.repoMaintenanceMu.Unlock()
+		t.Fatal("git gc ran while repoMaintenanceMu was held")
+	}
+	e.repoMaintenanceMu.Unlock()
+	if err := <-compacted; err != nil {
+		t.Fatal(err)
+	}
+	if !exists(started) {
+		t.Fatal("the compaction ran no git gc")
+	}
+}
+
+func TestWritesDuringACompactionLoseNothing(t *testing.T) {
+	e := newUnitEngine(t)
+	ctx := t.Context()
+	seedEvidenceWorkspace(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "publish", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitFileTest(t, checkout, "config", "user.name", "Compact Test")
+	gitFileTest(t, checkout, "config", "user.email", "compact@example.test")
+	revision := ""
+	for round := range 3 {
+		writeLooseCommit(t, e, repo, fmt.Sprintf("refs/aether/held/round-%d", round), fmt.Sprintf("round %d", round), 40, 3000)
+		before := looseObjects(t, e, repo)
+		compacted := make(chan error, 1)
+		go func() { compacted <- e.compactRepo(ctx, "ws1") }()
+		var saved, published string
+		for n, done := 0, false; !done; n++ {
+			select {
+			case err = <-compacted:
+				if err != nil {
+					t.Fatal(err)
+				}
+				done = true
+			default:
+			}
+			content := fmt.Sprintf("round %d save %d\n", round, n)
+			written, saveErr := e.FilesWrite(ctx, "ws1", "", "main", "saved.txt", []byte(content), revision, domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+			if saveErr != nil {
+				t.Fatalf("file save during a compaction: %v", saveErr)
+			}
+			revision = written.Revision
+			saved = content
+			if err = os.WriteFile(filepath.Join(checkout, "work.txt"), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitFileTest(t, checkout, "add", "-A")
+			gitFileTest(t, checkout, "commit", "-q", "-m", content)
+			if published, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+				t.Fatalf("publish during a compaction: %v", err)
+			}
+		}
+		if after := looseObjects(t, e, repo); after >= before/10 {
+			t.Fatalf("round %d: loose objects %d before the compaction, %d after", round, before, after)
+		}
+		if got, showErr := e.git(ctx, repo, "show", "main:saved.txt"); showErr != nil || got+"\n" != saved {
+			t.Fatalf("main:saved.txt = %q (%v), want the last save %q", got, showErr, saved)
+		}
+		if tip, revErr := e.git(ctx, repo, "rev-parse", "refs/heads/"+branch); revErr != nil || tip != published {
+			t.Fatalf("session branch = %q (%v), want the last publish %s", tip, revErr, published)
+		}
+		if _, fsckErr := e.git(ctx, repo, "fsck", "--connectivity-only", "--no-dangling"); fsckErr != nil {
+			t.Fatalf("fsck after round %d: %v", round, fsckErr)
+		}
 	}
 }
 

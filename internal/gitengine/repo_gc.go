@@ -8,14 +8,18 @@ import (
 	"log/slog"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 const (
-	repoGCDelay   = 30 * time.Second
-	repoGCTimeout = 5 * time.Minute
+	repoGCDelay          = 30 * time.Second
+	evidencePruneTimeout = 5 * time.Minute
+	// A first compaction of 100,000 loose objects took 44 to 199 s on a
+	// loaded 8-CPU host.
+	compactTimeout = 15 * time.Minute
 )
 
 // repoGC is one workspace's pending gc of one kind. A request while the
@@ -33,6 +37,7 @@ type repoGCs struct {
 	// a burst costs one gc. Without it the waiting gc covers the request,
 	// so a steady stream of writes cannot put the gc off for ever.
 	restart bool
+	timeout time.Duration
 	run     func(context.Context, domain.WorkspaceID) error
 	failed  string
 }
@@ -79,7 +84,7 @@ func (e *Engine) runRepoGC(gcs *repoGCs, ws domain.WorkspaceID, p *repoGC) {
 	e.mu.Unlock()
 	defer e.prunesRunning.Done()
 
-	ctx, cancel := context.WithTimeout(e.pruneCtx, repoGCTimeout)
+	ctx, cancel := context.WithTimeout(e.pruneCtx, gcs.timeout)
 	err := gcs.run(ctx, ws)
 	cancel()
 	if err != nil && !errors.Is(err, ErrRepoNotFound) && e.pruneCtx.Err() == nil {
@@ -97,7 +102,7 @@ func (e *Engine) runRepoGC(gcs *repoGCs, ws domain.WorkspaceID, p *repoGC) {
 
 // lockRepoRewrite takes what a gc that deletes object files of ws's
 // repository holds: ws's repository lock alone, which waits for the clones
-// of it, and the engine-wide fileWriteMu and repoMaintenanceMu.
+// of it, and the engine-wide locks in engine, in that order.
 //
 // It never waits for the workspace's clones while it holds an engine-wide
 // lock, nor for an engine-wide lock while it holds back the workspace's
@@ -105,32 +110,42 @@ func (e *Engine) runRepoGC(gcs *repoGCs, ws domain.WorkspaceID, p *repoGC) {
 // and goes round again until one try succeeds: a stream of launches leaves
 // the engine locks to try, and a busy engine lock leaves the moments the
 // workspace has no clone running.
-func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID) (unlock func(), err error) {
+func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID, engine ...*sync.Mutex) (unlock func(), err error) {
 	lock := e.repoLock(ws)
+	unlockEngine := func(n int) {
+		for i := n - 1; i >= 0; i-- {
+			engine[i].Unlock()
+		}
+	}
+	tryEngine := func() bool {
+		for i, mu := range engine {
+			if !mu.TryLock() {
+				unlockEngine(i)
+				return false
+			}
+		}
+		return true
+	}
 	for {
 		lock.Lock()
-		if e.fileWriteMu.TryLock() {
-			if e.repoMaintenanceMu.TryLock() {
-				break
-			}
-			e.fileWriteMu.Unlock()
+		if tryEngine() {
+			break
 		}
 		lock.Unlock()
-		e.fileWriteMu.Lock()
-		e.repoMaintenanceMu.Lock()
+		for _, mu := range engine {
+			mu.Lock()
+		}
 		if lock.TryLock() {
 			break
 		}
-		e.repoMaintenanceMu.Unlock()
-		e.fileWriteMu.Unlock()
+		unlockEngine(len(engine))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 	}
 	unlock = func() {
 		lock.Unlock()
-		e.repoMaintenanceMu.Unlock()
-		e.fileWriteMu.Unlock()
+		unlockEngine(len(engine))
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		unlock()
@@ -145,8 +160,14 @@ func (e *Engine) lockRepoRewrite(ctx context.Context, ws domain.WorkspaceID) (un
 // until objects/17 holds more than gc.auto/256 loose objects (27 at the
 // default 6700), and then keeps every object a ref or reflog reaches and
 // every unreachable one younger than gc.pruneExpire (two weeks).
+//
+// Unlike the evidence prune it takes no fileWriteMu: what a concurrent
+// write has just written is younger than that, so no writer loses an
+// object to it. It takes repoMaintenanceMu, under which shareHistory
+// checks that the repository holds a fork point and then pins it: an
+// unreachable fork point older than two weeks could go in between.
 func (e *Engine) compactRepo(ctx context.Context, ws domain.WorkspaceID) error {
-	unlock, err := e.lockRepoRewrite(ctx, ws)
+	unlock, err := e.lockRepoRewrite(ctx, ws, &e.repoMaintenanceMu)
 	if err != nil {
 		return err
 	}

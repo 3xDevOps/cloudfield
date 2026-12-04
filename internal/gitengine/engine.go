@@ -208,11 +208,13 @@ func New(cfg Config) (*Engine, error) {
 	e.evidencePrunes = repoGCs{
 		pending: make(map[domain.WorkspaceID]*repoGC),
 		restart: true,
+		timeout: evidencePruneTimeout,
 		run:     e.pruneEvidence,
 		failed:  "gitengine: evidence prune failed; the next evidence retention sweep retries it",
 	}
 	e.compactions = repoGCs{
 		pending: make(map[domain.WorkspaceID]*repoGC),
+		timeout: compactTimeout,
 		run:     e.compactRepo,
 		failed:  "gitengine: compaction failed; the next write into the repository retries it",
 	}

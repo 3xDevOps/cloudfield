@@ -306,7 +306,7 @@ func (e *Engine) RetryEvidencePrunes() error {
 // It holds RemoveEvidence's locks, so clearing the pending marker cannot
 // drop a removal made while the gc ran.
 func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error {
-	unlock, err := e.lockRepoRewrite(ctx, ws)
+	unlock, err := e.lockRepoRewrite(ctx, ws, &e.fileWriteMu, &e.repoMaintenanceMu)
 	if err != nil {
 		return err
 	}
