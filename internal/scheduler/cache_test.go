@@ -495,7 +495,11 @@ func TestLegacyCacheConfigurationFailurePreservesHomeOnly(t *testing.T) {
 				t.Fatalf("configuration failure erased another cleanup error: %+v, %v", failed, readErr)
 			}
 			if rt == nil {
-				return
+				if err = e.sched.Close(); err != nil {
+					t.Fatal(err)
+				}
+				rt = &cacheImageRuntime{fakeRuntime: e.rt}
+				e.sched = e.newScheduler(t, rt, newFakePTY())
 			}
 			e.sched.cfg.Store = e.db
 			rt.err = nil
