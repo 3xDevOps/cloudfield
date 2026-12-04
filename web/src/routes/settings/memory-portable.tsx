@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -324,10 +325,19 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   const [done, setDone] = useState<MemberImportResult | null>(null)
   const [pinned, setPinned] = useState<ReadonlyMap<string, 'pending' | 'done'>>(new Map())
   const [error, setError] = useState<{ text: string; stale?: boolean; again?: boolean } | null>(null)
+  const [warnings, setWarnings] = useState<readonly string[]>([])
   const [busy, setBusy] = useState(false)
   const [rows, setRows] = useState<Record<string, number>>({})
   const [names, setNames] = useState(page)
+  const open = useRef(true)
   const fileName = visible(file.name)
+
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (file.size > maxFileBytes) {
@@ -389,8 +399,13 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     setError(null)
     setPinned((current) => new Map(current).set(it.item, 'pending'))
     try {
-      await client.memoryPin(it.workspace_id, it.id, 'member')
+      const result = await client.memoryPin(it.workspace_id, it.id, 'member')
+      if (!open.current) {
+        for (const warning of result.warnings ?? []) toast.warning(warning)
+        return
+      }
       setPinned((current) => new Map(current).set(it.item, 'done'))
+      setWarnings((current) => [...current, ...(result.warnings ?? [])])
     } catch (err) {
       setPinned((current) => {
         const next = new Map(current)
@@ -523,6 +538,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{items.every((it) => it.outcome === 'skip') ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'}</p>
         )}
+        {warnings.length > 0 && <Callout tone="needs-you" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
         {error && (
           <Callout
             tone="failed"

@@ -12,9 +12,17 @@ bytes read-only at the in-container paths used by the existing surfaces:
 
 ```
 /opt/aether/aether-server             optional MCP entry point and lifecycle hook
+/opt/cloudfield/cloudfield-server     the same binary; containers created before this release lack it
 /usr/local/bin/aether-internal        canonical agent-facing coordination CLI
 /usr/local/bin/cloudfield-internal    the same CLI; containers created before this release lack it
 ```
+
+`/opt/aether/aether-server` stays in every session container and micro VM.
+Codex's app-server and its bridge run from `/opt/cloudfield/cloudfield-server`
+where the container or micro VM has that path, and from
+`/opt/aether/aether-server` in one an older server created. Everything else
+the server starts or configures, including the MCP entry below and the
+lifecycle hooks, names `/opt/aether/aether-server`.
 
 The session coordination directory carries the session socket and related server
 assets:
@@ -25,7 +33,9 @@ assets:
 ```
 
 These are Cloudfield-owned surfaces, not caller-provided mounts. Caller mounts
-cannot shadow the coordination directory or either executable. If verified
+cannot shadow the coordination directory, `/opt/aether`, `/opt/cloudfield` or
+either CLI path; a workspace mount targeting one is refused with
+`target ... is reserved for Cloudfield`. If verified
 staging fails, Cloudfield refuses to create the managed container; it does not
 silently launch a container without the canonical CLI or bridge binary.
 

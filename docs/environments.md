@@ -37,8 +37,24 @@ In your environment `sudo` needs no password; in a session it depends on the ses
 [permission tier](security.md#permission-tiers).
 
 The server uses the image tagged for its own release, from
-`ghcr.io/3xdevops/aether-standard:<tag>`. An admin can point it elsewhere with
-`--standard-image`. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
+`ghcr.io/3xdevops/cloudfield-standard:<tag>` when the release's signed manifest
+(`aether-release.json`) lists that image, and from
+`ghcr.io/3xdevops/aether-standard:<tag>` when it does not, as every release
+before the `cloudfield-*` images does. The server reads the manifest once at
+start; when it cannot (`serve` logs `session images keep their aether-*
+names`, or `CLOUDFIELD_NO_UPDATE_CHECK` is set) it uses the `aether-standard`
+name. The manifest lists both names at one digest, and only those two
+release images get a second local tag: Docker tags the `cloudfield-*` image it
+pulls or finds at that digest as its `aether-*` name, and takes a missing
+`cloudfield-*` name from a local `aether-*` image at that digest instead of
+pulling it; the session VM image store tags the `aether-*` name when it pulls
+the `cloudfield-*` one at that digest. So a start that cannot read the
+manifest finds the image on the host without a pull. The tag is local and
+never pushed. A change of name between starts keeps your environment and its
+unsaved changes. A container keeps the name it started from; the hourly
+cleanup keeps both names while either is used and removes them together. An
+admin can point the server elsewhere with `--standard-image`; a pinned image
+is used and fingerprinted by its own name only, and gets no second tag. A team image should keep `gh` 2.81.0 or newer, `ssh-keygen`,
 `/bin/sh`, and glibc with bash, curl and tar (editors need them, see
 [terminal.md](terminal.md#editors)).
 

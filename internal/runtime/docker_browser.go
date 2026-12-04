@@ -104,6 +104,9 @@ func (d *Docker) CreateBrowser(ctx context.Context, spec BrowserSpec) (ID, error
 	if image.ID == "" {
 		return "", errors.New("runtime: browser image has no immutable identity")
 	}
+	if err = d.keepLegacyName(ctx, spec.Image); err != nil {
+		return "", err
+	}
 	cgroupParent, err := d.cgroupParent(ctx)
 	if err != nil {
 		return "", err

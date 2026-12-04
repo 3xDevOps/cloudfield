@@ -37,18 +37,18 @@ func TestAddReturnsTheStoredNoteWhenLaterStepsFail(t *testing.T) {
 		{name: "event", broken: func(f *fixture) Config {
 			return Config{Store: storetest.Unscoped{DB: f.db}, Bus: downBus{f.bus}, Log: f.log}
 		}, want: func(id, _ string) []string {
-			return []string{"Activity does not show that " + id + " was added: bus down"}
+			return []string{"Activity may not show that " + id + " was added: bus down"}
 		}},
 		{name: "agent event", agent: true, broken: func(f *fixture) Config {
 			return Config{Store: storetest.Unscoped{DB: f.db}, Bus: downBus{f.bus}, Log: f.log}
 		}, want: func(id, _ string) []string {
-			return []string{"Activity does not show that " + id + " was added: bus down"}
+			return []string{"Activity may not show that " + id + " was added: bus down"}
 		}},
 		{name: "replacement event", replace: true, broken: func(f *fixture) Config {
 			return Config{Store: storetest.Unscoped{DB: f.db}, Bus: downBus{f.bus}, Log: f.log}
 		}, want: func(id, old string) []string {
-			return []string{"Activity does not show that " + id + " was added: bus down",
-				"Activity does not show that " + old + " was replaced: bus down"}
+			return []string{"Activity may not show that " + id + " was added: bus down",
+				"Activity may not show that " + old + " was replaced: bus down"}
 		}},
 		{name: "similar", broken: func(f *fixture) Config {
 			return Config{Store: downSearch{storetest.Unscoped{DB: f.db}}, Bus: f.bus, Log: f.log}
@@ -108,8 +108,8 @@ func TestAddPinWithFailingPublishReturnsThePinnedNote(t *testing.T) {
 		t.Fatalf("Add = %v, want the pinned note", err)
 	}
 	id := res.Item.ID
-	want := []string{"Activity does not show that " + id + " was added: bus down",
-		"Activity does not show that " + id + " was pinned: bus down"}
+	want := []string{"Activity may not show that " + id + " was added: bus down",
+		"Activity may not show that " + id + " was pinned: bus down"}
 	if id == "" || res.Item.PinnedAt == nil || !slices.Equal(res.Warnings, want) {
 		t.Fatalf("Add = %+v, want a pinned note with warnings %q", res, want)
 	}
