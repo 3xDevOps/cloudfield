@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -418,9 +419,18 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 
 // Open keeps the guest's cached pages and attributes of the file only while
 // the host's file is the one the guest last opened, unchanged.
+//
+// A node that lost its name to a rename or unlink in this mount has a path
+// under go-fuse's ".go-fuse.<n>/deleted"; no share is named so. ESTALE
+// makes open(2) walk the path again, so a reader that looked the name up
+// just before a rename replaced the file opens the new one.
 func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
+	p := n.path()
+	if strings.HasPrefix(p, ".go-fuse.") {
+		return nil, 0, syscall.ESTALE
+	}
 	h := &guestpb.HomeHandle{Id: n.fsys.handles.Add(1), Flags: flags}
-	req := &guestpb.HomeOpenRequest{Path: n.path(), Handle: h}
+	req := &guestpb.HomeOpenRequest{Path: p, Handle: h}
 	r, errno := call(ctx, n.fsys, func(ctx context.Context) (*guestpb.HomeEntryReply, error) { return n.fsys.api.Open(ctx, req) })
 	if errno != 0 {
 		return nil, 0, errno

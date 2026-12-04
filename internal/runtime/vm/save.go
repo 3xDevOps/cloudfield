@@ -525,12 +525,19 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 		return err
 	}
 	// The guest's mounts were made at boot: the shares keep the indexes
-	// they had then, whatever the host holds now.
+	// they had then, whatever the host holds now. The paths bound into the
+	// unit come from the record, as at a cold boot.
 	booted, err := readLaunch(e.dir(key))
 	if err != nil {
 		return err
 	}
-	l := launch{Home: booted.Home, Reveal: booted.Reveal, Args: []string{
+	// The restore does not boot the kernel, so a missing one only goes
+	// unbound.
+	kernel, err := e.cfg.Images.Kernel()
+	if err != nil {
+		kernel = ""
+	}
+	l := launch{Home: booted.Home, Reveal: recordReveal(booted.Reveal, revealPaths(e.dir(key), kernel, rec, recordPlan(rec))), Args: []string{
 		"--api-socket", "path=" + e.path(key, apiSocket), "--event-monitor", "path=" + e.path(key, eventsFile),
 		"--restore", "source_url=file://" + dir + ",memory_restore_mode=copyonwrite",
 	}}

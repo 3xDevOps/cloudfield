@@ -49,7 +49,7 @@ credentials out of the report.
 | [Sysbox](#the-agent-container) | Docker inside a session without the host socket. Container root maps to an unprivileged host user. | Installing it from the dashboard runs a root script on the host. |
 | [Release signing](#release-signing) | Updaters install only binaries listed in a signed manifest for that exact tag. | `cloudfield gui build --zip` checks only the app layout of a local zip. |
 | [Self-update](#server-and-client-updates) | Only signed `v*` releases of `3xDevOps/cloudfield`. A failed download replaces nothing. | A super admin chooses which release the server runs. |
-| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` runs on every pull request that changes code. | It is advisory: a finding does not fail the build. |
+| [Vulnerability scanning](#vulnerability-scanning) | `govulncheck` scans each change in the merge queue, and `main` nightly; pull requests skip it. | It is advisory: a finding does not fail the build. |
 
 ## The agent container
 
@@ -77,8 +77,9 @@ limits what a flaw in them reaches:
   which hides `/home`, `/root` and `/run/user`, unless the data directory or
   the guest kernel lives under one of those (a server run from a home
   directory), since that setting hides a path past every bind.
-- A tmpfs hides the whole data directory, so the database and every other
-  VM's disks and files are gone from the unit. Only the paths this VM needs
+- A tmpfs hides the whole data directory, so the database is gone from the
+  unit, and on systemd 257 and later so are every other VM's disks and
+  files. Only the paths this VM needs
   are bound back, writable only where it writes: its own directory, its state
   disk, each checkout's directory, the home and shares the session mounts,
   and the directories of the sockets forwarded into it, those read-only. Its
@@ -87,15 +88,38 @@ limits what a flaw in them reaches:
   and the record and launch files the server trusts across a restart or
   restore are bound read-only inside the writable directories, so the unit
   cannot rewrite them to reach another VM's disks or the database on its next
-  boot.
+  boot. The server writes the record and launch files through a temporary
+  file outside every VM's directory. Only regular files with the names the server gives them,
+  `program-<n>.img` and `<disk>.<base id>.base`, are bound as such links. The
+  server builds the list of bound paths from the VM's record, at a wake as at
+  a boot, waits for the VM's last unit to be gone, and checks each path before
+  the unit starts; a launch that fails the check names the path.
 - Its capability bounding set is `CAP_CHOWN`, `CAP_DAC_OVERRIDE`,
-  `CAP_DAC_READ_SEARCH`, `CAP_FOWNER` and `CAP_FSETID` for the file service,
-  plus `CAP_NET_ADMIN`, with which Cloud Hypervisor makes the VM's tap, when
-  it has a network. A VM with a virtio-fs share also starts with the mount
-  and `virtiofsd` capabilities; the monitor drops them once `virtiofsd` runs,
-  before Cloud Hypervisor and the file service start.
-- What it does not stop: it reads the host outside the data directory as
-  root, outside `/home`, `/root` and `/run/user`. `CAP_NET_ADMIN` still lets
+  `CAP_FOWNER` and `CAP_FSETID` for the file service, plus `CAP_NET_ADMIN`,
+  with which Cloud Hypervisor makes the VM's tap, when it has a network. A VM
+  with a virtio-fs share also starts with `CAP_SYS_ADMIN`, `CAP_SETUID`,
+  `CAP_SETGID` and `CAP_SETPCAP` for the mount and `virtiofsd`; the monitor
+  drops them once `virtiofsd` runs, before Cloud Hypervisor and the file
+  service start.
+- It runs native system calls only (`SystemCallArchitectures=native`) and
+  is refused, with `EPERM`, the calls none of its processes make:
+  `open_by_handle_at`, `ptrace`, `process_vm_readv`, `process_vm_writev`,
+  `pidfd_getfd`, `perf_event_open` and `bpf`.
+- It has its own System V IPC and POSIX message queues (`PrivateIPC=yes`),
+  an empty `/dev/shm`, and an empty read-only `/run` into which the
+  directory of a socket forwarded into the VM is bound back read-only. Its
+  `/tmp` and `/var/tmp` are empty and read-only too; a path the VM needs
+  under them, and the monitor binary, are bound back. On
+  systemd 257 and later it also has its own PID namespace
+  (`PrivatePIDs=yes`); the server reads the running manager's version with
+  `systemctl show --property=Version --value` at each launch.
+- A VM with a virtio-fs share may hold 1,000,000 open files
+  (`LimitNOFILE=1000000`): `virtiofsd` holds one for each file the guest
+  has looked up in the share.
+- What it does not stop, on systemd 257 and later: it reads the host
+  outside the data directory as root, outside `/home`, `/root`, `/run`,
+  `/tmp` and `/var/tmp`.
+  `CAP_NET_ADMIN` still lets
   a compromised Cloud Hypervisor change host interfaces and routes through
   `ioctl`. A mount of one file inside a directory, as an Isolated session's
   own login, makes that whole directory writable to the unit; the file
@@ -692,9 +716,9 @@ someone who can run code in the workspace.
 - Values are stored in `<data-dir>/workspace-secrets/<workspace-id>.json`,
   plain text, mode `0600`. The server administrator can read the file, and a
   backup of it is a credential backup. Deleting the workspace deletes it.
-- Plain variables and the setup script are readable by every member, so keep
-  credentials out of them. A variable marked secret later stays in old
-  database backups: change its value too.
+- Plain variables and the setup script are readable by every member who
+  reaches the workspace, so keep credentials out of them. A variable marked
+  secret later stays in old database backups: change its value too.
 - Every new session sandbox gets the secrets as
   environment variables, readable by every process in it and by anyone with
   Docker access on the host (`docker inspect`). Anyone who can launch or
@@ -1003,7 +1027,7 @@ a shell, file transfer and port forwarding inside a session's sandbox.
   running. Only **Free sandbox…** on a finished session is certain to end them.
 - Your `ssh` must be OpenSSH 9.6 or a build patched for CVE-2023-51385. Older
   clients can run a command on your computer when they open a crafted
-  `*.aether` host name, for example from a git submodule URL.
+  `*.aether` or `*.cloudfield` host name, for example from a git submodule URL.
 
 > [!WARNING]
 > An editor attached over SSH (VS Code, Cursor, Zed) trusts the machine it
@@ -1151,8 +1175,10 @@ there is no terminal, file, settings or git-writing tool.
   a registered or pending one, under either `edge-access` policy. Audit
   records name the connector, such as `ChatGPT connector con-7k2m9q4xbd`.
 - Scopes: the member picks them on the consent page, not the client. `read` is
-  always granted, and every member can read every session on the server, so a
-  connector can read all of them. `write` (launch sessions, message,
+  always granted, and a connector reads every session whose workspace, and
+  every extra repository's workspace, its member reaches
+  ([workspace access](teams.md#workspace-access)). `write`
+  (launch sessions, message,
   pause and resume sessions, answer questions, mark sessions reviewed, ask the assistant) is checked by
   default; `control` (decide permission requests, stop and close sessions) is not, because text an agent wrote could talk the assistant into
   approving or ending work. A connector serves only its scopes' tools, and the
@@ -1242,8 +1268,8 @@ there is no terminal, file, settings or git-writing tool.
   minutes, which also lets anyone who knows the login keep it locked, and
   the `429` confirms a guessed login, so keep the login as private as the
   password. A new password stops only new sign-ins; unlinking the login
-  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review: every
-  member reads every workspace.
+  deletes its connectors, and binding it again does not revive them. Bind it to a member of a server kept for the review, and
+  grant that member only the workspaces the review needs.
 - Under `edge-access account` the consent page has no code, so an
   authorization link someone started in their own ChatGPT or Claude, opened
   by a member signed in at the edge, is one **Allow** away from connecting
@@ -1530,10 +1556,13 @@ Where Cloudfield cannot offer the dialog, the banner shows `sudo aether update`
 
 ## Vulnerability scanning
 
-CI runs `govulncheck` (`make vulncheck`) on every pull request that changes
-code. It is advisory: a finding does not fail the build. A reachable
-vulnerability it reports gets a fix, and `go.mod` pins a patched Go
-`toolchain` for release builds.
+CI runs `govulncheck` (`make vulncheck`) in the `lint` job on merge queue runs,
+the nightly run on `main`, pushes to `main` and pushes to `release/X.Y`
+branches. A pull request skips it, and so does a push to `main` whose commit
+passed the merge queue and changed nothing a cache key hashes. It is
+advisory: a finding does not fail the build. A reachable vulnerability it
+reports gets a fix, and `go.mod` pins a patched Go `toolchain` for release
+builds.
 
 ## Limits
 

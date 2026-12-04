@@ -205,11 +205,11 @@ it('leaves annotate off, with the server\'s reason, when the companion cannot in
 })
 
 it('keeps a note the page could not describe out of the message and says why', async () => {
-  vi.mocked(api.devBrowserInspect).mockRejectedValue(new ApiError(409, 'dev.browser.inspect: browser: stale_target: Page navigated; take another snapshot', -32003))
+  vi.mocked(api.devBrowserInspect).mockRejectedValue(new ApiError(409, 'dev.browser.inspect: browser: stale_target: Page navigated; list pages again for the current revision', -32003))
   await show()
   await userEvent.click(annotate())
   click(100, 50)
-  expect((await screen.findByRole('alert')).textContent).toContain('Page navigated; take another snapshot')
+  expect((await screen.findByRole('alert')).textContent).toContain('Page navigated; list pages again for the current revision')
   await userEvent.type(screen.getByRole('textbox', { name: 'Note 1' }), 'Words')
   expect((screen.getByRole('button', { name: 'Comment' }) as HTMLButtonElement).disabled).toBe(true)
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))

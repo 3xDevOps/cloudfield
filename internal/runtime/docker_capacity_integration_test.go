@@ -169,7 +169,14 @@ disabled_plugins = ["io.containerd.grpc.v1.cri", "io.containerd.cri.v1.images", 
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{dockerRoot, filepath.Join(contentRoot, "io.containerd.content.v1.content"), snapshotRoot}
+	// containerd 2 creates the content leaf only with the first blob.
+	wantContent := filepath.Join(contentRoot, "io.containerd.content.v1.content")
+	if _, err := os.Lstat(wantContent); os.IsNotExist(err) {
+		wantContent = contentRoot
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{dockerRoot, wantContent, snapshotRoot}
 	if len(roots) != len(want) {
 		t.Fatalf("did not discover all actual roots: %+v", roots)
 	}

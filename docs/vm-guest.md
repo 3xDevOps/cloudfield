@@ -267,6 +267,11 @@ mounted. It is package `internal/guest/home`, API
   An agent that reads a login another session just refreshed reads the
   new login whole, unless another process in the VM still has the old one
   open. An `O_APPEND` write appends at the host's end of the file.
+- When a process in the VM replaces a file by rename while another opens
+  it, an open that found the old file gets `ESTALE` from the guest, and
+  Linux walks the path once more and opens the new file. Linux retries only
+  once, so a second replacement within that same open still reaches the
+  program as `ESTALE`.
 - The helper raises the mount's read-ahead
   (`/sys/class/bdi/<device>/read_ahead_kb`) from the kernel's 128 KiB to
   512 KiB, so a program started from the home, such as an agent's binary,
