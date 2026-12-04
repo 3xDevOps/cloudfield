@@ -1670,7 +1670,8 @@ notes as the caller's own. Any member may call them for their own data; a
 connector is refused (`-32001`). `agent_files` and `agent_memory` read or
 write [agent files](privacy.md#portable-export) in the caller's own home
 and need the right to launch sessions (`-32001` without it). A file item's
-`replaces_sha256` is the content an `overwrite` replaces, part of the plan. Every call the server dispatches to the
+`replaces_sha256` is the content an `overwrite` replaces, part of the plan.
+Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
 refused before dispatch is not audited: the version gate (`-32005`), a
@@ -2597,8 +2598,9 @@ the server snapshot from loading.
   must carry. Onboarding and workspace repository settings always send the
   selected ID, as do `repo.push` and `repo.fast-forward`; they never rely on
   single-workspace inference. Without it, the API still resolves like
-  `cloudfield link --repo`: a single workspace resolves implicitly; none or several
-  answers `-32002` (invalid state). Use `--workspace <name-or-id>` from the CLI.
+  `cloudfield link <server-address-or-id> --repo <path>`: a single workspace
+  resolves implicitly; none or several answers `-32002` (invalid state). Use
+  `--workspace <name-or-id>` from the CLI.
 - The gateway keeps one current repository per server profile. Linking another
   workspace replaces that current clone, not a hidden per-workspace mapping.
   The UI checks `link.status` before mutations; the gateway verifies that the
