@@ -119,7 +119,7 @@ func TestACardStaysPrivateWhenItsPreferenceIsDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefs := preference.New(liveStore{db}, filepath.Join(dir, "tombstones"))
-	saved, err := prefs.Add(t.Context(), ada.ID, "my door code is 4471", "", protocol.PreferenceSourceSettings, "")
+	saved, err := prefs.Add(t.Context(), ada.ID, "my door code is 4471", "", protocol.PreferenceSourceSettings, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

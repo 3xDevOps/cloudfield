@@ -3,6 +3,8 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -65,6 +67,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodRunAutoAllowSet:       true,
 	protocol.MethodPermissionPromptsSet:  true,
 	protocol.MethodMemberExport:          true,
+	protocol.MethodMemberImport:          true,
 
 	protocol.MethodHostSet:          true,
 	protocol.MethodHostRemove:       true,
@@ -210,6 +213,15 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		target = ids.State
 	case protocol.MethodMemberExport:
 		target = res.SHA256
+	case protocol.MethodMemberImport:
+		// The file arrived even when the import refused it.
+		var in struct {
+			Content []byte `json:"content_base64"`
+		}
+		if json.Unmarshal(params, &in) == nil {
+			sum := sha256.Sum256(in.Content)
+			target = hex.EncodeToString(sum[:])
+		}
 	case protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet:
 		target = ids.HostID
 	}

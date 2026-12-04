@@ -218,6 +218,7 @@ Every step below differs from a real installation. A behavior that depends on on
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
+| `drives/readme-demo.ts` | A drive script that records the README demo video: `$H drive <run> $(dirname $H)/drives/readme-demo.ts`. Desktop only; see [docs/media/README.md](../../../docs/media/README.md). |
 
 ## Feature map
 

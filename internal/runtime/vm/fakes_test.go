@@ -115,6 +115,7 @@ type fakeImages struct {
 	saves      []fakeSave
 	saveErr    error
 	programs   map[string]bool
+	kernelErr  error
 }
 
 type fakeDataDisk struct {
@@ -132,7 +133,11 @@ type fakeSave struct {
 	copied string
 }
 
-func (f *fakeImages) Kernel() (string, error) { return "/k/vmlinux", nil }
+func (f *fakeImages) Kernel() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return "/k/vmlinux", f.kernelErr
+}
 
 func (f *fakeImages) HelperDisk(_ context.Context, _, path string) (vmimage.Disk, error) {
 	return vmimage.Disk{Path: path, Format: "raw"}, os.WriteFile(path, nil, 0o600)
@@ -425,6 +430,8 @@ func (u *fakeUnits) Stop(_ context.Context, name string) error {
 	delete(u.active, name)
 	return os.RemoveAll(u.cgroup(name))
 }
+
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
 
 // SetProperty writes a MemoryMax to the unit's memory.max, as systemd does.
 func (u *fakeUnits) SetProperty(_ context.Context, name, property string) error {

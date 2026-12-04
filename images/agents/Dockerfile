@@ -7,7 +7,7 @@
 ARG BASE=ghcr.io/3xdevops/aether-standard:latest
 FROM ${BASE}
 ARG CLAUDE_CODE_VERSION=2.1.308
-ARG CODEX_VERSION=0.164.0
+ARG CODEX_VERSION=0.173.0
 
 # A run mounts the member's home over $HOME and sets its own PATH, so the
 # CLIs go where that PATH looks: /usr/local/bin.

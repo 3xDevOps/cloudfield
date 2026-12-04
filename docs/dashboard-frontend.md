@@ -2261,9 +2261,14 @@ outline covers Starting (queued and provisioning); then each span takes the
 state `run.status` history gives it. History knows only the server's
 needs-attention, so a past span reads **Needed attention**; the span since
 the last change shows the viewer's own state (`presentRun`), which alone
-knows Needs you, Paused and Finished: review. Once a session ends, its working
-spans take its outcome's colour, so only live work reads Working. Time
-before the history read is a dotted outline that says "History not loaded";
+knows Needs you, Paused and Finished: review. A request opened in a running
+turn changes no status, so a Needs you dated by its request (a permission,
+a question, a queued message) starts when the request opened, the time the
+card and sidebar show, and runs to now as one segment. Before it, the last
+history point holds until the request; only a session with no history point
+takes the server's state, or Running when that state is the request itself.
+Once a session ends, its working spans take its outcome's colour, so only
+live work reads Working. Time before the history read is a dotted outline that says "History not loaded";
 if the read fails, bars fall back to the current state and a **Session history**
 callout shows the server's error with **Retry**. A working bar has a 2px end
 cap and its activity text shimmers; a Needs you bar ends in a **Needs you**
@@ -3877,7 +3882,8 @@ not offered for a session whose id is not one lowercase host label (`runHost`),
 the only kind the links and the command are built from. The dashboard calls
 nothing: the server authorizes when the editor connects
 ([terminal.md](terminal.md#ssh-and-editors)). The desktop app lets exactly
-those three link shapes out of its window.
+those three link shapes out of its window, with the host ending `.aether` or
+`.cloudfield`.
 
 The mode switch (`mode-switch.tsx`) is **Switch to Enhanced…** or **Switch
 to Standard…**, shown only for a live session of an agent `agent.list` reports

@@ -1140,6 +1140,19 @@ cosign verify-attestation --new-bundle-format \
   ghcr.io/3xdevops/aether-edge@sha256:<digest>
 ```
 
+Each architecture's image of a release also carries an SPDX SBOM of what it
+contains, attested by `release-build.yml`. Releases built before
+`release-build.yml` attested it have none. Take a `linux/amd64` or
+`linux/arm64` digest from `docker buildx imagetools inspect
+ghcr.io/3xdevops/aether-edge:<release-tag>`; this verifies the SBOM and
+prints it:
+
+```sh
+gh attestation verify oci://ghcr.io/3xdevops/aether-edge@sha256:<platform-digest> \
+  --repo 3xDevOps/cloudfield --predicate-type https://spdx.dev/Document/v2.3 \
+  --format json --jq '.[0].verificationResult.statement.predicate'
+```
+
 ### Configuration
 
 Every option is a flag whose default comes from the environment variable beside

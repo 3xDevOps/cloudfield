@@ -40,6 +40,12 @@ case "$*" in
 	while [ "$1" != --jq ]; do shift; done
 	jq -r "$2" "$STATE/failed.json"
 	;;
+"api repos/3xDevOps/Aether/actions/workflows/promote.yml/runs?per_page=100 "*)
+	# $STATE/promote.json is the API's answer; the script's --jq runs on it.
+	[ -f "$STATE/promote.json" ] || exit 0
+	while [ "$1" != --jq ]; do shift; done
+	jq -r "$2" "$STATE/promote.json"
+	;;
 "api repos/3xDevOps/Aether/collaborators/"*)
 	user=${2#repos/3xDevOps/Aether/collaborators/}
 	user=${user%/permission}
@@ -73,11 +79,11 @@ c() { git -C "$repo" rev-parse "HEAD~$((4 - $1))"; }
 git -C "$repo" -c user.name=t -c user.email=t@example.com tag -a v0.9.0-nightly.1 -m "$(printf 'v0.9.0-nightly.1\n\nbuild: 2')" "$(c 1)"
 side=$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree -m side "$(git -C "$repo" rev-parse 'HEAD^{tree}')")
 
-# A nightly published 20 minutes ago holds a scheduled run back, one
-# published 40 minutes ago does not; a try 40 minutes ago holds a retry back,
+# A nightly published 49 minutes ago holds a scheduled run back, one
+# published 51 minutes ago does not; a try 40 minutes ago holds a retry back,
 # one 70 minutes ago does not.
-recent=$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)
-old=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
+recent=$(date -u -d '-49 minutes' +%Y-%m-%dT%H:%M:%SZ)
+old=$(date -u -d '-51 minutes' +%Y-%m-%dT%H:%M:%SZ)
 tried=$(date -u -d '-40 minutes' +%Y-%m-%dT%H:%M:%SZ)
 retry=$(date -u -d '-70 minutes' +%Y-%m-%dT%H:%M:%SZ)
 older=$(date -u -d '-90 minutes' +%Y-%m-%dT%H:%M:%SZ)
@@ -135,13 +141,13 @@ plan schedule || fail "no new green: $(cat "$tmp/err")"
 want run=false "no new green"
 grep -q 'is already v0.9.0-nightly.1' "$tmp/out" || fail "reason: $(cat "$tmp/out")"
 
-# A scheduled run waits 30 minutes after the newest nightly was published.
+# A scheduled run waits 50 minutes after the newest nightly was published.
 reset
 printf '%s\n' "$(c 4)" >"$STATE/green"
 set_state newest-published-at "$recent"
 plan schedule || fail "wait: $(cat "$tmp/err")"
 want run=false wait
-grep -q 'a scheduled nightly waits 30 minutes after the last was published' "$tmp/out" || fail "wait reason: $(cat "$tmp/out")"
+grep -q 'a scheduled nightly waits 50 minutes after the last was published' "$tmp/out" || fail "wait reason: $(cat "$tmp/out")"
 
 # A non-admin's dispatch does not skip the wait; an admin's does.
 echo mallory >"$STATE/dispatchers"
@@ -157,7 +163,36 @@ want "commit=$(c 4)" "admin dispatch"
 : >"$STATE/log"
 plan workflow_dispatch || fail "build now: $(cat "$tmp/err")"
 want run=true "build now"
-if grep -q 'actions/workflows' "$STATE/log"; then fail "build now looked up dispatches"; fi
+if grep -q 'nightly.yml/runs?event=workflow_dispatch' "$STATE/log"; then fail "build now looked up dispatches"; fi
+
+# A start on a passed push CI waits like a scheduled run.
+reset
+printf '%s\n' "$(c 4)" >"$STATE/green"
+set_state newest-published-at "$recent"
+plan workflow_run || fail "workflow_run wait: $(cat "$tmp/err")"
+want run=false "workflow_run wait"
+set_state newest-published-at "$old"
+plan workflow_run || fail "workflow_run: $(cat "$tmp/err")"
+want run=true workflow_run
+want "commit=$(c 4)" workflow_run
+
+# A Promote that has not ended holds the channels group: no run builds,
+# build now included, until it ends.
+reset
+printf '%s\n' "$(c 4)" >"$STATE/green"
+cat >"$STATE/promote.json" <<'EOF2'
+{"workflow_runs":[
+{"status":"waiting","html_url":"https://github.com/3xDevOps/Aether/actions/runs/7"},
+{"status":"completed","html_url":"https://github.com/3xDevOps/Aether/actions/runs/6"}]}
+EOF2
+for event in schedule workflow_run workflow_dispatch; do
+	plan "$event" || fail "promote $event: $(cat "$tmp/err")"
+	want run=false "promote $event"
+	want "reason=a Promote run holds the channels group until it ends: https://github.com/3xDevOps/Aether/actions/runs/7" "promote $event"
+done
+echo '{"workflow_runs":[{"status":"completed","html_url":"https://github.com/3xDevOps/Aether/actions/runs/6"}]}' >"$STATE/promote.json"
+plan schedule || fail "promote ended: $(cat "$tmp/err")"
+want run=true "promote ended"
 
 # The first nightly: no newest, first-pointer passed on.
 reset
