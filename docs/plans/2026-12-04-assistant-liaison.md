@@ -62,9 +62,10 @@ planning (release 5) is not part of finished.
 
 Nightlies ship every merge, so each release's new behaviour ships default off.
 R1's workspace setting `questions` is off by default. R2's **Use the
-Assistant**, grants, the events queue and health pushes are off by default.
-The last pull request of each release switches it on, after that release's
-proof on a private instance.
+Assistant**, the events queue and health pushes are off by default. The last
+pull request of each release switches them on, after that release's proof on
+a private instance. A grant is never switched on by a release: each stays Off
+until a person grants it.
 
 **After R1 the owner can** leave twenty leads running and none freezes on a
 question: each goes on with its default, and the morning inbox lists every
@@ -329,12 +330,15 @@ PR 1.1 merged as #1866. Its migration took the number free at its last
 rebase, v132 (`internal/store/migrate.go`), and the deadline sweep reads its
 own partial index, `idx_questions_due` (`internal/store/migrate.go`).
 
-Every transfer of a run moves an open question's `owner_member_id` to the new
-owner, so the new owner may answer and the old one may not: #1866 does it for
-a handoff (`store.TransferRunWithHandoff`), PR 1.2 for `store.TransferRun`. Its proof on a private instance shows a second member: the owner
-answers; a teammate who is neither owner nor controller is refused or sees no
-answer buttons; after a handoff the new owner answers and the old owner
-cannot.
+Who may answer follows the run's owner and control (`admitRecipient` in
+`internal/sshd/question_answer.go`), not the question's `owner_member_id`;
+that column decides whose Needs you lists the question. Every transfer of a
+run moves it to the new owner: #1866 does it for a handoff
+(`store.TransferRunWithHandoff`), PR 1.2 for `store.TransferRun`. PR 1.2's
+proof on a private instance shows a second member: the owner answers; a
+teammate who is neither owner nor controller is refused or sees no answer
+buttons; after a handoff the question is in the new owner's Needs you and not
+the old owner's, the new owner answers and the old owner is refused.
 
 ## R2. Grants, events, and the Assistant
 
@@ -798,7 +802,7 @@ you).
 | Surface | Dashboard | Phone | Connector |
 | --- | --- | --- | --- |
 | Needs you (questions, picks, defaults) | R1 | R1 | `aether_needs_attention`, `aether_answer` |
-| Handled for you, Overrule | R2 | R2 | delegate answers listed by the R3 objectives tool (D12); Overrule is `aether_answer` on a question a delegate answered, which moves it from `answered` to `overruled` with the same scope as answering; with the Assistant off there is nothing to list |
+| Handled for you, Overrule | R2 | R2 | delegate answers listed by the R3 objectives tool (D12); Overrule is `aether_answer` on a question a delegate answered, which moves it from `answered` or `answered_by_standing` to `overruled` with the same scope as answering; with the Assistant off there is nothing to list |
 | Authority, Pause | R2 | R2 | grant read and Pause in R3 (D12) |
 | Activity history | R2 | R2 | not offered: `audit.list` is refused to connectors by design (`internal/sshd/connector_scope.go`) |
 | Objectives | R3 | R3 | one objectives tool in R3 (D12) |
