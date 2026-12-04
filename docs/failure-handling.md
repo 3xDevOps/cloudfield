@@ -1920,12 +1920,10 @@ file that is only touched counts nothing either. A report over the limit is
 refused with:
 
 ```
-coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: the checkout holds at least <n> bytes, counting only files changed since the last snapshot, the workspace repository does not have, over the limit of 67108864 bytes. Largest new files: "<path>" (<n> bytes), ... The work is not lost: the checkout and its branch are unchanged. Move these files out of the checkout or delete them, then try again; .gitignore keeps out only files Git does not track yet. If they came from upstream, the workspace repository does not have them yet: push <base> into it from a linked clone (`git push aether <base>`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch (`cloudfield workspace mirror configure --workspace <workspace> --source <upstream-url> --branch <base> --auth github`)
+coord.report: capture evidence: ... gitengine: evidence storage limit exceeded: the checkout holds <n> bytes the workspace repository does not have, over the limit of 67108864 bytes. Largest new files: "<path>" (<n> bytes), ... The work is not lost: the checkout and its branch are unchanged. Move these files out of the checkout or delete them, then try again; .gitignore keeps out only files Git does not track yet. If they came from upstream, the workspace repository does not have them yet: push <base> into it from a linked clone (`git push aether <base>`), or have a workspace admin set up a mirror, which refreshes it from upstream before each launch (`cloudfield workspace mirror configure --workspace <workspace> --source <upstream-url> --branch <base> --auth github`)
 ```
 
-The count stops once it passes the limit, so `<n>` can be lower than the
-total; a refusal that counted the whole staged tree says `holds <n> bytes`
-instead.
+Nothing a refused capture staged is kept.
 
 A session in a VM is still bounded by the total size of its files, held or
 not: 64 MiB for evidence and 128 MiB for a snapshot, refused with

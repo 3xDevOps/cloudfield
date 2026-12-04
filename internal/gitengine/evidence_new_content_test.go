@@ -118,7 +118,7 @@ func TestCaptureEvidenceCountsOnlyNewContent(t *testing.T) {
 			t.Fatalf("capture of an untracked new file = %v, want ErrEvidenceStorageLimit", err)
 		}
 		for _, want := range []string{
-			fmt.Sprintf("holds at least %d bytes, counting only files changed since the last snapshot,", MaxEvidenceInputBytes+8),
+			fmt.Sprintf("holds %d bytes the workspace repository does not have", MaxEvidenceInputBytes+8),
 			fmt.Sprintf("limit of %d bytes", MaxEvidenceInputBytes),
 			`"results.bin"`, "The work is not lost",
 			"Move these files out of the checkout or delete them",

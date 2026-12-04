@@ -318,7 +318,7 @@ func (e *Engine) checkVMSnapshot(ctx context.Context, run domain.RunID, meta run
 	if kind := e.objectType(ctx, store, p.Tree); kind != "tree" {
 		return "", fmt.Errorf("%w: session %s reported a %s as its snapshot tree", ErrInvalidObjectID, run, kind)
 	}
-	if err := e.checkTreeBounds(ctx, store, heldContent{}, p.Tree, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
+	if err := e.checkTreeBounds(ctx, store, p.Tree, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
 		return "", err
 	}
 	if p.Head != "" && e.objectType(ctx, store, p.Head) != "commit" {

@@ -532,10 +532,11 @@ anyone reviewed the result. Packets expire after 30 days. A packet may add at
 most 64 MiB of file content the workspace repository does not already hold;
 content already there, such as the base branch or anything pushed to the
 workspace, counts nothing; in a VM session every file counts. A session over
-that limit gets no packet, and the
-refusal names the bytes, the limit and the largest new files (see
-[failure handling](failure-handling.md#what-stays-after-a-session-ends)). If saving
-fails, Cloudfield keeps the checkout and transcript instead of deleting them.
+that limit gets no packet, and the refusal names the bytes, the limit and the
+largest new files (see
+[failure handling](failure-handling.md#what-stays-after-a-session-ends)). If
+saving fails, Cloudfield keeps the checkout and transcript instead of deleting
+them.
 
 ```sh
 cloudfield close <session> --outcome merged|abandoned   # close a finished session after reviewing it

@@ -335,8 +335,8 @@ func (e *Engine) gitWorktree(ctx context.Context, workTree, gitDir, index string
 }
 
 // gitWorktreeObjects is gitWorktree writing to a caller-selected object
-// database, for the one caller whose objects must outlive the scratch
-// directory.
+// database: one whose objects must outlive the scratch directory, or a
+// snapshot quarantine.
 func (e *Engine) gitWorktreeObjects(ctx context.Context, workTree, gitDir, index, objects string, limit int, args ...string) (string, bool, error) {
 	if err := e.ensureScratchGitDir(ctx, gitDir, workTree); err != nil {
 		return "", false, err

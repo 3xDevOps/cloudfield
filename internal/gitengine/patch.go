@@ -140,8 +140,7 @@ func (e *Engine) renderPatch(ctx context.Context, run domain.RunID, checkout str
 // snapshotObjects is a snapshot store's object directory to read base from
 // when it is a recorded tree, empty for a commit the checkout holds.
 func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base, snapshotObjects string, maxBytes int) (Patch, error) {
-	held, err := e.heldRepo(run)
-	if err != nil {
+	if err := e.checkCaptureBounds(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
 		return Patch{}, err
 	}
 	dir, err := os.MkdirTemp("", "aether-patch-")
@@ -158,13 +157,10 @@ func (e *Engine) livePatch(ctx context.Context, run domain.RunID, checkout, base
 			return Patch{}, fmt.Errorf("gitengine: scratch alternates for session %s: %w", run, err)
 		}
 	}
-	if err = e.checkCaptureBounds(ctx, run, checkout, index, held, MaxSnapshotInputBytes, ErrSnapshotStorageLimit); err != nil {
-		return Patch{}, err
-	}
 	if _, _, addErr := e.gitStaged(ctx, checkout, index, 0, "add", "-A"); addErr != nil {
 		return Patch{}, addErr
 	}
-	if err = e.checkStagedBounds(ctx, run, checkout, index); err != nil {
+	if err = e.checkStagedBounds(ctx, checkout, index); err != nil {
 		return Patch{}, err
 	}
 	text, truncated, err := e.gitStaged(ctx, checkout, index, maxBytes,

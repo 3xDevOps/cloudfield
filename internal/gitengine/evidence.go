@@ -62,8 +62,8 @@ type EvidenceRevision struct {
 // workspace-scoped evidence ref. The snapshot tree is first written to the
 // run's existing sidecar object store, then a commit that points at that tree
 // is copied into the workspace repository with every tree and blob it names
-// that the repository lacks (a VM session's commit is fetched whole), so removing the checkout and sidecar cannot
-// remove the evidence.
+// that the repository lacks (a VM session's commit is fetched whole), so
+// removing the checkout and sidecar cannot remove the evidence.
 //
 // packetID is the idempotency key: a second capture for an existing packet
 // returns the already-retained revision without changing it.
