@@ -21,7 +21,7 @@ type MemoryService interface {
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
 	Typed(ctx context.Context, member domain.MemberID) ([]*store.KnowledgeItem, error)
-	Gone(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (string, error)
+	Match(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (*store.KnowledgeMatch, error)
 	Check(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (string, error)
 	KnowledgeList(ctx context.Context, member domain.MemberID, p protocol.KnowledgeListParams) (protocol.KnowledgeListResult, error)
 	KnowledgeSearch(ctx context.Context, member domain.MemberID, p protocol.KnowledgeSearchParams) (protocol.KnowledgeListResult, error)

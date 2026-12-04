@@ -16,15 +16,16 @@ import (
 // The notes a member exports are the live items they typed, in the order
 // they typed them: not a replaced or removed note, nor a teammate's. An
 // item version 1 cannot hold is listed as left out with why. The notes
-// import into a fresh server as they were exported, and importing them
-// again where one was since removed, replaced or withdrawn skips it and
-// says who did it and when.
+// import into a fresh server as they were exported. Importing them again
+// skips a live item as already there, and one since removed, replaced or
+// withdrawn, in any of its versions, with when; it names who did it only
+// when that was recorded and the importer sees them.
 func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	one := portableEnv(t)
 	aliceC, alice := memberIn(t, one, "Alice", one.ws.ID)
-	bobC, _ := memberIn(t, one, "Bob", one.ws.ID)
+	bobC, bob := memberIn(t, one, "Bob", one.ws.ID)
 	ws := string(one.ws.ID)
 	add := func(c *protocol.Client, p protocol.MemoryAddParams) string {
 		t.Helper()
@@ -37,7 +38,7 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 	add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Scope: protocol.MemoryScopeMember, Text: "Integration tests need Docker running.", Pin: true})
 	squash := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindDecision, Text: "Squash-merge every pull request."})
 	old := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Run make deps."})
-	add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Run make deps before make test.", Supersedes: old})
+	deps := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "Run make deps before make test.", Supersedes: old})
 	add(bobC, protocol.MemoryAddParams{Kind: protocol.MemoryKindGotcha, Text: "The cache lives in /tmp."})
 	gone := add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindPreference, Text: "Prefer short names."})
 	mustCall(t, aliceC, protocol.MethodMemoryRm, protocol.MemoryRmParams{WorkspaceID: ws, ID: gone}, nil)
@@ -50,7 +51,10 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 		return &it
 	}
 	rule := store.KnowledgeItem{Type: store.KnowledgeRule, ScopeKind: store.KnowledgeScopeWorkspace}
-	pinGo := item(store.KnowledgeItem{Type: store.KnowledgeFact, ScopeKind: store.KnowledgeScopeWorkspace}, "Pin Go to 1.26.")
+	fact := store.KnowledgeItem{Type: store.KnowledgeFact, ScopeKind: store.KnowledgeScopeWorkspace}
+	pinGo := item(fact, "Pin Go to 1.26.")
+	cache := item(fact, "Clear the build cache after a Go upgrade.")
+	item(rule, "Review every migration.")
 	item(rule, strings.Repeat("Keep handlers small. ", 60))
 	item(store.KnowledgeItem{Type: store.KnowledgeLesson, ScopeKind: store.KnowledgeScopeRepository, ScopeRef: "lib"}, "Tag lib releases from main.")
 	expires := time.Now().Add(time.Hour)
@@ -75,6 +79,8 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 		{Workspace: name, Kind: "decision", Text: "Squash-merge every pull request.", Files: []string{}, Scope: "workspace"},
 		{Workspace: name, Kind: "gotcha", Text: "Run make deps before make test.", Files: []string{}, Scope: "workspace"},
 		{Workspace: name, Kind: "gotcha", Text: "Pin Go to 1.26.", Files: []string{}, Scope: "workspace"},
+		{Workspace: name, Kind: "gotcha", Text: "Clear the build cache after a Go upgrade.", Files: []string{}, Scope: "workspace"},
+		{Workspace: name, Kind: "convention", Text: "Review every migration.", Files: []string{}, Scope: "workspace"},
 	}
 	leftOut := []portable.LeftOut{
 		{Item: "convention note in " + name + ", added " + today, Reason: "its text is 1259 bytes; version 1 holds at most 1024"},
@@ -91,7 +97,7 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 	two := portableEnv(t)
 	danaC, _ := memberIn(t, two, "Dana", two.ws.ID)
 	done := confirmed(t, danaC, protocol.MemberImportParams{Content: exported.Content, Workspaces: map[string]string{name: string(two.ws.ID)}})
-	if added := []string{"note 1 add ", "note 2 add ", "note 3 add ", "note 4 add ", "note 5 add "}; !slices.Equal(outcomes(done), added) {
+	if added := []string{"note 1 add ", "note 2 add ", "note 3 add ", "note 4 add ", "note 5 add ", "note 6 add ", "note 7 add "}; !slices.Equal(outcomes(done), added) {
 		t.Fatalf("import = %q, want %q", outcomes(done), added)
 	}
 	_, back := export(danaC)
@@ -104,13 +110,26 @@ func TestMemberExportRoundTripsTodaysNotes(t *testing.T) {
 
 	mustCall(t, aliceC, protocol.MethodMemoryRm, protocol.MemoryRmParams{WorkspaceID: ws, ID: squash}, nil)
 	add(aliceC, protocol.MemoryAddParams{Kind: protocol.MemoryKindConvention, Text: "Use bun in web/ and scripts/.", Supersedes: bun})
+	mustCall(t, bobC, protocol.MethodMemoryRm, protocol.MemoryRmParams{WorkspaceID: ws, ID: deps}, nil)
+	if err := one.db.RevokeWorkspaceGrant(ctx, one.ws.ID, bob.ID, one.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := one.db.ReviseKnowledge(ctx, one.ws.ID, pinGo.ID, 1, store.KnowledgeVersion{Body: "Pin Go to 1.27.", Source: store.MemoryFromMember, AuthorID: alice.ID}, ""); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := one.db.InvalidateKnowledge(ctx, one.ws.ID, pinGo.ID, store.KnowledgeActive, alice.ID, alice.ID, "wrong version"); err != nil {
+		t.Fatal(err)
+	}
+	next := &store.KnowledgeItem{Type: store.KnowledgeFact, WorkspaceID: one.ws.ID, ScopeKind: store.KnowledgeScopeWorkspace,
+		Current: store.KnowledgeVersion{Body: "Clear the build cache after any toolchain upgrade.", Source: store.MemoryFromMember, AuthorID: alice.ID}}
+	if _, err := one.db.SupersedeKnowledge(ctx, one.ws.ID, cache.ID, next, alice.ID); err != nil {
 		t.Fatal(err)
 	}
 	var preview protocol.MemberImportResult
 	mustCall(t, aliceC, protocol.MethodMemberImport, protocol.MemberImportParams{Content: exported.Content, DryRun: true}, &preview)
-	skipped := []string{"note 1 skip superseded on " + today + " by Alice", "note 2 skip already a note",
-		"note 3 skip removed by Alice on " + today, "note 4 skip already a note", "note 5 skip invalidated on " + today + " (wrong version)"}
+	skipped := []string{"note 1 skip superseded on " + today, "note 2 skip already a note", "note 3 skip removed by Alice on " + today,
+		"note 4 skip removed on " + today, "note 5 skip invalidated on " + today + " (wrong version)",
+		"note 6 skip superseded on " + today + " by Alice", "note 7 skip already a note"}
 	if !slices.Equal(outcomes(preview), skipped) {
 		t.Fatalf("import again = %q, want %q", outcomes(preview), skipped)
 	}

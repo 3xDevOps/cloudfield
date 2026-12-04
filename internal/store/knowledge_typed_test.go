@@ -77,7 +77,8 @@ func TestTypedKnowledgeIsTheMembersOwnWithinReach(t *testing.T) {
 
 // Notes typed before the knowledge store read the same once migrated: a
 // replaced note, an agent's and one of a session reaching a workspace
-// outside the reader's are left out.
+// outside the reader's are left out. An item no note made keeps the reach
+// of the session that wrote it after a member revises it outside one.
 func TestTypedKnowledgeAfterTheMigration(t *testing.T) {
 	t.Parallel()
 	db := seedKnowledgeV130(t, `
@@ -86,10 +87,15 @@ func TestTypedKnowledgeAfterTheMigration(t *testing.T) {
 			('note-old', 'w1', 'gotcha', 'workspace', 'member', 'Old', 'Old', 'm-ada', '', 'h2', 'note-a', 2, 2, 2),
 			('note-agent', 'w1', 'gotcha', 'workspace', 'agent', 'B', 'B', 'm-ada', 'r1', 'h3', '', NULL, 3, 3),
 			('note-lib', 'w1', 'decision', 'member', 'member', 'C', 'C', 'm-ada', 'r2', 'h4', '', NULL, 4, 4);`)
+	native := mustCreateKnowledge(t, db, &KnowledgeItem{Type: KnowledgeFact, WorkspaceID: "w1", ScopeKind: KnowledgeScopeWorkspace,
+		Current: KnowledgeVersion{Body: "D", Source: MemoryFromMember, AuthorID: "m-ada", RunID: "r2"}})
+	if _, err := db.ReviseKnowledge(context.Background(), "w1", native.ID, 1, KnowledgeVersion{Body: "E", Source: MemoryFromMember, AuthorID: "m-ada"}, ""); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		reach []domain.WorkspaceID
 		want  []string
-	}{{[]domain.WorkspaceID{"w1"}, []string{"note-a"}}, {[]domain.WorkspaceID{"w1", "w2"}, []string{"note-a", "note-lib"}}} {
+	}{{[]domain.WorkspaceID{"w1"}, []string{"note-a"}}, {[]domain.WorkspaceID{"w1", "w2"}, []string{"note-a", "note-lib", native.ID}}} {
 		items, err := db.TypedKnowledge(context.Background(), "m-ada", tc.reach)
 		if err != nil {
 			t.Fatal(err)

@@ -464,6 +464,21 @@ describe('import', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('says why it will not bring back a note removed, replaced or withdrawn here', async () => {
+    const memberImport = vi.fn(async () => preview([
+      item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'main-repo', workspace_id: workspace.id, outcome: 'skip', reason: 'already a note' }),
+      item({ item: 'note 2', text: 'Squash-merge', kind: 'decision', workspace: 'main-repo', workspace_id: workspace.id, outcome: 'skip', reason: 'removed by Alice on 2026-12-04' }),
+    ]))
+    const { dialog } = await pick(memberImport)
+    await within(dialog).findByText('Nothing new: every item is already here or was removed, replaced or withdrawn here.')
+    const notes = within(within(dialog).getByRole('list', { name: 'Team-memory notes' })).getAllByRole('listitem')
+    expect(notes.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^"Use bun".*Already here$/),
+      expect.stringMatching(/^"Squash-merge".*removed by Alice on 2026-12-04Skipped$/),
+    ])
+    expect(notes[0]!.textContent).not.toContain('already a note')
+  })
+
   it('keeps rows in file order as a workspace is chosen', async () => {
     const memberImport = vi.fn(async (p: { workspaces?: Record<string, string> }) => preview([
       item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'main-repo', workspace_id: workspace.id }),

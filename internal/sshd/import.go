@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -116,7 +118,7 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		if notes, perr = s.memory(method); perr != nil {
 			return protocol.MemberImportResult{}, perr
 		}
-		out.Items = append(out.Items, planNotes(ctx, notes, member, f.Notes, workspace)...)
+		out.Items = append(out.Items, planNotes(ctx, notes, member, f.Notes, workspace, s.memberName(ctx, actor))...)
 	}
 	files, contents := s.planFiles(member, f.Files, p)
 	out.Items = append(out.Items, files...)
@@ -282,7 +284,7 @@ func planPreferences(ctx context.Context, prefs PreferenceService, member domain
 	return items, nil
 }
 
-func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, list []portable.Note, workspace workspaceMatch) []protocol.MemberImportItem {
+func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, list []portable.Note, workspace workspaceMatch, name func(domain.MemberID) (string, error)) []protocol.MemberImportItem {
 	type key struct {
 		workspace domain.WorkspaceID
 		hash      string
@@ -306,9 +308,14 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 			continue
 		}
 		dup, err := svc.Check(ctx, member, protocol.MemoryAddParams{WorkspaceID: string(id), Kind: n.Kind, Scope: n.Scope, Text: text, Files: n.Files})
+		var match *store.KnowledgeMatch
 		var gone string
 		if err == nil && dup == "" {
-			gone, err = svc.Gone(ctx, member, id, text)
+			if match, err = svc.Match(ctx, member, id, text); err == nil && match != nil && match.State == "live" {
+				dup = match.ItemID
+			} else if match != nil {
+				gone, err = skipLabel(match, name)
+			}
 		}
 		k := key{id, store.MemoryHash(text)}
 		switch {
@@ -324,4 +331,43 @@ func planNotes(ctx context.Context, svc MemoryService, member domain.MemberID, l
 		items = append(items, it)
 	}
 	return items
+}
+
+// skipLabel is why a note matching m is skipped. It names the member the
+// match records only when name gives one, and a supersession's actor only
+// when one was recorded.
+func skipLabel(m *store.KnowledgeMatch, name func(domain.MemberID) (string, error)) (string, error) {
+	who, err := name(m.By)
+	if err != nil {
+		return "", err
+	}
+	on := m.At.Format(time.DateOnly)
+	switch {
+	case m.State == "removed" && who != "":
+		return "removed by " + who + " on " + on, nil
+	case m.State == string(store.KnowledgeInvalidated) && m.Why != "":
+		return fmt.Sprintf("invalidated on %s (%s)", on, m.Why), nil
+	case m.State == string(store.KnowledgeSuperseded) && who != "":
+		return fmt.Sprintf("superseded on %s by %s", on, who), nil
+	}
+	return m.State + " on " + on, nil
+}
+
+// memberName is the display name of a member the actor sees, empty for
+// one they do not or who no longer exists.
+func (s *Server) memberName(ctx context.Context, actor permissions.Actor) func(domain.MemberID) (string, error) {
+	sees := s.memberSight(ctx, actor)
+	return func(id domain.MemberID) (string, error) {
+		if id == "" || !sees(id) {
+			return "", nil
+		}
+		m, err := s.cfg.Store.GetMember(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return m.DisplayName, nil
+	}
 }

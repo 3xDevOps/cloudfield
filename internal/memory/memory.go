@@ -31,7 +31,7 @@ type Store interface {
 	SupersedeMemory(ctx context.Context, old string, m *store.Memory, agent bool, vet func(old *store.Memory) error, workspaces []domain.WorkspaceID) (duplicate, movedPin bool, err error)
 	SearchMemory(ctx context.Context, q store.MemoryQuery) ([]*store.Memory, error)
 	TypedKnowledge(ctx context.Context, member domain.MemberID, workspaces []domain.WorkspaceID) ([]*store.KnowledgeItem, error)
-	GoneKnowledge(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error)
+	MatchKnowledge(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (*store.KnowledgeMatch, error)
 	DuplicateMemory(ctx context.Context, workspace domain.WorkspaceID, body string, workspaces []domain.WorkspaceID) (string, error)
 	GetMemory(ctx context.Context, workspace domain.WorkspaceID, id string, workspaces []domain.WorkspaceID) (*store.Memory, []*store.Memory, error)
 	PinMemory(ctx context.Context, workspace domain.WorkspaceID, id string, by domain.MemberID, scope store.MemoryScope, vet func(*store.Memory) error) (*store.Memory, error)
@@ -448,14 +448,14 @@ func (s *Service) Typed(ctx context.Context, member domain.MemberID) ([]*store.K
 	return s.cfg.Store.TypedKnowledge(ctx, member, reach)
 }
 
-// Gone is why a note of text in workspace would bring back what member
-// can see is gone there, empty when nothing is.
-func (s *Service) Gone(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (string, error) {
+// Match is the knowledge item or removal record member can see that a
+// note of text in workspace would duplicate or bring back, nil for none.
+func (s *Service) Match(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (*store.KnowledgeMatch, error) {
 	reach, err := s.reach(ctx, member)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return s.cfg.Store.GoneKnowledge(ctx, workspace, text, reach)
+	return s.cfg.Store.MatchKnowledge(ctx, workspace, text, reach)
 }
 
 // Pin puts a note into briefs: every member's, or with scope member only

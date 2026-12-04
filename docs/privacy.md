@@ -790,11 +790,13 @@ as above.
   `cloudfield memory pin --workspace <id> --me` command that pins it
   again. Everyone in its
   workspace can read it. A note whose text is already in the workspace,
-  ignoring case and spacing, is skipped. So is one whose text matches,
-  among what you can see in that workspace, a removed note (`removed by
-  <member> on <date>`), a replaced item (`superseded on <date> by <member
-  or session>`) or a withdrawn one (`invalidated on <date> (<reason>)`).
-  Adding one needs the right to push
+  as a note or as a knowledge item, ignoring case and spacing, is
+  skipped. So is one whose text matches, among what you can see in that
+  workspace, a removed note (`removed by <member> on <date>`), or any
+  version of a replaced item (`superseded on <date> by <member>`) or a
+  withdrawn one (`invalidated on <date> (<reason>)`). The member is named
+  only when it was recorded and you can see them; otherwise the label
+  ends at the date. Adding one needs the right to push
   there, as `cloudfield memory add` does.
 - A workspace is matched by name among the workspaces you reach.
   `--workspace OLD=NEW` (repeatable) puts what the file has in `OLD` into
