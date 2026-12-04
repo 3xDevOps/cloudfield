@@ -75,7 +75,7 @@ func (e *Engine) servePack(ctx context.Context, ws domain.WorkspaceID, service s
 		args = append(args, "-c", "receive.denyDeletes=true")
 		// The bound is the repository's own setting when it has one, so
 		// passing it with -c, which outranks that setting, changes nothing.
-		if bound, err = e.workspaceBound(ctx, repo, defaultPushBound); err != nil {
+		if bound, err = e.workspaceBound(ctx, repo); err != nil {
 			return -1, err
 		}
 		args = append(args, "-c", boundKey+"="+strconv.FormatInt(bound, 10))

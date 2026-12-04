@@ -82,12 +82,12 @@ func TestWorkspaceBoundReadsOnlyTheWorkspaceRepository(t *testing.T) {
 		if c.set != "" {
 			runCheckoutGit(t, repo, "config", boundKey, c.set)
 		}
-		if got, err := e.workspaceBound(ctx, repo, defaultPushBound); err != nil || got != c.want {
+		if got, err := e.workspaceBound(ctx, repo); err != nil || got != c.want {
 			t.Fatalf("%s=%q: bound = %d, %v; want %d", boundKey, c.set, got, err, c.want)
 		}
 	}
 	runCheckoutGit(t, repo, "config", boundKey, "lots")
-	if _, err := e.workspaceBound(ctx, repo, defaultPushBound); err == nil {
+	if _, err := e.workspaceBound(ctx, repo); err == nil {
 		t.Fatal("an unreadable bound was taken")
 	}
 }
@@ -160,5 +160,19 @@ func TestAPushRefusalNoClientTakesDoesNotHoldTheTransfer(t *testing.T) {
 	defer stderr.mu.Unlock()
 	if got := stderr.got.String(); !strings.Contains(got, packTooLargeMarker) {
 		t.Fatalf("the client read %q, want git's refusal", got)
+	}
+}
+
+// A bound the workspace repository's config sets through a file it
+// includes is the bound, as it is for git.
+func TestTheBoundAnIncludedConfigSetsCounts(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	included := filepath.Join(t.TempDir(), "bound.config")
+	if err := os.WriteFile(included, []byte("[receive]\n\tmaxInputSize = 100m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "config", "include.path", included)
+	if got, err := e.workspaceBound(t.Context(), repo); err != nil || got != 100<<20 {
+		t.Fatalf("bound = %d, %v; want the included 100m", got, err)
 	}
 }
