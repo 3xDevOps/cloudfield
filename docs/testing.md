@@ -466,23 +466,12 @@ and asserts what the release does there today:
 | `usermod-busy-user` | `usermod -l` refuses a user a process runs as; `groupmod -n` renames its group anyway |
 | `restore-archive` | backups taken before and after the move, restored on a moved host, read back through the pinned client: plain `tar x` replaces the link with a directory the server does not read; `--keep-directory-symlink` puts the backup's `aether.db` beside `cloudfield.db` and the release serves the backup; an archive of only the documented list, through the plan's whole-directory steps, makes `tar` exit 2 and restores nothing, and through its mount-point steps on a plain directory restores it; a backup by the old paths after the move holds only links; a pre-move whole backup through the whole-directory steps lands in a real `/var/lib/aether`, and a start makes a new key in a new `/var/lib/cloudfield`; a post-move whole backup through the whole-directory steps, and a pre-move one through the mount-point steps on a mount, serve the backup on the same key. The release has no `migrate-names`, so the steps stop at the copy-back line |
 | `undo-original-client` | the by-hand block of a data disk without an fstab line, stopped after each line, a start that makes a new host key, then the undo with a stop first: the original pinned client reads its workspace on the original key |
-| `guard-foreground-serve` | a plain-directory host with `StateDirectory=cloudfield`, under systemd and in the foreground, keeps its real `/var/lib/aether`, key and rows |
+| `plain-dir-new-statedirectory` | on a plain-directory host, the unit with `StateDirectory=cloudfield` makes an empty `/var/lib/cloudfield`, and the release, under systemd and in the foreground, serves from its real `/var/lib/aether` with its key and rows |
 | `downgrade-by-hand` | the release before, put back by hand, refuses the release's database |
 
-A bind mount of `/srv/disk` stands in for a data disk. The other named
-cases, one for each case the plan's server host Tests paragraphs give
-PR 4, are skipped with the row they wait for: `migrate-names` (SH-3), the
-start guards (SH-1) and the restore steps (SH-5) turn theirs on, each
-failing first; the cases that need session containers, session VMs
-(`vm-guest-restored`), a real disk or a reboot need a machine, as the
-trial had. `update-through-alias-released`, `v0.9.0`'s own updater to
-`v0.10.0` on the swapped names, needs no new code but fetches both
-releases from the network; SH-1 turns it on first.
-`close-by-hand-old-binary` installs `CLOUDFIELD_SYSTEMD_UPDATE_FROM`, an
-`aether-server` with SH-1's swap record, updates it to
-`CLOUDFIELD_SYSTEMD_UPDATE_TO`, a later release with a schema step, and
-skips without both; with `v0.10.0` as `CLOUDFIELD_SYSTEMD_UPDATE_FROM` it
-fails. `go test -v` lists each with what it waits for. It needs Docker that can run privileged
+A bind mount of `/srv/disk` stands in for a data disk. The move's own
+cases, which need `migrate-names`, the start guards, the restore steps or
+a machine, are added by the rows that implement them. It needs Docker that can run privileged
 containers with a private cgroup namespace, on cgroup v2, and network
 access for the image builds. Download the release, its client and the
 release before, check them, and run it:

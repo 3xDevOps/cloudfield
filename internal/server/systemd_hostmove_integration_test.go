@@ -15,14 +15,11 @@ import (
 
 // A systemdCase is one case of the server host move (plan
 // docs/plans/2026-12-03-names-under-the-hood.md, The server host; trial
-// research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md).
-// A case with waits names the backlog row whose code it needs, or the
-// machine it needs, and is skipped until then; the row that adds the code
-// removes the skip and the case must fail before that code.
+// research/2026-12-03-names-under-the-hood/trials/results-01-systemd.md)
+// that runs against a released server.
 type systemdCase struct {
-	name  string
-	waits string
-	run   func(t *testing.T, h *systemdHost, bin systemdBinaries)
+	name string
+	run  func(t *testing.T, h *systemdHost, bin systemdBinaries)
 }
 
 var systemdCases = []systemdCase{
@@ -33,48 +30,8 @@ var systemdCases = []systemdCase{
 	{name: "usermod-busy-user", run: caseUsermodBusyUser},
 	{name: "restore-archive", run: caseRestoreArchive},
 	{name: "undo-original-client", run: caseUndoOriginalClient},
-	{name: "guard-foreground-serve", run: caseGuardForegroundServe},
+	{name: "plain-dir-new-statedirectory", run: casePlainDirNewStateDirectory},
 	{name: "downgrade-by-hand", run: caseDowngradeByHand},
-
-	{name: "update-through-alias-released", run: caseUpdateThroughAliasReleased, waits: "SH-1, as its first step, before it writes any product code: it needs no new code, but a running updater in the container that fetches v0.9.0 and v0.10.0 from the network and leaves real .prev binaries (trial U1)"},
-	{name: "close-by-hand-old-binary", run: caseCloseByHandOldBinary, waits: "SH-1: an aether-server whose updater's swap record names the real cloudfield.db on a moved host, as CLOUDFIELD_SYSTEMD_UPDATE_FROM; v0.10.0's names the aether.db link, so its closeByHand replaces the link with the snapshot"},
-	{name: "vm-guest-restored", waits: "a machine: session VMs need /dev/kvm and `aether-server vm install` (trial V1, V3 with the guest's boot id or uptime saved outside the guest before it sleeps)"},
-	{name: "sessions-through-link", waits: "a machine: session containers need the session image and Sysbox (trial D1)"},
-	{name: "umount-under-live-session", waits: "a machine: a data disk and live sessions (trial M1)"},
-	{name: "migrate-names-kill-each-step", waits: "SH-3: migrate-names killed after each step, rerun, --undo, rerun"},
-	{name: "downgrade-after-move", waits: "SH-1: its schema step makes preflight and a binary put back by hand refuse a moved host"},
-	{name: "guard-d-plain-dir", waits: "SH-3 and SH-1: migrate-names and guard (d)"},
-	{name: "fstab-start-after-reload", waits: "SH-3 and SH-1: migrate-names' printed fstab block and the start guards"},
-	{name: "bare-mount-start-before-mkdir", waits: "SH-3 and SH-1: migrate-names' printed bare-mount block and the start guards"},
-	{name: "umount-held-not-vm", waits: "SH-3: migrate-names' printed text naming the holder by fuser"},
-	{name: "omp-uid-pgrep", waits: "SH-3: migrate-names' rename of aether-omp"},
-	{name: "omp-killed-after-usermod", waits: "SH-3: migrate-names' rename of aether-omp, killed between usermod and groupmod"},
-	{name: "dropin-provenance", waits: "SH-3: a.conf only under aether-server.service.d, b.conf only under cloudfield-server.service.d, migrate-names killed mid-move, then --undo: each file in its own directory"},
-	{name: "dropin-same-name-refused", waits: "SH-3: one file name under both aether-server.service.d and cloudfield-server.service.d; migrate-names refuses before the unit exchange and names both paths"},
-	{name: "rerun-no-database", waits: "SH-3 and SH-1: migrate-names rerun on the empty root-disk directory"},
-	{name: "restore-steps", waits: "SH-3 and SH-5: both restore blocks as the docs print them, run from a sudoer's non-root shell, through migrate-names, for pre- and post-move archives, whole and of only the documented list, on a plain directory and a mount point: the backup's database, same host key, edge enrolment and push key, stored paths under /var/lib/cloudfield"},
-	{name: "restore-steps-against-live-dir", waits: "SH-3 and SH-5: a server restored by the steps compared with one restored over the live directory on v0.10.0 (invites/, assistant/, evidence/, connector/)"},
-	{name: "restore-without-copy-back", waits: "SH-1 and SH-3: the steps without the copy-back line; guard (e) refuses while the set-aside directory holds a host key"},
-	{name: "restore-plain-tar-refused", waits: "SH-1: guard (d) refuses a start after a pre-move archive restored with plain tar x, naming the fix"},
-	{name: "restore-keep-symlink-refused", waits: "SH-1: guard (b) refuses a start after a pre-move archive restored with --keep-directory-symlink, naming the fix"},
-	{name: "pre-move-archive-at-root-on-mount", waits: "SH-1: guard (d) names the root-disk case after a pre-move archive extracted at / on a mount-point host"},
-	{name: "pre-move-backup-schema", waits: "SH-3: a v0.10.0 backup restored after the move; migrate-names applies the schema steps"},
-	{name: "start-without-disk-before-undo", waits: "SH-1 and SH-3: files a start without the disk left under /var/lib/aether; a start before the undo refuses, the undo starts on the disk with the same key"},
-	{name: "mount-unit-disk", waits: "a machine and SH-3: a mount-point data directory with a `.mount` unit, with `umount` run while sessions hold files on the disk, and a failure injected at each later by-hand line, each followed by the undo block (trial M4)"},
-	{name: "update-staged-before-move", waits: "SH-3: an update staged just before migrate-names; it refuses after the stop"},
-	{name: "self-link-new-name", waits: "SH-3: migrate-names with /var/lib/cloudfield a link to itself"},
-	{name: "env-file-present-absent", waits: "SH-3: the move with aether-server.env present and absent"},
-	{name: "rows-both-prefixes", waits: "SH-3: stored rows naming /var/lib/aether and /var/lib/cloudfield, read after the move"},
-	{name: "old-install-after-move", waits: "SH-3: the release's aether-server install, scripts/install.sh --version and scripts/deploy-test.sh on a moved host"},
-	{name: "update-and-trial-rollback-after-move", waits: "SH-1 and a release the container can fetch: --version downgrade to an SH-1 release, a failing trial restoring cloudfield.db.pre-update"},
-	{name: "undo-fstab-each-line", waits: "a machine and SH-1: a data disk with an fstab line, umount while sessions hold files, the by-hand block stopped after each line; a start there serves the original disk and key (systemd mounts it again at /var/lib/aether, trial M2) or refuses, and never makes a new key; then the undo block: the disk back at /var/lib/aether with the same key, and the original pinned client reads its workspace (trial M1, M2)"},
-	{name: "restart-probes-across-move", waits: "SH-3 and a machine: the restart acceptance probes across update, migrate-names, wake of a pre-move session and SIGKILL"},
-	{name: "undo-after-reboot", waits: "a machine: a reboot at each by-hand line with the disk in fstab and without, then the undo (trial M5)"},
-	{name: "vm-saved-before-move", waits: "a machine and SH-3: a VM saved before the move and woken after it from its snapshot; BindPaths names no /var/lib/aether, the guest's processes and memory survive (trial V2)"},
-	{name: "vm-running-at-move", waits: "a machine and SH-3: a VM running at the move, saved and woken after it (trial V3)"},
-	{name: "vm-cold-started", waits: "a machine and SH-3: a VM cold-started after the move; no unit names /var/lib/aether; relaunch of a pre-move session (trial V4)"},
-	{name: "freeze-and-stats-after-move", waits: "a machine and SH-3: freeze and stats of a container and a VM made before the move"},
-	{name: "omp-broker-vm-host", waits: "a machine and SH-3: a VM host with and without a running omp broker at the move"},
 }
 
 // TestIntegrationSystemdHostMove runs every case on every systemd version
@@ -98,9 +55,6 @@ func TestIntegrationSystemdHostMove(t *testing.T) {
 			image := buildSystemdImage(t, rel)
 			for _, c := range systemdCases {
 				t.Run(c.name, func(t *testing.T) {
-					if c.waits != "" {
-						t.Skip("waits for " + c.waits)
-					}
 					h := startSystemdHost(t, rel, image)
 					h.installRelease(bin)
 					c.run(t, h, bin)
@@ -314,116 +268,6 @@ mv /var/lib/cloudfield/aether.db /var/lib/cloudfield/cloudfield.db
 ln -s cloudfield.db /var/lib/cloudfield/aether.db
 systemctl daemon-reload
 systemctl enable cloudfield-server`
-
-// caseUpdateThroughAliasReleased: v0.9.0 installed as its install.sh
-// leaves it, swapped to layout H with data-dir /var/lib/cloudfield, then
-// its own updater to v0.10.0 through the alias: the real files are
-// replaced and keep the links at the old names, .prev takes the real names
-// and holds the v0.9.0 files, and the unit runs the new cloudfield-server
-// (trial U1).
-func caseUpdateThroughAliasReleased(t *testing.T, h *systemdHost, bin systemdBinaries) {
-	if bin.previous == "" {
-		t.Skipf("set %s to v0.9.0's aether-server", systemdPreviousEnv)
-	}
-	h.copyIn(bin.server, "/root/aether-server.release")
-	h.copyIn(bin.previous, "/root/aether-server.previous")
-	h.must(`systemctl disable --now aether-server
-rm -f /usr/local/bin/aether /usr/local/bin/aether-server /usr/local/bin/cloudfield /usr/local/bin/cloudfield-server
-rm -f /etc/systemd/system/aether-server.service /etc/systemd/system/cloudfield-server.service
-rm -rf /etc/aether /var/lib/aether
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/v0.9.0/scripts/install.sh | sh -s -- --version v0.9.0 --role none
-aether-server install >/dev/null
-echo AETHER_NO_UPDATE_CHECK=1 > /etc/aether/aether-server.env
-systemctl daemon-reload
-systemctl enable --now aether-server`)
-	h.waitServing("aether-server")
-	h.must("cmp /usr/local/bin/aether-server /root/aether-server.previous")
-	h.linkClient()
-	key := h.hostKey("/var/lib/aether")
-	h.must(layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\ncp /usr/local/bin/cloudfield /root/aether.previous\nsystemctl start aether-server")
-	h.waitServing("cloudfield-server")
-	h.copyIn(bin.client, "/root/aether.release")
-
-	h.must("cloudfield-server update --version v0.10.0")
-	h.waitServing("cloudfield-server")
-	h.requireLink("/usr/local/bin/aether-server", "cloudfield-server")
-	h.requireLink("/usr/local/bin/aether", "cloudfield")
-	h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
-	h.must(`cmp /usr/local/bin/cloudfield-server /root/aether-server.release
-cmp /usr/local/bin/cloudfield-server.prev /root/aether-server.previous
-cmp /usr/local/bin/cloudfield /root/aether.release
-cmp /usr/local/bin/cloudfield.prev /root/aether.previous
-test ! -L /usr/local/bin/cloudfield-server.prev
-test ! -L /usr/local/bin/cloudfield.prev
-test ! -e /usr/local/bin/aether-server.prev
-test ! -e /usr/local/bin/aether.prev`)
-	if got := h.must("readlink /proc/$(systemctl show -p MainPID --value aether-server)/exe"); got != "/usr/local/bin/cloudfield-server" {
-		t.Fatalf("after the update the unit runs %q, want /usr/local/bin/cloudfield-server", got)
-	}
-	if got := h.hostKey("/var/lib/cloudfield"); got != key {
-		t.Fatalf("host key after the update is %s, want %s", got, key)
-	}
-	out, err := h.run("trial", "cloudfield server update --status </dev/null")
-	if err != nil || !strings.Contains(out, "applied v0.9.0 -> v0.10.0") {
-		t.Fatalf("update status: %v %q", err, out)
-	}
-	if out, err = h.clientWorkspaces(); err != nil || !strings.Contains(out, "demo") {
-		t.Fatalf("the client after the update: %v %q", err, out)
-	}
-}
-
-// caseCloseByHandOldBinary: CLOUDFIELD_SYSTEMD_UPDATE_FROM, an
-// aether-server with SH-1's swap record, replaces the installed release; on
-// layout H its own updater updates to CLOUDFIELD_SYSTEMD_UPDATE_TO, a later
-// release with a schema step, and writes the record. The record is set back
-// to verifying with a snapshot taken before the update, the state of a trial
-// the new binary has not committed, and UPDATE_FROM is put back by hand by
-// the new manual rollback line. Its closeByHand must restore the snapshot
-// onto the real cloudfield.db and leave aether.db a link (plan, aether.db:
-// Tests). With v0.10.0 as UPDATE_FROM the record names the aether.db link,
-// which closeByHand replaces, and the case fails.
-func caseCloseByHandOldBinary(t *testing.T, h *systemdHost, _ systemdBinaries) {
-	from, to := os.Getenv(systemdUpdateFromEnv), os.Getenv(systemdUpdateToEnv)
-	if from == "" || to == "" {
-		t.Skipf("set %s to an aether-server with SH-1's swap record and %s to a later release with a schema step", systemdUpdateFromEnv, systemdUpdateToEnv)
-	}
-	h.copyIn(from, "/root/aether-server.release")
-	h.linkClient()
-	key := h.hostKey("/var/lib/aether")
-	h.must(`systemctl stop aether-server
-cp /root/aether-server.release /usr/local/bin/aether-server
-` + layoutH + "\ncloudfield-server config set data-dir /var/lib/cloudfield >/dev/null\nsystemctl start aether-server")
-	h.waitServing("cloudfield-server")
-	h.must(`systemctl stop aether-server
-sqlite3 /var/lib/cloudfield/cloudfield.db '.backup /root/before-update.db'
-systemctl start aether-server`)
-	h.waitServing("cloudfield-server")
-
-	h.must("cloudfield-server update --version " + to)
-	h.waitServing("cloudfield-server")
-	if out, err := h.run("trial", "cloudfield workspace add after-update </dev/null"); err != nil {
-		t.Fatalf("add a workspace after the update: %v\n%s", err, out)
-	}
-	const record = "/var/lib/cloudfield/server-update/swap.json"
-	h.must(`grep -q '"phase":"applied"' ` + record + ` && grep -q '"database":"' ` + record + ` && grep -q '"schema_before":' ` + record)
-	h.must(`systemctl stop aether-server
-cp /root/before-update.db /var/lib/cloudfield/server-update/cloudfield.db.pre-update
-sed -i -e 's/"phase":"applied"/"phase":"verifying"/' -e 's/"recorded":true/"recorded":false/' -e 's#"schema_before":#"snapshot":"/var/lib/cloudfield/server-update/cloudfield.db.pre-update","schema_before":#' ` + record + `
-mv /usr/local/bin/cloudfield-server.prev /usr/local/bin/cloudfield-server
-` + startAfterReset)
-	h.waitServing("cloudfield-server")
-	h.must("cmp /usr/local/bin/cloudfield-server /root/aether-server.release")
-	h.must(`grep -q '"phase":"rolled_back"' ` + record + ` && grep -q 'started instead of' ` + record)
-	h.requireLink("/var/lib/aether", "cloudfield")
-	h.requireLink("/var/lib/cloudfield/aether.db", "cloudfield.db")
-	h.must("test -f /var/lib/cloudfield/cloudfield.db && test ! -L /var/lib/cloudfield/cloudfield.db && test ! -e /var/lib/cloudfield/server-update/cloudfield.db.pre-update")
-	if got := h.rows("/var/lib/cloudfield/cloudfield.db"); got != "1" {
-		t.Fatalf("%s workspaces after the rollback by hand, want the snapshot's 1", got)
-	}
-	if got := h.hostKey("/var/lib/cloudfield"); got != key {
-		t.Fatalf("host key after the rollback by hand is %s, want %s", got, key)
-	}
-}
 
 // caseSliceAlias: cloudfield.slice as a link to aether.slice loads as a
 // slice of its own, without aether.slice's weights (trial S5).
@@ -734,14 +578,12 @@ mount --bind /srv/disk /var/lib/aether
 	}
 }
 
-// caseGuardForegroundServe holds the guard case: a plain-directory host's
-// real /var/lib/aether is never moved aside. The state it needs runs now:
-// the unit with StateDirectory=cloudfield, as migrate-names' unit step
-// writes it, started by systemd, makes an empty /var/lib/cloudfield, and
-// the release then serves from the real /var/lib/aether, under systemd and
-// in the foreground. What a start refuses there is SH-1's guard (d) on
-// SH-3's half-moved state.
-func caseGuardForegroundServe(t *testing.T, h *systemdHost, _ systemdBinaries) {
+// casePlainDirNewStateDirectory: on a plain-directory host the unit with
+// StateDirectory=cloudfield, as migrate-names' unit step writes it, started
+// by systemd, makes an empty /var/lib/cloudfield, and the release serves
+// from the real /var/lib/aether with its key and rows, under systemd and in
+// the foreground (the state of the plan's named case guard-foreground-serve).
+func casePlainDirNewStateDirectory(t *testing.T, h *systemdHost, _ systemdBinaries) {
 	h.linkClient()
 	key := h.hostKey("/var/lib/aether")
 	check := func() {
@@ -767,9 +609,6 @@ systemctl restart aether-server`)
 timeout 10 aether-server serve --config /etc/aether/server.conf >/root/serve.log 2>&1 && exit 1 || test $? = 124`)
 	h.must("grep -F '(data dir /var/lib/aether)' /root/serve.log")
 	check()
-	t.Run("refusal", func(t *testing.T) {
-		t.Skip("waits for SH-1's guard (d) and SH-3's migrate-names: no refusal names a step that moves the real /var/lib/aether aside or mounts a disk that does not exist")
-	})
 }
 
 // caseDowngradeByHand: the release before, put back by hand over the

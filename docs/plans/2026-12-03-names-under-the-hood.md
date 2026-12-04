@@ -1561,7 +1561,7 @@ case `dropin-under-alias`, the installed layout). So the command need not
 move `aether-server.service.d/`, but before the exchange it refuses a file
 name both directories hold and names both paths: until the exchange the
 old directory's file is the one read, after it the new one's would be,
-silently (named case `dropin-same-name-refused`). A file the operator
+silently (named case `dropin-same-name-refused`, to be added with SH-3). A file the operator
 writes into `cloudfield-server.service.d/` after the move under a name the
 old directory also holds hides the old one. That an operator's drop-ins under the old name keep
 applying rests on systemd listing their paths (`DropInPaths`), and, for an
