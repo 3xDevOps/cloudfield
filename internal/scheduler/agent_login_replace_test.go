@@ -558,20 +558,61 @@ func TestSignInAgainOnSessionVMsGivesTheLoginANewDirectory(t *testing.T) {
 		t.Fatalf("the login after the reconcile = %s, %v", data, err)
 	}
 
-	// Switched to containers, the server still gives a renewed login a new
-	// directory: a VM that outlived the switch may serve the current one.
-	e.sched.cfg.Runtime = e.rt
-	outlived := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
-	if err := e.db.CreateRun(ctx, outlived); err != nil {
+}
+
+// A login signed in again on a server with session VMs gets a new directory
+// at every later sign-in again on containers too: a VM that outlived the
+// server's switch to containers may still serve the current one.
+func TestSignInAgainOnContainersKeepsARenewedLoginsDirectory(t *testing.T) {
+	e := newSignInEnv(t)
+	ctx := t.Context()
+	work := e.addWork(t, false)
+	const vmSignIn domain.LoginID = "lgn-vmsign00000"
+	dir, err := e.logins.Add(e.member.ID, "claude", vmSignIn)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false)); err != nil {
-		t.Fatalf("sign in again after a switch to containers: %v", err)
+	if err = os.WriteFile(filepath.Join(dir, memberhome.LoginCredentials), []byte(againLoginFile), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if latest, err := e.logins.Path(e.member.ID, "claude", work.ID); err != nil || latest == now {
-		t.Fatalf("the login's directory after a sign-in again on containers = %s, %v; want a new one", latest, err)
+	base, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(filepath.Join(now, memberhome.LoginCredentials)); err != nil || string(data) != againLoginFile {
-		t.Fatalf("the directory a VM may still serve holds %s, %v after a sign-in again on containers; want it as it was", data, err)
+	identity, err := os.ReadFile(filepath.Join(base, "identity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "identity.json"), identity, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.logins.Renew(e.member.ID, "claude", vmSignIn, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	served, err := e.logins.Path(e.member.ID, "claude", work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startScheduler(t, e.sched)
+	waitFor(t, "recovery", func() bool {
+		select {
+		case <-e.sched.recoveryReady:
+			return true
+		default:
+			return false
+		}
+	})
+	outlived := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err = e.db.CreateRun(ctx, outlived); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.replace(t, work.ID, e.saving(t, "ada@work.example.test", "org-work", false)); err != nil {
+		t.Fatalf("sign in again on containers: %v", err)
+	}
+	if latest, pathErr := e.logins.Path(e.member.ID, "claude", work.ID); pathErr != nil || latest == served {
+		t.Fatalf("the login's directory after a sign-in again on containers = %s, %v; want a new one", latest, pathErr)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(served, memberhome.LoginCredentials)); readErr != nil || string(data) != againLoginFile {
+		t.Fatalf("the directory a VM may still serve holds %s, %v after a sign-in again on containers; want it as it was", data, readErr)
 	}
 }
