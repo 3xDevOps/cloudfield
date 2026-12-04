@@ -74,8 +74,8 @@ func TestAProgramOfAnotherHomeIsBoundWhereTheSessionSeesIt(t *testing.T) {
 		{HostPath: owner, Subpath: ".local/bin", ContainerPath: "/root/.aether/account/bin", ReadOnly: true},
 	}
 	spec.Programs = []runtime.Program{
-		{Home: owner, Executable: "unshared", Dirs: map[string]string{".local/lib": "/root/.aether/account/lib"}},
-		{Home: owner, Executable: "omp", Dirs: map[string]string{".local/bin": "/root/.aether/account/bin"}},
+		{Home: spec.Mounts[0].HostPath, Target: "/root", Owner: owner, Executable: "unshared", Dirs: map[string]string{".local/lib": "/root/.aether/account/lib"}},
+		{Home: spec.Mounts[0].HostPath, Target: "/root", Owner: owner, Executable: "omp", Dirs: map[string]string{".local/bin": "/root/.aether/account/bin"}},
 	}
 	h.createStarted("run-a", spec)
 	h.engine.builds.Wait()

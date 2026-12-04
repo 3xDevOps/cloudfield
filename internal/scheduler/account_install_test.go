@@ -140,7 +140,7 @@ func TestASessionVMLoadsABorrowedInstallationFromTheOwnersHome(t *testing.T) {
 	e := newShareEnv(t, vms)
 	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
 	installClaude(t, e.ownerHome)
-	want := []runtime.Program{{Home: e.ownerHome, Executable: "claude", Dirs: map[string]string{
+	want := []runtime.Program{{Home: e.adaHome, Target: "/root", Owner: e.ownerHome, Executable: "claude", Dirs: map[string]string{
 		".local/bin":          "/root/.aether/account/bin",
 		".local/share/claude": "/root/.local/share/claude",
 	}}}

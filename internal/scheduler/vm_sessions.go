@@ -91,7 +91,7 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, member domain.MemberID, prof
 func vmPrograms(homePath, home string, borrowed []runtime.Mount, profile harness.Profile, acp bool) []runtime.Program {
 	from := runtime.Program{Home: homePath, Target: home}
 	if len(borrowed) > 0 {
-		from = runtime.Program{Home: borrowed[0].HostPath, Dirs: map[string]string{}}
+		from.Owner, from.Dirs = borrowed[0].HostPath, map[string]string{}
 		for _, m := range borrowed {
 			from.Dirs[m.Subpath] = m.ContainerPath
 		}

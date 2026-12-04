@@ -31,6 +31,9 @@ func (e *engine) attachPrograms(rec *record) error {
 		return err
 	}
 	for _, p := range rec.Programs {
+		if p.Owner != "" {
+			p.Home = p.Owner
+		}
 		unit := e.programUnit(p)
 		target, visible := programTarget(p, unit)
 		if !visible {
@@ -56,7 +59,7 @@ func programTarget(p runtime.Program, unit string) (string, bool) {
 	if unit == "" {
 		return "", false
 	}
-	if p.Dirs == nil {
+	if p.Owner == "" {
 		return path.Join(p.Target, unit), true
 	}
 	for dir, target := range p.Dirs {

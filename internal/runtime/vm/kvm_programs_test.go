@@ -142,7 +142,7 @@ func TestKVMABorrowedAgentProgramLoadsFromItsDisk(t *testing.T) {
 			{HostPath: launcher, ContainerPath: "/root"},
 			{HostPath: owner, Subpath: ".local/bin", ContainerPath: bin, ReadOnly: true},
 		},
-		Programs: []runtime.Program{{Home: owner, Executable: "agent", Dirs: map[string]string{".local/bin": bin}}},
+		Programs: []runtime.Program{{Home: launcher, Target: "/root", Owner: owner, Executable: "agent", Dirs: map[string]string{".local/bin": bin}}},
 	}
 	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
 		t.Fatal(err)
