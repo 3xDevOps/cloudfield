@@ -809,13 +809,20 @@ consequences below; with `--dry-run` it stops there and writes nothing.
 
 Every other field of those files is left out and counted, never copied:
 Claude Code also reads a gateway URL, MCP tokens and plugin secrets from its
-file, and `hosts.yml` can hold other hosts. A file that does not parse is
+file, and `hosts.yml` can hold other hosts. A named field is carried only as
+a string, number, boolean or null (`scopes` as a list of strings); one
+holding anything else is left out and counted the same way. Codex is shown
+as the login it uses: `auth_mode`, else the API key when there is one, else
+the ChatGPT sign-in, and is skipped when that login has no key or token. A
+file that does not parse is
 left out and listed. An empty login file holds no sign-in and is skipped,
 such as the placeholder a teammate's shared account is mounted over.
 
 Left out, to sign in again on the other server: a Claude Code Console
 sign-in, in the home or as an added login; every other agent's login, since
-no list of its fields exists yet; your assistant's sign-in. Your commit
+no list of its fields exists yet, including each agent you added with
+`cloudfield agent add --login`, named without reading its files; your
+assistant's sign-in. Your commit
 signing key is left out too: `cloudfield github connect` makes a new one
 there. Never included: accounts teammates share with you, workspace secrets
 and the server's keys.
@@ -834,10 +841,16 @@ Press Enter at the passphrase prompt and the CLI makes one, ten random words
 as the `age` tool makes them, and shows it once on the terminal. A
 passphrase you type is asked twice and needs at least 15 characters, a floor
 that does not stop guessing on a stolen file. The CLI reads it only from a
-terminal. It travels to the server in the request, over your own
+terminal and shows a made one only on one: with stdin or stderr redirected,
+`--logins` refuses, and a failed write of the passphrase stops the export
+before anything is written. `--out` cannot be the sign-ins file's own name.
+It travels to the server in the request, over your own
 authenticated connection; the server encrypts the file in memory, writes
 nothing to the data directory or your home, and does not store, log or
-return the passphrase. The server's operator could still see it.
+return the passphrase. The server's operator could still see it. Encrypting
+takes about 256 MiB, so the server encrypts one sign-ins file at a time and
+refuses another meanwhile with `the server is encrypting another sign-ins
+file; retry in a few seconds`.
 
 The file is [age](https://github.com/C2SP/C2SP/blob/main/age.md) v1 with a
 passphrase (scrypt at work factor 18), ASCII-armored, written by
@@ -850,11 +863,18 @@ it yet.
 
 Only you export your sign-ins, from the `cloudfield` CLI, and only with the
 right to launch sessions; viewers, teammates, admins, the assistant and
-connected apps cannot, and no session tool offers it. A session that finds
-a `cloudfield` CLI login in your home is you to the server: it can export
-with a passphrase it picks and so gain what it cannot read today, your
-Linear key and every added Claude Code login. Keep CLI logins out of the
-homes your sessions mount ([security.md](security.md#always-allow)).
+connected apps cannot, and no session tool offers it. The server cannot
+tell you from anything it takes for you, and that can export with a
+passphrase it picks and so gain what it cannot read today, your Linear key
+and every added Claude Code login:
+
+- A session that holds your `cloudfield` CLI login, which it finds in your
+  home. Keep CLI logins out of the homes your sessions mount
+  ([security.md](security.md#always-allow)).
+- Any program on a tailnet device the server knows as yours, including
+  another OS user's or a background program on a shared machine
+  ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)). Tag a
+  machine you share, or do not share the device you sign in from.
 
 Before the file is returned, the server tells you on every device you turned
 notifications on for, and in Slack when you linked it, regardless of quiet
@@ -864,7 +884,9 @@ When the server cannot look up your devices in its own store, no file is
 returned. When Slack refuses the notice, the file is still returned and
 `cloudfield export --logins` prints `slack notice failed: <error>` after it.
 With no device turned on and no Slack link, nobody is told, and the audit
-entry is the only record. Each sign-ins export is in the audit history as a security entry with the encrypted file's
+entry is the only record. The audit entry is written before the file is
+returned, and when it cannot be written no file is returned. Each sign-ins
+export is in the audit history as a security entry with the encrypted file's
 SHA-256 as its target and none of its content; a dry run and a refused
 export are recorded with no target.
 

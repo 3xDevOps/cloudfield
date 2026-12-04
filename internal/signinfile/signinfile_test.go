@@ -49,6 +49,15 @@ func TestKeepCarriesOnlyNamedFields(t *testing.T) {
 	if _, dropped, err = Keep([]byte(`{"auth_mode":"proxy"}`), Fields[CodexFile]); err != nil || !slices.Equal(dropped, []string{`auth_mode "proxy"`}) {
 		t.Fatalf("an unknown auth mode: dropped %q, %v", dropped, err)
 	}
+	typed := `{"claudeAiOauth":{"scopes":{"made-up":"nested"},"clientId":["made-up"],"expiresAt":1,"subscriptionType":null}}`
+	if fields, dropped, err = Keep([]byte(typed), Fields[ClaudeFile]); err != nil || !slices.Equal(dropped, []string{"claudeAiOauth.clientId", "claudeAiOauth.scopes"}) ||
+		string(fields["claudeAiOauth"]) != `{"expiresAt":1,"subscriptionType":null}` {
+		t.Fatalf("structured values: kept %s, dropped %q, %v", fields["claudeAiOauth"], dropped, err)
+	}
+	if _, dropped, err = Keep([]byte(`{"last_refresh":{"made-up":"nested"},"tokens":{"access_token":["made-up"]}}`), Fields[CodexFile]); err != nil ||
+		!slices.Equal(dropped, []string{"last_refresh", "tokens.access_token"}) {
+		t.Fatalf("structured codex values: dropped %q, %v", dropped, err)
+	}
 	if _, _, err = Keep([]byte(`["made-up-token"]`), Fields[ClaudeFile]); !errors.Is(err, ErrNotObject) || strings.Contains(err.Error(), "made-up") {
 		t.Fatalf("a JSON array = %v, want ErrNotObject without the content", err)
 	}

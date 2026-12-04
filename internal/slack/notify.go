@@ -130,8 +130,8 @@ func (s *Service) Clear(ctx context.Context, id domain.RunID) error {
 }
 
 // Notice posts a new message, which Slack notifies of, to the member's
-// linked DM; a member with no link hears nothing. Like Need, it returns an
-// error only when trying again could deliver n.
+// linked DM; a member with no link hears nothing. A link that no longer
+// works is a push.Final error, which trying again cannot cure.
 func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Notice) error {
 	link, err := s.cfg.Store.GetSlackLink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
@@ -142,8 +142,7 @@ func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Not
 	}
 	c, err := s.local(ctx, link)
 	if err != nil {
-		logged("show a workspace notice", err, "member", member)
-		return nil
+		return push.Final{Err: err}
 	}
 	var info protocol.ServerInfoResult
 	if err = call(ctx, c, protocol.MethodServerInfo, nil, &info); err != nil {

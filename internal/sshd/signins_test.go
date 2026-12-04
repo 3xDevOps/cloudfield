@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -98,6 +99,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	})
 	aliceKey, alice := addMember(t, e, "Alice", domain.RoleCollaborator, false)
 	bobKey, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	caraKey, cara := addMember(t, e, "Cara", domain.RoleCollaborator, false)
 	vicKey, _ := addMember(t, e, "Vic", domain.RoleViewer, false)
 
 	home, err := homes.Path(alice.ID)
@@ -105,16 +107,21 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixture(t, home, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"made-up-claude-access","refreshToken":"made-up-claude-refresh",`+
-		`"subscriptionType":"max","gatewayUrl":"https://made-up-gateway-url.example"},"mcpOAuth":{"srv":{"accessToken":"made-up-mcp"}}}`)
+		`"subscriptionType":"max","scopes":["user:inference"],"rateLimitTier":{"made-up-nested":"x"},"gatewayUrl":"https://made-up-gateway-url.example"},"mcpOAuth":{"srv":{"accessToken":"made-up-mcp"}}}`)
 	writeFixture(t, home, ".claude.json", `{"oauthAccount":{"emailAddress":"alice@example.com","organizationUuid":"org-test","organizationName":"Test Org"}}`)
 	writeFixture(t, home, ".config/anthropic/configs/default.json", `{"authentication":{"type":"user_oauth"}}`)
 	writeFixture(t, home, ".config/anthropic/credentials/default.json", `{"refresh_token":"made-up-console"}`)
-	writeFixture(t, home, ".codex/auth.json", `{"auth_mode":"chatgpt","tokens":{"refresh_token":"made-up-codex"},"model_provider":"made-up-gateway"}`)
+	writeFixture(t, home, ".codex/auth.json", `{"auth_mode":"chatgpt","tokens":{"refresh_token":"made-up-codex"},"last_refresh":["made-up-nested-codex"],"model_provider":"made-up-gateway"}`)
 	writeFixture(t, home, ".config/gh/hosts.yml", "github.com:\n  user: octo-test\n  oauth_token: made-up-gh\n  git_protocol: https\n  extra_key: made-up-extra\n"+
 		"ghe.example.com:\n  user: other\n  oauth_token: made-up-ghe\n")
 	writeFixture(t, home, ".copilot/config.json", `{"made-up":"copilot"}`)
 	if err = keys.Put(alice.ID, "made-up-linear"); err != nil {
 		t.Fatal(err)
+	}
+	for name, def := range map[string]string{"cursor-test": `{"CredentialPaths":["~/.cursor-test/auth.json"]}`, "nologin-test": `{}`} {
+		if err = e.db.UpsertHarnessDefinition(ctx, &store.HarnessDefinition{MemberID: alice.ID, Name: name, Definition: []byte(def)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	added := func(id domain.LoginID, name, credentials string, identity memberhome.LoginIdentity) string {
 		dir, addErr := logins.Add(alice.ID, signinfile.Claude, id)
@@ -146,9 +153,9 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSignIns := []protocol.MemberSignIn{
-		{Agent: "claude", Login: "default", Kind: "subscription", Account: "max, alice@example.com, Test Org", Moves: true, Dropped: 2},
+		{Agent: "claude", Login: "default", Kind: "subscription", Account: "max, alice@example.com, Test Org", Moves: true, Dropped: 3},
 		{Agent: "claude", Login: "work", Kind: "subscription", Account: "team, alice@example.com, Work Org", Moves: true, Dropped: 1},
-		{Agent: "codex", Login: "default", Kind: "ChatGPT sign-in", Moves: true, Dropped: 1},
+		{Agent: "codex", Login: "default", Kind: "ChatGPT sign-in", Moves: true, Dropped: 2},
 		{Agent: "github", Login: "octo-test", Kind: "gh token", Dropped: 2},
 		{Agent: "linear", Login: "default", Kind: "API key"},
 	}
@@ -162,7 +169,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 			t.Fatalf("the Console login is left out as %q", l.Reason)
 		}
 	}
-	if want := []string{"Claude Code Console sign-in", `Claude Code login "ops"`, "copilot", "your assistant's sign-in, if any", "your commit signing key"}; !slices.Equal(leftOut, want) {
+	if want := []string{"Claude Code Console sign-in", `Claude Code login "ops"`, "cursor-test", "copilot", "your assistant's sign-in, if any", "your commit signing key"}; !slices.Equal(leftOut, want) {
 		t.Fatalf("left out %q, want %q", leftOut, want)
 	}
 	if len(notices.notices()) != 0 {
@@ -184,6 +191,12 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	notices.mu.Lock()
 	notices.failing, notices.slackFailing = false, true
 	notices.mu.Unlock()
+	e.srv.sealing.Lock()
+	err = aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, nil)
+	e.srv.sealing.Unlock()
+	if rpcCode(err) != protocol.CodeConflict || strings.Contains(err.Error(), pass) || !strings.Contains(err.Error(), "retry") || len(notices.notices()) != 0 {
+		t.Fatalf("an export while another is encrypted = %v, told %+v; want busy, untold", err, notices.notices())
+	}
 
 	var res protocol.MemberSignInsExportResult
 	if err = aliceC.Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, &res); err != nil {
@@ -211,12 +224,12 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	if err = json.Unmarshal(plain, &payload); err != nil || payload.Format != signinfile.Format || len(payload.SignIns) != 5 {
 		t.Fatalf("payload %s, %v", plain, err)
 	}
-	for _, want := range []string{"made-up-claude-refresh", "made-up-work-refresh", "made-up-client", "made-up-codex", "made-up-gh", "made-up-linear", "Work Org", `"slot":"work"`} {
+	for _, want := range []string{"made-up-claude-refresh", `"scopes":["user:inference"]`, "made-up-work-refresh", "made-up-client", "made-up-codex", "made-up-gh", "made-up-linear", "Work Org", `"slot":"work"`} {
 		if !strings.Contains(string(plain), want) {
 			t.Errorf("the payload lacks %s:\n%s", want, plain)
 		}
 	}
-	for _, leak := range []string{"made-up-mcp", "made-up-plugin", "made-up-gateway", "made-up-ghe", "made-up-replaced", "made-up-console", "made-up-gateway-url", "made-up-extra", "copilot", string(alice.ID), home, data} {
+	for _, leak := range []string{"made-up-nested", "made-up-mcp", "made-up-plugin", "made-up-gateway", "made-up-ghe", "made-up-replaced", "made-up-console", "made-up-gateway-url", "made-up-extra", "copilot", string(alice.ID), home, data} {
 		if strings.Contains(string(plain), leak) {
 			t.Errorf("the payload holds %q:\n%s", leak, plain)
 		}
@@ -229,6 +242,12 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	var none protocol.MemberSignInsExportResult
 	if err = controlAs(t, e, bobKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 || len(none.LeftOut) != 2 {
 		t.Fatalf("a placeholder for a shared account = %+v, %v; want no sign-in and only the fixed two left out", none, err)
+	}
+	if err = controlAs(t, e, caraKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 {
+		t.Fatalf("a member with no home = %+v, %v; want no sign-in", none, err)
+	}
+	if _, err = os.Lstat(filepath.Join(data, "homes", string(cara.ID))); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a dry run made a home: %v", err)
 	}
 	if err = controlAs(t, e, vicKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, nil); rpcCode(err) != protocol.CodeDenied {
 		t.Fatalf("a viewer's export = %v, want denied", err)
@@ -271,10 +290,73 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 		}
 	}
 	// Newest first: the assistant's, the app's and the connector's
-	// refusals, the file, the refusal the member could not be told of, the
-	// short passphrase and the dry run.
-	if len(got) != 7 || got[3].Target != res.SHA256 || !got[3].Security || got[3].Via != ViaCLI || got[3].Code != 0 ||
+	// refusals, the file, the busy refusal, the refusal the member could
+	// not be told of, the short passphrase and the dry run.
+	if len(got) != 8 || got[3].Target != res.SHA256 || !got[3].Security || got[3].Via != ViaCLI || got[3].Code != 0 ||
 		slices.ContainsFunc(slices.Delete(slices.Clone(got), 3, 4), func(a *store.AuditEntry) bool { return a.Security || a.Target != "" }) {
-		t.Fatalf("audit entries = %+v, want seven, the file's alone a security entry by its SHA-256", got)
+		t.Fatalf("audit entries = %+v, want eight, the file's alone a security entry by its SHA-256", got)
+	}
+}
+
+// auditFails is a store whose audit history refuses every entry.
+type auditFails struct {
+	store.Store
+	store.HandoffOutboxStore
+}
+
+func (auditFails) AddAudit(context.Context, *store.AuditEntry) error {
+	return errors.New("audit history unwritable in this test")
+}
+
+func (auditFails) ListAudit(context.Context, store.AuditQuery) ([]*store.AuditEntry, error) {
+	return nil, nil
+}
+
+// A sign-ins file whose security entry cannot be written is not returned.
+func TestMemberSignInsExportNeedsItsAuditEntry(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	homes, err := memberhome.New(filepath.Join(data, "homes"), filepath.Join(data, "caches"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, func(c *Config) {
+		c.Homes = homes
+		c.Store = auditFails{Store: c.Store, HandoffOutboxStore: c.Store.(store.HandoffOutboxStore)}
+	})
+	key, alice := addMember(t, e, "Alice", domain.RoleCollaborator, false)
+	home, err := homes.Path(alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, home, signinfile.ClaudeFile, `{"claudeAiOauth":{"refreshToken":"made-up-refresh"}}`)
+	const pass = "made-up-passphrase-for-this-test"
+	var res protocol.MemberSignInsExportResult
+	err = controlAs(t, e, key).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{Passphrase: pass}, &res)
+	if err == nil || !strings.Contains(err.Error(), "audit history unwritable") || strings.Contains(err.Error(), pass) || res.Content != nil {
+		t.Fatalf("an export with no audit entry = %v, %d bytes; want refused, no file", err, len(res.Content))
+	}
+}
+
+// Codex's kind is the login Codex uses, and needs that login's key or
+// token.
+func TestCodexKindFollowsCodex(t *testing.T) {
+	for file, want := range map[string]string{
+		`{"auth_mode":"apikey","OPENAI_API_KEY":"made-up-key","tokens":{}}`:     "API key",
+		`{"OPENAI_API_KEY":"made-up-key","tokens":{}}`:                          "API key",
+		`{"OPENAI_API_KEY":"made-up-key","tokens":{"refresh_token":"made-up"}}`: "API key",
+		`{"auth_mode":"chatgpt","OPENAI_API_KEY":"made-up-key","tokens":{}}`:    "",
+		`{"auth_mode":"chatgpt","tokens":{"refresh_token":"made-up"}}`:          "ChatGPT sign-in",
+		`{"tokens":{"access_token":"made-up"}}`:                                 "ChatGPT sign-in",
+		`{"auth_mode":"apikey","tokens":{"refresh_token":"made-up"}}`:           "",
+		`{"tokens":{}}`: "",
+	} {
+		fields, _, err := signinfile.Keep([]byte(file), signinfile.Fields[signinfile.CodexFile])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, moves := codexKind(fields); got != want || moves != (want == "ChatGPT sign-in") {
+			t.Errorf("%s = %q, %v; want %q", file, got, moves, want)
+		}
 	}
 }

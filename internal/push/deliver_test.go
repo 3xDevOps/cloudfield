@@ -7,9 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/cost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 func TestDeliverTagsTheNotificationWithItsTopic(t *testing.T) {
@@ -105,4 +109,66 @@ type failingNoticeSink struct{ noticeSink }
 
 func (failingNoticeSink) Notice(context.Context, domain.MemberID, Notice) error {
 	return errors.New("slack unreachable in this test")
+}
+
+// A budget notice whose sink error is Final is done, as when Slack
+// dropped a link that no longer works; any other sink error is tried
+// again.
+func TestBudgetNoticeGivesUpOnlyOnAFinalSinkError(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if err := h.svc.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	refusing := &refusingSink{}
+	h.sink = refusing
+	h.start()
+	h.ada.Role = domain.RoleAdmin
+	if err := h.db.UpdateMember(h.ctx, h.ada); err != nil {
+		t.Fatalf("UpdateMember: %v", err)
+	}
+	if _, err := h.db.SetWorkspaceOwner(h.ctx, h.ws.ID, h.ada.ID, ""); err != nil {
+		t.Fatalf("SetWorkspaceOwner: %v", err)
+	}
+	if _, err := h.costs.SetBudget(h.ctx, h.ws.ID, cost.Change{LimitUSD: 10, WarnUSD: 8}, h.ada.ID); err != nil {
+		t.Fatalf("SetBudget: %v", err)
+	}
+	h.publish(h.run(h.bob, "Index the monorepo", domain.LaunchACP), events.RunCostPayload{CostUSD: 8.5, Metered: true})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st, err := h.costs.Budget(h.ctx, h.ws.ID); err == nil && st.State == events.BudgetWarn {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the spend never reached the warning")
+		}
+	}
+	k, devices := budgetKey{workspace: h.ws.ID, member: h.ada.ID}, false
+	for _, c := range []struct {
+		err  error
+		done bool
+	}{{Final{Err: errors.New("your Slack link no longer works")}, true}, {errors.New("slack is down"), false}} {
+		refusing.set(c.err)
+		if done, err := h.svc.sendBudget(h.ctx, k, events.BudgetWarn, &devices); done != c.done {
+			t.Fatalf("a sink failing with %v: done = %v, %v; want %v", c.err, done, err, c.done)
+		}
+	}
+}
+
+// refusingSink fails every notice with its error.
+type refusingSink struct {
+	noticeSink
+	mu  sync.Mutex
+	err error
+}
+
+func (s *refusingSink) set(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+}
+
+func (s *refusingSink) Notice(context.Context, domain.MemberID, Notice) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
 }

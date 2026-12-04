@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -63,7 +64,11 @@ func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID
 	if p.DryRun {
 		return out, nil
 	}
+	if !s.sealing.TryLock() {
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: method + ": the server is encrypting another sign-ins file; retry in a few seconds"}
+	}
 	sealed, err := signinfile.Seal(payload, p.Passphrase)
+	s.sealing.Unlock()
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -74,10 +79,27 @@ func (s *Server) memberSignInsExport(ctx context.Context, member domain.MemberID
 	if slackErr != nil {
 		out.SlackError = slackErr.Error()
 	}
-	noteChange(ctx)
 	sum := sha256.Sum256(sealed)
 	out.Content, out.Size, out.SHA256 = sealed, len(sealed), hex.EncodeToString(sum[:])
+	if err = s.auditSignInsExport(ctx, member, out.SHA256); err != nil {
+		return nil, rpcError(fmt.Errorf("%s: no file was returned, since its audit entry could not be written: %w", method, err))
+	}
 	return out, nil
+}
+
+// auditSignInsExport writes the security entry of a sign-ins file before
+// it is returned; auditCall, which only logs a failed write, then records
+// no second one.
+func (s *Server) auditSignInsExport(ctx context.Context, member domain.MemberID, digest string) error {
+	as, ok := s.cfg.Store.(store.AuditStore)
+	if !ok {
+		return errors.New("this server's store keeps no audit history")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	via, connector, client := auditVia(ctx)
+	return as.AddAudit(ctx, &store.AuditEntry{At: time.Now(), Member: member, Via: via, ConnectorID: connector, Client: client,
+		Method: protocol.MethodMemberSignInsExport, Target: digest, Security: true})
 }
 
 // readSignIns reads member's sign-ins from their login places: the named
@@ -99,7 +121,7 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 	}
 	homes := s.cfg.Homes
 	home := func(rel string) ([]byte, bool) {
-		data, err := homes.ReadCredential(member, rel, signInFileLimit)
+		data, err := homes.ReadExistingCredential(member, rel, signInFileLimit)
 		if err != nil {
 			leave("~/"+rel, err.Error())
 			return nil, false
@@ -168,6 +190,9 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 			add(signinfile.SignIn{Agent: signinfile.Linear, Slot: signinfile.DefaultSlot, Fields: map[string]json.RawMessage{"api_key": raw}}, "API key", "", false, 0)
 		}
 	}
+	if err := s.leaveMemberAgents(ctx, member, leave); err != nil {
+		return signinfile.Payload{}, protocol.MemberSignInsExportResult{}, err
+	}
 	for _, profile := range harness.Profiles() {
 		if profile.Name == signinfile.Claude || profile.Name == signinfile.Codex {
 			continue
@@ -186,6 +211,28 @@ func (s *Server) readSignIns(ctx context.Context, member domain.MemberID) (signi
 	leave("your assistant's sign-in, if any", "sign in again on Assistant on the other server")
 	leave("your commit signing key", "cloudfield github connect makes a new one there")
 	return payload, out, nil
+}
+
+// leaveMemberAgents leaves out, by name, each agent member added with
+// login files; their directories are not read.
+func (s *Server) leaveMemberAgents(ctx context.Context, member domain.MemberID, leave func(item, reason string)) error {
+	rows, err := s.cfg.Store.ListHarnessDefinitions(ctx, member)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, shipped := harness.Lookup(row.Name); shipped {
+			continue
+		}
+		var def harness.Definition
+		if err := json.Unmarshal(row.Definition, &def); err != nil {
+			return fmt.Errorf("decode harness %q definition: %w", row.Name, err)
+		}
+		if len(def.CredentialPaths) > 0 {
+			leave(row.Name, "an agent you added, whose login is never exported; sign in again on the other server")
+		}
+	}
+	return nil
 }
 
 // readAddedSignIns adds each of member's added Claude Code logins that
@@ -249,15 +296,26 @@ func claudeSubscription(fields map[string]json.RawMessage) bool {
 	return strings.TrimSpace(oauth.AccessToken) != "" || strings.TrimSpace(oauth.RefreshToken) != ""
 }
 
-// codexKind is a Codex login's kind: a ChatGPT sign-in, which moves, when
-// it holds tokens, else an API key; empty when it holds neither.
+// codexKind is the kind of the login Codex uses from fields, chosen as
+// Codex does: auth_mode, else an API key when the file has one, else a
+// ChatGPT sign-in, which moves. Empty when that login has no key or token.
 func codexKind(fields map[string]json.RawMessage) (string, bool) {
-	if _, ok := fields["tokens"]; ok {
-		return "ChatGPT sign-in", true
+	var mode, key string
+	var tokens struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
 	}
-	var key string
-	if json.Unmarshal(fields["OPENAI_API_KEY"], &key) == nil && strings.TrimSpace(key) != "" {
+	_ = json.Unmarshal(fields["auth_mode"], &mode)
+	_ = json.Unmarshal(fields["OPENAI_API_KEY"], &key)
+	_ = json.Unmarshal(fields["tokens"], &tokens)
+	if mode == "" && key != "" {
+		mode = "apikey"
+	}
+	switch {
+	case mode == "apikey" && key != "":
 		return "API key", false
+	case mode != "apikey" && (tokens.Access != "" || tokens.Refresh != ""):
+		return "ChatGPT sign-in", true
 	}
 	return "", false
 }

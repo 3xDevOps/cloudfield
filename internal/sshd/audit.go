@@ -183,6 +183,10 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		} `json:"link"`
 	}
 	_ = json.Unmarshal(result, &res)
+	// A sign-ins file that was returned had its entry written first.
+	if method == protocol.MethodMemberSignInsExport && res.SHA256 != "" {
+		return
+	}
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {

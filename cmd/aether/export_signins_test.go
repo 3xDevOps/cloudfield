@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -158,6 +159,30 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 		t.Fatalf("export while Slack fails wrote no sign-ins file: %v", err)
 	}
 
+	typed(t, "")
+	sent := len(srv.sent)
+	shut := filepath.Join(t.TempDir(), "export.json")
+	err = exportWithSignIns(fakeControlMethods(t, srv.replies()), &bytes.Buffer{}, failingWriter{}, shut, protocol.MemberExportParams{})
+	if err == nil || !strings.Contains(err.Error(), "show the made passphrase: terminal closed in this test; nothing was written") || len(srv.sent) != sent {
+		t.Fatalf("a made passphrase that cannot be shown = %v, sent %d; want stopped before the export", err, len(srv.sent)-sent)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(shut)); len(entries) != 0 {
+		t.Fatalf("a passphrase that could not be shown wrote %v", entries)
+	}
+
+	typed(t)
+	clash := filepath.Join(t.TempDir(), strings.ToUpper(filepath.Base(sealed)))
+	if runtime.GOOS == "linux" {
+		clash = filepath.Join(filepath.Dir(clash), filepath.Base(sealed))
+	}
+	err = exportWithSignIns(fakeControlMethods(t, srv.replies()), &bytes.Buffer{}, &bytes.Buffer{}, clash, protocol.MemberExportParams{})
+	if err == nil || !strings.Contains(err.Error(), "is the name the sign-ins file takes") {
+		t.Fatalf("--out at the sign-ins file's name = %v, want refused", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(clash)); len(entries) != 0 {
+		t.Fatalf("--out at the sign-ins file's name wrote %v", entries)
+	}
+
 	typed(t)
 	dry := filepath.Join(t.TempDir(), "export.json")
 	out.Reset()
@@ -171,7 +196,9 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 
 }
 
-// The passphrase is read from a terminal alone, so a script cannot feed it.
+// The passphrase is read from a terminal alone, so a script cannot feed
+// it, and a made one is shown only on a terminal, so a redirect such as
+// 2>&1 | tee cannot keep it.
 func TestReadPassphraseRefusesAPipe(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -181,13 +208,34 @@ func TestReadPassphraseRefusesAPipe(t *testing.T) {
 	if _, err = w.WriteString("made-up-passphrase-on-a-pipe\n"); err != nil {
 		t.Fatal(err)
 	}
-	stdin := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = stdin }()
-	if pass, err := readPassphrase("Passphrase: "); err == nil || pass != "" || !strings.Contains(err.Error(), "stdin is not one") {
-		t.Fatalf("a passphrase on a pipe = %q, %v; want refused", pass, err)
+	// The master side of a pseudo-terminal is a terminal to the check.
+	tty, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal here: %v", err)
+	}
+	t.Cleanup(func() { _ = tty.Close() })
+	read := readHidden
+	t.Cleanup(func() { readHidden = read })
+	readHidden = func(int) ([]byte, error) { return nil, errors.New("read past the terminal check in this test") }
+	stdin, stderr := os.Stdin, os.Stderr
+	defer func() { os.Stdin, os.Stderr = stdin, stderr }()
+	for _, c := range []struct {
+		in, errOut *os.File
+		want       string
+	}{{r, tty, "not a terminal: stdin"}, {tty, w, "not a terminal: stderr"}, {r, w, "not a terminal: stdin, stderr"}} {
+		os.Stdin, os.Stderr = c.in, c.errOut
+		pass, err := readPassphrase("Passphrase: ")
+		os.Stdin, os.Stderr = stdin, stderr
+		if err == nil || pass != "" || !strings.HasSuffix(err.Error(), c.want) {
+			t.Fatalf("stdin %s, stderr %s = %q, %v; want refused with %q", c.in.Name(), c.errOut.Name(), pass, err, c.want)
+		}
 	}
 }
+
+// failingWriter is a terminal that was closed.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("terminal closed in this test") }
 
 func hexSum(b []byte) string {
 	sum := sha256.Sum256(b)

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,15 +20,29 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 )
 
+// readHidden reads a line from the terminal fd without echo.
+var readHidden = term.ReadPassword
+
 // readPassphrase reads a line from the terminal without echo, prompting on
-// stderr. It refuses anything but a terminal, so a script cannot feed it.
+// stderr. It refuses unless stdin and stderr are both terminals, so a script
+// cannot feed it and a made passphrase, shown on stderr, never lands in a
+// file or a pipe.
 var readPassphrase = func(prompt string) (string, error) {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return "", errors.New("--logins reads the passphrase from a terminal, and stdin is not one")
+	var not []string
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		not = append(not, "stdin")
 	}
-	_, _ = fmt.Fprint(os.Stderr, prompt)
-	raw, err := term.ReadPassword(fd)
+	if !term.IsTerminal(int(os.Stderr.Fd())) {
+		not = append(not, "stderr")
+	}
+	if len(not) > 0 {
+		return "", fmt.Errorf("--logins reads the passphrase on a terminal and shows a made one there, so stdin and stderr must be one; not a terminal: %s", strings.Join(not, ", "))
+	}
+	fd := int(os.Stdin.Fd())
+	if _, err := fmt.Fprint(os.Stderr, prompt); err != nil {
+		return "", fmt.Errorf("show the passphrase prompt: %w", err)
+	}
+	raw, err := readHidden(fd)
 	_, _ = fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return "", fmt.Errorf("read the passphrase: %w", err)
@@ -47,6 +62,9 @@ typed /login in a session on your shared account, it is theirs.
 // shows what the sign-ins file holds before it asks for the passphrase.
 func exportWithSignIns(c *protocol.Client, w, tty io.Writer, path string, p protocol.MemberExportParams) error {
 	sealed := filepath.Join(filepath.Dir(path), "cloudfield-logins-"+time.Now().Format(time.DateOnly)+".age")
+	if sameName(filepath.Base(path), filepath.Base(sealed)) {
+		return fmt.Errorf("--out %s is the name the sign-ins file takes; choose another; nothing was written", path)
+	}
 	if _, err := os.Lstat(sealed); err == nil && !p.DryRun {
 		return fmt.Errorf("%s already exists; move it away first", sealed)
 	}
@@ -135,12 +153,15 @@ func signInsPassphrase(tty io.Writer) (string, error) {
 	}
 	if pass == "" {
 		pass = signinfile.Passphrase()
-		_, _ = fmt.Fprintln(tty, "passphrase: "+pass)
+		if _, err = fmt.Fprintln(tty, "passphrase: "+pass); err != nil {
+			return "", fmt.Errorf("show the made passphrase: %w; nothing was written", err)
+		}
 	} else {
 		if utf8.RuneCountInString(pass) < signinfile.MinPassphrase {
 			return "", fmt.Errorf("a passphrase you type needs at least %d characters, a floor that does not stop guessing on a stolen file; press Enter to have one made; nothing was written", signinfile.MinPassphrase)
 		}
-		again, err := readPassphrase("Again (input hidden): ")
+		var again string
+		again, err = readPassphrase("Again (input hidden): ")
 		if err != nil {
 			return "", err
 		}
@@ -148,6 +169,17 @@ func signInsPassphrase(tty io.Writer) (string, error) {
 			return "", errors.New("the two passphrases differ; nothing was written")
 		}
 	}
-	_, _ = fmt.Fprintln(tty, "Write it down. Without it the file cannot be opened, by you or by Cloudfield.")
+	if _, err = fmt.Fprintln(tty, "Write it down. Without it the file cannot be opened, by you or by Cloudfield."); err != nil {
+		return "", fmt.Errorf("show the passphrase warning: %w; nothing was written", err)
+	}
 	return pass, nil
+}
+
+// sameName reports whether two file names in one directory are one file:
+// Windows and macOS compare names without case.
+func sameName(a, b string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

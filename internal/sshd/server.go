@@ -215,6 +215,9 @@ type Server struct {
 	// concurrent demotions must not both observe two admins and leave the
 	// deployment with none.
 	registerMu sync.Mutex
+	// sealing is held while a sign-ins file is encrypted, which takes about
+	// 256 MiB, so the server encrypts one at a time.
+	sealing sync.Mutex
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
 	// account checks through the durable scheduler admission boundary, while

@@ -423,6 +423,12 @@ What it does not protect:
   passphrase it picks, your Linear key and added Claude Code logins included
   ([privacy.md](privacy.md#sign-ins)). Keep CLI logins and connector tokens
   out of the homes and workspace secrets your sessions mount.
+- Any program on a tailnet device the server knows as yours, including
+  another OS user's or a background program on a shared, untagged machine,
+  is you to the server too: it can turn always allow on and export your
+  sign-ins. Tag a machine you share
+  ([networking.md](networking.md#what-an-attacker-can-and-cannot-do)), or do
+  not share the device you sign in from.
 - The server cannot tell the dashboard `cloudfield gui` serves from the CLI
   on the same device, so "only from the dashboard" for the member setting is
   kept by the CLI offering no command for it, not enforced against that

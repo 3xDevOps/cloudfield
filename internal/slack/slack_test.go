@@ -488,4 +488,10 @@ func TestNoticeIsANewMessageInTheLinkedDM(t *testing.T) {
 	if l = layoutOf(t, h.slack.posts()[2]); l.context != "<https://box.tail.ts.net/|Open in Cloudfield>" {
 		t.Fatalf("context of a notice of no workspace = %q, want the dashboard", l.context)
 	}
+
+	h.local.setErr(errors.New("member removed in this test"))
+	err := h.svc.Notice(bg, h.ada.ID, n)
+	if !errors.As(err, new(push.Final)) || !strings.Contains(err.Error(), "member removed in this test") || len(h.slack.posts()) != 3 {
+		t.Fatalf("Notice on a link that no longer works = %v, want a Final error and no post", err)
+	}
 }

@@ -61,12 +61,17 @@ var Fields = map[string]map[string][]string{
 
 var codexAuthModes = []string{`"chatgpt"`, `"apikey"`}
 
+// stringLists are the kept fields the vendor writes as an array of
+// strings. Every other kept field without inner keys must be a string, a
+// number, a boolean or null, so no kept value carries nested data.
+var stringLists = []string{"claudeAiOauth.scopes"}
+
 // ErrNotObject is Keep's error for a file that is not a JSON object.
 var ErrNotObject = fmt.Errorf("not a JSON object")
 
 // Keep returns the keys of the JSON object data that allow lists, and
 // names, sorted, each key it dropped: "key" for a top-level one, or one
-// whose object value is not an object, "key.name" for one inside it, and
+// whose value is not of its type, "key.name" for one inside it, and
 // "auth_mode <value>" for an auth mode Codex does not have. The value is
 // never in an error.
 func Keep(data []byte, allow map[string][]string) (map[string]json.RawMessage, []string, error) {
@@ -84,6 +89,9 @@ func Keep(data []byte, allow map[string][]string) (map[string]json.RawMessage, [
 		case key == "auth_mode" && !slices.Contains(codexAuthModes, string(fields[key])):
 			dropped = append(dropped, "auth_mode "+string(fields[key]))
 			delete(fields, key)
+		case inner == nil && !typed(key, fields[key]):
+			dropped = append(dropped, key)
+			delete(fields, key)
 		case inner != nil:
 			var obj map[string]json.RawMessage
 			if json.Unmarshal(fields[key], &obj) != nil || obj == nil {
@@ -92,7 +100,7 @@ func Keep(data []byte, allow map[string][]string) (map[string]json.RawMessage, [
 				continue
 			}
 			for name := range obj {
-				if !slices.Contains(inner, name) {
+				if !slices.Contains(inner, name) || !typed(key+"."+name, obj[name]) {
 					dropped = append(dropped, key+"."+name)
 					delete(obj, name)
 				}
@@ -106,6 +114,17 @@ func Keep(data []byte, allow map[string][]string) (map[string]json.RawMessage, [
 	}
 	slices.Sort(dropped)
 	return fields, dropped, nil
+}
+
+// typed reports whether the kept field path holds the type it may: an
+// array of strings for one of stringLists, else a scalar.
+func typed(path string, raw json.RawMessage) bool {
+	if slices.Contains(stringLists, path) {
+		var list []string
+		return json.Unmarshal(raw, &list) == nil
+	}
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && raw[0] != '{' && raw[0] != '['
 }
 
 // Account is what the server recorded about a login's account: for Claude
