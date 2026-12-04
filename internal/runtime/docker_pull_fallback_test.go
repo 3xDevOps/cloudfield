@@ -36,6 +36,39 @@ func TestImageUserPullsTheLegacyNameAtTheDigestWhenTheNewNameIsRefused(t *testin
 	}
 }
 
+// Docker reports a refusal that comes after the first progress line inside
+// the HTTP 200 stream.
+func TestImageUserFallsBackWhenTheRefusalIsInThePullStream(t *testing.T) {
+	t.Parallel()
+	d, f := newImageDaemon(t, releaseAliases)
+	f.streamed[cloudfieldStandard] = refused
+	if user, err := d[0].ImageUser(t.Context(), cloudfieldStandard); err != nil || user != "1000:1000" {
+		t.Fatalf("ImageUser(%s) = %q, %v", cloudfieldStandard, user, err)
+	}
+	d, f = newImageDaemon(t, releaseAliases)
+	f.streamed[cloudfieldStandard] = refused
+	f.streamed[aetherStandardAtRelease] = "manifest unknown"
+	_, err := d[0].ImageUser(t.Context(), cloudfieldStandard)
+	for _, want := range []string{cloudfieldStandard, refused, aetherStandardAtRelease, "manifest unknown"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("ImageUser error = %v; want it to name %q", err, want)
+		}
+	}
+}
+
+func TestImageUserKeepsThePullErrorWhenTheTagIsRefused(t *testing.T) {
+	t.Parallel()
+	d, f := newImageDaemon(t, releaseAliases)
+	f.denied[cloudfieldStandard] = refused
+	f.untaggable[cloudfieldStandard] = true
+	_, err := d[0].ImageUser(t.Context(), cloudfieldStandard)
+	for _, want := range []string{refused, "authorization denied by plugin"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("ImageUser error = %v; want it to name %q", err, want)
+		}
+	}
+}
+
 func TestImageUserNamesBothPullsWhenTheFallbackFails(t *testing.T) {
 	t.Parallel()
 	d, f := newImageDaemon(t, releaseAliases)

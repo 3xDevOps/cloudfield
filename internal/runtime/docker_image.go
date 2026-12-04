@@ -61,7 +61,7 @@ func (d *Docker) pullLegacyAtDigest(ctx context.Context, a ImageAlias, cause err
 		return fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
 	}
 	if err = d.TagImage(ctx, legacy, a.Name); err != nil {
-		return err
+		return fmt.Errorf("%w; the old name at the same digest pulled but was not tagged: %w", cause, err)
 	}
 	slog.Error("runtime: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
 	return d.keepLegacyName(ctx, a.Name)

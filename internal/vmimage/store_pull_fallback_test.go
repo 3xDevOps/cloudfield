@@ -79,3 +79,52 @@ func TestStorePullsTheLegacyNameAtTheDigestWhenTheNewNameFails(t *testing.T) {
 		t.Fatalf("log = %q; want one line naming %s, %s and the registry's error", logged, cloudfield, atDigest)
 	}
 }
+
+// A registry that serves a manifest but refuses its config blob fails that
+// pull too: the store falls back past a refused new name, and names both
+// refusals when the twin's blob is refused as well.
+func TestStoreFallsBackWhenTheConfigBlobIsRefused(t *testing.T) {
+	needTools(t, "mkfs.ext4")
+	img := testImage(t, goruntime.GOARCH, standardLayers(t)...)
+	digest, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := img.ConfigName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range [][]string{{"cloudfield-standard"}, {"cloudfield-standard", "aether-standard"}} {
+		reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, repo := range refused {
+				if r.Method == http.MethodGet && r.URL.Path == "/v2/3xdevops/"+repo+"/blobs/"+config.String() {
+					http.Error(w, "blob refused for "+repo, http.StatusForbidden)
+					return
+				}
+			}
+			reg.ServeHTTP(w, r)
+		}))
+		host := strings.TrimPrefix(srv.URL, "http://")
+		cloudfield, legacy := host+"/3xdevops/cloudfield-standard:v1.4.0", host+"/3xdevops/aether-standard:v1.4.0"
+		for _, ref := range []string{cloudfield, legacy} {
+			parsed, err := name.ParseReference(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = remote.Write(parsed, img); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := openStore(t, nil)
+		s.Aliases = []runtime.ImageAlias{{Name: cloudfield, Legacy: legacy, Digest: digest.String()}}
+		_, err := s.BaseDisk(context.Background(), cloudfield)
+		srv.Close()
+		if len(refused) == 1 && err != nil {
+			t.Fatalf("BaseDisk(%s): %v; want the twin used", cloudfield, err)
+		}
+		if len(refused) == 2 && (err == nil || !strings.Contains(err.Error(), "blob refused for cloudfield-standard") || !strings.Contains(err.Error(), "blob refused for aether-standard")) {
+			t.Fatalf("BaseDisk(%s) error = %v; want both refusals", cloudfield, err)
+		}
+	}
+}

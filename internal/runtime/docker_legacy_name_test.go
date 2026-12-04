@@ -38,6 +38,8 @@ type imageDaemon struct {
 	repoDigests map[string][]string
 	pulls       []string
 	denied      map[string]string
+	streamed    map[string]string
+	untaggable  map[string]bool
 }
 
 func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +68,10 @@ func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"`+msg+`"}`, http.StatusForbidden)
 			return
 		}
+		if msg, ok := f.streamed[ref]; ok {
+			_, _ = w.Write([]byte(`{"status":"Pulling from x"}` + "\n" + `{"errorDetail":{"code":403,"message":"` + msg + `"}}` + "\n"))
+			return
+		}
 		image, ok := f.registry[ref]
 		if !f.online || !ok {
 			http.Error(w, `{"message":"registry unreachable"}`, http.StatusInternalServerError)
@@ -76,6 +82,10 @@ func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("{}\n"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/tag"):
 		id, ok := f.local[strings.TrimSuffix(strings.TrimPrefix(path, "/images/"), "/tag")]
+		if f.untaggable[r.URL.Query().Get("repo")+":"+r.URL.Query().Get("tag")] {
+			http.Error(w, `{"message":"authorization denied by plugin"}`, http.StatusForbidden)
+			return
+		}
 		if !ok {
 			http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
 			return
@@ -90,7 +100,7 @@ func (f *imageDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // newImageDaemon returns the daemon and a client of it for each alias list.
 func newImageDaemon(t *testing.T, aliases ...[]ImageAlias) ([]*Docker, *imageDaemon) {
-	f := &imageDaemon{t: t, online: true, local: map[string]string{}, repoDigests: map[string][]string{}, denied: map[string]string{}, registry: map[string]registryImage{
+	f := &imageDaemon{t: t, online: true, local: map[string]string{}, repoDigests: map[string][]string{}, denied: map[string]string{}, streamed: map[string]string{}, untaggable: map[string]bool{}, registry: map[string]registryImage{
 		cloudfieldStandard:      {"sha256:standard", releaseDigest},
 		aetherStandard:          {"sha256:standard", releaseDigest},
 		aetherStandardAtRelease: {"sha256:standard", releaseDigest},

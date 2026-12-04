@@ -221,9 +221,9 @@ func (d *Docker) pullRef(ctx context.Context, ref string) error {
 	if err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
 	}
-	defer func() { _ = rc.Close() }()
-	// The pull only completes once the progress stream is drained.
-	if _, err := io.Copy(io.Discard, rc); err != nil {
+	// The daemon reports a failure after its first progress line, such as a
+	// refused layer, inside the stream with HTTP 200.
+	if err := rc.Wait(ctx); err != nil {
 		return fmt.Errorf("runtime: pull image %s: %w", ref, err)
 	}
 	return nil

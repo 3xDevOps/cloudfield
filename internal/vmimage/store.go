@@ -167,21 +167,30 @@ func (s *Store) BaseDisk(ctx context.Context, ref string) (Base, error) {
 // pull resolves ref, builds its base disk unless one with the same config
 // digest exists, and tags it ref.
 func (s *Store) pull(ctx context.Context, ref string) error {
-	img, served, cleanup, err := s.resolve(ctx, ref)
-	if a, ok := runtime.ImageAliasOf(s.Aliases, ref); ok && err != nil {
-		img, served, cleanup, err = s.resolveLegacyAtDigest(ctx, a, err)
+	img, id, served, cleanup, err := s.source(ctx, ref)
+	a, aliased := runtime.ImageAliasOf(s.Aliases, ref)
+	cause, legacy := err, ""
+	if aliased && err != nil {
+		if legacy, err = a.LegacyAtDigest(); err == nil {
+			img, id, served, cleanup, err = s.source(ctx, legacy)
+		}
+		if err != nil {
+			return fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
+		}
 	}
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	digest, err := img.ConfigName()
-	if err != nil {
-		return fmt.Errorf("vmimage: image %s: %w", ref, err)
-	}
-	id := digest.String()
 	if _, err, _ = s.builds.Do("id:"+id, func() (any, error) { return nil, s.build(ctx, img, id, ref) }); err != nil {
-		return fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
+		err = fmt.Errorf("vmimage: base disk for %s: %w", ref, err)
+		if legacy != "" {
+			err = fmt.Errorf("%w; %s was used instead and failed: %w", cause, legacy, err)
+		}
+		return err
+	}
+	if legacy != "" {
+		slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -198,19 +207,19 @@ func (s *Store) pull(ctx context.Context, ref string) error {
 	return s.writeTags(tags)
 }
 
-// resolveLegacyAtDigest resolves a.Legacy at the approved digest after
-// resolving a.Name failed with cause.
-func (s *Store) resolveLegacyAtDigest(ctx context.Context, a runtime.ImageAlias, cause error) (v1.Image, string, func(), error) {
-	legacy, err := a.LegacyAtDigest()
+// source resolves ref and reads its config, whose digest is the base id; a
+// registry serves the config blob only on that read.
+func (s *Store) source(ctx context.Context, ref string) (v1.Image, string, string, func(), error) {
+	img, served, cleanup, err := s.resolve(ctx, ref)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("%w; %w", cause, err)
+		return nil, "", "", nil, err
 	}
-	img, served, cleanup, err := s.resolve(ctx, legacy)
+	digest, err := img.ConfigName()
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("%w; the old name at the same digest did not pull either: %w", cause, err)
+		cleanup()
+		return nil, "", "", nil, fmt.Errorf("vmimage: image %s: %w", ref, err)
 	}
-	slog.Error("vmimage: pull of the new image name failed; the old name at the same digest is used instead", "image", a.Name, "used", legacy, "error", cause)
-	return img, served, cleanup, nil
+	return img, digest.String(), served, cleanup, nil
 }
 
 // LookupBase returns the base disk ref is tagged to, without building one;
