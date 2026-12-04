@@ -2057,15 +2057,28 @@ stored before. An account that directory names neither as a member nor by a live
 invitation, and that does not own the server, is refused with `not a member of
 this server` and does not see the server in its list. An account removed since
 is still admitted by the edge and still sees the server listed; the server
-refuses it itself. A newer push replaces the one waiting. When the control
-connection ends the edge drops the waiting push; the server pushes its directory
-again when it reconnects, and the edge stores that push at its usual pace of one
-store per server every 5 s, not after the old connection's delay. A malformed
-directory (more than 1000 entries, or an invalid
-entry) closes the control connection with `relay: control channel
-closed` and an `edgeproto: invalid directory` error. A directory of a server the
-edge no longer has claimed, for example after `aether-edge servers remove`,
-closes it with `relay: directory not stored; closing the control channel`.
+refuses it itself. A newer push on the same connection replaces the one waiting
+and keeps its delay. When the control connection ends the edge drops the waiting
+push without trying it again; the server pushes its directory again when it
+reconnects, and the edge stores that push at its usual pace of one store per
+server every 5 s. Should that store fail too, its delay starts again at 5 s,
+not at the old connection's delay.
+
+A directory that is wrong, rather than unstorable, shows in one of four ways:
+
+- The server finds its own directory over 1000 entries or holding an invalid
+  entry: it sends nothing and logs `edge: push directory` with the error to
+  `journalctl -u aether-server`. The edge keeps the connection and the directory
+  it stored before.
+- The edge cannot decode the frame, for example an invitation whose
+  `expires_at` is not a time: it logs `relay: control channel closed` with an
+  `edgeproto: decode directory` error and closes the control connection.
+- The frame decodes, but has more than 1000 entries or an invalid entry: it
+  logs `relay: control channel closed` with an `edgeproto: invalid directory`
+  error and closes the control connection.
+- The edge refuses to store it, because it no longer has the server claimed,
+  for example after `aether-edge servers remove`: it logs `relay: directory not
+  stored; closing the control channel` and closes the control connection.
 
 ### Egress budget
 

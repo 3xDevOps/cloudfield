@@ -185,6 +185,9 @@ type Relay struct {
 	directoryInterval time.Duration
 	throttleRate      int64
 	maxUnclaimed      int
+	// directoryAfter is time.After; tests drive the directory store's
+	// waits through it.
+	directoryAfter func(time.Duration) <-chan time.Time
 
 	mu      sync.Mutex
 	closing bool
@@ -337,6 +340,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		pingInterval:      edgeproto.PingInterval,
 		idleTimeout:       edgeproto.ControlIdleTimeout,
 		directoryInterval: directoryInterval,
+		directoryAfter:    time.After,
 		throttleRate:      throttledRate,
 		maxUnclaimed:      maxUnclaimed,
 		servers:           map[string]*registration{},

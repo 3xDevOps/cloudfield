@@ -3,6 +3,7 @@ package relay
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func claimedServer(t *testing.T, e *env) (*agent, ssh.Signer, string) {
 func failStores(e *env, fail func(n int) bool) func() int {
 	attempts := 0
 	e.dir.mu.Lock()
-	e.dir.replaceHook = func() error {
+	e.dir.replaceHook = func([]edgeproto.DirectoryEntry) error {
 		e.dir.mu.Lock()
 		attempts++
 		n := attempts
@@ -64,6 +65,174 @@ func failStores(e *env, fail func(n int) bool) func() int {
 		defer e.dir.mu.Unlock()
 		return attempts
 	}
+}
+
+// directoryClock drives the directory store: each wait it arms ends only
+// when the test fires it, and its waits and store attempts are logged in
+// the order it makes them.
+type directoryClock struct {
+	t      *testing.T
+	e      *env
+	timers chan armedWait
+
+	mu  sync.Mutex
+	log []storeEvent
+}
+
+// storeEvent is a store attempt of the directory naming login, or a wait.
+type storeEvent struct {
+	login string
+	wait  time.Duration
+}
+
+// armedWait is a wait the store armed, after stores store attempts.
+// The store goes on once the test calls release.
+type armedWait struct {
+	d      time.Duration
+	stores int
+	at     int
+	fire   chan time.Time
+	armed  chan struct{}
+}
+
+// release lets the store wait, with the wait already over if fire is set.
+func (a armedWait) release(fire bool) {
+	if fire {
+		a.fire <- time.Time{}
+	}
+	close(a.armed)
+}
+
+// newDirectoryClock fails the store attempts of the login whose nth
+// attempt fail selects.
+func newDirectoryClock(t *testing.T, e *env, fail func(login string, n int) bool) *directoryClock {
+	c := &directoryClock{t: t, e: e, timers: make(chan armedWait)}
+	tries := map[string]int{}
+	e.dir.mu.Lock()
+	e.dir.replaceHook = func(entries []edgeproto.DirectoryEntry) error {
+		login := entries[0].Login
+		c.mu.Lock()
+		c.log = append(c.log, storeEvent{login: login})
+		tries[login]++
+		n := tries[login]
+		c.mu.Unlock()
+		if fail(login, n) {
+			return errors.New("database is locked")
+		}
+		return nil
+	}
+	e.dir.mu.Unlock()
+	e.r.directoryAfter = func(d time.Duration) <-chan time.Time {
+		c.mu.Lock()
+		a := armedWait{d: d, at: len(c.log), fire: make(chan time.Time, 1), armed: make(chan struct{})}
+		for _, ev := range c.log {
+			if ev.login != "" {
+				a.stores++
+			}
+		}
+		c.log = append(c.log, storeEvent{wait: d})
+		c.mu.Unlock()
+		select {
+		case c.timers <- a:
+			select {
+			case <-a.armed:
+			case <-e.r.ctx.Done():
+			}
+		case <-e.r.ctx.Done():
+		}
+		return a.fire
+	}
+	return c
+}
+
+func (c *directoryClock) next() armedWait {
+	c.t.Helper()
+	select {
+	case a := <-c.timers:
+		return a
+	case <-time.After(time.Minute):
+		c.t.Fatalf("the directory store armed no wait; it did %v", c.events())
+		return armedWait{}
+	}
+}
+
+func (c *directoryClock) events() []storeEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]storeEvent(nil), c.log...)
+}
+
+// backoff fires the waits after each of the first failures-1 failed
+// stores of a single push, checking that they double from
+// directoryInterval, and returns the wait that completes the delay after
+// the last failure, unreleased.
+func (c *directoryClock) backoff(failures int) armedWait {
+	c.t.Helper()
+	for k := 1; ; k++ {
+		want := min(c.e.r.directoryInterval<<(k-1), maxDirectoryRetry)
+		var waited time.Duration
+		for waited < want {
+			a := c.next()
+			if a.stores != k {
+				c.t.Fatalf("a wait armed after %d stores while failure %d waits; log %v", a.stores, k, c.events())
+			}
+			waited += a.d
+			if waited >= want && k == failures {
+				if waited != want {
+					c.t.Fatalf("failure %d waited %s, want %s", k, waited, want)
+				}
+				return a
+			}
+			a.release(true)
+		}
+		if waited != want {
+			c.t.Fatalf("failure %d waited %s, want %s", k, waited, want)
+		}
+	}
+}
+
+// fireUntil fires every wait the store arms until cond holds.
+func (c *directoryClock) fireUntil(what string, cond func() bool) {
+	c.t.Helper()
+	deadline := time.After(time.Minute)
+	for !cond() {
+		select {
+		case a := <-c.timers:
+			a.release(true)
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			c.t.Fatalf("%s: not true within a minute; the store did %v", what, c.events())
+		}
+	}
+}
+
+// waitsBefore sums the waits logged from index from up to the next store
+// of login, and reports whether there is one.
+func waitsBefore(log []storeEvent, from int, login string) (time.Duration, bool) {
+	var sum time.Duration
+	for _, ev := range log[from:] {
+		if ev.login == login {
+			return sum, true
+		}
+		sum += ev.wait
+	}
+	return sum, false
+}
+
+func countStores(log []storeEvent, login string) int {
+	n := 0
+	for _, ev := range log {
+		if ev.login == login {
+			n++
+		}
+	}
+	return n
+}
+
+func currentRegistration(e *env, id string) *registration {
+	e.r.mu.Lock()
+	defer e.r.mu.Unlock()
+	return e.r.servers[id]
 }
 
 func TestDirectoryStoreFailureKeepsTheControlChannel(t *testing.T) {
@@ -87,7 +256,7 @@ func TestDirectoryStoreFailureKeepsTheControlChannel(t *testing.T) {
 		e.r.mu.Lock()
 		defer e.r.mu.Unlock()
 		w := e.r.directories[id]
-		return w != nil && w.pending && w.entries[0].Login == "newer"
+		return w != nil && w.pending != nil && w.pending.entries[0].Login == "newer"
 	})
 	close(resume)
 	eventually(t, "the newer push stored at the fourth attempt", storedDirectory(e, id, "newer"))
@@ -98,7 +267,7 @@ func TestDirectoryStoreFailureKeepsTheControlChannel(t *testing.T) {
 	eventually(t, "a push on the same control channel stored", storedDirectory(e, id, "after"))
 
 	e.dir.mu.Lock()
-	e.dir.replaceHook = func() error { return edgeproto.Refusal("directory refused for this test") }
+	e.dir.replaceHook = func([]edgeproto.DirectoryEntry) error { return edgeproto.Refusal("directory refused for this test") }
 	e.dir.mu.Unlock()
 	pushDirectory(t, a.ws, "refused")
 	if err := waitClosed(t, a.ws); !strings.Contains(err.Error(), "directory refused for this test") {
@@ -112,9 +281,7 @@ func TestFailedStoreOutlivesAPushFromAReplacedChannel(t *testing.T) {
 	e := newEnv(t)
 	e.r.directoryInterval = 20 * time.Millisecond
 	_, signer, id := claimedServer(t, e)
-	e.r.mu.Lock()
-	old := e.r.servers[id]
-	e.r.mu.Unlock()
+	old := currentRegistration(e, id)
 	b := enroll(t, e, signer)
 
 	failing, resume := make(chan struct{}), make(chan struct{})
@@ -136,26 +303,75 @@ func TestFailedStoreOutlivesAPushFromAReplacedChannel(t *testing.T) {
 // comes back once the database recovers.
 func TestReconnectDoesNotWaitOutADeadChannelsRetry(t *testing.T) {
 	e := newEnv(t)
-	e.r.directoryInterval = 500 * time.Millisecond
 	a, signer, id := claimedServer(t, e)
+	c := newDirectoryClock(t, e, func(login string, _ int) bool { return login == "before" })
 
-	// The fourth failure waits 500ms doubled three times: 4s.
-	const failures = 4
-	attempts := failStores(e, func(n int) bool { return n <= failures })
 	pushDirectory(t, a.ws, "before")
-	within(t, 20*time.Second, "the push waiting its longest retry", func() bool {
-		e.r.mu.Lock()
-		defer e.r.mu.Unlock()
-		w := e.r.directories[id]
-		return attempts() == failures && w != nil && w.pending
-	})
-
+	held := c.backoff(4)
+	held.release(false)
 	_ = a.ws.CloseNow()
 	b := enroll(t, e, signer)
 	pushDirectory(t, b.ws, "back")
-	within(t, 2500*time.Millisecond, "the reconnected server's push stored, not after the closed channel's retry",
+	c.fireUntil("the reconnected server's push stored, with the closed channel's wait never over",
 		storedDirectory(e, id, "back"))
-	if n := attempts(); n != failures+1 {
-		t.Fatalf("%d store attempts, want %d: the closed channel's push was tried again", n, failures+1)
+
+	log := c.events()
+	if n := countStores(log, "before"); n != 4 {
+		t.Fatalf("the closed channel's push was tried %d times, want 4; log %v", n, log)
+	}
+	if waited, _ := waitsBefore(log, held.at+1, "back"); waited != 0 {
+		t.Fatalf("the reconnected server's push waited %s more after the closed channel's wait; log %v", waited, log)
+	}
+}
+
+// The closed channel's retry wait is over by the time the store sees the
+// channel ended.
+func TestRetryOfAClosedChannelEndsWithoutAStore(t *testing.T) {
+	e := newEnv(t)
+	a, signer, id := claimedServer(t, e)
+	c := newDirectoryClock(t, e, func(login string, _ int) bool { return login == "before" })
+
+	pushDirectory(t, a.ws, "before")
+	held := c.backoff(2)
+	old := currentRegistration(e, id)
+	_ = a.ws.CloseNow()
+	within(t, time.Minute, "the closed control channel ended", func() bool { return old.ctx.Err() != nil })
+	held.release(true)
+	b := enroll(t, e, signer)
+	pushDirectory(t, b.ws, "back")
+	c.fireUntil("the reconnected server's push stored", storedDirectory(e, id, "back"))
+
+	log := c.events()
+	if n := countStores(log, "before"); n != 2 {
+		t.Fatalf("the closed channel's push was tried %d times, want 2; log %v", n, log)
+	}
+	if waited, _ := waitsBefore(log, held.at+1, "back"); waited != 0 {
+		t.Fatalf("the reconnected server's push waited %s after the closed channel's retry; log %v", waited, log)
+	}
+}
+
+// The server reconnects just as a long retry wait of its old channel
+// ends, and the database fails the new channel's first store too.
+func TestReconnectedServerStartsAtTheUsualRetry(t *testing.T) {
+	e := newEnv(t)
+	a, signer, id := claimedServer(t, e)
+	c := newDirectoryClock(t, e, func(login string, n int) bool { return login == "before" || n == 1 })
+
+	pushDirectory(t, a.ws, "before")
+	held := c.backoff(3)
+	held.release(true)
+	b := enroll(t, e, signer)
+	pushDirectory(t, b.ws, "back")
+	c.fireUntil("the reconnected server's push stored", storedDirectory(e, id, "back"))
+
+	log := c.events()
+	first := 0
+	for log[first].login != "back" {
+		first++
+	}
+	waited, ok := waitsBefore(log, first+1, "back")
+	if !ok || waited != e.r.directoryInterval {
+		t.Fatalf("the reconnected server's failed push waited %s before its next store, want %s; log %v",
+			waited, e.r.directoryInterval, log)
 	}
 }

@@ -75,7 +75,7 @@ func TestOwnerOutlivesADirectoryPushedBeforeTheClaim(t *testing.T) {
 	storing, store := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(store) })
 	e.dir.mu.Lock()
-	e.dir.replaceHook = func() error {
+	e.dir.replaceHook = func([]edgeproto.DirectoryEntry) error {
 		e.dir.mu.Lock()
 		first := e.dir.dirWrites == 0
 		e.dir.mu.Unlock()

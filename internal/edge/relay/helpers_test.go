@@ -37,7 +37,7 @@ type fakeDir struct {
 	admitHook func()
 	// replaceHook, when set, runs at the start of every ReplaceDirectory
 	// and fails it with the error it returns.
-	replaceHook func() error
+	replaceHook func(entries []edgeproto.DirectoryEntry) error
 	// admittedErr fails Admit and Admitted for a principal, as a store
 	// that cannot be read does.
 	admittedErr map[edgeproto.Principal]error
@@ -234,7 +234,7 @@ func (d *fakeDir) ReplaceDirectory(_ context.Context, serverID string, entries [
 	hook := d.replaceHook
 	d.mu.Unlock()
 	if hook != nil {
-		if err := hook(); err != nil {
+		if err := hook(entries); err != nil {
 			return err
 		}
 	}
