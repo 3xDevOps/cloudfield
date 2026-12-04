@@ -2,8 +2,6 @@ package edgetest
 
 import (
 	"context"
-	"database/sql"
-	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,31 +12,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/edge/relay"
 )
 
-// enrollment is one call of the relay's Enroll as it returned.
-type enrollment struct {
-	claimed bool
-	err     error
-}
-
-// leaveObserver is the relay's view of the edge's account service,
-// telling unenrolling when a removal reaches the store, and enrolling and
-// enrolled when an enrollment does and when it returns.
-type leaveObserver struct {
+// claimRead is the relay's view of the edge's account service, telling
+// read the claim each enrollment read and holding the enrollment until
+// proceed yields.
+type claimRead struct {
 	relay.Directory
-	unenrolling chan<- struct{}
-	enrolling   chan<- struct{}
-	enrolled    chan<- enrollment
+	read    chan<- bool
+	proceed <-chan struct{}
 }
 
-func (d leaveObserver) Unenroll(ctx context.Context, serverID string) error {
-	d.unenrolling <- struct{}{}
-	return d.Directory.Unenroll(ctx, serverID)
-}
-
-func (d leaveObserver) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
-	d.enrolling <- struct{}{}
+func (d claimRead) Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
 	claimed, err := d.Directory.Enroll(ctx, serverID, name, policy, origin, agentVersion)
-	d.enrolled <- enrollment{claimed, err}
+	d.read <- claimed
+	<-d.proceed
 	return claimed, err
 }
 
@@ -65,86 +51,37 @@ func (h *harness) helloAs(s stormServer) *rawAgent {
 	return a
 }
 
-// TestReconnectWaitsForALeave has `cloudfield-server edge leave` remove a
-// claimed server while the database's write lock is held from outside,
-// so the removal's DELETE holds the edge's writer, and the server's
-// running agent, which the leave displaced, reconnect with the same hello
-// before the removal commits. The reconnect's enrollment waits on the
-// writer behind the DELETE, does not return while the lock is held, then
-// finds the server unclaimed and is told so; the server stays removed.
-func TestReconnectWaitsForALeave(t *testing.T) {
+// TestLeaveDuringAReconnect has `cloudfield-server edge leave` remove a
+// claimed server after the server's running agent, which the leave
+// displaced, reconnected with an unchanged hello and read the claim, and
+// before that reconnect installed its registration. The reconnect is
+// told the server is unclaimed and the server stays removed.
+func TestLeaveDuringAReconnect(t *testing.T) {
 	h := newHarness(t)
-	path := filepath.Join(h.edgeDir, "edge.db")
-	s := seedStorm(t, path, 1)[0]
-	unenrolling := make(chan struct{}, 1)
-	enrolling := make(chan struct{}, 2)
-	enrolled := make(chan enrollment, 2)
-	h.directory = func(d relay.Directory) relay.Directory {
-		return leaveObserver{d, unenrolling, enrolling, enrolled}
-	}
+	s := seedStorm(t, filepath.Join(h.edgeDir, "edge.db"), 1)[0]
+	read := make(chan bool, 3)
+	proceed := make(chan struct{}, 1)
+	h.directory = func(d relay.Directory) relay.Directory { return claimRead{d, read, proceed} }
 	h.stopEdge()
 	h.startEdge()
 
+	proceed <- struct{}{}
 	leaver := h.helloAs(s)
 	if ready, ok := leaver.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateClaimed {
 		t.Fatalf("leave: edge sent %+v, want ready and claimed", ready)
 	}
-	<-enrolling
-	<-enrolled
-	lockDB, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lockDB.Close() //nolint:errcheck // test handle
-	lock, err := lockDB.Conn(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close() //nolint:errcheck // test handle
-	if _, err := lock.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
-		t.Fatal(err)
-	}
-	held := true
-	release := func() {
-		if held {
-			held = false
-			if _, err := lock.ExecContext(context.Background(), `ROLLBACK`); err != nil {
-				t.Error(err)
-			}
-		}
-	}
-	defer release()
-
-	leaver.send(edgeproto.Unenroll{})
-	select {
-	case <-unenrolling:
-	case <-time.After(waitTimeout):
-		t.Fatal("the edge did not start removing the server")
-	}
+	<-read
 
 	daemon := h.helloAs(s)
 	select {
-	case <-enrolling:
-	case <-time.After(waitTimeout):
-		t.Fatal("the reconnect did not reach the store")
-	}
-	select {
-	case e := <-enrolled:
-		t.Fatalf("the reconnect's enrollment returned claimed %v, %v while the removal held the writer", e.claimed, e.err)
-	case <-time.After(time.Second):
-	}
-	release()
-	select {
-	case e := <-enrolled:
-		if e.err != nil || e.claimed {
-			t.Errorf("the reconnect's enrollment after the removal: claimed %v, %v; want unclaimed", e.claimed, e.err)
+	case claimed := <-read:
+		if !claimed {
+			t.Fatal("the reconnect read the server unclaimed before the leave")
 		}
 	case <-time.After(waitTimeout):
-		t.Fatal("the reconnect's enrollment did not return after the lock was released")
+		t.Fatal("the reconnect did not read the claim")
 	}
-	if ready, ok := daemon.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateUnclaimed {
-		t.Errorf("reconnect during the removal: edge sent %+v, want ready and unclaimed", ready)
-	}
+	leaver.send(edgeproto.Unenroll{})
 	for {
 		_, _, err := leaver.c.Read(t.Context())
 		if err == nil {
@@ -156,6 +93,14 @@ func TestReconnectWaitsForALeave(t *testing.T) {
 		break
 	}
 	if _, err := h.edgeStore().Server(context.Background(), s.id); err == nil {
-		t.Error("the server is still claimed after it left")
+		t.Fatal("the server is still claimed after its leave ended")
+	}
+
+	close(proceed)
+	if ready, ok := daemon.read().(edgeproto.Ready); !ok || ready.State != edgeproto.StateUnclaimed {
+		t.Errorf("reconnect across the leave: edge sent %+v, want ready and unclaimed", ready)
+	}
+	if _, err := h.edgeStore().Server(context.Background(), s.id); err == nil {
+		t.Error("the server is claimed again after it left")
 	}
 }

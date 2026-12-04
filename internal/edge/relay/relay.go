@@ -214,6 +214,12 @@ type Relay struct {
 	// revoking holds the servers with a pass over their connections
 	// running; true when another was asked for meanwhile.
 	revoking map[string]bool
+	// fences holds, per server id, the leaveFence its enrollments and its
+	// leave share while any of them runs.
+	fences map[string]*leaveFence
+	// leaveWait, when set, runs when an enrollment starts waiting for its
+	// server's leave. Tests set it.
+	leaveWait func(serverID string)
 	// connectors records connector requests, and connectorUsed holds,
 	// for each server and relay origin, when one was last recorded, is
 	// being recorded, or may next be tried after a failure, less
@@ -349,6 +355,7 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		claims:            map[string]claimGrant{},
 		directories:       map[string]*directoryWrite{},
 		revoking:          map[string]bool{},
+		fences:            map[string]*leaveFence{},
 		connectors:        cfg.Connectors,
 		connectorUsed:     map[connectorUse]time.Time{},
 		connectorPruneAt:  connectorPruneMin,

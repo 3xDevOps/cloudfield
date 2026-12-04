@@ -47,8 +47,13 @@ type fakeDir struct {
 	// admittedCalls counts the Admit and Admitted calls for a principal.
 	admittedCalls map[edgeproto.Principal]int
 	// authHook, when set, runs once at the start of the next Authenticate.
-	authHook   func()
-	unenrolled []string
+	authHook func()
+	// enrollHook, when set, runs after every Enroll read the claim.
+	enrollHook func(claimed bool)
+	// unenrollHook, when set, runs at the start of every Unenroll, before
+	// the removal.
+	unenrollHook func()
+	unenrolled   []string
 	// claimRefusal, when set, is AdmitClaim's answer; claimAddrs are the
 	// addresses AdmitClaim was called with.
 	claimRefusal error
@@ -154,15 +159,20 @@ func (d *fakeDir) AdmitClaim(_ context.Context, serverID string, _ edgeproto.Acc
 
 func (d *fakeDir) Enroll(_ context.Context, serverID, _ string, policy edgeproto.AccessPolicy, origin, agentVersion string) (bool, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.enrollments = append(d.enrollments, serverID+" "+origin+" "+agentVersion)
 	if d.blocked[serverID] {
+		d.mu.Unlock()
 		return false, edgeproto.RefusalServerBlocked
 	}
 	if d.owners[serverID] {
 		d.policies[serverID] = policy
 	}
-	return d.owners[serverID], nil
+	claimed, hook := d.owners[serverID], d.enrollHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook(claimed)
+	}
+	return claimed, nil
 }
 
 func (d *fakeDir) ConnectorUsed(_ context.Context, serverID, origin string) error {
@@ -242,10 +252,21 @@ func (d *fakeDir) ReplaceDirectory(_ context.Context, serverID string, entries [
 	return nil
 }
 
-func (d *fakeDir) Unenroll(_ context.Context, serverID string) error {
+func (d *fakeDir) Unenroll(ctx context.Context, serverID string) error {
+	d.mu.Lock()
+	hook := d.unenrollHook
+	d.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.unenrolled = append(d.unenrolled, serverID)
+	delete(d.owners, serverID)
+	delete(d.ownerOf, serverID)
 	return nil
 }
 
