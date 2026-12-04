@@ -14,7 +14,7 @@ import { ApiError, type Api, readFileBase64 } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { errorSentence, formatBytes } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
-import type { MemberExportResult, MemberImportItem, MemberImportResult, PortableSection, Workspace } from '@/lib/types'
+import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberImportResult, PortableSection, Workspace } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 
@@ -22,6 +22,7 @@ import { useStore } from '@/store'
 const maxFileBytes = 4 << 20
 const leaveOut = 'leave'
 const codeConflict = -32003
+const codeInvalidParams = -32602
 /** Rows of a group, and workspace names to choose for, shown before "Show more". */
 const page = 20
 
@@ -90,8 +91,8 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
     <>
       <SettingsSection title="Export and import" id="export-import">
         <SettingRow
-          label="One file with your preferences and the team-memory notes you typed"
-          help="Not a full copy of your data: no sessions, transcripts, files or sign-ins."
+          label="One file with your preferences, the team-memory notes you typed and your environment recipe"
+          help="Not a full copy of your data: no sessions, transcripts, other files or sign-ins."
           stackControl
           control={(
             <>
@@ -129,17 +130,28 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
   )
 }
 
-const sectionRows: { section: PortableSection; label: string; help?: string }[] = [
+/** recipeLabel in internal/sshd/recipe.go: the recipe's name in left_out. */
+const recipePath = '~/.aether/environment.sh'
+
+const sectionRows: { section: PortableSection; label: string; help: string }[] = [
   { section: 'preferences', label: 'Preferences', help: 'On and off, each with its workspace.' },
   { section: 'notes', label: 'Your team-memory notes', help: 'Notes you typed, in workspaces you reach.' },
+  { section: 'recipe', label: 'Environment recipe', help: `${recipePath}, the setup script you keep in your home and run yourself.` },
 ]
 
-type Counts = Partial<Pick<MemberExportResult, 'preferences' | 'notes' | 'note_workspaces'>>
+/** What the dialog shows of an export, to compare the downloaded file with the dry run shown. */
+function holds(r: MemberExportResult): string {
+  return JSON.stringify([r.size, r.sections, r.preferences, r.notes, r.note_workspaces, r.recipe?.size ?? null, r.left_out])
+}
+
+/** A server older than the recipe section refuses `only` naming it with portable.Select's message. */
+function refusesRecipe(err: unknown): boolean {
+  return err instanceof ApiError && err.code === codeInvalidParams && err.message.includes('unknown section "recipe"')
+}
 
 export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClose: () => void; onSaved: (saved: Saved) => void }) {
-  const [only, setOnly] = useState<PortableSection[]>(['preferences', 'notes'])
-  const [counts, setCounts] = useState<Counts>({})
-  const [plan, setPlan] = useState<MemberExportResult | null>(null)
+  const [only, setOnly] = useState<PortableSection[]>(sectionRows.map((r) => r.section))
+  const [answer, setAnswer] = useState<{ asked: MemberExportParams; result?: MemberExportResult; error?: unknown } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const open = useRef(true)
@@ -152,33 +164,35 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
     }
   }, [])
 
+  const asked = useMemo((): MemberExportParams => ({ only, ...(only.includes('recipe') && { recipe: true }) }), [only])
   useEffect(() => {
-    setPlan(null)
     setError(null)
-    if (only.length === 0) return
+    if (asked.only.length === 0) return
     let live = true
-    client.memberExport({ only, dry_run: true }).then(
-      (result) => {
-        if (!live) return
-        setPlan(result)
-        setCounts((current) => ({
-          ...current,
-          ...(only.includes('preferences') && { preferences: result.preferences }),
-          ...(only.includes('notes') && { notes: result.notes, note_workspaces: result.note_workspaces }),
-        }))
-      },
-      (err: unknown) => live && setError(errorSentence(err)),
+    client.memberExport({ ...asked, dry_run: true }).then(
+      (result) => live && setAnswer({ asked, result }),
+      (err: unknown) => live && setAnswer({ asked, error: err }),
     )
     return () => {
       live = false
     }
-  }, [client, only])
+  }, [client, asked])
 
+  // Only the dry run of the request the boxes make now is shown, and Download sends that request.
+  const current = answer?.asked === asked ? answer : null
+  const plan = current?.result ?? null
   const download = async () => {
+    if (!current) return
     setBusy(true)
     setError(null)
     try {
-      const result = await client.memberExport({ only })
+      const result = await client.memberExport(current.asked)
+      if (!open.current) return
+      if (current.result && holds(result) !== holds(current.result)) {
+        setAnswer({ asked: current.asked, result: { ...result, content_base64: undefined, sha256: undefined } })
+        const none = result.preferences + result.notes === 0 && !result.recipe
+        throw new Error(`the export changed since it was shown, so nothing was saved; ${none ? 'it now holds nothing to export' : 'check what it holds now and download again'}`)
+      }
       const bytes = decodeBase64(result.content_base64 ?? '')
       const sum = await sha256(bytes)
       if (!open.current) return
@@ -193,12 +207,20 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
   }
 
   const secrets = plan?.left_out.filter((l) => l.reason.startsWith('secret detected at ')).length ?? 0
-  const empty = plan !== null && plan.preferences + plan.notes === 0
+  const empty = plan !== null && plan.preferences + plan.notes === 0 && !plan.recipe
+  const recipeLeftOut = plan?.left_out.find((l) => l.item === recipePath)
   const count = (section: PortableSection) => {
-    if (section === 'preferences') return counts.preferences === undefined ? '' : counted(counts.preferences, 'preference')
-    if (counts.notes === undefined) return ''
-    return counts.notes > 0 ? `${counted(counts.notes, 'note')} in ${counted(counts.note_workspaces ?? 0, 'workspace')}` : '0 notes'
+    if (!plan || !only.includes(section)) return ''
+    if (section === 'preferences') return counted(plan.preferences, 'preference')
+    if (section === 'recipe') return plan.recipe ? `1 script, ${formatBytes(plan.recipe.size)}` : recipeLeftOut ? 'Left out' : 'None'
+    return plan.notes > 0 ? `${counted(plan.notes, 'note')} in ${counted(plan.note_workspaces, 'workspace')}` : '0 notes'
   }
+  const help = (section: PortableSection, text: string): ReactNode => {
+    if (section !== 'recipe' || !plan || !only.includes(section) || plan.recipe) return text
+    if (recipeLeftOut) return `Left out: ${escapeInvisible(recipeLeftOut.reason)}`
+    return <>No {recipePath} yet; <Code>cloudfield env draft</Code> writes one.</>
+  }
+  const shownError = error ?? (current?.error === undefined ? null : errorSentence(current.error))
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="grid-cols-[minmax(0,1fr)]">
@@ -207,7 +229,7 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
           <DialogDescription>One readable JSON file. Keep it somewhere you trust.</DialogDescription>
         </DialogHeader>
         <InsetList aria-label="Sections">
-          {sectionRows.map(({ section, label, help }) => (
+          {sectionRows.map(({ section, label, help: text }) => (
             <InsetListItem key={section}>
               <Checkbox
                 id={`export-${section}`}
@@ -217,14 +239,14 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
               />
               <label htmlFor={`export-${section}`} className="flex min-w-0 flex-1 flex-col">
                 <span className="text-ui font-medium text-text">{label}</span>
-                {help && <span className="text-ui-sm text-muted">{help}</span>}
+                <span className="text-ui-sm break-words text-muted">{help(section, text)}</span>
               </label>
               <span className="text-right text-ui-sm text-muted tabular-nums">{count(section)}</span>
             </InsetListItem>
           ))}
         </InsetList>
         {only.length === 0 && <p className="text-ui-sm text-muted">Choose at least one section.</p>}
-        {!plan && !error && only.length > 0 && <Skeleton className="h-10" />}
+        {!plan && !shownError && only.length > 0 && <Skeleton className="h-10" />}
         {plan && plan.left_out.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
@@ -238,7 +260,12 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
             {!empty && <p className="break-all">{name} · {formatBytes(plan.size)}</p>}
           </div>
         )}
-        {error && <Callout tone="failed" role="alert">{error}</Callout>}
+        {shownError && (
+          <Callout tone="failed" role="alert">
+            {shownError}
+            {refusesRecipe(current?.error) && <p>This server does not carry the environment recipe. Untick Environment recipe to export the rest.</p>}
+          </Callout>
+        )}
         <DialogFooter className={stickyFooter}>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
           <Button disabled={busy || !plan || empty} onClick={() => void download()}>{busy ? 'Downloading…' : empty ? 'Nothing to export yet' : 'Download'}</Button>
@@ -317,7 +344,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   // The preview and the write send the same choices; the plan digest covers both.
   const choices = useMemo(() => {
     const leave = [...mapping].filter(([, to]) => to === leaveOut).map(([name]) => name)
-    return { workspaces: Object.fromEntries([...mapping].filter(([, to]) => to !== leaveOut)), ...(leave.length > 0 && { leave_out: leave }) }
+    return { workspaces: Object.fromEntries([...mapping].filter(([, to]) => to !== leaveOut)), ...(leave.length > 0 && { leave_out: leave }), recipe: true }
   }, [mapping])
   useEffect(() => {
     if (content === null || done) return
@@ -345,7 +372,9 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     setBusy(true)
     setError(null)
     try {
-      setDone(await client.memberImport({ content_base64: content, ...choices, plan: preview.result.plan }))
+      // The server writes the recipe only under the SHA-256 of the one this preview showed.
+      const recipe = preview.result.items.find((it) => it.item === 'recipe' && it.outcome === 'add')
+      setDone(await client.memberImport({ content_base64: content, ...choices, plan: preview.result.plan, ...(recipe?.sha256 && { recipe_sha256: recipe.sha256 }) }))
       setContent(null)
       onImported()
     } catch (err) {
@@ -389,6 +418,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return !done && waiting.has(it.workspace) ? 'waiting' : undefined
   }
   const needing = items.filter((it) => choice(it) === 'waiting').length
+  const writesRecipe = items.some((it) => it.item === 'recipe' && it.outcome === 'add')
   const refused = error !== null && !preview && !done
   const nothing = !done && fresh && !error && adds === 0 && unchosen.length === 0
   const groups = useMemo(() => {
@@ -396,8 +426,9 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
     return [
       { title: 'Preferences', prefix: 'preference ' },
       { title: 'Team-memory notes', prefix: 'note ' },
+      { title: 'Environment recipe', prefix: 'recipe' },
     ].map(({ title, prefix }) => {
-      const list = shown.items.filter((it) => it.item.startsWith(prefix))
+      const list = shown.items.filter((it) => (prefix === 'recipe' ? it.item === prefix : it.item.startsWith(prefix)))
       return { title, list }
     }).filter((g) => g.list.length > 0)
   }, [shown])
@@ -452,6 +483,16 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
               {title === 'Team-memory notes' && list.some((it) => it.outcome === 'add' || (!done && it.outcome === 'leave' && it.workspace && !it.workspace_id)) && (
                 <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
               )}
+              {title === 'Environment recipe' && list.some((it) => it.outcome === 'add') && (
+                <p className="text-ui-sm text-muted">
+                  {done
+                    ? <>Read it, then run <Code>bash ~/.aether/environment.sh</Code> in <Code>cloudfield terminal</Code> and save with <Code>cloudfield env save</Code>.</>
+                    : 'Read it in the export file first.'}
+                </p>
+              )}
+              {title === 'Environment recipe' && list.some((it) => it.reason?.startsWith('a different file is already there')) && (
+                <p className="text-ui-sm text-muted">The dashboard does not replace a recipe. <Code>cloudfield import</Code> with <Code>--overwrite</Code> on this file does, after its own preview.</p>
+              )}
               <InsetList aria-label={title}>
                 {list.slice(0, limit).map((it) => (
                   <ImportRow
@@ -478,7 +519,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {shown && (shown.left_alone_flagged ?? 0) > 0 && (
           <p className="text-ui-sm text-muted">Left alone and not named: {shown.left_alone_flagged === 1 ? 'a section whose name' : `${shown.left_alone_flagged} sections whose names`} the secret scanner flags.</p>
         )}
-        {shown && shown.items.length === 0 && <p className="text-ui text-muted">The file holds no preferences or notes.</p>}
+        {shown && shown.items.length === 0 && <p className="text-ui text-muted">{shown.left_alone.includes('recipe') ? 'The file holds no preferences or notes.' : 'The file holds no preferences, notes or recipe.'}</p>}
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{items.every((it) => it.outcome === 'skip') ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'}</p>
         )}
@@ -501,8 +542,11 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             <Button variant={done ? 'primary' : 'secondary'} onClick={onClose}>Close</Button>
           ) : (
             <>
-              {needing > 0 && (
-                <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you max-sm:order-last sm:mr-auto sm:self-center"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>
+              {(needing > 0 || writesRecipe) && (
+                <div className="flex min-w-0 flex-col gap-1 max-sm:order-last sm:mr-auto sm:self-center">
+                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
+                  {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath} without running it. When you run it, it runs as you, with sudo.</p>}
+                </div>
               )}
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
               <Button disabled={busy || adds === 0 || content === null || !fresh} onClick={() => void run()}>{busy ? 'Importing…' : adds === 0 ? 'Import' : `Import ${counted(adds, 'item')}`}</Button>
@@ -533,7 +577,9 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
   return (
     <InsetListItem className="flex-wrap items-start">
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
-        <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ? <Value text={it.text} /> : `${it.item}, text not shown`}</span>
+        {it.item === 'recipe' && it.path
+          ? <span className="text-ui break-all text-text">~/{visible(it.path)} <span className="text-muted">({formatBytes(it.size ?? 0)})</span></span>
+          : <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ? <Value text={it.text} /> : `${it.item}, text not shown`}</span>}
         {(it.workspace || it.pinned_for_me || it.scope === 'member' || (!note && it.text && !it.enabled)) && (
           <span className="flex flex-wrap gap-1">
             {it.workspace && (
@@ -564,7 +610,10 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
 
 function summary(result: MemberImportResult): string {
   const added = (prefix: string) => result.items.filter((it) => it.outcome === 'add' && it.item.startsWith(prefix)).length
-  return `Added ${counted(added('preference '), 'preference')} and ${counted(added('note '), 'note')}.`
+  const counts = ([['preference ', 'preference'], ['note ', 'note']] as const).filter(([prefix]) => added(prefix) > 0).map(([prefix, noun]) => counted(added(prefix), noun))
+  const sentences = counts.length > 0 ? [`Added ${counts.join(' and ')}.`] : []
+  if (result.items.some((it) => it.item === 'recipe' && it.outcome === 'add')) sentences.push('Wrote your environment recipe, not run.')
+  return sentences.length > 0 ? sentences.join(' ') : 'Added 0 preferences and 0 notes.'
 }
 
 function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {

@@ -2943,7 +2943,15 @@ export interface PreferenceDeleteResult {
 
 // Wire types of member.export and member.import (internal/protocol/export.go).
 
-export type PortableSection = 'preferences' | 'notes'
+export type PortableSection = 'preferences' | 'notes' | 'recipe'
+
+/** Every call names its sections, so the dry run shown and the file downloaded hold the same ones. */
+export interface MemberExportParams {
+  only: PortableSection[]
+  /** The client shows the recipe. */
+  recipe?: boolean
+  dry_run?: boolean
+}
 
 export interface MemberExportResult {
   /** Absent on a dry run. */
@@ -2954,6 +2962,8 @@ export interface MemberExportResult {
   preferences: number
   notes: number
   note_workspaces: number
+  /** The environment recipe, absent when the file holds none. */
+  recipe?: { label: string; size: number }
   scan: { scanner: string; version: string }
   left_out: { item: string; reason: string }[]
   never_included: string[]
@@ -2968,6 +2978,10 @@ export interface MemberImportParams {
   dry_run?: boolean
   /** A write sends its preview's plan; the server refuses it with -32003 if the plan changed. */
   plan?: string
+  /** The client shows the file's recipe; without it the server lists the recipe as left alone. */
+  recipe?: boolean
+  /** On a write, the SHA-256 of the recipe the preview showed; without it the server leaves the recipe out. */
+  recipe_sha256?: string
 }
 
 export interface MemberImportItem {
@@ -2983,6 +2997,10 @@ export interface MemberImportItem {
   files?: string[]
   enabled?: boolean
   pinned_for_me?: boolean
+  /** The environment recipe (item `recipe`): where in the home it is written, its size and SHA-256. */
+  path?: string
+  size?: number
+  sha256?: string
   outcome: 'add' | 'skip' | 'leave'
   reason?: string
   id?: string
