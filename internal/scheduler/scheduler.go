@@ -342,6 +342,11 @@ type Scheduler struct {
 	// capture found the checkout gone or gave up on its VM, for the reason
 	// they are interrupted with. Guarded by mu.
 	evidenceUnavailable map[domain.RunID]string
+	// publishRefused holds the note of a run's last publish, refused at its
+	// workspace's bound, for the reason the run ends with. Guarded by
+	// publishRefusedMu, which may be taken under mu.
+	publishRefused   map[domain.RunID]string
+	publishRefusedMu sync.Mutex
 	// cleanupRetries backs off checkout cleanups that failed. Guarded by mu.
 	cleanupRetries map[domain.RunID]cleanupRetry
 	// captureBoots backs off boots of stopped VMs to capture their work.
@@ -926,7 +931,9 @@ func New(cfg Config) (*Scheduler, error) {
 		terminals:            make(map[domain.MemberID]*terminalSupervision),
 		credentialUsers:      make(map[*credentialUserReservation]struct{}),
 		unstartableImages:    make(map[string]string),
+		publishRefused:       make(map[domain.RunID]string),
 	}
+	s.cfg.Git = refusalNotingGit{GitEngine: cfg.Git, s: s}
 	s.acp = newACPDriver(s)
 	s.appServer = newAppServerDriver(s)
 	// vm-single held launch records that servers before omp's broker and

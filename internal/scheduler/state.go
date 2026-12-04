@@ -66,7 +66,10 @@ func publicRunStatusReason(reason string) string {
 	if base, note := withoutCleanupNote(reason); note != "" {
 		// Redaction and the length cap apply to the reason, never the note.
 		public := []rune(publicRunStatusReason(base))
-		if room := maxPublicRunStatusReason - len("; "+note); len(public) > room {
+		// A refused publish's note, longer than any cleanup note, leaves the
+		// reason the room the longest cleanup note does.
+		room := max(maxPublicRunStatusReason-len("; "+note), maxPublicRunStatusReason-len("; "+workUncapturedReason))
+		if len(public) > room {
 			head := room * 2 / 5
 			tail := room - head - 5
 			public = append(append(public[:head:head], []rune(" ... ")...), public[len(public)-tail:]...)
@@ -309,6 +312,19 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if !legalTransition(from, to) {
 		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, from, to)
 	}
+	var refusedNote string
+	if to.Terminal() {
+		s.publishRefusedMu.Lock()
+		refusedNote = s.publishRefused[run]
+		s.publishRefusedMu.Unlock()
+		if refusedNote == "" && from.Terminal() {
+			// A second close keeps the note while the commits stay unpublished.
+			if prev, err := s.cfg.Store.GetRun(ctx, run); err == nil {
+				reason = withCleanupNote(reason, publishRefusedNote(prev.Reason))
+			}
+		}
+		reason = withCleanupNote(reason, refusedNote)
+	}
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
 	if to == domain.RunRunning && from == domain.RunProvisioning {
@@ -374,6 +390,13 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if err != nil {
 		unsettle()
 		return err
+	}
+	if refusedNote != "" {
+		s.publishRefusedMu.Lock()
+		if s.publishRefused[run] == refusedNote {
+			delete(s.publishRefused, run)
+		}
+		s.publishRefusedMu.Unlock()
 	}
 	s.judgeExposed(ctx, run, to)
 	payload := events.RunStatusPayload{

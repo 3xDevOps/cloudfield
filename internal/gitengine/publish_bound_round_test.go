@@ -54,6 +54,46 @@ func TestPublishMovesTheBranchOnlyToTheCheckedHead(t *testing.T) {
 	}
 }
 
+// A retry of a refused HEAD packs nothing while the bound is unchanged or
+// still below the pack's counted size, and packs again once the bound passes
+// that size.
+func TestARefusedHeadIsNotPackedAgainUntilTheBoundPassesItsSize(t *testing.T) {
+	dir := t.TempDir()
+	count := filepath.Join(dir, "packs")
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \" $* \" in *\" pack-objects \"*) echo >> '" + count + "' ;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, repo := boundEngineWith(t, wrapper)
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitRandom(t, checkout, "big.bin", 100_000)
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	packs := func() int {
+		data, _ := os.ReadFile(count)
+		return strings.Count(string(data), "\n")
+	}
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	refused := packs()
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) || packs() != refused {
+		t.Fatalf("retry at the same bound = %v after %d packs, want the refusal with no pack after the first %d", err, packs(), refused)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "50000")
+	if _, err = e.PublishRunBranch(ctx, "run1"); err == nil || !strings.Contains(err.Error(), "over 50000 bytes") || packs() != refused {
+		t.Fatalf("retry at a bound still below the size = %v after %d packs, want the refusal at the new bound with no pack after the first %d", err, packs(), refused)
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "10m")
+	if got, err := e.PublishRunBranch(ctx, "run1"); err != nil || got != head || packs() == refused {
+		t.Fatalf("retry past the size = %q, %v after %d packs; want %s published by a new pack", got, err, packs(), head)
+	}
+}
+
 // A refusal whose pack could not be counted to its end before the deadline
 // names what was counted as a floor.
 func TestARefusalCountCutShortSaysAtLeast(t *testing.T) {

@@ -398,13 +398,25 @@ git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <byt
 ```
 
 With `--conflict-coordination=false` the server writes to no session's
-inbox, and the refusal is only in the server log. While the session runs, its next check
-after the bound is raised publishes the branch. After a session ends, its
-checkout, in a VM or on the server's disk, is not cleaned up while its commits are
-unpublished. Cleanup comes no sooner than `--checkout-ttl` (72 hours by
-default) after the session ended, tries the publish again, and on a
-refusal tries again at intervals growing from 15 minutes to 6 hours; the
-first try after the bound is raised publishes the commits. To set the bound for every write to one workspace, run that
+inbox: the agent cannot be told, and while the session runs the refusal is
+only in the server log. While the session runs, its next check after the
+bound is raised publishes the branch.
+
+When the publish a session makes as it ends is refused, the session's page
+shows the refusal in its status line, with or without coordination:
+
+```
+Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits are kept with the session's checkout and are published at the next cleanup retry after the bound is raised. To raise it, an operator runs on the server: git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
+```
+
+The checkout cleanup pass runs when the server starts and then every hour,
+unless `--checkout-ttl` is negative. Each pass tries such a session's publish
+again, so its commits reach the branch within an hour of the bound being
+raised, and the line goes from the page. A try the bound would still refuse,
+because the bound is unchanged or below the counted size, packs nothing;
+the first try after a server restart packs once to count again.
+The checkout, in a VM or on the server's disk, is not removed while its
+commits are unpublished, even after `--checkout-ttl`. To set the bound for every write to one workspace, run that
 command on the server with a byte count (git's `k`, `m` and `g` suffixes
 work; `0` removes the bound):
 

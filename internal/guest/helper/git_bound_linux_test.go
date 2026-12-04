@@ -171,6 +171,33 @@ func TestVMCleanupKeepsAnUnpublishedCommit(t *testing.T) {
 	}
 }
 
+// Once the bound is raised, a publish of a stopped VM's session carries the
+// commit its refused publish staged, with no VM to ask.
+func TestAStoppedVMPublishesWhatItsRefusedPublishStaged(t *testing.T) {
+	p := boundedPair(t)
+	ctx := testContext(t)
+	if err := p.host.StartDiffWatch(ctx, testWorkspace, testRun); err != nil {
+		t.Fatal(err)
+	}
+	p.nextDiff(t, hasFile("big.bin"))
+	commit, err := p.host.CommitAll(ctx, testRun, "big", domain.GitIdentity{Name: "Test", Email: "test@localhost"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err == nil || !strings.Contains(err.Error(), "over 20000 bytes") {
+		t.Fatalf("PublishRunBranch = %v, want a refusal at the bound", err)
+	}
+	p.host.StopDiffWatch(testRun)
+	p.down.Store(true)
+	runGit(t, p.repo, "config", "receive.maxInputSize", "10m")
+	if got, err := p.host.PublishRunBranch(ctx, testRun); err != nil || got != commit {
+		t.Fatalf("PublishRunBranch of the stopped VM = %q, %v; want %s", got, err, commit)
+	}
+	if got := runGitQuiet(p.repo, "rev-parse", "refs/heads/"+p.branch); got != commit {
+		t.Fatalf("%s = %s, want %s", p.branch, got, commit)
+	}
+}
+
 // A VM's publish of a merge of a workspace branch it fetched is not charged
 // for that branch's history.
 func TestVMPublishChargesOnlyWhatTheWorkspaceLacks(t *testing.T) {

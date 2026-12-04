@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -39,18 +41,100 @@ const (
 // cleanupNotes are the notes checkout cleanup appends to a terminal reason.
 var cleanupNotes = []string{evidenceUnavailableReason, evidenceOverLimitReason, workUncapturedReason}
 
-// withoutCleanupNote strips the note checkout cleanup appended, returning it,
-// so the retention reasons below still match exactly.
+// withoutCleanupNote strips the notes checkout cleanup or a refused publish
+// appended, returning them, so the retention reasons below still match
+// exactly.
 func withoutCleanupNote(reason string) (string, string) {
-	for _, note := range cleanupNotes {
-		if reason == note {
-			return "", note
+	at := -1
+	for _, note := range append(slices.Clip(cleanupNotes), gitengine.PublishRefusedNotePrefix) {
+		i := 0
+		if !strings.HasPrefix(reason, note) {
+			if i = strings.Index(reason, "; "+note); i < 0 {
+				continue
+			}
+			i += len("; ")
 		}
-		if base, ok := strings.CutSuffix(reason, "; "+note); ok {
-			return base, note
+		if at < 0 || i < at {
+			at = i
 		}
 	}
-	return reason, ""
+	switch {
+	case at < 0:
+		return reason, ""
+	case at == 0:
+		return "", reason
+	}
+	return reason[:at-len("; ")], reason[at:]
+}
+
+// publishRefusedNote is the note a publish the workspace's bound refused
+// added to reason, always its last, or "".
+func publishRefusedNote(reason string) string {
+	if strings.HasPrefix(reason, gitengine.PublishRefusedNotePrefix) {
+		return reason
+	}
+	if i := strings.LastIndex(reason, "; "+gitengine.PublishRefusedNotePrefix); i >= 0 {
+		return reason[i+len("; "):]
+	}
+	return ""
+}
+
+func withoutPublishRefusedNote(reason string) string {
+	note := publishRefusedNote(reason)
+	if note == "" {
+		return reason
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(reason, note), "; ")
+}
+
+// refusalNotingGit keeps, for the reason a run ends with, the note of its
+// last publish if the workspace's bound refused it.
+type refusalNotingGit struct {
+	GitEngine
+	s *Scheduler
+}
+
+func (g refusalNotingGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
+	commit, err := g.GitEngine.PublishRunBranch(ctx, run)
+	note, refused := gitengine.PublishRefusedNote(err)
+	if refused || err == nil {
+		g.s.publishRefusedMu.Lock()
+		if refused {
+			g.s.publishRefused[run] = note
+		} else {
+			delete(g.s.publishRefused, run)
+		}
+		g.s.publishRefusedMu.Unlock()
+	}
+	return commit, err
+}
+
+// retryRefusedPublish publishes the kept commits of an ended run whose
+// publish its workspace's bound refused, and drops the run's note once they
+// are published.
+func (s *Scheduler) retryRefusedPublish(ctx context.Context, run domain.RunID) {
+	if _, err := s.cfg.Git.PublishRunBranch(ctx, run); err != nil {
+		if _, refused := gitengine.PublishRefusedNote(err); !refused {
+			slog.Warn("scheduler: checkout gc: publish refused commits", "run", run, "error", err)
+		}
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil || !r.Status.Terminal() || publishRefusedNote(r.Reason) == "" {
+		return
+	}
+	if err = s.relabelLocked(ctx, run, r.WorkspaceID, r.Status, withoutPublishRefusedNote(r.Reason), ""); err != nil {
+		slog.Warn("scheduler: checkout gc: drop the refused publish's note", "run", run, "error", err)
+	}
+}
+
+// hasCleanupNote reports whether cleanup noted its outcome in reason, which
+// a refused publish's note is not.
+func hasCleanupNote(reason string) bool {
+	_, note := withoutCleanupNote(withoutPublishRefusedNote(reason))
+	return note != ""
 }
 
 func withCleanupNote(reason, note string) string {

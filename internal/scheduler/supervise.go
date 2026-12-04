@@ -802,6 +802,11 @@ func (s *Scheduler) sweepCheckoutsHeld(ctx context.Context, cutoff time.Time) {
 			if r.Worktree != "" {
 				withCheckout[r.ID] = true
 			}
+			// Commits a bound refused are retried on every sweep, not only
+			// once the checkout is due for cleanup.
+			if r.Status.Terminal() && !elsewhere(r) && r.Worktree != "" && publishRefusedNote(r.Reason) != "" {
+				s.retryRefusedPublish(ctx, r.ID)
+			}
 			if !r.Status.Terminal() || elsewhere(r) || r.Worktree == "" || r.FinishedAt == nil || r.FinishedAt.After(cutoff) {
 				continue
 			}
