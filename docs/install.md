@@ -930,6 +930,9 @@ sudo docker inspect --format '{{.HostConfig.CgroupParent}} {{.HostConfig.Runtime
 cat /proc/"$(sudo docker inspect --format '{{.State.Pid}}' <container>)"/cgroup
 ```
 
+Session containers are named `cloudfield-run-<name>`; ones an earlier release
+started keep `aether-run-<name>`. Filter by the label, as above, to list both.
+
 `systemctl status` shows the slice inactive until its first container starts.
 `cpu.weight` prints `50`; `daemon-reload` applies the file to a slice that is
 already running. While the slice is inactive the file does not exist, and `100`
