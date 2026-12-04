@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -657,12 +658,16 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	var mcp []acp.McpServer
 	if coordDir != "" {
 		// Set either way: a container first launched for Standard has it.
-		card := acp.EnvVariable{Name: coordtransport.RoleCardEnv}
+		card := ""
 		if systemPrompt != "" {
-			card.Value = "1"
+			card = "1"
+		}
+		var env []acp.EnvVariable
+		for _, name := range envname.Names(coordtransport.RoleCardEnv) {
+			env = append(env, acp.EnvVariable{Name: name, Value: card})
 		}
 		mcp = []acp.McpServer{{Stdio: &acp.McpServerStdio{
-			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: []acp.EnvVariable{card},
+			Name: "aether", Command: coordtransport.BinaryPath, Args: []string{"mcp"}, Env: env,
 		}}}
 	}
 	r := &acpRun{exec: exec, keeper: keeper, bridge: bridge, stderr: stderr}
@@ -680,10 +685,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		AutoAnswer: func(req acphost.Request, cancelled <-chan struct{}) (acphost.AutoAnswer, bool) {
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
-		SystemPrompt: systemPrompt,
-		ClaudeCode:   profile.Capabilities.BackgroundTasks,
-		AgentCommand: adapter[0],
-		TitleLookup:  titleLookup,
+		SystemPrompt:    systemPrompt,
+		ClaudeCode:      profile.Capabilities.BackgroundTasks,
+		HiddenSubagents: profile.Capabilities.HiddenSubagents,
+		AgentCommand:    adapter[0],
+		TitleLookup:     titleLookup,
 		OnState: func(st acphost.TurnState) {
 			<-published
 			// A turn the driver ends by closing its session reports

@@ -24,18 +24,31 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
-// LinkCommand is the `cloudfield link` command that links cfg's server
+// SelfCommand is the name a message gives for the command that runs this
+// binary on this machine: selfupdate.CommandName of the running file.
+func SelfCommand() string {
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return "aether"
+	}
+	return selfupdate.CommandName(self)
+}
+
+// LinkCommand is the `<name> link` command that links cfg's server
 // again: with --name for a named profile, whose key the link then uses
 // and which it saves into, with --edge for an edge link whenever a link
 // by server id alone would pick another edge, and with --addr for an edge
 // link that also has a direct address. With no server it names a
 // placeholder for one.
-func LinkCommand(cfg Config) string {
+func LinkCommand(name string, cfg Config) string {
 	target := "<server-address-or-id>"
 	if server := cmp.Or(cfg.ServerID, cfg.Addr); server != "" {
 		target = shellquote.Quote(server)
 	}
-	command := "cloudfield link " + target
+	command := name + " link " + target
 	if cfg.Active != "" {
 		command += " --name " + shellquote.Quote(cfg.Active)
 	}

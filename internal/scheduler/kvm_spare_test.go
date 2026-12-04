@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -94,6 +95,61 @@ func TestKVMALaunchClaimsAPausedSpare(t *testing.T) {
 		defer cancel()
 		_ = e.cfg.Runtime.Destroy(ctx, runtime.ID(sc.ContainerID))
 	})
+}
+
+// keptBranchGit names a claimed spare's branch as its checkout's is named
+// already: this environment's checkouts are no git repositories, and a claim
+// renames the checkout's branch after its task.
+type keptBranchGit struct{ GitEngine }
+
+func (keptBranchGit) NameRunBranch(_ context.Context, run domain.RunID, _ string) (string, error) {
+	return "aether/run-" + string(run), nil
+}
+
+// TestKVMAClaimReturnsBeforeItsAgentTakesTheTask claims a paused spare in a
+// real VM with a model and a task, for an agent that answers the task at
+// once and for one that sends nothing for it, which counts as having it
+// after 1.5 s. Neither launch waits for that: it logs when each returned and
+// when its agent had the task.
+func TestKVMAClaimReturnsBeforeItsAgentTakesTheTask(t *testing.T) {
+	e, _, _ := kvmEnhancedSession(t, func(cfg *Config) {
+		cfg.Store = storetest.Unscoped{DB: cfg.Store.(storetest.Unscoped).WithSpares()}
+		cfg.Git = keptBranchGit{cfg.Git}
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		e.sched.DropSpares(ctx, e.member.ID, true)
+	})
+	// The agent sends nothing until the command has run, also when the
+	// session's instructions follow the task.
+	silent := acpmock.PromptRun + "sleep 3"
+	for _, task := range []string{"say pong", silent, "say pong", silent} {
+		want := e.waitSpare(t)
+		began := time.Now()
+		run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "claude", domain.LaunchACP, domain.LaunchOptions{Model: "opus"})
+		if err != nil {
+			t.Fatalf("the launch of %q: %v", task, err)
+		}
+		returned := time.Since(began)
+		sc, err := e.sched.readSidecar(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			_ = e.cfg.Runtime.Destroy(ctx, runtime.ID(sc.ContainerID))
+		})
+		e.opened(t, run.ID)
+		t.Logf("task %q: launch returned in %s, its agent had the task %s after the launch began", task, returned.Round(time.Millisecond), time.Since(began).Round(time.Millisecond))
+		if run.ID != want {
+			t.Fatalf("the launch made %s, want the spare %s", run.ID, want)
+		}
+		if returned >= 1500*time.Millisecond {
+			t.Errorf("the launch of %q returned after %s: it waited for its agent to take the task", task, returned)
+		}
+	}
 }
 
 // TestKVMARestartRemovesAHaltedSpare leaves a spare halted in a real VM and
