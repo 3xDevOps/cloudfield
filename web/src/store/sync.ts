@@ -111,7 +111,7 @@ const refusalHop: Record<EdgeRefusal['kind'], UnreachableKind> = {
   'claim-failed': 'server-refused',
   'join-wrong': 'server-refused',
   'invitation-needs-link': 'server-refused',
-  'admit-failed': 'server-refused',
+  'admit-failed': 'admit-failed',
 }
 
 /** Null when nothing on the edge path refused and the edge was reachable. */

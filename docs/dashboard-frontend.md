@@ -1608,7 +1608,9 @@ Removal also repairs the selection and open route before any refresh awaits.
   its live connection yet; says to retry), `edge-refused`
   (the edge's other refusals), `signed-out` (no valid device token; gives
   the `cloudfield login --edge` command), `not-member`, `device-revoked`,
-  `device-pending`, and `server-refused` for the server's other refusals.
+  `device-pending`, `admit-failed` (the server failed while admitting the
+  device; says to retry), and `server-refused` for the server's other
+  refusals.
   The `device-pending` page says an admin approves the device from Needs
   you, or the member from an approved device, and shows `sudo aether-server
   device approve <code>` only when the refusal carries `approval_code`. A
