@@ -662,6 +662,9 @@ func (e *engine) publishCache(key string) error {
 }
 
 func (r *Runtime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("set the cache mount of")
+	}
 	key, ok := vmKey(id)
 	if !ok {
 		return errors.New("vm runtime: only a session VM has a cache mount; Docker containers cannot")

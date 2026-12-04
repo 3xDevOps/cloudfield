@@ -164,6 +164,9 @@ func TestASessionOnAnotherMachineRunsThere(t *testing.T) {
 	if _, _, _, err = r.Exec(t.Context(), id, []string{"true"}, ""); !errors.Is(err, errNotHere) || !strings.Contains(err.Error(), "machine-1") {
 		t.Errorf("exec = %v", err)
 	}
+	if err = r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}); !errors.Is(err, errNotHere) {
+		t.Errorf("set cache mount = %v", err)
+	}
 	hosts.exit("run-a", 7)
 	if st, err := r.Wait(t.Context(), id); err != nil || st.Code != 7 {
 		t.Errorf("wait = %+v, %v", st, err)
