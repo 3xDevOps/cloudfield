@@ -343,9 +343,11 @@ func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeprot
 }
 
 // ReplaceDirectory replaces a claimed server's directory with entries in
-// one transaction. The caller validates the entries. A directory equal to
-// the stored one, in the same order, records nothing: the server pushes
-// its directory at every enrollment. Only a read that proves it skips the
+// one transaction. The caller validates the entries. A member entry for
+// an account whose deletion the server is owed (PendingDeletions) is not
+// stored: the server has not removed it yet. A directory equal to the
+// stored one, in the same order, records nothing: the server pushes its
+// directory at every enrollment. Only a read that proves it skips the
 // writer.
 func (s *Store) ReplaceDirectory(ctx context.Context, serverID string, entries []edgeproto.DirectoryEntry) error {
 	return s.replaceDirectory(ctx, serverID, entries, nil)
@@ -394,6 +396,10 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 			return ErrDeletionOwed
 		}
 	}
+	owed, err := owedAccounts(ctx, tx, serverID)
+	if err != nil {
+		return fmt.Errorf("edgestore: replace directory: read deletions owed: %w", err)
+	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM directory_entries WHERE server_id = ?`, serverID); err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
@@ -406,6 +412,9 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 	}
 	defer insert.Close() //nolint:errcheck // closed with the transaction
 	for _, e := range entries {
+		if e.Kind == edgeproto.EntryMember && owed[edgeproto.AccountDeleted{Provider: e.Provider, Subject: e.Subject}] {
+			continue
+		}
 		r := storedEntry(e)
 		if _, err := insert.ExecContext(ctx, serverID, r.kind, r.provider, r.subject, r.login, r.email, r.role, r.expires); err != nil {
 			return fmt.Errorf("edgestore: replace directory: %w", err)

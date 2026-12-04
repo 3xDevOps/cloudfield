@@ -192,3 +192,83 @@ func TestRetriedDirectoryAfterAnAccountDeletionStoresNothing(t *testing.T) {
 		t.Fatalf("%s holds %d directory entries after the later retry, %v; want 1", serverA, n, err)
 	}
 }
+
+// An account is deleted while its server stays connected, and the
+// server pushes a directory that still names it before it has received
+// the deletion.
+func TestDirectoryReplaceKeepsOwedDeletions(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	claim(t, s, serverB, "beta", owner())
+	member := func(a edgeproto.Account) edgeproto.DirectoryEntry {
+		return edgeproto.DirectoryEntry{Kind: edgeproto.EntryMember, Provider: a.Provider, Subject: a.Subject, Role: "collaborator"}
+	}
+	gone := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "7", Login: "gone"}
+	stays := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "8", Login: "stays"}
+	elsewhere := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "9", Login: "elsewhere"}
+	for _, a := range []edgeproto.Account{gone, stays, elsewhere} {
+		if _, err := s.SignIn(ctx, a, testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, []edgeproto.DirectoryEntry{member(gone), member(stays)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceDirectory(ctx, serverB, []edgeproto.DirectoryEntry{member(elsewhere)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []edgeproto.Account{gone, elsewhere} {
+		if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := func() []string {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, `SELECT subject FROM directory_entries WHERE server_id = ? ORDER BY rowid`, serverA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close() //nolint:errcheck // read-only iteration
+		var out []string
+		for rows.Next() {
+			var subject string
+			if err := rows.Scan(&subject); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, subject)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	push := []edgeproto.DirectoryEntry{member(gone), member(stays), member(elsewhere)}
+	want := []string{stays.Subject, elsewhere.Subject}
+	for range 2 {
+		if err := s.ReplaceDirectory(ctx, serverA, push); err != nil {
+			t.Fatal(err)
+		}
+		if got := stored(); !slices.Equal(got, want) {
+			t.Fatalf("a directory replace keeps owed deletions: %s stores members %v, want %v", serverA, got, want)
+		}
+	}
+	acc, err := s.ServerAccess(ctx, serverA, gone)
+	if err != nil || len(acc.Entries) != 0 {
+		t.Fatalf("a directory replace keeps owed deletions: %s access of the deleted account %+v, %v; want no entries", serverA, acc.Entries, err)
+	}
+
+	if err := s.DeletionApplied(ctx, serverA, edgeproto.AccountDeleted{Provider: gone.Provider, Subject: gone.Subject}); err != nil {
+		t.Fatal(err)
+	}
+	s.directoryTx = func() {
+		t.Errorf("a directory replace keeps owed deletions: the push without the deleted account wrote %s's directory", serverA)
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, push[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); !slices.Equal(got, want) {
+		t.Fatalf("a directory replace keeps owed deletions: after the deletion was received %s stores members %v, want %v", serverA, got, want)
+	}
+}

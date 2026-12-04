@@ -56,6 +56,26 @@ func (s *Store) PendingDeletions(ctx context.Context, serverID string) ([]edgepr
 	return out, nil
 }
 
+// owedAccounts returns the accounts whose deletion PendingDeletions sends
+// serverID.
+func owedAccounts(ctx context.Context, tx *sql.Tx, serverID string) (map[edgeproto.AccountDeleted]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT provider, subject FROM pending_account_deletions
+		WHERE server_id = ? AND provider = ?`, serverID, edgeproto.ProviderGitHub)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	owed := map[edgeproto.AccountDeleted]bool{}
+	for rows.Next() {
+		var d edgeproto.AccountDeleted
+		if err := rows.Scan(&d.Provider, &d.Subject); err != nil {
+			return nil, err
+		}
+		owed[d] = true
+	}
+	return owed, rows.Err()
+}
+
 // DeletionApplied forgets a deletion owed to serverID once the server
 // applied it.
 func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error {
