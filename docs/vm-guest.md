@@ -1116,14 +1116,15 @@ port
 | Call | What it does |
 | --- | --- |
 | `Setup` | Called before `Boot` on every boot and server restart. When the checkout's top directory belongs to someone other than the session user, as when a session starts again from an image with another user, it hands every file of the checkout to that user. On a checkout's first boot it sets `aether.base`, `aether.branch`, `aether.workspace` and the origin remote, and renames `aether-prepared` to the run branch, running git as the checkout's owner so the session can keep writing everything git wrote. Then it starts the checkout's diff watch. |
-| `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, and at most one file change report a second. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. |
+| `Watch` | Streams the checkout's diff watch, starting it if it does not run: each snapshot's `run.diff` payload, each moved HEAD, at most one file change report a second, and the held queries of its snapshots. A snapshot or HEAD counts as delivered only once the server acknowledges it; a refusal, or no `Watch` open at all, is a history gap the watch retries, as a failed publication on the server is. A refusal for size drops the refused tree, so the next change stages a new one. The server's first acknowledgement says it answers held queries; the guest sends none to a server that does not. |
 | `Flush` | Waits for a `Watch`, which the server opens again at once if it was waiting to retry one and then retries every second, then takes the last snapshot, returns once `Watch` delivered it, and stops the diff watch until the next `Watch`. When the first `Watch` to start after the call fails, or none opens within the server's 60-second bound on the call, the snapshot is a history gap the next `Watch` retries. |
-| `Objects` | Streams a pack of what `wants` reach and no `haves` do. |
-| `Patch` | Renders the live diff. |
+| `Objects` | Streams a pack of what `wants` reach and no `haves` do: a published HEAD's and the final commit's objects. |
+| `Counted` | Runs a call that counts new content: a stage for evidence, a snapshot's objects, the live patch or a Files diff. Whatever the call counts, the guest asks about on the stream, at most 4,096 blob ids at a time, and the server answers which ones the workspace repository lacks; then the reply follows. A snapshot's pack holds of the blobs only those. |
+| `Patch` | Renders the live diff, counting every blob; between a helper and a server that both have `Counted`, the live patch goes through it. |
 | `Head` | Returns the commit HEAD names. |
-| `Stage` | Writes a tree of the whole checkout: within the evidence bound for evidence, or over a copy of the checkout's own index for the final commit, as the server stages a checkout on its disk. |
+| `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index for the final commit, as the server stages a checkout on its disk, or, between a helper and a server one of which is older than `Counted`, within the evidence bound, counting every blob. |
 | `Install` | Indexes a pack the server sends into the checkout with `index-pack --strict`, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. |
-| `Tree`, `ReadFile`, `WriteFile`, `FileDiff` | The Files view on the checkout, including uploads. |
+| `Tree`, `ReadFile`, `WriteFile`, `FileDiff` | The Files view on the checkout, including uploads; between a helper and a server that both have `Counted`, the Files diff goes through it. |
 | `Sync` | Serves a live overlay's endpoint (`cloudfield sync --live`) at the checkout. |
 
 The server treats every reply as data from the session. It copies a
@@ -1138,7 +1139,28 @@ one command instead of exhausting host memory, while a legitimate large file,
 which git streams rather than allocates, still indexes. The server then
 records the snapshot only when the tree is a tree within the snapshot's
 128 MiB bound, HEAD is a commit, and the base lies between the fork point and
-HEAD. The bound check stops as soon as the listing passes the bound, so a tree
+HEAD. The bounds of a snapshot, evidence, the live patch and a Files diff count
+only blobs the workspace repository lacks
+([What stays after a session ends](failure-handling.md#what-stays-after-a-session-ends)).
+The guest counts first, asking the server through `Watch` or `Counted`, and
+refuses before it sends anything; the server answers from the workspace
+repository alone, with replace refs ignored. It indexes a snapshot's or
+evidence's pack into a quarantine directory inside the store's `objects`
+directory, counts the tree again and checks it there, and moves the pack into the store only once
+both pass: a guest that skips its own refusal is refused, and nothing it
+sent stays. The store then relies on the workspace repository for what was
+held, and that repository's `git gc` cannot see the store, so the server
+adds those blobs to the session's pin `refs/aether/held/<run-id>` there
+before it tells the guest they are held, and a snapshot tree the repository
+already had before it relies on it: a blob held only under
+a ref that goes, such as an expired evidence packet, is then not pruned from
+under the store. It looks the blobs up and pins them under the lock an
+evidence prune holds, and adds only what the pin does not keep yet. The pin
+goes with the session's diff history, or when the store stops borrowing the
+repository's objects. The guest marks the first question of each count it
+asks over its diff watch; a count may ask about 4,194,304 ids, and the
+watch as a whole about that many per snapshot it may record, so a guest that
+marks every question as a new count gains nothing. The bound check stops as soon as the listing passes the bound, so a tree
 whose recursive expansion is enormous cannot burn a CPU core. The store
 borrows the workspace repository's objects, which hold the fork point. A moved HEAD is published by fetching it from that store into
 the workspace repository, as for a checkout on the server's disk. While the
@@ -1202,6 +1224,17 @@ save can be older than the server; when its protocol differs from the
 client's `guest.Protocol`, `Ping` fails with `guest.ErrIncompatible` and the
 session needs a cold start. Fields added to the API do not change the
 number; a change an older peer would misread does.
+
+`Counted` and the held queries came without a new number. A helper older
+than them answers `Counted` with `Unimplemented`, and the server then makes
+the calls that helper answers (`Stage` for evidence, `Objects`, `Patch`,
+`FileDiff`) and checks every blob of what it receives, as before: such a
+session keeps working, and only a refusal for size gains
+`guest.ErrGuestOutdated`, which asks for a close and relaunch, the cold start
+that boots the current helper. A helper newer than the server never gets a
+`Counted` call or a first acknowledgement that says the server answers held
+queries, so it counts every blob, and a refusal for size names a server
+update.
 
 The API is `internal/guest/guestpb/guest.proto`. After changing it, run
 `make proto`, which regenerates the Go code with pinned tools and needs only

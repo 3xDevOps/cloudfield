@@ -132,7 +132,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		// every remover of the checkout or its store also takes.
 		lock := e.snapshotLock(run)
 		lock.Lock()
-		tree, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
+		tree, _, err = e.stageSnapshotTreeLocked(ctx, run, checkout, MaxEvidenceInputBytes, ErrEvidenceStorageLimit)
 		lock.Unlock()
 		if err != nil {
 			return EvidenceRevision{}, fmt.Errorf("gitengine: capture evidence tree for session %s: %w", run, err)
@@ -408,6 +408,11 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	if err != nil {
 		return err
 	}
+	release, err := e.fenceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer release()
 	cmd := exec.CommandContext(ctx, e.cfg.GitPath, "-C", repo, "-c", "safe.directory=*", "gc", "--prune=now", "--quiet")
 	cmd.Env = e.gitEnv()
 	var stderr bytes.Buffer

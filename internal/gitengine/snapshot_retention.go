@@ -122,11 +122,15 @@ func (e *Engine) retainRecordedSnapshotTrees(ctx context.Context, workspace doma
 // retainSnapshot requires snapshotLock through staging and any object copy.
 // Content-addressed refs retain every captured tree without duplicate refs for
 // unchanged captures or reverts. Older timestamp-named refs remain valid.
-func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) error {
+func (e *Engine) retainSnapshot(ctx context.Context, store, tree string) (fresh bool, err error) {
+	had, err := e.refExists(ctx, store, snapshotHistoryRoot+tree)
+	if err != nil {
+		return false, err
+	}
 	transaction := "start\nupdate refs/aether/latest " + tree +
 		"\nupdate " + snapshotHistoryRoot + tree + " " + tree + "\nprepare\ncommit\n"
-	_, err := e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin")
-	return err
+	_, err = e.gitInput(ctx, store, e.gitEnv(), []byte(transaction), "update-ref", "--stdin")
+	return !had, err
 }
 
 // detachSnapshotStore moves the store off the checkout's objects before the
@@ -216,8 +220,26 @@ func (e *Engine) shareHistory(ctx context.Context, key domain.RunID, store, repo
 	if err != nil {
 		return err
 	}
+	lender, err := e.borrowedRepo(store)
+	if err != nil {
+		return err
+	}
 	if err = e.switchAlternates(ctx, store, repo, key); err != nil {
 		return err
+	}
+	if repo == "" && lender != "" {
+		// The store holds its own copy now, so nothing it reads needs the
+		// held pin in the repository it stopped borrowing from.
+		release, fenceErr := e.fenceRepo(ctx, lender)
+		if fenceErr != nil {
+			return fenceErr
+		}
+		_, err = e.git(ctx, lender, "update-ref", "-d", heldPinRoot+string(key))
+		release()
+		if err != nil {
+			return err
+		}
+		e.forgetHeldPin(key)
 	}
 	// The new pack is in place before the old ones go, as in git repack -d.
 	for _, entry := range old {
@@ -392,18 +414,22 @@ func (e *Engine) reserveShare(ctx context.Context, store, borrowed string) (func
 	return func() { e.releaseVMReceive(grant) }, nil
 }
 
-// unpinHistory drops the pin of key in the workspace repository its store
-// borrows from, if it borrows from one.
-func (e *Engine) unpinHistory(ctx context.Context, key domain.RunID, store string) error {
-	repo, err := e.borrowedRepo(store)
-	if err != nil || repo == "" {
-		return err
-	}
-	if _, err = os.Stat(repo); errors.Is(err, fs.ErrNotExist) {
+// unpinHistory drops the pins of key, its fork point's and its held
+// content's, in repo, the workspace repository its store borrows from, if
+// it borrows from one.
+func (e *Engine) unpinHistory(ctx context.Context, key domain.RunID, repo string) error {
+	if repo == "" {
 		return nil
 	}
-	_, err = e.git(ctx, repo, "update-ref", "-d", historyPinRoot+string(key))
-	return err
+	if _, err := os.Stat(repo); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	unpin := "start\ndelete " + historyPinRoot + string(key) + "\ndelete " + heldPinRoot + string(key) + "\nprepare\ncommit\n"
+	if _, err := e.gitInput(ctx, repo, e.gitEnv(), []byte(unpin), "update-ref", "--stdin"); err != nil {
+		return err
+	}
+	e.forgetHeldPin(key)
+	return nil
 }
 
 // unshareHistory gives every store that borrows repo's objects its own copy

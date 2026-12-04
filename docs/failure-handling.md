@@ -2163,6 +2163,26 @@ branch is pushed with `git push aether <base>`. A capture that runs past the
 two-minute report budget is refused with `capture evidence: ran out of time
 (the limit is 2m0s); the work is not lost, report again`.
 
+In a session VM only the guest can read the checkout, so the guest counts:
+it sends the server the ids of the blobs it would add, the server answers
+which ones the workspace repository lacks, and the guest refuses with the
+text above before it sends any object. It then sends only the blobs the
+repository lacks. The server counts again what arrives, in a quarantine
+directory it deletes on a refusal, so a refused capture or snapshot leaves
+nothing on the server's disk. A session VM that booted before the server was
+updated, as one that slept through the update, runs an older guest that cannot
+ask. It works as before the update: it counts every file of the checkout,
+and only a report, live patch or Files diff past a limit is refused, with
+the old text followed by `this session's VM runs a guest older than the
+Cloudfield server, which counts every file of the checkout, not only the
+content the workspace repository lacks. The work is not lost: close the
+session and relaunch it, so its VM boots the current guest`. A guest newer
+than the server, as after the server was rolled back, also counts every
+file, and its refusals past a limit end with `the Cloudfield server is older
+than this session's guest and cannot say which content the workspace
+repository already holds, so every file counts. The work is not lost: update
+the Cloudfield server, then try again`.
+
 A checkout over the evidence storage limit cannot be captured, so the session
 gets no evidence packet. Cloudfield commits the checkout's files as a `wip:`
 commit, publishes the session branch, adds `evidence unavailable: evidence

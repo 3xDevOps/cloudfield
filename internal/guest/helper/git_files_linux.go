@@ -59,7 +59,7 @@ func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*gue
 		return nil, err
 	}
 	evidence := req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE
-	tree, head, err := s.engine.StageCheckout(ctx, domain.RunID(req.GetKey()), evidence)
+	tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), evidence)
 	if err != nil {
 		return nil, gitStatus(err)
 	}
@@ -260,7 +260,7 @@ func (s *gitService) FileDiff(ctx context.Context, req *guestpb.FileDiffRequest)
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	p, err := s.engine.FileDiff(ctx, domain.RunID(req.GetKey()), req.GetPath())
+	p, err := s.engine.FileDiff(fromOldServer(ctx), domain.RunID(req.GetKey()), req.GetPath())
 	if err != nil {
 		return nil, gitStatus(err)
 	}
