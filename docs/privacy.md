@@ -637,7 +637,11 @@ which checks the file's SHA-256 in the browser before saving it.
 that matches none, or several, of yours, and writes only on **Import**, and only
 what the preview showed: if the server would now do something else, it
 writes nothing and offers **Preview again**. Once the write starts, an item
-can still be skipped or refused on its own; the result lists each.
+can still be skipped or refused on its own; the result lists each. The
+dashboard writes each value from the file as `cloudfield import` does
+below, quoted and with the same escapes, so no two items look alike,
+keeps right-to-left letters in their stored order, and shows the id
+beside a workspace name that two workspaces you reach share.
 
 `cloudfield import FILE` adds a file's preferences and notes as yours. It
 first prints every item and what would happen to it, then asks before it

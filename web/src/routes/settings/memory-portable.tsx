@@ -40,13 +40,30 @@ function today(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** A string from a file or the server as the CLI's visible() shows it: control characters as spaces, every code point a screen draws as nothing as an escape. Default_Ignorable_Code_Point with Cf is the CLI's Cf, variation selectors and Other_Default_Ignorable_Code_Point. */
-export function visible(text: string): string {
-  return text.replace(/\p{Cc}/gu, ' ').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}⠀]/gu, (c) => {
+/** The CLI's escapeInvisible (cmd/aether/import.go): ASCII space and Go's graphic code points other than Zs, Cf, Default_Ignorable_Code_Point, Zl, Zp and U+2800 print as themselves; every other code point, private-use and unassigned included, as an escape. */
+export function escapeInvisible(text: string): string {
+  return text.replace(/[^ \p{L}\p{M}\p{N}\p{P}\p{S}]|[\p{Default_Ignorable_Code_Point}⠀]/gu, (c) => {
     const n = c.codePointAt(0)!
     return n > 0xffff ? `\\U${n.toString(16).padStart(8, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`
   })
 }
+
+/** The CLI's visible: one-to-one, since the doubled backslash makes every escape unambiguous. */
+export function visible(text: string): string {
+  return escapeInvisible(text.replaceAll('\\', '\\\\'))
+}
+
+/** The CLI's quoted: one value from the file as one field. */
+export function quoted(text: string): string {
+  return `"${visible(text).replaceAll('"', '\\"')}"`
+}
+
+/** A value from the file, quoted, in its own element; the override keeps right-to-left letters in stored order and inside it. */
+function Value({ text }: { text: string }) {
+  return <bdo dir="ltr" className="whitespace-pre-wrap break-words">{quoted(text)}</bdo>
+}
+
+const memoryKinds = new Set(['decision', 'convention', 'gotcha', 'preference'])
 
 function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
   const native = Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array<ArrayBuffer> }
@@ -211,7 +228,7 @@ export function ExportDialog({ client, onClose, onSaved }: { client: Api; onClos
         {plan && plan.left_out.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
-            <CodeBlock>{plan.left_out.map((l) => `${visible(l.item)}: ${visible(l.reason)}`).join('\n')}</CodeBlock>
+            <CodeBlock>{plan.left_out.map((l) => `${escapeInvisible(l.item)}: ${escapeInvisible(l.reason)}`).join('\n')}</CodeBlock>
           </div>
         )}
         {plan && (
@@ -258,12 +275,12 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
     const named = new Map<string, number>()
     for (const w of reached) named.set(w.name, (named.get(w.name) ?? 0) + 1)
     const options = reached.map((w): Option => {
-      if (named.get(w.name) === 1) return { id: w.id, label: visible(w.name) }
+      if (named.get(w.name) === 1) return { id: w.id, label: quoted(w.name) }
       const owner = w.owner_member_id && (w.owner_member_id === selfID ? 'you' : memberName({ members, mergedInto }, w.owner_member_id))
       return {
         id: w.id,
-        label: [visible(w.name), visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).join(' · '),
-        description: [w.origin && visible(w.origin), w.id].filter(Boolean).join(' · '),
+        label: [`${quoted(w.name)} (${w.id})`, visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).join(' · '),
+        description: w.origin ? visible(w.origin) : undefined,
       }
     })
     return { options, named }
@@ -388,7 +405,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         <DialogHeader>
           <DialogTitle>{done ? 'Imported' : 'Import'}</DialogTitle>
           <DialogDescription>
-            {shown ? `From ${fileName}, exported ${visible(shown.exported_at.slice(0, 10))}, format ${shown.version}.` : `From ${fileName}.`}
+            {shown ? `From ${fileName}, exported ${escapeInvisible(shown.exported_at.slice(0, 10))}, format ${shown.version}.` : `From ${fileName}.`}
             {done ? ` ${summary(done)}` : refused ? '' : ' Nothing is saved until you select Import.'}
           </DialogDescription>
         </DialogHeader>
@@ -437,6 +454,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
                     it={it}
                     done={done !== null}
                     choice={choice(it)}
+                    shared={!!it.workspace_id && (named.get(it.workspace ?? '') ?? 0) > 1}
                     pinned={pinned.get(it.item)}
                     onPin={() => void pin(it)}
                   />
@@ -453,7 +471,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {shown && shown.items.some((it) => it.item.startsWith('note ') && it.outcome === 'add') && (
           <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
         )}
-        {shown && shown.left_alone.length > 0 && <p className="text-ui-sm text-muted">Left alone, since this server does not read them: {shown.left_alone.map(visible).join(', ')}.</p>}
+        {shown && shown.left_alone.length > 0 && <p className="text-ui-sm text-muted">Left alone, since this server does not read them:{shown.left_alone.map((name, n) => <span key={n}> <Value text={name} /></span>)}.</p>}
         {shown && (shown.left_alone_flagged ?? 0) > 0 && (
           <p className="text-ui-sm text-muted">Left alone and not named: {shown.left_alone_flagged === 1 ? 'a section whose name' : `${shown.left_alone_flagged} sections whose names`} the secret scanner flags.</p>
         )}
@@ -472,7 +490,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         )}
         {!done && !refused && unchosen.length > 0 && (
           <p className="text-ui-sm text-muted">
-            {unchosen.length === 1 ? `Choose a workspace for "${visible(unchosen[0]!)}" to import its items.` : `Choose a workspace for ${unchosen.length} names under Workspaces in the file to import their items.`}
+            {unchosen.length === 1 ? <>Choose a workspace for <Value text={unchosen[0]!} /> to import its items.</> : `Choose a workspace for ${unchosen.length} names under Workspaces in the file to import their items.`}
           </p>
         )}
         <DialogFooter className={stickyFooter}>
@@ -490,10 +508,11 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   )
 }
 
-function ImportRow({ it, done, choice, pinned, onPin }: {
+function ImportRow({ it, done, choice, shared, pinned, onPin }: {
   it: MemberImportItem
   done: boolean
   choice: Choice
+  shared: boolean
   pinned: 'pending' | 'done' | undefined
   onPin: () => void
 }) {
@@ -502,20 +521,29 @@ function ImportRow({ it, done, choice, pinned, onPin }: {
     ? ''
     : choice === 'waiting'
       ? 'Choose it under Workspaces in the file.'
-      : it.reason && visible(it.reason)
+      : it.reason && escapeInvisible(it.reason)
+  const kind = it.kind ?? ''
   return (
     <InsetListItem className="flex-wrap items-start">
       <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-1">
-        <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ? visible(it.text) : `${it.item}, text not shown`}</span>
+        <span className={it.text ? 'text-ui break-words text-text' : 'text-ui text-muted'}>{it.text ? <Value text={it.text} /> : `${it.item}, text not shown`}</span>
         {(it.workspace || it.pinned_for_me || it.scope === 'member' || (!note && it.text && !it.enabled)) && (
           <span className="flex flex-wrap gap-1">
-            {it.workspace && <Badge>{note ? `${visible(it.kind ?? '')} in ${visible(it.workspace)}` : visible(it.workspace)}</Badge>}
+            {it.workspace && (
+              <Badge className="h-auto min-h-5 whitespace-normal">
+                <span className="min-w-0 break-words">
+                  {note && <>{memoryKinds.has(kind) ? kind : <Value text={kind} />} in </>}
+                  <Value text={it.workspace} />
+                  {shared && ` (${it.workspace_id})`}
+                </span>
+              </Badge>
+            )}
             {note && it.scope === 'member' && <Badge>Member note</Badge>}
             {!note && it.text && !it.enabled && <Badge>Off</Badge>}
             {it.pinned_for_me && <Badge>{pinned === 'done' ? 'Pinned for you' : 'Was pinned for you'}</Badge>}
           </span>
         )}
-        {it.files && it.files.length > 0 && <span className="text-ui-sm break-all text-muted">Files: {it.files.map(visible).join(', ')}</span>}
+        {it.files && it.files.length > 0 && <span className="text-ui-sm break-all text-muted">Files:{it.files.map((f, n) => <span key={n}> <Value text={f} /></span>)}</span>}
         {reason && <span className="text-ui-sm break-words text-muted">{reason}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -543,7 +571,7 @@ function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
   return (
     <InsetListItem className="flex-wrap">
       <label htmlFor={id} className="flex min-w-0 flex-[1_1_10rem] flex-col">
-        <span className="text-ui break-words text-text">"{visible(name)}"</span>
+        <span className="text-ui break-words text-text"><Value text={name} /></span>
         <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : count === 1 ? 'A workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
       <Select value={value ?? ''} onValueChange={onChange} disabled={disabled}>

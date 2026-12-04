@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { ApiError } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import type { MemberExportResult, MemberImportItem, MemberImportResult, Preference } from '@/lib/types'
-import { PortableSection, visible } from '@/routes/settings/memory-portable'
+import { PortableSection, quoted, visible } from '@/routes/settings/memory-portable'
 import { PreferenceRow } from '@/routes/settings/memory-row'
 import { useStore } from '@/store'
 import { alice, bob, fakeApi, otherWorkspace, serverInfo, workspace } from '@/test/fixtures'
@@ -119,7 +119,7 @@ describe('export', () => {
     render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
     await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Export' })
-    expect(await within(dialog).findByText('note in ev\\u202eil name: secret detected at 1:9 (generic-api-key)')).toBeDefined()
+    expect(await within(dialog).findByText('note in ev\\u202eil\\u000aname: secret detected at 1:9 (generic-api-key)')).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
     expect(within(dialog).getAllByRole('checkbox').map((c) => c.hasAttribute('disabled'))).toEqual([true, true])
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false)
@@ -165,7 +165,7 @@ describe('import', () => {
     })
     const onImported = vi.fn()
     const { client, dialog } = await pick(memberImport, onImported)
-    await within(dialog).findByText('Use bun in web/')
+    await within(dialog).findByText('"Use bun in web/"')
     expect(memberImport).toHaveBeenCalledWith({ content_base64: b64, workspaces: {}, dry_run: true })
     expect(dialog.textContent).toContain('From cloudfield-export-2026-12-01.json, exported 2026-12-01, format 1.')
     expect(dialog.textContent).toContain('Choose it under Workspaces in the file.')
@@ -175,19 +175,19 @@ describe('import', () => {
     expect(dialog.textContent).toContain('Choose a workspace for "api" to import its items.')
     expect(within(dialog).getByText('Off')).toBeDefined()
     expect(dialog.textContent).toContain('preference 3, text not shown')
-    expect(dialog.textContent).toContain('Files: web/package.json')
+    expect(dialog.textContent).toContain('Files: "web/package.json"')
     expect(within(dialog).getByText('Member note')).toBeDefined()
     const prefs = within(within(dialog).getByRole('list', { name: 'Preferences' })).getAllByRole('listitem')
     expect(prefs.map((row) => row.textContent)).toEqual([
       expect.stringMatching(/Left out$/),
-      expect.stringMatching(/^Prefer table output.*New$/),
-      expect.stringMatching(/^Always open drafts.*Already here$/),
+      expect.stringMatching(/^"Prefer table output".*New$/),
+      expect.stringMatching(/^"Always open drafts".*Already here$/),
     ])
     expect(within(dialog).getByText('2 workspaces you reach have this name. Choose one.')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' })).toBeDefined()
 
     await openSelect(within(dialog).getByRole('combobox', { name: /"api"/ }))
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Leave its items out', `api · main · Owner: you${api.id}`, `api · release · Owner: Bob${twin.origin} · ${twin.id}`, 'main-repo'])
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Leave its items out', `"api" (${api.id}) · main · Owner: you`, `"api" (${twin.id}) · release · Owner: Bob${twin.origin}`, '"main-repo"'])
     await userEvent.keyboard('{Escape}')
     await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
@@ -208,7 +208,7 @@ describe('import', () => {
   it('writes nothing on Cancel', async () => {
     const memberImport = vi.fn(async () => preview([item({})]))
     const { dialog } = await pick(memberImport)
-    await within(dialog).findByText('Prefer table output')
+    await within(dialog).findByText('"Prefer table output"')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(memberImport).toHaveBeenCalledOnce()
@@ -238,7 +238,7 @@ describe('import', () => {
     await userEvent.click(within(list).getByRole('button', { name: 'Show 20 more of 26 not shown' }))
     await userEvent.click(within(list).getByRole('button', { name: 'Show 6 more of 6 not shown' }))
     expect(within(list).getAllByRole('listitem')).toHaveLength(46)
-    expect(within(list).getAllByRole('listitem').at(-1)!.textContent).toMatch(/^Brand new.*New$/)
+    expect(within(list).getAllByRole('listitem').at(-1)!.textContent).toMatch(/^"Brand new".*New$/)
   }, 20_000) // twenty selects render slowly in jsdom on a loaded machine
 
   it('keeps Import off after Preview again until the new preview returns, and while it fails', async () => {
@@ -270,7 +270,7 @@ describe('import', () => {
         : preview([item({}), item({ item: 'note 1', text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id })], 'plan-2')
     })
     const { dialog } = await pick(memberImport)
-    expect(await within(dialog).findByText('Choose a workspace for "docs-site" to import its items.')).toBeDefined()
+    expect(await within(dialog).findByText((_, el) => el?.tagName === 'P' && el.textContent === 'Choose a workspace for "docs-site" to import its items.')).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 1 item' }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Preview again' }))
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
@@ -367,15 +367,15 @@ describe('import', () => {
   it('shows file text, a note’s kind and its files the way the CLI does', async () => {
     const memberImport = vi.fn(async () => preview([item({ item: 'note 1', text: 'Use bun in web/.\x1b[2J ‮gnp.', kind: 'con‮vention', workspace: 'docs-site', workspace_id: otherWorkspace.id, files: ['a⁦b'] })]))
     const { dialog } = await pick(memberImport)
-    await within(dialog).findByText('Use bun in web/. [2J \\u202egnp.')
-    expect(within(dialog).getByText('con\\u202evention in docs-site')).toBeDefined()
-    expect(dialog.textContent).toContain('Files: a\\u2066b')
+    await within(dialog).findByText('"Use bun in web/.\\u001b[2J \\u202egnp."')
+    expect(within(dialog).getByText('"con\\u202evention"')).toBeDefined()
+    expect(dialog.textContent).toContain('Files: "a\\u2066b"')
   })
 
   it('names the sections it leaves alone, and counts apart those whose names the secret scanner flags', async () => {
     const memberImport = vi.fn(async () => ({ ...preview([item({})]), left_alone: ['sessions'], left_alone_flagged: 2 }))
     const { dialog } = await pick(memberImport)
-    await within(dialog).findByText('Left alone, since this server does not read them: sessions.')
+    await within(dialog).findByText((_, el) => el?.tagName === 'P' && el.textContent === 'Left alone, since this server does not read them: "sessions".')
     expect(within(dialog).getByText('Left alone and not named: 2 sections whose names the secret scanner flags.')).toBeDefined()
   })
 
@@ -427,8 +427,91 @@ describe('import', () => {
   })
 })
 
+// What a person sees, not the DOM: outside white-space: pre or pre-wrap a
+// browser collapses spaces, tabs and newlines; every space separator draws as
+// a space and a private-use or unassigned code point as the same blank box.
+function seen(root: Element): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let out = ''
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let text = node.textContent!.replace(/[\p{Co}\p{Cn}]/gu, '□').replace(/\p{Zs}/gu, ' ')
+    if (!node.parentElement?.closest('.whitespace-pre-wrap, .whitespace-pre')) text = text.replace(/[ \t\n\r\f]+/g, ' ')
+    out += text
+  }
+  return out
+}
+
+describe('import shows every value exactly', () => {
+  async function rows(items: MemberImportItem[], extra: Partial<MemberImportResult> = {}) {
+    const memberImport = vi.fn(async () => ({ ...preview(items), ...extra }))
+    const client = fakeApi({ memberImport: memberImport as never })
+    const view = render(<PortableSection client={client} onImported={() => {}} />)
+    await userEvent.upload(screen.getByLabelText('Export file to import'), new File([file], 'cloudfield-export-2026-12-01.json', { type: 'application/json' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Import' })
+    const list = await within(dialog).findByRole('list', { name: 'Team-memory notes' })
+    return { dialog, view, rows: within(list).getAllByRole('listitem').map(seen) }
+  }
+  const note = (n: number, over: Partial<MemberImportItem>) => item({ item: `note ${n}`, text: 'Use bun', kind: 'convention', workspace: 'docs-site', workspace_id: otherWorkspace.id, ...over })
+  const allDifferent = (list: string[]) => expect(new Set(list).size).toBe(list.length)
+
+  it.each([
+    ['newline, tab and space', ['Use\nbun', 'Use\tbun', 'Use bun']],
+    ['two spaces and one', ['Use  bun', 'Use bun']],
+    ['NBSP and space', ['Use bun', 'Use bun']],
+    ['a typed \\u202e and a real U+202E', ['a\\u202eb', 'a‮b']],
+    ['two private-use code points', ['a', 'a']],
+    ['a text and the text-not-shown placeholder', [undefined, 'note 1, text not shown']],
+  ])('tells apart texts: %s', async (_, texts) => {
+    const { rows: shown } = await rows(texts.map((text, n) => note(n + 1, { text })))
+    allDifferent(shown)
+  })
+
+  it('tells apart a kind and workspace split differently', async () => {
+    const waiting = { workspace_id: undefined, outcome: 'leave' as const, reason: 'no workspace named that you reach' }
+    const { rows: shown } = await rows([note(1, { ...waiting, kind: 'gotcha in api', workspace: 'web' }), note(2, { ...waiting, kind: 'gotcha', workspace: 'api in web' })])
+    allDifferent(shown)
+  })
+
+  it('tells apart one cited file from two', async () => {
+    const { rows: shown } = await rows([note(1, { files: ['a.go, b.go'] }), note(2, { files: ['a.go', 'b.go'] })])
+    allDifferent(shown)
+  })
+
+  it('tells apart notes mapped to two workspaces that share a name', async () => {
+    const { rows: shown } = await rows([note(1, { workspace: 'api', workspace_id: api.id }), note(2, { workspace: 'api', workspace_id: twin.id })])
+    allDifferent(shown)
+    expect(shown[1]).toContain(twin.id)
+  })
+
+  it('tells apart one left-alone section from two', async () => {
+    const leftAlone = async (names: string[]) => {
+      const { dialog, view } = await rows([note(1, {})], { left_alone: names })
+      const text = seen(within(dialog).getByText(/^Left alone, since/))
+      view.unmount()
+      return text
+    }
+    allDifferent([await leftAlone(['x, y']), await leftAlone(['x', 'y'])])
+  })
+
+  it('tells apart workspace names in the file that differ only in spaces', async () => {
+    const waiting = (n: number, workspace: string) => note(n, { workspace, workspace_id: undefined, outcome: 'leave', reason: `no workspace named ${JSON.stringify(workspace)} that you reach` })
+    const { dialog } = await rows([waiting(1, 'a  b'), waiting(2, 'a b'), waiting(3, 'a b')])
+    const names = within(within(dialog).getByRole('list', { name: 'Workspaces in the file' })).getAllByRole('listitem').map(seen)
+    allDifferent(names)
+  })
+
+  it('keeps right-to-left letters of a value in stored order', async () => {
+    const { dialog } = await rows([note(1, { text: 'א 12', files: ['ב.go'] })])
+    for (const value of ['"א 12"', '"ב.go"']) {
+      const el = within(dialog).getByText(value)
+      expect(el.tagName).toBe('BDO')
+      expect(el.getAttribute('dir')).toBe('ltr')
+    }
+  })
+})
+
 describe('visible', () => {
-  // The CLI's cases: TestImportPreviewShowsInvisibleCharacters in cmd/aether/import_test.go, then printable's in control_char_output_test.go.
+  // The CLI's cases: TestImportPreviewShowsInvisibleCharacters and TestImportPreviewIsOneToOne in cmd/aether/import_test.go, then printable's in control_char_output_test.go.
   it.each([
     ['Use tabs.', 'Use tabs.'],
     ['café naïve', 'café naïve'],
@@ -439,10 +522,20 @@ describe('visible', () => {
     ['line para end', 'line\\u2028para\\u2029end'],
     ['a͏bᅟᅠㅤﾠ឴', 'a\\u034fb\\u115f\\u1160\\u3164\\uffa0\\u17b4'],
     ['blank⠀here', 'blank\\u2800here'],
-    ['bell\x07', 'bell '],
-    ['a\x1bb\x07\x7fc\u009bd', 'a b  c d'],
+    ['bell\x07', 'bell\\u0007'],
+    ['a\x1bb\x07\x7fc\u009bd', 'a\\u001bb\\u0007\\u007fc\\u009bd'],
+    ['\\u202e', '\\\\u202e'],
+    ['a\u00a0b', 'a\\u00a0b'],
+    ['a\nb', 'a\\u000ab'],
+    ['a\tb', 'a\\u0009b'],
+    ['a\ue000', 'a\\ue000'],
+    ['東京の設定', '東京の設定'],
   ])('%j shows as %j', (text, want) => {
     expect(visible(text)).toBe(want)
+  })
+
+  it('quotes a value with its quotes escaped', () => {
+    expect(quoted('say "hi" \\ \u05d0')).toBe('"say \\"hi\\" \\\\ \u05d0"')
   })
 })
 
