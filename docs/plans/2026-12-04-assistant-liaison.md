@@ -164,6 +164,8 @@ built here (shared schema text, same in both plans):
 questions
   id            q-<10>
   run_id        asking session (only sessions ask in this plan)
+  workspace_id  the asking run's workspace
+  owner_member_id  the run's owner, updated in a handoff's transaction
   asker         run id
   recipient     resolved when the inbox is read and when an answer arrives:
                 the run's current controller if one, else its current owner
@@ -202,12 +204,14 @@ Rules, enforced in the store:
 - A question with no default (every `needs-input` report) has no deadline.
   One derived from a `needs-input` report stays open until it is answered,
   withdrawn, or the run reports again, as a `needs-input` does today; any
-  other stays open until it is answered or withdrawn, or the run ends.
+  other stays open until it is answered or withdrawn, also after its run
+  ends: its answer then goes to **Launch a follow-up with this answer** or to
+  the parent session (Sources, below).
 - Who may answer: the same `Steer` and control admission as
   `run.input.respond` (`internal/sshd/input_respond.go:19`, `:86-117`),
-  checked against the recipient resolved at answer time. Each question
-  stores `owner_member_id`, updated in the handoff's transaction, so a
-  handoff moves open questions to the new owner. An `in_person` question is answered only
+  checked against the recipient resolved at answer time. A handoff updates
+  `owner_member_id` in its transaction, so open questions move to the new
+  owner. An `in_person` question is answered only
   in the Cloudfield app or the CLI: connectors and the Assistant's sockets
   are refused in every turn. A connector answers a question derived from a
   `needs-input` report with `write`, as it answers the report today; it needs
@@ -257,9 +261,9 @@ Sources:
 (`internal/sshd/attention.go`) and its port
 `web/src/lib/needs-you.ts`, read from one query per workspace on a partial
 index (`questions(workspace_id, owner_member_id) WHERE state='open'`) into a
-map before the row loop; a member who controls a run it does not own reads
-that run's questions by `run_id`, the way control rows are read today,: every source indexed, no per-row lookup, as #1758
-requires. Each row shows the question, the asker's pick and reason, the
+map before the row loop, plus one query by `run_id` for the runs the member
+controls but does not own: every source indexed, no per-row lookup, as
+#1758 requires. Each row shows the question, the asker's pick and reason, the
 default and deadline, what it blocks, and one button per option. Today
 `attentionItem` lists each run once, under its first matching row
 (`internal/sshd/attention.go:537-544`); questions are listed as items of
@@ -312,7 +316,7 @@ member_events  id, member_id, need_key, kind, priority, run_id, objective_id,
 
 - `need_key` is one identity per need, shared by every path that sees it:
   `input:<run>:<request id>`, `question:<id>`, `report:<run>:<seq>`,
-  `check:<repo>#<n>@<sha>:<check>:<conclusion>`, `merge:<repo>#<n>`, `card:<id>:failed`,
+  `check:<repo>#<n>@<sha>:<check run id>:<conclusion>`, `merge:<repo>#<n>`, `card:<id>:failed`,
   `capacity:<refusal id>`, `health:<kind>:<window>`. The watch path and the
   sweep both derive it, so they cannot create two events for one need.
 - Producers: watch notices on the member's own runs (`Follow`,
@@ -364,7 +368,6 @@ workspace_ceiling   workspace_id, version, set_by, + capability rows
 | act | `answer.questions` (typed option on an own run's question that is not `in_person`) | R2 |
 | act | `answer.permissions` (allow once or deny once, looked up on the server; never `sudo-`, never an `allow_always` option the agent offers, `internal/acphost/conn.go:742`) | R3 |
 | act | `act.message`, `act.launch`, `act.steer`, `act.close` (only with a clean `run.close_check`), `act.pr_create` | R3 |
-
 | conditional | `merge.when` (review gate passed, checks green, `CLEAN`, approval bound to the head sha read at decision time) | R4 |
 | conditional | `directive.broadcast` (hold and go through the knowledge layer) | R3K |
 | restricted | never a delegate: sign-ins, logins, account sharing, roles, devices, releases, tags, promotions, server settings and updates, secrets, repository settings, security disclosure, approval rules, auto-approval, grants, ceilings, Resume, memory pins, saving or forgetting preferences, environment images, launch defaults, protecting a session, handing a session to another member, template launches, answering a teammate, and anything on another member's session | always |
@@ -403,11 +406,15 @@ only removes; it cannot let a call past a role check.
     longer used for authority.
   - At the end of every turn the server stops the adapter's whole process
     tree (adapter, `aether mcp --assistant` bridge and anything they
-    started, `internal/assistant/assistant.go:560-565`) and resumes the
-    agent session from its stored id at the next turn. The bridge starts
+    started, `internal/assistant/assistant.go:560-565`) and then every
+    other process in the container, so a process that left the group with
+    `setsid` (today's stop kills one process group,
+    `internal/devexec/supervisor_linux.go:170`, `:219`) dies too. The next
+    turn resumes the agent session from its stored id. The bridge starts
     with the adapter, so the turn's token is passed in the bridge's
     environment at that start; no process outlives the turn that started
-    it. The container stays up; PR 2.3 measures whether the vendor's
+    it, so none can read a later turn's token. PR 2.3's test leaves a
+    `setsid` process that tries the next turn's token. The container stays up; PR 2.3 measures whether the vendor's
     sign-in check runs again on each adapter start.
   - Wake turns and person turns stay in one container and one queue, so
     they never run at the same time (`internal/assistant/queue.go` runs one
@@ -688,8 +695,9 @@ longer holds stops the instruction and the brief asks.
   the head sha it checked and passes `expected_head`, so an approval binds to
   that commit; merges a day. An armed conditional merge is a durable action,
   re-evaluated on every PR observation, not on event keys: an event's
-  identity includes the check run id and attempt, so a rerun green at the
-  same head is its own observation
+  identity includes the check run id (`need_key` above; `Checks().Key`
+  changes with each run id, `internal/github/snapshot.go:651-656`), so a
+  rerun green at the same head is its own observation
   (`internal/watch/pr_source.go:249-264`) and is never deduplicated away.
 - **Fleet** view: `server.capacity`, `system.stats` and `server.update_status`
   (readable by any member today, not in the Assistant's tools), launches
@@ -731,7 +739,7 @@ longer holds stops the instruction and the brief asks.
 | Surface | Dashboard | Phone | Connector |
 | --- | --- | --- | --- |
 | Needs you (questions, picks, defaults) | R1 | R1 | `aether_needs_attention`, `aether_answer` |
-| Handled for you, Overrule | R2 | R2 | delegate answers listed by the R3 objectives tool (D12); Overrule is `aether_answer` on the question (a late answer); with the Assistant off there is nothing to list |
+| Handled for you, Overrule | R2 | R2 | delegate answers listed by the R3 objectives tool (D12); Overrule is `aether_answer` on a question a delegate answered, which moves it from `answered` to `overruled` with the same scope as answering; with the Assistant off there is nothing to list |
 | Authority, Pause | R2 | R2 | grant read and Pause in R3 (D12) |
 | Activity history | R2 | R2 | not offered: `audit.list` is refused to connectors by design (`internal/sshd/connector_scope.go`) |
 | Objectives | R3 | R3 | one objectives tool in R3 (D12) |
