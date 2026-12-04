@@ -160,3 +160,34 @@ func TestFetchRunBranchIgnoresTheCheckoutURLRewrites(t *testing.T) {
 		t.Fatalf("the checkout holds decoy commit %s", decoy)
 	}
 }
+
+func TestFetchRunBranchFailsWhenTheRefMovesDuringTheFetch(t *testing.T) {
+	e := newUnitEngine(t)
+	checkout, want := fetchSetup(t, e)
+	const ref = "refs/remotes/children/run-other"
+	if got, err := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); err != nil || got != want {
+		t.Fatalf("first FetchRunBranch = %s, %v; want %s", got, err, want)
+	}
+	base := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(t.TempDir(), "git")
+	script := "#!/bin/sh\n" +
+		"case \" $* \" in *\" fetch \"*)\n" +
+		"  '" + gitBin + "' -C '" + checkout + "' -c core.hooksPath=/dev/null update-ref " + ref + " " + base + " || exit 1;;\n" +
+		"esac\n" +
+		"exec '" + gitBin + "' \"$@\"\n"
+	if err = os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = wrapper
+
+	if got, fetchErr := e.FetchRunBranch(t.Context(), "ws1", "feature", "run-into", ref); fetchErr == nil {
+		t.Fatalf("FetchRunBranch = %s, want an error", got)
+	}
+	if got := runCheckoutGit(t, checkout, "rev-parse", ref); got != base {
+		t.Fatalf("checkout ref = %s, want %s", got, base)
+	}
+}

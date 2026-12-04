@@ -169,6 +169,12 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
+	// The ref update below expects this value, so a fetch that overlapped
+	// another fails instead of moving the ref back. Empty means absent.
+	old, err := e.resolveCheckoutRef(checkout, ref)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
+	}
 	// The fetch runs in a server-owned repository that writes into the
 	// checkout's object database, so the checkout's config never applies to
 	// it; only the final ref update runs in the checkout.
@@ -198,7 +204,7 @@ func (e *Engine) FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, bran
 	if err != nil {
 		return "", err
 	}
-	if _, err = e.gitIn(ctx, checkout, e.gitEnv(), slices.Concat(neutralCheckoutConfig, []string{"update-ref", ref, commit})...); err != nil {
+	if _, err = e.gitIn(ctx, checkout, e.gitEnv(), slices.Concat(neutralCheckoutConfig, []string{"update-ref", ref, commit, old})...); err != nil {
 		return "", fmt.Errorf("gitengine: fetch %s into session %s: %w", branch, into, err)
 	}
 	return commit, nil
