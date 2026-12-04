@@ -155,12 +155,23 @@ func (e *Engine) detachSnapshotStore(ctx context.Context, run domain.RunID, chec
 	} else if statErr != nil {
 		return statErr
 	}
-	if initErr := e.initSnapshotStore(ctx, run, checkout, store); initErr != nil {
-		return initErr
-	}
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return err
+	}
+	if _, _, checkErr := e.checkoutGitFiles(checkout); errors.Is(checkErr, ErrInvalidPath) {
+		// The checkout's .git is not read: the store keeps the objects it
+		// holds and borrows the rest from the workspace repository.
+		repo, repoErr := e.repoPath(meta.Workspace)
+		if repoErr != nil {
+			return repoErr
+		}
+		return e.switchAlternates(ctx, store, repo, run)
+	} else if checkErr != nil {
+		return checkErr
+	}
+	if initErr := e.initSnapshotStore(ctx, run, checkout, store); initErr != nil {
+		return initErr
 	}
 	if retainErr := e.retainRecordedSnapshotTrees(ctx, meta.Workspace, run, store); retainErr != nil {
 		return retainErr

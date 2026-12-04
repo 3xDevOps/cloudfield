@@ -854,15 +854,8 @@ func (e *Engine) scratchIndex(dir, checkout string, run domain.RunID) (string, e
 	// Seeding from the checkout's own index carries git's stat cache over,
 	// so staging costs a scan of the worktree rather than a rehash of every
 	// tracked file. A checkout without one still works.
-	data, _, err := e.readCheckoutIndex(checkout)
-	if err != nil {
+	if _, err := e.seedCheckoutIndex(checkout, index); err != nil {
 		return "", err
-	}
-	if data == nil {
-		return index, nil
-	}
-	if err := os.WriteFile(index, data, 0o600); err != nil {
-		return "", fmt.Errorf("gitengine: seed scratch index for session %s: %w", run, err)
 	}
 	return index, nil
 }

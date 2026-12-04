@@ -1,9 +1,11 @@
 package gitengine
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,5 +229,105 @@ func copyPath(t *testing.T, src, dst string) {
 	}
 	if err := os.WriteFile(dst, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAnOversizedIndexIsRefusedWithoutBeingRead(t *testing.T) {
+	e, checkout := gitFilesCheckout(t, "ws-big-index", "run-big-index")
+	index := filepath.Join(checkout, ".git", "index")
+	if err := os.Truncate(index, 64<<30); err != nil {
+		t.Fatal(err)
+	}
+	_, list := e.FilesTree(t.Context(), "ws-big-index", "run-big-index", "", "")
+	_, diff := e.FileDiff(t.Context(), "run-big-index", "file.txt")
+	_, capture := e.CaptureEvidence(t.Context(), "run-big-index", "packet-big-index")
+	for path, err := range map[string]error{"listing": list, "diff": diff, "capture": capture} {
+		if !errors.Is(err, ErrSnapshotStorageLimit) {
+			t.Errorf("%s of a checkout with an oversized index = %v, want ErrSnapshotStorageLimit", path, err)
+		}
+	}
+}
+
+// TestRemovingACheckoutWithARefusedGitShape removes a checkout whose .git the
+// server refuses to read. The removal goes on, and the run's history still
+// renders what its snapshot store holds.
+func TestRemovingACheckoutWithARefusedGitShape(t *testing.T) {
+	shapes := map[string]func(t *testing.T, checkout string){
+		"a commondir file": func(t *testing.T, checkout string) {
+			writeGitFile(t, filepath.Join(checkout, ".git", "commondir"), "../other\n")
+		},
+		"a linked .git/info": func(t *testing.T, checkout string) {
+			linkOut(t, filepath.Join(checkout, ".git", "info"))
+		},
+		"a linked .git/objects/pack": func(t *testing.T, checkout string) {
+			linkOut(t, filepath.Join(checkout, ".git", "objects", "pack"))
+		},
+	}
+	i := 0
+	for name, plant := range shapes {
+		i++
+		t.Run(name, func(t *testing.T) {
+			ws := domain.WorkspaceID("ws-remove" + string(rune('a'+i)))
+			run := domain.RunID("run-remove" + string(rune('a'+i)))
+			e, checkout := gitFilesCheckout(t, ws, run)
+			from, to := snapshotRange(t, e, run, checkout)
+			plant(t, checkout)
+			if err := e.RemoveRunCheckout(t.Context(), run); err != nil {
+				t.Fatalf("remove checkout: %v", err)
+			}
+			if _, err := os.Lstat(checkout); !os.IsNotExist(err) {
+				t.Fatalf("checkout still present: %v", err)
+			}
+			patch, err := e.RunPatch(t.Context(), run, PatchRequest{From: from, To: to})
+			if err != nil || !strings.Contains(patch.Text, "+two") {
+				t.Fatalf("range after removal = %q, %v; want the second edit", patch.Text, err)
+			}
+		})
+	}
+}
+
+// linkOut replaces dir with a symlink to a copy of it outside the checkout.
+func linkOut(t *testing.T, dir string) {
+	t.Helper()
+	outside := filepath.Join(t.TempDir(), "copy")
+	copyPath(t, dir, outside)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestASplitIndexCheckoutIsListed(t *testing.T) {
+	e, checkout := gitFilesCheckout(t, "ws-split-index", "run-split-index")
+	writeGitFile(t, filepath.Join(checkout, "added.txt"), "added\n")
+	for _, args := range [][]string{{"update-index", "--split-index"}, {"-c", "splitIndex.maxPercentChange=100", "add", "added.txt"}} {
+		git := exec.Command("git", append([]string{"-C", checkout}, args...)...)
+		git.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, err := git.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	if shared, _ := filepath.Glob(filepath.Join(checkout, ".git", "sharedindex.*")); len(shared) == 0 {
+		t.Fatalf("shared index files = %v, want one or more", shared)
+	}
+	entries, err := e.FilesTree(t.Context(), "ws-split-index", "run-split-index", "", "")
+	if err != nil {
+		t.Fatalf("listing a split-index checkout: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	if !slices.Contains(names, "file.txt") || !slices.Contains(names, "added.txt") {
+		t.Fatalf("listing = %v, want file.txt and added.txt", names)
+	}
+	writeGitFile(t, filepath.Join(checkout, "file.txt"), "changed\n")
+	if _, err = e.FileDiff(t.Context(), "run-split-index", "file.txt"); err != nil {
+		t.Errorf("diff of a split-index checkout: %v", err)
+	}
+	if _, err = e.CaptureEvidence(t.Context(), "run-split-index", "packet-split-index"); err != nil {
+		t.Errorf("capture of a split-index checkout: %v", err)
 	}
 }

@@ -1,6 +1,9 @@
 package gitengine
 
 import (
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -100,28 +103,128 @@ func (e *Engine) checkoutGitFiles(checkout string) (index, objects string, err e
 	return filepath.Join(gitRoot.Name(), "index"), objects, nil
 }
 
-// readCheckoutIndex checks a run checkout's .git as openCheckoutGit does and
-// reads .git/index through rootfs, so the bytes checked are the bytes used. It
-// returns nil data when the checkout has no index, and the object-store path.
-func (e *Engine) readCheckoutIndex(checkout string) (data []byte, objects string, err error) {
+// seedCheckoutIndex checks a run checkout's .git as openCheckoutGit does and
+// copies .git/index to dst through rootfs, so the bytes checked are the bytes
+// git reads. A split index's .git/sharedindex.<id> is copied beside dst, as
+// git looks for it next to the index it reads. A checkout without an index
+// writes nothing. It returns the object-store path.
+func (e *Engine) seedCheckoutIndex(checkout, dst string) (objects string, err error) {
 	gitRoot, objects, err := e.openCheckoutGit(checkout)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	defer func() { _ = gitRoot.Close() }()
-	file, err := rootfs.Open(gitRoot, "index")
+	data, err := readIndexFile(gitRoot, checkout, "index")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, objects, nil
+		return objects, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: read %s/.git/index: %v", ErrInvalidPath, checkout, err)
+		return "", err
+	}
+	if err = os.WriteFile(dst, data, 0o600); err != nil {
+		return "", fmt.Errorf("gitengine: copy %s/.git/index: %w", checkout, err)
+	}
+	format, err := e.checkoutObjectFormat(checkout)
+	if err != nil {
+		return "", err
+	}
+	hashSize := 20
+	if format == "sha256" {
+		hashSize = 32
+	}
+	name := sharedIndexName(data, hashSize)
+	if name == "" {
+		return objects, nil
+	}
+	shared, err := readIndexFile(gitRoot, checkout, name)
+	if err != nil {
+		return "", err
+	}
+	if err = os.WriteFile(filepath.Join(filepath.Dir(dst), name), shared, 0o600); err != nil {
+		return "", fmt.Errorf("gitengine: copy %s/.git/%s: %w", checkout, name, err)
+	}
+	return objects, nil
+}
+
+// readIndexFile reads the regular file name under .git through rootfs,
+// refusing it before any read when it is larger than MaxSnapshotInputBytes.
+func readIndexFile(gitRoot *os.Root, checkout, name string) ([]byte, error) {
+	file, err := rootfs.Open(gitRoot, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: read %s/.git/%s: %v", ErrInvalidPath, checkout, name, err)
 	}
 	defer func() { _ = file.Close() }()
-	data, err = io.ReadAll(file)
+	tooLarge := fmt.Errorf("%w: %s/.git/%s is larger than %d bytes", ErrSnapshotStorageLimit, checkout, name, MaxSnapshotInputBytes)
+	info, err := file.Stat()
 	if err != nil {
-		return nil, "", fmt.Errorf("gitengine: read %s/.git/index: %w", checkout, err)
+		return nil, fmt.Errorf("gitengine: stat %s/.git/%s: %w", checkout, name, err)
 	}
-	return data, objects, nil
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s/.git/%s is not a regular file", ErrInvalidPath, checkout, name)
+	}
+	if info.Size() > MaxSnapshotInputBytes {
+		return nil, tooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(file, MaxSnapshotInputBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: read %s/.git/%s: %w", checkout, name, err)
+	}
+	if len(data) > MaxSnapshotInputBytes {
+		return nil, tooLarge
+	}
+	return data, nil
+}
+
+// sharedIndexName returns "sharedindex.<id>" when the index in data has a
+// split-index link extension naming a shared index, and "" otherwise. An
+// index it cannot walk is left for git to report.
+func sharedIndexName(data []byte, hashSize int) string {
+	if len(data) < 12 || string(data[:4]) != "DIRC" {
+		return ""
+	}
+	version := binary.BigEndian.Uint32(data[4:8])
+	count := binary.BigEndian.Uint32(data[8:12])
+	end := len(data) - hashSize
+	at := 12
+	for range count {
+		fixed := 40 + hashSize + 2
+		if at+fixed > end {
+			return ""
+		}
+		if version >= 3 && binary.BigEndian.Uint16(data[at+fixed-2:])&0x4000 != 0 {
+			fixed += 2
+		}
+		name := at + fixed
+		if version == 4 {
+			for name < end && data[name]&0x80 != 0 {
+				name++
+			}
+			name++
+		}
+		nul := bytes.IndexByte(data[min(name, end):end], 0)
+		if nul < 0 {
+			return ""
+		}
+		at = name + nul + 1
+		if version != 4 {
+			at = name - fixed + (fixed+nul+8)&^7
+		}
+	}
+	for at+8 <= end {
+		size := int(binary.BigEndian.Uint32(data[at+4 : at+8]))
+		if string(data[at:at+4]) == "link" && size >= hashSize && at+8+hashSize <= end {
+			id := hex.EncodeToString(data[at+8 : at+8+hashSize])
+			if strings.Trim(id, "0") == "" {
+				return ""
+			}
+			return "sharedindex." + id
+		}
+		at += 8 + size
+	}
+	return ""
 }
 
 // checkedStore returns run's snapshot store after the check scratchObjects
