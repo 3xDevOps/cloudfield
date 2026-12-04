@@ -292,7 +292,7 @@ func TestRevocationsCloseCarriedConnections(t *testing.T) {
 		a.choose(t, g.url)
 		_, token := a.member(t, "1")
 		a.handOff(t, token)
-		e.r.Unenroll(a.id)
+		e.r.unenroll(t.Context(), a.id)
 		next[edgeproto.Unenroll](t, a)
 		eventually(t, "the edge forgetting the connection", func() bool { return e.carried() == 0 })
 	})
