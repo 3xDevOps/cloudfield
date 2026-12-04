@@ -2959,7 +2959,10 @@ export interface MemberImportResult {
   exported_at: string
   version: number
   items: MemberImportItem[]
+  /** The file's sections this server does not know. */
   left_alone: string[]
+  /** How many more such sections the secret scanner flags by name; never named. */
+  left_alone_flagged?: number
 }
 
 /** The Linear issue a launch links its session to. */

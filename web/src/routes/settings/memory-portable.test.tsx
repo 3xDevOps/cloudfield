@@ -372,6 +372,13 @@ describe('import', () => {
     expect(dialog.textContent).toContain('Files: a\\u2066b')
   })
 
+  it('names the sections it leaves alone, and counts apart those whose names the secret scanner flags', async () => {
+    const memberImport = vi.fn(async () => ({ ...preview([item({})]), left_alone: ['sessions'], left_alone_flagged: 2 }))
+    const { dialog } = await pick(memberImport)
+    await within(dialog).findByText('Left alone, since this server does not read them: sessions.')
+    expect(within(dialog).getByText('Left alone and not named: 2 sections whose names the secret scanner flags.')).toBeDefined()
+  })
+
   it('refuses a file over 4 MiB before reading it', async () => {
     const memberImport = vi.fn()
     render(<PortableSection client={fakeApi({ memberImport: memberImport as never })} onImported={() => {}} />)

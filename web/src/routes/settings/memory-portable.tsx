@@ -454,6 +454,9 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
           <p className="text-ui-sm text-muted">Imported notes are yours, unpinned, and readable by everyone in their workspace.</p>
         )}
         {shown && shown.left_alone.length > 0 && <p className="text-ui-sm text-muted">Left alone, since this server does not read them: {shown.left_alone.map(visible).join(', ')}.</p>}
+        {shown && (shown.left_alone_flagged ?? 0) > 0 && (
+          <p className="text-ui-sm text-muted">Left alone and not named: {shown.left_alone_flagged === 1 ? 'a section whose name' : `${shown.left_alone_flagged} sections whose names`} the secret scanner flags.</p>
+        )}
         {shown && shown.items.length === 0 && <p className="text-ui text-muted">The file holds no preferences or notes.</p>}
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{items.every((it) => it.outcome === 'skip') ? 'Nothing new: every item is already here.' : 'Nothing to import: every item is already here or left out.'}</p>
