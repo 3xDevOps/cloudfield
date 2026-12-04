@@ -1003,7 +1003,7 @@ a shell, file transfer and port forwarding inside a session's sandbox.
   running. Only **Free sandbox…** on a finished session is certain to end them.
 - Your `ssh` must be OpenSSH 9.6 or a build patched for CVE-2023-51385. Older
   clients can run a command on your computer when they open a crafted
-  `*.aether` host name, for example from a git submodule URL.
+  `*.aether` or `*.cloudfield` host name, for example from a git submodule URL.
 
 > [!WARNING]
 > An editor attached over SSH (VS Code, Cursor, Zed) trusts the machine it
