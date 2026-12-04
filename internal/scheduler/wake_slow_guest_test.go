@@ -163,3 +163,73 @@ func TestASessionAsleepAgainCountsItsFailedWakesAnew(t *testing.T) {
 		t.Fatalf("after that one failed wake the next waits %s, want at most %s", wait.Round(time.Second), wakeRetryMin)
 	}
 }
+
+// slowHaltedGuest is haltRuntime whose halted VM, while its guest is slow,
+// does not run again for the server that halted it.
+type slowHaltedGuest struct {
+	*haltRuntime
+	guest *slowGuest
+}
+
+func (r *slowHaltedGuest) Unhalt(ctx context.Context, id runtime.ID) error {
+	if r.guest.slow.Load() {
+		return errors.New("unhalt: the monitor did not answer")
+	}
+	return r.haltRuntime.Unhalt(ctx, id)
+}
+
+func (r *slowHaltedGuest) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	return r.guest.RecoverExec(ctx, identity)
+}
+
+// A VM halted in memory whose wake cannot run it again is woken by a
+// reattach, and one that cannot reach the agent's keeper counts as one
+// failed wake: the agent stays, the VM is saved, and wakes nobody asked for
+// wait. A member's message then reaches the same agent.
+func TestAHaltedVMsWakeThatCannotReachItsAgentKeepsItAndBacksOff(t *testing.T) {
+	t.Parallel()
+	var hr *slowHaltedGuest
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		hr = &slowHaltedGuest{haltRuntime: &haltRuntime{memoryRuntime: mr}, guest: &slowGuest{saveRuntime: mr.saveRuntime}}
+		return hr
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+		cfg.reattachTimeout = 200 * time.Millisecond
+	})
+	cid := e.launchVM(t, mr, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	if state := e.sched.Sleep(run); !state.InMemory {
+		t.Fatalf("the idle VM is %+v, want it halted in memory", state)
+	}
+	hr.guest.slow.Store(true)
+
+	unasked := func() error { return e.sched.WakeRun(t.Context(), run, "") }
+	if err := unasked(); !errors.Is(err, errKeeperUnreached) {
+		t.Fatalf("the wake of a halted VM in a slow guest = %v, want the keeper not reached", err)
+	}
+	state := e.sched.Sleep(run)
+	if !strings.Contains(state.WakeError, "Failed wakes in a row: 1.") || state.InMemory || !mr.isSaved(cid) || len(mr.all()) != 1 {
+		t.Fatalf("after the failed wake: %+v, saved %v, %d agents; want one failed wake counted and the one agent in its VM saved to disk", state, mr.isSaved(cid), len(mr.all()))
+	}
+	select {
+	case <-mr.all()[0].done:
+		t.Fatal("the failed wake stopped the agent")
+	default:
+	}
+	restores := hr.guest.restored()
+	if err := unasked(); err == nil || !strings.Contains(err.Error(), "does not wake it on its own again before") || hr.guest.restored() != restores {
+		t.Fatalf("a wake nobody asked for right after the failed one = %v after %d restores, want it refused without one", err, hr.guest.restored()-restores)
+	}
+
+	hr.guest.slow.Store(false)
+	const text = "sent after the slow wake"
+	e.prompt(t, e.sched, run, text)
+	waitItems(t, e.sched, run, "the message's turn", turnEnded("end_turn", 2))
+	if !adopted(mr.acpRuntime) || agentsGot(mr.acpRuntime, text) != 1 {
+		t.Fatalf("after the wake that worked: %d agents, the message reached them %d times; want the same agent, told once", len(mr.all()), agentsGot(mr.acpRuntime, text))
+	}
+	if state := e.sched.Sleep(run); state.AsleepSince != nil || state.WakeError != "" {
+		t.Fatalf("sleep state after the wake = %+v", state)
+	}
+}

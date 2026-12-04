@@ -1821,6 +1821,12 @@ to the agent's keeper: <error>` and the agent keeps running in the VM, which
 is saved again. Only a keeper that answers that it or its agent is gone has
 the server start the agent again (**Agent restarted**).
 
+A VM asleep in memory ([Sessions in VMs](#sessions-in-vms)) only runs again:
+its agent never left the server, so its wake reattaches to nothing and
+cannot fail this way. If the VM does not run again, the server wakes it as
+a saved one, under the same limits, and a failure then counts once and
+saves the VM to disk.
+
 A wake takes as long as starting the container and restoring the agent's
 conversation: in the real-agent test, a message to a sleeping Claude Code
 session was accepted about 1.6 seconds after it was sent on an idle host,
