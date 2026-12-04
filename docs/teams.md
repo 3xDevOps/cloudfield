@@ -359,22 +359,17 @@ cloudfield workspace origin --workspace myproject --clear
 A `git@github.com:` address is stored as its HTTPS form, because sessions can
 authenticate over HTTPS only.
 
-### Push and publish bounds
+### Push bound
 
 Each workspace's repository on the server is
-`<data-dir>/repos/<workspace-id>.git`. Branches in it are never deleted, so
-two bounds cap the compressed pack one write adds:
+`<data-dir>/repos/<workspace-id>.git`. A member's `git push` over SSH sends
+it at most 2 GiB of compressed pack. The bound is git's
+`receive.maxInputSize`: it limits the bytes one push sends, not how much the
+repository grows, which can be more, as when git completes a thin pack with
+objects the repository already holds. A session's publish of its branch is
+not bound.
 
-| Write | Default bound |
-| --- | --- |
-| A member's `git push` over SSH | 2 GiB |
-| A session publishing its branch, which happens each time its HEAD moves and when it ends | 512 MiB |
-
-A VM session (`session-runtime vm`) is not bound by the workspace: one copy
-of its new commits, for a publish or the server's final commit, takes at
-most 4 GiB and must leave 128 MiB of the server's disk free.
-
-Over its bound, a push prints git's refusal (a larger pack adds the bound,
+Over the bound, a push prints git's refusal (a larger pack adds the bound,
 as in `(2.00 GiB)`), then the pack's size, the bound and the command that
 raises it. The server reads the rest of the refused pack to count it, for
 at most 30 seconds; a count cut short reads `at least <size> bytes`:
@@ -385,53 +380,21 @@ error: remote unpack failed: unpack-objects abnormal exit
 To <remote>
  ! [remote rejected] HEAD -> main (unpacker error)
 error: failed to push some refs to '<remote>'
-cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the bound on what one push adds to this workspace. To raise it, an operator runs on the server:
+cloudfield: this push's pack is <size> bytes, over 2147483648 bytes (2 GiB), the bound on what one push sends to this workspace. To raise it, an operator runs on the server:
   git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
 ```
 
-A refused publish leaves the branch where it was and the commits in the
-session. The agent gets the refusal in its inbox, and the session's page
-shows it in Chat and under Details' **Agent messages**, once per published
-tip and bound, and once more after a server restart if the size changed.
-The size is counted as for a push, and counted again only for a new HEAD or
-bound:
-
-```
-Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are <size> bytes, over 536870912 bytes (512 MiB), this workspace's bound. The commits stay in the session; the next publish after the bound is raised carries them. To raise it, an operator runs on the server:
-git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize <bytes>
-```
-
-With `--conflict-coordination=false` the server writes to no session's
-inbox: the agent cannot be told, and while the session runs the refusal is
-only in the server log. While the session runs, its next check after the
-bound is raised publishes the branch.
-
-After a session ends, its refused commits stay with its checkout on the
-server's disk; nothing publishes them until the checkout is due
-for cleanup, `--checkout-ttl` (72 hours) after the session ended. Cleanup
-removes a checkout only once the session's branch holds its HEAD. When the
-branch is behind the HEAD, cleanup publishes it once. If that publish fails
-for any reason, the bound or another, or the branch cannot be read, cleanup
-keeps the checkout and tries again on a later pass. When a member pushed to
-the branch commits that do not hold the HEAD, cleanup writes nothing and
-keeps the checkout until the branch holds it or the session is deleted.
-When a member deleted the branch, cleanup does not bring it back and keeps
-the checkout until some ref of the workspace repository holds the HEAD. A session whose container is still kept can be made
-live again with **Relaunch** or `cloudfield reopen <session-id>`
-([Relaunching a closed session](failure-handling.md#relaunching-a-closed-session));
-while it runs, it publishes as above.
-A follow-up change retries an ended session's refused publish without
-waiting for cleanup. To set the bound for every write to one workspace, run that
-command on the server with a byte count (git's `k`, `m` and `g` suffixes
-work; `0` removes the bound):
+The command names the repository as one shell argument, quoted when the
+data directory's path needs it. To set the bound for one workspace, run it
+on the server with a byte count (git's `k`, `m` and `g` suffixes work; `0`
+removes the bound):
 
 ```sh
-sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 1g
+sudo git -C /var/lib/aether/repos/<workspace-id>.git config receive.maxInputSize 4g
 ```
 
 Only the workspace repository's own config counts: the server's git reads no
-system or global config, and nothing in a session's checkout changes the
-bound.
+system or global config.
 
 Do not put a credential in the address (`https://user:token@host/...`);
 git credentials belong in your environment home

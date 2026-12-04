@@ -86,7 +86,7 @@ func TestPushOverTheWorkspaceBoundNamesTheBoundAndTheCommand(t *testing.T) {
 		t.Fatalf("git's refusal is missing from:\n%s", out)
 	}
 	size := packBytes(t, clone, head+"\n^"+before+"\n", "--thin", "--delta-base-offset")
-	want := fmt.Sprintf("cloudfield: this push's pack is %d bytes, over 20000 bytes, the bound on what one push adds to this workspace. To raise it, an operator runs on the server:\n", size) +
+	want := fmt.Sprintf("cloudfield: this push's pack is %d bytes, over 20000 bytes, the bound on what one push sends to this workspace. To raise it, an operator runs on the server:\n", size) +
 		"  git -C " + repo + " config receive.maxInputSize <bytes>\n"
 	if got := stderr.String(); got != want {
 		t.Fatalf("the pusher read\n%q\nwant\n%q", got, want)

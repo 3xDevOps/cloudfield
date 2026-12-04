@@ -147,17 +147,6 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 			lastBase = ""
 		}
 	}
-	// What the branch holds, not the checkout's HEAD, is what was published:
-	// a HEAD whose publish failed before a restart, such as one refused at
-	// the workspace's bound, is published again. A HEAD the branch holds, as
-	// when a member pushed past it, or a branch a member deleted, counts as
-	// published.
-	published := head
-	if e.cfg.Relay == nil {
-		if repo, tip, tipErr := e.publishedTip(ctx, run, meta); tipErr == nil && tip != "" && !e.isAncestor(ctx, repo, head, tip) {
-			published = tip
-		}
-	}
 	refDir := filepath.Dir(filepath.Join(checkout, ".git", "refs", "heads", meta.Branch))
 	if err := os.MkdirAll(refDir, 0o755); err != nil {
 		return fmt.Errorf("gitengine: create ref watch directory %s: %w", refDir, err)
@@ -174,13 +163,11 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		finished:     make(chan struct{}),
 		// Nothing has been published yet, so the MinInterval floor must not
 		// delay the first snapshot: only QuietPeriod gates it.
-		lastSnap:  time.Now().Add(-e.cfg.MinInterval),
-		lastHead:  published,
-		headDirty: published != head,
-		headEvent: time.Now(),
-		lastTree:  lastTree,
-		lastBase:  lastBase,
-		lastTip:   e.upstreamTip(checkout, meta.BaseBranch),
+		lastSnap: time.Now().Add(-e.cfg.MinInterval),
+		lastHead: head,
+		lastTree: lastTree,
+		lastBase: lastBase,
+		lastTip:  e.upstreamTip(checkout, meta.BaseBranch),
 	}
 	_, gapErr := os.Stat(filepath.Join(checkout+snapshotStoreSuffix, "history-gap"))
 	w.historyGap = !errors.Is(gapErr, os.ErrNotExist)

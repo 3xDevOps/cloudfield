@@ -1,0 +1,152 @@
+package gitengine
+
+import (
+	"crypto/rand"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// pushEngine is an engine whose repositories live under dir, with workspace
+// ws1 seeded.
+func pushEngine(t *testing.T, dir string) (*Engine, string) {
+	t.Helper()
+	e, err := New(Config{ReposDir: filepath.Join(dir, "repos"), CheckoutsDir: filepath.Join(dir, "checkouts")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	if _, err = e.InitWorkspaceRepo(t.Context(), "ws1"); err != nil {
+		t.Fatal(err)
+	}
+	seedBareMain(t, e, "ws1")
+	repo, err := e.repoPath("ws1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, repo
+}
+
+// commitRandom commits size bytes that do not compress, so the pack carrying
+// them is at least that large.
+func commitRandom(t *testing.T, checkout, name string, size int) string {
+	t.Helper()
+	data := make([]byte, size)
+	_, _ = rand.Read(data)
+	if err := os.WriteFile(filepath.Join(checkout, name), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "add", name)
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "-m", name)...)
+	return runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+}
+
+// packBytes is the size of the pack git pack-objects writes in dir for revs,
+// one per line.
+func packBytes(t *testing.T, dir, revs string, args ...string) int {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "pack-objects", "--revs", "--stdout", "-q"}, args...)...)
+	cmd.Stdin = strings.NewReader(revs)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git pack-objects: %v", err)
+	}
+	return len(out)
+}
+
+// pushOverBound is the receive-pack input of a push of a 100000-byte commit
+// on main to refs/heads/big, over a bound of 20000 bytes set in repo.
+func pushOverBound(t *testing.T, repo string) string {
+	t.Helper()
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	clone := filepath.Join(t.TempDir(), "clone")
+	runCheckoutGit(t, filepath.Dir(clone), "clone", "--quiet", repo, clone)
+	before := runCheckoutGit(t, clone, "rev-parse", "HEAD")
+	head := commitRandom(t, clone, "big.bin", 100_000)
+	packCmd := exec.Command("git", "-C", clone, "pack-objects", "--revs", "--stdout", "-q")
+	packCmd.Stdin = strings.NewReader(head + "\n^" + before + "\n")
+	pack, err := packCmd.Output()
+	if err != nil {
+		t.Fatalf("git pack-objects: %v", err)
+	}
+	command := strings.Repeat("0", 40) + " " + head + " refs/heads/big\x00report-status\n"
+	return fmt.Sprintf("%04x%s0000%s", len(command)+4, command, pack)
+}
+
+func TestWorkspaceBoundReadsOnlyTheWorkspaceRepository(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	ctx := t.Context()
+	for _, c := range []struct {
+		set  string
+		want int64
+	}{
+		{"", defaultPushBound},
+		{"1m", 1 << 20},
+		{"20000", 20000},
+		{"0", math.MaxInt64},
+	} {
+		if c.set != "" {
+			runCheckoutGit(t, repo, "config", boundKey, c.set)
+		}
+		if got, err := e.workspaceBound(ctx, repo, defaultPushBound); err != nil || got != c.want {
+			t.Fatalf("%s=%q: bound = %d, %v; want %d", boundKey, c.set, got, err, c.want)
+		}
+	}
+	runCheckoutGit(t, repo, "config", boundKey, "lots")
+	if _, err := e.workspaceBound(ctx, repo, defaultPushBound); err == nil {
+		t.Fatal("an unreadable bound was taken")
+	}
+}
+
+// stalledWriter is an SSH channel's stderr whose client grants room bytes of
+// window and no more: a write past it blocks until the test ends.
+type stalledWriter struct {
+	mu       sync.Mutex
+	room     int
+	got      strings.Builder
+	released chan struct{}
+}
+
+func (s *stalledWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	if len(p) <= s.room {
+		s.room -= len(p)
+		s.got.Write(p)
+		s.mu.Unlock()
+		return len(p), nil
+	}
+	s.mu.Unlock()
+	<-s.released
+	return 0, io.ErrClosedPipe
+}
+
+// A push refused at the bound ends, releasing the workspace, even when the
+// client takes git's refusal but grants no window for the bound's.
+func TestAPushRefusalNoClientTakesDoesNotHoldTheTransfer(t *testing.T) {
+	e, repo := pushEngine(t, t.TempDir())
+	push := pushOverBound(t, repo)
+	stderr := &stalledWriter{room: 200, released: make(chan struct{})}
+	t.Cleanup(func() { close(stderr.released) })
+	done := make(chan struct{})
+	go func() {
+		_, _ = e.ReceivePack(t.Context(), "ws1", strings.NewReader(push), io.Discard, stderr)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the refused push still holds the transfer 20s after its client stopped granting window")
+	}
+	stderr.mu.Lock()
+	defer stderr.mu.Unlock()
+	if got := stderr.got.String(); !strings.Contains(got, packTooLargeMarker) {
+		t.Fatalf("the client read %q, want git's refusal", got)
+	}
+}

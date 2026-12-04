@@ -457,7 +457,7 @@ func (e *Engine) cloneRepo(ctx context.Context, ws domain.WorkspaceID, dest stri
 	return err
 }
 
-// publishRunBranch brings the run's branch from its checkout into the
+// publishRunBranch fetches the run's branch from its checkout into the
 // workspace bare repo, making it fetchable by clients. Returns the branch
 // tip sha. Publishes git.branch when the ref moved and the run's workspace
 // is known from the watch registry.
@@ -490,19 +490,16 @@ func (e *Engine) publishRunBranch(ctx context.Context, run domain.RunID) (commit
 	if err != nil {
 		return "", err
 	}
-	if head == before {
-		e.forgetRefusal(run)
-		return head, nil
+	if _, fetchErr := e.git(ctx, repo, "fetch", "--quiet", scratch, "+"+staged+":"+ref); fetchErr != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, fetchErr)
 	}
-	bound, err := e.publishBound(ctx, run, repo, head)
+	after, err := e.git(ctx, repo, "rev-parse", "--verify", ref)
 	if err != nil {
 		return "", err
 	}
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, scratch, ref, head, before, bound)
-	if err != nil {
-		return "", e.refusePublish(ctx, run, meta, repo, head, before, bound, err)
+	if after != head {
+		return "", fmt.Errorf("gitengine: published session branch %s resolved to %s, want %s", run, after, head)
 	}
-	e.forgetRefusal(run)
 	if after != before {
 		e.publishBranch(ctx, run, before, after)
 	}
@@ -519,9 +516,6 @@ func (e *Engine) removeRunCheckout(ctx context.Context, run domain.RunID) error 
 	}
 	meta, err := e.runMetaPath(run)
 	if err != nil {
-		return err
-	}
-	if err = e.keepUnpublished(ctx, run, checkout); err != nil {
 		return err
 	}
 	e.stopDiffWatch(run, true)
