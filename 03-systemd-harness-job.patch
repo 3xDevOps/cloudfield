@@ -1,33 +1,34 @@
-DO NOT APPLY YET. This patch is on hold by decision of the owner's liaison (2026-12-04).
-It may be applied only after pull request #1923 has MERGED in the state that
-(a) masks every unit in the harness images that writes the host's kernel
-settings, the journal's audit socket (systemd-journald-audit.socket)
-included, and (b) has the before-and-after check of the host's kernel
-settings as part of the test itself (TestIntegrationSystemdHostMove fails
-if a setting differs).
+The hold of 2026-12-04 was conditional on #1923 merging with the isolation fix and the host-settings check; that has happened: #1923 merged as 0aee639fb.
+On main, internal/server/systemd_harness_integration_test.go masks systemd-journald-audit.socket (line 52) and compares the machine's kernel settings before and after in requireHostKernelUnchanged (line 202; read by readHostKernelSettings, line 183).
+This patch may be applied when the owner's liaison releases it.
 
-Reason: an earlier version of the harness, run in privileged containers,
-changed kernel settings of the machine it ran on. Until the merged test
-both prevents and detects that, it must not run anywhere, CI included.
+Re-made on 2026-12-04 against main 50f8c2f55, because #1961 (714d07237)
+rewrote the comment at the top of ci.yml. #1961 also made the merge
+queue run ci-suite.yml with full false, so this job, which runs only
+when full is true, now runs on the push to main and the nightly run,
+not in the queue (see "Why it runs where it runs").
+
+Reason for the earlier hold: an earlier version of the harness, run in
+privileged containers, changed kernel settings of the machine it ran
+on. Until the merged test both prevented and detected that, it was not
+to run anywhere, CI included.
 
 How to check before applying: on main, run
-  git grep -n 'systemd-journald-audit.socket' internal/server/systemd_harness_integration_test.go
-It must find the masked unit, and the same file must contain the
-comparison of the host's kernel settings before and after the run. (On
-origin/names/sh-4 when this was written, the masked units were there; the
-comparison was not yet.)
+  git grep -n -e 'systemd-journald-audit.socket' -e 'func requireHostKernelUnchanged' internal/server/systemd_harness_integration_test.go
+  git grep -n 'requireHostKernelUnchanged(t)' internal/server/systemd_hostmove_integration_test.go
+The first must find the masked unit and the comparison; the second,
+that TestIntegrationSystemdHostMove calls the comparison.
 
-Handoff: run the systemd harness in the merge queue and the nightly run
-======================================================================
+Handoff: run the systemd harness on the push to main and the nightly run
+=========================================================================
 
 For the owner's local agent
 ---------------------------
 1. Adds: a job "systemd harness (249|252|255)" in ci-suite.yml that runs
    TestIntegrationSystemdHostMove against the released v0.10.0 server,
    one systemd version per hosted runner, not required by CI gate yet.
-2. Apply: only when the hold above is lifted: #1923 has merged with the
-   masked units and the host-settings check (the test is its).
-3. First run: the next nightly (or a queue entry touching the harness)
+2. Apply: after the liaison's release; #1923 has merged (0aee639fb).
+3. First run: the next nightly (or a push to main touching the harness)
    pulls ubuntu:22.04, debian:12, ubuntu:24.04, one a runner, builds a
    systemd+Docker image on each (all three took about 13 minutes on one
    machine; a runner's time is not measured); a failure there most
@@ -37,15 +38,20 @@ For the owner's local agent
 5. Check: in the nightly CI run, the three "systemd harness" jobs are
    green and their logs show "--- PASS: TestIntegrationSystemdHostMove".
 
+After applying, one sentence in docs/testing.md ("How CI runs the
+suites", the list of jobs the queue leaves to the push to main) must
+be corrected by a session pull request, which the names build's lead
+will open.
+
 Session tokens lack GitHub's `workflow` scope, so this change under
 .github/workflows/ needs a person's hands. This file is one patch: the
 text up to the first "diff --git" line is ignored by git apply. It holds
 no token and no secret.
 
-Row SH-4 of tracking issue #1607. The test is pull request #1923's
-internal/server/systemd_harness_integration_test.go and
-systemd_hostmove_integration_test.go; docs/testing.md, "The systemd
-harness", on that branch.
+Row SH-4 of tracking issue #1607. The test is
+internal/server/systemd_hostmove_integration_test.go and
+systemd_harness_integration_test.go (from #1923); docs/testing.md,
+"The systemd harness".
 
 Changes
 -------
@@ -56,9 +62,13 @@ Changes
   list (nightly, release/X.Y push) or a failed list or classifier, it
   is true, as vm is.
 - ci.yml, job suite: passes `systemd` to ci-suite.yml. The header
-  comment says the queue gates the harness as it gates the VMs.
+  comment adds the systemd harness to the jobs the queue leaves to the
+  push to main, says that push runs it only for a change to its own
+  test files, and that a failed leg does not fail CI gate while it has
+  continue-on-error.
 - ci-suite.yml: a new boolean input `systemd`, default false, so
-  ci-ready.yml needs no change and never runs the job.
+  ci-ready.yml needs no change and never runs the job. The `full`
+  input's description adds the systemd harness to its list of jobs.
 - ci-suite.yml, new job `systemd`: if full and systemd; matrix systemd
   [249, 252, 255], fail-fast false; ubuntu-latest; timeout 40 minutes;
   continue-on-error true. Steps: checkout, docker-mirror, setup-go,
@@ -70,14 +80,18 @@ Changes
   CLOUDFIELD_SYSTEMD_VERSIONS=<matrix> with
     go test -tags integration -count=1 -timeout 30m -v \
       -run '^TestIntegrationSystemdHostMove$' ./internal/server/
+  The job is byte-identical to the one in the earlier version of this
+  patch.
 
 Why it runs where it runs
 -------------------------
-- Not on pull requests or ready_for_review: suite runs only for the
-  merge queue, pushes to main without a queue verdict, release/X.Y
-  pushes and the nightly schedule; ci-ready.yml passes full false.
-- The test runs released binaries, not this tree's code, so in the
-  queue only an edit of its own two files can change its result. The
+- full is true on a push to main (with or without a queue verdict), a
+  release/X.Y push and the nightly schedule; false in the merge queue
+  and in ci-ready.yml. Since #1961 the queue leaves the slow hosted
+  jobs to the push to main, and this job is one: a queue entry would
+  wait for its legs although they do not gate it.
+- The test runs released binaries, not this tree's code, so on a push
+  to main only an edit of its own two files can change its result. The
   nightly run catches base-image drift (systemd, tar, apt). When SH-1
   or SH-3 turn on cases that run this tree's code, widen the grep in
   ci.yml's changes job to the paths they test.
@@ -91,27 +105,26 @@ Why it runs where it runs
 
 How it was checked, without dispatching anything
 ------------------------------------------------
-- git apply --check against origin/main at b867cd8a8: ok.
+- git apply --check against origin/main at 50f8c2f55: ok.
 - actionlint v1.7.12 with shellcheck on PATH, on the patched tree: 0
   findings.
-- gh release view: v0.10.0 carries aether-server-linux-amd64,
-  aether-linux-amd64 and checksums.txt; v0.9.0 carries
-  aether-server-linux-amd64 and checksums.txt.
+- gh release view, 2026-12-04: v0.10.0 carries
+  aether-server-linux-amd64, aether-linux-amd64 and checksums.txt;
+  v0.9.0 carries aether-server-linux-amd64 and checksums.txt.
 - NOT checked, needs a real run: systemd as init in a privileged
   container on a hosted runner, the image builds' time there, and that
   continue-on-error inside a called workflow leaves `suite` green.
 
 Before applying
 ---------------
-- #1923 must have merged first. Without its test, -run matches nothing
-  and go test passes with "no tests to run": a false green.
+- The liaison's release. #1923 has merged, so -run matches the test.
 - Nothing else: no runner label, package, variable or secret. The job
   uses only the read-only github.token to download public releases.
 
 After it merges
 ---------------
 Each nightly CI run starts three more hosted jobs (40-minute limit
-each); a merge-queue entry starts them only when it changes the
+each); a push to main starts them only when its commits change the
 harness files. The runners are deleted after the job; the test removes
 its containers and leaves only the cloudfield-systemd-harness:<n>
 images on the runner.
@@ -123,13 +136,23 @@ leg skipped by the path filter still passes, as kvm does.
 Undo
 ----
 git apply -R 03-systemd-harness-job.patch, or delete the `systemd` job
-and input from ci-suite.yml and the `systemd` lines from ci.yml.
+and input from ci-suite.yml, the systemd harness from the `full`
+input's description, and the `systemd` lines and the systemd harness
+sentences of the header comment from ci.yml.
 
 diff --git a/.github/workflows/ci-suite.yml b/.github/workflows/ci-suite.yml
-index a032df8a2..4115fef50 100644
+index 7bedef63f..b9eb7eb1c 100644
 --- a/.github/workflows/ci-suite.yml
 +++ b/.github/workflows/ci-suite.yml
-@@ -17,6 +17,10 @@ on:
+@@ -18,13 +18,17 @@ on:
+         type: boolean
+         default: true
+       full:
+-        description: Whether to run the other jobs (arm64, the edge image, Windows, the release build), which the merge queue leaves to the push to main
++        description: Whether to run the other jobs (arm64, the edge image, Windows, the release build, the systemd harness), which the merge queue leaves to the push to main
+         type: boolean
+         required: true
+       vm:
          description: Whether the change can affect the tests that boot VMs
          type: boolean
          required: true
@@ -140,7 +163,7 @@ index a032df8a2..4115fef50 100644
  
  permissions:
    contents: read
-@@ -266,6 +270,58 @@ jobs:
+@@ -278,6 +282,58 @@ jobs:
        contents: read
      uses: ./.github/workflows/kvm.yml
  
@@ -200,29 +223,39 @@ index a032df8a2..4115fef50 100644
    edge-image:
      if: ${{ inputs.full }}
 diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index 6b82cdff8..f44f31be3 100644
+index e5330a0c9..890c2709d 100644
 --- a/.github/workflows/ci.yml
 +++ b/.github/workflows/ci.yml
-@@ -7,8 +7,8 @@ on:
+@@ -7,12 +7,14 @@ on:
    # unit-tests, store-tests and dashboard only; ci-ready.yml runs the
    # integration and dashboard end-to-end jobs once when it is marked ready.
-   # The merge queue and the nightly run on main run
--  # every job, except that the merge queue boots VMs only for a change that
--  # can affect them. A push to main runs only changes and CI gate when its
-+  # every job, except that the merge queue boots VMs and runs the systemd
-+  # harness only for a change that can affect them. A push to main runs only changes and CI gate when its
-   # commit passed the merge queue and changed nothing a cache key hashes. A
-   # push to a release/X.Y hotfix branch runs every job and boots the VMs:
-   # release.yml reads its verdict.
-@@ -87,6 +87,7 @@ jobs:
-       web: ${{ steps.classify.outputs.web }}
-       suite: ${{ steps.classify.outputs.suite }}
+   # The merge queue runs those jobs too, and boots VMs only for a change
+-  # that can affect them; it leaves arm64, the edge image, Windows and the
+-  # release build to the push to main, which runs only audit and those when
+-  # its commit passed the merge queue and changed nothing a cache key hashes,
+-  # and every job otherwise. The nightly run on main runs every job. A
+-  # push to a release/X.Y hotfix branch runs every job and boots the VMs:
+-  # release.yml reads its verdict.
++  # that can affect them; it leaves arm64, the edge image, Windows, the
++  # release build and the systemd harness to the push to main, which runs
++  # only audit and those when its commit passed the merge queue and changed
++  # nothing a cache key hashes, and every job otherwise. A push to main runs
++  # the systemd harness only for a change to its own test files, and a failed
++  # leg does not fail CI gate while it has continue-on-error. The nightly run
++  # on main runs every job. A push to a release/X.Y hotfix branch runs every
++  # job and boots the VMs: release.yml reads its verdict.
+   pull_request:
+   merge_group:
+   # Refreshes the per-commit caches, which only a run on main can write, and
+@@ -91,6 +93,7 @@ jobs:
+       core: ${{ steps.classify.outputs.core }}
+       full: ${{ steps.classify.outputs.full }}
        vm: ${{ steps.classify.outputs.vm }}
 +      systemd: ${{ steps.classify.outputs.systemd }}
      steps:
        - uses: actions/checkout@v4
          with:
-@@ -134,12 +135,16 @@ jobs:
+@@ -144,12 +147,16 @@ jobs:
              # A failed or truncated file list, or a failed classifier, runs
              # the VM tests.
              vm=true
@@ -240,9 +273,9 @@ index 6b82cdff8..f44f31be3 100644
              exit 0
            fi
            echo suite=false >> "$GITHUB_OUTPUT"
-@@ -444,6 +449,7 @@ jobs:
-     with:
-       full: true
+@@ -455,6 +462,7 @@ jobs:
+       core: ${{ needs.changes.outputs.core != 'false' }}
+       full: ${{ needs.changes.outputs.full != 'false' }}
        vm: ${{ needs.changes.outputs.vm != 'false' }}
 +      systemd: ${{ needs.changes.outputs.systemd != 'false' }}
  
