@@ -14,6 +14,7 @@ import type {
   LinearStatus,
   LinearTeam,
   AttentionItem,
+  QuestionAnswerResult,
   BudgetReport,
   ChildLimits,
   ChildSettings,
@@ -739,7 +740,10 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: () => call<{ items: AttentionItem[] }>('attention.list', {}),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  questionAnswer: (questionID: string, answer: { option_id: string } | { text: string }) =>
+    call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer }),
+  questionDismiss: (questionID: string) => call<QuestionAnswerResult>('question.dismiss', { question_id: questionID }),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
   assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>

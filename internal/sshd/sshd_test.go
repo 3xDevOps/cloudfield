@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -393,6 +394,15 @@ type fakeRuns struct {
 	// noRoom, when set, refuses every launch as admission does.
 	noRoom error
 	paused map[domain.RunID]bool
+	// homeLocks and homeLocksUnknown are what HomeLockHolders answers;
+	// homeLockAsks lists the member and file name of each call. When
+	// homeLockGate is set, a call sends on homeLockEntered and then waits
+	// for the gate.
+	homeLocks        []scheduler.HomeLock
+	homeLocksUnknown []hostproc.Lock
+	homeLockAsks     []string
+	homeLockGate     chan struct{}
+	homeLockEntered  chan struct{}
 	// exiting holds a run's needs as the scheduler does between its
 	// agent's exit and its final status.
 	exiting map[domain.RunID]bool
@@ -779,6 +789,20 @@ func (f *fakeRuns) Liveness(domain.RunID) (domain.RunLiveness, bool) {
 func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return scheduler.MachineStatus{} }
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
+
+func (f *fakeRuns) HomeLockHolders(_ context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error) {
+	f.mu.Lock()
+	f.homeLockAsks = append(f.homeLockAsks, string(member)+":"+filepath.Base(target.Name()))
+	gate, entered := f.homeLockGate, f.homeLockEntered
+	f.mu.Unlock()
+	if gate != nil {
+		entered <- struct{}{}
+		<-gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.homeLocks, f.homeLocksUnknown, nil
+}
 
 func (f *fakeRuns) CaptureLaunchBase(context.Context, domain.WorkspaceID, string) (domain.LaunchBase, error) {
 	return domain.LaunchBase{Commit: "0123456789abcdef0123456789abcdef01234567", Source: "local", CheckedAt: time.Now().UTC()}, nil

@@ -520,6 +520,43 @@ mounted. It is package `internal/guest/home`, API
   gone, even through a replayed answer of 0. `LockRenew` changes no lock
   and is never kept, so it pins no operation number; it is a lock call
   for the boot rule above.
+- A guest that holds locks is to stamp its calls with
+  `cloudfield-locks: <service>.<lock_gen>` (`home.LocksKey`): the run of
+  the service and the generation it took its locks under; no guest stamps
+  yet. A stamped call that changes a file, every kept call but the lock
+  calls (`Open`, `Write`, `Setattr`, `Fsync`, `Release`, `Mknod`,
+  `Symlink`, `Link`, `Remove`, `Rename`), runs only when its stamp is the
+  current value exactly. Any other stamp, an older generation, another run
+  of the service as after a restart or a restore, or a value not in that
+  form, gets gRPC `FailedPrecondition` with the current value in the
+  `cloudfield-locks` reply header and the run in `cloudfield-service`. The
+  call does not run, keeps no result and moves no done-below, so its
+  repeat under the current stamp is decided as that of a call that never
+  reached the service. Unstamped
+  calls, the reads (`Lookup`, `Getattr`, `Readlink`, `Readdir`, `Read`,
+  `Statfs`) and the lock calls never meet this check, whatever they carry:
+  a late lock call is ordered by `lock_seq` and `lock_gen`. The service
+  checks only stamped calls, so the check keeps a guest's own stale calls
+  from changing a file; a caller that sends no stamp is not checked.
+- A stamped call that passed the check holds off a lapse until it returns,
+  and a lapse that is due holds off every stamped call that changes a file
+  until it is done; those then meet the new generation. So a `Write`
+  checked before a lapse ends before another VM can take the lock, and one
+  sent before a lapse and read after it is refused. Only the calls already
+  running delay a lapse, each by its own host file calls, however many
+  stamped calls follow; the VM's other calls, its lock calls among them,
+  run meanwhile, and a lock call then renews the lease and the lapse does
+  not come. A stamped call whose caller gave up while it waited, its
+  deadline passed or its connection gone, does not run: it answers the
+  gRPC status of its ended context.
+- A repeated lock call answered from its kept result after a lapse still
+  carries its first `lock_seq` and `lock_gen`, so a take repeated after a
+  lapse answers 0 though the lock is gone. A guest that believes it holds
+  that lock writes nothing under it: its next stamped change is refused,
+  and the answer to its next renewal carries the new `lock_gen`.
+  `LockRenewInterval` is how often the guest sends a renewal, not a bound
+  on when the answer arrives: a renewal waits for a free stream like any
+  call.
 - `LockLease` is `hostproto.Grace`, the time within which a host and its
   primary must hear each other for their link to count as up;
   `TestLockLeaseIsTheHostGrace` fails when they differ.
@@ -527,10 +564,13 @@ mounted. It is package `internal/guest/home`, API
   stopped process could not take, so a stall of the service counts as at
   most one tick. The service does not count its own stall as its guest's
   silence either. It reads the monotonic clock at each tick once it
-  holds its lock. When more than 3 seconds pass between two ticks it
-  counts, it was stopped or held up, and its guest's calls could not
-  reach it, so no lapse comes until `LockRenewInterval` after that tick,
-  at least, whatever the count says. That covers a monitor stopped by
+  holds its lock, and again when a lapse has waited for the calls in
+  flight. When more than 3 seconds pass between two readings, it was
+  stopped or held up, and its guest's calls could not reach it, so no
+  lapse comes until `LockRenewInterval` after the later reading, at
+  least, whatever the count says. A call in flight that holds a due
+  lapse up for more than 3 seconds counts as such a stall too, and moves
+  the lapse later. That covers a monitor stopped by
   `SIGSTOP` or frozen in its cgroup, as the memory brake does, and one
   held up that long by load or a slow call: the monotonic clock runs on
   through all of them. On a host that suspends, the monotonic clock
@@ -551,7 +591,7 @@ mounted. It is package `internal/guest/home`, API
   (`haltLive`, `internal/scheduler/sleep_halt.go`, then `engine.halt`):
   Cloud Hypervisor pauses the guest and the monitor runs on, so the locks
   lapse after the lease. The guest runs on at the wake and learns of the
-  lapse from `lock_gen`.
+  lapse from `lock_gen` or from its first stamped change, which is refused.
 - The memory brake freezes the VM's whole systemd unit through its
   `cgroup.freeze` (`engine.freeze`, `internal/runtime/vm/freeze.go`), so
   the monitor, and with it the service, is frozen with the guest and
@@ -1460,7 +1500,14 @@ a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
-repository's objects. The guest marks the first question of each count it
+repository's objects. A server before held pins recorded trees the repository
+already had without pinning them, so on each start the server adds every tree
+a borrowing store's refs name to that session's pin, in the background, one
+repository at a time under the same lock; a tree already pinned is not
+written again. An evidence prune that reaches a repository before that pass
+pins the repository's stores itself first, and does not prune if it cannot.
+A store whose checkout was removed holds its own copy beyond the fork point
+and gets no pin. The guest marks the first question of each count it
 asks over its diff watch; a count may ask about 4,194,304 ids, and the
 watch as a whole about that many per snapshot it may record, so a guest that
 marks every question as a new count gains nothing. The bound check stops as soon as the listing passes the bound, so a tree

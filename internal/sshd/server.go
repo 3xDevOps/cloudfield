@@ -179,9 +179,11 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	sshCfg  *ssh.ServerConfig
-	hostKey ssh.Signer
+	cfg Config
+	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
+	homeLockLookups sync.Map
+	sshCfg          *ssh.ServerConfig
+	hostKey         ssh.Signer
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a
 	// flood relayed by an edge cannot shed direct and tailnet clients.
 	handshakes     chan struct{}

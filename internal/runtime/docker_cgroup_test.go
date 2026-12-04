@@ -2,6 +2,10 @@ package runtime
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
@@ -64,5 +68,39 @@ func TestUsesSessionSliceNeedsLocalSystemdDaemon(t *testing.T) {
 	t.Cleanup(func() { _ = cli.Close() })
 	if got, err := (&Docker{cli: cli}).UsesSessionSlice(t.Context()); err != nil || got {
 		t.Errorf("remote systemd daemon: UsesSessionSlice = %v, %v; want false", got, err)
+	}
+}
+
+func TestCgroupFollowsDriver(t *testing.T) {
+	for driver, want := range map[string]string{"systemd": "/aether.slice/docker-abc.scope", "cgroupfs": "/aether/abc", "none": ""} {
+		d := capacityDocker(t, system.Info{CgroupDriver: driver})
+		got, err := d.Cgroups(t.Context())("abc")
+		if got != want || (err != nil) != (want == "") {
+			t.Errorf("%s driver: Cgroups = %q, %v; want %q", driver, got, err, want)
+		}
+	}
+
+	// A daemon that fails the driver read is asked once per namer.
+	var infos atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/info") {
+			infos.Add(1)
+		}
+		http.Error(w, "stalled", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	cli, err := client.New(client.WithHost("tcp://"+srv.Listener.Addr().String()), client.WithAPIVersion("1.52"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	names := (&Docker{cli: cli}).Cgroups(t.Context())
+	for _, id := range []ID{"a", "b"} {
+		if _, err := names(id); err == nil {
+			t.Errorf("Cgroups(%s) with a failing daemon succeeded", id)
+		}
+	}
+	if got := infos.Load(); got != 1 {
+		t.Errorf("info requests = %d, want 1", got)
 	}
 }
