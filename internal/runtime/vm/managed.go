@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"strings"
 	"sync"
@@ -159,15 +160,34 @@ func (m *managedExec) Attachment() runtime.Attachment {
 var errControlProcess = errors.New("the supervisor's socket does not answer")
 
 // controlSocket asks the supervisor on its own socket, which the helper
-// reaches without a process. A supervisor that was just spawned may not
-// listen yet, so a start waits for it.
+// reaches without a process. A question the guest did not answer within
+// engine.controlWait is asked again until ctx's deadline, as spawnManaged
+// starts a process again: the guest was short of CPU or still loading its
+// memory after a restore, which says nothing about the execution. A start is
+// asked once, since its supervisor gives up on its own, and so is a ctx with
+// no deadline: a close or a kill must not wait for a guest that may never
+// answer.
 func (m *managedExec) controlSocket(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
-	h, _, err := m.engine.reach(ctx, m.key)
-	if err != nil {
-		return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
+	_, bounded := ctx.Deadline()
+	for {
+		h, _, err := m.engine.reach(ctx, m.key)
+		if err != nil {
+			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
+		}
+		attempt, cancel := context.WithTimeout(ctx, m.engine.controlWait)
+		state, err := m.askSocket(attempt, h, action, grace)
+		slow := attempt.Err() != nil
+		cancel()
+		if err == nil || errors.Is(err, errControlProcess) || !slow || action == "start" || !bounded || ctx.Err() != nil {
+			return state, err
+		}
+		slog.Info("vm runtime: the guest took too long to answer for a managed execution; asking again", "vm", m.key, "action", action, "error", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, devexec.StartupTimeout)
-	defer cancel()
+}
+
+// askSocket is one question to the supervisor's socket. A supervisor that
+// was just spawned may not listen yet, so a start waits for it.
+func (m *managedExec) askSocket(ctx context.Context, h helper, action string, grace time.Duration) (devexec.State, error) {
 	request := devexec.Request{Action: action, ExecID: m.identity.ExecID, ClaimToken: m.identity.ClaimToken, GraceMillis: grace.Milliseconds()}
 	for {
 		conn, err := connect(ctx, h, devexec.ControlSocket(m.identity.CreationKey))

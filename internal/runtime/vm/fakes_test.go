@@ -688,6 +688,9 @@ type fakeHelper struct {
 	// slowStarts is how many of the next Spawns the helper gives up on, as
 	// in a guest too slow to start a program within the helper's limit.
 	slowStarts int
+	// slowConnects is how many of the next Connects get no answer before
+	// their context ends, and connects counts every Connect.
+	slowConnects, connects int
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
@@ -787,11 +790,19 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 
 // Connect reaches a running supervisor's control socket once sockets is
 // set; without it the helper predates the call.
-func (g *fakeHelper) Connect(_ context.Context, _, path string) (process, error) {
+func (g *fakeHelper) Connect(ctx context.Context, _, path string) (process, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.sockets {
 		return nil, errors.ErrUnsupported
+	}
+	g.connects++
+	if g.slowConnects > 0 {
+		g.slowConnects--
+		g.mu.Unlock()
+		<-ctx.Done()
+		g.mu.Lock()
+		return nil, fmt.Errorf("guest: connect to %s: %w", path, ctx.Err())
 	}
 	for id, p := range g.procs {
 		if argv := p.spec.Argv; len(argv) > 4 && argv[1] == devexec.Command && devexec.ControlSocket(argv[3]) == path && !p.exited() {
