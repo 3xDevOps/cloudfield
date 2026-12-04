@@ -81,3 +81,38 @@ func TestTheNextServerLowersTheCPUWeightAStoppedServerLeftRaised(t *testing.T) {
 		t.Errorf("the VM the next server is starting has cpu.weight %s, want 1000", got)
 	}
 }
+
+// A spare session's VM starts with the weight of every other: nobody waits
+// for it, and it starts right after the launch it follows. Once a member
+// has claimed it, its wake is one a person waits for.
+func TestASpareSessionVMStartsAtTheCPUWeightOfTheOthersUntilItIsClaimed(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	spec.CacheUnpublished = true
+	h.createStarted("run-a", spec)
+	if got := h.cpuWeight("run-a"); got != "100" {
+		t.Fatalf("a started spare's cpu.weight is %s, want 100", got)
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.cpuWeight("run-a"); got != "100" {
+		t.Fatalf("a woken spare's cpu.weight is %s, want 100", got)
+	}
+
+	if err := h.engine.publishCache("run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.restore(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.cpuWeight("run-a"); got != "1000" {
+		t.Errorf("a claimed spare's cpu.weight after a wake is %s, want 1000", got)
+	}
+}

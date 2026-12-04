@@ -504,7 +504,10 @@ What changes:
   prints the weight in force. The weight orders VM units among themselves
   only: `aether.slice` keeps its own weight against the rest of the server
   ([install.md](install.md#keep-the-server-reachable-under-load)). The VMs
-  of terminals, the assistant and the agent updater stay at 100.
+  of terminals, the assistant and the agent updater stay at 100, and so
+  does the VM of a [spare session](enhanced-sessions.md#spare-sessions)
+  until a launch claims it: it starts right after a launch, and nobody
+  waits for it.
 - `/tmp`, nested Docker's images and containers, and what an Isolated
   session writes to its home share the session's data disk, as the
   environment terminal's `/tmp` and nested Docker share its VM's: 32 GiB plus the
