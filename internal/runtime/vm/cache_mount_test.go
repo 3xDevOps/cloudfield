@@ -91,6 +91,13 @@ func TestABootAfterSetCachePathUsesTheNewPool(t *testing.T) {
 	if err := h.engine.start(t.Context(), "run-x"); err != nil {
 		t.Fatal(err)
 	}
+	wantPool := cachePool(runtime.Mount{HostPath: newPath})
+	if got := h.images.lastCachePool(); got != wantPool {
+		t.Errorf("cold boot rebuilt the cache disk over pool %q, want the member pool %q", got, wantPool)
+	}
+	if storedPool := cachePool(cache); h.images.lastCachePool() == storedPool {
+		t.Errorf("cold boot rebuilt over the stored pool %q, not the member pool", storedPool)
+	}
 	count(grown)
 	if err := h.engine.stop(t.Context(), "run-x", time.Second); err != nil {
 		t.Fatal(err)

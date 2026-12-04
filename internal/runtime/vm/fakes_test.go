@@ -111,6 +111,7 @@ type fakeImages struct {
 	rootDisks  int
 	dataDisks  []fakeDataDisk
 	cacheDisks int
+	cachePools []string
 	promoted   chan string
 	tags       map[string]vmimage.Base
 	saves      []fakeSave
@@ -231,12 +232,23 @@ func (f *fakeImages) NewDataDisk(_ context.Context, path string, size int64, roo
 	return vmimage.Disk{Path: path, Format: "raw"}, os.WriteFile(path, nil, 0o600)
 }
 
-func (f *fakeImages) NewCacheDisk(_ context.Context, _, path string) (vmimage.Disk, error) {
+func (f *fakeImages) NewCacheDisk(_ context.Context, pool, path string) (vmimage.Disk, error) {
 	f.mu.Lock()
 	f.cacheDisks++
+	f.cachePools = append(f.cachePools, pool)
 	f.mu.Unlock()
 	disk := vmimage.Disk{Path: path, Format: "qcow2", Backing: path + ".base"}
 	return disk, errors.Join(os.WriteFile(path, nil, 0o600), os.WriteFile(disk.Backing, nil, 0o600))
+}
+
+// lastCachePool is the pool the most recent cache disk was built over.
+func (f *fakeImages) lastCachePool() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.cachePools) == 0 {
+		return ""
+	}
+	return f.cachePools[len(f.cachePools)-1]
 }
 
 func (f *fakeImages) SnapshotCache(disk vmimage.Disk) (string, error) {

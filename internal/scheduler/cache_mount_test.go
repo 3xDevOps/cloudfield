@@ -49,9 +49,7 @@ func TestResupplyCacheMountDerivesTheMemberPool(t *testing.T) {
 	s := &Scheduler{cfg: Config{Homes: homes, Runtime: rt}}
 	member := domain.MemberID("member")
 
-	if err := s.resupplyCacheMount(context.Background(), member, "vm-run-x"); err != nil {
-		t.Fatalf("resupplyCacheMount: %v", err)
-	}
+	s.resupplyCacheMount(context.Background(), member, "vm-run-x")
 	want := filepath.Join(homes.CacheRoot(), string(member), "runs", "data")
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -67,13 +65,9 @@ func TestResupplyCacheMountSkipsWhenItCannotDeriveAPool(t *testing.T) {
 	rt := &cachePathRuntime{}
 
 	noHomes := &Scheduler{cfg: Config{Runtime: rt}}
-	if err := noHomes.resupplyCacheMount(context.Background(), "member", "vm-run-x"); err != nil {
-		t.Fatal(err)
-	}
+	noHomes.resupplyCacheMount(context.Background(), "member", "vm-run-x")
 	emptyMember := &Scheduler{cfg: Config{Homes: homes, Runtime: rt}}
-	if err := emptyMember.resupplyCacheMount(context.Background(), "", "vm-run-x"); err != nil {
-		t.Fatal(err)
-	}
+	emptyMember.resupplyCacheMount(context.Background(), "", "vm-run-x")
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if len(rt.calls) != 0 {

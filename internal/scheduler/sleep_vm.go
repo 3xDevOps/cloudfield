@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -349,24 +350,26 @@ func (s *Scheduler) reattach(ctx context.Context, entry *supervised, restored bo
 	return s.reopenDevelopment(ctx, entry.runID)
 }
 
-// resupplyCacheMount gives entry's VM the cache mount the scheduler derives
-// from the session's member and the run pool, in place of the host path the
-// record stored at creation, so a resume builds and promotes its cache disk
-// over the member's pool. It holds the member's cache lock across resolving the
-// pool and setting the mount, as the launch path does. It is a no-op when the
-// runtime has no cache mount to set or the record carries none.
-func (s *Scheduler) resupplyCacheMount(ctx context.Context, member domain.MemberID, cid runtime.ID) error {
+// resupplyCacheMount gives entry's VM the run-pool host path the scheduler
+// derives from the session's member, in place of the one the record stored at
+// creation, so a resume builds and promotes its cache disk over the member's
+// pool. The path is the same one launch resolves, derived here without touching
+// the filesystem so a VM that carries no cache mount gains nothing. It is best
+// effort: the runtime leaves a record with no cache mount unchanged, and a
+// failure logs and leaves the resume on the stored mount rather than failing
+// the wake, which still falls back to a cold boot. It holds the member's cache
+// lock while setting the mount, as the launch path does.
+func (s *Scheduler) resupplyCacheMount(ctx context.Context, member domain.MemberID, cid runtime.ID) {
 	cr, ok := s.cfg.Runtime.(runtime.CacheRuntime)
 	if !ok || s.cfg.Homes == nil || member == "" || cid == "" {
-		return nil
+		return
 	}
 	unlock := s.cfg.Homes.LockCaches(member)
 	defer unlock()
-	path, err := s.cfg.Homes.CachePath(member, memberhome.CachePoolRuns)
-	if err != nil {
-		return fmt.Errorf("resolve member cache: %w", err)
+	path := filepath.Join(s.cfg.Homes.CacheRoot(), string(member), memberhome.CachePoolRuns, "data")
+	if err := cr.SetCachePath(ctx, cid, path); err != nil {
+		slog.Warn("scheduler: set a waking session's cache pool from its member", "run", cid, "member", member, "error", err)
 	}
-	return cr.SetCachePath(ctx, cid, path)
 }
 
 // restoreAsleep restores entry's saved VM under a fresh wait. A VM with no
@@ -379,9 +382,7 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	s.mu.Lock()
 	cid, closed := entry.containerID, entry.retained
 	s.mu.Unlock()
-	if err := s.resupplyCacheMount(ctx, entry.memberID, cid); err != nil {
-		return woke{}, err
-	}
+	s.resupplyCacheMount(ctx, entry.memberID, cid)
 	restoreErr := saver.Restore(ctx, cid)
 	if restoreErr == nil {
 		// A closed session was saved paused, and comes back paused.
