@@ -1681,8 +1681,22 @@ in memory and returns it; `member.import` adds a file's preferences and
 notes as the caller's own. Any member may call them for their own data; a
 connector is refused (`-32001`). `agent_files` and `agent_memory` read or
 write [agent files](privacy.md#portable-export) in the caller's own home
-and need the right to launch sessions (`-32001` without it). A file item's
-`replaces_sha256` is the content an `overwrite` replaces, part of the plan.
+and need the right to launch sessions (`-32001` without it). The `recipe`
+section, the caller's `~/.aether/environment.sh`, needs the same right; a
+caller without it gets no `recipe` in `sections`, and one who named it in
+`only` gets it in `left_out` with the reason. The result's `recipe` is
+absent when the file holds none. An export with no `only` holds the
+recipe only when it sends `"recipe":true`, saying the client shows it;
+`only` can name it either way. On an import that sends `"recipe":true`,
+saying the client shows recipes, the recipe is the item
+`recipe`, with `path`, `size` and `sha256` as a file item's; the write
+writes it only when `recipe_sha256` names that `sha256`, so a client that
+never showed the recipe cannot install one. Without `"recipe":true` the
+recipe is listed in `left_alone`, unread whatever it holds, and has no
+item. A recipe is read without
+creating a home that does not exist yet. A file or
+recipe item's `replaces_sha256` is the content an `overwrite` replaces,
+part of the plan.
 Every call the server dispatches to the
 method is audited; for an import whose `content_base64` decodes, the
 target is the file's SHA-256, also when the import refused it. A call
@@ -1691,8 +1705,8 @@ member still pending approval, or the gateway's busy 503 below.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `member.export` | `{"only":["preferences","notes"],"agent_files":true,"agent_memory":false,"dry_run":false}` (each optional; no `only` means every section) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
-| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"` and the same `leave_out` names | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["recipe"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
+| `member.export` | `{"only":["preferences","notes","recipe"],"agent_files":true,"agent_memory":false,"recipe":true,"dry_run":false}` (each optional; no `only` means every section, the recipe only with `recipe`) | `{"content_base64":"...","size":1233,"sha256":"...","sections":["preferences","notes","recipe","files"],"preferences":2,"notes":1,"note_workspaces":1,"scan":{"scanner":"gitleaks","version":"8.30.1"},"files":[{"label":"claude:CLAUDE.md","size":22}],"recipe":{"label":"~/.aether/environment.sh","size":1204},"left_out":[{"item":"...","reason":"..."}],"never_included":["..."]}`; with `dry_run` no `content_base64` or `sha256` |
+| `member.import` | `{"content_base64":"...","only":["notes"],"workspaces":{"api":"backend"},"leave_out":["scratch"],"agent_files":true,"overwrite":true,"recipe":true,"dry_run":true}` (`content_base64` required; a `workspaces` value is a name or an id; `leave_out` is a set of workspace names exactly as the file has them, in any order, whose items are left out whatever they would match); a write sets no `dry_run` and sends the preview's `"plan"`, the same `leave_out` names and, when the preview showed a recipe it would write, that item's `sha256` as `"recipe_sha256"`; a write without a matching `recipe_sha256` leaves the recipe out | `{"sha256":"...","plan":"...","exported_at":"2026-12-03T10:00:00Z","version":1,"items":[{"item":"note 1","text":"...","workspace":"backend","workspace_id":"ws-...","kind":"convention","scope":"member","files":["web/package.json"],"pinned_for_me":true,"outcome":"add"},{"item":"note 2","text":"...","workspace":"scratch","kind":"gotcha","scope":"workspace","outcome":"leave","reason":"you chose to leave out workspace \"scratch\""},{"item":"file 1","path":".claude/CLAUDE.md","size":22,"sha256":"...","replaces_sha256":"...","outcome":"add"}],"left_alone":["settings"]}`; a section whose name the secret scanner flags is not in `left_alone` but counted in `left_alone_flagged`, omitted when zero; `outcome` is `add`, `skip` or `leave` with a `reason`; after a write an added preference or note carries its new `id`; an item the secret scanner flags holds only `item`, `outcome` and `reason`; with `dry_run` nothing is written |
 
 An unknown section, or a file over 4 MiB, fails with `-32602`; on export
 the message names the largest section to leave out with `--only`. Import
@@ -1702,8 +1716,10 @@ an export can, escapes half of a UTF-16 surrogate pair, or holds, in a
 section it reads, a key that section does not have, a key twice, or a key
 not in lowercase as `cloudfield export` writes it, or a file entry off the
 allow list, repeated, or not matching its `sha256`; its message never
-quotes the file. The size, UTF-8 and surrogate checks cover the whole
-file; the item count and key checks cover only the sections it reads. A
+quotes the file. Every top-level key must be unique: a file that repeats
+one, read or not, is refused whole. The size, UTF-8 and surrogate checks
+also cover the whole file; the item count and key checks inside a
+section cover only the sections it reads. A
 `leave_out` entry that is empty,
 repeated, also a key of `workspaces`, or not the workspace of any item in
 the sections imported fails with `-32602`, naming the entry by position.

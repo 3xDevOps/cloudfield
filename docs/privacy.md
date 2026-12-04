@@ -615,12 +615,13 @@ are forgotten.
 
 ## Portable export
 
-`cloudfield export` writes a portable file of your preferences and the
-team-memory notes you typed: `cloudfield-export-<YYYY-MM-DD>.json` in the
+`cloudfield export` writes a portable file of your preferences, the
+team-memory notes you typed and your environment recipe:
+`cloudfield-export-<YYYY-MM-DD>.json` in the
 current directory, or the file `--out` names, with mode 0600. It never
 replaces an existing file. It is not a full copy of your data: it holds no
 transcripts, sessions, messages or logins, and no file from your home but
-the agent files you ask for. A full copy
+the recipe and the agent files you ask for. A full copy
 is the server administrator's, who owns the data directory.
 
 The file is JSON. It holds each preference's text, whether it is on, and the
@@ -632,9 +633,27 @@ note another member wrote, even one you pinned. A preference for a workspace
 you no longer reach is left out. Every text is scanned with gitleaks first, ignoring any
 `gitleaks:allow` marker in it;
 an item it flags is left out and listed under `left_out` with the rule and
-line:col it matched, never its text. `--only preferences` or `--only notes`
-narrows the file; give a teammate only what they may read. `--dry-run`
-prints what the file would hold and writes nothing.
+line:col it matched, never its text. `--only` with a comma-separated list
+of `preferences`, `notes` and `recipe` narrows the file; give a teammate
+only what they may read. `--dry-run` prints what the file would hold and
+writes nothing.
+
+When `~/.aether/environment.sh`, your [environment
+recipe](environments.md#recipe), exists, the file holds it as its SHA-256
+and its lines, and the output reads `environment recipe   1 script, N
+bytes`; without one it reads `environment recipe   none: no
+~/.aether/environment.sh; cloudfield env draft writes one`. The recipe is
+read by the rules agent files follow below: a symlink is never followed,
+and a recipe over 256 KiB, not text, holding a control character other
+than tab or a Unicode bidirectional control, or one the secret scanner
+flags is left out and listed under `left_out`. A carriage return, a
+terminal escape or a reordering can hide a line from whoever reads the
+recipe, so the reason names it by line and column, as in `control
+character at 2:17` or `bidirectional control at 1:11`, and never quotes
+it. Without the right to launch
+sessions, or on a server without persistent homes, the default export has
+no recipe section, and `--only recipe` lists the recipe under `left_out`
+with the reason.
 
 `--agent-files` and `--agent-memory` add files from your agents'
 directories in your home, from this allow list and nothing else:
@@ -694,9 +713,12 @@ can still be skipped or refused on its own; the result lists each. The
 dashboard writes each value from the file as `cloudfield import` does
 below, quoted and with the same escapes, so no two items look alike,
 keeps right-to-left letters in their stored order, and shows the id
-beside a workspace name that two workspaces you reach share.
+beside a workspace name that two workspaces you reach share. The
+dashboard does not export the environment recipe yet, and its import
+lists a file's recipe as left alone; use `cloudfield export` and `cloudfield
+import` for it.
 
-`cloudfield import FILE` adds a file's preferences and notes as yours. It
+`cloudfield import FILE` adds a file's preferences and notes as yours, and writes its recipe. It
 first prints every item and what would happen to it, then asks before it
 writes; `--yes` imports without asking (required without a terminal) and
 `--dry-run` stops after the preview. `--only` narrows it as on export.
@@ -781,6 +803,23 @@ as above.
   ([Claude Code: subagents](https://code.claude.com/docs/en/sub-agents)). Import
   runs nothing, but agent memory can be another person's agent's notes:
   read the files in the export file before you import.
+- The recipe needs no flag; `--only` without `recipe` leaves it out. The
+  preview reads `recipe   would write ~/.aether/environment.sh (N bytes);
+  not run`. It is written as `cloudfield env draft` writes one, mode 0755
+  and owned like your home, never through a symlink, and by the agent-file
+  rules above: the same script already there is skipped, a different one
+  is left out unless `--overwrite`, which keeps its mode. Nothing runs it:
+  the result reads `wrote ~/.aether/environment.sh; read it, then run it
+  in cloudfield terminal and cloudfield env save`. A recipe is a script
+  that runs as you with passwordless `sudo` once you run it, so read one
+  someone gave you first; your own sessions can write it too
+  ([environments.md](environments.md#recipe)). A file whose recipe lines
+  do not match its SHA-256 is refused whole, and so is a file that holds
+  any top-level key twice. A client that did not show the recipe in its
+  preview cannot have it written: the write names the recipe it showed
+  by its SHA-256, and without that the recipe is left out. A recipe
+  holding a control character other than tab or a bidirectional
+  control is left out, as on export.
 - Every text is scanned with gitleaks again, with the workspace name,
   kind and scope the reply would show, and a preference's text once more
   with invisible characters removed, before any other check; an item it
@@ -792,12 +831,13 @@ as above.
 - A file over 4 MiB, not valid UTF-8 or escaping half of a UTF-16
   surrogate pair, of another format or version, with
   more items than an export of that size can hold (53,773 preferences,
-  27,413 notes or 22,795 files), or with a key a preference, note or file
-  does not have, such as an id, is refused whole and nothing is written;
+  27,413 notes or 22,795 files), or with a key a preference, note, file or
+  the recipe does not have, such as an id, is refused whole and nothing is
+  written;
   the message never quotes the file. A section this server does not know
   is listed as left alone, by its name in quotes, or as `a section whose
   name the secret scanner flags`, unquoted and without the name. Import
-  never deletes or pins anything, replaces an agent file only with
+  never deletes or pins anything, replaces an agent file or the recipe only with
   `--overwrite`, and never runs anything from the file.
 
 Only you can import, into your own preferences, notes and home; the same callers

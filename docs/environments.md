@@ -317,6 +317,9 @@ cloudfield env save
 ```
 
 On another server, put the file in your home there and do the same.
+`cloudfield export` carries the recipe, and `cloudfield import` writes it
+into your home there and never runs it
+([privacy.md](privacy.md#portable-export)).
 
 A recipe runs as you, with passwordless `sudo`, beside your agent and GitHub
 logins, outside [egress control](#egress-control). Anyone who can write your

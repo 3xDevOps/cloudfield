@@ -33,6 +33,7 @@ const (
 	RefusedClaimFailed          RefusedKind = "claim-failed"
 	RefusedJoinWrong            RefusedKind = "join-wrong"
 	RefusedInvitationNeedsLink  RefusedKind = "invitation-needs-link"
+	RefusedAdmitFailed          RefusedKind = "admit-failed"
 )
 
 // Refusals the edge answers over HTTP, and the client's own when it holds
@@ -50,6 +51,11 @@ const (
 	RefusedIdentityStale  RefusedKind = "identity-stale"
 	RefusedEdge           RefusedKind = "edge-refused"
 )
+
+// RefusalAdmitFailed is a RefusedAdmitFailed's text. The server also sends
+// it as Refusal, which a client that does not know the kind shows.
+const RefusalAdmitFailed Refusal = "the server failed while admitting this device. Connect again; if it fails again, " +
+	"an admin finds the reason in the server log: sudo journalctl -u aether-server | grep 'sshd: edge admission failed'"
 
 // refusedBanner starts the banner line that carries a Refused as JSON.
 const refusedBanner = "aether-refusal/1 "
@@ -234,6 +240,8 @@ func (r *Refused) Error() string {
 		return "the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one"
 	case RefusedInvitationNeedsLink:
 		return r.Account + " is invited to this server; open the invitation link the admin sent, or run: aether link <link>"
+	case RefusedAdmitFailed:
+		return string(RefusalAdmitFailed)
 	case RefusedNotClaimed:
 		return string(RefusalNotClaimed) + "; the server is finishing its claim, retry in a few seconds"
 	case RefusedNotSignedIn:

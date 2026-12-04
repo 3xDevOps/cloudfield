@@ -206,8 +206,8 @@ To repeat a job that failed:
 | `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'` |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
-The merge queue and `main` run the Docker suites on amd64 and also run the
-`arm64` job: the standard-image and browser-image builds, the smoke tests,
+The merge queue and `main` run the Docker suites on amd64, and a push to
+`main` also runs the `arm64` job: the standard-image and browser-image builds, the smoke tests,
 `make browser-smoke` and the browser runtime tests on a native arm64 runner.
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
@@ -1077,7 +1077,7 @@ It refuses to start while a container named `aether-edge` exists, removes
 everything it creates, and takes about two and a half minutes with warm
 caches, plus about a minute for each further starting point; this tree's
 builds are made once for all of them. CI runs
-it in `edge-image.yml` in the merge queue and on `main`, and in
+it in `edge-image.yml` on every push to `main`, and in
 `release-build.yml` before a release publishes.
 
 ## Dashboard component tests
@@ -1354,7 +1354,7 @@ output from the built `dist/aether`, in a `console` block.
 ````markdown
 ```console
 $ dist/aether version
-aether 634dc0838 (634dc0838)
+cloudfield 634dc0838 (634dc0838)
 ```
 ````
 
@@ -1655,19 +1655,24 @@ required, so read them before `gh pr merge`. It skips a pull request that
 later push neither cancels the run nor starts another; marking the pull
 request ready again does both.
 
-The merge queue runs every job, so the full
-suite runs once per change, on the merge result, before `main` moves. A
-pull request whose run fails there is removed from the queue, but not always
-at once: while it stays, the groups queued behind it are built on top of it
-and fail with it. The one exception is
-`kvm`, which boots VMs: the queue runs it only when the change can affect
-the VM tests (the `vm` mode below), and the nightly run always does.
+The merge queue runs the jobs a change is likely to break: the pull request
+jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,
+before `main` moves. It also runs `kvm`, which boots VMs, when the change can
+affect the VM tests (the `vm` mode below). It leaves `arm64`, `edge-image`,
+`windows`, `windows-install` and `release-build` to the push to `main` that
+follows: they failed queue runs for reasons that were seldom the change (a
+package mirror's rate limit, a Windows runner), each such failure rebuilt
+every entry behind it, and they held most of the hosted runners a queue run
+used. A change that breaks one of them therefore reaches `main`, and the
+push's red `CI gate` is what says so; no nightly or release is built from a
+commit whose push run failed.
 
 The queue moves `main` to the commit it tested, so a push to `main` reuses
 that verdict: `scripts/ci-queue-verdict.sh` finds the merge queue run on the
 same commit that completed with conclusion success and whose `CI gate`
-passed, and the push runs only `changes` and `CI gate`, whose summary links
-that run. The push runs every job when no such run exists, when a lookup
+passed, and the push runs `changes`, whose summary links that run, `audit`, the jobs
+the queue left to it (`arm64`, `edge-image`, `windows`, `windows-install`,
+`release-build`) and `CI gate`. The push runs every job when no such run exists, when a lookup
 fails, when the push touches 300 files or more (GitHub's compare limit), or
 when it changes a file a cache key hashes (`ci-classify-areas.sh caches`).
 Caches save only from runs on `main`, because a merge queue run's caches are
@@ -1678,7 +1683,8 @@ key, and the push that reuses the verdict downloads it in `changes`, saves it
 as a cache on `main` and deletes the ones it replaces. A failure there leaves
 the older cache in use and does not fail the push. Every other cache is
 refreshed by the nightly run and by a push that runs every job, so a session
-restores those up to a day old. One of them is `lint`'s own compiler cache:
+restores those up to a day old; the jobs the queue leaves to the push save
+none on a push that only follows a queue run. One of them is `lint`'s own compiler cache:
 only `lint` builds golangci-lint, compiles every package without the race
 detector for it, and vets the client for Windows and macOS. The nightly run
 also
@@ -1691,20 +1697,21 @@ hotfix release reads that run.
 
 `CI gate` is the one required check: it passes when
 every other job passed or was skipped by its own rule, and fails when any
-failed or was cancelled. In the merge queue no rule skips a job, so there it
-passes only when every job passed: a cancellation can leave a job skipped. A
+failed or was cancelled. In the merge queue the gate counts a skipped job as
+not passed, since a cancellation can leave a job skipped; the jobs the queue
+leaves to the push are inside `suite`, which reports one result. A
 new job in `ci.yml` must be added to its `needs` list to gate `main`; a job
 in `ci-suite.yml` gates it through `suite`.
 
 `main` takes changes through a merge queue. `gh pr merge <n> --squash` adds a
 ready pull request whose `CI gate` passed; the queue batches up to five
-entries, runs the full suite on each batch's merge result, and moves `main`
+entries, runs the jobs above on each batch's merge result, and moves `main`
 only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
 runners. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
-merge queue job that installs Ubuntu packages on a hosted runner
+job that installs Ubuntu packages on a hosted runner
 (`release-build`) first runs `.github/actions/apt-mirrors`; `dashboard-e2e`
 instead tries Playwright's install up to three times. The action asks
 `archive.ubuntu.com`, `azure.archive.ubuntu.com` and
@@ -1740,7 +1747,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | Job | Sessions | Locally |
 | --- | --- | --- |
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
-| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that runs the full suite | `make fmt-check lint-workflows lint` |
+| `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
 | `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd 1/2)`, `(sshd 2/2)`, `(cli)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS` and `CLI_PKGS`, with `-race`; the first two lists in four processes, two on each runner | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"`, `make test TEST_PKGS="..."` |

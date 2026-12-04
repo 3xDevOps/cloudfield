@@ -39,6 +39,9 @@ func TestSupervisorSubprocess(t *testing.T) {
 	if len(args) == 0 {
 		os.Exit(125)
 	}
+	if os.Getenv("AETHER_DEVEXEC_LATE_KILL_TICK") == "1" {
+		reapTimeout = 0
+	}
 	switch args[0] {
 	case "run", "run-pipe":
 		code, err := Run(args[1], args[2], args[0] == "run", args[3:])
@@ -479,6 +482,15 @@ func TestSupervisorReapsEscapedDescendants(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSupervisorLateKillTickReapsTheExitedRoot(t *testing.T) {
+	t.Setenv("AETHER_DEVEXEC_LATE_KILL_TICK", "1")
+	p := startSupervisor(t, "/bin/sh", "-c", "exit 7")
+	if _, err := Control(t.Context(), p.key, p.request); err != nil {
+		t.Fatal(err)
+	}
+	p.exited(t, 7)
 }
 
 func TestSupervisorReapsOrphanStorm(t *testing.T) {

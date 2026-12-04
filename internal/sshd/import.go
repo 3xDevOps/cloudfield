@@ -42,7 +42,7 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 	if !p.DryRun && p.Plan == "" {
 		return protocol.MemberImportResult{}, invalid("a write needs the plan of its preview; preview first with dry_run")
 	}
-	f, leftAlone, err := portable.Read(p.Content)
+	f, leftAlone, err := portable.Read(p.Content, p.Recipe)
 	if err != nil {
 		return protocol.MemberImportResult{}, invalid(err.Error())
 	}
@@ -120,6 +120,13 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 	}
 	files, contents := s.planFiles(member, f.Files, p)
 	out.Items = append(out.Items, files...)
+	if f.Recipe != nil && include[portable.SectionRecipe] {
+		it, content := s.planRecipe(member, f.Recipe, s.homeRefusal(actor), p.Overwrite)
+		if it.Outcome == protocol.ImportAdd {
+			contents[it.Item] = content
+		}
+		out.Items = append(out.Items, it)
+	}
 	var chosen []string
 	for name := range leaveOut {
 		chosen = append(chosen, name)
@@ -145,6 +152,8 @@ func (s *Server) memberImport(ctx context.Context, prefs PreferenceService, memb
 		it := &out.Items[i]
 		switch content, file := contents[it.Item]; {
 		case it.Outcome != protocol.ImportAdd:
+		case it.Item == portable.SectionRecipe && p.RecipeSHA256 != it.SHA256:
+			it.Outcome, it.Reason = protocol.ImportLeave, "not written: the client that confirmed this import did not show this recipe (no matching recipe_sha256); import it with a current cloudfield"
 		case file:
 			s.writeFile(member, it, content)
 		default:

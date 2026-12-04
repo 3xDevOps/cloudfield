@@ -90,7 +90,7 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	call(aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{}, &res)
 	sum := sha256.Sum256(res.Content)
 	if res.SHA256 != hex.EncodeToString(sum[:]) || res.Size != len(res.Content) || res.Preferences != 2 || res.Notes != 1 || res.NoteWorkspaces != 1 ||
-		!slices.Equal(res.Sections, portable.Sections) {
+		!slices.Equal(res.Sections, []string{portable.SectionPreferences, portable.SectionNotes}) || res.Recipe != nil {
 		t.Fatalf("export = %+v", res)
 	}
 	var file portable.File
@@ -123,8 +123,13 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 	if dry.Content != nil || dry.SHA256 != "" || dry.Notes != 1 || dry.Preferences != 0 || !slices.Equal(dry.Sections, []string{portable.SectionNotes}) {
 		t.Fatalf("dry run = %+v", dry)
 	}
-	if err := aliceC.Call(protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{"recipe"}}, nil); rpcCode(err) != protocol.CodeInvalidParams {
+	if err := aliceC.Call(protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{"settings"}}, nil); rpcCode(err) != protocol.CodeInvalidParams {
 		t.Fatalf("export of an unknown section = %v, want invalid params", err)
+	}
+	var noHomes protocol.MemberExportResult
+	call(aliceC, protocol.MethodMemberExport, protocol.MemberExportParams{Only: []string{portable.SectionRecipe}}, &noHomes)
+	if len(noHomes.Sections) != 0 || !slices.Equal(noHomes.LeftOut, []portable.LeftOut{{Item: "~/.aether/environment.sh", Reason: "persistent homes are not enabled"}}) {
+		t.Fatalf("export of the recipe without persistent homes = %+v", noHomes)
 	}
 
 	var viewer protocol.MemberExportResult
@@ -152,10 +157,10 @@ func TestMemberExportIsYourOwnWithinReach(t *testing.T) {
 			targets = append(targets, entry.Target)
 		}
 	}
-	// Newest first: the app's and the connector's refusals, the unknown
-	// section, the dry run, then the file.
-	if !slices.Equal(targets, []string{"", "", "", "", res.SHA256}) {
-		t.Fatalf("audited exports = %q, want five, the file's by its SHA-256", targets)
+	// Newest first: the app's and the connector's refusals, the recipe
+	// alone, the unknown section, the dry run, then the file.
+	if !slices.Equal(targets, []string{"", "", noHomes.SHA256, "", "", res.SHA256}) {
+		t.Fatalf("audited exports = %q, want six, the file's by its SHA-256", targets)
 	}
 }
 
