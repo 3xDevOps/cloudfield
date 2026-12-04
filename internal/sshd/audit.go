@@ -40,6 +40,9 @@ const (
 	// MethodAgentLoginAdded is a sign-in adding the login it names, after
 	// the agent.login.add that started it returned.
 	MethodAgentLoginAdded = "agent.login.added"
+	// MethodAgentLoginReplaced is a sign-in signing the login it names in
+	// again, after the agent.login.add that started it returned.
+	MethodAgentLoginReplaced = "agent.login.replaced"
 )
 
 const (
