@@ -76,35 +76,79 @@ func (e Enrollment) columns() (origin, build sql.NullString, at sql.NullInt64) {
 		sql.NullInt64{Int64: unix(e.At), Valid: true}
 }
 
+// enrolledInterval is how old a claimed server's stored enrollment time
+// may grow before an enrollment that changed nothing else refreshes it.
+const enrolledInterval = time.Hour
+
 // EnrollServer records the name and access policy a claimed server
 // announced when it enrolled, with its enrollment, and reports whether it
-// is claimed. An unclaimed server records nothing, and neither does a
-// zero e for a claimed server whose name and policy are stored already:
-// it reads on the read pool and does not wait for the writer. Any other
-// outcome of that read, an unknown server included, takes the writer, so
-// an enrollment during the server's first claim waits for that claim. A
-// non-zero e always takes the writer to record its time.
-func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed bool, err error) {
+// is claimed. An unclaimed server records nothing, and neither does an
+// enrollment of a claimed server that would change nothing stored but
+// its enrollment time: it reads on the read pool and does not wait for
+// the writer. Such an enrollment reports stale when the stored time is
+// more than enrolledInterval older than e.At, for the caller to record
+// it with RefreshEnrolled. Any other outcome of that read, an unknown
+// server included, takes the writer, so an enrollment during the
+// server's first claim waits for that claim.
+func (s *Store) EnrollServer(ctx context.Context, id, name string, policy edgeproto.AccessPolicy, e Enrollment) (claimed, stale bool, err error) {
 	origin, build, at := e.columns()
-	if !origin.Valid {
-		var storedName string
-		var storedPolicy edgeproto.AccessPolicy
-		if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy FROM servers WHERE id = ?`, id).Scan(&storedName, &storedPolicy) == nil &&
-			storedName == name && storedPolicy == policy {
-			return true, nil
-		}
+	var storedName string
+	var storedPolicy edgeproto.AccessPolicy
+	var storedOrigin, storedBuild sql.NullString
+	var storedAt sql.NullInt64
+	if s.rdb.QueryRowContext(ctx, `SELECT name, access_policy, relay_origin, agent_version, enrolled_at FROM servers WHERE id = ?`, id).
+		Scan(&storedName, &storedPolicy, &storedOrigin, &storedBuild, &storedAt) == nil &&
+		storedName == name && storedPolicy == policy &&
+		(!origin.Valid || storedOrigin == origin && storedBuild == build) {
+		return true, origin.Valid && (!storedAt.Valid || storedAt.Int64 < unix(e.At.Add(-enrolledInterval))), nil
 	}
 	err = oneRow(s.exec(ctx, enrollQuery, name, policy, origin, build, at, id))
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return false, nil
+		return false, false, nil
 	case err != nil:
-		return false, fmt.Errorf("edgestore: enroll server: %w", err)
+		return false, false, fmt.Errorf("edgestore: enroll server: %w", err)
 	}
-	return true, nil
+	return true, false, nil
 }
 
-// enrollQuery runs at every enrollment.
+// Seen is an enrollment of a claimed server, by its id, that changed
+// nothing stored but its enrollment time.
+type Seen struct {
+	ID          string
+	RelayOrigin string
+	At          time.Time
+}
+
+// RefreshEnrolled records, in one transaction, each enrollment time in
+// seen that is more than enrolledInterval newer than the server's stored
+// one, while the server's stored relay origin is still the one it
+// enrolled at: a refresh that comes after a move, a newer enrollment or
+// another refresh within the interval changes nothing.
+func (s *Store) RefreshEnrolled(ctx context.Context, seen []Seen) error {
+	if len(seen) == 0 {
+		return nil
+	}
+	tx, end, err := s.begin(ctx)
+	if err != nil {
+		return fmt.Errorf("edgestore: refresh enrollment times: %w", err)
+	}
+	defer end()
+	for _, e := range seen {
+		if _, err := tx.ExecContext(ctx, `UPDATE servers SET enrolled_at = ?
+			WHERE id = ? AND relay_origin = ? AND (enrolled_at IS NULL OR enrolled_at < ?)`,
+			unix(e.At), e.ID, e.RelayOrigin, unix(e.At.Add(-enrolledInterval))); err != nil {
+			return fmt.Errorf("edgestore: refresh enrollment time of %s: %w", e.ID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("edgestore: refresh enrollment times: %w", err)
+	}
+	return nil
+}
+
+// enrollQuery runs at every enrollment that changes something stored
+// other than the enrollment time.
 const enrollQuery = `UPDATE servers SET name = ?, access_policy = ?,
 	relay_origin = COALESCE(?, relay_origin), agent_version = COALESCE(?, agent_version), enrolled_at = COALESCE(?, enrolled_at)
 	WHERE id = ?`

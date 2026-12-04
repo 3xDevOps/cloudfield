@@ -136,7 +136,9 @@ func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgep
 
 // ServerConnected records the name and access policy an enrolled server
 // announced, the relay origin it enrolled at and the build it reported,
-// and returns its state for edgeproto.Ready, or
+// and queues its enrollment time for the next flushEnrolled when nothing
+// else changed and the stored time is stale. It returns the server's
+// state for edgeproto.Ready, or
 // edgeproto.RefusalServerBlocked for a server id the operator blocked.
 func (s *Service) ServerConnected(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string) (string, error) {
 	blocked, err := s.store.ServerBlocked(ctx, serverID)
@@ -146,9 +148,13 @@ func (s *Service) ServerConnected(ctx context.Context, serverID, name string, po
 	if blocked {
 		return "", edgeproto.RefusalServerBlocked
 	}
-	claimed, err := s.store.EnrollServer(ctx, serverID, name, policy, s.enrollment(origin, agentVersion))
+	e := s.enrollment(origin, agentVersion)
+	claimed, stale, err := s.store.EnrollServer(ctx, serverID, name, policy, e)
 	if err != nil {
 		return "", err
+	}
+	if stale {
+		s.queueEnrolled(edgestore.Seen{ID: serverID, RelayOrigin: e.RelayOrigin, At: e.At})
 	}
 	if !claimed {
 		return edgeproto.StateUnclaimed, nil

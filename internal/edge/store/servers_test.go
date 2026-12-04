@@ -41,7 +41,7 @@ func TestWritesQueueForOneConnection(t *testing.T) {
 	for i := range n {
 		go func() {
 			id := fmt.Sprintf("s%d", i)
-			claimed, enrollErr := s.EnrollServer(ctx, id, "new", edgeproto.PolicyAccount, Enrollment{})
+			claimed, _, enrollErr := s.EnrollServer(ctx, id, "new", edgeproto.PolicyAccount, Enrollment{})
 			if enrollErr == nil && !claimed {
 				enrollErr = fmt.Errorf("%s enrolled as unclaimed", id)
 			}
