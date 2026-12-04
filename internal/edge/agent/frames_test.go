@@ -219,6 +219,9 @@ func TestLaterMessageThatIsNotTheNextSignedOneClosesTheConnection(t *testing.T) 
 		{"plain", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) { ec.write(unenroll) }, "the edge sent it unsigned"},
 		{"not JSON", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) { ec.write(unenroll[:len(unenroll)-1]) },
 			"edgeproto: decode control message: unexpected end of JSON input"},
+		{"signed but not a valid message", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) {
+			ec.write(signedAt(t, *ec.signer, ec.seq, []byte(`{"type":"device_revoked"}`)))
+		}, "edgeproto: invalid device_revoked: invalid device id"},
 		{"altered", 2, func(t *testing.T, ec *edgeControl, unenroll []byte) {
 			ping := []byte(`{"type":"ping"}`)
 			env := string(signedAt(t, *ec.signer, ec.seq, ping))
