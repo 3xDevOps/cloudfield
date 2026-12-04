@@ -1569,9 +1569,10 @@ func TestEnhancedRunSendsInstructionsAsSystemPromptWhenTheAgentTakesOne(t *testi
 	if got := system["append"]; got != e.sched.runInstructions(coordhooks.Guide{RunID: string(run.ID), Role: coordhooks.RoleInteractive, Wake: true, CLI: coordhooks.NewCLI}) || got == "" {
 		t.Fatalf("session/new systemPrompt.append %q, want the session instructions", got)
 	}
-	if mcpEnv[coordtransport.RoleCardEnv] != "1" {
+	if mcpEnv[coordtransport.RoleCardEnv] != "1" || mcpEnv["CLOUDFIELD_ROLE_CARD"] != "1" {
 		t.Fatalf("aether MCP env %v, want the bridge told the system prompt carries the card", mcpEnv)
 	}
+	checkSessionTwins(t, e.rt.byName(string(run.ID)).spec.Env)
 	prompts := wire.prompts(t)
 	if len(prompts) != 1 || !slices.Equal(textOf(prompts[0]), []string{"say pong"}) {
 		t.Fatalf("prompts %+v, want the bare task", prompts)
@@ -1585,7 +1586,10 @@ func TestEnhancedRunAppendsInstructionsToTheTaskWithoutASystemPromptRoute(t *tes
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	wire := &rt.all()[0].wire
-	if meta, mcpEnv := wire.sessionNew(t); meta["systemPrompt"] != nil || mcpEnv[coordtransport.RoleCardEnv] != "" {
+	meta, mcpEnv := wire.sessionNew(t)
+	old, oldSet := mcpEnv[coordtransport.RoleCardEnv]
+	twin, twinSet := mcpEnv["CLOUDFIELD_ROLE_CARD"]
+	if meta["systemPrompt"] != nil || !oldSet || !twinSet || old != "" || twin != "" {
 		t.Fatalf("session/new _meta %+v, MCP env %v; want no system prompt and the bridge sending the card", meta, mcpEnv)
 	}
 	prompts := wire.prompts(t)

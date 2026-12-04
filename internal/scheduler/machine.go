@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostproc"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
@@ -63,7 +64,7 @@ type MachineFilesystem struct {
 // accounting and for a server in the root cgroup, whose file would be
 // host-wide.
 func serverMemoryPressure(pid int) (*float64, error) {
-	cgroup, err := cgroupPath(procRoot, pid)
+	cgroup, err := hostproc.Cgroup(procRoot, pid)
 	if err == nil && cgroup != "/" {
 		var pressure *float64
 		if pressure, err = sysstats.CgroupMemoryPressure(filepath.Join(cgroupRoot, cgroup)); err == nil {

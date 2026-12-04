@@ -66,7 +66,7 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 		return nil, fmt.Errorf("runtime: create managed execution: %w", err)
 	}
 	if !tty {
-		att = newPipeAttachment(p, att, spec.Lossless)
+		att = newPipeAttachment(e, key, p, att, spec.Lossless)
 	}
 	m := &managedExec{engine: e, key: key, tty: tty, proc: p, attachment: att, identity: runtime.ExecIdentity{
 		ContainerID: runtime.ID(idPrefix + key), ExecID: execID, CreationKey: spec.CreationKey, ClaimToken: claim, User: spec.User,
@@ -190,7 +190,7 @@ func (m *managedExec) controlSocket(ctx context.Context, action string, grace ti
 func (m *managedExec) askSocket(ctx context.Context, h helper, action string, grace time.Duration) (devexec.State, error) {
 	request := devexec.Request{Action: action, ExecID: m.identity.ExecID, ClaimToken: m.identity.ClaimToken, GraceMillis: grace.Milliseconds()}
 	for {
-		conn, err := connect(ctx, h, devexec.ControlSocket(m.identity.CreationKey))
+		conn, err := connect(ctx, m.engine, m.key, h, devexec.ControlSocket(m.identity.CreationKey))
 		if err == nil {
 			state, exchangeErr := devexec.Exchange(ctx, conn, m.identity.CreationKey, request)
 			_ = conn.Close()
@@ -358,8 +358,8 @@ type pipeAttachment struct {
 	stderr io.Reader
 }
 
-func newPipeAttachment(p process, att runtime.Attachment, lossless bool) *pipeAttachment {
-	a := &pipeAttachment{Attachment: att, stdin: &pipeInput{WriteCloser: att.Stdin(), proc: p}, stderr: att.Stderr()}
+func newPipeAttachment(e *engine, key string, p process, att runtime.Attachment, lossless bool) *pipeAttachment {
+	a := &pipeAttachment{Attachment: att, stdin: &pipeInput{WriteCloser: att.Stdin(), engine: e, key: key, proc: p}, stderr: att.Stderr()}
 	if !lossless {
 		drained := runtime.NewStreamBuffer()
 		go func() {
@@ -376,6 +376,8 @@ func (a *pipeAttachment) Stderr() io.Reader     { return a.stderr }
 
 type pipeInput struct {
 	io.WriteCloser
+	engine *engine
+	key    string
 	proc   process
 	closed sync.Once
 }
@@ -388,13 +390,19 @@ func (in *pipeInput) WriteContext(ctx context.Context, b []byte) (int, error) {
 }
 
 // Close ends the command's stdin once: in a guest that does not answer,
-// each further try would wait out stdinCloseTimeout again.
+// each further try would wait out stdinCloseTimeout again. A halted guest
+// is not asked: it answers nothing, and the command keeps its stdin as it
+// does when the server is killed. A frozen monitor would not say whether
+// its guest is halted, so a frozen VM is asked as before.
 func (in *pipeInput) Close() error {
 	_ = in.WriteCloser.Close()
 	var err error
 	in.closed.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), stdinCloseTimeout)
 		defer cancel()
+		if !in.engine.frozen(in.key) && in.engine.halted(ctx, in.key) {
+			return
+		}
 		err = in.proc.CloseStdin(ctx)
 	})
 	return err

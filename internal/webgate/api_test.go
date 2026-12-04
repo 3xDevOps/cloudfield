@@ -132,6 +132,30 @@ func TestDictationAPIFitsTheLongestClip(t *testing.T) {
 	}
 }
 
+// The dashboard API refuses every knowledge method, reads and writes alike,
+// before it reaches the server, until the knowledge layer is switched on.
+func TestKnowledgeMethodsStayOffTheDashboardAPI(t *testing.T) {
+	backend := &stubBackend{}
+	g, err := New(Config{Authorize: admitAll(backend)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = g.Close() }()
+
+	for _, method := range []string{protocol.MethodKnowledgeList, protocol.MethodKnowledgeWrite, protocol.MethodKnowledgeActivate} {
+		rec := post(g, "/api/v1/"+method, `{"workspace_id":"w1","type":"rule","text":"Hold merges"}`)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "method not found: "+method) {
+			t.Errorf("%s over the dashboard API = %d %s; want 404 method not found", method, rec.Code, rec.Body)
+		}
+	}
+	if rec := post(g, "/api/v1/"+protocol.MethodMemorySearch, `{"words":"bun"}`); rec.Code != http.StatusOK {
+		t.Errorf("memory.search over the dashboard API = %d %s; want it served as today", rec.Code, rec.Body)
+	}
+	if len(backend.calls) != 1 || backend.calls[0] != protocol.MethodMemorySearch {
+		t.Fatalf("calls = %+v, want only memory.search", backend.calls)
+	}
+}
+
 // An import request carrying a 4 MiB export file in base64 reaches the
 // server; a larger body does not.
 func TestMemberImportAPIFitsTheLargestFile(t *testing.T) {
@@ -1249,14 +1273,35 @@ func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	server := importTestServer(t, backend, time.Second, time.Minute)
+	server := importTestUnstarted(t, backend, time.Second, time.Minute)
+	// With one slot, a single leak refuses every later import.
+	server.Config.Handler.(*Gateway).configImports = make(chan struct{}, 1)
+	// net/http moves a connection to idle or closed only after its handler,
+	// and so the slot release, has returned.
+	done := make(chan struct{}, 16)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateIdle || state == http.StateClosed {
+			done <- struct{}{}
+		}
+	}
+	server.Start()
+	served := func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the server did not finish the request")
+		}
+	}
 	for range 3 {
 		if status := importTestPost(t, server, "config.import", "{"); status != http.StatusBadRequest {
 			t.Fatalf("malformed import = %d", status)
 		}
+		served()
 		if status := importTestPost(t, server, "config.import", `{"fail":true}`); status != http.StatusForbidden {
 			t.Fatalf("backend-denied import = %d", status)
 		}
+		served()
 	}
 	for range 2 {
 		conn, reader := importTestConn(t, server)
@@ -1265,17 +1310,10 @@ func TestConfigImportAdmissionReleasedOnErrorAndDisconnect(t *testing.T) {
 		}
 		importTestResponse(t, reader, http.StatusContinue)
 		_ = conn.Close()
+		served()
 	}
-	until := time.Now().Add(3 * time.Second)
-	for {
-		status := importTestPost(t, server, "config.import", "{}")
-		if status == http.StatusOK {
-			break
-		}
-		if status != http.StatusServiceUnavailable || time.Now().After(until) {
-			t.Fatalf("import after disconnect = %d", status)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if status := importTestPost(t, server, "config.import", "{}"); status != http.StatusOK {
+		t.Fatalf("import after disconnect = %d", status)
 	}
 }
 

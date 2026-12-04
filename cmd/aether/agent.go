@@ -21,7 +21,8 @@ func init() {
 		short: "manage agents: add, list, models, login, logins, remove",
 		usage: "cloudfield agent list [--json]\n" +
 			"cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
-			"cloudfield agent login <name> [--as <login> | --attach <login-id>]\n" +
+			"cloudfield agent login <name> [--console] [--as <login>]\n" +
+			"cloudfield agent login <name> --attach <login-id>\n" +
 			"cloudfield agent logins [<agent>] [--json]\n" +
 			"cloudfield agent logins rename <login> <new-name>\n" +
 			"cloudfield agent logins remove <login> [--yes]\n" +
@@ -34,6 +35,7 @@ func init() {
 			"cloudfield agent models claude --refresh\n" +
 			"cloudfield agent login claude\n" +
 			"cloudfield agent login claude --as work\n" +
+			"cloudfield agent login claude --console\n" +
 			"cloudfield agent logins\n" +
 			"cloudfield agent logins order work default\n" +
 			"cloudfield agent add codex --enhanced\n" +

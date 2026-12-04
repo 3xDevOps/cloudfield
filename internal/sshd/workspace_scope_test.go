@@ -515,7 +515,7 @@ func TestAuditLeavesOutNotesOfSessionsTheReaderDoesNotReach(t *testing.T) {
 		return m.ID
 	}
 	shown, hidden, deleted := note(w.runUA, "shown"), note(w.runA, "hidden"), note(w.runUA, "deleted")
-	if err := w.e.db.DeleteMemory(ctx, w.wsA.ID, deleted, func(*store.Memory) error { return nil }); err != nil {
+	if err := w.e.db.DeleteMemory(ctx, w.wsA.ID, deleted, "", func(*store.Memory) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	as := w.e.store.(store.AuditStore)
