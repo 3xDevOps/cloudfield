@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api, ApiError } from '@/lib/api'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
 import type { RunShells } from '@/routes/run/shells'
@@ -84,6 +84,15 @@ describe('signed-out login', () => {
     expect(primaries()).toEqual(['Sign in to work again'])
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to work again' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again', login: 'lgn-work0000001', name: 'work' })
+  })
+
+  it('reads no login list for a healthy session on an added login', async () => {
+    const state = vi.spyOn(api, 'agentLoginState')
+    useStore.setState({ info: serverInfo, agentList: null })
+    const healthy = { turns: [], live: true, control: { has_control: true, control_session_id: 'session-1', control_generation: 2 }, state: {} } as unknown as AcpSession
+    renderCallout(healthy, { account_login: 'lgn-work0000001', account_login_name: 'work' })
+    await act(async () => {})
+    expect(state).not.toHaveBeenCalled()
   })
 
   it('offers no Sign in to <name> again where this server refuses added logins, and says why', async () => {

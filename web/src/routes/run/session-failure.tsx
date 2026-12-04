@@ -186,11 +186,11 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   // The added login the session runs on; the default login otherwise.
   const added = run.account_login && run.account_login !== 'default' ? run.account_login : undefined
   const addedName = added && (run.account_login_name || added)
-  const addedRefused = useAddedRefused(run.harness, own && !!added && canSignIn)
+  const failure = sessionFailure(session)
+  const addedRefused = useAddedRefused(run.harness, failure?.kind === 'auth' && !isTerminal(run.status) && own && !!added && canSignIn)
   const signIn = own && canSignIn && !(added && addedRefused)
   // agent.list diagnoses only the default login.
   const signedOut = own && !added && agent?.login_problem ? agent : undefined
-  const failure = sessionFailure(session)
   if (!failure || isTerminal(run.status)) return null
   const target = { kind: 'failure' as const, workspace_id: run.workspace_id, run_id: run.id, failure: failure.kind, seq: failure.seq, label: failure.kind === 'auth' ? 'Agent not signed in' : failure.title }
   const retry = async () => {
