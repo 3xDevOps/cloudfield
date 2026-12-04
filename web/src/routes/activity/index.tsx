@@ -30,6 +30,12 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
   const [messageFilters, setMessageFilters] = useState<MessageFilters>(noMessageFilters)
   const [raw, setRaw] = useState(false)
   const count = useStore((s) => feedItems(s.feed, raw).length)
+  const loading = useStore((s) => s.feedLoading)
+  const failed = useStore((s) => s.feedError !== null)
+  // Zero is a claim only once a read finished; rows on screen are counted as they stand.
+  const feedSubtitle = count > 0 || (!loading && !failed)
+    ? `${count} ${count === 1 ? 'entry' : 'entries'}`
+    : loading ? 'Loading…' : undefined
 
   useEffect(() => {
     if (filters.workspaceID) return
@@ -81,7 +87,7 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader
         title="Activity"
-        subtitle={messages ? 'Agent messages' : `${count} ${count === 1 ? 'entry' : 'entries'}`}
+        subtitle={messages ? 'Agent messages' : feedSubtitle}
         actions={
           <>
             <ActivityFilter

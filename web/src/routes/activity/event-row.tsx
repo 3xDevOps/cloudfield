@@ -59,9 +59,11 @@ function RunLink({ runID }: { runID: string }) {
   )
 }
 
+export const rowGrid = "grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']"
+
 function Row({ time, dot, who, children, runID }: { time: string; dot?: Tone; who: ReactNode; children: ReactNode; runID?: string }) {
   return (
-    <div className="grid min-w-0 grid-cols-[0.625rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] hover:bg-hover sm:grid-cols-[6rem_0.625rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']">
+    <div className={`${rowGrid} hover:bg-hover`}>
       <span className="pt-0.5 text-ui-sm text-muted tabular-nums [grid-area:time] max-sm:text-right">
         <RelativeTime at={time} />
       </span>
