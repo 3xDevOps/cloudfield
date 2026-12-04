@@ -569,7 +569,22 @@ jobs:
         if: ${{ !cancelled() && steps.gradle-wrapper.outcome == 'success' }}
         env:
           ANDROID_GRADLE_HOME: ${{ github.workspace }}/.gradle-cache
-        run: make android
+        # Gradle asks Maven Central for the build script's dependencies on
+        # every run, cache or not, and Maven Central at times answers a
+        # hosted runner's shared address with 429. A build that failed on a
+        # download is tried twice more; any other failure fails at once.
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if make android 2>&1 | tee "$RUNNER_TEMP/android.log"; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ] || ! grep -qE 'Received status code (429|5[0-9][0-9])|Could not GET|Connection reset|timed out' "$RUNNER_TEMP/android.log"; then
+              exit 1
+            fi
+            echo "::warning::make android could not download a dependency on attempt $attempt; retrying in 60 s"
+            sleep 60
+          done
       # The daemon logs and the compiled-script caches are large and
       # machine-specific; saving them would cost more than it returns.
       - name: Trim the Gradle cache before it is saved
