@@ -91,7 +91,7 @@ func TestCancellingARunningSignInAddsNothing(t *testing.T) {
 	if err := e.sched.CancelLoginSignIn(t.Context(), e.member.ID, "claude", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || e.rt.byName("aether-login-"+string(id)) != nil {
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || e.rt.byName("login-"+string(id)) != nil {
 		t.Fatalf("after cancel: directory %v; want it and the container gone", err)
 	}
 	if logins, _ := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude"); len(logins) != 0 {
@@ -140,7 +140,7 @@ func TestASignInWhoseTranscriptStaysAddsNothing(t *testing.T) {
 	e := newSignInEnv(t)
 	var dir string
 	id, _, err := e.signIn(t, "work", func(spec runtime.Spec) {
-		dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "aether-login-")))
+		dir, _ = e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
 		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
 		writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@work.example.test", "org-work"))
 		e.pty.mu.Lock()

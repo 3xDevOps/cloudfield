@@ -77,7 +77,7 @@ type flockHeld struct {
 }
 
 func (s *server) Lock(ctx context.Context, req *guestpb.HomeLockRequest) (*guestpb.HomeErrnoReply, error) {
-	if req.GetType() > unix.F_UNLCK || !req.GetFlock() && !validSpan(req) || req.GetWait() && (req.GetFlock() || req.GetType() == unix.F_UNLCK) {
+	if req.GetType() > unix.F_UNLCK || !req.GetFlock() && !validSpan(req) || req.GetWait() && req.GetType() == unix.F_UNLCK {
 		return &guestpb.HomeErrnoReply{Errno: int32(unix.EINVAL)}, nil
 	}
 	cancel := context.CancelFunc(func() {})
@@ -93,9 +93,15 @@ func (s *server) Lock(ctx context.Context, req *guestpb.HomeLockRequest) (*guest
 			if req.GetWait() && superseded(ctx) {
 				cancel()
 			}
-			switch {
+			switch h := s.locks.flocks[f]; {
 			case req.GetWait() && ctx.Err() != nil:
 				return unix.EAGAIN
+			case req.GetWait() && req.GetFlock() && h != nil && h.typ != int16(req.GetType()):
+				// A non-blocking flock of another type would convert, and
+				// a refused conversion drops the held flock.
+				return unix.EEXIST
+			case req.GetWait() && req.GetFlock() && h != nil:
+				return 0
 			case req.GetFlock():
 				return s.locks.flock(f, node, int16(req.GetType()))
 			}
