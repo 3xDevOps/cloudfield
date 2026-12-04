@@ -375,6 +375,8 @@ export interface Run {
   container_retained_until?: string
   cleanup_pending?: boolean
   cleanup_error?: string
+  /** Which branches of the ended session Cloudfield has not published and why, a line each. */
+  publish_note?: string
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
