@@ -39,6 +39,23 @@ const (
 	restoreRate = 20 << 20
 )
 
+// A wake that failed once its container had started is not made again for a
+// caller with no member behind it, the coordination service's retry of an
+// owed wake above all, until wakeRetryMin has passed, doubled for each
+// failure in a row up to wakeRetryMax: every such wake restores, and saves
+// again, a VM on a host that may be short of the CPU the wake failed for.
+const (
+	wakeRetryMin = 30 * time.Second
+	wakeRetryMax = 10 * time.Minute
+)
+
+// unattendedWake marks the context of a wake no member asked for.
+type unattendedWake struct{}
+
+func wakeRetryDelay(failures int) time.Duration {
+	return min(wakeRetryMin<<min(failures-1, 10), wakeRetryMax)
+}
+
 // ErrClosedAsleep refuses waking a closed session's stopped container
 // outside Relaunch.
 var ErrClosedAsleep = fmt.Errorf("%w: the session is closed and its container is asleep; reopen it", ErrInvalidTransition)
@@ -72,6 +89,10 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil}
 	if entry.wakeErr != nil {
 		state.WakeError = entry.wakeErr.Error()
+		if entry.wakeFailures > 0 {
+			state.WakeError = fmt.Sprintf("%s. Failed wakes in a row: %d. Cloudfield does not wake the session on its own again before %s; a message, or a wake you ask for, tries at once.",
+				strings.TrimSuffix(state.WakeError, "."), entry.wakeFailures, entry.wakeRetryAt.Format("15:04:05 MST"))
+		}
 		if since := entry.wakeErrSince; !since.IsZero() {
 			state.WakeErrorSince = &since
 		}
@@ -90,7 +111,10 @@ func (s *Scheduler) NoteTyping(run domain.RunID) {
 
 // WakeRun starts run's container again if it is asleep, and returns once
 // the agent has its conversation back or the wake failed.
-func (s *Scheduler) WakeRun(ctx context.Context, run domain.RunID, _ domain.MemberID) error {
+func (s *Scheduler) WakeRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
+	if actor == "" {
+		ctx = context.WithValue(ctx, unattendedWake{}, true)
+	}
 	release, err := s.holdAwake(ctx, run)
 	if err != nil {
 		return err
@@ -245,6 +269,10 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		case entry.retained:
 			s.mu.Unlock()
 			return ErrClosedAsleep
+		case entry.wakeErr != nil && ctx.Value(unattendedWake{}) != nil && time.Now().Before(entry.wakeRetryAt):
+			failed, at := entry.wakeErr, entry.wakeRetryAt
+			s.mu.Unlock()
+			return fmt.Errorf("the session's last wake failed, and Cloudfield does not wake it on its own again before %s: %w", at.Format("15:04:05 MST"), failed)
 		}
 		done := make(chan struct{})
 		entry.waking = done
@@ -277,8 +305,12 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		if err == nil || s.superCtx.Err() == nil {
 			entry.wakeErr = err
 		}
-		if err == nil {
-			entry.wakeTries = 0
+		switch {
+		case err == nil:
+			entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
+		case how.started && s.superCtx.Err() == nil:
+			entry.wakeFailures++
+			entry.wakeRetryAt = time.Now().UTC().Add(wakeRetryDelay(entry.wakeFailures))
 		}
 		firstFailure := entry.wakeErr != nil && !failedBefore
 		// A failure recovered from before this server started keeps no time:
@@ -298,8 +330,8 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 		s.mu.Unlock()
 		s.publishSleep(entry)
 		if err != nil {
-			// The coordination service retries an owed wake every 30 seconds
-			// without a bound.
+			// The coordination service asks for an owed wake every 30
+			// seconds without a bound; wakeRetryAt holds those back.
 			level, msg := slog.LevelDebug, "scheduler: wake a sleeping session"
 			if firstFailure {
 				level, msg = slog.LevelInfo, "scheduler: a wake of a sleeping session failed; later failures log at debug until one succeeds"
@@ -394,8 +426,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 			s.finalizeAsleep(entry, -1)
 			return woke{}, fmt.Errorf("the session's container was removed while it slept, so the session ends; its checkout and branch are kept: %w", err)
 		}
-		return woke{}, err
+		return woke{started: true}, err
 	}
+	how.started = true
 	up, stop := s.untilExit(ctx, cid)
 	err = s.reattach(up, entry, how.restored)
 	s.endStartPriority(cid)
@@ -413,10 +446,10 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (woke, erro
 			restore, _, _ := strings.Cut(how.restoreErr.Error(), "\n")
 			err = fmt.Errorf("%w; the session had started again from its disk without its processes, as its restore failed: %s", err, restore)
 		}
-		return woke{}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
+		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
 	if err = s.recordAwake(entry); err != nil {
-		return woke{}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
+		return woke{started: true}, errors.Join(err, s.stopAsleep(context.WithoutCancel(ctx), entry))
 	}
 	return how, nil
 }
@@ -975,7 +1008,8 @@ func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = since
-	entry.wakeErr, entry.wakeErrSince, entry.wakeTries = nil, time.Time{}, 0
+	entry.wakeErr, entry.wakeErrSince = nil, time.Time{}
+	entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt = 0, 0, time.Time{}
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.memorySaved = 0
 	if err := s.writeSidecar(entry.sidecar()); err != nil {

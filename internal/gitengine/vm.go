@@ -306,6 +306,7 @@ func (e *Engine) removeVMCheckout(ctx context.Context, run domain.RunID, checkou
 	if err := os.Remove(metaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, err)
 	}
+	e.forgetHeldPin(run)
 	return nil
 }
 

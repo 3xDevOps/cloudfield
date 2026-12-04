@@ -18,6 +18,12 @@ func New(old string) string {
 	return "CLOUDFIELD_" + strings.TrimPrefix(old, oldPrefix)
 }
 
+// Names is old and New(old). A process that sets or clears old for a reader
+// in a session sets both: a value left under New(old) would win.
+func Names(old string) []string {
+	return []string{old, New(old)}
+}
+
 // Get reads old through getenv: the value of New(old) when it is not empty,
 // else the value of old.
 func Get(getenv func(string) string, old string) string {

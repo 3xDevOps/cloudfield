@@ -14,11 +14,13 @@ const (
 )
 
 // WorkspaceVariable is one environment variable of a workspace. Value is
-// empty for a secret on read.
+// empty for a secret on read. Note, on read, is what a client shows beside
+// the variable.
 type WorkspaceVariable struct {
 	Name   string `json:"name"`
 	Value  string `json:"value,omitempty"`
 	Secret bool   `json:"secret,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 type WorkspaceEnvironmentGetParams struct {

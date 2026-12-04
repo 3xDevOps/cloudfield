@@ -228,7 +228,11 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	}); err != nil && !errors.Is(err, events.ErrEventAlreadyExists) {
 		return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("publish report timeline: %w", err))
 	}
-	return protocol.CoordReportResult{Outcome: p.Outcome, Summary: summary, NextAction: nextAction, Resolved: resolved}, nil
+	result := protocol.CoordReportResult{Outcome: p.Outcome, Summary: summary, NextAction: nextAction, Resolved: resolved}
+	if rpcErr := s.reportQuestionsDone(ctx, run, p, summary, &result); rpcErr != nil {
+		return protocol.CoordReportResult{}, rpcErr
+	}
+	return result, nil
 }
 
 // reusedKey refuses a report whose key another report of the run used.

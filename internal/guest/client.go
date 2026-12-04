@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,11 +64,20 @@ func (e *SetupError) Error() string {
 }
 
 // StartError reports a program that could not be executed: Code is 127 when
-// it was not found and 126 when it could not run.
+// it was not found and 126 when it could not run. TimedOut reports that the
+// helper gave up waiting for the program to start and killed it before it
+// ran, as in a guest short of CPU or still loading its memory: nothing of
+// it runs, and the same spawn may work a moment later.
 type StartError struct {
-	Code int
-	Err  error
+	Code     int
+	Err      error
+	TimedOut bool
 }
+
+// slowStartWords is how a helper from before StartError.TimedOut reports a
+// start it gave up on: by its message alone, with the code of any other
+// failed start.
+const slowStartWords = "the program did not start within"
 
 func (e *StartError) Error() string { return e.Err.Error() }
 func (e *StartError) Unwrap() error { return e.Err }
@@ -119,6 +129,18 @@ type BootSpec struct {
 	NestedDocker bool
 	PidsLimit    int64
 }
+
+// BootStep is one thing the helper did as PID 1 and how long it took.
+type BootStep struct {
+	Name string
+	Took time.Duration
+}
+
+// bootStepLimit bounds the steps of one boot, and bootStepName what a step
+// may be called: the server logs each under its name.
+const bootStepLimit = 32
+
+var bootStepName = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
 
 // State is a process's lifecycle.
 type State struct {
@@ -270,29 +292,37 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 	return info, nil
 }
 
-// Boot starts the session and returns once its main process runs, or with
-// *SetupError when the setup script failed. Every later call, including one
-// from a restarted server, returns the first call's result.
-func (c *Client) Boot(ctx context.Context, spec BootSpec) error {
+// Boot starts the session and returns once its main process runs, with the
+// helper's own steps as PID 1, or with *SetupError when the setup script
+// failed. Every later call, including one from a restarted server, returns
+// the first call's result. A helper from before it timed its steps returns
+// none.
+func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]BootStep, error) {
 	req := &guestpb.BootRequest{
 		Main: spec.Main.proto(), SetupScript: spec.SetupScript, NestedDocker: spec.NestedDocker, PidsLimit: spec.PidsLimit,
 	}
 	reply, err := retry(ctx, func() (*guestpb.BootReply, error) { return c.api.Boot(ctx, req) })
 	if err != nil {
-		return fmt.Errorf("guest: boot: %w", err)
+		return nil, fmt.Errorf("guest: boot: %w", err)
 	}
 	code := reply.GetSetupExitCode()
 	if code < 0 || code > 255 {
-		return fmt.Errorf("guest: boot: helper reports setup exit code %d", code)
+		return nil, fmt.Errorf("guest: boot: helper reports setup exit code %d", code)
 	}
 	if code != 0 {
 		output, cut := reply.GetSetupOutput(), reply.GetSetupOutputCut()
 		if len(output) > SetupOutputLimit {
 			output, cut = output[len(output)-SetupOutputLimit:], true
 		}
-		return &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
+		return nil, &SetupError{ExitCode: int(code), Output: string(output), Cut: cut}
 	}
-	return nil
+	var steps []BootStep
+	for _, s := range reply.GetBootSteps() {
+		if len(steps) < bootStepLimit && bootStepName.MatchString(s.GetName()) && s.GetMicros() <= uint64(time.Hour.Microseconds()) {
+			steps = append(steps, BootStep{Name: s.GetName(), Took: time.Duration(s.GetMicros()) * time.Microsecond})
+		}
+	}
+	return steps, nil
 }
 
 // Spawn starts a process. A spec whose ID was already used fails, also when
@@ -301,9 +331,14 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) error {
 func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) {
 	_, err := c.api.Spawn(ctx, &guestpb.SpawnRequest{Process: spec.proto()})
 	if err != nil {
-		for _, detail := range status.Convert(err).Details() {
+		st := status.Convert(err)
+		for _, detail := range st.Details() {
 			if failure, ok := detail.(*guestpb.SpawnFailure); ok && (failure.GetExitCode() == 126 || failure.GetExitCode() == 127) {
-				return nil, &StartError{Code: int(failure.GetExitCode()), Err: fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(status.Convert(err).Message()))}
+				return nil, &StartError{
+					Code:     int(failure.GetExitCode()),
+					Err:      fmt.Errorf("guest: spawn %s: %s", spec.ID, truncate(st.Message())),
+					TimedOut: st.Code() == codes.DeadlineExceeded || strings.Contains(st.Message(), slowStartWords),
+				}
 			}
 		}
 		return nil, fmt.Errorf("guest: spawn %s: %w", spec.ID, err)

@@ -25,6 +25,8 @@ const (
 	testRelay  = "https://relay.example.test"
 )
 
+func testClock() time.Time { return testNow }
+
 var testEnrollment = Enrollment{RelayOrigin: testRelay, AgentVersion: "v1.0.0", At: testNow}
 
 func openStore(t *testing.T) *Store {
@@ -148,6 +150,52 @@ func TestRecordClaim(t *testing.T) {
 	}
 }
 
+// A claim reported again, its answer lost, is a success that writes
+// nothing; a claim by another account still finds the server owned.
+func TestRecordClaimRepeated(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	later := Enrollment{RelayOrigin: "https://relay2.example.test", AgentVersion: "v2.0.0", At: testNow.Add(time.Hour)}
+	if err := s.RecordClaim(ctx, serverA, "renamed", edgeproto.PolicyApprovedDevices, edgeproto.AccountPrincipal(owner()), later, testNow.Add(time.Hour)); err != nil {
+		t.Fatalf("repeated claim by the owner: %v", err)
+	}
+	if srv, err := s.Server(ctx, serverA); err != nil || srv.Owner == nil || srv.Owner.Subject != "1" ||
+		srv.Name != "alpha" || srv.AccessPolicy != edgeproto.PolicyAccount {
+		t.Fatalf("server after a repeated claim %+v, %v; want it as first claimed", srv, err)
+	}
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordClaim(ctx, serverA, "alpha", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(other), testEnrollment, testNow); !errors.Is(err, ErrHasOwner) {
+		t.Fatalf("claim by another account of an owned server: %v", err)
+	}
+}
+
+func TestOwnedBy(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	claim(t, s, serverA, "alpha", owner())
+	other := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "other"}
+	if _, err := s.SignIn(ctx, other, testNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		server string
+		owner  edgeproto.Account
+		want   bool
+	}{
+		{serverA, owner(), true},
+		{serverA, other, false},
+		{serverB, owner(), false},
+	} {
+		if got, err := s.OwnedBy(ctx, c.server, edgeproto.AccountPrincipal(c.owner)); err != nil || got != c.want {
+			t.Errorf("OwnedBy(%s, %s) = %v, %v; want %v", c.server, c.owner.Subject, got, err, c.want)
+		}
+	}
+}
+
 func TestAccountIDIsAssignedOnce(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
@@ -171,7 +219,7 @@ func TestAccountIDIsAssignedOnce(t *testing.T) {
 		t.Fatalf("account %+v", sess.Account)
 	}
 	id := sess.Account.ID
-	if _, err = s.DeleteAccount(ctx, renamed.Provider, renamed.Subject, testNow); err != nil {
+	if _, err = s.DeleteAccount(ctx, renamed.Provider, renamed.Subject, testClock); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.SignIn(ctx, renamed, testNow)
@@ -308,7 +356,7 @@ func TestDeleteAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testNow)
+	got, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +424,7 @@ func TestDeleteAccount(t *testing.T) {
 	if len(accounts) != 2 || accounts[1].Account.Subject != "1" || !accounts[1].Blocked || accounts[1].Account.Login != "" {
 		t.Errorf("accounts after delete %+v", accounts)
 	}
-	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testNow); !errors.Is(err, ErrNotFound) {
+	if _, err := s.DeleteAccount(ctx, a.Provider, a.Subject, testClock); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second delete: %v", err)
 	}
 }
@@ -440,7 +488,7 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[1].Account.Provider != "google" || rows[1].Account.Subject != "g-1" {
 		t.Fatalf("accounts %+v, %v", rows, err)
 	}
-	d, err := s.DeleteAccount(ctx, "google", "g-1", testNow)
+	d, err := s.DeleteAccount(ctx, "google", "g-1", testClock)
 	if err != nil || !slices.Equal(d.Reached, []string{serverA}) || len(d.Notify) != 0 {
 		t.Fatalf("delete: %+v, %v", d, err)
 	}

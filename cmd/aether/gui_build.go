@@ -269,7 +269,7 @@ func prebuiltDesktop(ctx context.Context, goos, tag, zipPath string, source bool
 	case zipPath == "" && (source || goos != "windows"):
 		return nil, release, nil
 	case zipPath == "" && !selfupdate.ValidTag(tag):
-		_, _ = fmt.Fprintf(notes, "this aether is a development build (%s) with no release to download the desktop app from; building it from source\n", tag)
+		_, _ = fmt.Fprintf(notes, "this cloudfield is a development build (%s) with no release to download the desktop app from; building it from source\n", tag)
 		return nil, release, nil
 	}
 	unlock, err := localops.LockDesktopBuild(ctx, buildDir)

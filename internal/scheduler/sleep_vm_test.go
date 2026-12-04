@@ -55,7 +55,12 @@ type saveRuntime struct {
 
 func (r *saveRuntime) Saves(runtime.ID) bool { return true }
 
-func (r *saveRuntime) PublishCache(context.Context, runtime.ID) error { return nil }
+// cacheSaveRuntime is a saveRuntime that is a runtime.CacheRuntime, which
+// a resume needs to set a cache mount. The scheduler makes spare sessions
+// on one, so only the test of that mount uses it.
+type cacheSaveRuntime struct{ *saveRuntime }
+
+func (cacheSaveRuntime) PublishCache(context.Context, runtime.ID) error { return nil }
 
 func (r *saveRuntime) SetCacheMount(_ context.Context, id runtime.ID, m runtime.Mount) error {
 	r.saveMu.Lock()
@@ -280,7 +285,9 @@ func TestAVMSleepsBySavingAndWakesWithItsAgentRunning(t *testing.T) {
 // not the host path the record stored at creation.
 func TestAResumeSetsTheCachePoolFromTheMember(t *testing.T) {
 	t.Parallel()
-	e, _, sr := newSaveEnv(t, false)
+	e, _, sr := newSaveEnv(t, false, func(cfg *Config) {
+		cfg.Runtime = cacheSaveRuntime{cfg.Runtime.(*saveRuntime)}
+	})
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 

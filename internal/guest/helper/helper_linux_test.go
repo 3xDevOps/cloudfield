@@ -32,6 +32,9 @@ var (
 func TestMain(m *testing.M) {
 	// A process spawned with NoNewPrivileges starts as this binary.
 	if len(os.Args) > 2 && os.Args[1] == "guest" {
+		if len(os.Args) > 4 && os.Args[2] == startArg {
+			holdSlowStart(os.Args[4])
+		}
 		os.Exit(Main(os.Args[2:]))
 	}
 	// Orphans of the tests' commands come to this process, as they come to
@@ -567,10 +570,10 @@ func TestBoot(t *testing.T) {
 	forgetBoot(t)
 	main := guest.ProcessSpec{User: self, Argv: []string{"sh", "-c", `cat "$MARKER"; echo main; read x`}, Env: []string{"MARKER=" + marker, "PATH=" + os.Getenv("PATH")}}
 	spec := guest.BootSpec{Main: main, SetupScript: `echo setup > "$MARKER"`}
-	if err := client.Boot(ctx, spec); err != nil {
+	if _, err := client.Boot(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Boot(ctx, guest.BootSpec{Main: main, SetupScript: "exit 1"}); err != nil {
+	if _, err := client.Boot(ctx, guest.BootSpec{Main: main, SetupScript: "exit 1"}); err != nil {
 		t.Fatalf("a second boot must return the first one's result: %v", err)
 	}
 	a := client.Process(guest.MainID).Attach(true)
@@ -595,7 +598,7 @@ func TestBoot(t *testing.T) {
 func TestBootSetupHasNoInput(t *testing.T) {
 	_, client := startHelper(t)
 	forgetBoot(t)
-	err := client.Boot(testContext(t), guest.BootSpec{
+	_, err := client.Boot(testContext(t), guest.BootSpec{
 		Main:        guest.ProcessSpec{User: self, Argv: []string{"true"}, Env: []string{"PATH=" + os.Getenv("PATH")}},
 		SetupScript: "read answer || true; echo done",
 	})
@@ -609,7 +612,7 @@ func TestBootSetupFails(t *testing.T) {
 	ctx := testContext(t)
 	forgetBoot(t)
 	marker := filepath.Join(t.TempDir(), "main-ran")
-	err := client.Boot(ctx, guest.BootSpec{
+	_, err := client.Boot(ctx, guest.BootSpec{
 		Main:        guest.ProcessSpec{User: self, Argv: []string{"touch", marker}, Env: []string{"PATH=" + os.Getenv("PATH")}},
 		SetupScript: "echo installing; echo broken >&2; exit 7",
 	})

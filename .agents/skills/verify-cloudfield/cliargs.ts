@@ -14,6 +14,57 @@ const flags: Record<'export' | 'import', Record<string, Kind>> = {
   import: { only: 'value', workspace: 'repeat', 'dry-run': 'bool', yes: 'bool', 'agent-files': 'bool', 'agent-memory': 'bool', overwrite: 'bool' },
 }
 
+export const members = ['alice', 'bob'] as const
+export type MemberName = (typeof members)[number]
+
+// cliTarget splits `[--as <member>] [--pty|--send <text>] [--] cloudfield ...`
+// into the member the command runs as (alice unless named), whether it runs
+// on a terminal, the text to type at its first "> " prompt, and the argv from
+// `cloudfield` on.
+export function cliTarget(rest: string[]): { as: MemberName; pty: boolean; send?: string; args: string[] } {
+  let as: MemberName = 'alice'
+  let pty = false
+  let send: string | undefined
+  let args = rest
+  for (;;) {
+    if (args[0] === '--as') {
+      const name = args[1]
+      if (!members.includes(name as MemberName)) throw new Error(`--as takes ${members.join(' or ')}, not ${name ?? 'nothing'}`)
+      as = name as MemberName
+      args = args.slice(2)
+    } else if (args[0] === '--pty') {
+      pty = true
+      args = args.slice(1)
+    } else if (args[0] === '--send' && args.length > 1) {
+      pty = true
+      send = args[1]
+      args = args.slice(2)
+    } else break
+  }
+  if (args[0] === '--') args = args.slice(1)
+  if (args[0] !== 'cloudfield') throw new Error('usage: control-cloudfield cli <run> [--as alice|bob] [--pty|--send <text>] -- cloudfield <command> [args]; only the client CLI runs here')
+  return { as, pty, send, args }
+}
+
+// GatewayClient.rpc puts the method into the URL path, so anything but a
+// protocol method name could reach another handler, a /local/v1 verb among them.
+const methodName = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/
+
+export function rpcMethod(method: string): string {
+  if (!methodName.test(method)) throw new Error(`rpc('${method}') is refused: give one protocol method name such as run.get (internal/protocol)`)
+  return method
+}
+
+// playwrightLogging names a setting that makes Playwright log what it does,
+// navigations with their tokened URLs included, where no redaction sees it.
+export function playwrightLogging(env: Record<string, string | undefined>): string | undefined {
+  const patterns = (env.DEBUG ?? '').split(/[\s,]+/).filter((p) => p !== '' && !p.startsWith('-'))
+  const logging = patterns.find((p) => p.includes('*') || p.startsWith('pw'))
+  if (logging) return `DEBUG=${env.DEBUG} turns on Playwright's log (pattern ${logging})`
+  if (env.PWDEBUG) return `PWDEBUG=${env.PWDEBUG} opens Playwright's inspector`
+  return undefined
+}
+
 // confinedPath resolves a path argument to a file directly in dir: a bare
 // file name, or an absolute path whose parent resolves to dir. The file is
 // a regular file, or missing when the CLI is to create it; never a symlink.

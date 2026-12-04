@@ -29,6 +29,8 @@ type checkoutVMs struct {
 	mu      sync.Mutex
 	down    map[runtime.ID]bool
 	bootErr error
+	// bootHook, when set, is the boot's outcome.
+	bootHook func() error
 }
 
 func (r *checkoutVMs) setDown(id runtime.ID, down bool) {
@@ -63,8 +65,11 @@ func (r *checkoutVMs) Restore(ctx context.Context, id runtime.ID) error {
 func (r *checkoutVMs) BootForCapture(ctx context.Context, id runtime.ID) error {
 	r.boots.Add(1)
 	r.mu.Lock()
-	err := r.bootErr
+	err, hook := r.bootErr, r.bootHook
 	r.mu.Unlock()
+	if hook != nil {
+		err = hook()
+	}
 	if err != nil {
 		return err
 	}

@@ -784,8 +784,14 @@ func (s *Server) runClose(ctx context.Context, member domain.MemberID, params js
 		return nil, invalidParams(`outcome must be "merged" or "abandoned"`)
 	}
 	id := domain.RunID(p.RunID)
-	if err := s.cfg.Runs.CloseRun(ctx, id, member, outcome); err != nil {
-		return nil, rpcError(err)
+	var closeErr error
+	if p.Acknowledged != "" {
+		closeErr = s.cfg.Runs.CloseRunAnyway(ctx, id, member, outcome, p.Acknowledged)
+	} else {
+		closeErr = s.cfg.Runs.CloseRun(ctx, id, member, outcome)
+	}
+	if closeErr != nil {
+		return nil, rpcError(closeErr)
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {

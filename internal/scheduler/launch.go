@@ -283,7 +283,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 		defer admitted()
 		ended := s.launchBegan(member)
-		defer func() { ended(made, target) }()
+		defer func() { ended(made, target, s.SpareMissed(err)) }()
 	}
 	for _, id := range append([]domain.WorkspaceID{workspace}, opts.ExtraWorkspaces...) {
 		lock := s.workspaceLock(id)
@@ -315,9 +315,14 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// A reserved identity that already has a run is a replay: its base was
 	// captured on the original handoff, and a new fetch could fail or differ.
 	reservedID := opts.ReservedRunID
+	// parent is the session this launch is a subsession of, and reserved
+	// the spare's session ID that subsession was reserved under.
+	var parent, reserved domain.RunID
 	if reservedID != "" {
 		existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
-		if getErr == nil {
+		if getErr == nil && existing.Spare {
+			reserved, parent = reservedID, existing.ParentRunID
+		} else if getErr == nil {
 			requested := &domain.Run{
 				ID: reservedID, WorkspaceID: workspace,
 				MemberID: member, AccountMemberID: account, AccountLogin: opts.AccountLogin, Task: task,
@@ -328,7 +333,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			}
 			return s.freshen(ctx, existing), nil
 		}
-		if !errors.Is(getErr, store.ErrNotFound) {
+		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return nil, getErr
 		}
 	}
@@ -353,17 +358,16 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	if sp == nil && s.spareReady(member) {
+	if sp == nil && (reserved != "" || reservedID == "" && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
-		if spareable(run, opts, profile) {
-			if claimed, claimErr := s.claimSpare(ctx, run, ws, actor, profile, opts); claimed != nil || claimErr != nil {
-				if claimed != nil && !opts.Scheduled {
-					target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
-				}
-				return claimed, claimErr
-			}
+		claimed, kind, claimErr := s.claimFor(ctx, run, reserved, parent, ws, actor, profile, opts)
+		if claimed != nil && !opts.Scheduled {
+			target = &kind
+		}
+		if claimed != nil || claimErr != nil {
+			return claimed, claimErr
 		}
 	}
 	if opts.Queue {
@@ -411,8 +415,14 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	}
 	if sp != nil {
 		s.hideSpare(sp, run.ID)
-	} else if spareable(run, opts, profile) && !opts.Scheduled {
-		target = &spareTarget{workspace: workspace, harness: harness, permission: opts.Permission, limits: opts.Limits}
+	} else if !opts.Scheduled {
+		// The row names its parent once it exists.
+		if stored, getErr := s.cfg.Store.GetRun(ctx, run.ID); getErr == nil {
+			parent = stored.ParentRunID
+		}
+		if kind, spareable := spareTargetOf(run, opts, profile, parent); spareable {
+			target = &kind
+		}
 	}
 	// Written before Created names the session to anyone and before
 	// Admitted lets a handoff of it in: either could set a choice this
@@ -725,7 +735,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err != nil {
 		return nil, fmt.Errorf("read the session's parent: %w", err)
 	}
-	if stored.ParentRunID != "" {
+	if stored.ParentRunID != "" || entry.spare != nil && entry.spare.target.parent != "" {
 		plan.Env[coordtransport.SubsessionEnv] = "1"
 	}
 	limits, err := s.runLimits(ctx, run.Limits)
@@ -760,13 +770,19 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
+	driver := s.entryDriver(entry)
+	if driver == AgentDriver(s.acp) {
+		s.acp.startKeeperAhead(ctx, entry, cid)
+	}
 	s.mu.Lock()
 	if login := (domain.Account{Member: entry.loginMember, Login: entry.loginID}); entry.loginMember != "" && !slices.Contains(entry.verifiedLogins, login) {
 		entry.verifiedLogins = append(entry.verifiedLogins, login)
 	}
-	sc := entry.sidecar()
+	// Written under the lock, as the keeper started above records itself:
+	// a copy taken before that and written after it would drop the record.
+	werr := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
-	if werr := s.writeSidecar(sc); werr != nil {
+	if werr != nil {
 		return nil, s.failContainer(ctx, entry, cid, "write sidecar", werr)
 	}
 	unlockCaches()
@@ -774,7 +790,6 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err != nil {
 		return nil, s.failContainer(ctx, entry, cid, "attach", err)
 	}
-	driver := s.entryDriver(entry)
 	if perr := driver.Start(ctx, entry, att); perr != nil {
 		_ = att.Close()
 		return nil, s.failContainer(ctx, entry, cid, "start terminal", perr)
@@ -792,6 +807,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 // destroy-pending one.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
 	derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
+	s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
 	s.spareVMEnded(entry.runID)
 	if derr != nil && !errors.Is(derr, runtime.ErrNotFound) {
 		s.mu.Lock()

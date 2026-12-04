@@ -31,8 +31,9 @@ import { historyBudget } from '@/store/lanes'
  * claimed, `edge-refused` refused it for another reason,
  * `signed-out` has no valid sign-in for this machine, `not-member` means
  * the edge or the server no longer counts the account as a member, the
- * server refused this device as `device-revoked` or `device-pending`, or
- * for another reason as `server-refused`. */
+ * server refused this device as `device-revoked` or `device-pending`,
+ * failed while admitting it as `admit-failed`, or refused it for another
+ * reason as `server-refused`. */
 export type UnreachableKind =
   | 'network'
   | 'gateway'
@@ -46,6 +47,7 @@ export type UnreachableKind =
   | 'not-member'
   | 'device-revoked'
   | 'device-pending'
+  | 'admit-failed'
   | 'server-refused'
   | 'refused'
   | 'identity'

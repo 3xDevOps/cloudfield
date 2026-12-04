@@ -49,6 +49,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"identities", `UPDATE member_identities SET member_id = ?2 WHERE member_id = ?1`},
 		{"devices", `UPDATE member_devices SET member_id = ?2 WHERE member_id = ?1`},
 		{"runs", `UPDATE runs SET member_id = ?2 WHERE member_id = ?1`},
+		{"questions", `UPDATE questions SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
 		{"run accounts", `UPDATE runs SET account_member_id = ?2 WHERE account_member_id = ?1`},
 		{"run homes", `UPDATE runs SET home_member_id = ?2 WHERE home_member_id = ?1`},
 		{"run accounts", `UPDATE runs SET requested_account_member_id = ?2 WHERE requested_account_member_id = ?1`},
@@ -94,6 +95,9 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 				l.source, l.updated_at
 			FROM launch_defaults l WHERE l.account_member_id = ?1 OR instr(l.fallback_order, '"' || ?1 || '"') > 0`},
 		{"memory pins", `UPDATE memory SET pinned_by = ?2 WHERE pinned_by = ?1`},
+		{"knowledge pins", `UPDATE knowledge_items SET pinned_by = ?2 WHERE pinned_by = ?1`},
+		{"knowledge owners", `UPDATE knowledge_items SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
+		{"knowledge member scopes", `UPDATE knowledge_items SET scope_ref = ?2 WHERE scope_kind = 'member' AND scope_ref = ?1`},
 		{"workspace grants", `UPDATE OR IGNORE workspace_grants SET member_id = ?2 WHERE member_id = ?1`},
 		{"workspace grants", `DELETE FROM workspace_grants WHERE member_id = ?1`},
 		// The absorbed member's home is not the survivor's: which hosts may

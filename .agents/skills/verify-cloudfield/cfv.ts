@@ -16,11 +16,11 @@ import { createRequire } from 'node:module'
 import { GatewayClient } from '../../../web/e2e/harness/client'
 import { reclaimOwnership, removeContainers, removeUpdaters, runContainer, terminalContainer } from '../../../web/e2e/harness/docker'
 import { startGateway } from '../../../web/e2e/harness/gateway'
-import { seedRepo } from '../../../web/e2e/harness/git'
+import { cloneRepo, seedRepo } from '../../../web/e2e/harness/git'
 import { binaries, repoRoot } from '../../../web/e2e/harness/paths'
 import { dockerReachable, standardImage, startServer } from '../../../web/e2e/harness/server'
-import { memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
-import { confinedPath, exportImportArgs } from './cliargs'
+import { invite, memberID, seedWorkspace } from '../../../web/e2e/harness/setup'
+import { cliTarget, confinedPath, exportImportArgs, playwrightLogging, rpcMethod } from './cliargs'
 
 const skillDir = import.meta.dir
 const helper = path.join(skillDir, 'control-cloudfield')
@@ -36,8 +36,10 @@ const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
-  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import',
+  'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import', 'agent',
 ])
+// Of `cloudfield agent`, only the sign-in subcommands: the others register or remove agents.
+const allowedAgentCommands = new Set(['login', 'logins'])
 // Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
 const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
 
@@ -50,6 +52,16 @@ interface Meta {
   sudo: boolean
   commit: string
   launch_nonce: string
+  second_member: boolean
+}
+
+interface Gateway { pid: number; addr: string; url: string; token: string }
+
+// One member and the machine they work from: their own gateway and clone.
+interface Person {
+  gateway: Gateway
+  member: { name: string; id: string }
+  repo: string
 }
 
 interface State {
@@ -57,10 +69,19 @@ interface State {
   run: string
   supervisor_pid: number
   server: { pid: number; addr: string; data_dir: string }
-  gateway: { pid: number; addr: string; url: string; token: string }
+  gateway: Gateway
   member: { name: string; id: string }
   workspace: { id: string; name: string }
   repo: string
+  bob?: Person
+}
+
+function people(state: State): Person[] {
+  return [{ gateway: state.gateway, member: state.member, repo: state.repo }, ...(state.bob ? [state.bob] : [])]
+}
+
+function tokens(state: State | undefined): string[] {
+  return state ? people(state).map((p) => p.gateway.token) : []
 }
 
 function fail(message: string): never {
@@ -72,8 +93,9 @@ function readJSON<T>(file: string): T {
   return JSON.parse(readFileSync(file, 'utf8')) as T
 }
 
-function redact(text: string, token?: string): string {
-  const out = token ? text.replaceAll(token, '[token]') : text
+function redact(text: string, ...secrets: (string | undefined)[]): string {
+  let out = text
+  for (const token of secrets) if (token) out = out.replaceAll(token, '[token]')
   return out.replace(/token=[^&\s"'<>]+/g, '[token]')
 }
 
@@ -214,19 +236,24 @@ function ownState(run: string): State {
 // The checks doctor prints first; drive and cli refuse unless every one holds.
 function liveChecks(run: string, state: State): [boolean, string][] {
   const has = (pid: number, ...words: string[]) => alive(pid) && words.every((w) => cmdline(pid).includes(w))
-  let url: URL | undefined
-  try {
-    url = new URL(state.gateway.url)
-  } catch {
-    // Reported below.
+  const gatewayChecks = ({ gateway, member }: Person): [boolean, string][] => {
+    let url: URL | undefined
+    try {
+      url = new URL(gateway.url)
+    } catch {
+      // Reported below.
+    }
+    return [
+      [has(gateway.pid, 'gui', '--json', gateway.addr.split(':')[1]), `${member.name}'s gateway pid ${gateway.pid} serves ${gateway.addr}`],
+      [gateway.addr.startsWith('127.0.0.1:') && url?.protocol === 'http:' && url.host === gateway.addr,
+        `${member.name}'s gateway is on loopback and its dashboard URL names it, ${gateway.addr}`],
+    ]
   }
   return [
     [has(state.supervisor_pid, path.join(skillDir, 'cfv.ts'), 'stack', run), `supervisor pid ${state.supervisor_pid} runs cfv.ts stack ${run}`],
-    [has(state.server.pid, 'serve', '--data-dir', state.server.data_dir, '--addr', state.server.addr),
-      `server pid ${state.server.pid} serves ${state.server.addr} from ${state.server.data_dir}`],
-    [has(state.gateway.pid, 'gui', '--json', state.gateway.addr.split(':')[1]), `gateway pid ${state.gateway.pid} serves ${state.gateway.addr}`],
-    [state.server.addr.startsWith('127.0.0.1:') && state.gateway.addr.startsWith('127.0.0.1:') && url?.protocol === 'http:' && url.host === state.gateway.addr,
-      `server and gateway are on loopback and the dashboard URL names the gateway ${state.gateway.addr}`],
+    [has(state.server.pid, 'serve', '--data-dir', state.server.data_dir, '--addr', state.server.addr) && state.server.addr.startsWith('127.0.0.1:'),
+      `server pid ${state.server.pid} serves ${state.server.addr} on loopback from ${state.server.data_dir}`],
+    ...people(state).flatMap(gatewayChecks),
   ]
 }
 
@@ -246,8 +273,10 @@ async function linkProblem(gatewayAddr: string, token: string, serverAddr: strin
 }
 
 async function refuseUnlessLinked(state: State): Promise<void> {
-  const problem = await linkProblem(state.gateway.addr, state.gateway.token, state.server.addr)
-  if (problem) fail(`refusing: ${problem}; run doctor`)
+  for (const { gateway, member } of people(state)) {
+    const problem = await linkProblem(gateway.addr, gateway.token, state.server.addr)
+    if (problem) fail(`refusing: ${member.name}'s gateway: ${problem}; run doctor`)
+  }
 }
 
 function asRoot(meta: Meta, argv: string[]): string[] {
@@ -365,7 +394,8 @@ function confined<T>(what: () => T): T {
   }
 }
 
-async function launch(): Promise<void> {
+async function launch(flags: string[]): Promise<void> {
+  if (flags.some((f) => f !== '--second-member')) fail(`launch takes only --second-member; got ${flags.join(' ')}`)
   const bins = binaries()
   const head = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   for (const binary of [bins.cli, bins.server]) {
@@ -430,6 +460,7 @@ async function launch(): Promise<void> {
     sudo,
     commit: head,
     launch_nonce: randomBytes(16).toString('hex'),
+    second_member: flags.includes('--second-member'),
   }
   writeFileSync(path.join(run, 'meta.json'), JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 })
   console.log(`run       ${run}`)
@@ -495,6 +526,10 @@ async function launch(): Promise<void> {
     console.log(`gateway   ${state.gateway.addr} (pid ${state.gateway.pid}); its tokened URL stays in ${stateFile}`)
     console.log(`member    ${state.member.name} ${state.member.id}`)
     console.log(`workspace ${state.workspace.name} ${state.workspace.id}, clone ${state.repo}`)
+    if (state.bob) {
+      console.log(`member    ${state.bob.member.name} ${state.bob.member.id} (collaborator of ${state.workspace.name}), clone ${state.bob.repo}`)
+      console.log(`gateway   ${state.bob.gateway.addr} (pid ${state.bob.gateway.pid}), ${state.bob.member.name}'s; its tokened URL stays in ${stateFile}`)
+    }
     console.log(`agent     mock (the acpmock agent, Enhanced mode)`)
     console.log(`next: ${helper} doctor ${run}`)
   } catch (err) {
@@ -554,6 +589,7 @@ async function stack(run: string | undefined): Promise<void> {
   }
   let server: Awaited<ReturnType<typeof startServer>> | undefined
   let gateway: Awaited<ReturnType<typeof startGateway>> | undefined
+  let bobGateway: Awaited<ReturnType<typeof startGateway>> | undefined
   let flush: ReturnType<typeof setInterval> | undefined
   let stopping: Promise<void> | undefined
 
@@ -577,6 +613,7 @@ async function stack(run: string | undefined): Promise<void> {
       }
     }
     if (gateway) await gateway.stop()
+    if (bobGateway) await bobGateway.stop()
     if (server) {
       await server.stop()
       saveServerLog(server.output())
@@ -621,35 +658,55 @@ async function stack(run: string | undefined): Promise<void> {
     const repo = await seedRepo(path.join(run, 'repos'), 'project')
     await seedWorkspace(alice, server.addr, repo)
     const id = await memberID(alice)
-    const bin = path.join(server.memberHome(id), '.local', 'bin')
-    mkdirSync(bin, { recursive: true })
-    copyFileSync(path.join(run, 'bin', 'acp-mock'), path.join(bin, 'acp-mock'))
-    chmodSync(path.join(bin, 'acp-mock'), 0o755)
-    await alice.api.rpc('agent.register', {
-      definition: { name: 'mock', executable: 'acp-mock', tui_args: ['acp-mock'], headless_args: ['acp-mock'], acp_args: ['acp-mock'] },
-    })
+    const installMock = async (member: { api: GatewayClient }, memberId: string) => {
+      const bin = path.join(server!.memberHome(memberId), '.local', 'bin')
+      mkdirSync(bin, { recursive: true })
+      copyFileSync(path.join(run, 'bin', 'acp-mock'), path.join(bin, 'acp-mock'))
+      chmodSync(path.join(bin, 'acp-mock'), 0o755)
+      await member.api.rpc('agent.register', {
+        definition: { name: 'mock', executable: 'acp-mock', tui_args: ['acp-mock'], headless_args: ['acp-mock'], acp_args: ['acp-mock'] },
+      })
+    }
+    await installMock(alice, id)
     const { workspaces } = await alice.api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list')
+    let bob: { id: string; repo: string } | undefined
+    if (meta.second_member) {
+      // A teammate joins by invite code, as docs/teams.md "By invite code" and the e2e specs do; the
+      // wizard's Repository step then links their own clone (link.repo, its "Add remote").
+      bobGateway = await startGateway(run, 'bob')
+      const member = { name: 'bob', url: bobGateway.url, home: bobGateway.home, api: new GatewayClient(bobGateway.addr, bobGateway.token) }
+      await member.api.local('link.apply', { addr: server.addr, invite: await invite(alice), name: 'bob' })
+      const clone = await cloneRepo(path.join(run, 'repos'), repo, 'project-bob')
+      await member.api.local('link.repo', { repo: clone, workspace_id: workspaces[0].id })
+      bob = { id: await memberID(member), repo: clone }
+      await installMock(member, bob.id)
+    }
     const kids = childrenOf(process.pid).map((pid) => ({ pid, argv: cmdline(pid) }))
     const serverPid = kids.find((k) => k.argv.includes('serve') && k.argv.includes(server!.dataDir))?.pid
-    const gatewayPid = kids.find((k) => k.argv.includes('gui') && k.argv.includes(gateway!.addr.split(':')[1]))?.pid
-    if (!serverPid || !gatewayPid) throw new Error(`could not find the server and gateway among this process's children: ${JSON.stringify(kids)}`)
+    const record = (g: { addr: string; url: string; token: string }): Gateway => {
+      const pid = kids.find((k) => k.argv.includes('gui') && k.argv.includes(g.addr.split(':')[1]))?.pid
+      if (!pid) throw new Error(`could not find the gateway ${g.addr} among this process's children: ${JSON.stringify(kids)}`)
+      return { pid, addr: g.addr, url: g.url, token: g.token }
+    }
+    if (!serverPid) throw new Error(`could not find the server among this process's children: ${JSON.stringify(kids)}`)
     const state: State = {
       made_by: madeBy,
       run,
       supervisor_pid: process.pid,
       server: { pid: serverPid, addr: server.addr, data_dir: server.dataDir },
-      gateway: { pid: gatewayPid, addr: gateway.addr, url: gateway.url, token: gateway.token },
+      gateway: record(gateway),
       member: { name: 'alice', id },
       workspace: workspaces[0],
       repo,
     }
+    if (bob && bobGateway) state.bob = { gateway: record(bobGateway), member: { name: 'bob', id: bob.id }, repo: bob.repo }
     const tmp = path.join(run, 'state.json.tmp')
     writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 })
     chownSync(tmp, ownerUid, ownerGid)
     execFileSync('mv', [tmp, path.join(run, 'state.json')])
-    console.log(`ready: server ${server.addr}, gateway ${gateway.addr}, member ${id}, workspace ${workspaces[0].id} (meta commit ${meta.commit})`)
+    console.log(`ready: server ${server.addr}, gateway ${gateway.addr}, member ${id}, workspace ${workspaces[0].id}${state.bob ? `, bob ${state.bob.member.id} on gateway ${state.bob.gateway.addr}` : ''} (meta commit ${meta.commit})`)
   } catch (err) {
-    console.error(`launch failed: ${redact(String((err as Error).stack ?? err), gateway?.token)}`)
+    console.error(`launch failed: ${redact(String((err as Error).stack ?? err), gateway?.token, bobGateway?.token)}`)
     await teardown()
     process.exit(1)
   }
@@ -676,38 +733,42 @@ async function doctor(runArg: string | undefined): Promise<void> {
   if (dirty) console.log(`note uncommitted changes under cmd/, internal/ or web/src: dist/ holds them only if \`make build\` ran after them`)
   // The bearer goes only to a gateway whose identity has held so far.
   stopIfFailed()
-  const api = new GatewayClient(state.gateway.addr, state.gateway.token)
   const ask = async <T>(what: string, call: () => Promise<T>): Promise<T | undefined> => {
     try {
       return await call()
     } catch (err) {
-      check(false, `${what}: ${redact(String(err), state.gateway.token)}`)
+      check(false, `${what}: ${redact(String(err), ...tokens(state))}`)
       return undefined
     }
   }
-  // capabilities already asks the backend for server.info (internal/webgate/api.go).
-  const link = await ask('local link.status', () => api.local<{ linked: boolean; addr: string }>('link.status'))
-  if (link) check(link.addr === state.server.addr, `gateway is linked to ${link.addr}, this run's server is ${state.server.addr}`)
-  stopIfFailed()
-  const caps = await ask('GET /api/v1/capabilities', async () => {
-    const res = await fetch(`http://${state.gateway.addr}/api/v1/capabilities`, {
-      headers: { authorization: `Bearer ${state.gateway.token}` }, signal: AbortSignal.timeout(10_000),
+  let took = 0
+  for (const { gateway, member } of people(state)) {
+    const api = new GatewayClient(gateway.addr, gateway.token)
+    const who = `${member.name}'s gateway`
+    // capabilities already asks the backend for server.info (internal/webgate/api.go).
+    const link = await ask(`${who}: local link.status`, () => api.local<{ linked: boolean; addr: string }>('link.status'))
+    if (link) check(link.addr === state.server.addr, `${who} is linked to ${link.addr}, this run's server is ${state.server.addr}`)
+    stopIfFailed()
+    const caps = await ask(`${who}: GET /api/v1/capabilities`, async () => {
+      const res = await fetch(`http://${gateway.addr}/api/v1/capabilities`, {
+        headers: { authorization: `Bearer ${gateway.token}` }, signal: AbortSignal.timeout(10_000),
+      })
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+      return res.json() as Promise<{ version: string; commit: string }>
     })
-    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
-    return res.json() as Promise<{ version: string; commit: string }>
-  })
-  if (caps) check(caps.commit === built, `gateway answers this run's token; it serves the dashboard of ${caps.version} (${caps.commit})`)
-  stopIfFailed()
-  const asked = Date.now()
-  const info = await ask('server.info', () => api.rpc<{ server_version: string; member: { id: string; role: string } }>('server.info'))
-  const took = Date.now() - asked
-  if (info) check(info.member.id === state.member.id, `signed in as ${state.member.name} ${info.member.id} (${info.member.role}) on server ${info.server_version} in ${took} ms`)
-  stopIfFailed()
-  const ws = await ask('workspace.list', () => api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list'))
-  if (ws) check(ws.workspaces.some((w) => w.id === state.workspace.id), `workspace ${state.workspace.name} ${state.workspace.id} exists`)
-  stopIfFailed()
-  const agents = await ask('agent.list', () => api.rpc<{ agents: { name: string; installed: boolean }[] }>('agent.list'))
-  if (agents) check(agents.agents.some((a) => a.name === 'mock' && a.installed), 'agent mock is installed')
+    if (caps) check(caps.commit === built, `${who} answers its token; it serves the dashboard of ${caps.version} (${caps.commit})`)
+    stopIfFailed()
+    const asked = Date.now()
+    const info = await ask(`${who}: server.info`, () => api.rpc<{ server_version: string; member: { id: string; role: string } }>('server.info'))
+    took = Math.max(took, Date.now() - asked)
+    if (info) check(info.member.id === member.id, `${who} signs in as ${member.name} ${info.member.id} (${info.member.role}) on server ${info.server_version} in ${Date.now() - asked} ms`)
+    stopIfFailed()
+    const ws = await ask(`${who}: workspace.list`, () => api.rpc<{ workspaces: { id: string; name: string }[] }>('workspace.list'))
+    if (ws) check(ws.workspaces.some((w) => w.id === state.workspace.id), `${member.name} reaches workspace ${state.workspace.name} ${state.workspace.id}`)
+    stopIfFailed()
+    const agents = await ask(`${who}: agent.list`, () => api.rpc<{ agents: { name: string; installed: boolean }[] }>('agent.list'))
+    if (agents) check(agents.agents.some((a) => a.name === 'mock' && a.installed), `agent mock is installed for ${member.name}`)
+  }
   let dockerOK = true
   try {
     docker(['info', '--format', '{{.ServerVersion}}'])
@@ -725,6 +786,8 @@ async function doctor(runArg: string | undefined): Promise<void> {
 }
 
 async function drive(runArg: string | undefined, script: string | undefined, rest: string[]): Promise<void> {
+  const logging = playwrightLogging(process.env)
+  if (logging) fail(`refusing to drive: ${logging}, and its lines carry the gateways' tokened URLs, which no redaction sees; unset it`)
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)
   refuseUnlessLive(run, state)
@@ -752,10 +815,10 @@ async function drive(runArg: string | undefined, script: string | undefined, res
     }
   }
   console.log(`evidence  ${out}`)
-  const token = state.gateway.token
+  const secrets = tokens(state)
   const logFile = path.join(out, 'steps.log')
   const log = (line: string) => {
-    const text = redact(`${new Date().toISOString()} ${line}`, token)
+    const text = redact(`${new Date().toISOString()} ${line}`, ...secrets)
     console.log(text)
     writeFileSync(logFile, text + '\n', { flag: 'a' })
   }
@@ -766,38 +829,58 @@ async function drive(runArg: string | undefined, script: string | undefined, res
   const downloads = path.join(run, 'downloads')
   if (!existsSync(downloads)) mkdirSync(downloads, { mode: 0o700 })
   const browser = await pw.chromium.launch({ downloadsPath: downloads })
-  const context = await browser.newContext({ ...device, colorScheme: 'dark', recordVideo: { dir: out, size: device.viewport } })
-  // The same limits as web/playwright.config.ts.
-  context.setDefaultTimeout(30_000)
-  context.setDefaultNavigationTimeout(30_000)
-  const page = await context.newPage()
-  page.on('pageerror', (err: Error) => log(`pageerror ${err.message}`))
-  const api = new GatewayClient(state.gateway.addr, token)
+  // One context per member, so each keeps its own storage, as two people's browsers do.
+  const openPage = async (prefix: string) => {
+    const context = await browser.newContext({ ...device, colorScheme: 'dark', recordVideo: { dir: out, size: device.viewport } })
+    // The same limits as web/playwright.config.ts.
+    context.setDefaultTimeout(30_000)
+    context.setDefaultNavigationTimeout(30_000)
+    const opened = await context.newPage()
+    opened.on('pageerror', (err: Error) => log(`pageerror ${prefix}${err.message}`))
+    return opened
+  }
+  const page = await openPage('')
+  const bobPage = state.bob ? await openPage('bob: ') : undefined
+  const pages: [typeof page, string][] = [[page, ''], ...(bobPage ? [[bobPage, '-bob'] as [typeof page, string]] : [])]
   const values: Record<string, unknown> = {}
   const unreached: { entry: string; reason: string }[] = []
   const saveValues = () => writeFileSync(path.join(out, 'values.json'),
-    JSON.stringify(values, (_, v) => (typeof v === 'string' ? redact(v, token) : v), 2) + '\n')
+    JSON.stringify(values, (_, v) => (typeof v === 'string' ? redact(v, ...secrets) : v), 2) + '\n')
   let shots = 0
   let failed = false
+  // What a drive does as one member: their page, their gateway, their CLI.
+  const seat = ({ gateway, member }: Person, own: typeof page, prefix: string) => {
+    const api = new GatewayClient(gateway.addr, gateway.token)
+    return {
+      page: own,
+      open: async (query = '') => {
+        await own.goto(query ? `${gateway.url}&${query}` : gateway.url)
+      },
+      rpc: <T>(method: string, params: unknown = {}) => api.rpc<T>(rpcMethod(method), params),
+      local: <T>(verb: string, params: unknown = {}) => {
+        if (!readOnlyLocal.has(verb)) throw new Error(`local('${verb}') is refused: it re-links the gateway, pushes, forwards or reaches an outside service; drives may call ${[...readOnlyLocal].join(', ')}`)
+        return api.local<T>(verb, params)
+      },
+      cli: (...args: string[]) => {
+        const res = spawnSync(helper, ['cli', run, '--as', member.name, '--', 'cloudfield', ...args], { encoding: 'utf8' })
+        log(`cli ${prefix ? `--as ${member.name} ` : ''}cloudfield ${args.join(' ')} -> exit ${res.status}`)
+        return { code: res.status, stdout: res.stdout, stderr: res.stderr }
+      },
+      shot: async (name: string) => {
+        const base = path.join(out, `${String(++shots).padStart(2, '0')}-${prefix}${name}`)
+        await own.screenshot({ path: `${base}.png` })
+        writeFileSync(`${base}.aria.txt`, redact(await own.locator('body').ariaSnapshot(), ...secrets))
+        log(`shot ${base}.png`)
+      },
+    }
+  }
   const t = {
-    page,
+    ...seat(people(state)[0], page, ''),
+    bob: state.bob && bobPage ? { ...seat(state.bob, bobPage, 'bob-'), member_id: state.bob.member.id, repo: state.bob.repo } : undefined,
     expect: pw.expect.configure({ timeout: 30_000 }),
     viewport,
     state: { member_id: state.member.id, workspace_id: state.workspace.id, server_addr: state.server.addr, repo: state.repo },
-    open: async (query = '') => {
-      await page.goto(query ? `${state.gateway.url}&${query}` : state.gateway.url)
-    },
     file: (name: string) => confinedPath(files, name, 'write'),
-    rpc: <T>(method: string, params: unknown = {}) => api.rpc<T>(method, params),
-    local: <T>(verb: string, params: unknown = {}) => {
-      if (!readOnlyLocal.has(verb)) throw new Error(`local('${verb}') is refused: it re-links the gateway, pushes, forwards or reaches an outside service; drives may call ${[...readOnlyLocal].join(', ')}`)
-      return api.local<T>(verb, params)
-    },
-    cli: (...args: string[]) => {
-      const res = spawnSync(helper, ['cli', run, '--', 'cloudfield', ...args], { encoding: 'utf8' })
-      log(`cli cloudfield ${args.join(' ')} -> exit ${res.status}`)
-      return { code: res.status, stdout: res.stdout, stderr: res.stderr }
-    },
     note: (key: string, value: unknown) => {
       values[key] = value
       saveValues()
@@ -807,12 +890,6 @@ async function drive(runArg: string | undefined, script: string | undefined, res
       values.unreached = unreached
       saveValues()
       log(`unreached: ${entry}: ${reason}`)
-    },
-    shot: async (name: string) => {
-      const base = path.join(out, `${String(++shots).padStart(2, '0')}-${name}`)
-      await page.screenshot({ path: `${base}.png` })
-      writeFileSync(`${base}.aria.txt`, redact(await page.locator('body').ariaSnapshot(), token))
-      log(`shot ${base}.png`)
     },
     step: async (title: string, fn: () => Promise<void>) => {
       const started = Date.now()
@@ -826,39 +903,58 @@ async function drive(runArg: string | undefined, script: string | undefined, res
       }
     },
   }
-  log(`drive ${path.resolve(script)} on ${viewport} (${device.viewport.width}x${device.viewport.height}, dark), run ${run}`)
+  log(`drive ${path.resolve(script)} on ${viewport} (${device.viewport.width}x${device.viewport.height}, dark), run ${run}${state.bob ? ', members alice and bob' : ''}`)
   try {
     const mod = await import(path.resolve(script))
     await mod.default(t)
   } catch (err) {
     failed = true
     log(`drive failed: ${(err as Error).message}`)
-    await page.screenshot({ path: path.join(out, 'failure.png') }).catch(() => {})
+    for (const [own, suffix] of pages) await own.screenshot({ path: path.join(out, `failure${suffix}.png`) }).catch(() => {})
   }
   try {
-    const video = page.video()
-    await context.close()
-    await browser.close()
-    if (video) {
-      const recorded = await video.path()
-      execFileSync('mv', [recorded, path.join(out, 'video.webm')])
+    for (const [own, suffix] of pages) {
+      const video = own.video()
+      await own.context().close()
+      if (video) execFileSync('mv', [await video.path(), path.join(out, `video${suffix}.webm`)])
     }
+    await browser.close()
   } finally {
     // Every file the drive left, whatever closing the browser did.
     let leaked: string[] = []
     try {
-      const needle = Buffer.from(token)
+      const needles = secrets.map((s) => Buffer.from(s))
       leaked = readdirSync(out, { recursive: true, encoding: 'utf8' }).map((f) => path.join(out, f))
-        .filter((file) => lstatSync(file).isFile() && readFileSync(file).includes(needle))
+        .filter((file) => lstatSync(file).isFile() && needles.some((needle) => readFileSync(file).includes(needle)))
       for (const file of leaked) rmSync(file)
     } catch (err) {
-      fail(`could not check ${out} for the gateway token (${String(err)}); treat that evidence as unsafe to share`)
+      fail(`could not check ${out} for the gateway tokens (${String(err)}); treat that evidence as unsafe to share`)
     }
-    if (leaked.length > 0) fail(`these files held the gateway token and were deleted: ${leaked.join(', ')}`)
+    if (leaked.length > 0) fail(`these files held a gateway token and were deleted: ${leaked.join(', ')}`)
   }
   const verdict = failed ? 'FAILED' : unreached.length > 0 ? `partial (${unreached.length} entry points unreached, listed in values.json)` : 'passed'
   log(`${verdict}; evidence in ${out}`)
   if (failed) process.exit(1)
+}
+
+// runOnTerminal runs argv under script(1), which gives it a pseudo terminal, and types send once the output ends in a "> " prompt.
+async function runOnTerminal(argv: string[], send: string | undefined): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const quote = (a: string) => `'${a.replaceAll("'", `'\\''`)}'`
+  const child = spawn('script', ['-qefc', argv.map(quote).join(' '), '/dev/null'], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let out = ''
+  let pending = send
+  child.stdout.on('data', (chunk: Buffer) => {
+    out += chunk.toString()
+    if (pending !== undefined && out.endsWith('> ')) {
+      child.stdin.write(`${pending}\n`)
+      pending = undefined
+    }
+  })
+  child.stderr.on('data', (chunk: Buffer) => { out += chunk.toString() })
+  const timer = setTimeout(() => child.kill('SIGTERM'), 300_000)
+  const status = await new Promise<number | null>((resolve) => child.on('close', resolve))
+  clearTimeout(timer)
+  return { status, stdout: out.replaceAll('\r', ''), stderr: '' }
 }
 
 async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
@@ -866,22 +962,26 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   const state = ownState(run)
   refuseUnlessLive(run, state)
   await refuseUnlessLinked(state)
-  const args = rest[0] === '--' ? rest.slice(1) : rest
-  if (args[0] !== 'cloudfield') fail('usage: control-cloudfield cli <run> -- cloudfield <command> [args]; only the client CLI runs here')
+  const { as, pty, send, args } = confined(() => cliTarget(rest))
+  const person = people(state).find((p) => p.member.name === as)
+  if (!person) fail(`refusing --as ${as}: this run has no member ${as}; launch with --second-member for bob`)
   if (!allowedCommands.has(args[1] ?? '')) {
     fail(`refusing \`cloudfield ${args[1] ?? ''}\`: cli runs only the commands the feature map uses (${[...allowedCommands].join(', ')}). `
       + 'To allow another, check it takes no host path or outside address, add it to allowedCommands in cfv.ts and to the feature file that drives it')
+  }
+  if (args[1] === 'agent' && !allowedAgentCommands.has(args[2] ?? '')) {
+    fail(`refusing \`cloudfield agent ${args[2] ?? ''}\`: cli runs only ${[...allowedAgentCommands].join(' and ')}`)
   }
   if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
   if (args[1] === 'export' || args[1] === 'import') {
     const files = runFiles(run)
     args.splice(1, args.length - 1, ...confined(() => exportImportArgs(args[1] as 'export' | 'import', args.slice(2), files)))
   }
-  const home = path.join(run, 'alice', 'home')
+  const home = path.join(run, as, 'home')
   const env = [
     `HOME=${home}`,
     `USERPROFILE=${home}`,
-    `AETHER_CONFIG_DIR=${path.join(run, 'alice', 'config')}`,
+    `AETHER_CONFIG_DIR=${path.join(run, as, 'config')}`,
     `GIT_CONFIG_GLOBAL=${path.join(home, '.gitconfig')}`,
     'GIT_CONFIG_NOSYSTEM=1',
     'SSH_AUTH_SOCK=',
@@ -891,19 +991,32 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
     'TERM=dumb',
   ]
   // env changes directory after sudo: root may have made the clone's parents unsearchable to you.
-  const argv = asRoot(meta, ['env', '-i', '-C', state.repo, ...env, ...args])
-  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
+  const argv = asRoot(meta, ['env', '-i', '-C', person.repo, ...env, ...args])
+  const res = pty ? await runOnTerminal(argv, send) : spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 })
   // A file the CLI wrote as root (mode 600) goes back to you, so copy-file, a drive's upload and cleanup can read it.
   const out = args[1] === 'export' && args.includes('--out') ? args[args.indexOf('--out') + 1] : undefined
   if (out && meta.sudo && existsSync(out) && lstatSync(out).isFile() && lstatSync(out).uid !== uid) {
     const owned = spawnSync('sudo', ['-n', 'chown', '-h', `${meta.owner.uid}:${meta.owner.gid}`, out], { encoding: 'utf8' })
     if (owned.status !== 0) console.error(`control-cloudfield: chown ${out} back to you failed: ${owned.stderr.trim()}`)
   }
-  const output = redact((res.stdout ?? '') + (res.stderr ?? ''), state.gateway.token)
+  const output = redact((res.stdout ?? '') + (res.stderr ?? ''), ...tokens(state))
   process.stdout.write(output)
-  const entry = `$ ${redact(args.join(' '), state.gateway.token)}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
+  const entry = `${as === 'alice' ? '' : as}$ ${redact(args.join(' '), ...tokens(state))}\n${output}${output.endsWith('\n') || output === '' ? '' : '\n'}[exit ${res.status}]\n\n`
   writeFileSync(path.join(meta.evidence, 'cli-transcript.txt'), entry, { flag: 'a', mode: 0o600 })
   process.exit(res.status ?? 1)
+}
+
+// A stand-in claude makes Claude Code count as installed, so it changes the launch dialog's agent list: only the sign-in recipe asks for it.
+function standIn(runArg: string | undefined, name: string | undefined): void {
+  const { run, meta } = ownRun(runArg)
+  const state = ownState(run)
+  refuseUnlessLive(run, state)
+  if (name !== 'claude') fail('usage: control-cloudfield stand-in <run> claude')
+  const bin = path.join(state.server.data_dir, 'homes', state.member.id, '.local', 'bin')
+  const argv = asRoot(meta, ['install', '-m', '755', path.join(skillDir, 'stand-ins', 'claude'), path.join(bin, 'claude')])
+  const res = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' })
+  if (res.status !== 0) fail(`${argv.join(' ')}: ${res.stderr}`)
+  console.log(`installed the stand-in claude at ${path.join(bin, 'claude')}`)
 }
 
 // Copies one file from a run's files/ to another run's, both launched by you, never replacing one.
@@ -952,7 +1065,7 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
   if (ours(supervisor, 'stack', run)) {
     // Its children, read now: if it has to be killed, they are stopped by hand.
     const kids = childrenOf(supervisor).map((pid) => ({ pid, argv: cmdline(pid) }))
-    console.log(`stopping the stack (pid ${supervisor}); it stops the gateway, the server and their containers`)
+    console.log(`stopping the stack (pid ${supervisor}); it stops the gateways, the server and their containers`)
     root(['kill', '-TERM', String(supervisor)])
     const deadline = Date.now() + 120_000
     while (alive(supervisor) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 500))
@@ -967,22 +1080,19 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
       }
     }
   }
-  if (state) {
-    const procs = [
-      { what: 'server', pid: state.server.pid, words: ['serve', '--data-dir', state.server.data_dir] },
-      { what: 'gateway', pid: state.gateway.pid, words: ['gui', '--json', state.gateway.addr.split(':')[1]] },
-    ]
-    for (const { what, pid, words } of procs) {
-      if (ours(pid, ...words)) {
-        console.log(`killing the ${what} left behind (pid ${pid})`)
-        root(['kill', '-KILL', String(pid)])
-      }
+  const procs = state ? [
+    { what: 'server', pid: state.server.pid, words: ['serve', '--data-dir', state.server.data_dir] },
+    ...people(state).map(({ gateway, member }) => ({ what: `${member.name}'s gateway`, pid: gateway.pid, words: ['gui', '--json', gateway.addr.split(':')[1]] })),
+  ] : []
+  for (const { what, pid, words } of procs) {
+    if (ours(pid, ...words)) {
+      console.log(`killing the ${what} left behind (pid ${pid})`)
+      root(['kill', '-KILL', String(pid)])
     }
   }
   const stillOurs = () => [
     ...(ours(supervisor, 'stack', run) ? [supervisor] : []),
-    ...(state && ours(state.server.pid, 'serve', '--data-dir', state.server.data_dir) ? [state.server.pid] : []),
-    ...(state && ours(state.gateway.pid, 'gui', '--json', state.gateway.addr.split(':')[1]) ? [state.gateway.pid] : []),
+    ...procs.filter(({ pid, words }) => ours(pid, ...words)).map(({ pid }) => pid),
   ]
   for (const until = Date.now() + 5000; stillOurs().length > 0 && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 200))
   for (const pid of stillOurs()) left.push(`process ${pid} (${cmdline(pid).slice(0, 3).join(' ')})`)
@@ -995,18 +1105,29 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
       const res = spawnSync('docker', ['rm', '-f', id], { encoding: 'utf8', env: dockerEnv() })
       if (res.status !== 0) left.push(`container ${id}: ${res.stderr.trim()}`)
     }
-    if (state) left.push(...removeOwnImages([state.member.id]))
+    if (state) left.push(...removeOwnImages(people(state).map((p) => p.member.id)))
+    // A subpath mount leaves one named volume per base directory, bound to a path in this run's data dir. Only those go, and only
+    // once nothing else is left: a run kept on failure keeps its volumes, though a failed removal can leave some gone; a rerun removes the rest.
+    if (left.length === 0) {
+      for (const volume of listNames(['volume', 'ls', '-q', '--filter', 'label=aether.managed=true'])) {
+        const device = docker(['volume', 'inspect', '--format', '{{index .Options "device"}}', volume]).trim()
+        if (!device.startsWith(`${run}/`)) continue
+        console.log(`removing volume ${volume}: it binds ${device}`)
+        const res = spawnSync('docker', ['volume', 'rm', volume], { encoding: 'utf8', env: dockerEnv() })
+        if (res.status !== 0) left.push(`volume ${volume}: ${res.stderr.trim()}`)
+      }
+    }
   } catch (err) {
     left.push(`Docker could not be asked (${((err as { stderr?: string }).stderr ?? String(err)).trim()}); containers and images of this run may remain`)
   }
 
-  if (state) dropClaims([state.server.addr, state.gateway.addr].map((a) => a.split(':')[1]), supervisor, (file) => root(['rm', '-f', file]))
+  if (state) dropClaims([state.server.addr, ...people(state).map((p) => p.gateway.addr)].map((a) => a.split(':')[1]), supervisor, (file) => root(['rm', '-f', file]))
 
   // Losing a log copy is reported; it never keeps the run's processes or directory alive.
   for (const name of ['server.log', 'stack.log']) {
     const file = path.join(run, name)
     try {
-      if (existsSync(file)) writeFileSync(path.join(meta.evidence, name), redact(readFileSync(file, 'utf8'), state?.gateway.token), { mode: 0o600 })
+      if (existsSync(file)) writeFileSync(path.join(meta.evidence, name), redact(readFileSync(file, 'utf8'), ...tokens(state)), { mode: 0o600 })
     } catch (err) {
       console.error(`evidence: could not copy ${file} to ${meta.evidence}: ${String(err)}`)
     }
@@ -1052,13 +1173,14 @@ async function cleanup(runArg: string | undefined, pinned = false): Promise<void
 
 const [command, ...args] = process.argv.slice(2)
 switch (command) {
-  case 'launch': await launch(); break
+  case 'launch': await launch(args); break
   case 'stack': await stack(args[0]); break
   case 'doctor': await doctor(args[0]); break
   case 'drive': await drive(args[0], args[1], args.slice(2)); break
   case 'cli': await cli(args[0], args.slice(1)); break
   case 'copy-file': copyFile(args[0], args[1], args[2]); break
+  case 'stand-in': standIn(args[0], args[1]); break
   case 'cleanup': await cleanup(args[0]); break
   default:
-    fail('usage: control-cloudfield launch | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | cleanup <run>')
+    fail('usage: control-cloudfield launch [--second-member] | doctor <run> | drive <run> <script> [--viewport desktop|phone] [--label name] | cli <run> [--as alice|bob] [--pty|--send <text>] -- cloudfield <args> | copy-file <from-run> <file-name> <to-run> | stand-in <run> claude | cleanup <run>')
 }

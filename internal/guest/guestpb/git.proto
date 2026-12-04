@@ -24,15 +24,21 @@ service Git {
   // Objects streams a pack of every object reachable from wants and from
   // none of the haves the checkout holds.
   rpc Objects(ObjectsRequest) returns (stream Chunk);
+  // Counted runs one call whose work counts content against a size limit:
+  // a stage for evidence, a snapshot's objects, a live patch or a file
+  // diff. The server's first message names the call. While the guest works
+  // it sends held queries, and the server answers each, in order, with the
+  // ids the workspace repository lacks; then the call's reply follows.
+  rpc Counted(stream CountedIn) returns (stream CountedOut);
   // Patch renders the checkout's live diff, as the server's RunPatch does
   // for a checkout on its own disk.
   rpc Patch(PatchRequest) returns (PatchReply);
   // Head returns the commit the checkout's HEAD names.
   rpc Head(HeadRequest) returns (HeadReply);
-  // Stage writes a tree of the whole checkout, as a snapshot does: for
-  // evidence within its bound, or for the server's final commit over a copy
-  // of the checkout's own index, which Install can then make the
-  // checkout's.
+  // Stage writes a tree of the whole checkout, as a snapshot does: for the
+  // server's final commit over a copy of the checkout's own index, which
+  // Install can then make the checkout's, or, for a server older than
+  // Counted, for evidence within its bound.
   rpc Stage(StageRequest) returns (StageReply);
   // Install adds a pack's objects to the checkout and moves its refs, as
   // the checkout's owner. The first message names what to do, every
@@ -87,6 +93,15 @@ message WatchAck {
   // error, when set, refuses the event: the guest records a history gap
   // and retries, as for a failed publication on the server.
   string error = 3;
+  // reason names the failure of a refused event the server has a name for,
+  // as GitFailure does.
+  string reason = 4;
+  // missing answers a held event: the ids of its query the workspace
+  // repository lacks.
+  repeated string missing = 5;
+  // counts, on the first acknowledgement, says the server answers held
+  // events.
+  bool counts = 6;
 }
 
 message WatchEvent {
@@ -100,6 +115,49 @@ message WatchEvent {
     string head = 3;
     // changed reports a file change since the last changed event.
     bool changed = 4;
+    // held asks which blobs the workspace repository lacks.
+    HeldQuery held = 5;
+  }
+}
+
+// HeldQuery asks which of ids, blob ids, the workspace repository's own
+// object store lacks. start marks the first query of a count, which the
+// server answers within a budget of its own.
+message HeldQuery {
+  repeated string ids = 1;
+  bool start = 2;
+}
+
+// HeldAnswer answers a HeldQuery with the ids the repository lacks.
+message HeldAnswer {
+  repeated string missing = 1;
+}
+
+message CountedIn {
+  oneof kind {
+    // call is the first message.
+    CountedCall call = 1;
+    HeldAnswer answer = 2;
+  }
+}
+
+message CountedCall {
+  oneof call {
+    // stage is a stage for evidence.
+    StageRequest stage = 1;
+    // objects packs only the blobs the server said it lacks.
+    ObjectsRequest objects = 2;
+    PatchRequest patch = 3;
+    FileDiffRequest file_diff = 4;
+  }
+}
+
+message CountedOut {
+  oneof kind {
+    HeldQuery query = 1;
+    StageReply stage = 2;
+    Chunk chunk = 3;
+    PatchReply patch = 4;
   }
 }
 

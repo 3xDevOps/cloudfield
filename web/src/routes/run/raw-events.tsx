@@ -15,6 +15,7 @@ function RawEvents({ run, client }: { run: RunRecord; client: Api }) {
   const older = useStore((s) => s.feedOlder)
   const loading = useStore((s) => s.feedLoading)
   const error = useStore((s) => s.feedError)
+  const olderError = useStore((s) => s.feedOlderError)
   const truncated = useStore((s) => s.feedTruncated)
   const paged = useStore((s) => s.feedReached === 'page')
   const pinned = filters.workspaceID === run.workspace_id && filters.runID === run.id
@@ -37,11 +38,16 @@ function RawEvents({ run, client }: { run: RunRecord; client: Api }) {
 
   return (
     <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
-      {error && <Callout tone="failed">{error}</Callout>}
+      {(error || olderError) && (
+        <Callout tone="failed">
+          {error && <p>{error}</p>}
+          {olderError && <p>Load older failed: {olderError}</p>}
+        </Callout>
+      )}
       <ol>
         {[...feed].reverse().map((event) => <FeedEntry key={event.id} event={event} />)}
       </ol>
-      {feed.length === 0 && !loading && !error && <p className="text-ui text-muted">Nothing recorded for this session yet.</p>}
+      {feed.length === 0 && !loading && !error && !olderError && <p className="text-ui text-muted">Nothing recorded for this session yet.</p>}
       {truncated && <p className="text-ui-sm text-muted">Stopped after {pageBudget} entries, so part of this stretch is not shown.</p>}
       {older && (
         <div>

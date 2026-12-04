@@ -19,6 +19,9 @@ type RetentionInfo struct {
 	RetainedUntil  *time.Time
 	CleanupPending bool
 	CleanupError   string
+	// BootError is CleanupError when it names a failed boot of the VM to
+	// commit its work and a close acknowledging it gives the capture up.
+	BootError string
 }
 
 // Retention uses the live owner first, because its latest sidecar write may
@@ -104,6 +107,9 @@ func (s *Scheduler) retentionLocked(run *domain.Run) (RetentionInfo, string, err
 	info := RetentionInfo{
 		CleanupPending: finalizing || sc.EvidencePending || sc.DestroyPending || sc.CleanupError != "",
 		CleanupError:   publicCleanupError(sc.CleanupError),
+	}
+	if live && entry.closesOverBootError() {
+		info.BootError = info.CleanupError
 	}
 	// A reopened row can precede clearing its old sidecar. Its stale deadline
 	// must not appear as an expiry of active work.

@@ -302,6 +302,16 @@ func TestShareDetachedHistoryShrinksStoresThatCopiedTheForkPoint(t *testing.T) {
 	if again := objectBytes(t, store); again != shared {
 		t.Fatalf("a second share rewrote the store: %d bytes, then %d", shared, again)
 	}
+	// A store that stops borrowing frees what a VM receive pinned for it.
+	if _, err = e.git(ctx, repo, "update-ref", heldPinRoot+"run1", strings.TrimSpace(base)); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.shareHistory(ctx, "run1", store, ""); err != nil {
+		t.Fatal(err)
+	}
+	if pins, _ := e.git(ctx, repo, "for-each-ref", heldPinRoot); pins != "" {
+		t.Fatalf("a store that copied its history in left the held pin %s", pins)
+	}
 
 	// The workspace goes while another workspace's session still shows
 	// this history, as an extra repository's does.

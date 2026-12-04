@@ -89,6 +89,7 @@ revoke <invitation-id>`.
 | --- | --- |
 | `<account> is invited to this server; open the invitation link the admin sent, or run: aether link <link>` | They ran `cloudfield link <server id>` instead of using the link |
 | `the invitation link is not valid for this server: wrong, revoked or expired; ask the admin for a new one` | The link was used, revoked or expired |
+| `the server failed while admitting this device. Connect again; if it fails again, an admin finds the reason in the server log: sudo journalctl -u aether-server \| grep 'sshd: edge admission failed'` | A server error, such as a busy database, while the server checked the device. It can come after the join was accepted: the member then exists, and running `cloudfield link '<invite link>'` again admits the device. The server logs the error at `WARN` as `sshd: edge admission failed` |
 
 Joining creates the member and their grants together. A member who joins with no
 workspaces sees none until someone grants them one.
@@ -149,7 +150,10 @@ member's home moves to `<data-dir>/merged/<merge id>/home` and their private
 signing key to `signing-key` beside it. Their added Claude Code logins
 ([agents.md](agents.md#several-logins)) move to the survivor after the
 survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
-check `cloudfield agent logins` afterwards. A name the survivor already uses
+check `cloudfield agent logins` afterwards. A login signed in again on a
+server that runs sessions as VMs is listed for the survivor but its files
+stay with the absorbed member, so launches on it fail until it is removed
+and added again ([#1945](https://github.com/3xDevOps/cloudfield/issues/1945)). A name the survivor already uses
 gets the first free suffix, `-2`, `-3` and so on, the name cut to fit 32
 characters. Both hold credentials, so remove the
 directory with `sudo rm -r` once nothing in it is needed. A merge is
@@ -300,6 +304,14 @@ A refused member sees `workspace restricts steer of others' sessions to their ow
 and admins`. `cloudfield unprotect <session>` lifts a protection. A lock marks a
 protected session in the sidebar, on the board and in the lanes, and closing
 one lists the protection among its close warnings.
+
+A workspace admin decides whether sessions may ask their owner a question and
+keep working, with a default taken at a deadline
+([coordination.md](coordination.md#ask-the-owner-and-keep-working)):
+
+```sh
+cloudfield workspace settings --questions on   # off is the default
+```
 
 ## Workspaces
 
@@ -643,8 +655,8 @@ See [memory.md](memory.md).
 
 ## Agent accounts
 
-Each member signs in to each agent once, in their own environment (`cloudfield agent
-add <name>`, then `cloudfield terminal`). That home is mounted into every session they
+Each member signs in to each agent once, in their own environment (**Agents** >
+**Sign in** in the dashboard for an agent with a login command, or `cloudfield agent add <name>`, then `cloudfield terminal`). That home is mounted into every session they
 launch. A member's **agent account** is that vendor login, their **default login**,
 and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).

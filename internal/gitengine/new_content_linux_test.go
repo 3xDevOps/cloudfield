@@ -45,7 +45,7 @@ func preflightSession(t *testing.T, ws domain.WorkspaceID, run domain.RunID) (*E
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := e.scratchIndex(store, checkout, run)
+	index, err := e.scratchIndex(t.Context(), store, checkout, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func (e *Engine) stage(ctx context.Context, run domain.RunID, checkout string) e
 	lock := e.snapshotLock(run)
 	lock.Lock()
 	defer lock.Unlock()
-	_, err := e.stageSnapshotTreeLocked(ctx, run, checkout, 1<<20, ErrEvidenceStorageLimit)
+	_, _, err := e.stageSnapshotTreeLocked(ctx, run, checkout, 1<<20, ErrEvidenceStorageLimit)
 	return err
 }
 
@@ -243,7 +243,7 @@ func TestCaptureOfASymlinkToANewFileCountsTheFile(t *testing.T) {
 		before := objectBytes(t, store)
 		lock := e.snapshotLock("run-artifact")
 		lock.Lock()
-		_, err := e.stageSnapshotTreeLocked(t.Context(), "run-artifact", checkout, 1<<20, ErrSnapshotStorageLimit)
+		_, _, err := e.stageSnapshotTreeLocked(t.Context(), "run-artifact", checkout, 1<<20, ErrSnapshotStorageLimit)
 		lock.Unlock()
 		if size == 1<<20 {
 			if err != nil {

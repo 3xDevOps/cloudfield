@@ -49,6 +49,10 @@ type acpRuntime struct {
 	// noKeeper fails keeper execs, as a container staged before keepers
 	// existed does.
 	noKeeper bool
+	// slowKeeper, when set, is closed by a keeper exec's start, which then
+	// takes all the time its caller has, as in a guest too short of CPU to
+	// start a program.
+	slowKeeper chan struct{}
 	// stuckStdin keeps adapters' stdin open when their keeper closes it, as
 	// an adapter that stopped reading it would.
 	stuckStdin atomic.Bool
@@ -82,12 +86,18 @@ func (r *acpRuntime) StartExecTTY(context.Context, runtime.ID, runtime.ExecSpec)
 
 // StartExecPipe runs the staged binary's keeper in process: its adapter is
 // the mock agent, and an attach exec is a pipe into the keeper.
-func (r *acpRuntime) StartExecPipe(_ context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
+func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
 	if len(spec.Argv) == 4 && spec.Argv[1] == acpkeeper.Command && spec.Argv[2] == "attach" {
 		return r.attach(id, spec)
 	}
 	keeper := len(spec.Argv) >= 6 && spec.Argv[1] == acpkeeper.Command && spec.Argv[2] == "serve"
 	r.mu.Lock()
+	if keeper && r.slowKeeper != nil {
+		r.mu.Unlock()
+		close(r.slowKeeper)
+		<-ctx.Done()
+		return nil, fmt.Errorf("acpRuntime: the program did not start in time: %w", ctx.Err())
+	}
 	err := r.startErr
 	if keeper && r.noKeeper {
 		err = errors.New("acpRuntime: the staged binary has no keeper")

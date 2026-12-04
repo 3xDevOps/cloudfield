@@ -23,6 +23,9 @@ import (
 
 // woke is how a wake brought a sleeping session's container back.
 type woke struct {
+	// started is set once the wake tried to start the container, also on
+	// a wake that then failed.
+	started bool
 	// restored is a VM restored with every process it had. running is one
 	// that was never saved and still ran or was halted. held is a halted
 	// one this server never let go of.
