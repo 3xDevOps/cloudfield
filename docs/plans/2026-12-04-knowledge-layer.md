@@ -66,7 +66,7 @@ a **Rules** tab and today's notes, migrated, with every operation they have
 today. The `memory.*` methods stay as aliases, export and import version 1
 are unchanged, and the connector reads rules and proposes them within its
 scopes; a person activates what it proposes.
-Release 1 costs about 10,050 lines in 17 pull requests
+Release 1 costs about 10,770 lines in 18 pull requests
 ([section 14](#14-releases-and-pull-requests)).
 
 After Release 1 the owner can do three things he cannot do now:
@@ -2055,7 +2055,8 @@ migrations (`internal/store/migrate.go:3042-3044`) with
 | # | Title | What it changes | Lines | Depends on |
 | --- | --- | --- | --- | --- |
 | K1 | `feat(store): add a versioned knowledge store` | `knowledge_items`, `knowledge_versions`, `knowledge_fts`; the policy table; migration copying `memory` rows with their ids; citations left unresolved where the commit or file is missing; outcome notes kept as items out of default search; session deletion as requirement R3 states; stored reach on every item; member merge acting on knowledge items; store API and tests. The migration adds tables and drops nothing, and is proven on a copy of a real-sized database before ready (section 15). A server that goes back one nightly after it does not start, with `store: database schema version <new> is newer than this binary supports (<old>)` (`internal/store/migrate.go:3042-3044`); it starts again on the newer nightly, or on a copy of the database from before the migration. First task: settle session deletion and purge against requirement R3 and its test | 1,500 | — |
-| K2 | `feat(server): write, approve and supersede rules and directives` | `knowledge.*` methods for rules, directives and today's notes, with their role checks and today's isolation gate on every write, signal and record from an isolated session; preference items returned only to their own member and the Assistant; directive expiry; session socket, MCP and SSH registration, unlisted until Release 1 is switched on; `cloudfield knowledge` and `cloudfield-internal knowledge`, unlisted likewise, while the two memory MCP tools stay; `memory.*` and `cloudfield memory` aliases keeping every current operation, with pin and unpin on `pinned_by`, and Remove and `memory rm` staying permanent: the text is erased everywhere as today, and a text-free removal record (id, workspace, session, reach, reason, time, the note's existing hash) lets import skip what a person removed; starts `docs/knowledge.md`, which [memory.md](../memory.md) points to | 1,350 | K1 |
+| K2 | `feat(server): write, approve and supersede rules and directives` | `knowledge.*` methods for rules, directives and today's notes, with their role checks and today's isolation gate on every write, signal and record from an isolated session; preference items returned only to their own member and the Assistant; directive expiry; session socket and SSH registration, in no capability list until Release 1 is switched on; `memory.*` and `cloudfield memory` aliases keeping every current operation, with pin and unpin on `pinned_by`, and Remove and `memory rm` staying permanent: the text is erased everywhere as today, and a text-free removal record (id, workspace, session, reach, reason, time, the note's existing hash) lets import skip what a person removed; starts `docs/knowledge.md`, which [memory.md](../memory.md) points to | 1,490 | K1 |
+| K2b | `feat(cli): reach rules and directives from the CLI and MCP, unlisted` | `cloudfield knowledge` and `cloudfield-internal knowledge`, and the MCP tools `aether_knowledge_search` and `aether_knowledge_propose`, all unlisted until Release 1 is switched on (left out of `cloudfield help`, `cloudfield-internal --help`, the skill text and the MCP tool list), while the two memory MCP tools stay; the commands in `docs/knowledge.md` | 580 | K2 |
 | K3 | `feat(server): keep session outcomes out of knowledge search` | Stops writing `outcome` notes (decision 3) on a workspace whose switch selects the pack, which before U2b is only a proof's; migrated outcome notes kept by id, out of default search and packs except a pinned one's title; `knowledge search --sessions` over them and report summaries, as requirement R7 states. First task: settle report search eligibility and the K1-to-K3 cutover against requirement R7 and its test | 350 | K1 |
 | K4 | `feat(server): resolve the context a session gets` | Resolver v1, which writes nothing: scope, changed files from every repository's latest `run.diff`, uncapped, reach, state, expiry, path globs, budgets, overflow index, only `authority` trust in the authority block, migrated notes (recorded decisions), pinned notes and proposals as framed data in the reference block, tag defusing for every pack tag with a block defuser that keeps line breaks and tabs in bodies and `inline` for one-line fields, recent-session lines; `knowledge context --session` | 750 | K1 |
 | X1 | `feat(portable): export and import notes from the knowledge store` | The exporter and importer read and write knowledge items; the version-1 file unchanged in shape; the "you removed this" skip, against the removal records K2 writes; items version 1 cannot hold left out and listed with the reason; a round-trip test before and after migration | 350 | K2 |
@@ -2072,8 +2073,8 @@ migrations (`internal/store/migrate.go:3042-3044`) with
 | U2a | `feat(dashboard): add the Rules tab of the Knowledge page` | The Knowledge page with only its Rules tab, reachable only where the switch selects the pack, Memory staying in the navigation: rules and directives in full, write, edit, withdraw, **Lift hold**, approve and reject proposals, and acknowledgement counts as D3 records them; e2e spec and design review; later delivery pull requests extend its spec | 600 | K2, D2 |
 | U2b | `feat(dashboard): replace Memory with the Knowledge page and switch Release 1 on` | Overview (Release 1 tiles), Sessions (the fleet view), Knowledge (today's notes with every current operation as visible buttons), Review for rule proposals and migrated pins; Knowledge replaces Memory in the navigation; lists the commands, MCP tools and connector methods; switches Release 1 on: the pack becomes every workspace's default and the switch is listed for admins, after Release 1's private-instance proof passes; e2e spec and design review | 800 | every other Release 1 pull request |
 
-**Release 1 total: about 10,050 lines in 17 pull requests.** Order: K1;
-then K2, K3 and K4 in parallel, and X1 after K2; then D1 and D2; once K2 and D2 are
+**Release 1 total: about 10,770 lines in 18 pull requests.** Order: K1;
+then K2, K3 and K4 in parallel, and K2b and X1 after K2; then D1 and D2; once K2 and D2 are
 merged, U1 (the Context section) and U2a (the Rules tab); then C1 and D3
 to D8, each proven through those screens; U2b last, which switches
 Release 1 on. In Release 1 a directive is information: delivered, versioned and
@@ -2170,13 +2171,13 @@ short design first. Each ships whole, with its own acceptance lines
 
 | Release | Lines | Pull requests |
 | --- | --- | --- |
-| 1 | about 10,050 | 17 |
+| 1 | about 10,770 | 18 |
 | 2 | about 6,100, plus about 150 waiting on the Assistant's plan | 9, plus 1 |
 | 3 | about 4,200, plus about 600 waiting on the Assistant's plan | 9, plus 2 |
 | 4 | about 3,100 and up | 3 and up |
 
-Releases 1 to 3 come to about 21,100 lines, the 750 waiting lines
-included, about two and a half times the original team memory change. The member-wide live-session cap is not in
+Releases 1 to 3 come to about 21,820 lines, the 750 waiting lines
+included, about two and three-quarter times the original team memory change. The member-wide live-session cap is not in
 these numbers: it is specified and built in the Assistant's plan
 (section 17).
 
