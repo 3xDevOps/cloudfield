@@ -764,7 +764,9 @@ type fakeGit struct {
 	// switchErr what that answers instead.
 	switched  []string
 	switchErr error
-	root      string
+	// notAhead makes no commit a descendant of another.
+	notAhead bool
+	root     string
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -829,6 +831,12 @@ func (g *fakeGit) ReleaseSpareBranch(_ context.Context, _ domain.WorkspaceID, ru
 	defer g.mu.Unlock()
 	g.released = append(g.released, run)
 	return nil
+}
+
+func (g *fakeGit) Descends(context.Context, domain.WorkspaceID, string, string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.notAhead
 }
 
 // NameRunBranch names the branch after the task, as no branch

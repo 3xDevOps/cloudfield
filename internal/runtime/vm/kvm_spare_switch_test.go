@@ -21,13 +21,13 @@ import (
 
 // TestKVMASwitchedSpareIsTheSessionAColdStartMakes starts a spare at a
 // workspace's base. A lead session's branch, forked before that base, then
-// gets a commit, and the test claims the spare for a subsession of that
-// lead as the scheduler does: switch the checkout to the lead's commit and
-// name its branch. A session started cold from the same commit is the
-// measure. Both must agree in every file, the index, HEAD, the refs, the
-// git config, what .git holds, the recorded fork point and base branch, the
-// snapshot store's baseline, and in what their diff watch and their live
-// diff report of one same change.
+// gets a commit, and the test switches the spare's checkout to the lead's
+// commit and names its branch, the steps of a claim, which takes them only
+// for a commit ahead of the spare's. A session started cold from the same
+// commit is the measure. Both must agree in every file, the index, HEAD,
+// the refs, the git config, what .git holds, the recorded fork point and
+// base branch, the snapshot store's baseline, and in what their diff watch
+// and their live diff report of one same change.
 func TestKVMASwitchedSpareIsTheSessionAColdStartMakes(t *testing.T) {
 	h := newCheckoutHost(t)
 	checkouts := filepath.Join(os.Getenv("AETHER_VM_TEST_DIR"), "checkouts")

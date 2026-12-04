@@ -61,6 +61,13 @@ func (e *Engine) reserveRunRef(ctx context.Context, repo, base string, run domai
 	return runBranch(prefix, "", shortID(run)), ref, nil
 }
 
+// Descends reports whether commit has ancestor in its history, in the
+// repository of ws. It is false for a commit the repository does not hold.
+func (e *Engine) Descends(ctx context.Context, ws domain.WorkspaceID, commit, ancestor string) bool {
+	repo, err := e.existingRepoPath(ws)
+	return err == nil && validObjectID(commit) && validObjectID(ancestor) && e.isAncestorGit(ctx, repo, ancestor, commit)
+}
+
 // SwitchSpareBase makes spare session run, whose checkout is in its VM and
 // as it was made, the session a launch from commit on baseBranch would have
 // made: the VM gets the commit's objects and moves its checkout there, and

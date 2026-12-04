@@ -414,6 +414,15 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			e.git.switchErr = errors.New("it holds files a new checkout would not")
 			return e.ws.ID
 		},
+		"the base moved to a commit that is not ahead of its own": func(_ *testing.T, e *testEnv) domain.WorkspaceID {
+			e.base.mu.Lock()
+			e.base.result.Commit = movedBaseCommit
+			e.base.mu.Unlock()
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			e.git.notAhead = true
+			return e.ws.ID
+		},
 		"the sandbox changed": func(t *testing.T, e *testEnv) domain.WorkspaceID {
 			if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"WS": "2"}}); err != nil {
 				t.Fatal(err)
@@ -457,6 +466,11 @@ func TestALaunchTheSpareDiffersFromRemovesItAndRunsCold(t *testing.T) {
 			}
 			if len(rt.published) != 0 {
 				t.Fatalf("published the cache of %v", rt.published)
+			}
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			if len(e.git.switched) != 0 {
+				t.Fatalf("switched %v, want the missed spare's checkout left as it was", e.git.switched)
 			}
 		})
 	}

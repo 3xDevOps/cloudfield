@@ -49,6 +49,9 @@ type GitEngine interface {
 	// which has no branch in the workspace's repository until a launch
 	// claims it.
 	CreateSpareCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, origin string) (checkoutPath, branch string, err error)
+	// Descends reports whether commit has ancestor in its history, in the
+	// repository of ws.
+	Descends(ctx context.Context, ws domain.WorkspaceID, commit, ancestor string) bool
 	// SwitchSpareBase makes spare session run, whose checkout in its VM
 	// nothing has written to, the session a launch from commit on
 	// baseBranch would have made.

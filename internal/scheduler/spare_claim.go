@@ -106,11 +106,17 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 	resumed := time.Since(resuming)
 	// The spare started at another commit than the launch's base. It becomes
 	// the session a launch from that base starts, which its workspace's
-	// setup would have run in.
+	// setup would have run in. Its agent keeps the conversation it opened at
+	// the spare's base, as a session's does that pulled newer work: only a
+	// base ahead of the spare's is that.
 	switching := time.Now()
 	if run.BaseCommit != launch.BaseCommit {
 		if plan.SetupScript != "" {
 			miss("its workspace's setup ran at another commit than the launch's base")
+			return nil, nil
+		}
+		if !s.cfg.Git.Descends(ctx, run.WorkspaceID, launch.BaseCommit, run.BaseCommit) {
+			miss("the launch's base is not ahead of the spare's")
 			return nil, nil
 		}
 		if err = s.cfg.Git.SwitchSpareBase(ctx, run.ID, launch.BaseCommit, launch.BaseBranch); err != nil {

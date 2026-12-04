@@ -1682,9 +1682,10 @@ INFO scheduler: launch missed the spare session member=<member id> run=<run id> 
 kind of launch`, `another member or account`, `another workspace`, `another
 agent or mode`, `another base branch`, `the member's profile changed`, `the
 member's caches are busy`, `the session's environment changed`, `its
-workspace's setup ran at another commit than the launch's base`, `resume its
-VM: ...`, `switch its checkout to the launch's base: ...`, `name its branch:
-...` or `claim its session: ...` with the error of that step, or the error
+workspace's setup ran at another commit than the launch's base`, `the
+launch's base is not ahead of the spare's`, `resume its VM: ...`, `switch
+its checkout to the launch's base: ...`, `name its branch: ...` or `claim
+its session: ...` with the error of that step, or the error
 of a read that failed. A miss removes the spare. `scheduler: launch left
 the spare sessions member=<member id> reason="the member's caches are
 busy"` marks a launch that looked for no spare because another start of the

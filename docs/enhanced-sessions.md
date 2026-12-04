@@ -211,18 +211,20 @@ by its member, among the largest storage owners.
   prompt, and a message you send meanwhile reaches the agent after the
   task. The agent is not started again.
 - **A base that moved.** The spare started at the base of the launch
-  before it. When your launch's base is another commit, ahead of the
-  spare's, behind it or on a history that diverged, the claim switches the
-  spare's checkout to it before the task reaches the agent. The server
-  sends the VM the commit's objects from the workspace's repository, with
-  no fetch from a remote. The checkout then is the one a session started
-  from that commit has: its files, index, `HEAD`, `origin/<base branch>`
-  and `aether.base`. The session's fork point, its diff history and its
-  diff watch start at your launch's base, so its changes and every diff in
-  **Files** count from there. Two things make such a launch a miss, since
-  the spare cannot become that session: a file in its checkout that its
-  base does not have, tracked, untracked or ignored, as a `SessionStart`
-  hook can leave; and a workspace
+  before it. When your launch's base is a later commit, one with the
+  spare's base in its history, the claim switches the spare's checkout to
+  it before the task reaches the agent. The server sends the VM the
+  commit's objects from the workspace's repository, with no fetch from a
+  remote. The checkout then is the one a session started from that commit
+  has: its files, index, `HEAD`, `origin/<base branch>` and `aether.base`.
+  The session's fork point, its diff history and its diff watch start at
+  your launch's base, so its changes and every diff in **Files** count
+  from there. Three things make a launch whose base moved a miss, since the
+  spare cannot become that session: a base that is behind the spare's or
+  on a history that diverged from it, because the spare's agent keeps the
+  conversation it opened at the spare's base; a file in the
+  spare's checkout that its base does not have, tracked, untracked or
+  ignored, as a `SessionStart` hook can leave; and a workspace
   [setup script](environments.md#setup-script), which ran in the spare at
   the spare's base.
 - **Subsessions.** When a lead session starts a subsession and a spare for
@@ -260,8 +262,9 @@ What follows from an agent that started before the launch:
   hours before your launch.
 - The agent opened its conversation in the checkout at the spare's base.
   What an agent reads of the repository then, such as `AGENTS.md`, is that
-  commit's, and a claim that switched the checkout does not open the
-  conversation again.
+  commit's, and a claim that switched the checkout to a later commit does
+  not open the conversation again: the agent is where one is that started
+  at the spare's base and whose checkout then took the newer commits.
 - After a claim that switched the checkout, its remote-tracking branches
   other than `origin/<base branch>` are as old as the spare, and its reflog
   also lists the commit the spare started at.
@@ -296,11 +299,8 @@ spare returned in 36 to 88 ms, of which running the VM again took 2 to
 with no spare returned in 592 to 612 ms, and its agent took the first
 message 0.17 to 0.19 s after that. A claim with a task and a model returned
 in 31 to 48 ms, whether the agent answered the task at once or sent nothing
-for 3 s. Switching a checkout of 50 files took 94 to 145 ms to a commit one
-ahead and 117 to 275 ms to a commit on a diverged history that 16 files
-differ in. Switching one of 20,000 files to a commit that 10,005 differ in
-took 0.57 to 0.75 s, and 1.15 s when a `.gitattributes` differs too, which
-writes every file again.
+for 3 s. Switching a checkout of 50 files to a commit one ahead took 83 to
+145 ms.
 
 The server log has one line for each claim and each miss
 ([failure-handling.md](failure-handling.md#where-a-launch-or-a-wake-spends-its-time)).
