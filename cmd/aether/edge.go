@@ -82,7 +82,7 @@ func runEdge(args []string) error {
 	fmt.Printf("linked to %s as %s (%s)\n", linkTarget(cfg), who, result.Info.Member.Role)
 	moved, err := localops.MoveRemote(prev, cfg, os.Stdout, os.Stderr)
 	if err != nil {
-		return fmt.Errorf("the link is saved, but the clone's aether remote was not updated: %w", err)
+		return fmt.Errorf("the link is saved, but the clone's git remote was not updated: %w", err)
 	}
 	if moved.Name != "" {
 		fmt.Printf("git remote %s -> %s\n", moved.Name, moved.URL)
