@@ -97,6 +97,28 @@ func TestARefusedHeadIsNotPackedAgainUntilTheBoundPassesItsSize(t *testing.T) {
 	}
 }
 
+// A refused HEAD is packed again once the workspace's refs change: another
+// ref, such as a branch the agent pushed itself under the push bound, may
+// now hold the commits that made its pack too large.
+func TestARefusedHeadIsPackedAgainOnceAnotherRefHoldsItsCommits(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, _, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "big file", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := commitRandom(t, checkout, "big.bin", 100_000)
+	head := commitRandom(t, checkout, "small.bin", 100)
+	runCheckoutGit(t, repo, "config", boundKey, "20000")
+	if _, err = e.PublishRunBranch(ctx, "run1"); !errors.Is(err, errPackTooLarge) {
+		t.Fatalf("PublishRunBranch = %v, want a refusal", err)
+	}
+	runCheckoutGit(t, repo, "fetch", "--quiet", checkout, big+":refs/heads/other")
+	if got, err := e.PublishRunBranch(ctx, "run1"); err != nil || got != head {
+		t.Fatalf("PublishRunBranch once another branch holds the large commit = %q, %v; want %s", got, err, head)
+	}
+}
+
 // A refusal whose pack could not be counted to its end before the deadline
 // names what was counted as a floor.
 func TestARefusalCountCutShortSaysAtLeast(t *testing.T) {

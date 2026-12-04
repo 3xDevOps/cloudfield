@@ -3,6 +3,7 @@ package gitengine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -38,11 +39,14 @@ const packTooLargeMarker = "pack exceeds maximum allowed size"
 var errPackTooLarge = errors.New("gitengine: pack exceeds the workspace's bound")
 
 // packOverBound is a pack refused at the workspace's bound: size bytes, or
-// at least size when counting it was cut short.
+// at least size when counting it was cut short. refs digests the
+// repository's ref tips the pack left out: the same HEAD costs less once
+// another ref holds its objects.
 type packOverBound struct {
 	size   int64
 	whole  bool
 	detail string
+	refs   [sha256.Size]byte
 }
 
 func (p *packOverBound) Error() string {
@@ -199,10 +203,11 @@ type packRefusal struct {
 
 // publishBound is the bound a publish of head into repo runs under. A head
 // already refused at that bound, or whose counted pack is still over it,
-// fails again at once: the diff watch and checkout cleanup retry a failed
-// publish on every check, and each retry would copy up to the bound again
-// only to be refused. Such a retry tells the session if it could not be told
-// before, or if the bound changed.
+// fails again at once while the repository's refs stay as they were: the
+// diff watch and checkout cleanup retry a failed publish on every check, and
+// each retry would copy up to the bound again only to be refused. Such a
+// retry tells the session if it could not be told before, or if the bound
+// changed.
 func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head string) (int64, error) {
 	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
 	if err != nil {
@@ -212,6 +217,9 @@ func (e *Engine) publishBound(ctx context.Context, key domain.RunID, repo, head 
 	r, ok := e.refused[key]
 	e.mu.Unlock()
 	if !ok || r.head != head {
+		return bound, nil
+	}
+	if tips, tipsErr := e.git(ctx, repo, "for-each-ref", "--format=%(objectname)"); tipsErr != nil || sha256.Sum256([]byte(tips)) != r.refusal.pack.refs {
 		return bound, nil
 	}
 	if r.bound != bound {
@@ -369,7 +377,7 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	packErr := packCmd.Wait()
 	switch {
 	case refused:
-		return &packOverBound{size: counted.n.Load(), whole: packErr == nil, detail: strings.TrimSpace(indexStderr.String())}
+		return &packOverBound{size: counted.n.Load(), whole: packErr == nil, detail: strings.TrimSpace(indexStderr.String()), refs: sha256.Sum256([]byte(tips))}
 	case indexErr == nil && packErr != nil:
 		return fmt.Errorf("gitengine: pack objects of session %s: %w: %s", run, packErr, strings.TrimSpace(packStderr.String()))
 	case indexErr != nil:
